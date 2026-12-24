@@ -770,10 +770,12 @@ fn retain_published_union_properties(entity: &mut Entity, published: &[String]) 
 /// [`PickledTyconRepr::UnionWithStaticFields`]; each case's
 /// `ident.name` is the F# **logical** name, which is what an `open`'s bare
 /// name resolution matches (a `[<CompiledName>]` on a case renames only the
-/// compiled form). Only **accessible** cases are listed (`TAccess []`): a
-/// private representation contributes no case to a cross-assembly consumer,
-/// and the resulting `UnionCases::Known(vec![])` is a real
-/// observation, distinct from `UnionCases::Unknowable` (codex round 21).
+/// compiled form). The cases are partitioned by access: those pickled
+/// `TAccess []` are the accessible list a cross-assembly consumer may name,
+/// and the rest (a private representation's) are kept by name as hidden, since
+/// FCS adds them to the name environment, where they shadow, and rejects a use
+/// of one only afterwards. Either list may be empty, a real observation
+/// distinct from `UnionCases::Unknowable` (codex round 21).
 ///
 /// A union whose representation is **hidden by a signature** (`type Teq<'a,'b>`
 /// exposed opaquely in a `.fsi` while the `.fs` defines the union, or an inline
@@ -781,8 +783,8 @@ fn retain_published_union_properties(entity: &mut Entity, published: &[String]) 
 /// at all — yet the compiled class keeps `CompilationMapping(SumType)`, so the
 /// ECMA projector still classifies it `EntityKind::Union`. Such an entity is not
 /// reached by the repr walk above; the second loop seals it to the same
-/// knowably-empty `UnionCases::Known(vec![])` (a signature-hidden representation exposes zero
-/// accessible cases), keyed on the ECMA `Union` kind and restricted to opaque,
+/// `UnionCases::Known` with both lists empty (a signature-hidden
+/// representation exposes no case, even to FCS's name environment), keyed on the ECMA `Union` kind and restricted to opaque,
 /// measure-free *type* nodes (never modules / namespaces / abbreviations /
 /// exceptions / measure-parameterised types).
 ///
@@ -814,7 +816,7 @@ pub(crate) fn apply_union_cases(
     join: &PickleJoin,
 ) -> Result<(), ImportError> {
     // (stamp, cases, published members) per union-repr entity.
-    let mut targets: Vec<(u32, Vec<UnionCase>, Vec<String>)> = Vec::new();
+    let mut targets: Vec<(u32, UnionCases, Vec<String>)> = Vec::new();
     // A union whose representation is HIDDEN BY A SIGNATURE pickles as `NoRepr`
     // (see the second loop below) — the union-repr match above never reaches it.
     // Collect every opaque type's stamp so a still-unknowable ECMA `Union` row
@@ -856,33 +858,35 @@ pub(crate) fn apply_union_cases(
                     .collect()
             };
             if let Some(cases) = cases {
+                // The pickle lists every case, accessible or not, in
+                // declaration order: the position fsc writes on the case's
+                // maker. A case pickled `TAccess []` is public; any other
+                // (`type U = private | Hidden`) has a restricted access path,
+                // so no other assembly may name it, but FCS still adds it to
+                // the name environment, where it shadows.
+                let (accessible, hidden): (Vec<_>, Vec<_>) = cases
+                    .iter()
+                    .enumerate()
+                    .partition(|(_, c)| c.access.is_empty());
                 targets.push((
                     stamp,
-                    cases
-                        .iter()
-                        // Only `TAccess []` (public) cases: a private
-                        // representation (`type U = private | Hidden`) pickles
-                        // each case with a restricted access path, and a
-                        // cross-assembly consumer can never name it — listing it
-                        // would let a hidden case wrongly shadow a same-named
-                        // earlier binding FCS resolves (codex round 21).
-                        // Filtering can leave the list EMPTY, which is a real
-                        // observation ("knowably zero accessible cases"),
-                        // distinct from the absent-pickle `None`.
-                        .enumerate()
-                        .filter(|(_, c)| c.access.is_empty())
-                        .map(|(i, c)| UnionCase {
-                            name: c.ident.name.clone(),
-                            // The pickle lists every case, accessible or not, in
-                            // declaration order: the position fsc writes on the
-                            // case's maker.
-                            declaration_index: u32::try_from(i)
-                                .expect("a union has fewer than 2^32 cases"),
-                            fields: case_fields(pickled, c),
-                            obsolete: pickled_obsolete(pickled, &c.attribs),
-                            compiler_message: pickled_compiler_message(pickled, &c.attribs),
-                        })
-                        .collect(),
+                    UnionCases::Known {
+                        cases: accessible
+                            .into_iter()
+                            .map(|(i, c)| UnionCase {
+                                name: c.ident.name.clone(),
+                                declaration_index: u32::try_from(i)
+                                    .expect("a union has fewer than 2^32 cases"),
+                                fields: case_fields(pickled, c),
+                                obsolete: pickled_obsolete(pickled, &c.attribs),
+                                compiler_message: pickled_compiler_message(pickled, &c.attribs),
+                            })
+                            .collect(),
+                        hidden: hidden
+                            .into_iter()
+                            .map(|(_, c)| c.ident.name.clone())
+                            .collect(),
+                    },
                     published(),
                 ));
             } else if entity.flags & ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE == 0
@@ -902,12 +906,12 @@ pub(crate) fn apply_union_cases(
         },
     )?;
     let rows = join.rows(entities);
-    for (stamp, names, published) in targets {
+    for (stamp, cases, published) in targets {
         if let Some(ecma) = rows
             .entity_mut(entities, stamp)
             .filter(|e| e.kind == EntityKind::Union)
         {
-            ecma.union_cases = UnionCases::Known(names);
+            ecma.union_cases = cases;
             retain_published_union_properties(ecma, &published);
         }
     }
@@ -921,9 +925,9 @@ pub(crate) fn apply_union_cases(
     // which the module-open fold (`sema` `fold_tycon_tier`) reads as "unknowable
     // hidden cases" and defers every dotted head over (a bare `List.replicate`
     // where a file-local union case `List` forces the dotted-path branch). A
-    // representation hidden by the signature exposes ZERO accessible cases, so
-    // the honest answer is a knowably-empty `UnionCases::Known(vec![])`, exactly
-    // like the private-case filter above.
+    // representation hidden by the signature exposes no case at all, not even
+    // to FCS's name environment (it reads the signature's `NoRepr`), so the
+    // honest answer is a `UnionCases::Known` with both lists empty.
     //
     // The row sealed is the one the join certifies as the opaque type's own.
     // That is what is load-bearing here: the seal concludes "no accessible
@@ -938,7 +942,10 @@ pub(crate) fn apply_union_cases(
             .entity_mut(entities, stamp)
             .filter(|e| e.kind == EntityKind::Union && e.union_cases == UnionCases::Unknowable)
         {
-            ecma.union_cases = UnionCases::Known(Vec::new());
+            ecma.union_cases = UnionCases::Known {
+                cases: Vec::new(),
+                hidden: Vec::new(),
+            };
             retain_published_union_properties(ecma, &published);
         }
     }
@@ -8715,9 +8722,9 @@ mod tests {
         // `fold_tycon_tier`) as "unknowable hidden cases", which made `open`ing
         // the namespace defer every dotted head (e.g. `List.replicate` where a
         // file-local union case `List` forces the dotted-path branch). But a
-        // representation hidden by the signature exposes ZERO accessible cases,
-        // so the answer is a knowably-empty `UnionCases::Known(vec![])`, exactly like a
-        // private representation's private-case filter. A same-shaped `NoRepr`
+        // representation hidden by the signature exposes no case at all, so the
+        // answer is a `UnionCases::Known` with no case, accessible or hidden
+        // (unlike a private representation, whose cases are hidden). A same-shaped `NoRepr`
         // module (the `IsModuleOrNamespace` flag set) must stay untouched — it is
         // never even a candidate.
         let pickled = ccu_with_hidden_union();
@@ -8728,7 +8735,10 @@ mod tests {
         apply_union_cases(&mut entities, &pickled).expect("apply union case names");
         assert_eq!(
             entities[0].union_cases,
-            UnionCases::Known(Vec::new()),
+            UnionCases::Known {
+                cases: Vec::new(),
+                hidden: Vec::new()
+            },
             "a signature-hidden union has knowably zero accessible cases"
         );
         assert_eq!(
@@ -8736,6 +8746,87 @@ mod tests {
             UnionCases::Unknowable,
             "a NoRepr module is not a union and must not be sealed"
         );
+    }
+
+    /// A CCU whose `Ns` namespace holds `type U = private | Hidden | ...`:
+    /// slot 0 the CCU wrapper, 1 the namespace, 2 `U`, whose cases are
+    /// `(name, public)` in declaration order.
+    fn ccu_with_union_cases(cases: &[(&str, bool)]) -> PickledCcu {
+        let case = |(name, public): &(&str, bool)| PickledUnionCase {
+            fields: Vec::new(),
+            return_ty: PickledType::Var {
+                typar_index: 0,
+                nullness: Nullness::Ambivalent,
+            },
+            ident: PickledIdent {
+                name: (*name).to_string(),
+                range: dummy_range(),
+            },
+            attribs: Vec::new(),
+            xmldoc: None,
+            xmldoc_sig: String::new(),
+            // A private representation pickles each case with the access
+            // path of the declaring namespace.
+            access: if *public {
+                PickledAccess::new()
+            } else {
+                vec![PickledCPath {
+                    scope: PickledILScopeRef::Local,
+                    path: vec![("Ns".to_string(), IsType::Namespace)],
+                }]
+            },
+        };
+        let u = make_entity(
+            "U",
+            PickledTyconRepr::Union(cases.iter().map(case).collect()),
+            empty_modul_typ(),
+        );
+        let mut ns_modul = empty_modul_typ();
+        ns_modul.entities = vec![2];
+        let mut ns = make_entity("Ns", PickledTyconRepr::NoRepr, ns_modul);
+        ns.flags = ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE;
+        let mut root_modul = empty_modul_typ();
+        root_modul.entities = vec![1];
+        let mut root = make_entity("Ns", PickledTyconRepr::NoRepr, root_modul);
+        root.flags = ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE;
+        let mut ccu = ccu_with_hidden_union();
+        ccu.header.ntycons = 3;
+        ccu.tables.tycons = PickledTycons::fully_linked(vec![root, ns, u]);
+        ccu
+    }
+
+    #[test]
+    fn a_private_representation_publishes_its_cases_as_hidden() {
+        // `type U = private | Hidden`: no other assembly may name `Hidden`,
+        // but FCS adds it to the name environment all the same
+        // (`AddUnionCases2`, no access check), so it must be told apart from
+        // a union with no case at all.
+        let mut entities = vec![make_ecma_entity(vec!["Ns"], "U", EntityKind::Union)];
+        apply_union_cases(&mut entities, &ccu_with_union_cases(&[("Hidden", false)]))
+            .expect("apply union case names");
+        assert_eq!(
+            entities[0].union_cases,
+            UnionCases::Known {
+                cases: Vec::new(),
+                hidden: vec!["Hidden".to_string()],
+            }
+        );
+    }
+
+    #[test]
+    fn a_union_partitions_its_cases_by_access_keeping_declaration_indices() {
+        let mut entities = vec![make_ecma_entity(vec!["Ns"], "U", EntityKind::Union)];
+        let pickled = ccu_with_union_cases(&[("A", true), ("B", false), ("C", true)]);
+        apply_union_cases(&mut entities, &pickled).expect("apply union case names");
+        let UnionCases::Known { cases, hidden } = &entities[0].union_cases else {
+            panic!("the pickle lists the cases: {:?}", entities[0].union_cases);
+        };
+        let accessible: Vec<(&str, u32)> = cases
+            .iter()
+            .map(|c| (c.name.as_str(), c.declaration_index))
+            .collect();
+        assert_eq!(accessible, vec![("A", 0), ("C", 2)]);
+        assert_eq!(hidden, &vec!["B".to_string()]);
     }
 
     #[test]
@@ -8927,7 +9018,10 @@ mod tests {
         );
         assert_eq!(
             entities[1].union_cases,
-            UnionCases::Known(Vec::new()),
+            UnionCases::Known {
+                cases: Vec::new(),
+                hidden: Vec::new()
+            },
             "a measure-free hidden union is still sealed"
         );
     }

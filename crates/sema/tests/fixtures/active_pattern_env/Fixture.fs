@@ -23,6 +23,21 @@ module Recognizers =
     // split never fires.
     let (|Even|Odd|) (n: int) = if n % 2 = 0 then Even else Odd
 
+    // Shares its name with the hidden case of `Concealing` below.
+    let (|Twin|) (k: int) (n: int) = k * n
+
+    // Total multi-case, whose names two hidden cases of `Concealing` have too.
+    let (|Near|Far|) (n: int) = if n < 10 then Near n else Far n
+
+module Concealing =
+    // Cases no consumer may name, which F# puts in scope all the same.
+    type Old =
+        private
+        | Twin
+        | Near of int
+        | Far
+        | Lone of int
+
 namespace Demo.ApResidue
 
 module Contested =

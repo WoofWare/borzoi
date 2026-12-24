@@ -351,7 +351,11 @@ impl<'a> FileFacts<'a> {
                 let scheme =
                     union_case_scheme(self.env, union, case).map_err(Incomplete::AssemblyCase)?;
                 let siblings = match &self.env.entity(union).union_cases {
-                    borzoi_assembly::UnionCases::Known(cases) => cases.len(),
+                    // Every case of the union, the hidden ones included:
+                    // reachability reasons over all of them.
+                    borzoi_assembly::UnionCases::Known { cases, hidden } => {
+                        cases.len() + hidden.len()
+                    }
                     borzoi_assembly::UnionCases::Unknowable => {
                         unreachable!("a scheme read off a union whose cases are unknown")
                     }

@@ -36,9 +36,16 @@ type Right =
     | Both
     | OnlyRight
 
+/// A case no consumer may name, which F# puts in scope all the same.
+type Concealed =
+    private
+    | Hidden
+    | Reveal
+
 [<AutoOpen>]
 module Values =
     let Both = "both"
+    let Hidden = "hidden"
     let Late = "late"
 
 /// A case added after the value of its name.
@@ -51,3 +58,17 @@ module ValuesThenCase =
 module internal AssemblyAttributes =
     [<assembly: AutoOpen("Shadow.Implicit")>]
     do ()
+
+// Opened by the rows that name it: a hidden case, and below it classes that
+// have the names of hidden cases.
+namespace Shadow.Conceal
+
+type Veiled = private | Unveil
+
+namespace Shadow.Later
+
+type Reveal() =
+    member _.X = 1
+
+type Unveil() =
+    member _.X = 1

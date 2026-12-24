@@ -1126,8 +1126,14 @@ impl<'a> Resolver<'a> {
         // frame — resolves opened statics, opened module values, locals, and cases
         // uniformly by source order, the latest in scope winning.
         let name = &*id_text(tok);
+        // A hidden union case gives way to a constructor of its name: F# rejects
+        // any use of the case.
+        let hidden_case = self
+            .lookup_entry(name)
+            .is_some_and(|entry| entry.hidden_case);
         let res = self
             .lookup(name)
+            .filter(|_| !hidden_case)
             .or_else(|| self.opened_constructor_target(name, allow_opened_type))
             // An unbound name (or one shadowed away by an opaque open) falls back
             // to `Deferred`.

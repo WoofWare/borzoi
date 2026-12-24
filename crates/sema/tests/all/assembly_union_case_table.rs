@@ -1630,6 +1630,37 @@ const IMPLICIT: &[Row] = &[
         ],
     },
     Row {
+        label: "a value added after a hidden implicit case of its name",
+        decls: &[],
+        src: "module UcI12\n\
+              type Hidden = | Length | Other\n\
+              let a = Hidden.Length\n",
+        probes: &[
+            commit(
+                "Hidden.",
+                0,
+                "SemaUnionCaseAutoOpenFixture:Shadow.Implicit.Values.Hidden:member",
+            ),
+            defer(
+                "Hidden.Length",
+                0,
+                "System.Runtime:System.String.Length:member",
+                "a member of a value is inference's to type",
+            ),
+        ],
+    },
+    Row {
+        label: "a value added after a hidden implicit case of its name, bare",
+        decls: &[],
+        src: "module UcI13\n\
+              let a = Hidden\n",
+        probes: &[commit(
+            "Hidden",
+            0,
+            "SemaUnionCaseAutoOpenFixture:Shadow.Implicit.Values.Hidden:member",
+        )],
+    },
+    Row {
         label: "a dotted head that is a case of two implicit surfaces is left to the type",
         decls: &[],
         src: "module UcI14\n\
@@ -1639,6 +1670,26 @@ const IMPLICIT: &[Row] = &[
             commit("Ok.", 0, "proj:UcI14.Ok:type"),
             commit("Ok.Length", 0, "proj:UcI14.Ok.Length:unioncase"),
         ],
+    },
+    Row {
+        label: "a class a later open brings, after a hidden implicit case of its name",
+        decls: &[],
+        src: "module UcI20\nopen Shadow.Later\nlet a = Reveal()\n",
+        probes: &[commit(
+            "Reveal",
+            0,
+            "SemaUnionCaseAutoOpenFixture:Shadow.Later.Reveal:ctor",
+        )],
+    },
+    Row {
+        label: "a class a later open brings, after an opened hidden case of its name",
+        decls: &[],
+        src: "module UcI21\nopen Shadow.Conceal\nopen Shadow.Later\nlet a = Unveil()\n",
+        probes: &[commit(
+            "Unveil",
+            0,
+            "SemaUnionCaseAutoOpenFixture:Shadow.Later.Unveil:ctor",
+        )],
     },
 ];
 
@@ -1882,6 +1933,99 @@ const TWO_HALVES: &[Row] = &[
             ),
         ],
     },
+    Row {
+        label: "UnionBeneath: a dotted head that is a hidden case of one half and a value of the other, the file's type after the open",
+        decls: &[],
+        src: "module UcH14\n\
+              open Demo.NsFold.UnionBeneath\n\
+              type BeneathHidden = | Length | Other\n\
+              let a = BeneathHidden.Length\n",
+        probes: &[
+            commit(
+                "BeneathHidden.",
+                0,
+                "SemaFSharpAbbrevFixture:Demo.NsFold.UnionBeneath.BeneathHidden:member",
+            ),
+            defer(
+                "BeneathHidden.Length",
+                0,
+                "System.Runtime:System.String.Length:member",
+                "a member of a value is inference's to type",
+            ),
+        ],
+    },
+    Row {
+        label: "UnionBeneath: a dotted head that is a hidden case of one half and a value of the other, the file's type before the open",
+        decls: &[],
+        src: "module UcH15\n\
+              type BeneathHidden = | Length | Other\n\
+              open Demo.NsFold.UnionBeneath\n\
+              let a = BeneathHidden.Length\n",
+        probes: &[
+            commit(
+                "BeneathHidden.",
+                0,
+                "SemaFSharpAbbrevFixture:Demo.NsFold.UnionBeneath.BeneathHidden:member",
+            ),
+            defer(
+                "BeneathHidden.Length",
+                0,
+                "System.Runtime:System.String.Length:member",
+                "a member of a value is inference's to type",
+            ),
+        ],
+    },
+    Row {
+        label: "HiddenHead: a recogniser of one library named after a hidden case of the other, in a match",
+        decls: &[],
+        src: "module UcH30\nopen Demo.NsFold.HiddenHead\nlet factor = 10\nlet f n = match n with HeadTwin factor result -> factor + result\n",
+        probes: &[
+            commit("factor", 1, "proj:UcH30.factor:member"),
+            commit("factor", 2, "proj:UcH30.factor:member"),
+            commit("result", 1, "proj:result:member"),
+        ],
+    },
+    Row {
+        label: "HiddenHead: a recogniser of one library named after a hidden case of the other, module-level",
+        decls: &[],
+        src: "module UcH31\nopen Demo.NsFold.HiddenHead\nlet factor = 10\nlet (HeadTwin factor result) = 2\nlet probe = factor + result\n",
+        probes: &[
+            defer(
+                "factor",
+                1,
+                "proj:UcH31.factor:member",
+                "a parameter of a module-level deconstruction is not recorded",
+            ),
+            commit("factor", 2, "proj:UcH31.factor:member"),
+            commit("result", 1, "proj:UcH31.result:member"),
+        ],
+    },
+    Row {
+        label: "HiddenHalf: a recogniser of a module named after a hidden case of the namespace, module-level",
+        decls: &[],
+        src: "module UcH32\nopen Demo.NsFold.HiddenHalf\nlet factor = 10\nlet (HalfTwin factor result) = 2\nlet probe = factor + result\n",
+        probes: &[
+            defer(
+                "factor",
+                1,
+                "proj:UcH32.factor:member",
+                "a parameter of a module-level deconstruction is not recorded",
+            ),
+            commit("factor", 2, "proj:UcH32.factor:member"),
+            commit("result", 1, "proj:UcH32.result:member"),
+        ],
+    },
+    Row {
+        label: "HiddenHead: a class of one library named after a hidden case of the other",
+        decls: &[],
+        src: "module UcH33\nopen Demo.NsFold.HiddenHead\nlet a = HeadCtor(1)\n",
+        probes: &[defer(
+            "HeadCtor",
+            0,
+            "SemaFSharpAbbrevFixture:Demo.NsFold.HiddenHead.HeadCtor:ctor",
+            "the fixture env's unreadable auto-open could supply a value of any name, so a constructor is withheld",
+        )],
+    },
 ];
 
 /// Rows graded with a library of recognisers (`tests/fixtures/active_pattern_env`):
@@ -2069,6 +2213,96 @@ const RECOGNISERS: &[Row] = &[
             commit("factor", 1, "proj:UcP11.factor:member"),
             commit("factor", 2, "proj:UcP11.factor:member"),
             commit("result", 1, "proj:result:member"),
+        ],
+    },
+    Row {
+        label: "a recogniser with a hidden case of its name in an unopened module, in a match",
+        decls: &[],
+        src: "module UcP20\nopen Demo.ApShape.Recognizers\nlet factor = 10\nlet f n = match n with Twin factor result -> factor + result\n",
+        probes: &[
+            commit("factor", 1, "proj:UcP20.factor:member"),
+            commit("factor", 2, "proj:UcP20.factor:member"),
+            commit("result", 1, "proj:result:member"),
+        ],
+    },
+    Row {
+        label: "a recogniser opened after a hidden case of its name, in a match",
+        decls: &[],
+        src: "module UcP21\nopen Demo.ApShape.Concealing\nopen Demo.ApShape.Recognizers\nlet factor = 10\nlet f n = match n with Twin factor result -> factor + result\n",
+        probes: &[
+            commit("factor", 1, "proj:UcP21.factor:member"),
+            commit("factor", 2, "proj:UcP21.factor:member"),
+            commit("result", 1, "proj:result:member"),
+        ],
+    },
+    Row {
+        label: "a recogniser opened after a hidden case of its name, module-level",
+        decls: &[],
+        src: "module UcP22\nopen Demo.ApShape.Concealing\nopen Demo.ApShape.Recognizers\nlet factor = 10\nlet (Twin factor result) = 2\nlet probe = factor + result\n",
+        probes: &[
+            defer(
+                "factor",
+                1,
+                "proj:UcP22.factor:member",
+                "a parameter of a module-level deconstruction is not recorded",
+            ),
+            commit("factor", 2, "proj:UcP22.factor:member"),
+            commit("result", 1, "proj:UcP22.result:member"),
+        ],
+    },
+    Row {
+        label: "a recogniser opened after an open type of a hidden case's union, in a match",
+        decls: &[],
+        src: "module UcP23\nopen type Demo.ApShape.Concealing.Old\nopen Demo.ApShape.Recognizers\nlet factor = 10\nlet f n = match n with Twin factor result -> factor + result\n",
+        probes: &[
+            commit("factor", 1, "proj:UcP23.factor:member"),
+            commit("factor", 2, "proj:UcP23.factor:member"),
+            commit("result", 1, "proj:result:member"),
+        ],
+    },
+    Row {
+        label: "a hidden case in an unopened module, and an opened multi-case recogniser",
+        decls: &[],
+        src: "module UcP30\nopen Demo.ApShape.Recognizers\nlet f n = match n with Near v -> v | Far w -> w\n",
+        probes: &[
+            commit("v", 1, "proj:v:member"),
+            commit("w", 1, "proj:w:member"),
+        ],
+    },
+    Row {
+        label: "a hidden case in an unopened module, and a recogniser parameter",
+        decls: &[],
+        src: "module UcP31\nlet f (|Lone|_|) x = match x with Lone y -> y | _ -> 0\n",
+        probes: &[commit("y", 1, "proj:y:member")],
+    },
+    Row {
+        label: "a hidden case in an unopened module, and a union the recursive module declares later",
+        decls: &[],
+        src: "module rec UcP32\nlet f x = match x with Lone y -> y | Other z -> z\ntype P = Lone of int | Other of int\n",
+        probes: &[
+            commit("y", 1, "proj:y:member"),
+            commit("z", 1, "proj:z:member"),
+        ],
+    },
+    Row {
+        label: "a hidden case in an unopened module, and the file's case before an open type",
+        decls: &[],
+        src: "module UcP33\ntype P = Lone of int\ntype L() = static member Q = 1\nopen type L\nlet f x = match x with Lone s -> s\n",
+        probes: &[commit("s", 1, "proj:s:member")],
+    },
+    Row {
+        label: "a hidden case in an unopened module, and an exception before an open type",
+        decls: &[],
+        src: "module UcP34\nexception Lone of int\ntype L() = static member Q = 1\nopen type L\nlet f x = match x with Lone s -> s | _ -> 0\n",
+        probes: &[commit("s", 1, "proj:s:member")],
+    },
+    Row {
+        label: "an opened hidden case, and a multi-case recogniser opened after it",
+        decls: &[],
+        src: "module UcP35\nopen Demo.ApShape.Concealing\nopen Demo.ApShape.Recognizers\nlet f n = match n with Near v -> v | Far w -> w\n",
+        probes: &[
+            commit("v", 1, "proj:v:member"),
+            commit("w", 1, "proj:w:member"),
         ],
     },
 ];

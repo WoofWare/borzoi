@@ -281,6 +281,23 @@ namespace Demo.NsFold
 // fixture's). `BeneathA` collides with the union's case, and has members to dot into.
 module UnionBeneath =
     let BeneathA = "value"
+    // Collides with the namespace half's hidden case.
+    let BeneathHidden = "value"
+
+namespace Demo.NsFold.HiddenHead
+// A recogniser and a class, each named after a hidden case of the autoopen
+// fixture's namespace of this path.
+type HeadCtor(x: int) =
+    member _.X = x
+
+[<AutoOpen>]
+module HeadRecognisers =
+    let (|HeadTwin|) (k: int) (n: int) = k * n
+
+namespace Demo.NsFold
+// The same with a module of the path.
+module HiddenHalf =
+    let (|HalfTwin|) (k: int) (n: int) = k * n
 
 namespace Demo.NsFold.TwoUnions
 // The other half of the autoopen fixture's namespace of this path.
