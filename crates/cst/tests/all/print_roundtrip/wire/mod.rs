@@ -1,0 +1,380 @@
+//! The wire form of a print tree (`borzoi-print-wire`), held to its document and
+//! to the tree.
+//!
+//! Three programs meet here: the crate's writer and reader; [`schema`], an
+//! encoder, a decoder and a generator that know the format from the grammar in
+//! `docs/print-wire.md` and nothing else; and the round trip's generator over
+//! the whole tree ([`super::generate`]). The properties:
+//!
+//! - every generated tree, at every version, is read back from what was written
+//!   of it, and what was written is a file of the document's grammar. A tree
+//!   form that generator draws and the wire has no place for fails here;
+//! - every file of the document's grammar is either a tree, whose wire is the
+//!   file, or refused by one of the tree's constructors;
+//! - of any bytes near a wire, what the reader takes is a file of the grammar,
+//!   what it calls malformed is not, and the bytes it takes are the ones the
+//!   writer gives for what it read;
+//! - every path a refusal names is a path of the grammar.
+//!
+//! [`refusals`] holds each of the constructors' reasons to a wire refused for
+//! it, and [`bounds`] the reader's stack and memory.
+
+mod bounds;
+mod refusals;
+mod schema;
+
+use std::collections::BTreeSet;
+
+use borzoi_print::tree::ImplFile;
+use borzoi_print::version::Version;
+use borzoi_print_wire::{File, MAX_DEPTH, Malformed, Place, ReadError, TooDeep, Why, read, write};
+use proptest::prelude::*;
+use proptest::strategy::ValueTree;
+use proptest::test_runner::TestRunner;
+
+use schema::{DOCUMENT, Draw, SCHEMA, Shape, Ty, Value, decode_file};
+
+/// The wire of the tree `file` holds, at whichever version.
+fn rewritten(file: &File) -> Result<Vec<u8>, TooDeep> {
+    match file {
+        File::V4_6(f) => write(f),
+        File::V4_7(f) => write(f),
+        File::V5_0(f) => write(f),
+        File::V6_0(f) => write(f),
+        File::V7_0(f) => write(f),
+        File::V8_0(f) => write(f),
+        File::V9_0(f) => write(f),
+        File::V10_0(f) => write(f),
+        File::V11_0(f) => write(f),
+        File::Preview(f) => write(f),
+    }
+}
+
+/// The type of what `place` leads to from a value of `ty`, if it is a step of it.
+fn step(ty: &Ty, place: Place) -> Option<Ty> {
+    match (place, ty) {
+        (Place::Item(_), Ty::List(inner, _)) => Some((**inner).clone()),
+        (Place::Field(field), Ty::Name(name)) => {
+            let (fields, field) = match (&SCHEMA.def(name)?.shape, field.split_once('.')) {
+                (Shape::Record(fields), None) => (fields, field),
+                (Shape::Union(variants), Some((variant, field))) => {
+                    (&variants.iter().find(|v| v.name == variant)?.fields, field)
+                }
+                _ => return None,
+            };
+            Some(fields.iter().find(|f| f.name == field)?.ty.clone())
+        }
+        _ => None,
+    }
+}
+
+/// Hold `error`'s path to the grammar: each step is a field of the value the
+/// steps before it lead to, or an element of its list.
+fn path_is_of_the_grammar(error: &ReadError) -> Result<(), String> {
+    let mut at = Ty::Name("File".to_owned());
+    for (i, place) in error.path.iter().enumerate() {
+        while let Ty::Option(inner) = at {
+            at = *inner;
+        }
+        at = step(&at, *place)
+            .ok_or_else(|| format!("step {i} of {:?} is no step of a {at:?}", error.path))?;
+    }
+    Ok(())
+}
+
+/// Hold the reader's answer on `bytes` to the document's decoder and to the
+/// writer, and return it.
+fn check_bytes(bytes: &[u8]) -> Result<Result<File, ReadError>, String> {
+    let answer = read(bytes);
+    let of_the_grammar = decode_file(bytes).is_some();
+    match &answer {
+        Ok(file) => {
+            if !of_the_grammar {
+                return Err(format!("read {file:?} from no file of the grammar"));
+            }
+            if rewritten(file).as_deref() != Ok(bytes) {
+                return Err(format!("the wire of {file:?} is not what it was read from"));
+            }
+        }
+        Err(error) => {
+            path_is_of_the_grammar(error)?;
+            if matches!(error.why, Why::Malformed(_)) && of_the_grammar {
+                return Err(format!("a file of the grammar is refused: {error}"));
+            }
+        }
+    }
+    Ok(answer)
+}
+
+/// Hold `tree` to its wire: it is read back, and the wire is a file of the
+/// grammar at the tree's version.
+fn check_tree<V: Version>(
+    tree: &ImplFile<V>,
+    as_file: impl FnOnce(ImplFile<V>) -> File,
+) -> Result<Vec<u8>, String> {
+    let bytes = write(tree).map_err(|e| e.to_string())?;
+    let Some(value) = decode_file(&bytes) else {
+        return Err("the wire is no file of the document's grammar".to_owned());
+    };
+    if value.encoded() != bytes {
+        return Err("the document's encoder writes the tree otherwise".to_owned());
+    }
+    match read(&bytes) {
+        Ok(file) if file == as_file(tree.clone()) => {
+            assert_eq!(file.language(), V::LANGUAGE);
+            assert_eq!(file.print(), borzoi_print::print_impl_file(tree));
+            Ok(bytes)
+        }
+        Ok(other) => Err(format!("read back as another tree: {other:?}")),
+        Err(error) => Err(format!("not read back: {error}")),
+    }
+}
+
+/// `cases` cases, with no cap on the names a tree's leaves filter out
+/// (`super::generated` says why).
+fn config(cases: u32) -> ProptestConfig {
+    ProptestConfig {
+        cases,
+        max_local_rejects: u32::MAX,
+        ..ProptestConfig::default()
+    }
+}
+
+/// What stands at `at` in each wire near `bytes`: the byte left out, one put
+/// before it, and it changed in its lowest bit, in its top bit, and to each end
+/// of its range.
+fn near(bytes: &[u8], at: usize) -> Vec<Vec<u8>> {
+    let byte = bytes[at];
+    let put = |new: &[u8]| [&bytes[..at], new, &bytes[at + 1..]].concat();
+    let mut out = vec![put(&[]), put(&[0, byte]), put(&[1, byte])];
+    out.extend(
+        [byte ^ 1, byte ^ 0x80, 0, 0xff, byte.wrapping_add(1)]
+            .into_iter()
+            .filter(|new| *new != byte)
+            .map(|new| put(&[new])),
+    );
+    out
+}
+
+macro_rules! per_version {
+    ($($module:ident: $version:ident;)*) => {$(
+        mod $module {
+            use super::*;
+            use borzoi_print::version::$version;
+
+            proptest! {
+                #![proptest_config(config(128))]
+                #[test]
+                fn every_generated_tree_is_read_back(
+                    tree in super::super::generate::impl_file::<$version>()
+                ) {
+                    check_tree(&tree, File::$version).map_err(TestCaseError::fail)?;
+                }
+            }
+        }
+    )*};
+}
+
+per_version! {
+    v4_6: V4_6;
+    v4_7: V4_7;
+    v5_0: V5_0;
+    v6_0: V6_0;
+    v7_0: V7_0;
+    v8_0: V8_0;
+    v9_0: V9_0;
+    v10_0: V10_0;
+    v11_0: V11_0;
+    preview: Preview;
+}
+
+/// A tape long enough to draw a file of a few declarations.
+fn tape() -> impl Strategy<Value = Vec<u16>> {
+    prop::collection::vec(any::<u16>(), 0..160)
+}
+
+proptest! {
+    #![proptest_config(config(2048))]
+
+    /// The document is the whole of what a generator's author needs: a file
+    /// built from it is a tree or is refused for the tree's reason.
+    #[test]
+    fn every_file_of_the_grammar_is_a_tree_or_refused_by_one(tape in tape()) {
+        let bytes = Draw::new(&tape).file();
+        let _answer = check_bytes(&bytes).map_err(TestCaseError::fail)?;
+    }
+}
+
+proptest! {
+    #![proptest_config(config(64))]
+
+    /// Every byte of a wire, disturbed, and every length it could be cut to.
+    #[test]
+    fn a_disturbed_wire_is_answered_as_the_document_says(tape in tape()) {
+        let bytes = Draw::new(&tape).file();
+        for at in 0..bytes.len() {
+            let cut = check_bytes(&bytes[..at]).map_err(TestCaseError::fail)?;
+            prop_assert!(cut.is_err(), "the first {at} bytes of a wire are a wire");
+            for other in near(&bytes, at) {
+                let _answer = check_bytes(&other).map_err(TestCaseError::fail)?;
+            }
+        }
+    }
+}
+
+/// Adds each `Type.Variant` in `value` to `seen`.
+fn variants_in(value: &Value, ty: &Ty, seen: &mut BTreeSet<String>) {
+    let mut all = |values: &[Value], tys: &mut dyn Iterator<Item = &Ty>| {
+        values
+            .iter()
+            .zip(tys)
+            .for_each(|(v, ty)| variants_in(v, ty, seen));
+    };
+    match (value, ty) {
+        (Value::Option(Some(v)), Ty::Option(ty)) => {
+            all(std::slice::from_ref(v), &mut [&**ty].into_iter())
+        }
+        (Value::List(items), Ty::List(ty, _)) => all(items, &mut std::iter::repeat(&**ty)),
+        (_, Ty::Name(name)) => match (value, SCHEMA.def(name).map(|d| &d.shape)) {
+            (Value::Record(values), Some(Shape::Record(fields))) => {
+                all(values, &mut fields.iter().map(|f| &f.ty));
+            }
+            (Value::Variant(tag, values), Some(Shape::Union(variants))) => {
+                let variant = &variants[*tag];
+                all(values, &mut variant.fields.iter().map(|f| &f.ty));
+                seen.insert(format!("{name}.{}", variant.name));
+            }
+            _ => {}
+        },
+        _ => {}
+    }
+}
+
+/// The files drawn from the grammar are not refused before they are read: every
+/// variant of every type of the grammar is in one the reader takes.
+#[test]
+fn the_files_drawn_reach_every_variant_of_the_grammar() {
+    let mut wanted: BTreeSet<String> = BTreeSet::new();
+    for (name, def) in &SCHEMA.defs {
+        if let Shape::Union(variants) = &def.shape {
+            wanted.extend(variants.iter().map(|v| format!("{name}.{}", v.name)));
+        }
+    }
+    assert!(
+        wanted.len() > 100,
+        "the grammar has {} variants",
+        wanted.len()
+    );
+    let mut runner = TestRunner::deterministic();
+    let mut seen = BTreeSet::new();
+    let mut taken = 0;
+    const DRAWS: usize = 40_000;
+    for _ in 0..DRAWS {
+        let tape = tape().new_tree(&mut runner).expect("a tape").current();
+        let bytes = Draw::new(&tape).file();
+        if read(&bytes).is_ok() {
+            taken += 1;
+            let value = decode_file(&bytes).expect("a file of the grammar");
+            variants_in(&value, &Ty::Name("File".to_owned()), &mut seen);
+        }
+        if seen.len() == wanted.len() {
+            break;
+        }
+    }
+    let missed: Vec<_> = wanted.difference(&seen).collect();
+    assert!(
+        missed.is_empty(),
+        "{taken} of {DRAWS} files taken, none with {missed:?}"
+    );
+}
+
+/// The crate is written to the document it is held to, and a changed grammar is
+/// a changed schema.
+#[test]
+fn the_crate_names_the_documents_schema_and_depth() {
+    assert_eq!(
+        borzoi_print_wire::SCHEMA,
+        SCHEMA.digest,
+        "the grammar of docs/print-wire.md has changed: set `SCHEMA` in \
+         crates/print-wire/src/lib.rs to {:#018x}",
+        SCHEMA.digest
+    );
+    assert!(DOCUMENT.contains(&format!("at most {MAX_DEPTH} of them")));
+}
+
+/// A file of the grammar with `file` for its `ImplFile`, at `language`.
+fn file_bytes(language: &str, file: &str) -> Vec<u8> {
+    let mut out = SCHEMA.digest.to_le_bytes().to_vec();
+    schema::value("Language", language).encode(&mut out);
+    schema::value("ImplFile", file).encode(&mut out);
+    out
+}
+
+/// Each way of not being a file of the grammar, on a wire that fails in that way
+/// alone.
+#[test]
+fn each_malformed_wire_is_refused_for_its_own_reason() {
+    let good = file_bytes("Preview", "(AnonModule [(Expr (Const (Byte 7)))])");
+    assert!(read(&good).is_ok());
+    // The header is nine bytes; `AnonModule`, one declaration, `Expr`, `Const`
+    // and `Byte` are a byte each.
+    let value = 14;
+    assert_eq!(good[value..], [7]);
+    let with = |tail: &[u8]| [&good[..value], tail].concat();
+    let from = |start: usize, tail: &[u8]| [&good[..start], tail].concat();
+    let other_schema = [&(!SCHEMA.digest).to_le_bytes(), &good[8..]].concat();
+    // A list's length, in place of the one declaration's.
+    let claims = |length: &[u8]| from(10, length);
+    let most = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
+    let table = [
+        (Vec::new(), Malformed::Truncated),
+        (other_schema, Malformed::Schema(!SCHEMA.digest)),
+        (from(8, &[10]), Malformed::UnknownTag(10)),
+        (from(9, &[3]), Malformed::UnknownTag(3)),
+        (with(&[]), Malformed::Truncated),
+        (with(&[7, 0]), Malformed::Trailing),
+        // Seven in two bytes; sixty-five bits; and more bytes than sixty-four
+        // bits take.
+        (with(&[0x87, 0x00]), Malformed::Number),
+        (
+            with(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02]),
+            Malformed::Number,
+        ),
+        (with(&[0x80; 32]), Malformed::Number),
+        (with(&[0x80, 0x02]), Malformed::OutOfRange),
+        (claims(&most), Malformed::Truncated),
+        (claims(&[5, 1, 1, 1, 1]), Malformed::Truncated),
+        // `Expr (Name [])`, `Expr (Tuple [Null])`, and `Expr (Const (String …))`
+        // of a byte no UTF-8 text holds.
+        (from(11, &[1, 2, 0]), Malformed::TooFew),
+        (from(11, &[1, 8, 1, 1]), Malformed::TooFew),
+        (from(11, &[1, 0, 15, 1, 0xff]), Malformed::NotUtf8),
+    ];
+    for (bytes, why) in table {
+        let answer = check_bytes(&bytes).unwrap_or_else(|e| panic!("{bytes:?}: {e}"));
+        assert_eq!(
+            answer.map_err(|e| e.why),
+            Err(Why::Malformed(why)),
+            "{bytes:?}"
+        );
+    }
+}
+
+/// An error says what is wrong, and where by the grammar's names.
+#[test]
+fn an_error_names_the_value() {
+    let message = |bytes: &[u8]| read(bytes).expect_err("a wire refused").to_string();
+    let named_twice = "(AnonModule [(Expr Null) (Types [{[] - \"T\" [\"a\" \"a\"] (Slots [])}])])";
+    let bytes = file_bytes("Preview", named_twice);
+    assert_eq!(message(&bytes).split(" at ").count(), 2);
+    assert!(
+        message(&bytes).contains("file.AnonModule.decls[1].Types.defs[0].repr.Slots.slots"),
+        "{}",
+        message(&bytes)
+    );
+    let other = message(&[0; 8]);
+    assert!(
+        other.contains("0x0000000000000000") && other.contains(&format!("{:#018x}", SCHEMA.digest)),
+        "{other}"
+    );
+}

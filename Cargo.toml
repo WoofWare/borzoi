@@ -9,6 +9,7 @@ members = [
     "crates/nuget",
     "crates/oracle-harness",
     "crates/print",
+    "crates/print-wire",
     "crates/sema",
     "crates/spawn",
     "crates/verdict",
@@ -32,6 +33,7 @@ borzoi-msbuild = { path = "crates/msbuild" }
 borzoi-nuget = { path = "crates/nuget" }
 borzoi-oracle-harness = { path = "crates/oracle-harness" }
 borzoi-print = { path = "crates/print" }
+borzoi-print-wire = { path = "crates/print-wire" }
 borzoi-sema = { path = "crates/sema" }
 borzoi-spawn = { path = "crates/spawn" }
 borzoi-stats = { path = "tools/stats" }
