@@ -267,6 +267,30 @@ fn write_cases() -> Vec<Case> {
             property!("DefineConstants", "$(DefineConstants);; MINE ;;"),
         ),
         ten(
+            "write: a symbol glued to the list",
+            property!("DefineConstants", "$(DefineConstants)MINE"),
+        ),
+        ten(
+            "write: a comma for the semicolon",
+            property!("DefineConstants", "$(DefineConstants),MINE"),
+        ),
+        ten(
+            "write: an escaped semicolon beside the list",
+            property!("DefineConstants", "$(DefineConstants)%3bMINE"),
+        ),
+        ten(
+            "write: the list as a function's argument",
+            property!(
+                "DefineConstants",
+                "$([MSBuild]::ValueOrDefault('$(DefineConstants)', 'MINE'))"
+            ),
+        ),
+        ten(
+            "write: a function of the list after an append",
+            "<PropertyGroup><DefineConstants>$(DefineConstants);MINE</DefineConstants>\
+             <DefineConstants>$(DefineConstants.TrimStart('T'))</DefineConstants></PropertyGroup>",
+        ),
+        ten(
             "write: escaped spaces around a symbol",
             property!("DefineConstants", "$(DefineConstants);%20MINE%20"),
         ),

@@ -909,7 +909,10 @@ pub struct ParsedProject {
     /// consistent (if framework-define-free) view rather than a
     /// per-branch-corrupt one. A `$(DefineConstants)` append's own read is
     /// that view too: undefined in it, unless the walk has hidden content
-    /// that may have written it.
+    /// that may have written it. Only a read of the list as a whole
+    /// `;`-separated fragment is an append. Text beside the reference
+    /// (`$(DefineConstants)MINE`), or a function of the list, builds a symbol
+    /// out of the SDK's, which the view lacks, and doubts the list.
     ///
     /// **Accepted limitation — SDK-supplied defines are not modelled.** Because
     /// we never run SDK targets, the standard SDK F# defines (`DEBUG`/`TRACE`,
