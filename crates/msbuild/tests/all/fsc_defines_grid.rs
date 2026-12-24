@@ -302,6 +302,20 @@ fn write_cases() -> Vec<Case> {
             property!("DefineConstants", "$(DefineConstants.ToUpperInvariant())"),
         ),
         ten(
+            "write: an option after an escaped line break",
+            property!(
+                "DefineConstants",
+                "$(DefineConstants);MINE%0A--define:SECOND"
+            ),
+        ),
+        ten(
+            "write: a line break put in by a function",
+            property!(
+                "DefineConstants",
+                "$(DefineConstants.Replace('TRACE', 'MINE%0D--define:SECOND'))"
+            ),
+        ),
+        ten(
             "write: escaped spaces around a symbol",
             property!("DefineConstants", "$(DefineConstants);%20MINE%20"),
         ),

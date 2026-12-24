@@ -1083,6 +1083,11 @@ fn render_define_cause(cause: &DefineConstantsUncertaintyCause) -> String {
              `DefineConstants` in a build step I don't run"
                 .to_string()
         }
+        DefineConstantsUncertaintyCauseKind::LineBreakInSymbol => {
+            "a symbol in `DefineConstants` holds a line break, which fsc reads as the end of an \
+             argument"
+                .to_string()
+        }
     };
     with_origin(
         format!("the `#if` symbols may be wrong: {why}"),

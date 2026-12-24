@@ -2581,7 +2581,9 @@ impl<'r> State<'r> {
             // list already, by its own name.
             _ => !define_constants_uncertain,
         };
-        if rewritten {
+        // A possible rejection withdraws every read, this one's with them, and is
+        // the cause recorded below.
+        if rewritten && rejection.is_none() {
             define_constants_uncertain = true;
             define_constants_uncertainties.push(DefineConstantsUncertaintyCause {
                 kind: DefineConstantsUncertaintyCauseKind::DiagnosticTracingDisabled,
@@ -2662,6 +2664,20 @@ impl<'r> State<'r> {
             .get_ignoring_trust("DefineConstants")
             .map(crate::define_constants_from_escaped)
             .unwrap_or_default();
+        // The `Fsc` task hands fsc its arguments in a file read a line each, so
+        // a symbol holding a line break is no longer one symbol there, and what
+        // follows the break may be any option.
+        if define_constants
+            .iter()
+            .any(|symbol| symbol.contains(['\r', '\n']))
+        {
+            define_constants_uncertain = true;
+            define_constants_uncertainties.push(DefineConstantsUncertaintyCause {
+                kind: DefineConstantsUncertaintyCauseKind::LineBreakInSymbol,
+                span: 0..0,
+                origin: DiagnosticOrigin::Buffer,
+            });
+        }
         // Same rule, same reason: split the escaped value, decode each fragment.
         // The plural is consumed as a declared list whose TFM-invariant
         // intersection trusts no single branch (the `msbuild-trust-audit`

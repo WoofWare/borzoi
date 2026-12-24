@@ -792,17 +792,29 @@ fn compare_target_frameworks(parsed: &ParsedProject, msbuild: &MsbuildOutput) ->
     )
 }
 
+/// The evaluated list, in order. MSBuild reports it decoded, where an escaped
+/// `;` or space reads as one that separates or pads, so ours is split and
+/// trimmed as its text is: what an escape changes is not compared here
+/// (`fsc_defines_grid` builds both).
 fn compare_define_constants(parsed: &ParsedProject, msbuild: &MsbuildOutput) -> FacetReport {
-    let Verdict::Certain(defines) = parsed.define_constants() else {
-        return FacetReport::skipped(
-            "define_constants",
-            format!(
-                "define_constants_uncertain=true; {}",
-                diagnostics_summary(parsed)
-            ),
-        );
+    let defines = match parsed.define_constants() {
+        Verdict::Certain(defines) => defines,
+        Verdict::Unknown(causes) => {
+            let class = causes.first().map_or_else(
+                || "no recorded cause".to_string(),
+                |cause| variant_path(&format!("{:?}", cause.kind)),
+            );
+            return FacetReport::skipped(
+                "define_constants",
+                format!(
+                    "define_constants_uncertain=true; {}",
+                    diagnostics_summary(parsed)
+                ),
+            )
+            .classed(format!("decline(define_constants_uncertain: {class})"));
+        }
     };
-    let ours = defines.to_vec();
+    let ours = split_msbuild_list(&defines.join(";"));
     let theirs = split_msbuild_list(&msbuild.properties.define_constants);
     if ours == theirs {
         return FacetReport::matched("define_constants", format!("{} symbol(s)", ours.len()));
@@ -1694,6 +1706,37 @@ mod tests {
             &msbuild_with_define_constants(&["TRACE", "PROJECT", "DEBUG"]),
         );
         assert_eq!(report.status, FacetStatus::Matched);
+    }
+
+    /// What MSBuild reports decoded is compared as text, and a decline is
+    /// recorded by its first cause.
+    #[test]
+    fn define_constants_compare_as_decoded_text() {
+        let of = |value: &str, theirs: &str| {
+            let source = format!(
+                "<Project><PropertyGroup><DefineConstants>{value}</DefineConstants>\
+                 </PropertyGroup></Project>"
+            );
+            let parsed = parse_fsproj(
+                &borzoi_msbuild::ProjectFile::buffer(Path::new("/repo/proj/Demo.fsproj"), &source)
+                    .expect("a project path spelt as its full path"),
+                &HashMap::new(),
+                &HashMap::new(),
+            )
+            .expect("well-formed XML parses");
+            compare_define_constants(&parsed, &msbuild_with_define_constants(&[theirs])).outcome
+        };
+        assert_eq!(of("A;%20MINE%20", "A; MINE "), "match");
+        assert_eq!(of("A%3bB", "A;B"), "match");
+        assert_eq!(of("A%3bB", "A;C"), "DIVERGED");
+        assert_eq!(
+            of("$([System.String]::Copy('A'))", "A"),
+            "decline(define_constants_uncertain: Diagnostic(UnsupportedPropertyExpression))"
+        );
+        assert_eq!(
+            of("A%0AB", "A\nB"),
+            "decline(define_constants_uncertain: LineBreakInSymbol)"
+        );
     }
 
     /// An `Update` of the reference list is not modelled, so the evaluator

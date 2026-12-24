@@ -671,6 +671,9 @@ pub enum DefineConstantsUncertaintyCauseKind {
     /// SDK's targets then take `TRACE` out of the list before the compile, and
     /// may rewrite the rest of it.
     DiagnosticTracingDisabled,
+    /// A symbol of the list holds a line break (written `%0A`), where fsc reads
+    /// its arguments a line each: it is handed two arguments, not one symbol.
+    LineBreakInSymbol,
 }
 
 /// One concrete reason the captured package/framework reference set is not

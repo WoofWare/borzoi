@@ -387,3 +387,59 @@ fn a_list_diagnostic_tracing_is_taken_out_of_is_doubted() {
         assert_eq!(!parsed.define_constants_uncertain, certain, "{switch}");
     }
 }
+
+/// fsc reads its arguments a line each, so a symbol holding a line break is
+/// handed to it as two (`fsc_defines_grid` builds one): the list is doubted. An
+/// unescaped line break is layout, and is trimmed.
+#[test]
+fn a_symbol_holding_a_line_break_doubts_the_list() {
+    for (value, certain) in [
+        ("A%0A--define:B", false),
+        ("A%0D--define:B", false),
+        ("$(X.Replace('-', '%0A'))", false),
+        ("%0AA", false),
+        ("\nA;\r\nB\n", true),
+        // What ends a symbol fsc trims, a line break too.
+        ("A%0A", true),
+    ] {
+        let parsed = parse_project(
+            "<Project/>",
+            "<Project/>",
+            &[],
+            &[],
+            &format!(
+                "<PropertyGroup><X>A-B</X><DefineConstants>{value}</DefineConstants>\
+                 </PropertyGroup>"
+            ),
+        );
+        assert_eq!(!parsed.define_constants_uncertain, certain, "{value:?}");
+    }
+}
+
+/// A project MSBuild may reject has every read withdrawn, the tracing switch's
+/// with them, and is doubted for that alone.
+#[test]
+fn a_possible_rejection_is_not_laid_to_diagnostic_tracing() {
+    let parsed = parse_project(
+        "<Project/>",
+        "<Project/>",
+        &[],
+        &[],
+        &format!(
+            "<PropertyGroup><DisableDiagnosticTracing>false</DisableDiagnosticTracing><P>a</P>\
+             <R Condition=\"{UNDECIDED}\">$(P[10])</R><DefineConstants>MINE</DefineConstants>\
+             </PropertyGroup>"
+        ),
+    );
+    let causes: Vec<_> = parsed
+        .define_constants_uncertainties
+        .iter()
+        .map(|cause| &cause.kind)
+        .collect();
+    assert!(parsed.rejection.is_some(), "the premise: {causes:?}");
+    assert!(!causes.is_empty());
+    assert!(
+        !causes.contains(&&crate::DefineConstantsUncertaintyCauseKind::DiagnosticTracingDisabled),
+        "{causes:?}"
+    );
+}
