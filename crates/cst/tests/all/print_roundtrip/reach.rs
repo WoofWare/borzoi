@@ -399,6 +399,10 @@ fn expr_nodes<'a, V: Version>(e: &'a Expr<V>, f: Visit<'a, '_, V>) {
             expr_nodes(a, f);
             expr_nodes(b, f);
         }
+        Expr::Index { expr, index } => {
+            expr_nodes(expr, f);
+            expr_nodes(index, f);
+        }
         Expr::Cons { head, tail } => {
             expr_nodes(head, f);
             expr_nodes(tail, f);
@@ -642,6 +646,7 @@ fn annotates<V: Version>(e: &Expr<V>, name: &Ident, ty: &Type) -> bool {
         } => at(cond) || at(then_branch) || else_branch.as_deref().is_some_and(at),
         Expr::Sequential(a, b) => at(a) || at(b),
         Expr::Cons { head, tail } => at(head) || at(tail),
+        Expr::Index { expr, index } => at(expr) || at(index),
         Expr::TryFinally { body, finally } => at(body) || at(finally),
         Expr::While { cond, body } => at(cond) || at(body),
         Expr::Lazy(e) | Expr::Assert(e) | Expr::Do(e) => at(e),

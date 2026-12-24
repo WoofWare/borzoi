@@ -42,6 +42,7 @@ mod fantomas;
 mod gates;
 mod generate;
 mod head;
+mod index;
 mod lower;
 mod members;
 mod names;

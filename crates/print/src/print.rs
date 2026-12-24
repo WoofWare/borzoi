@@ -525,6 +525,15 @@ impl Printer {
                 self.out.push('.');
                 self.ident(field);
             }
+            // The index in parentheses, or F# reads a tuple's elements as an
+            // index each and `x = e` as the argument named `x`. The dot, as
+            // `(e)[i]` is an index only from F# 6.0.
+            Expr::Index { expr, index } => {
+                self.expr(expr);
+                self.out.push_str(".[");
+                self.expr(index);
+                self.out.push(']');
+            }
             Expr::Set { target, value } => {
                 self.long_ident(target);
                 self.out.push_str(" <- ");
@@ -1366,6 +1375,7 @@ fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
             .chain(else_branch.as_deref())),
         Expr::Sequential(a, b)
         | Expr::Cons { head: a, tail: b }
+        | Expr::Index { expr: a, index: b }
         | Expr::TryFinally {
             body: a,
             finally: b,
@@ -1678,6 +1688,30 @@ mod tests {
             arg: Box::new(name("b")),
         };
         assert_eq!(let_x(call), "let x = ((1).A (b))\n");
+    }
+
+    #[test]
+    fn an_index_is_in_parentheses_inside_its_brackets() {
+        let index = |expr, index| Expr::Index {
+            expr: Box::new(expr),
+            index: Box::new(index),
+        };
+        assert_eq!(
+            let_x(index(index(name("a"), name("b")), name("c"))),
+            "let x = (((a).[(b)]).[(c)])\n"
+        );
+        // A pair is one index, and a comparison no named argument.
+        let pair = Expr::Tuple(Vec2::new(name("b"), name("c"), Vec::new()));
+        assert_eq!(
+            let_x(index(name("a"), pair)),
+            "let x = ((a).[((b), (c))])\n"
+        );
+        // As an application's head, in parentheses.
+        let call = Expr::App {
+            func: Box::new(index(name("a"), name("b"))),
+            arg: Box::new(name("c")),
+        };
+        assert_eq!(let_x(call), "let x = (((a).[(b)]) (c))\n");
     }
 
     #[test]

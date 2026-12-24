@@ -1727,6 +1727,22 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
             })
             .boxed()
     }));
+    alts.push(rule(1, ty, sc, d, |ty, sc, d| {
+        let element = Box::new(ty.clone());
+        (
+            prop_oneof![Just(Ty::List(element.clone())), Just(Ty::Array(element))].prop_flat_map({
+                let sc = sc.clone();
+                move |of| expr::<V>(&of, &sc, d).prop_map(move |e| (e, type_of(&of)))
+            }),
+            expr::<V>(&Ty::Int, sc, d),
+        )
+            // Annotated, as an index needs its object's type fixed (FS0752).
+            .prop_map(|((e, ty), index)| Expr::Index {
+                expr: bx(Expr::Typed { expr: bx(e), ty }),
+                index: bx(index),
+            })
+            .boxed()
+    }));
     if !matches!(ty, Ty::Obj) {
         alts.push(rule(1, ty, sc, d, |ty, sc, d| {
             let t = type_of(ty);
@@ -1767,7 +1783,7 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                     })
                     .boxed()
             }));
-            alts.push(rule(2, ty, sc, d, |_, sc, d| method_call::<V>(sc, d)));
+            alts.push(rule(4, ty, sc, d, |_, sc, d| method_call::<V>(sc, d)));
             alts.push(rule(5, ty, sc, d, |_, sc, d| {
                 overloaded_by_arity::<V>(sc, d)
             }));

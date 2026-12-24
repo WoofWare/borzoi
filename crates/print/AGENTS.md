@@ -72,6 +72,16 @@ member's head is held (`print_roundtrip::head`, which both share).
 A record field's attributes are held by a closed list of what may stand before a
 field's name (`print_roundtrip::record_fields`), at the first and the last of a
 record's fields: which field each is on, and the check-level comparison below.
+An indexed get's index is one expression, in parentheses inside its brackets
+(`tree::Expr::Index`), as F# reads `e.[i, j]` as two indices and `e.[x = i]` as a
+named argument. `print_roundtrip::index` holds it to FCS: every get one or two
+spellings away from a plain one, over what is indexed, the index, and what stands
+before and after, as a member's head is held; and a list of uses of indexers that
+read their argument as a call does, to the check-level comparison and to the
+checker at every version.
+Which texts name an argument, in a get, a call or an attribute, is held there too:
+a table of the spellings of an equality (`x = e`, `(=) x e`, `?x = e`, `(x) = e`),
+over members that differ by whether it is read as one.
 The generator's patterns apply the
 prelude's three active patterns to arguments F# reads as expressions, each
 drawn for its parameter's type out of the scope around the whole pattern,

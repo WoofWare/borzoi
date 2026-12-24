@@ -22,7 +22,7 @@
 
 use borzoi_print::names::{
     EntityName, EntityPath, ExceptionName, Ident, IdentError, InfixOperator, LongIdent, Operator,
-    PrefixOperator, TyparName, UnionCaseName, ValueName, VarName,
+    PrefixOperator, TyparName, UnionCaseName, ValueName, VarName, is_active_pattern_spelling,
 };
 use borzoi_print::tree::{
     AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
@@ -1065,6 +1065,13 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
             [single] if Ident::new(single).is_err() => {
                 Expr::OpValue(Operator::new(single).map_err(|_| Decline("operator name"))?)
             }
+            // FCS parses a name as `SynExpr.Ident`. The names it parses as a
+            // path of one are an active pattern's, `(|X|_|)`; `x` in `?x`,
+            // whose `?` the normalised tree leaves out; and `global`, which is
+            // no name.
+            [single] if !is_active_pattern_spelling(single) => {
+                return decline("expr: an optional argument or `global`");
+            }
             _ => Expr::Name(long_ident(path)?),
         },
         N::Tuple {
@@ -1151,6 +1158,7 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
             }
             acc
         }
+        N::DotIndexedGet { object, index } => index_get(object, index)?,
         N::IfThenElse {
             condition,
             then_branch,
@@ -1334,6 +1342,28 @@ fn annotated<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
     Ok(read)
 }
 
+/// `object.[index]`, where F#'s checker reads `index` as one index. Bare, it
+/// reads a tuple's elements as an index each, and `x = e` as an argument named
+/// `x` where the index is a member's; in parentheses, either is one index.
+fn index_get<V: Version>(object: &NormalisedExpr, index: &NormalisedExpr) -> L<Expr<V>> {
+    if matches!(
+        index,
+        NormalisedExpr::Tuple {
+            is_struct: false,
+            ..
+        }
+    ) {
+        return decline("expr: several indices");
+    }
+    if named_argument(index).is_some() {
+        return decline("expr: a named index");
+    }
+    Ok(Expr::Index {
+        expr: Box::new(expr(object)?),
+        index: Box::new(expr(index)?),
+    })
+}
+
 /// `func` written before `arg`: a computation expression when `arg` is its
 /// braces, and otherwise an [`application`].
 fn juxtaposition<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Expr<V>> {
@@ -1423,33 +1453,37 @@ fn argument_list(arg: &NormalisedExpr) -> Option<&[NormalisedExpr]> {
     }
 }
 
-/// `x = e` with `x` a bare name: in an argument list, the argument named `x`.
-fn named_argument(e: &NormalisedExpr) -> Option<(&str, &NormalisedExpr)> {
+/// `x = e` with `x` a single name out of parentheses, as `x` and `e`: in an
+/// argument list, the argument named `x`.
+///
+/// Read as F#'s checker reads it (`IsNamedArg` in its `CheckExpressions.fs`),
+/// by the names alone: `(=) x e` and `op_Equality x e` name an argument as `x =
+/// e` does, and `?x = e` names an optional one.
+fn named_argument(e: &NormalisedExpr) -> Option<(&NormalisedExpr, &NormalisedExpr)> {
     use NormalisedExpr as N;
     let N::App {
-        is_infix: false,
-        bracket_indexer: false,
-        func,
-        arg: value,
-        ..
+        func, arg: value, ..
     } = e
     else {
         return None;
     };
     let N::App {
-        is_infix: true,
-        bracket_indexer: false,
-        func: op,
-        arg: lhs,
-        ..
+        func: op, arg: lhs, ..
     } = &**func
     else {
         return None;
     };
-    match (&**op, &**lhs) {
-        (N::LongIdent(op), N::Ident(name)) if op.as_slice() == ["="] => Some((name, value)),
-        _ => None,
-    }
+    let is_equals = match &**op {
+        N::LongIdent(op) => op.as_slice() == ["="],
+        N::Ident(op) => op == "op_Equality",
+        _ => false,
+    };
+    let is_single = match &**lhs {
+        N::Ident(_) => true,
+        N::LongIdent(path) => path.len() == 1,
+        _ => false,
+    };
+    (is_equals && is_single).then_some((&**lhs, &**value))
 }
 
 /// An argument list's elements as [`Args`].
@@ -1458,7 +1492,8 @@ fn args<V: Version>(elements: &[NormalisedExpr]) -> L<Args<V>> {
     let mut named = Vec::new();
     for e in elements {
         match named_argument(e) {
-            Some((name, value)) => named.push((ident(name)?, expr(value)?)),
+            Some((NormalisedExpr::Ident(name), value)) => named.push((ident(name)?, expr(value)?)),
+            Some(_) => return decline("expr: an optional argument"),
             None if named.is_empty() => positional.push(expr(e)?),
             None => return decline("expr: positional argument after a named one"),
         }
@@ -1878,7 +1913,6 @@ fn expr_kind(e: &NormalisedExpr) -> &'static str {
         N::App { .. } => "expr: indexer application",
         N::AdjacentListApp(_) => "expr: application to an adjacent list",
         N::Dynamic { .. } => "expr: dynamic",
-        N::DotIndexedGet { .. } => "expr: dot indexed get",
         N::IndexRange { .. } => "expr: index range",
         N::IndexFromEnd { .. } => "expr: index from end",
         N::AddressOf { .. } => "expr: address of",
