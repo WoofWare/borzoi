@@ -18,7 +18,8 @@
 //! The first root is the host root, `$DOTNET_ROOT`, with a launcher and
 //! hostfxr of its own, and the real build is started with its launcher. A
 //! pick in the second root is committed too, as that launcher runs it (#1664),
-//! where the second root holds the runtime the host runs it on.
+//! where the second root could run it by itself: it has a launcher of its own
+//! too, and a runtime.
 #![cfg(unix)]
 
 use std::os::unix::fs::symlink;
@@ -176,7 +177,10 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
         let case = base.join(format!("case{index}"));
         let host = case.join("first");
         write_root(&real, &host, *first, "first");
-        write_root(&real, &case.join("second"), *second, "second");
+        let other = case.join("second");
+        write_root(&real, &other, *second, "second");
+        std::fs::remove_file(other.join("dotnet")).unwrap();
+        common::hostfxr::own_launcher(&other.join("dotnet"));
         // The host's own launcher in place of the link to the devshell's,
         // which runs from the devshell's install; a copy that holds no
         // install gets the devshell's hostfxr too.
@@ -227,7 +231,7 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
             other => {
                 println!("{first:?}, {second:?}: we decline: {other:?}");
                 if !matches!(&other, Err(SdkResolveError::UnsupportedLayout { reason })
-                    if reason.contains("runs on the runtime"))
+                    if reason.contains("run it by itself"))
                 {
                     failures.push(format!(
                         "{first:?}, {second:?}: declines for another reason: {other:?}"

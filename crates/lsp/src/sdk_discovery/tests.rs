@@ -1214,7 +1214,7 @@ fn relative_entry_wins_over_host_when_both_satisfy() {
         let resolved = disc.resolve("Microsoft.NET.Sdk", &Observer::new());
         assert!(
             matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
-                if reason.contains("runs on the runtime") && reason.contains(why)),
+                if reason.contains("run it by itself") && reason.contains(why)),
             "{why}: {resolved:?}"
         );
     };

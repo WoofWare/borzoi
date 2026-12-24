@@ -65,16 +65,18 @@
 //! install's SDKs (#1622). So hostfxr's answer is those builds' too.
 //!
 //! The pick may lie in another root than R, one a `global.json`'s `sdk.paths`
-//! lists: R's launcher runs it all the same (#1664), but on that root's own
-//! .NET runtime, as the host takes the runtime from the directory two levels
-//! above the SDK it resolves (#1295). A root without one runs no build. So such
-//! a pick is committed only where its root holds the runtime version the SDK
-//! names in its `dotnet.runtimeconfig.json`, which is the one it ships with,
-//! beside none that the host might choose instead and not run
-//! (`runs_on_a_runtime_of`), and the build environment sets nothing that can put
-//! a build on another runtime. Where the root holds only a newer version, a build may start by rolling forward, and
-//! discovery declines. R's own runtime is not asked about: R is the install the
-//! user's own `dotnet` runs from.
+//! lists, and R's launcher runs it all the same (#1664). But the host takes the
+//! runtime from the directory two levels above the SDK it resolves (#1295), not
+//! from R, and the processes a build starts in turn run from the install the SDK
+//! lies in. So such a pick is committed only where that install could run the SDK
+//! by itself (`runs_outside_the_host_install`): it has a `dotnet` of its own, a
+//! hostfxr, and the runtime version the SDK names in its
+//! `dotnet.runtimeconfig.json`, which is the one it ships with, beside none that
+//! the host might choose instead and not run. What `dotnet-install` lays out is
+//! such an install. Nor may the build environment set a variable that can put a
+//! build on another runtime. Where the install holds only a newer runtime, a
+//! build may run by rolling forward, and discovery declines. R's own runtime is
+//! not asked about: R is the install the user's own `dotnet` runs from.
 //!
 //! The answer is a read like any other: an evaluation that commits, or
 //! declines, through it records the question and the answer
@@ -786,8 +788,9 @@ impl SdkDiscovery {
     ///
     /// The root's pick is committed only where the host's launcher runs from
     /// the host root, the host's hostfxr resolves the pick, and a pick in
-    /// another root has a runtime there to run on (`Self::confirm`, the
-    /// module's host cross-check); otherwise the name declines. Under
+    /// another root lies in an install that can run it by itself
+    /// (`Self::confirm`, the module's host cross-check); otherwise the name
+    /// declines. Under
     /// [`HostfxrHelper::Unset`] a pick panics there.
     ///
     /// Every file-system query goes through `observer`, the evaluation's
@@ -941,13 +944,7 @@ impl SdkDiscovery {
         observer: &Observer,
     ) -> Option<workloads::ProcessArchitecture> {
         let muxer = self.host_root.as_ref()?.join(DOTNET_BIN);
-        let header = borzoi_msbuild::observed::read_prefix(
-            observer,
-            &muxer,
-            workloads::EXECUTABLE_HEADER_BYTES,
-        )
-        .ok()?;
-        workloads::ProcessArchitecture::of_executable(&header)
+        architecture_of(&muxer, observer).ok()?
     }
 
     /// Whether the host root's hostfxr resolves `picked`, the SDK directory
@@ -956,8 +953,8 @@ impl SdkDiscovery {
     /// `Ok` where the host root's launcher runs from it
     /// ([`launcher_runs_from`]), hostfxr's answer is a success naming exactly
     /// `realpath(root/sdk)/<picked's name>`, once, and, where `root` is
-    /// another install than the host's, it holds the runtime the SDK runs on
-    /// ([`runs_on_a_runtime_of`]) and the build environment sets none of
+    /// another install than the host's, that one can run the SDK by itself
+    /// ([`runs_outside_the_host_install`]) and the build environment sets none of
     /// [`RUNTIME_VARIABLES`]; otherwise `UnsupportedLayout`, logged with
     /// the reason. The answer is asked through `observer`, which records it
     /// with the question, as are the reads that choose the question, those of
@@ -1054,33 +1051,34 @@ impl SdkDiscovery {
                 expected.display()
             ));
         }
-        // The host runs the SDK on a runtime of the directory two levels above
-        // it, which is another install than R's where `sdk.paths` lists one.
+        // Another install than R's, where `sdk.paths` lists one, has to run the
+        // SDK itself.
         if host_install.as_deref() == Some(install) {
             return Ok(());
         }
-        let starts = match &self.runtime_variable {
+        let runs = match &self.runtime_variable {
             Some(SetVariable { name, value }) => Err(format!(
                 "the build environment sets {name}={value}, which can put a build on another \
                  runtime, or on none"
             )),
-            None => runs_on_a_runtime_of(
+            None => runs_outside_the_host_install(
                 install,
                 picked,
                 self.build_process_architecture(observer),
                 observer,
             ),
         };
-        starts.map_err(|why| {
+        runs.map_err(|why| {
             crate::log_warn!(
-                "SDK discovery declines its pick: no build of it was seen to start",
+                "SDK discovery declines its pick: its install was not seen to run it",
+                install = install.display(),
                 picked = picked.display(),
                 reason = why
             );
             SdkResolveError::UnsupportedLayout {
                 reason: format!(
-                    "a build of the SDK {} runs on the runtime of the .NET install it was picked \
-                     in, {}, and {why}",
+                    "the SDK {} was picked in {}, another .NET install than the host's, which \
+                     was not seen to run it by itself: {why}",
                     picked.display(),
                     install.display()
                 ),
@@ -1106,15 +1104,7 @@ impl SdkDiscovery {
             .host_root
             .as_deref()
             .ok_or("discovery named no install root whose hostfxr to ask")?;
-        let fxr = root.join("host").join("fxr");
-        let entries = observed::read_dir(observer, &fxr)
-            .map_err(|failure| format!("{} cannot be listed: {failure}", fxr.display()))?
-            .into_iter()
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|failure| format!("{} cannot be listed whole: {failure}", fxr.display()))?;
-        let chosen = choose_hostfxr(entries.iter().map(|entry| entry.name.as_os_str()))
-            .map_err(|why| format!("{}: {why}", fxr.display()))?;
-        let library = fxr.join(chosen).join(HOSTFXR_LIBRARY);
+        let library = hostfxr_of(root, observer)?;
         let working_dir =
             observed::canonicalize(observer, &self.project_dir).map_err(|failure| {
                 format!("{} does not resolve: {failure}", self.project_dir.display())
@@ -1404,7 +1394,7 @@ fn launcher_runs_from(root: &Path, observer: &Observer) -> Result<PathBuf, Strin
 const NETCORE_APP: &str = "Microsoft.NETCore.App";
 
 /// The environment variables that can put a build on another runtime than the
-/// one [`runs_on_a_runtime_of`] finds, or on none: those by which the host
+/// one [`runs_outside_the_host_install`] finds, or on none: those by which the host
 /// chooses among an install's runtimes (every one its framework resolver and its
 /// reader of `runtimeconfig.json` read), and the one that has the CLI run
 /// MSBuild in a process of its own, which can run on the host root's runtimes.
@@ -1416,53 +1406,84 @@ const RUNTIME_VARIABLES: [&str; 5] = [
     "DOTNET_ROLL_FORWARD_TO_PRERELEASE",
 ];
 
-/// `Ok` where the host, whose launcher is of `architecture` and with none of
-/// [`RUNTIME_VARIABLES`] set, starts the SDK `picked` on a runtime of `install`,
-/// the .NET install it takes the SDK's runtime from; otherwise why that was not
-/// seen.
+/// `Ok` where a build of the SDK `picked` that the host root's launcher, of
+/// `architecture`, starts runs throughout, none of [`RUNTIME_VARIABLES`] set;
+/// otherwise why that was not seen. `picked_in` is the root it was picked in,
+/// another install than the host's, by its real path.
 ///
-/// The host reads the version V from the SDK's `dotnet.runtimeconfig.json`,
-/// lists `install/shared/Microsoft.NETCore.App`, and chooses V or a newer
-/// version from the list, passing over one that has no `.deps.json`. It then
-/// reads that file and loads the version's own library into the launcher's
-/// process. So the SDK starts where the directory lists whole, V is in it, and
-/// every version in it that has a `.deps.json` has one that reads, and a library
-/// of `architecture`: whichever the host chooses then runs. The host could
-/// choose no other entry.
-///
-/// What a version's directory holds besides is trusted, as an SDK's is
-/// (`borzoi_msbuild::running_sdk_dir`), and so is that it was built for this
-/// platform's C library. Without V, the host may still roll forward to a newer
-/// version, which is not modelled.
-fn runs_on_a_runtime_of(
-    install: &Path,
+/// The host starts the SDK on a runtime of `picked_in`. The processes a build
+/// starts in turn (MSBuild's worker nodes, a static-graph restore) are started
+/// with the `dotnet` two levels above the SDK's own directory, on that install's
+/// runtimes. That install is `picked_in` but where a link leads from it to the
+/// SDK. So it must be able to run the SDK by itself: its `dotnet` runs from it
+/// ([`launcher_runs_from`]), beside a hostfxr; and both installs must hold a
+/// runtime for the SDK ([`holds_a_runtime`]).
+fn runs_outside_the_host_install(
+    picked_in: &Path,
     picked: &Path,
     architecture: Option<workloads::ProcessArchitecture>,
     observer: &Observer,
 ) -> Result<(), String> {
     use borzoi_msbuild::observed;
-    use std::io::ErrorKind;
     let architecture =
         architecture.ok_or("the architecture of the host's own `dotnet` cannot be said")?;
+    let lies_in = picked
+        .ancestors()
+        .nth(2)
+        .ok_or("the SDK lies in no .NET install")?;
+    let lies_in = launcher_runs_from(lies_in, observer)?;
+    is_built_for(architecture, &lies_in.join(DOTNET_BIN), observer)?;
+    is_built_for(architecture, &hostfxr_of(&lies_in, observer)?, observer)?;
+
     let config = picked.join("dotnet.runtimeconfig.json");
     let text = observed::read_to_string(observer, &config).map_err(|failure| {
         format!(
-            "which version it needs cannot be said: {} cannot be read: {failure}",
+            "which runtime it needs cannot be said: {} cannot be read: {failure}",
             config.display()
         )
     })?;
     let version = named_runtime(&text).ok_or_else(|| {
         format!(
-            "which version it needs cannot be said: {} does not name one of {NETCORE_APP}",
+            "which runtime it needs cannot be said: {} does not name one of {NETCORE_APP}",
             config.display()
         )
     })?;
+    holds_a_runtime(picked_in, &version, architecture, observer)?;
+    if picked_in != lies_in {
+        holds_a_runtime(&lies_in, &version, architecture, observer)?;
+    }
+    Ok(())
+}
+
+/// `Ok` where the host, whose launcher is of `architecture`, runs an SDK that
+/// names the runtime `version` on one of `install`'s; otherwise why that was not
+/// seen.
+///
+/// The host lists `install/shared/Microsoft.NETCore.App`, and chooses `version`
+/// or a newer one from the list, passing over one that has no `.deps.json`. It
+/// then reads that file and loads the chosen one's own library into the
+/// launcher's process. So the SDK runs where the directory lists whole,
+/// `version` is in it, and every entry that has a `.deps.json` has one that
+/// reads, and a library of `architecture`: whichever the host chooses then runs.
+///
+/// What a version's directory holds besides is trusted, as an SDK's is
+/// (`borzoi_msbuild::running_sdk_dir`), and so is that it was built for this
+/// platform's C library. Without `version`, the host may still roll forward to
+/// a newer one, which is not modelled.
+fn holds_a_runtime(
+    install: &Path,
+    version: &str,
+    architecture: workloads::ProcessArchitecture,
+    observer: &Observer,
+) -> Result<(), String> {
+    use borzoi_msbuild::observed;
+    use std::io::ErrorKind;
     let runtimes = install.join("shared").join(NETCORE_APP);
     let listed = observed::read_dir(observer, &runtimes)
         .and_then(|entries| entries.into_iter().collect::<Result<Vec<_>, _>>())
         .map_err(|failure| {
             format!(
-                "it needs the version {version}, which was not seen there: {} cannot be listed: \
+                "it needs the runtime {version}, which was not seen there: {} cannot be listed: \
                  {failure}",
                 runtimes.display()
             )
@@ -1470,16 +1491,10 @@ fn runs_on_a_runtime_of(
     let mut holds_it = false;
     for entry in listed {
         let runtime = runtimes.join(&entry.name);
-        let does_not_run = |why: String| {
-            Err(format!(
-                "the host may choose {}, which was not seen to run: {why}",
-                runtime.display()
-            ))
-        };
         // One byte: that it is a regular file and can be read.
         let deps = runtime.join(format!("{NETCORE_APP}.deps.json"));
         match observed::read_prefix(observer, &deps, 1) {
-            Ok(_) => {}
+            Ok(_) => is_built_for(architecture, &runtime.join(HOSTPOLICY_LIBRARY), observer)?,
             Err(failure)
                 if matches!(
                     failure.kind(),
@@ -1489,31 +1504,66 @@ fn runs_on_a_runtime_of(
                 continue;
             }
             Err(failure) => {
-                return does_not_run(format!("{} cannot be read: {failure}", deps.display()));
+                return Err(format!("{} cannot be read: {failure}", deps.display()));
             }
         }
-        let library = runtime.join(HOSTPOLICY_LIBRARY);
-        let built_for =
-            observed::read_prefix(observer, &library, workloads::EXECUTABLE_HEADER_BYTES)
-                .map(|header| workloads::ProcessArchitecture::of_executable(&header));
-        if built_for != Ok(Some(architecture)) {
-            return does_not_run(format!(
-                "{} is not seen to be of the architecture of the host's `dotnet`, {}: \
-                 {built_for:?}",
-                library.display(),
-                architecture.name()
-            ));
-        }
-        holds_it |= entry.name == version.as_str();
+        holds_it |= entry.name == version;
     }
     if holds_it {
         Ok(())
     } else {
         Err(format!(
-            "it needs the version {version}, which was not seen there: {} holds no such runtime",
+            "it needs the runtime {version}, which was not seen there: {} does not hold it",
             runtimes.display()
         ))
     }
+}
+
+/// `Ok` where the header of the executable or library at `path` says it is of
+/// `architecture`; otherwise what it says, or why it cannot be read.
+fn is_built_for(
+    architecture: workloads::ProcessArchitecture,
+    path: &Path,
+    observer: &Observer,
+) -> Result<(), String> {
+    let of = architecture_of(path, observer)
+        .map_err(|failure| format!("{} cannot be read: {failure}", path.display()))?;
+    if of == Some(architecture) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} is not seen to be of the architecture of the host's `dotnet`, {}: {}",
+            path.display(),
+            architecture.name(),
+            of.map_or("its header does not say", |of| of.name())
+        ))
+    }
+}
+
+/// The architecture the header of the executable or library at `path` names, if
+/// it settles one ([`workloads::ProcessArchitecture::of_executable`]).
+fn architecture_of(
+    path: &Path,
+    observer: &Observer,
+) -> Result<Option<workloads::ProcessArchitecture>, borzoi_msbuild::observed::Failure> {
+    borzoi_msbuild::observed::read_prefix(observer, path, workloads::EXECUTABLE_HEADER_BYTES)
+        .map(|header| workloads::ProcessArchitecture::of_executable(&header))
+}
+
+/// The hostfxr library the launcher of `install` loads: the highest version's
+/// among `install/host/fxr`'s entries, whether or not it is there; or why none
+/// is chosen.
+fn hostfxr_of(install: &Path, observer: &Observer) -> Result<PathBuf, String> {
+    use borzoi_msbuild::observed;
+    let fxr = install.join("host").join("fxr");
+    let entries = observed::read_dir(observer, &fxr)
+        .map_err(|failure| format!("{} cannot be listed: {failure}", fxr.display()))?
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|failure| format!("{} cannot be listed whole: {failure}", fxr.display()))?;
+    let chosen = choose_hostfxr(entries.iter().map(|entry| entry.name.as_os_str()))
+        .map_err(|why| format!("{}: {why}", fxr.display()))?;
+    Ok(fxr.join(chosen).join(HOSTFXR_LIBRARY))
 }
 
 /// The version of [`NETCORE_APP`] that `config`, an SDK's

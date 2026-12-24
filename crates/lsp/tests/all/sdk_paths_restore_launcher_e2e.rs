@@ -66,27 +66,13 @@ struct Case {
 
 /// Every case, with its verdict. The pick is the host's where the host is
 /// listed first and holds an SDK; otherwise it is `alt`'s, which the host
-/// root's launcher runs whatever `alt`'s launcher is, on `alt`'s own runtime:
-/// it declines where `alt` has none, and the restore does not run.
+/// root's launcher runs on `alt`'s own runtime. It commits where `alt` could run
+/// it by itself, with a launcher of its own and a runtime.
 const CASES: [Case; 8] = [
     Case {
         host_first: true,
         host_holds_an_sdk: true,
         alt_launcher: Launcher::LinkToDevshell,
-        alt_holds_a_runtime: true,
-        verdict: Verdict::Commits,
-    },
-    Case {
-        host_first: true,
-        host_holds_an_sdk: false,
-        alt_launcher: Launcher::LinkToDevshell,
-        alt_holds_a_runtime: true,
-        verdict: Verdict::Commits,
-    },
-    Case {
-        host_first: true,
-        host_holds_an_sdk: false,
-        alt_launcher: Launcher::Absent,
         alt_holds_a_runtime: true,
         verdict: Verdict::Commits,
     },
@@ -105,24 +91,38 @@ const CASES: [Case; 8] = [
         verdict: Verdict::Declines,
     },
     Case {
+        host_first: true,
+        host_holds_an_sdk: false,
+        alt_launcher: Launcher::LinkToDevshell,
+        alt_holds_a_runtime: true,
+        verdict: Verdict::Declines,
+    },
+    Case {
+        host_first: true,
+        host_holds_an_sdk: false,
+        alt_launcher: Launcher::Absent,
+        alt_holds_a_runtime: true,
+        verdict: Verdict::Declines,
+    },
+    Case {
+        host_first: false,
+        host_holds_an_sdk: true,
+        alt_launcher: Launcher::Own,
+        alt_holds_a_runtime: true,
+        verdict: Verdict::Commits,
+    },
+    Case {
         host_first: false,
         host_holds_an_sdk: true,
         alt_launcher: Launcher::LinkToDevshell,
         alt_holds_a_runtime: true,
-        verdict: Verdict::Commits,
+        verdict: Verdict::Declines,
     },
     Case {
         host_first: false,
         host_holds_an_sdk: true,
         alt_launcher: Launcher::Absent,
         alt_holds_a_runtime: true,
-        verdict: Verdict::Commits,
-    },
-    Case {
-        host_first: false,
-        host_holds_an_sdk: true,
-        alt_launcher: Launcher::Absent,
-        alt_holds_a_runtime: false,
         verdict: Verdict::Declines,
     },
 ];
@@ -227,8 +227,11 @@ fn sdk_version_run(dotnet: &Path, dir: &Path) -> Result<String, String> {
 /// the project runs the NuGet of the SDK discovery committed; and discovery
 /// commits or declines as pinned. A decline leaves no root to read reference
 /// packs from (`Workspace::dotnet_root_for_project`), so the LSP runs no
-/// restore; the host root's launcher, which would start it, says there that it
-/// finds no runtime, and in every other case that it runs the committed SDK.
+/// restore. The host root's launcher, which would start it, finds no runtime
+/// where `alt` has none, and starts the picked SDK in every other case, so of a
+/// decline for `alt`'s launcher it says nothing: what goes wrong there is a
+/// process the SDK starts in turn
+/// ([`a_restore_runs_an_sdk_of_another_release_than_the_host_s`]).
 /// Every case is run before any failure is reported.
 #[test]
 fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
@@ -297,21 +300,19 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
                 .expect("discovery")
                 .resolve("Microsoft.NET.Sdk", &Observer::new());
             if !matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
-                if reason.contains("runs on the runtime"))
+                if reason.contains("run it by itself"))
             {
                 failures.push(format!(
-                    "{case:?}: declines for another reason than the runtime the pick runs on: \
-                     {resolved:?}"
+                    "{case:?}: declines for another reason than what `alt` lacks: {resolved:?}"
                 ));
             }
         }
         // The SDK the host root's launcher starts there, or that it finds no
         // runtime to start it on.
         let started = sdk_version_run(&host.join("dotnet"), &project_dir);
-        let as_pinned = match (case.verdict, &started) {
-            (Verdict::Commits, Ok(version)) => version == low,
-            (Verdict::Declines, Err(says)) => says.contains(NO_RUNTIME_FOUND),
-            _ => false,
+        let as_pinned = match &started {
+            Ok(version) => case.alt_holds_a_runtime && version == low,
+            Err(says) => !case.alt_holds_a_runtime && says.contains(NO_RUNTIME_FOUND),
         };
         if !as_pinned {
             failures.push(format!("{case:?}: the host root's launcher: {started:?}"));
@@ -331,10 +332,10 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
                 ));
             }
             // Where the host is listed first, the NuGet tells launchers
-            // apart: the same restore started with the devshell's launcher,
-            // `alt`'s, runs the devshell's highest SDK. Where `alt` is, every
-            // launcher runs `alt`'s.
-            if matches!(case.alt_launcher, Launcher::LinkToDevshell) {
+            // apart: the same restore started with the devshell's launcher runs
+            // the devshell's highest SDK. Where `alt` is, every launcher runs
+            // `alt`'s.
+            {
                 let elsewhere = restore_to_scratch(
                     &project,
                     root,
@@ -360,9 +361,39 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// What a restore of `project` by static graph says where it fails, started with
+/// `dotnet`: one that starts a process in turn, with the `dotnet` beside the SDK.
+fn static_graph_restore(dotnet: &Path, project: &Path, no_source: &Path) -> Result<(), String> {
+    let mut source = std::ffi::OsString::from("-p:RestoreSources=");
+    source.push(no_source);
+    let mut cmd = std::process::Command::new(dotnet);
+    cmd.current_dir(project.parent().unwrap())
+        .env_remove("DOTNET_ROOT")
+        .env("DOTNET_CLI_USE_MSBUILD_SERVER", "0")
+        .args([
+            "restore",
+            "-nologo",
+            "-p:RestoreUseStaticGraphEvaluation=true",
+        ])
+        .arg(source);
+    let out = borzoi_spawn::BoundedCommand::new(cmd)
+        .timeout(std::time::Duration::from_secs(300))
+        .run()
+        .expect("dotnet restore finishes before its deadline");
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err([out.stdout, out.stderr]
+            .map(|text| String::from_utf8_lossy(&text).into_owned())
+            .concat())
+    }
+}
+
 /// An SDK of another .NET release than the host root's, in `alt` with its own
 /// runtime, which the host root lacks: discovery commits it, and the on-demand
-/// restore, started with the host root's launcher, runs its NuGet. Where the
+/// restore, started with the host root's launcher, runs its NuGet. Without a
+/// `dotnet` of `alt`'s own, discovery declines: a project that restores by
+/// static graph then fails to, though the SDK itself starts. Where the
 /// environment has the CLI run MSBuild in a process of its own, discovery
 /// declines: SDK 8 starts that process on the host root's runtimes, and it finds
 /// none it can run on.
@@ -393,7 +424,8 @@ fn a_restore_runs_an_sdk_of_another_release_than_the_host_s() {
         let dir = base.join(&version);
         let host = dir.join("host");
         install(&real, &host, None, Launcher::Own);
-        install(&other, &dir.join("alt"), Some(&version), Launcher::Absent);
+        let alt = dir.join("alt");
+        install(&other, &alt, Some(&version), Launcher::Own);
         let project = write_project(&dir, r#"["../alt", "$host$"]"#, &format!("net{major}.0"));
 
         let env = crate::common::hostfxr::checked(env(&host));
@@ -415,6 +447,27 @@ fn a_restore_runs_an_sdk_of_another_release_than_the_host_s() {
             .map(|identity| identity.as_str().to_owned());
         let theirs = nuget_commands_identity(&picked.join("NuGet.Commands.dll")).unwrap();
         assert_eq!(ran.as_deref(), Some(theirs.as_str()), "SDK {version}");
+
+        let launcher = host.join("dotnet");
+        let no_source = dir.join("no-source");
+        std::fs::create_dir_all(&no_source).unwrap();
+        let by_static_graph = || static_graph_restore(&launcher, &project, &no_source);
+        assert_eq!(by_static_graph(), Ok(()), "SDK {version}");
+        std::fs::remove_file(alt.join("dotnet")).unwrap();
+        let resolved = SdkDiscovery::for_project(&project, &env, &Observer::new())
+            .expect("discovery")
+            .resolve("Microsoft.NET.Sdk", &Observer::new());
+        assert!(
+            matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
+                if reason.contains("run it by itself")),
+            "SDK {version}, no `alt/dotnet`: {resolved:?}"
+        );
+        assert_eq!(
+            sdk_version_run(&launcher, project.parent().unwrap()).as_deref(),
+            Ok(version.as_str())
+        );
+        assert!(by_static_graph().is_err(), "SDK {version}, no `alt/dotnet`");
+        own_launcher(&alt.join("dotnet"));
 
         const OUT_OF_PROCESS: &str = "DOTNET_CLI_RUN_MSBUILD_OUTOFPROC";
         let mut out_of_process = env.clone();

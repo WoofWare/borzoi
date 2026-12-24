@@ -39,11 +39,13 @@ another install's (#1620). Every build the LSP runs is started with that
 launcher or not at all (`sdk_discovery::HostLauncher`), whichever root the
 project's reference packs are read from (#1622). A pick in another
 `sdk.paths` root is committed too, as that launcher runs it (#1664), but only
-where that root holds the .NET runtime the SDK names: the host runs the SDK on
-the runtime of the root it was picked in, never on the host root's (#1295). A
-root holding only a newer runtime declines, though the host may roll forward to
-it, and so does any such pick while a variable that can put a build on another
-runtime is set (`RUNTIME_VARIABLES`).
+where the install it lies in could run it by itself: its own `dotnet`, hostfxr
+and the runtime the SDK names. The host runs the SDK on a runtime of the root it
+was picked in, never on the host root's (#1295), and a build's child processes
+start with the `dotnet` beside the SDK. An install holding only a newer runtime
+declines, though the host may roll forward to it, and so does any such pick
+while a variable that can put a build on another runtime is set
+(`RUNTIME_VARIABLES`).
 Depends on
 `borzoi-cst` for tokens/parse trees and `borzoi-sema` for name
 resolution. Consumes `borzoi-msbuild`

@@ -240,6 +240,7 @@ fn build_paths_fixture(tmp: &TempDir, paths_json: &str) -> (PathBuf, SdkDiscover
     fs::create_dir_all(&local_sdk_root).unwrap();
     borzoi_msbuild::test_support::install_host_sdk_of(&local_sdk_root);
     borzoi_msbuild::test_support::give_sdk_a_runtime(local_sdk_root.ancestors().nth(3).unwrap());
+    crate::common::hostfxr::host(&tmp.path().join("dotnet-local"));
     fs::write(
         local_sdk_root.join("Sdk.props"),
         "<Project><PropertyGroup>\
@@ -323,7 +324,7 @@ fn sdk_paths_repo_local_sdk_without_a_runtime_declines() {
     .resolve("Test.Sdk", &Observer::new());
     assert!(
         matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
-            if reason.contains("runs on the runtime")
+            if reason.contains("run it by itself")
                 && reason.contains("dotnet-local")),
         "no build of the repo-local pick starts, so it must decline as such; got {resolved:?}"
     );
