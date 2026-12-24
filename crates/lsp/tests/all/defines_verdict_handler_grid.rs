@@ -12,6 +12,9 @@
 //! workspace symbols and semantic tokens. Every file defines `value` and uses
 //! it outside any `#if`, so each handler has an answer wherever the parse is
 //! decided.
+//!
+//! The project's Compile-order fold asks the same of each file: it is refused
+//! where one file's parse is undecided, and only there (#1250).
 
 use std::fs;
 
@@ -413,5 +416,108 @@ fn a_decided_parse_takes_the_branch_its_verdict_selects() {
             _ => panic!("{state_kind:?}: no single definition"),
         };
         assert_eq!(line, arm_line, "{state_kind:?}");
+    }
+}
+
+impl DefinesState {
+    /// [`Self::project`], compiling `files` in order. Only for a state with a
+    /// project.
+    fn project_compiling(self, files: &[&str]) -> String {
+        let project = self.project().expect("a state with a project");
+        let items: String = files
+            .iter()
+            .map(|file| format!("<Compile Include=\"{file}\" />"))
+            .collect();
+        project.replace(
+            "</Project>",
+            &format!("<ItemGroup>{items}</ItemGroup></Project>"),
+        )
+    }
+}
+
+/// Whether the project folds, asked twice, so that the answer from the cache
+/// is held to the first.
+fn folds(state: &mut State, project: &std::path::Path) -> bool {
+    let State {
+        semantic,
+        workspace,
+        docs,
+        ..
+    } = state;
+    let first = semantic
+        .parses_for_project(project, workspace, docs)
+        .is_some();
+    let again = semantic
+        .parses_for_project(project, workspace, docs)
+        .is_some();
+    assert_eq!(first, again, "{}", project.display());
+    first
+}
+
+/// A project folds exactly where its verdict decides every file's parse: over
+/// every verdict state and every pair of files. Pass 1 kept in place of an
+/// inner build is no build's file list either, so it folds nothing.
+#[test]
+fn a_project_folds_exactly_where_the_verdict_decides_every_file() {
+    let mut failures = Vec::new();
+    for state_kind in STATES {
+        if state_kind.project().is_none() {
+            continue;
+        }
+        for (first_label, first, first_implicit) in FILES {
+            for (second_label, second, second_implicit) in FILES {
+                let tmp = TempDir::new().unwrap();
+                let dir = host_fs::canonicalize(tmp.path()).unwrap();
+                let project = dir.join("App.fsproj");
+                fs::write(&project, state_kind.project_compiling(&["A.fs", "B.fs"])).unwrap();
+                fs::write(dir.join("A.fs"), format!("module A\n{first}")).unwrap();
+                fs::write(dir.join("B.fs"), format!("module B\n{second}")).unwrap();
+                let mut state = crate::common::state().with_ownership_ceiling(&dir);
+                assert!(state_kind.reached_by(state.workspace.project_evaluation(&project)));
+                let expected = match state_kind {
+                    DefinesState::Certain => true,
+                    DefinesState::Evaluation => first_implicit && second_implicit,
+                    DefinesState::InnerBuildDiscarded | DefinesState::Failed => false,
+                    DefinesState::NoProject => unreachable!("skipped above"),
+                };
+                let folded = folds(&mut state, &project);
+                if folded != expected {
+                    failures.push(format!(
+                        "{state_kind:?}, a file that {first_label} then one that {second_label}: {}",
+                        if folded { "folded" } else { "refused" }
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A parse cached for a project whose verdict decides it is not served to one
+/// whose verdict does not, though both parse the file under the same symbols.
+#[test]
+fn a_cached_parse_is_asked_about_by_each_project_s_own_verdict() {
+    let decided = "<Project><ItemGroup><Compile Include=\"Shared.fs\" /></ItemGroup></Project>";
+    for decided_first in [true, false] {
+        let tmp = TempDir::new().unwrap();
+        let dir = host_fs::canonicalize(tmp.path()).unwrap();
+        let (a, b) = (dir.join("Decided.fsproj"), dir.join("Undecided.fsproj"));
+        fs::write(&a, decided).unwrap();
+        fs::write(
+            &b,
+            DefinesState::Evaluation.project_compiling(&["Shared.fs"]),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("Shared.fs"),
+            "module Shared\n#if FOO\nlet b = 1\n#endif\n",
+        )
+        .unwrap();
+        let mut state = crate::common::state().with_ownership_ceiling(&dir);
+        assert!(DefinesState::Certain.reached_by(state.workspace.project_evaluation(&a)));
+        assert!(DefinesState::Evaluation.reached_by(state.workspace.project_evaluation(&b)));
+        let order = if decided_first { [&a, &b] } else { [&b, &a] };
+        let folded = order.map(|project| folds(&mut state, project));
+        assert_eq!(folded, [decided_first, !decided_first], "{decided_first}");
     }
 }
