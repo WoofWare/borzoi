@@ -132,7 +132,14 @@ ExceptionDefn = name:ExceptionName fields:[UnionField]
 AbstractSlot = attributes:[Attribute] name:Ident params:[[Type 1]] ty:Type
 
 Member =
-  | 0 Static attributes:[Attribute] name:Ident params:[ParamGroup] return_type:Type? body:Expr
+  | 0 Static member:MemberDefn
+  | 1 Instance self_id:SelfId member:MemberDefn
+
+MemberDefn = attributes:[Attribute] name:Ident params:[ParamGroup] return_type:Type? body:Expr
+
+SelfId =
+  | 0 Name name:Ident
+  | 1 Underscore                                -- from F# 4.7
 
 ParamGroup =
   | 0 Unit
@@ -349,6 +356,8 @@ Where two forms look alike, or a name does not say enough:
   list of arguments: a slot of `params` `[[a b] [c]]` and `ty` `t` is
   `a * b -> c -> t`. No group at all is a property.
 - A `ParamGroup`'s `Unit` is `()`.
+- An `Instance`'s `self_id` is what the member calls its instance: the `this` of
+  `member this.M`, or the `_` of `member _.M`, which is `Underscore`.
 
 ## The schema's digest
 
