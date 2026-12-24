@@ -289,3 +289,31 @@ fn an_import_after_hidden_content_may_be_a_duplicate_of_a_hidden_one() {
         "a name the later import does not write is the body's"
     );
 }
+
+/// An `Update` reading a value bound before hidden content reads a value the
+/// walk is not certain of, though its expansion reports no issue: the hidden
+/// file may have rewritten `P` to a spec of more than one fragment (say
+/// `A.fs;A.fs`), which may strand in MSBuild's batch of `Update`s. So the walk
+/// declines it as one that may strand, whatever `P`'s stale value holds
+/// (#1148).
+#[test]
+fn an_update_reading_a_stale_value_may_strand() {
+    let tmp = tempfile::tempdir().unwrap();
+    let parsed = parse(
+        tmp.path(),
+        &format!(
+            "  <PropertyGroup>\n    <P>A.fs</P>\n  </PropertyGroup>\n{}  <ItemGroup>\n    \
+             <Compile Include=\"A.fs;B.fs\" />\n    \
+             <Compile Update=\"$(P)\" CompileOrder=\"CompileLast\" />\n  </ItemGroup>\n",
+            hidden_import()
+        ),
+    );
+    assert!(
+        parsed.diagnostics.iter().any(|d| matches!(
+            &d.kind,
+            DiagnosticKind::UnmodelledUpdateBatch { update } if update == "$(P)"
+        )),
+        "{:#?}",
+        parsed.diagnostics
+    );
+}
