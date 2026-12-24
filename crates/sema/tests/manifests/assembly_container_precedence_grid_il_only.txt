@@ -132,11 +132,13 @@ S31 Module [Union(Rqa), SubModule] / OpenQual | fcs - / - (erroring) | ours enti
 S31 Module [Union(Rqa), SubModule] / Qual | fcs - / - (erroring) | ours entity on error
 S31 Module [Union(Rqa), SubModule] / Tail | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S31.GridLib.GridC.Make:member / - (clean) | ours commit
 S32 Module [Union(PrivateRepr), Class] / Bare | fcs - / - (erroring) | ours decline
+S32 Module [Union(PrivateRepr), Class] / BareAfterLet | fcs AqProbe32BareAfterLet.fs:34:AqProbe32BareAfterLet.GridC:member / AqProbe32BareAfterLet.fs:34:AqProbe32BareAfterLet.GridC:member (erroring) | ours commit
 S32 Module [Union(PrivateRepr), Class] / Fallback | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S32.GridLib.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S32.GridLib.GridC:ctor (clean) | ours commit
 S32 Module [Union(PrivateRepr), Class] / OpenQual | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S32.GridLib.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S32.GridLib.GridC:ctor (clean) | ours commit
 S32 Module [Union(PrivateRepr), Class] / Qual | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S32.GridLib.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S32.GridLib.GridC:ctor (clean) | ours commit
 S32 Module [Union(PrivateRepr), Class] / Tail | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S32.GridLib.GridC.Make:member / - (clean) | ours commit
 S33 Module [Union(PrivateRepr), Union(Nullary), Class] / Bare | fcs - / - (erroring) | ours decline
+S33 Module [Union(PrivateRepr), Union(Nullary), Class] / BareAfterLet | fcs AqProbe33BareAfterLet.fs:34:AqProbe33BareAfterLet.GridC:member / AqProbe33BareAfterLet.fs:34:AqProbe33BareAfterLet.GridC:member (erroring) | ours commit
 S33 Module [Union(PrivateRepr), Union(Nullary), Class] / Fallback | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S33.GridLib.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S33.GridLib.GridC:ctor (clean) | ours commit
 S33 Module [Union(PrivateRepr), Union(Nullary), Class] / OpenQual | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S33.GridLib.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S33.GridLib.GridC:ctor (clean) | ours commit
 S33 Module [Union(PrivateRepr), Union(Nullary), Class] / Qual | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S33.GridLib.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S33.GridLib.GridC:ctor (clean) | ours commit
@@ -152,6 +154,7 @@ S35 Module [Union(Private), Union(Nullary), Class] / OpenQual | fcs SemaContaine
 S35 Module [Union(Private), Union(Nullary), Class] / Qual | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S35.GridLib.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S35.GridLib.GridC:ctor (clean) | ours commit
 S35 Module [Union(Private), Union(Nullary), Class] / Tail | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S35.GridLib.GridC.Make:member / - (clean) | ours commit
 S36 Module [Union(PrivateRepr), Union(Nullary), Record] / Bare | fcs - / - (erroring) | ours decline
+S36 Module [Union(PrivateRepr), Union(Nullary), Record] / BareAfterLet | fcs AqProbe36BareAfterLet.fs:34:AqProbe36BareAfterLet.GridC:member / AqProbe36BareAfterLet.fs:34:AqProbe36BareAfterLet.GridC:member (erroring) | ours commit
 S36 Module [Union(PrivateRepr), Union(Nullary), Record] / Fallback | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S36.GridLib.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S36.GridLib.GridC:ctor (clean) | ours commit
 S36 Module [Union(PrivateRepr), Union(Nullary), Record] / OpenQual | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S36.GridLib.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S36.GridLib.GridC:ctor (clean) | ours commit
 S36 Module [Union(PrivateRepr), Union(Nullary), Record] / Qual | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S36.GridLib.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S36.GridLib.GridC:ctor (clean) | ours commit
@@ -182,9 +185,9 @@ S41 Namespace [Exn] / Bare | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S41.
 S41 Namespace [Exn] / OpenQual | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S41.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S41.GridC:ctor (clean) | ours commit
 S41 Namespace [Exn] / Qual | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S41.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S41.GridC:ctor (clean) | ours commit
 S41 Namespace [Exn] / Tail | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S41.GridC.Make:member / - (clean) | ours commit
-S42 Namespace [SelfUnion] / Bare | fcs AqProbe54Bare::? / AqProbe54Bare::? (erroring) | ours decline
-S42 Namespace [SelfUnion] / OpenQual | fcs AqProbe54Bare::? / AqProbe54Bare::? (erroring) | ours decline
-S42 Namespace [SelfUnion] / Qual | fcs AqProbe54Bare::? / AqProbe54Bare::? (erroring) | ours decline
+S42 Namespace [SelfUnion] / Bare | fcs AqProbe56BareAfterLet::? / AqProbe56BareAfterLet::? (erroring) | ours decline
+S42 Namespace [SelfUnion] / OpenQual | fcs AqProbe56BareAfterLet::? / AqProbe56BareAfterLet::? (erroring) | ours decline
+S42 Namespace [SelfUnion] / Qual | fcs AqProbe56BareAfterLet::? / AqProbe56BareAfterLet::? (erroring) | ours decline
 S42 Namespace [SelfUnion] / Tail | fcs - / - (erroring) | ours entity on error
 S43 Namespace [Union(Unary), Union(Nullary), Class] / Bare | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S43.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S43.GridC:ctor (clean) | ours commit
 S43 Namespace [Union(Unary), Union(Nullary), Class] / OpenQual | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S43.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S43.GridC:ctor (clean) | ours commit
@@ -215,9 +218,9 @@ S49 Namespace [Exn, GenericClass] / OpenQual | fcs SemaContainerPrecedenceIlOnly
 S49 Namespace [Exn, GenericClass] / Qual | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S49.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S49.GridC:ctor (clean) | ours decline
 S49 Namespace [Exn, GenericClass] / Tail | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S49.GridC.Make:member / - (clean) | ours decline
 S5 Module [SelfUnion] / Bare | fcs - / - (erroring) | ours decline
-S5 Module [SelfUnion] / Fallback | fcs AqProbe54Bare::? / AqProbe54Bare::? (erroring) | ours decline
-S5 Module [SelfUnion] / OpenQual | fcs AqProbe54Bare::? / AqProbe54Bare::? (erroring) | ours decline
-S5 Module [SelfUnion] / Qual | fcs AqProbe54Bare::? / AqProbe54Bare::? (erroring) | ours decline
+S5 Module [SelfUnion] / Fallback | fcs AqProbe56BareAfterLet::? / AqProbe56BareAfterLet::? (erroring) | ours decline
+S5 Module [SelfUnion] / OpenQual | fcs AqProbe56BareAfterLet::? / AqProbe56BareAfterLet::? (erroring) | ours decline
+S5 Module [SelfUnion] / Qual | fcs AqProbe56BareAfterLet::? / AqProbe56BareAfterLet::? (erroring) | ours decline
 S5 Module [SelfUnion] / Tail | fcs - / - (erroring) | ours entity on error
 S50 Namespace [GenericClass, Exn] / Bare | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S50.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S50.GridC:ctor (clean) | ours commit
 S50 Namespace [GenericClass, Exn] / OpenQual | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S50.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S50.GridC:ctor (clean) | ours decline
@@ -236,9 +239,21 @@ S53 Namespace [Union(Rqa), SubModule] / OpenQual | fcs - / - (erroring) | ours e
 S53 Namespace [Union(Rqa), SubModule] / Qual | fcs - / - (erroring) | ours entity on error
 S53 Namespace [Union(Rqa), SubModule] / Tail | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S53.GridC.Make:member / - (clean) | ours commit
 S54 Namespace [Union(PrivateRepr), Class] / Bare | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S54.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S54.GridC:ctor (clean) | ours commit
+S54 Namespace [Union(PrivateRepr), Class] / BareAfterLet | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S54.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S54.GridC:ctor (clean) | ours decline
 S54 Namespace [Union(PrivateRepr), Class] / OpenQual | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S54.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S54.GridC:ctor (clean) | ours commit
 S54 Namespace [Union(PrivateRepr), Class] / Qual | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S54.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S54.GridC:ctor (clean) | ours commit
 S54 Namespace [Union(PrivateRepr), Class] / Tail | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S54.GridC.Make:member / - (clean) | ours commit
+S55 Module [Union(PrivateRepr)] / Bare | fcs - / - (erroring) | ours decline
+S55 Module [Union(PrivateRepr)] / BareAfterLet | fcs AqProbe55BareAfterLet.fs:34:AqProbe55BareAfterLet.GridC:member / AqProbe55BareAfterLet.fs:34:AqProbe55BareAfterLet.GridC:member (erroring) | ours commit
+S55 Module [Union(PrivateRepr)] / Fallback | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.L55.GridLib.GridC:member / SemaContainerPrecedenceIlOnlyFixture:AqFix.L55.GridLib.GridC:member (clean) | ours commit
+S55 Module [Union(PrivateRepr)] / OpenQual | fcs - / - (erroring) | ours decline
+S55 Module [Union(PrivateRepr)] / Qual | fcs - / - (erroring) | ours decline
+S55 Module [Union(PrivateRepr)] / Tail | fcs - / - (erroring) | ours decline
+S56 Namespace [Union(PrivateRepr)] / Bare | fcs - / - (erroring) | ours decline
+S56 Namespace [Union(PrivateRepr)] / BareAfterLet | fcs AqProbe56BareAfterLet.fs:34:AqProbe56BareAfterLet.GridC:member / AqProbe56BareAfterLet.fs:34:AqProbe56BareAfterLet.GridC:member (clean) | ours commit
+S56 Namespace [Union(PrivateRepr)] / OpenQual | fcs - / - (erroring) | ours decline
+S56 Namespace [Union(PrivateRepr)] / Qual | fcs - / - (erroring) | ours decline
+S56 Namespace [Union(PrivateRepr)] / Tail | fcs - / - (erroring) | ours decline
 S6 Module [Record] / Bare | fcs - / - (erroring) | ours decline
 S6 Module [Record] / Fallback | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S6.GridLib.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S6.GridLib.GridC:ctor (clean) | ours commit
 S6 Module [Record] / OpenQual | fcs SemaContainerPrecedenceIlOnlyFixture:AqFix.S6.GridLib.GridC:ctor / SemaContainerPrecedenceIlOnlyFixture:AqFix.S6.GridLib.GridC:ctor (clean) | ours commit

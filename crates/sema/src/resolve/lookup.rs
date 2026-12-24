@@ -430,6 +430,46 @@ impl<'a> Resolver<'a> {
         self.push_contribution(&beside, open_pos);
     }
 
+    /// Mark, in expression position, each name of `hidden` — the cases an open
+    /// brings in whose union's representation hides them
+    /// ([`UnionCases::Known`]) — that something in scope already has.
+    ///
+    /// FCS puts every case of an opened union in scope whatever its access,
+    /// and reports a use of a hidden one as an access error. So after the
+    /// open, the name in an expression is not what it was before, and is
+    /// nothing we could name instead. The mark only takes that answer away:
+    /// it is not a case entry, which other lookups would read as evidence of
+    /// a case. A name nothing in scope has is not marked, having no answer to
+    /// take away. Pushed before the open's own entries, so that they win a
+    /// name they share.
+    fn push_hidden_case_marks(&mut self, mut hidden: Vec<String>, open_pos: u32) {
+        hidden.retain(|name| self.latest_entry(name).is_some());
+        hidden.sort();
+        hidden.dedup();
+        let generation = self.scope.open_generation;
+        let marks = hidden.into_iter().map(|name| {
+            let mut mark = ScopeEntry::contributor_mark(
+                self.assemblies.names(),
+                &name,
+                MarkReach::Expression,
+                generation,
+                open_pos,
+            );
+            mark.decline = Some(DeclineCause::CaseRepresentationInaccessible);
+            mark
+        });
+        self.lexical.module_frame().extend(marks);
+    }
+
+    /// Whether the latest entry of `name` is a mark
+    /// [`Self::push_hidden_case_marks`] left.
+    fn hidden_case_marked(&self, name: &str) -> bool {
+        self.lookup_entry(name).is_some_and(|entry| {
+            entry.mark.is_some()
+                && entry.decline == Some(DeclineCause::CaseRepresentationInaccessible)
+        })
+    }
+
     /// Push the union cases `open type T` brings into bare scope when `T` is a
     /// union — both namespaces, as an `open` of its container would, and before
     /// the statics (`AddStaticContentOfTypeToNameEnv` adds a type's static parts
@@ -446,8 +486,12 @@ impl<'a> Resolver<'a> {
         if entity.kind != EntityKind::Union || entity.is_require_qualified_access {
             return;
         }
+        if let UnionCases::Known { hidden, .. } = &entity.union_cases {
+            let hidden = hidden.clone();
+            self.push_hidden_case_marks(hidden, open_pos);
+        }
         let cases: Option<Vec<(String, Resolution)>> = match &entity.union_cases {
-            UnionCases::Known(cases) => cases
+            UnionCases::Known { cases, .. } => cases
                 .iter()
                 .map(|c| {
                     self.assemblies
@@ -822,6 +866,12 @@ impl<'a> Resolver<'a> {
         demote: bool,
         demote_cases: bool,
     ) {
+        let hidden = surfaces
+            .iter()
+            .flat_map(|s| &s.hidden_case_names)
+            .cloned()
+            .collect();
+        self.push_hidden_case_marks(hidden, open_pos);
         let generation = self.scope.open_generation;
         // A name supplied by two *different* surfaces is a reference-order contest:
         // demote it. Within ONE surface, fold order decides (latest push wins), so
@@ -3756,6 +3806,25 @@ impl<'a> Resolver<'a> {
         // the raw token text (`base`, no backticks) so the quoted form is
         // unaffected.
         if first.text() == "base" || is_synthesized_name(&id_text(first)) {
+            return;
+        }
+        // A head a hidden union case has taken ([`Self::push_hidden_case_marks`])
+        // declines the whole path. Every channel below would look past the mark
+        // for something else to name.
+        //
+        // That includes a class declared or opened after the mark, which has
+        // the name back in FCS. Whether it does turns on what the mark stands
+        // over, and a mark holds no evidence about that, so the path declines
+        // there too.
+        if first.text() != "global" && self.hidden_case_marked(&id_text(first)) {
+            self.record(
+                first.fcs_range(),
+                Resolution::Deferred(DeferredReason::UnboundName),
+            );
+            self.record_decline(
+                first.fcs_range(),
+                DeclineSite::pre_walk(DeclineCause::CaseRepresentationInaccessible),
+            );
             return;
         }
         // A head a custom operation takes by name, or a variable one binds,
