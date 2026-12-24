@@ -8,7 +8,7 @@ use crate::ty::{Ty, TyVid};
 
 /// What the walk knows of each in-file binder it met: its variable, its
 /// scheme once generalised, whether it is withheld, and for a parameter
-/// its slot, its annotation and its function. FCS's `TcEnv`'s
+/// its annotation and its function. FCS's `TcEnv`'s
 /// accumulating part — the types of the values its name environment
 /// reaches. Held apart from [`super::Solver`], whose variables it holds,
 /// so that the solver knows no [`DefId`].
@@ -32,26 +32,13 @@ pub(super) struct BinderEnv {
     /// Computed at a function binding's finalisation, consulted by a later
     /// binding's use — so it is filled sequentially, in document order.
     def_schemes: HashMap<DefId, Ty>,
-    /// The **private function-type slot** variable for each simple named
-    /// parameter of a `let`-function head ([`super::Gen::param_var`]): the parameter's
-    /// type *inside* the function's [`TyKind::Fun`](crate::ty::TyKind::Fun), and the only variable
-    /// [`super::Gen::constrain_bool`] grounds when that parameter is used as a
-    /// condition. It is deliberately **separate** from the parameter binder's
-    /// [`def_var`](super::Gen::def_var) — which its expression uses and `def_type` read
-    /// off — so the condition-derived `bool` flows *only* into the function type,
-    /// never into a standalone parameter read-off where an unmodelled constraint
-    /// (a use-site ascription, an annotation) could make it wrong on ill-typed
-    /// input (D5). Keyed by the parameter's `DefId`, so a condition referencing
-    /// that parameter finds its slot. On a *complete* binding the slot is
-    /// reunified with the binder var ([`super::Gen::slot_binder_reunify`]).
-    param_slots: HashMap<DefId, TyVid>,
     /// Each parameter of a function whose type [`super::Gen::function_type`] built,
     /// with that function: a parameter's type is published only where its
     /// function's is ([`super::Gen::finish`]).
     param_owner: HashMap<DefId, DefId>,
     /// Every parameter `DefId` collected during [`super::Gen::param_var`].
-    /// [`super::Gen::finish`] publishes each from its annotation or its slot in a
-    /// published function type, never from its binder variable.
+    /// [`super::Gen::finish`] publishes each from its annotation, or from its
+    /// variable where its function's type is published.
     param_defs: HashSet<DefId>,
     /// Each annotated parameter's annotation: what FCS knows of the parameter
     /// at every use in its body.
@@ -73,7 +60,6 @@ impl BinderEnv {
         BinderEnv {
             def_vars: HashMap::default(),
             def_schemes: HashMap::default(),
-            param_slots: HashMap::default(),
             param_owner: HashMap::default(),
             param_defs: HashSet::default(),
             param_annotations: HashMap::default(),
@@ -110,16 +96,10 @@ impl BinderEnv {
         debug_assert!(previous.is_none(), "{def:?} generalised twice");
     }
 
-    /// Register `def` as a function parameter whose slot is `slot`.
-    pub(super) fn register_param(&mut self, def: DefId, slot: TyVid) {
-        let previous = self.param_slots.insert(def, slot);
-        debug_assert!(previous.is_none(), "{def:?} registered twice");
-        self.param_defs.insert(def);
-    }
-
-    /// The slot of `def`, if it is a registered parameter.
-    pub(super) fn param_slot(&self, def: DefId) -> Option<TyVid> {
-        self.param_slots.get(&def).copied()
+    /// Register `def` as a function parameter.
+    pub(super) fn register_param(&mut self, def: DefId) {
+        let fresh = self.param_defs.insert(def);
+        debug_assert!(fresh, "{def:?} registered twice");
     }
 
     /// Every registered parameter.
