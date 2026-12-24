@@ -474,7 +474,7 @@ pub(crate) fn union_case_scheme(
     case: crate::assembly_env::UnionCaseIndex,
 ) -> Result<UnionCaseScheme, FunctionTyGap> {
     let entity = env.entity(union);
-    let borzoi_assembly::UnionCases::Known(cases) = &entity.union_cases else {
+    let borzoi_assembly::UnionCases::Known { cases, .. } = &entity.union_cases else {
         return Err(FunctionTyGap::Unread);
     };
     let case = cases.get(case.index()).ok_or(FunctionTyGap::Unread)?;

@@ -130,6 +130,11 @@ pub(super) struct ScopeEntry {
     /// it skips plain values; project-side cases are instead classified through
     /// their [`DefKind`](crate::DefKind) (an opened assembly case has no def to classify).
     pub(super) opened_case: bool,
+    /// `true` for an [opened case](Self::opened_case) its union's representation
+    /// hides (`type U = private | Hidden`). FCS puts it in scope with no access
+    /// check and rejects a use of it, so it declines, and as a pattern head it
+    /// leaves the names under it undecided.
+    pub(super) hidden_case: bool,
     /// For an opened **assembly active-pattern tag**
     /// ([`OpenFoldName::ap_shape`](crate::OpenFoldName::ap_shape)), the recognizer
     /// [`ActivePatternShape`] demangled from its `|A|B|` IL name; `None` for
@@ -219,6 +224,7 @@ impl ScopeEntry {
             pattern_only: false,
             open_pos: 0,
             opened_case: false,
+            hidden_case: false,
             opened_ap_shape: None,
             maybe_constant_pattern: false,
             decline: None,
@@ -286,6 +292,7 @@ impl ScopeEntry {
             pattern_only: false,
             open_pos: pos,
             opened_case: false,
+            hidden_case: false,
             opened_ap_shape: None,
             maybe_constant_pattern: false,
             decline: Some(DeclineCause::UnmodelledContributor),
@@ -324,6 +331,7 @@ impl ScopeEntry {
             pattern_only: false,
             open_pos,
             opened_case: false,
+            hidden_case: false,
             opened_ap_shape: None,
             maybe_constant_pattern: false,
             decline: None,
@@ -353,6 +361,7 @@ impl ScopeEntry {
             pattern_only: true,
             open_pos,
             opened_case: false,
+            hidden_case: false,
             opened_ap_shape: None,
             maybe_constant_pattern: false,
             decline: None,

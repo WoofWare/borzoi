@@ -4002,7 +4002,8 @@ impl<'a> Resolver<'a> {
                     }
                     // A bare applied head the walk committed to nothing may
                     // still be, to FCS, a case or exception whose attributes it
-                    // rejects, abandoning the pattern under the head.
+                    // rejects, abandoning the pattern under the head; or a case
+                    // in scope that its representation hides, which it rejects.
                     if applied
                         && !undecided
                         && let [single] = segs.as_slice()
@@ -4013,7 +4014,8 @@ impl<'a> Resolver<'a> {
                             .is_none_or(|r| {
                                 matches!(r, Resolution::Deferred(_) | Resolution::Unresolved)
                             })
-                        && self.case_named_may_reject_use(&id_text(single))
+                        && (self.case_named_may_reject_use(&id_text(single))
+                            || self.applied_head_may_be_hidden_case(&id_text(single)))
                     {
                         undecided = true;
                     }

@@ -817,6 +817,9 @@ type BeneathShape =
     | BeneathA
     | BeneathB
 
+// A case no consumer may name, which F# puts in scope all the same.
+type BeneathConcealed = private | BeneathHidden
+
 // `CaseTwice` is a case here and in the abbrev fixture's namespace of this
 // path, and a value in neither.
 namespace Demo.NsFold.TwoUnions

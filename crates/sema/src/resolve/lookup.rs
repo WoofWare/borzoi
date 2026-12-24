@@ -446,34 +446,52 @@ impl<'a> Resolver<'a> {
         if entity.kind != EntityKind::Union || entity.is_require_qualified_access {
             return;
         }
-        let cases: Option<Vec<(String, Resolution)>> = match &entity.union_cases {
-            UnionCases::Known(cases) => cases
-                .iter()
-                .map(|c| {
-                    self.assemblies
-                        .union_case_index(handle, &c.name)
-                        .map(|case| {
-                            (
-                                c.name.clone(),
-                                Resolution::UnionCase {
-                                    union: handle,
-                                    case,
-                                },
-                            )
-                        })
-                })
-                .collect(),
-            UnionCases::Unknowable => None,
-        };
+        // Each case with what it commits to: the case itself, or, for one a
+        // private representation hides, a decline. FCS adds every case
+        // whatever its access, so a hidden one shadows by position and a use
+        // of it is an access error.
+        let cases: Option<Vec<(String, Result<Resolution, DeclineCause>)>> =
+            match &entity.union_cases {
+                UnionCases::Known { cases, hidden } => cases
+                    .iter()
+                    .map(|c| {
+                        self.assemblies
+                            .union_case_index(handle, &c.name)
+                            .map(|case| {
+                                (
+                                    c.name.clone(),
+                                    Ok(Resolution::UnionCase {
+                                        union: handle,
+                                        case,
+                                    }),
+                                )
+                            })
+                    })
+                    .chain(hidden.iter().map(|name| {
+                        Some((
+                            name.clone(),
+                            Err(DeclineCause::CaseRepresentationInaccessible),
+                        ))
+                    }))
+                    .collect(),
+                UnionCases::Unknowable => None,
+            };
         let Some(cases) = cases else {
             self.scope.opacity.raise_value();
             self.scope.open_generation += 1;
             return;
         };
         let generation = self.scope.open_generation;
-        let entries = cases.into_iter().map(|(name, res)| {
-            let mut entry =
-                ScopeEntry::opened(self.assemblies.names(), &name, res, generation, open_pos);
+        let names = self.assemblies.names();
+        let entries = cases.into_iter().map(|(name, answer)| {
+            let mut entry = match answer {
+                Ok(res) => ScopeEntry::opened(names, &name, res, generation, open_pos),
+                Err(cause) => {
+                    ScopeEntry::opened_declined(names, &name, cause, generation, open_pos)
+                }
+            };
+            // The one cause a case declines for here.
+            entry.hidden_case = entry.decline.is_some();
             entry.opened_case = true;
             entry
         });
@@ -888,6 +906,7 @@ impl<'a> Resolver<'a> {
                 // an expression-position use never sees them.
                 entry.pattern_only = e.space == OpenFoldSpace::Pattern;
                 entry.opened_case = e.is_case;
+                entry.hidden_case = e.is_hidden_case();
                 // A val that may be a CLI literal / decimal constant contests the
                 // pattern namespace as a constant pattern (see
                 // [`OpenFoldName::constant_pattern`]); demoted entries are
@@ -3526,6 +3545,22 @@ impl<'a> Resolver<'a> {
         match self.case_reference_scan(name, constant_shadow_defers) {
             Ok(entry) => entry.decline,
             Err(cause) => cause,
+        }
+    }
+
+    /// Whether an applied pattern head `name` may be a case its union's
+    /// representation hides ([`ScopeEntry::hidden_case`]): the one the scan
+    /// finds, or, where a guard stops it, any in scope.
+    pub(super) fn applied_head_may_be_hidden_case(&self, name: &str) -> bool {
+        match self.case_reference_scan(name, false) {
+            Ok(entry) => entry.hidden_case,
+            Err(_) => {
+                let key = NameKey::of(self.assemblies.names(), name);
+                self.lexical
+                    .scopes
+                    .iter()
+                    .any(|frame| frame.named_rev(key).any(|entry| entry.hidden_case))
+            }
         }
     }
 
@@ -7893,7 +7928,7 @@ pub(super) fn implicit_union_case_entries(
     generation: usize,
 ) -> impl Iterator<Item = ScopeEntry> + '_ {
     assemblies.implicit_union_cases().iter().filter_map(
-        move |ImplicitUnionCase { case, .. }| {
+        move |ImplicitUnionCase { case, hidden, .. }| {
             let mut entry = match case.target {
                 OpenFoldTarget::UnionCase { union, case: idx } if definite => ScopeEntry::opened(
                     assemblies.names(),
@@ -7914,6 +7949,7 @@ pub(super) fn implicit_union_case_entries(
                 | OpenFoldTarget::Member { .. }
                 | OpenFoldTarget::Entity(_) => return None,
             };
+            entry.hidden_case = *hidden;
             entry.opened_case = true;
             Some(entry)
         },

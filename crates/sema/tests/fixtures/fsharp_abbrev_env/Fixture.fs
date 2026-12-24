@@ -281,6 +281,8 @@ namespace Demo.NsFold
 // fixture's). `BeneathA` collides with the union's case, and has members to dot into.
 module UnionBeneath =
     let BeneathA = "value"
+    // Collides with the namespace half's hidden case.
+    let BeneathHidden = "value"
 
 namespace Demo.NsFold.TwoUnions
 // The other half of the autoopen fixture's namespace of this path.
