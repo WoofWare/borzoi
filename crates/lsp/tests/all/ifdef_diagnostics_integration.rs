@@ -239,6 +239,7 @@ fn build_paths_fixture(tmp: &TempDir, paths_json: &str) -> (PathBuf, SdkDiscover
         .join("Sdk");
     fs::create_dir_all(&local_sdk_root).unwrap();
     borzoi_msbuild::test_support::install_host_sdk_of(&local_sdk_root);
+    borzoi_msbuild::test_support::give_sdk_a_runtime(local_sdk_root.ancestors().nth(3).unwrap());
     fs::write(
         local_sdk_root.join("Sdk.props"),
         "<Project><PropertyGroup>\
@@ -270,18 +271,6 @@ fn build_paths_fixture(tmp: &TempDir, paths_json: &str) -> (PathBuf, SdkDiscover
     (file, env)
 }
 
-/// `env` with the fixture's repo-local install, `<tmp>/dotnet-local`, as its
-/// host root, given a launcher and hostfxr of its own: discovery commits a
-/// pick only in the host root (#1622).
-fn the_local_install_hosts(tmp: &TempDir, env: SdkDiscoveryEnv) -> SdkDiscoveryEnv {
-    let local = tmp.path().join("dotnet-local");
-    crate::common::hostfxr::host(&local);
-    SdkDiscoveryEnv {
-        dotnet_root: Some(local),
-        ..env
-    }
-}
-
 #[test]
 fn sdk_paths_resolves_repo_local_sdk_for_defines() {
     // Stage 8b.2b end-to-end: a `global.json` `sdk.paths` list naming
@@ -289,20 +278,16 @@ fn sdk_paths_resolves_repo_local_sdk_for_defines() {
     // `Microsoft.NET.Sdk`-style imports through *that* root, so a
     // `<DefineConstants>FROM_LOCAL</DefineConstants>` baked into the
     // repo-local SDK's `Sdk.props` reaches `lex_with_symbols` and
-    // suppresses the bad `#else` arm.
-    //
-    // Discovery commits only a pick in the host root (#1622), so the
-    // repo-local install is the host here, `$DOTNET_ROOT`, listed by
-    // `sdk.paths` under another spelling.
+    // suppresses the bad `#else` arm. The host root is another install, whose
+    // `dotnet` runs the repo-local SDK on the repo-local runtime (#1664).
     //
     // The companion test `sdk_paths_empty_list_drops_repo_local_define`
     // pins the inverse — flipping `paths` to `[]` removes
     // `FROM_LOCAL` and re-exposes the diagnostic — and
-    // `sdk_paths_repo_local_sdk_outside_the_host_root_declines` the
-    // repo-local install beside another host.
+    // `sdk_paths_repo_local_sdk_without_a_runtime_declines` the repo-local
+    // install without a runtime.
     let tmp = TempDir::new().unwrap();
     let (file, env) = build_paths_fixture(&tmp, r#"["./dotnet-local", "$host$"]"#);
-    let env = the_local_install_hosts(&tmp, env);
 
     let mut ws = crate::common::workspace(env).with_ownership_ceiling(tmp.path());
     let symbols = ws.symbols_for(&file);
@@ -319,15 +304,16 @@ fn sdk_paths_resolves_repo_local_sdk_for_defines() {
 }
 
 #[test]
-fn sdk_paths_repo_local_sdk_outside_the_host_root_declines() {
-    // The fixture of `sdk_paths_resolves_repo_local_sdk_for_defines` with
-    // its own host, `<tmp>/dotnet`, which holds no SDK: the pick is the
-    // repo-local install's, which discovery declines as outside the host
-    // root (#1664), so FROM_LOCAL is absent. The host holds no SDK, so the
-    // verdict is asserted itself: a resolver that skipped the relative entry
-    // would answer `NotFound` and drop FROM_LOCAL too.
+fn sdk_paths_repo_local_sdk_without_a_runtime_declines() {
+    // The fixture of `sdk_paths_resolves_repo_local_sdk_for_defines`, its
+    // repo-local install without the runtime its SDK names: the host would
+    // run the SDK on that install's runtime, so no build starts, and
+    // FROM_LOCAL is absent. The verdict is asserted itself: a resolver that
+    // skipped the relative entry would answer `NotFound` and drop FROM_LOCAL
+    // too.
     let tmp = TempDir::new().unwrap();
     let (file, env) = build_paths_fixture(&tmp, r#"["./dotnet-local", "$host$"]"#);
+    fs::remove_dir_all(tmp.path().join("dotnet-local/shared")).unwrap();
     let resolved = SdkDiscovery::for_project(
         &file.with_file_name("Sample.fsproj"),
         &crate::common::hostfxr::checked(env.clone()),
@@ -337,17 +323,16 @@ fn sdk_paths_repo_local_sdk_outside_the_host_root_declines() {
     .resolve("Test.Sdk", &Observer::new());
     assert!(
         matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
-            if reason.contains("outside the .NET host's install")
+            if reason.contains("runs on the runtime")
                 && reason.contains("dotnet-local")),
-        "the repo-local pick lies outside the host root and must decline as such; got \
-         {resolved:?}"
+        "no build of the repo-local pick starts, so it must decline as such; got {resolved:?}"
     );
 
     let mut ws = crate::common::workspace(env).with_ownership_ceiling(tmp.path());
     let symbols = ws.symbols_for(&file);
     assert!(
         !symbols.contains("FROM_LOCAL"),
-        "a pick outside the host root must decline, so FROM_LOCAL must be absent; got \
+        "a pick no build of which starts must decline, so FROM_LOCAL must be absent; got \
          {symbols:?}"
     );
 }
@@ -361,14 +346,12 @@ fn sdk_paths_empty_list_drops_repo_local_define() {
     // `<DefineConstants>FROM_LOCAL</DefineConstants>` never reaches
     // the project; the body has no defines of its own; the file's
     // `#if FROM_LOCAL` arm goes inactive and the bad `#else` arm
-    // surfaces as one unterminated-string diagnostic. The host is the
-    // repo-local install, as there, so only `paths` differs: the list alone
-    // must remove FROM_LOCAL.
+    // surfaces as one unterminated-string diagnostic. Only `paths` differs
+    // from there: the list alone must remove FROM_LOCAL.
     let tmp = TempDir::new().unwrap();
     let (file, env) = build_paths_fixture(&tmp, "[]");
-    let env = the_local_install_hosts(&tmp, env);
     // FROM_LOCAL is absent because no root is listed, not because a pick
-    // declined: with the host listed, the same host commits it.
+    // declined: with the two listed, the same installs commit it.
     let resolved = SdkDiscovery::for_project(
         &file.with_file_name("Sample.fsproj"),
         &crate::common::hostfxr::checked(env.clone()),

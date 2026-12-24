@@ -1206,14 +1206,131 @@ fn relative_entry_wins_over_host_when_both_satisfy() {
         "first-match-wins: expected 8.0.401 from alt, got {}",
         paths.props.display()
     );
-    // The pick lies in `alt`, outside the host root, so the cross-check
-    // declines it (#1622).
-    let resolved = disc.resolve("Microsoft.NET.Sdk", &Observer::new());
-    assert!(
-        matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
-            if reason.contains("outside the .NET host's install")),
-        "{resolved:?}"
+    // The host runs a pick in `alt` on `alt`'s own runtime (#1295), so the
+    // cross-check declines it until `alt` holds the one the SDK names, and
+    // then commits it (#1664).
+    let sdk = alt.join("sdk").join("8.0.401");
+    let declines = |why: &str| {
+        let resolved = disc.resolve("Microsoft.NET.Sdk", &Observer::new());
+        assert!(
+            matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
+                if reason.contains("runs on the runtime") && reason.contains(why)),
+            "{why}: {resolved:?}"
+        );
+    };
+    declines("dotnet.runtimeconfig.json");
+    borzoi_msbuild::test_support::name_sdk_runtime(&sdk, "8.0.8");
+    declines("8.0.8");
+    borzoi_msbuild::test_support::install_runtime(&alt, "8.0.8");
+    let confirmed = single_root(
+        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+            .expect("the host runs alt's SDK"),
     );
+    assert_eq!(confirmed, paths);
+}
+
+/// The paths a runtime is known to start from: by the bytes they hold, over every
+/// byte, and by their length.
+#[test]
+#[cfg(unix)]
+fn a_plainly_spelt_path_holds_exactly_the_known_characters() {
+    use std::os::unix::ffi::OsStrExt;
+    let plain = |bytes: &[u8]| is_plainly_spelt(Path::new(std::ffi::OsStr::from_bytes(bytes)));
+    let known: Vec<u8> = (1..=u8::MAX)
+        .filter(|byte| plain(&[b'/', *byte]).is_ok())
+        .collect();
+    assert_eq!(
+        String::from_utf8(known).unwrap(),
+        " +-./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz~"
+    );
+    assert!(plain(&[b'a'; PLAIN_PATH_BYTES]).is_ok());
+    assert!(plain(&[b'a'; PLAIN_PATH_BYTES + 1]).is_err());
+}
+
+/// The platform a runtime's `.deps.json` names, by its first words, as each of
+/// Microsoft's names one; and the devshell's own runtimes, of three releases, each
+/// name the platform this process is found to run on.
+#[test]
+fn a_runtime_says_the_platform_it_is_for() {
+    let named = |target: &str| {
+        let text = format!("{{\n  \"runtimeTarget\": {{\n    \"name\": \"{target}\",\n");
+        platform_named(text.as_bytes()).map(str::to_owned)
+    };
+    for platform in ["linux-x64", "linux-musl-arm64", "osx-arm64"] {
+        let target = format!(".NETCoreApp,Version=v10.0/{platform}");
+        assert_eq!(named(&target).as_deref(), Some(platform));
+    }
+    for none in [
+        "",
+        ".NETCoreApp,Version=v10.0",
+        ".NETStandard,Version=v2.0/linux-x64",
+    ] {
+        assert_eq!(named(none), None, "{none}");
+    }
+    // Cut short before the name ends, and in the middle of a character.
+    assert_eq!(platform_named(b"\".NETCoreApp,Version=v10.0/linux-x"), None);
+    assert_eq!(
+        platform_named(b"\".NETCoreApp,Version=v10.0/linux-x64\" \xe2\x82"),
+        Some("linux-x64")
+    );
+
+    for root in [
+        "DOTNET_ROOT",
+        "BORZOI_DOTNET_ROOT_SDK8",
+        "BORZOI_DOTNET_ROOT_SDK11",
+    ] {
+        let root = std::env::var_os(root).expect("run under nix develop");
+        let runtimes = Path::new(&root).join("shared").join(NETCORE_APP);
+        for runtime in crate::observed::host_fs::read_dir(&runtimes).unwrap() {
+            let deps = runtime
+                .unwrap()
+                .path()
+                .join(format!("{NETCORE_APP}.deps.json"));
+            let head =
+                borzoi_msbuild::observed::read_prefix(&Observer::new(), &deps, PLATFORM_BYTES)
+                    .unwrap();
+            assert_eq!(platform_named(&head), this_platform(), "{}", deps.display());
+        }
+    }
+}
+
+/// The runtime a `dotnet.runtimeconfig.json` names: the one framework, where
+/// it is `Microsoft.NETCore.App` at a canonical version, and none for any other
+/// shape.
+#[test]
+fn a_runtime_configuration_names_one_runtime_or_none() {
+    let of = |options: &str| named_runtime(&format!(r#"{{ "runtimeOptions": {options} }}"#));
+    let framework = |name: &str, version: &str| {
+        format!(r#""framework": {{ "name": "{name}", "version": "{version}" }}"#)
+    };
+    let named = framework(NETCORE_APP, "11.0.0-rc.1.26425.128");
+    assert_eq!(
+        of(&format!(r#"{{ "tfm": "net11.0", {named} }}"#)).as_deref(),
+        Some("11.0.0-rc.1.26425.128")
+    );
+    let mut none = vec![
+        "{}".to_owned(),
+        r#"{ "framework": { "name": "Microsoft.NETCore.App" } }"#.to_owned(),
+        format!("{{ {} }}", framework("Microsoft.AspNetCore.App", "8.0.8")),
+        format!(r#"{{ {named}, "frameworks": [] }}"#),
+        format!(r#"{{ {named}, "includedFrameworks": [] }}"#),
+    ];
+    for version in [
+        "",
+        "..",
+        "/8.0.8",
+        "8.0.8/",
+        "8.0.8/../8.0.8",
+        "8.0",
+        "8.0.08",
+        "8.0.8+b",
+    ] {
+        none.push(format!("{{ {} }}", framework(NETCORE_APP, version)));
+    }
+    for options in none {
+        assert_eq!(of(&options), None, "{options}");
+    }
+    assert_eq!(named_runtime("{"), None);
 }
 
 #[test]
@@ -2295,7 +2412,7 @@ fn sdks_path_override_finds_the_nonempty_case_variant() {
     ]);
     assert_eq!(
         build_env_toolset_override(&mixed),
-        Some(ToolsetOverride {
+        Some(SetVariable {
             name: "MSBuildSDKsPath",
             value: "/real/Sdks".to_string()
         })
@@ -2308,7 +2425,7 @@ fn sdks_path_override_finds_the_nonempty_case_variant() {
     ]);
     assert_eq!(
         build_env_toolset_override(&mixed_rev),
-        Some(ToolsetOverride {
+        Some(SetVariable {
             name: "MSBuildSDKsPath",
             value: "/real/Sdks".to_string()
         })
@@ -2335,7 +2452,7 @@ fn msbuild_exe_path_is_a_toolset_override() {
     for name in ["MSBUILD_EXE_PATH", "msbuild_exe_path"] {
         assert_eq!(
             build_env_toolset_override(&set(name, dll)),
-            Some(ToolsetOverride {
+            Some(SetVariable {
                 name: "MSBUILD_EXE_PATH",
                 value: dll.to_string()
             }),

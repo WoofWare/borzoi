@@ -27,8 +27,14 @@ pub fn helper() -> &'static Path {
 /// The devshell's install root: the directory of `$DOTNET_ROOT/dotnet`'s
 /// real path.
 pub fn install_root() -> PathBuf {
+    install_root_of("DOTNET_ROOT")
+}
+
+/// [`install_root`] of the dotnet root the variable `named` holds, one of the
+/// devshell's.
+pub fn install_root_of(named: &str) -> PathBuf {
     let real = PathBuf::from(
-        std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT is set; run under nix develop"),
+        std::env::var_os(named).unwrap_or_else(|| panic!("{named} is set; run under nix develop")),
     );
     host_fs::canonicalize(real.join("dotnet"))
         .unwrap()

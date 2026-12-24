@@ -9105,15 +9105,15 @@ mod tests {
         // ---- dotnet_root_for_project: single source of truth ----
 
         /// In a multi-root `global.json` `sdk.paths` workspace, a project
-        /// whose SDK resolves from a root other than the host's names no
-        /// install root: discovery declines the pick (#1622), and so does
-        /// the probe of a bare `Microsoft.NET.Sdk`, which resolves through
-        /// the same root, so no restore or sidecar build is started for it.
-        /// Here the project's `Custom.Sdk` is installed only under root B,
-        /// while a bare `Microsoft.NET.Sdk` is installed only under the host
-        /// root A, listed first, whose SDK the pin does not admit.
+        /// whose SDK resolves from a root other than the host's names that
+        /// root, whose reference packs its build reads, not the root a bare
+        /// `Microsoft.NET.Sdk` is installed in. Here the project's
+        /// `Custom.Sdk` is installed only under root B, while a bare
+        /// `Microsoft.NET.Sdk` is installed only under the host root A, listed
+        /// first, whose SDK the pin does not admit. Without the runtime the
+        /// host would run B's SDK on, no build starts, and it names none.
         #[test]
-        fn dotnet_root_for_project_names_none_for_a_pick_outside_the_host_root() {
+        fn dotnet_root_for_project_names_the_root_of_a_pick_outside_the_host_root() {
             let tmp = TempDir::new().unwrap();
             let ws_dir = tmp.path().join("ws");
             let root_a = ws_dir.join("dotnet_a");
@@ -9133,22 +9133,12 @@ mod tests {
             write_file(&proj.parent().unwrap().join("Lib.fs"), "");
 
             // The host is A, and the pick lies in B.
-            let env = hermetic_env(root_a.clone());
-            let resolved = SdkDiscovery::for_project(&proj, &env, &Observer::new())
-                .expect("discovery")
-                .resolve("Custom.Sdk", &Observer::new());
-            assert!(
-                matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
-                    if reason.contains("outside the .NET host's install")
-                        && reason.contains("dotnet_b")),
-                "{resolved:?}"
-            );
-            let mut ws = Workspace::with_env(env);
-            let root = ws.dotnet_root_for_project(&proj);
-            assert_eq!(
-                root, None,
-                "the pick in B, outside the host A, names a root"
-            );
+            let root_b = crate::observed::host_fs::canonicalize(&root_b).unwrap();
+            let served =
+                || Workspace::with_env(hermetic_env(root_a.clone())).dotnet_root_for_project(&proj);
+            assert_eq!(served(), None, "B holds no runtime");
+            borzoi_msbuild::test_support::give_sdk_a_runtime(&root_b.join("sdk/9.0.200"));
+            assert_eq!(served(), Some(root_b.clone()));
         }
 
         /// The common case — a single install with a bare `Microsoft.NET.Sdk`

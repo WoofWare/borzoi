@@ -194,6 +194,12 @@ pub fn choose_hostfxr<'a>(
         .ok_or_else(|| "no canonical version is listed".to_owned())
 }
 
+/// Whether `name` is a canonical version (`canonical_version`): one the host
+/// parses, and as the version its spelling says.
+pub(crate) fn is_canonical_version(name: &OsStr) -> bool {
+    name.to_str().and_then(canonical_version).is_some()
+}
+
 /// A canonical version's precedence: its numeric core, then whether it is
 /// a release (a release outranks every prerelease of its core), then its
 /// prerelease identifiers.

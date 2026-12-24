@@ -27,8 +27,8 @@
 //! Four closed layouts, one row each, each pinning the producer's SDK and
 //! the entry build's. Where the two differ in rows 1 to 3, the sidecar's
 //! answer is a known wrong one. Row 4 pins no answer of the LSP's: its pick
-//! lies outside `R`, so discovery declines it (asserted), and the LSP starts
-//! only `R`'s launcher. The row records what the picked root's `dotnet` would
+//! lies in another root than `R` that links to its SDK, so discovery declines it
+//! (asserted), and the LSP starts only `R`'s launcher. The row records what the picked root's `dotnet` would
 //! do if it were started.
 //!
 //! What they measure on the devshell (`R` holding 10.0.112 and 10.0.401):
@@ -556,8 +556,8 @@ fn sdk_install(fixture: &Fixture) -> Option<PathBuf> {
 /// Row 4: the `global.json` over both lists `alt` and then the host in
 /// `sdk.paths`; `alt` holds `R`'s lower SDK (a link to its directory), so the
 /// pick lies in `alt`, and `alt/dotnet` links to the other install's.
-/// Discovery declines this pick, which lies outside `R`, and the LSP never
-/// starts `alt/dotnet`; the row records what it would do if it were started.
+/// Discovery declines this pick, as a link leads to it out of a root that is not
+/// `R`, and the LSP never starts `alt/dotnet`; the row records what it would do if it were started.
 #[test]
 fn a_pick_in_alt_whose_launcher_links_to_a_third_install() {
     let versions = all_versions();
