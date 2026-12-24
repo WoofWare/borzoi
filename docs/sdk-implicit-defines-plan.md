@@ -96,8 +96,12 @@ closed domain:
   needed.
 - It declines where a build may compile before the targets run. From SDK 9 on
   they run after `PrepareForBuild`, so a target that compiles sooner hands fsc
-  none of the names. `evaluator::target_order` finds what may run sooner from the
-  project's own targets.
+  none of the names. `evaluator::target_order` finds what may run sooner. It
+  reads a list of targets only where that is made of plain names and of
+  properties whose value it knows, and declines any other.
+- **Not claimed:** a build started by a task other than MSBuild's own (`Exec` of
+  a `dotnet build`, or a package's task that asks the engine for one). What a
+  task's code does is not seen.
 - **Not claimed:** a property whose *name* the build works out, as
   `Nerdbank.GitVersioning` sets its own (`PropertyName="%(X.Identity)"`). A
   package that set `DefineConstants` that way could make the answer wrong. The
@@ -126,6 +130,9 @@ they add, each symbol of the evaluated list is still decided.
 
 - `framework_defines_diff` (`crates/msbuild/tests/all/`) runs each installed
   SDK's define targets on generated projects, and holds what we add to it.
+- `target_order_diff` holds `evaluator::target_order` to the order MSBuild runs
+  targets in: every way a project hooks a target on, by every way that target
+  runs another, by every way it spells the other's name.
 
 They read what a build does through `msbuild_oracle::fsc_args` or MSBuild
 itself. An in-process imitation of the build (#288) was tried and closed: every

@@ -233,7 +233,7 @@ impl Case {
 
 /// What our evaluation says of the list.
 #[derive(Clone, Debug)]
-enum Ours {
+pub(crate) enum Ours {
     Certain(Vec<String>),
     Incomplete {
         retained: Vec<String>,
@@ -242,7 +242,7 @@ enum Ours {
     Uncertain,
 }
 
-fn ours(sdk: &Path, version: &str, project: &Path, xml: &str) -> Ours {
+pub(crate) fn ours(sdk: &Path, version: &str, project: &Path, xml: &str) -> Ours {
     let root = sdk
         .ancestors()
         .nth(2)
@@ -382,8 +382,9 @@ fn grade(oracle: &mut Oracle, sdk: &(String, PathBuf), case: &Case) -> Result<Ou
     Ok(outcome)
 }
 
-/// Grade `cases` on every SDK, a worker with an oracle of its own to each.
-fn check(cases: &[Case]) {
+/// The installed SDKs but SDK 11, and those `BORZOI_FRAMEWORK_DEFINES_SDKS`
+/// names, each with its version.
+pub(crate) fn graded_sdks() -> Vec<(String, PathBuf)> {
     let mut sdks = sdk_dirs();
     for dir in std::env::var("BORZOI_FRAMEWORK_DEFINES_SDKS")
         .unwrap_or_default()
@@ -394,6 +395,12 @@ fn check(cases: &[Case]) {
         let version = dir.file_name().expect("a version's directory");
         sdks.push((version.to_string_lossy().into_owned(), dir));
     }
+    sdks
+}
+
+/// Grade `cases` on every SDK, a worker with an oracle of its own to each.
+fn check(cases: &[Case]) {
+    let sdks = graded_sdks();
     assert!(
         sdks.iter().any(|(version, _)| version.starts_with("8."))
             && sdks.iter().any(|(version, _)| version.starts_with("10.")),
