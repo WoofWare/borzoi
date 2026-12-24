@@ -1728,6 +1728,7 @@ fn pat<V: Version>(p: &NormalisedPat) -> L<Pat<V>> {
             }
         }
         P::LongIdent { .. } => return decline("pat: named arguments or type parameters"),
+        P::Access { .. } => return decline("pat: access"),
         P::Const(c) => Pat::Const(constant(c)?),
         P::Null => Pat::Null,
         P::Typed { pat: p, ty: t } => Pat::Typed {

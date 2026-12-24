@@ -191,7 +191,9 @@ const PATTERNS: &[&str] = &[
     "let t :: @ = [ 1 ]",
     "let [ t; @ ] = [ 0; 1 ]",
     "let (@ as t) = 1",
+    "let (t as @) = 1",
     "let (Some (@)) = Some 1",
+    "let (Some @) = Some 1",
     "let (@ & t) = 1",
     "let (0, @ | @, _) = 0, 1",
     "let (0, @ | secret, _) = 0, 1",
@@ -205,6 +207,7 @@ const OTHERS_MODIFIED: &[&str] = &[
     "let secret, @t = 1, 0",
     "let (@t :: secret) = [ 1 ]",
     "let (secret as t), @u = 1, 0",
+    "let (secret as @t) = 1",
 ];
 
 /// One value cell: its definitions and same-file sites appended to `defs`, its
@@ -692,6 +695,70 @@ fn a_pattern_names_own_modifier_agrees_with_fcs() {
         .collect();
     assert!(declined.is_empty(), "declined: {declined:#?}");
     assert_sound_and_live("pattern", &graded, &[], &[]);
+}
+
+/// A static member is as accessible as its own modifier says, and an argument's
+/// modifier, with parentheses or without, says nothing of it.
+#[test]
+fn a_member_arguments_modifier_is_not_the_members() {
+    // Members: an argument's modifier stands at the `@`, and the member's own
+    // or an accessor's at the `#`.
+    const MEMBERS: &[&str] = &[
+        "static member #M @a = a + 1",
+        "static member #M (@a) = a + 1",
+        "static member #M (@a, b) = a + b",
+        "static member #M b @a = a + b",
+        "static member #M with get () = 1 and set (@a: int) = ()",
+        "static member M with #get () = 1 and set @a = ignore<int> a",
+        "static member M with get () = 1 and #set @a = ignore<int> a",
+    ];
+    let mut defs = FileBuilder::new(0);
+    let mut later = FileBuilder::new(1);
+    defs.line("module Defs");
+    later.line("module Later");
+    let mut sites = Vec::new();
+    let mut labels = Vec::new();
+    let mut i = 0;
+    for member in MEMBERS {
+        for own in Access::ALL {
+            for argument in Access::ALL {
+                let text = member
+                    .replace('#', own.keyword())
+                    .replace('@', argument.keyword());
+                let label = |argument: Access, file: &str| {
+                    format!("{member}/{}/{}/{file}", own.tag(), argument.tag())
+                };
+                defs.line(&format!("module D{i} ="));
+                defs.line("    type T() =");
+                defs.line(&format!("        {text}"));
+                defs.line(&format!("module S{i} ="));
+                let used = format!("D{i}.T.M");
+                let probe = format!("    let v = {used}");
+                defs.probe(&probe, &used, label(argument, "same"), &mut sites);
+                later.line(&format!("module L{i} ="));
+                later.line("    open Defs");
+                later.probe(&probe, &used, label(argument, "later"), &mut sites);
+                for file in ["same", "later"] {
+                    labels.push((label(Access::None, file), label(argument, file)));
+                }
+                i += 1;
+            }
+        }
+    }
+    let graded = grade(
+        "vaog",
+        &[("defs.fs", defs.text), ("later.fs", later.text)],
+        &sites,
+    );
+    let agreed = |label: &str| graded.iter().any(|g| g.label == label && agrees(g));
+    let declined: Vec<&str> = labels
+        .iter()
+        .filter(|(plain, modified)| agreed(plain) && !agreed(modified))
+        .map(|(_, modified)| modified.as_str())
+        .collect();
+    assert!(declined.is_empty(), "declined: {declined:#?}");
+    assert!(labels.iter().any(|(plain, _)| agreed(plain)));
+    assert_sound_and_live("member argument", &graded, &[], &[]);
 }
 
 #[test]

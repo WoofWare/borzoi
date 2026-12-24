@@ -93,6 +93,7 @@ mod parser_diff_offside_utf16_grid;
 mod parser_diff_operandless_yield_grid;
 mod parser_diff_operator_matrix;
 mod parser_diff_operators;
+mod parser_diff_pat_access;
 mod parser_diff_pat_opname_path;
 mod parser_diff_pat_typars;
 mod parser_diff_prefix_operator_grid;
