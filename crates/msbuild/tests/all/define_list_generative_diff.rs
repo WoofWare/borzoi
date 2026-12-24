@@ -262,13 +262,15 @@ fn only_a_symbol_of_the_sdk_s_may_be_missing() {
             &symbols(std::iter::once(theirs)),
         )
     };
-    assert!(of(&["A"], "TRACE;A;DEBUG"));
-    assert!(of(&["A", "TRACE"], "TRACE; A ;DEBUG"));
+    assert!(of(&["A", "DEBUG"], "TRACE;A;DEBUG"));
+    assert!(of(&["A", "TRACE", "DEBUG"], "TRACE; A ;DEBUG"));
     assert!(of(&[], ""));
-    // Another missing, one invented (the SDK's too), one built from the SDK's.
+    // Another missing (`DEBUG`, which we hold), one invented (`TRACE` too), one
+    // built from the SDK's.
+    assert!(!of(&["A"], "TRACE;A;DEBUG"));
     assert!(!of(&["A"], "TRACE;A;B"));
-    assert!(!of(&["A", "TRACE"], "A;DEBUG"));
-    assert!(!of(&["A"], "TRACEA;DEBUG"));
+    assert!(!of(&["A", "TRACE", "DEBUG"], "A;DEBUG"));
+    assert!(!of(&["A", "DEBUG"], "TRACEA;DEBUG"));
 }
 
 /// Grade one case: whether we commit, or what is wrong.
