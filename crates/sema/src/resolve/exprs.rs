@@ -377,8 +377,12 @@ impl<'a> Resolver<'a> {
             Expr::Quote(e) => {
                 // A quotation `<@ … @>` captures the enclosing scope; resolve
                 // the uses inside it against that scope.
+                // The patterns inside are its own: one that encloses it, whose
+                // arguments may be undecided, says nothing about theirs.
                 if let Some(inner) = e.inner() {
+                    let depth = std::mem::take(&mut self.index.undecided_pattern_depth);
                     self.resolve_expr(&inner);
+                    self.index.undecided_pattern_depth = depth;
                 }
             }
             Expr::InlineIl(e) => {

@@ -17,8 +17,10 @@
 //!   result binder (fsi: `factor` stays the outer 999);
 //! - `arity` comes from the F# signature pickle's argument-group count when the
 //!   projection carries one, and is `None` otherwise (the flattened IL parameter
-//!   count over-counts under tupling), so a **partial** recognizer keeps today's
-//!   fabricate-a-binder behaviour — a sound decline, the 3c residue.
+//!   count over-counts under tupling), so a **partial** recognizer with no
+//!   pickled count has no split, and every name under it is declined (an
+//!   opaque binder whose arm uses decline), as is every name under a tag whose
+//!   shape the fold withheld or a same-named value shadows.
 
 use std::path::Path;
 
@@ -83,6 +85,28 @@ fn nth(src: &str, needle: &str, n: usize) -> TextRange {
         }
         from = i + needle.len();
         idx += 1;
+    }
+}
+
+/// Assert that the pattern argument `factor` (occurrence 1) under an applied
+/// head whose split is unknown is an opaque binder, and that neither it nor
+/// the arm body's `factor` (occurrence 2) commits to an in-file def: FCS may
+/// read the argument as the outer `let factor` (occurrence 0), so binding it
+/// is no sound decline.
+fn assert_factor_declined(src: &str, rf: &ResolvedFile, why: &str) {
+    let factor_arg = nth(src, "factor", 1);
+    assert!(
+        rf.opaque_binders().contains(&factor_arg),
+        "{why}: the argument must be an opaque binder"
+    );
+    for i in [1, 2] {
+        let def = rf
+            .resolution_at(nth(src, "factor", i))
+            .and_then(|res| rf.resolved_def(res));
+        assert!(
+            def.is_none(),
+            "{why}: `factor` ({i}) must commit to no in-file def, got {def:?}"
+        );
     }
 }
 
@@ -215,9 +239,9 @@ fn demoted_assembly_pattern_shape_does_not_drive_the_split() {
     // unenumerable statics make opening the module fold name-unknown residue — so
     // the fold DEMOTES its cases (a hidden name could shadow them). The total
     // single-case `Scale` tag is demoted with the group, so its shape must be
-    // dropped and the split must NOT fire: `Scale factor v` keeps today's
-    // fabricate-a-binder for `factor` (a sound decline), never resolving it to the
-    // outer value as the total single-case frontAndBack would. Guards the P2 codex
+    // withheld and the split must NOT fire: `factor` in `Scale factor v` is
+    // declined, never resolved to the outer value as the total single-case
+    // frontAndBack would, nor bound as a pattern local. Guards the P2 codex
     // finding — a demoted case's shape is untrustworthy.
     let env = fixture_env();
     let src = "module Client\n\
@@ -228,16 +252,11 @@ fn demoted_assembly_pattern_shape_does_not_drive_the_split() {
 
     // `factor` (occurrence 1 — the pattern arg) must NOT resolve to the outer `let
     // factor` (occurrence 0): the demoted shape cannot split it into a parameter.
-    let factor_arg = nth(src, "factor", 1);
-    if let Some(res) = rf.resolution_at(factor_arg)
-        && let Some(def) = rf.resolved_def(res)
-    {
-        assert_ne!(
-            def.range,
-            nth(src, "factor", 0),
-            "a demoted assembly recognizer's shape must not split `factor` to the outer value"
-        );
-    }
+    assert_factor_declined(
+        src,
+        &rf,
+        "a demoted assembly recognizer's shape must not split `factor` to the outer value",
+    );
 }
 
 #[test]
@@ -247,9 +266,9 @@ fn active_pattern_shadowed_by_a_later_literal_does_not_drive_the_split() {
     // gives the literal (a constant pattern) the name `Scale`, so an applied
     // `Scale factor bound` is FCS-illegal — the recognizer's shape must NOT split
     // `factor` to the outer value. Sema drops the shape (the fold's literal-shadow
-    // demotion, codex round 4c), so `factor` keeps today's fabricate-a-binder — a
-    // sound decline, never a wrong commit. (The applied form is FCS-illegal; the
-    // assertion is a soundness pin, not an FCS-agreement pin.)
+    // demotion, codex round 4c), so `factor` is declined — never a wrong
+    // commit. (The applied form is FCS-illegal; the assertion is a soundness
+    // pin, not an FCS-agreement pin.)
     let env = fixture_env();
     let src = "module Client\n\
                open Demo.ApLiteral.Shadowed\n\
@@ -258,16 +277,11 @@ fn active_pattern_shadowed_by_a_later_literal_does_not_drive_the_split() {
     let rf = resolve(src, &env);
     // `factor` (occurrence 1 — the pattern arg) must NOT resolve to the outer `let
     // factor` (0): the shadowed shape cannot split it into a parameter.
-    let factor_arg = nth(src, "factor", 1);
-    if let Some(res) = rf.resolution_at(factor_arg)
-        && let Some(def) = rf.resolved_def(res)
-    {
-        assert_ne!(
-            def.range,
-            nth(src, "factor", 0),
-            "a literal-shadowed recognizer's shape must not split `factor` to the outer value"
-        );
-    }
+    assert_factor_declined(
+        src,
+        &rf,
+        "a literal-shadowed recognizer's shape must not split `factor` to the outer value",
+    );
 }
 
 #[test]
@@ -276,8 +290,8 @@ fn active_pattern_shadowed_by_a_local_literal_does_not_drive_the_split() {
     // total single-case `(|Scale|)` is opened from the assembly, but a *local*
     // `[<Literal>] let Scale` (declared after the open) is the constant pattern FCS
     // puts in charge of `Scale`. The split-site guard sees the local value via
-    // `lookup` and declines — `factor` keeps today's fabricate-a-binder, never the
-    // outer value. (The applied form is FCS-illegal; a soundness pin.)
+    // `lookup` and declines — `factor` is declined, neither the outer value nor
+    // a pattern local. (The applied form is FCS-illegal; a soundness pin.)
     let env = fixture_env();
     let src = "module Client\n\
                open Demo.ApShape.Recognizers\n\
@@ -286,16 +300,34 @@ fn active_pattern_shadowed_by_a_local_literal_does_not_drive_the_split() {
                let factor = 4\n\
                let f n = match n with Scale factor bound -> factor + bound | _ -> 0\n";
     let rf = resolve(src, &env);
-    let factor_arg = nth(src, "factor", 1);
-    if let Some(res) = rf.resolution_at(factor_arg)
-        && let Some(def) = rf.resolved_def(res)
-    {
-        assert_ne!(
-            def.range,
-            nth(src, "factor", 0),
-            "a local-literal-shadowed recognizer's shape must not split `factor` to the outer value"
-        );
-    }
+    assert_factor_declined(
+        src,
+        &rf,
+        "a local-literal-shadowed recognizer's shape must not split `factor` to the outer value",
+    );
+}
+
+#[test]
+fn a_shadowed_multi_case_assembly_pattern_still_binds_its_result() {
+    // `(|Even|Odd|)` is multi-case: an applied use's argument is the result
+    // whichever reading of `Even` wins, so a same-named value that may be a
+    // literal (its attribute is unread) does not make it undecided. `payload`
+    // binds.
+    let env = fixture_env();
+    let src = "module Client\n\
+               open Demo.ApShape.Recognizers\n\
+               [<System.Obsolete>]\n\
+               let Even = 7\n\
+               let f n = match n with Even payload -> payload | Odd -> ()\n";
+    let rf = resolve(src, &env);
+    let res = rf
+        .resolution_at(nth(src, "payload", 1))
+        .expect("`payload` body use resolves");
+    let def = rf
+        .resolved_def(res)
+        .expect("`payload` names a same-file def");
+    assert_eq!(def.range, nth(src, "payload", 0));
+    assert_eq!(def.kind, DefKind::PatternLocal);
 }
 
 #[test]
@@ -318,16 +350,11 @@ fn quoted_head_still_sees_the_literal_shadow() {
         return;
     }
     let rf = resolve(src, &env);
-    let factor_arg = nth(src, "factor", 1);
-    if let Some(res) = rf.resolution_at(factor_arg)
-        && let Some(def) = rf.resolved_def(res)
-    {
-        assert_ne!(
-            def.range,
-            nth(src, "factor", 0),
-            "the shadow guard must normalize the quoted head before looking it up"
-        );
-    }
+    assert_factor_declined(
+        src,
+        &rf,
+        "the shadow guard must normalize the quoted head before looking it up",
+    );
 }
 
 #[test]
