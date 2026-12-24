@@ -316,7 +316,7 @@ impl ReportedSpans {
 fn search<T>(sorted: &[T], before: impl Fn(&T) -> bool) -> usize {
     sorted.partition_point(|item| {
         #[cfg(test)]
-        crate::work::add(1);
+        crate::work::Search::Overlap.add(1);
         before(item)
     })
 }
@@ -377,6 +377,7 @@ fn group_by_line_directives(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::work::Search;
     use borzoi_cst::language_version::LanguageVersion;
     use lsp_types::Position;
 
@@ -958,35 +959,40 @@ mod tests {
 
     // --- how the cost grows with the errors ------------------------------
 
-    /// The steps ([`crate::work`]) that the diagnostics of `line`, which holds
-    /// an error, take when it is repeated `n` times.
-    fn steps_for(line: &str, n: usize) -> usize {
+    /// The steps of `search` that the diagnostics of `line` repeated `n` times
+    /// take. `line` holds an error of the preprocessor's and one of the
+    /// parser's, so each search is made at least `n` times.
+    fn steps_for(search: Search, line: &str, n: usize) -> usize {
         let src = line.repeat(n);
-        let before = crate::work::done();
-        let groups = grouped_diagnostics(
-            &src,
-            &no_symbols(),
-            SourceKind::Implementation,
-            LanguageVersion::Preview,
-        );
-        let steps = crate::work::done() - before;
+        let (steps, groups) = search.steps_of(|| {
+            grouped_diagnostics(
+                &src,
+                &no_symbols(),
+                SourceKind::Implementation,
+                LanguageVersion::Preview,
+            )
+        });
         let published: usize = groups.iter().map(|g| g.diagnostics.len()).sum();
         assert!(published >= n, "{published} diagnostics for {n} errors");
-        assert!(steps >= n, "{steps} steps counted for {n} errors");
+        assert!(steps >= n, "{search:?}: {steps} steps for {n} errors");
         steps
     }
 
-    /// Eight times the errors take little more than eight times the steps,
-    /// whether they share a line or have one each. A step per pair of errors,
-    /// or per error and byte of its line, would make it 64 times.
+    /// Eight times the errors take little more than eight times the steps of
+    /// each search, whether they share a line or have one each. A step per
+    /// pair of errors, or per error and byte of its line, would make it 64
+    /// times.
     #[test]
     fn steps_grow_with_the_errors_not_their_square() {
-        for line in ["x ` ", "x `\n"] {
-            let (few, many) = (steps_for(line, 250), steps_for(line, 2000));
-            assert!(
-                many <= 16 * few,
-                "{line:?}: {few} steps for 250 errors, {many} for 2000"
-            );
+        for search in [Search::Column, Search::Overlap] {
+            for line in ["x ` ", "x `\n"] {
+                let few = steps_for(search, line, 250);
+                let many = steps_for(search, line, 2000);
+                assert!(
+                    many <= 16 * few,
+                    "{search:?}, {line:?}: {few} steps for 250 errors, {many} for 2000"
+                );
+            }
         }
     }
 

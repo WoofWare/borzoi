@@ -132,7 +132,7 @@ impl<'a> LineIndex<'a> {
         let stride = offset / STRIDE;
         let rest = &self.text.as_bytes()[stride * STRIDE..offset];
         #[cfg(test)]
-        crate::work::add(rest.len());
+        crate::work::Search::Column.add(rest.len());
         self.units_before_stride[stride] + utf16_units(rest)
     }
 
@@ -538,9 +538,7 @@ mod tests {
         let text = "aÀ€🦀".repeat(10_000);
         let index = LineIndex::new(&text);
         for offset in [text.len() / 2, text.len()] {
-            let before = crate::work::done();
-            index.position(offset);
-            let steps = crate::work::done() - before;
+            let (steps, _) = crate::work::Search::Column.steps_of(|| index.position(offset));
             assert!(
                 (1..=256).contains(&steps),
                 "{steps} steps for offset {offset}"
