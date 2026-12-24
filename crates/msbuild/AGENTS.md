@@ -178,6 +178,11 @@ inert by name.
 A name goes on `ALLOWED_ENVIRONMENT` only with its grading.
 `fsc_name_census` (ignored, `BORZOI_FSC_NAME_CENSUS_ROOTS`) reports how much
 of a corpus the derivation commits for and every rule each project breaks.
+`fsc_defines_grid` holds `ParsedProject::define_constants` to the `--define:`
+arguments of real builds, on SDK 10 and SDK 8, over a closed table of projects,
+and pins each outcome in `tests/manifests/fsc_defines_grid.txt`. A `wrong` line
+there is a defect on record (#1250, `docs/sdk-implicit-defines-plan.md`), which
+no change may add to.
 The workload locator SDKs (`sdk_resolver/workloads.rs`) have their own
 test-only oracle, `tools/workload-oracle`, which loads each installed SDK's
 workload resolver by reflection (on that SDK's runtime, so SDK 11's
