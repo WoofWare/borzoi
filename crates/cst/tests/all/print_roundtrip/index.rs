@@ -26,12 +26,12 @@ use borzoi_print::version::{
     DefaultVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0, V11_0, Version,
 };
 
-use super::check::{check_standalone_errors, check_text_errors};
+use super::check::check_text_errors;
 use super::check_level::{SourceKind, check, compare};
 use super::head::Reading::{Declined, Kept};
-use super::head::{Part, Reading, hold};
+use super::head::{Part, Reading, accepted_at, hold, plain_with, uses_check_as_their_printings};
 use super::lower::lower_file_strict;
-use super::members::{clean, reading, report, tree_of};
+use super::members::{clean, reading, report};
 use crate::common::par_map;
 
 /// The values a spelling reads: an array and a list of numbers, an array of
@@ -280,16 +280,7 @@ fn declared(uses: &str) -> String {
 /// Each of [`USES`]' printings checks as the use does.
 #[test]
 fn a_get_of_a_member_checks_as_its_printing() {
-    let failures = par_map(USES.len(), |i| {
-        let printed = print_impl_file(&tree_of::<DefaultVersion>(USES[i]));
-        let verdict = compare(
-            &clean(&declared(USES[i])),
-            &check(&declared(&printed), SourceKind::File),
-        )
-        .to_string();
-        (verdict != "same").then(|| format!("{verdict}:\n{}--- printed ---\n{printed}", USES[i]))
-    });
-    report(failures.into_iter().flatten().collect());
+    uses_check_as_their_printings(DECLARATIONS, USES);
 }
 
 /// A type whose calls and indexers are of a number or of a truth value, before
@@ -495,48 +486,16 @@ fn what_is_not_one_index_is_declined() {
     }
 }
 
-/// At `V`, FCS's checker accepts the plainest get of each thing [`GET`]
-/// indexes and by each index, where it does at the default version, each of
-/// [`USES`], and every one's printing.
+/// At `V`, FCS's checker accepts the plainest get with each spelling [`GET`]
+/// keeps, where it does at the default version, each of [`USES`], and every
+/// one's printing.
 fn gets_at<V: Version>() {
-    let plain = |i: usize, spelling: &str| -> String {
-        (0..GET.len())
-            .map(|part| if part == i { spelling } else { GET[part][0].0 })
-            .collect()
-    };
-    let gets: Vec<String> = [1, 3]
+    let mut files: Vec<(&str, String)> = plain_with(&GET)
         .iter()
-        .flat_map(|&part| {
-            GET[part]
-                .iter()
-                .filter(|(_, reading)| matches!(reading, Kept))
-                .map(move |&(spelling, _)| (part, spelling))
-        })
-        .map(|(part, spelling)| plain(part, spelling))
+        .map(|get| ("", values_of(&[get])))
         .collect();
-    let mut files: Vec<(String, String)> = gets
-        .iter()
-        .map(|get| (String::new(), values_of(&[get])))
-        .collect();
-    files.extend(
-        USES.iter()
-            .map(|uses| (DECLARATIONS.to_owned(), (*uses).to_owned())),
-    );
-    let failures = par_map(files.len(), |i| {
-        let (before, text) = &files[i];
-        let of_text = check_standalone_errors(&format!("{before}{text}"), V::LANGUAGE);
-        if !of_text.is_empty() {
-            // An index the array does not take, as `["x"]`, is one at no
-            // version.
-            let refused = before.is_empty()
-                && !check_standalone_errors(text, DefaultVersion::LANGUAGE).is_empty();
-            return (!refused).then(|| format!("{of_text:?}\n{text}"));
-        }
-        let printed = print_impl_file(&tree_of::<V>(text));
-        let errors = check_standalone_errors(&format!("{before}{printed}"), V::LANGUAGE);
-        (!errors.is_empty()).then(|| format!("{errors:?}\n{text}--- printed ---\n{printed}"))
-    });
-    report(failures.into_iter().flatten().collect());
+    files.extend(USES.iter().map(|uses| (DECLARATIONS, (*uses).to_owned())));
+    accepted_at::<V>(&files);
 }
 
 macro_rules! per_version {

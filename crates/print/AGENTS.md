@@ -82,6 +82,18 @@ checker at every version.
 Which texts name an argument, in a get, a call or an attribute, is held there too:
 a table of the spellings of an equality (`x = e`, `(=) x e`, `?x = e`, `(x) = e`),
 over members that differ by whether it is read as one.
+A type application (`tree::Expr::TypeApp`), and a member of one, is bare before an
+argument or a member, where in parentheses it is a value: `(C<int>).S` reads no
+static member of `C<int>`, and `(c.M<int>) 1` calls another thing than `c.M<int>
+1`. It is bare before an annotation too, as a name is, for `nameof (f<int> : t)`.
+A type variable it is given is bare, as F# refuses `nameof<('T)>`.
+`print_roundtrip::type_app` holds it to FCS as `index` holds a get, by a grid of
+spellings and a list of uses, and both read a use's declarations apart from it, as
+the tree need not hold them.
+Two spellings lower to a tree that prints as another program in every form that
+holds a path or a type, a type application among them: a path that starts with
+`global`, and a measure product (`kg m`, which prints as `m<(kg)>`). #1562 owns
+both, so one met in a new form is no defect of that form.
 The generator's patterns apply the
 prelude's three active patterns to arguments F# reads as expressions, each
 drawn for its parameter's type out of the scope around the whole pattern,

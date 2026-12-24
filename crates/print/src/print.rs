@@ -35,7 +35,7 @@ use crate::tree::{
     AbstractSlot, Access, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp,
     CompClause, CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, LetBindings,
     ListBody, MatchClause, Member, ModuleDecl, NamespaceName, NestedModule, ParamGroup, Pat, Range,
-    Stmt, Type, TypeDefn, TypeRepr, UnionField, UseName, needs_parentheses,
+    Stmt, Type, TypeAppHead, TypeDefn, TypeRepr, UnionField, UseName, needs_parentheses,
 };
 use crate::version::{Gate, Version};
 
@@ -520,10 +520,16 @@ impl Printer {
                 }
                 self.out.push_str(" }");
             }
-            Expr::FieldGet { expr, field } => {
-                self.expr(expr);
-                self.out.push('.');
-                self.ident(field);
+            Expr::FieldGet { expr, field } => self.member_of(expr, field),
+            Expr::TypeApp { head, args } => {
+                match head {
+                    TypeAppHead::Name(name) => self.long_ident(name),
+                    TypeAppHead::Member { expr, name } => self.member_of(expr, name),
+                }
+                // The `<` must touch the name, or it is a less-than.
+                self.out.push('<');
+                self.separated(args.as_slice(), ", ", Self::type_argument);
+                self.out.push('>');
             }
             // The index in parentheses, or F# reads a tuple's elements as an
             // index each and `x = e` as the argument named `x`. The dot, as
@@ -686,24 +692,65 @@ impl Printer {
         }
     }
 
-    /// What an annotation annotates. A name or an operator's value is bare:
-    /// F#'s checker looks for the name `nameof (x : t)` gives through
-    /// parentheses only until it meets the annotation, so `nameof ((x) : t)`
-    /// has none. Each is atomic, an operator's value in its own parentheses.
+    /// What an annotation annotates. A name, an operator's value, a type
+    /// application or a member of one is bare: F#'s checker looks for the name
+    /// `nameof (x : t)` gives through parentheses only until it meets the
+    /// annotation, so `nameof ((x) : t)` has none. Each is atomic, an
+    /// operator's value in its own parentheses.
     fn annotated<V: Version>(&mut self, e: &Expr<V>) {
         match e {
             Expr::Name(_) | Expr::OpValue(_) => self.expr_bare(e),
+            _ if e.starts_with_type_app() => self.expr_bare(e),
             _ => self.expr(e),
         }
     }
 
-    /// What an application applies. A name, a member access or another
-    /// application is bare: in parentheses, F#'s checker makes a method a
+    /// `(e).name`. A type application, and a member of one, is bare: in
+    /// parentheses it is a value, and `C<(int)>` may be a type, whose member
+    /// this is, or `C<(int)>.A` one nested in it. Which it is is by the root of
+    /// the whole chain `((r).a).b`, so the chain is written in one go.
+    fn member_of<V: Version>(&mut self, e: &Expr<V>, name: &Ident) {
+        let mut root = e;
+        let mut names = vec![name];
+        while let Expr::FieldGet { expr, field } = root {
+            root = expr;
+            names.push(field);
+        }
+        let bare = matches!(root, Expr::TypeApp { .. });
+        if bare {
+            self.expr_bare(root);
+        } else {
+            for _ in 1..names.len() {
+                self.out.push('(');
+            }
+            self.expr(root);
+        }
+        for (i, name) in names.into_iter().rev().enumerate() {
+            if i > 0 && !bare {
+                self.out.push(')');
+            }
+            self.out.push('.');
+            self.ident(name);
+        }
+    }
+
+    /// A type argument of an expression. A variable is bare: F# takes `'T` in
+    /// `nameof<'T>` and refuses `('T)` (FS3250).
+    fn type_argument(&mut self, t: &Type) {
+        match t {
+            Type::Var(name) => self.typar(name),
+            _ => self.ty(t),
+        }
+    }
+
+    /// What an application applies. A name, a member access, either with type
+    /// arguments, or another application is bare: in parentheses, F#'s checker makes a method a
     /// function value before applying it, which loses its named and optional
     /// arguments and its overloads, and checks an application without the
     /// arguments that follow it, so that a custom operation (`pick (1) (2)`)
-    /// is none and a function's arity is not met. Each stays the head without
-    /// parentheses: the first two are atomic, and application associates to
+    /// is none and a function's arity is not met; and a type's name in
+    /// parentheses, `(C<(int)>) ()`, constructs nothing. Each stays the head
+    /// without parentheses: the first three are atomic, and application associates to
     /// the left. An operator that is only ever prefix is another application,
     /// and binds tighter than the one it heads (`!(f) (a)`); one that is also
     /// infix binds looser (`-(f) (a)` negates `f a`), so F# takes it as a head
@@ -712,12 +759,9 @@ impl Printer {
     fn head<V: Version>(&mut self, func: &Expr<V>) {
         match func {
             Expr::Name(name) => self.long_ident(name),
-            Expr::FieldGet { expr, field } => {
-                self.expr(expr);
-                self.out.push('.');
-                self.ident(field);
-            }
-            Expr::App { .. }
+            Expr::FieldGet { .. }
+            | Expr::TypeApp { .. }
+            | Expr::App { .. }
             | Expr::MethodApp { .. }
             | Expr::Prefix {
                 op: PrefixOperator::PrefixOnly(_),
@@ -1351,7 +1395,15 @@ fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
             .as_deref()
             .into_iter()
             .chain(fields.as_slice().iter().map(|(_, e)| e))),
-        Expr::FieldGet { expr, .. }
+        Expr::TypeApp {
+            head: TypeAppHead::Name(_),
+            ..
+        } => true,
+        Expr::TypeApp {
+            head: TypeAppHead::Member { expr, .. },
+            ..
+        }
+        | Expr::FieldGet { expr, .. }
         | Expr::Typed { expr, .. }
         | Expr::TypeTest { expr, .. }
         | Expr::Upcast { expr, .. }
@@ -1712,6 +1764,52 @@ mod tests {
             arg: Box::new(name("c")),
         };
         assert_eq!(let_x(call), "let x = (((a).[(b)]) (c))\n");
+    }
+
+    #[test]
+    fn a_type_application_is_bare_before_a_member_and_an_argument() {
+        use crate::tree::{Type, TypeAppHead};
+        let int = || Vec1::new(Type::Name(LongIdent::single(id("int"))), Vec::new());
+        let applied = |head| Expr::TypeApp { head, args: int() };
+        let c = || applied(TypeAppHead::Name(LongIdent::single(id("C"))));
+        let get = |e, f: &str| Expr::FieldGet {
+            expr: Box::new(e),
+            field: id(f),
+        };
+        let unit = |func| Expr::App {
+            func: Box::new(func),
+            arg: Box::new(Expr::Const(Const::Unit)),
+        };
+        assert_eq!(let_x(c()), "let x = (C<(int)>)\n");
+        assert_eq!(let_x(unit(c())), "let x = (C<(int)> ())\n");
+        assert_eq!(let_x(get(get(c(), "A"), "B")), "let x = (C<(int)>.A.B)\n");
+        let method = |e| {
+            applied(TypeAppHead::Member {
+                expr: Box::new(e),
+                name: id("M"),
+            })
+        };
+        assert_eq!(
+            let_x(unit(method(name("c")))),
+            "let x = ((c).M<(int)> ())\n"
+        );
+        assert_eq!(
+            let_x(unit(method(get(c(), "S")))),
+            "let x = (C<(int)>.S.M<(int)> ())\n"
+        );
+        // A call of one is a value, in parentheses as every other.
+        assert_eq!(let_x(get(unit(c()), "A")), "let x = ((C<(int)> ()).A)\n");
+        let var = Vec1::new(
+            Type::Var(crate::names::TyparName::new("T").unwrap()),
+            vec![Type::Anon],
+        );
+        assert_eq!(
+            let_x(Expr::TypeApp {
+                head: TypeAppHead::Name(LongIdent::single(id("f"))),
+                args: var
+            }),
+            "let x = (f<'T, (_)>)\n"
+        );
     }
 
     #[test]

@@ -53,6 +53,7 @@ mod sections;
 mod slots;
 mod statements;
 mod symbols;
+mod type_app;
 mod typed;
 mod unit_parameter;
 
