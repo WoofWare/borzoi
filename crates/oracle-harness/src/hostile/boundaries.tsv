@@ -256,6 +256,7 @@ crates/msbuild/tests/all/condition_diff.rs	pending	2
 crates/msbuild/tests/all/condition_properties.rs	pending	2
 crates/msbuild/tests/all/deep_nesting.rs	pending	2
 crates/msbuild/tests/all/define_list_generative_diff.rs	not-applicable	its subject is the shape of a value that reads the define list (what touches the reference, and where the write sits beside the SDK's own), over a closed alphabet of pieces; the symbols in it are plain, since a hostile one would only hide which piece is wrong
+crates/msbuild/tests/all/definitions_diff.rs	draws	definitions=name+xml
 crates/msbuild/tests/all/element_contents_diff.rs	draws	element_contents=name+xml
 crates/msbuild/tests/all/escaping_diff.rs	pending	2
 crates/msbuild/tests/all/fsc_args_oracle_calibration.rs	not-applicable	hand-picked fixtures, each a build MSBuild and fsc are known to answer: the calibration of fsc_args, not a search

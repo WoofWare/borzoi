@@ -199,6 +199,9 @@ fn the_queries_match_computed_names_and_short_task_names() {
     assert!(plain.defines_task("fsc"));
     assert!(!plain.defines_task("Csc"));
     assert!(!plain.defines_task("Ns.Fsc.Other"));
+    let nested =
+        parse(r#"<Project><UsingTask TaskName="My.Tasks+Fsc" AssemblyFile="a.dll" /></Project>"#);
+    assert!(nested.defines_task("Fsc") && !nested.defines_task("sc"));
     assert!(plain.defines_property("A") && !plain.defines_property("B"));
     assert!(plain.defines_target("t") && !plain.defines_target("CoreCompile"));
     let computed = parse(
@@ -265,6 +268,41 @@ fn an_escaped_name_matches_every_query_and_extensions_define_nothing() {
     assert!(foreign.writes_property_at_build_time("LangVersion"));
     assert_eq!(names(&foreign.targets), ["t"]);
     assert_eq!(names(&foreign.properties), ["lang%56ersion"]);
+}
+
+/// Whatever the project's `<ProjectExtensions>` holds, its own text included,
+/// leaves the record as the empty element does.
+#[test]
+fn the_projects_extensions_leave_nothing_on_the_record() {
+    let recorded = |document: &str| {
+        let doc = crate::document::parse(document).unwrap();
+        let mut foreign = ForeignDefinitions::default();
+        foreign.record_document(doc.root_element(), Path::new("/w/x.targets"));
+        format!("{foreign:?}")
+    };
+    let empty = recorded("<Project></Project>");
+    for contents in [
+        "",
+        "$(P)",
+        "a@(I)<!-- c -->%(M)",
+        "<?p $(P)?>",
+        "<A Condition=\"$(P)\">$(P)</A>",
+        "<ItemGroup><Compile Include=\"*.fs\" Link=\"$(P)\" /></ItemGroup>",
+    ] {
+        let extensions = format!("<ProjectExtensions>{contents}</ProjectExtensions>");
+        assert_eq!(
+            recorded(&format!("<Project>{extensions}</Project>")),
+            empty,
+            "{contents}"
+        );
+    }
+    // Only the project's own is skipped.
+    assert_ne!(
+        recorded(
+            "<Project><PropertyGroup><ProjectExtensions>$(P)</ProjectExtensions></PropertyGroup></Project>"
+        ),
+        empty
+    );
 }
 
 /// Only a file the walk reached as SDK content counts as a workload manifest:
@@ -336,4 +374,128 @@ fn a_target_selection_is_recorded() {
     foreign.record_document(doc.root_element(), Path::new("/w/App.fsproj"));
     assert_eq!(names(&foreign.target_selections), ["defaulttargets"]);
     assert!(foreign.defines_build_code());
+}
+
+/// What an item writes that MSBuild reads otherwise than the names and texts of
+/// its attributes say: a namespace declaration is a metadatum, a prefixed
+/// attribute is one of its whole name, and a metadatum holding markup is parsed
+/// again, which can join an expansion out of what a comment parts. Each is on
+/// record, for a reader that admits only names it knows and literal text
+/// (`fsc::compiled_assembly_name`).
+#[test]
+fn metadata_msbuild_reads_otherwise_than_as_written_are_recorded() {
+    let on = |list: &std::collections::BTreeMap<String, BTreeSet<PathBuf>>, name: &str| {
+        list.contains_key(name)
+    };
+    // Each item, a metadatum it writes, and whether its text is literal.
+    for (item, metadatum, literal) in [
+        ("<Compile Include=\"a.fs\" Link=\"b.fs\" />", "link", true),
+        (
+            "<Compile Include=\"a.fs\"><Link>b<!--c-->.fs</Link></Compile>",
+            "link",
+            true,
+        ),
+        (
+            "<Compile Include=\"a.fs\" xmlns=\"urn:x\" />",
+            "xmlns",
+            true,
+        ),
+        (
+            "<Compile Include=\"a.fs\" xmlns=\"urn:$(P)\" />",
+            "xmlns",
+            false,
+        ),
+        (
+            "<Compile Include=\"a.fs\" xmlns:p=\"urn:x\" />",
+            "xmlns:p",
+            true,
+        ),
+        (
+            "<Compile Include=\"a.fs\" xmlns:p=\"urn:x\" p:Link=\"b.fs\" />",
+            "p:link",
+            true,
+        ),
+        (
+            "<Compile Include=\"a.fs\" Link=\"%&lt;!--c--&gt;(Filename)\" />",
+            "link",
+            false,
+        ),
+        (
+            "<Compile Include=\"a&lt;b.fs\" Link=\"b.fs\" />",
+            "link",
+            true,
+        ),
+        (
+            "<Compile Include=\"a.fs\" Link=\"a&lt;b\" />",
+            "link",
+            false,
+        ),
+        (
+            "<Compile Include=\"a.fs\"><Link>%<!--c-->(Filename)</Link></Compile>",
+            "link",
+            false,
+        ),
+        (
+            "<Compile Include=\"a.fs\"><projectextensions>b</projectextensions></Compile>",
+            "projectextensions",
+            true,
+        ),
+        (
+            "<Compile Include=\"a.fs\"><Link>a<b/></Link></Compile>",
+            "link",
+            false,
+        ),
+        (
+            "<Compile Include=\"a.fs\"><Link>a<?b c?></Link></Compile>",
+            "link",
+            false,
+        ),
+    ] {
+        for (open, close) in [
+            ("<ItemGroup>", "</ItemGroup>"),
+            ("<ItemDefinitionGroup>", "</ItemDefinitionGroup>"),
+        ] {
+            let item = if open == "<ItemGroup>" {
+                item.to_owned()
+            } else {
+                item.replace(" Include=\"a.fs\"", "")
+                    .replace(" Include=\"a&lt;b.fs\"", "")
+            };
+            let tmp = TempDir::new().unwrap();
+            let project = write_at(
+                tmp.path(),
+                "p.fsproj",
+                &format!("<Project>{open}{item}{close}</Project>"),
+            );
+            let foreign = parse_file(&project).foreign_definitions;
+            assert!(
+                on(&foreign.item_metadata, metadatum),
+                "{item}: {foreign:#?}"
+            );
+            assert_eq!(
+                foreign.expanding.is_empty(),
+                literal,
+                "{item}: {foreign:#?}"
+            );
+        }
+    }
+}
+
+/// MSBuild runs a target whose name is blank (`<Target Name=" "
+/// BeforeTargets="Build">`), so it is build code like any other; a name's
+/// blanks are its own, and a query sees past them.
+#[test]
+fn a_blank_name_defines_a_target() {
+    for (document, target) in [
+        ("<Project><Target Name=\" \" /></Project>", " "),
+        ("<Project><Target Name=\" Mine\" /></Project>", " mine"),
+    ] {
+        let doc = crate::document::parse(document).unwrap();
+        let mut foreign = ForeignDefinitions::default();
+        foreign.record_document(doc.root_element(), Path::new("/w/x.targets"));
+        assert_eq!(names(&foreign.targets), [target]);
+        assert!(foreign.defines_build_code());
+        assert!(foreign.defines_target(target));
+        assert_eq!(foreign.defines_target("Mine"), target == " mine");
+    }
 }

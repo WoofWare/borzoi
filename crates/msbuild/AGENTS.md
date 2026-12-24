@@ -142,6 +142,10 @@ items left; the census pins where the executor stops on each cone.
 `fsproj_generic_items_generative_diff` holds the generic item tables the
 probe reads, metadata included, to the `itemsMeta` op on generated
 projects.
+`definitions_diff` holds `ForeignDefinitions`, the record of what the
+documents outside the SDK define, to MSBuild's own parse of generated documents
+(the `definitions` op): every definition, condition and expansion the parse
+holds must be on the record, which may hold more.
 What fsc is really handed comes from
 `borzoi_oracle_harness::msbuild_oracle::fsc_args` (`crates/oracle-harness/AGENTS.md`):
 use it rather than re-deriving an fsc input from evaluated values, since
