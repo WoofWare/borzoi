@@ -451,7 +451,7 @@ in_checkout() { # dir root
 # checkout ROOT; and the file must not exist, since `run` creates it.
 transcript_path() { # log root
   local dir path
-  dir="$(cd -- "$(dirname -- "$1")" 2>/dev/null && pwd -P)" ||
+  dir="$(cd -P -- "$(dirname -- "$1")" 2>/dev/null && pwd -P)" ||
     die "the transcript's directory, $(dirname -- "$1"), does not exist"
   ! in_checkout "$dir" "$2" ||
     die "the transcript's file, $1, is in the checkout: codex would review it"

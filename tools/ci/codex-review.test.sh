@@ -211,20 +211,24 @@ status_of() { # output-with-status
 }
 
 # Run `check` for the world's branch as CI would: in a fresh clone of origin,
-# against origin's `main` and the pushed branch head. Print the exit status.
+# against origin's `main` and the pushed branch head. Print the exit status, or
+# that the gate was never reached, which is no status a case expects.
 # `check_setup`, when set, is a command run in that clone first, to give it
 # state of its own; `check_env` is extra environment for `check`.
 check_setup=""
 check_env=()
 check() { # w
   local w="$1" ci
-  ci="$(mktemp -d "$w/ci.XXXXXX")"
-  git -C "$w/work" push --quiet --force origin "$BRANCH" 2>/dev/null
-  git clone --quiet "$w/origin.git" "$ci" 2>/dev/null
   (
-    cd "$ci" && git checkout --quiet --detach "origin/$BRANCH" && eval "${check_setup:-:}" &&
-      env -u GITHUB_EVENT_NAME -u GITHUB_ACTIONS HOME="$w/home" ${check_env[@]+"${check_env[@]}"} bash "$script" check \
-        "$BRANCH" "$(git rev-parse origin/main)" "$(git rev-parse "origin/$BRANCH")" >"$w/check.out" 2>&1
+    if ! { ci="$(mktemp -d "$w/ci.XXXXXX")" &&
+      git -C "$w/work" push --quiet --force origin "$BRANCH" 2>/dev/null &&
+      git clone --quiet "$w/origin.git" "$ci" 2>/dev/null &&
+      cd "$ci" && git checkout --quiet --detach "origin/$BRANCH" && eval "${check_setup:-:}"; }; then
+      echo "the clone was not set up"
+      exit
+    fi
+    env -u GITHUB_EVENT_NAME -u GITHUB_ACTIONS HOME="$w/home" ${check_env[@]+"${check_env[@]}"} bash "$script" check \
+      "$BRANCH" "$(git rev-parse origin/main)" "$(git rev-parse "origin/$BRANCH")" >"$w/check.out" 2>&1
     echo "$?"
   )
 }
@@ -377,6 +381,17 @@ out="$(review "$w")"
 review_args=()
 assert_eq "a symlinked transcript is refused" 2 "$(status_of "$out")"
 assert_eq "and the file it points at is untouched" "l1" "$(sed -n 1p "$w/work/f.txt")"
+
+# A path's `..` is the parent of the directory a symlink before it leads to, as
+# the system resolves it.
+w="$(world dotdotlog)"
+mkdir -p "$w/elsewhere/run" "$w/logs"
+ln -s "$w/elsewhere/run" "$w/logs/current"
+review_args=(--log "$w/logs/current/../transcript")
+out="$(review "$w")"
+review_args=()
+assert_eq "a transcript past a symlink and .. is where the system puts it" "0 yes no" \
+  "$(status_of "$out") $([[ -s "$w/elsewhere/transcript" ]] && echo yes || echo no) $([[ -e "$w/logs/transcript" ]] && echo yes || echo no)"
 
 # Other names for a file in the checkout, or for a place in it, are refused
 # too, before codex runs; and no file which exists is ever overwritten.
@@ -1016,9 +1031,14 @@ sweep() { # w round report name
   good="$(record "$w" "$round" | jq -c .)"
   while IFS= read -r mutant; do
     [[ "$mutant" != "$good" ]] || continue
-    commit="$(printf '%s\n' "$mutant" |
-      git -C "$w/origin.git" -c user.name=t -c user.email=t@example.invalid commit-tree "$reviewed^{tree}" -p "$reviewed")"
-    git -C "$w/origin.git" update-ref "refs/reviews/$BRANCH/$round" "$commit"
+    if ! commit="$(printf '%s\n' "$mutant" |
+      git -C "$w/origin.git" -c user.name=t -c user.email=t@example.invalid commit-tree "$reviewed^{tree}" -p "$reviewed")" ||
+      ! git -C "$w/origin.git" update-ref "refs/reviews/$BRANCH/$round" "$commit"; then
+      # The record before it still stands, and would be graded in its place.
+      bad=$((bad + 1))
+      echo "    a mutant was not recorded: $mutant"
+      continue
+    fi
     out="$(cd "$w/work" && env -u GITHUB_EVENT_NAME -u GITHUB_ACTIONS HOME="$w/home" bash "$script" check 2>&1)"
     status=$?
     if ((status == 0)) && want="$(jq -r "$report" <<<"$mutant" 2>/dev/null)" && [[ "$out" == "$want" ]]; then
