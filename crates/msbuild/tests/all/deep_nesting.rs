@@ -45,12 +45,10 @@ use common::{
 /// parentheses, `!`s or chained `And`s).
 const DEEP: usize = 100_000;
 
-/// How long one deep input may take. The slowest, the rejection judgement's
-/// search in [`deep_project_text_evaluates_without_aborting`], is linear in
-/// the depth but takes about a minute at [`DEEP`] levels in a debug build on
-/// an idle machine, and this binary runs it beside every other group's cases,
-/// which can cost it several times that on a 4-core CI runner. A quadratic
-/// scan of [`DEEP`] levels runs for hours, so the deadline still catches one.
+/// How long one deep input may take. A linear scan of [`DEEP`] levels takes
+/// seconds in a debug build, and this binary runs it beside every other group's
+/// cases, which can cost it many times that on a 4-core CI runner. A quadratic
+/// one runs for hours, so the deadline still catches it.
 const DEADLINE: Duration = Duration::from_secs(600);
 
 /// Run `f` on a thread with a 2 MiB stack and wait for it. A stack overflow
@@ -462,20 +460,10 @@ fn deep_project_text_evaluates_without_aborting() {
              <ItemGroup><Compile Include=\"{text}.fs\" /></ItemGroup>"
         ));
     }
-    // A condition that fails around a name the walk holds no value of (`X`, a
-    // write it refuses), nested deep: the rejection judgement searches it for
-    // the expressions on that name, and descends no deeper than the
-    // evaluator does, so the search is linear in the text.
-    let deep = xml_attr(&nest("$(P.TrimStart(", "$(X)", "))", DEEP));
-    evaluate_project(format!(
-        "<PropertyGroup><P>abc</P><X>$([System.String]::Copy('d'))</X>\
-         <R Condition=\"'{deep}' == 'y'\">1</R></PropertyGroup>"
-    ));
 }
 
-/// An inline task's body nested deep: the rejection judgement serializes it
-/// as MSBuild reads it, descending no deeper than a bound, so it never takes
-/// the stack.
+/// An inline task's body nested deep, which the walk evaluates nothing of,
+/// never takes the stack.
 #[test]
 fn a_deep_inline_task_body_evaluates_without_aborting() {
     let body = nest("<a>", "$(P[9])", "</a>", DEEP);
@@ -486,171 +474,8 @@ fn a_deep_inline_task_body_evaluates_without_aborting() {
     ));
 }
 
-/// A name the walk holds no value of (`X`, a write it refuses), read `width`
-/// times over in the argument of a function that throws whatever it returns
-/// (no repetition of a value is a version): half as itself, half in
-/// distinct calls, so that neither one spelling nor many repeat cheaply.
-fn wide_unheld_reads(width: usize) -> String {
-    let wide: String = (0..width)
-        .map(|i| {
-            if i % 2 == 0 {
-                "$(X)".to_owned()
-            } else {
-                format!("$(X.Contains(`{i}`))")
-            }
-        })
-        .collect();
-    format!(
-        "<PropertyGroup><X>$([System.String]::Copy('d'))</X>\
-         <R>$([MSBuild]::VersionLessThan('{wide}', '1.0'))</R></PropertyGroup>"
-    )
-}
-
-/// A `<When>` the walk cannot decide, with `width` property writes and
-/// `width` item groups after them, each group judged in the item pass
-/// knowing the writes that reach it.
-fn many_groups_on_one_path(width: usize) -> String {
-    let writes: String = (0..width)
-        .map(|i| format!("<PropertyGroup><P{i}>x</P{i}></PropertyGroup>"))
-        .collect();
-    let groups: String = (0..width).map(|_| "<ItemGroup />").collect();
-    format!("<Choose><When Condition=\"'É' == 'é'\">{writes}{groups}</When></Choose>")
-}
-
-/// A `<When>` the walk cannot decide holding `width` sibling `<Choose>`s,
-/// each with a write and an item group reading a name, so that every group
-/// stands in arms of its own and every sibling's write may reach it. `P0`
-/// holds a value the walk doubts in the final table.
-fn many_groups_on_sibling_paths(width: usize) -> String {
-    let chooses: String = (0..width)
-        .map(|i| {
-            format!(
-                "<Choose><When Condition=\"'É' == 'Ê'\"><PropertyGroup><P{i}>x</P{i}></PropertyGroup>\
-                 <ItemGroup Condition=\"'$(P0)' == 'y'\"><I Include=\"a\" /></ItemGroup></When></Choose>"
-            )
-        })
-        .collect();
-    format!(
-        "<PropertyGroup><P0>y</P0><P0 Condition=\"'É' == 'é'\">y</P0></PropertyGroup>\
-         <Choose><When Condition=\"'É' == 'é'\">{chooses}</When></Choose>"
-    )
-}
-
-/// A `<When>` the walk cannot decide writing `P0` `width` times, and one item
-/// group after it whose condition reads `P0`, which holds a value the walk
-/// doubts in the final table.
-fn many_writes_of_one_name(width: usize) -> String {
-    let writes: String = (0..width)
-        .map(|i| format!("<PropertyGroup><P0>x{i}</P0></PropertyGroup>"))
-        .collect();
-    format!(
-        "<PropertyGroup><P0>y</P0><P0 Condition=\"'É' == 'é'\">y</P0></PropertyGroup>\
-         <Choose><When Condition=\"'É' == 'é'\">{writes}\
-         <ItemGroup Condition=\"'$(P0)' == 'y'\"><I Include=\"a\" /></ItemGroup></When></Choose>"
-    )
-}
-
-/// Which names written on a path are not certain is settled once for the
-/// walk, however many groups of [`many_groups_on_one_path`] and of
-/// [`many_groups_on_sibling_paths`] are judged from it: with `n` writes and
-/// `n` groups, the walk examines each written name once, `n` writes in all.
-/// Settling the names again for each group costs `n²`. A name the walk
-/// doubts in the final table (`P0`) is uncertain to the groups by its trust
-/// alone, and a group judged from the path asks nothing of it
-/// ([`a_leaf_that_needs_no_path_asks_none`], #1164),
-/// so no group asks whether a write of it reaches the group
-/// (`PathOf::reaches`), however many there are ([`many_writes_of_one_name`]:
-/// one name settled). Counted,
-/// so no load on the machine moves it: what is counted is the writes
-/// `PathOf::reaches` and the settling examine, not how it finds a name's
-/// writes (`cost`'s module docs).
-#[test]
-fn groups_settle_each_written_name_once() {
-    for (shape, per_group) in [
-        (many_groups_on_one_path as fn(usize) -> String, 1),
-        (many_groups_on_sibling_paths, 1),
-    ] {
-        for width in [1, 2, 100, 400] {
-            let examined = walk_costs(shape(width)).path_writes_examined;
-            assert_eq!(
-                examined,
-                per_group * width as u64,
-                "{width} groups examined {examined} writes"
-            );
-        }
-    }
-    for width in [1, 2, 100, 400] {
-        let examined = walk_costs(many_writes_of_one_name(width)).path_writes_examined;
-        assert_eq!(
-            examined, 1,
-            "{width} writes of one name: {examined} examined"
-        );
-    }
-}
-
-/// A `<When>` the walk cannot decide writing `P` `width` times, then
-/// `width` sibling groups whose gates read `P` only past `false And`, which
-/// MSBuild never evaluates.
-fn short_circuited_reads(width: usize) -> String {
-    let writes: String = (0..width)
-        .map(|i| format!("<PropertyGroup><P>x{i}</P></PropertyGroup>"))
-        .collect();
-    let groups: String = (0..width)
-        .map(|_| "<ItemGroup Condition=\"false And '$(P)' == 'z'\"><I Include=\"a\" /></ItemGroup>")
-        .collect();
-    format!("<Choose><When Condition=\"'É' == 'é'\">{writes}{groups}</When></Choose>")
-}
-
-/// A `<When>` the walk cannot decide holding a `<Choose>` one arm of which
-/// writes `P` `width` times and the other holds `width` groups gated on
-/// `'$(P)' == 'z'`, which the walk reaches and evaluates without failing.
-fn harmless_reads_beside_writes(width: usize) -> String {
-    let writes: String = (0..width)
-        .map(|i| format!("<PropertyGroup><P>x{i}</P></PropertyGroup>"))
-        .collect();
-    let groups: String = (0..width)
-        .map(|_| "<ItemGroup Condition=\"'$(P)' == 'z'\"><I Include=\"a\" /></ItemGroup>")
-        .collect();
-    format!(
-        "<Choose><When Condition=\"'É' == 'é'\"><Choose><When Condition=\"'É' == 'Ê'\">{writes}</When>\
-         <Otherwise>{groups}</Otherwise></Choose></When></Choose>"
-    )
-}
-
-/// [`harmless_reads_beside_writes`], the groups' gates a comparison whose
-/// boolean the walk cannot compute (`'$(P)É' == 'é'`).
-fn undecided_reads_beside_writes(width: usize) -> String {
-    harmless_reads_beside_writes(width).replace("'$(P)' == 'z'", "'$(P)É' == 'é'")
-}
-
-/// A group judged from a path the walk did not take asks the path of no
-/// name it reads (`PathOf::reaches`): there the judgement tries no value for
-/// any name and doubts none (#1164), whether its gate reads `P` past `false
-/// And` ([`short_circuited_reads`]), evaluates without failing
-/// ([`harmless_reads_beside_writes`]) or has a boolean the walk cannot
-/// compute ([`undecided_reads_beside_writes`]). So however many groups and
-/// writes, the walk examines `P`'s writes only to settle it, once. Asking of
-/// every name a condition reads costs a write per group per write. Counted,
-/// so no load on the machine moves it.
-#[test]
-fn a_leaf_that_needs_no_path_asks_none() {
-    for shape in [
-        short_circuited_reads as fn(usize) -> String,
-        harmless_reads_beside_writes,
-        undecided_reads_beside_writes,
-    ] {
-        for width in [1, 2, 200] {
-            let examined = walk_costs(shape(width)).path_writes_examined;
-            assert!(
-                examined <= 1,
-                "{width} groups and writes examined {examined} writes"
-            );
-        }
-    }
-}
-
 /// A `<Choose>` of `width` `<When>`s the walk cannot decide, each holding a
-/// write and a `<ProjectReference>`, which `rejection::arm_is_dead` asks of
+/// write and a `<ProjectReference>`, which `untaken::arm_is_dead` asks of
 /// every arm.
 fn wide_undecided_choose(width: usize) -> String {
     let whens: String = (0..width)
@@ -685,7 +510,7 @@ fn walk_costs(body: String) -> borzoi_msbuild::test_support::WalkCosts {
 
 /// Whether each arm of [`wide_undecided_choose`] is one MSBuild cannot take
 /// is decided once per `<When>` for the whole chain
-/// (`rejection::arm_is_dead`): `n` arms cost `n` decisions, where deciding
+/// (`untaken::arm_is_dead`): `n` arms cost `n` decisions, where deciding
 /// every earlier `<When>` again for each arm costs `n(n + 1) / 2`. Counted,
 /// so no load on the machine moves it.
 #[test]
@@ -695,56 +520,6 @@ fn a_wide_undecided_choose_decides_each_when_once() {
         assert_eq!(
             decisions, width as u64,
             "{width} arms took {decisions} decisions"
-        );
-    }
-}
-
-/// The rejection judgement strikes every read of [`wide_unheld_reads`] with
-/// a value at once, in one pass over the text (`condition::strike`): one
-/// struck text per value it tries (`condition::RETURNED`'s eight, stopping at
-/// the first on which MSBuild does not throw), whatever the width, where
-/// striking one read at a time builds one per read and value; and each built
-/// once, its bytes copied once, where rebuilding it per read copies the text
-/// once per read. From a hundred reads on, no value makes a version, so it
-/// tries all eight. Counted, so no load on the machine moves it: what is
-/// counted is the texts `strike` builds and the bytes it copies, not how the
-/// reads it strikes are found (`cost`'s module docs).
-#[test]
-fn wide_unheld_reads_are_struck_in_one_pass() {
-    for width in [1, 2, 10, 100, DEEP / 16, DEEP / 4] {
-        let body = wide_unheld_reads(width);
-        let costs = walk_costs(body.clone());
-        assert!(
-            (1..=8).contains(&costs.strikes),
-            "{width} reads took {} struck texts",
-            costs.strikes
-        );
-        if width >= 100 {
-            assert_eq!(
-                costs.strikes, 8,
-                "{width} reads took {} struck texts",
-                costs.strikes
-            );
-            // Exactly: each of the eight texts copies the expression's text
-            // around the reads once, and the value once per read
-            // (`condition::RETURNED`'s eight are 18 bytes in all), so a copy
-            // the count misses, or one it makes twice, moves it.
-            let around = "$([MSBuild]::VersionLessThan('', '1.0'))".len() as u64;
-            assert_eq!(
-                costs.struck_bytes,
-                8 * around + 18 * width as u64,
-                "{width} reads copied {} bytes",
-                costs.struck_bytes
-            );
-        }
-        // Each struck text is built once, no longer than twice the text it
-        // strikes (a value is at most five bytes, a read at least four).
-        assert!(
-            costs.struck_bytes <= costs.strikes * 2 * body.len() as u64,
-            "{width} reads copied {} bytes over {} struck texts of a {}-byte body",
-            costs.struck_bytes,
-            costs.strikes,
-            body.len()
         );
     }
 }

@@ -98,6 +98,7 @@ pub(crate) mod property_reads;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod reads;
 mod rejection;
+mod untaken;
 use item_pass::{
     CapturedPackageReference, CurrentFile, DeferredGroupKind, DeferredItemGroup,
     RetainedImportedFile, item_key, replay_deferred_item_groups,
@@ -105,8 +106,6 @@ use item_pass::{
 use property_reads::PropertyRead;
 #[cfg(any(test, feature = "test-support"))]
 use reads::{EvaluationReads, ReadProbe};
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use rejection::element_inner_contents;
 
 /// Maximum recursion depth for `<Import>` following. MSBuild itself
 /// caps at ~100; we pick a number well above any sane real-world
@@ -132,24 +131,7 @@ pub fn walk(
     // The pure walker follows no import and resolves no SDK, so nothing
     // reaches the observer; `parse_fsproj` promises that.
     let observer = Observer::new();
-    let first = |second_walk: bool| {
-        pure_walk(
-            doc,
-            project_path,
-            extra_properties,
-            environment,
-            &observer,
-            second_walk,
-        )
-    };
-    let mut state = first(false);
-    if state.second_walk_needed.get() {
-        let second = first(true);
-        state.adopt_second_walk(second);
-    }
-    state.publish_each_site_once();
-    #[cfg(feature = "test-support")]
-    state.record_published_sites();
+    let state = pure_walk(doc, project_path, extra_properties, environment, &observer);
     let project = state.into_project();
     assert!(
         observer.finish().0.is_empty(),
@@ -158,15 +140,13 @@ pub fn walk(
     project
 }
 
-/// [`walk`]'s walk, the first or the second ([`State::second_walk`]), up to
-/// its publication.
+/// [`walk`]'s walk, up to its publication.
 fn pure_walk<'r>(
     doc: &Document<'_>,
     project_path: &Path,
     extra_properties: &HashMap<String, String>,
     environment: &HashMap<String, String>,
     observer: &'r Observer,
-    second_walk: bool,
 ) -> State<'r> {
     let root = doc.root_element();
     let local_overrides = collect_local_overrides(root);
@@ -181,7 +161,6 @@ fn pure_walk<'r>(
         None,
         observer,
     );
-    state.second_walk = second_walk;
     let project_dir = project_path.parent().unwrap_or_else(|| Path::new(""));
     state
         .foreign_definitions
@@ -244,30 +223,19 @@ pub fn walk_with_imports<'r>(
     observer: &'r Observer,
     #[cfg(any(test, feature = "test-support"))] probe: Option<&ReadProbe>,
 ) -> Walked {
-    let first = |second_walk: bool| {
-        walk_imported(
-            doc,
-            project_path,
-            extra_properties,
-            environment,
-            implicit_props,
-            implicit_targets,
-            detected_packages_props,
-            sdk_resolver,
-            glob_resolver,
-            startup_directory,
-            observer,
-            second_walk,
-        )
-    };
-    let mut state = first(false);
-    if state.second_walk_needed.get() {
-        let second = first(true);
-        state.adopt_second_walk(second);
-    }
-    state.publish_each_site_once();
-    #[cfg(feature = "test-support")]
-    state.record_published_sites();
+    let state = walk_imported(
+        doc,
+        project_path,
+        extra_properties,
+        environment,
+        implicit_props,
+        implicit_targets,
+        detected_packages_props,
+        sdk_resolver,
+        glob_resolver,
+        startup_directory,
+        observer,
+    );
     #[cfg(any(test, feature = "test-support"))]
     let reads = probe.map(|probe| state.read_probe(probe));
     let project = state.into_project();
@@ -291,8 +259,7 @@ pub fn walk_with_imports<'r>(
     }
 }
 
-/// [`walk_with_imports`]'s walk, the first or the second
-/// ([`State::second_walk`]), up to its publication.
+/// [`walk_with_imports`]'s walk, up to its publication.
 #[allow(clippy::too_many_arguments)]
 fn walk_imported<'r>(
     doc: &Document<'_>,
@@ -306,7 +273,6 @@ fn walk_imported<'r>(
     glob_resolver: Option<&'r GlobResolver<'r>>,
     startup_directory: Option<&Path>,
     observer: &'r Observer,
-    second_walk: bool,
 ) -> State<'r> {
     let root = doc.root_element();
     let local_overrides = collect_local_overrides(root);
@@ -321,7 +287,6 @@ fn walk_imported<'r>(
         startup_directory,
         observer,
     );
-    state.second_walk = second_walk;
     // The entry project is never inside an SDK.
     state
         .foreign_definitions
@@ -1400,39 +1365,10 @@ struct State<'r> {
     /// The construct [`Self::walk_opaque`] is about, with its span and origin as
     /// a diagnostic's.
     walk_opaque_at: Option<(HidingConstruct, Range<usize>, DiagnosticOrigin)>,
-    /// The first construct that may make MSBuild reject the whole project
+    /// The first construct the walk claims makes MSBuild reject the whole project
     /// ([`rejection`]); [`Self::into_project`] withdraws what the walk publishes
     /// when it is set.
     rejection: Option<crate::Rejection>,
-    /// Every site the rejection judgement noted, in order: what a second
-    /// walk's sites are compared to, and adopted from
-    /// ([`State::adopt_second_walk`]).
-    noted_sites: Vec<rejection::NotedSite>,
-    /// Whether this is the second walk, whose rejection judgement holds a
-    /// bound name whose only doubt is a refusal's mark certain where it names
-    /// a text's throw ([`directory_build::is_certain_setting_aside_refusal`]).
-    second_walk: bool,
-    /// The names (lower-cased) a clean write stored a value to after their
-    /// last refused one, of a value reading no name whose refusal no such
-    /// write discharged: whose bound value is the project's own, though the
-    /// mark stays for the import points. A toolset seed filling the slot a
-    /// refusal emptied is none, nor a copy of one
-    /// ([`directory_build::is_certain_setting_aside_refusal`]). A value
-    /// resting on a seed through another assignment, or written under a gate
-    /// that read one, is held all the same, and a throw on it is a decline
-    /// (#1183).
-    rewritten_after_refusal: HashSet<String>,
-    /// Whether the first walk's judgement would name another of a text's
-    /// throws holding a refused-then-rebound name certain
-    /// ([`directory_build::is_certain_setting_aside_refusal`]): the trigger for
-    /// the second walk, which can differ nowhere else.
-    second_walk_needed: std::cell::Cell<bool>,
-    /// The file the walk is in, as a site's construct names it: the entry
-    /// project, whose text is the caller's buffer (`None`), or an imported
-    /// document, by the path it opened, as [`State::walked_files`] names it:
-    /// two fallback walks may open two documents one duplicate key covers.
-    /// The two walks take one course, so they open each file at one path.
-    site_file: Option<std::rc::Rc<Path>>,
     /// How many constructs the walk is inside whose gate it did not decide
     /// from certain inputs and took: a `<PropertyGroup>`, a `<Choose>` past a
     /// `<When>` so decided, or an import whose path it did not compute from
@@ -1444,21 +1380,16 @@ struct State<'r> {
     /// certain values, so that its failure to load is MSBuild's
     /// ([`rejection`]). Set for each explicit import, and `false` for any other.
     taken_import_path_certain: bool,
-    /// The kind of group the item pass replays, while it runs: its
-    /// conditions are judged group by group ([`rejection::judge_deferred`]),
-    /// not where the walk evaluates them, and each kind's conditions are
-    /// evaluated at its own [`condition::Site`].
+    /// The kind of group the item pass replays, while it runs: each kind's
+    /// conditions are evaluated at its own [`condition::Site`].
     item_pass: Option<DeferredGroupKind>,
-    /// While the rejection judgement walks content the walk does not take
-    /// ([`rejection::judge_branch`], [`rejection::judge_properties`]), or
-    /// judges an item group from it ([`State::defer_judgement`]): the names
-    /// written on that path before what it judges, whose value there the walk
-    /// does not hold. `None` outside one.
-    speculation: Option<Speculation>,
-    /// The `<When>` decisions of each `<Choose>` the judgement is judging the
-    /// arms of now, by the `<Choose>` (its document and offset), taken once on
-    /// the state before it ([`rejection::judge_branch`]).
-    arm_decisions: HashMap<(usize, usize), rejection::ArmFates>,
+    /// While the walk visits content it does not take ([`untaken`]): what it
+    /// writes on that path, and whether MSBuild can take it. `None` outside it.
+    untaken: Option<untaken::Untaken>,
+    /// The `<When>` decisions of each `<Choose>` whose arms are being visited,
+    /// by the `<Choose>` (its document and offset), taken once on the state
+    /// before it (`untaken::arm_is_dead`).
+    arm_decisions: HashMap<(usize, usize), untaken::ArmFates>,
     /// The root each root-surfacing diagnostic stood for, by its index in
     /// `diagnostics`, captured when it was pushed. A diagnostic carries only a
     /// name, and that name's root may change later in the walk;
@@ -1568,110 +1499,6 @@ struct Expansion {
     /// property that is itself unpinned. Recorded when the value is stored
     /// as a property ([`Trust::unpinned`]).
     unpinned_root: Option<UnpinnedRoot>,
-    /// Every `$(…)` MSBuild throws on, on the values the expansion read
-    /// ([`rejection::throws_in`]); `had_unsupported` is set with any. A
-    /// rejection wherever MSBuild evaluates the text: the caller judges where.
-    throws: Vec<rejection::Thrown>,
-}
-
-/// The rejection judgement's walk of content the walk does not take
-/// ([`State::speculation`]).
-struct Speculation {
-    /// Lower-cased names written on the path, whose value there is unknown.
-    unheld: HashSet<String>,
-    /// The names [`Self::unheld`] gained, in order, so that a branch can undo
-    /// its own on leaving ([`rejection::judge_branch`]).
-    gained: Vec<String>,
-    /// Every write anywhere in the outermost walk, which the item groups
-    /// deferred from it share ([`State::defer_judgement`]): MSBuild evaluates
-    /// an item group after every property write on its path, those after the
-    /// group included.
-    walk_written: std::rc::Rc<std::cell::RefCell<PathWrites>>,
-    /// The `<Choose>` arms the walk is in now, outermost first.
-    arms: Vec<Arm>,
-    /// While an item group deferred from a walk is judged, where it stands
-    /// in that walk: a name written on its path there whose final value is
-    /// not certain is unknown to it ([`State::judge_from_path`]).
-    inherited: Option<PathOf>,
-    /// How many nested walks are open.
-    depth: usize,
-    /// How many of [`Self::arms`] MSBuild cannot take, by gates the walk
-    /// decides exactly on the state before their `<Choose>`
-    /// ([`rejection::judge_branch`]): an item group deferred from within one
-    /// holds no reference the build makes.
-    dead_arms: usize,
-}
-
-/// An arm of a `<Choose>` the judgement walks: the `<Choose>` (its document
-/// and offset) and the `<When>` or `<Otherwise>` (its offset). Two arms of
-/// one `<Choose>` are never both taken.
-type Arm = ((usize, usize), usize);
-
-/// The writes in one walk of content the walk does not take
-/// ([`Speculation::walk_written`]).
-#[derive(Default)]
-struct PathWrites {
-    /// Each name written, lower-cased, and the arms of each of its writes.
-    writes: HashMap<String, Vec<std::rc::Rc<[Arm]>>>,
-    /// The names written whose final value is not certain, computed once, in
-    /// the item pass, when the table is final.
-    settled: Option<std::rc::Rc<HashSet<String>>>,
-    /// Of [`Self::settled`], those whose only doubt is a refusal's mark,
-    /// computed with it: `WalkCosts::refusal_paths`'s census.
-    #[cfg(any(test, feature = "test-support"))]
-    refusal_only: Vec<String>,
-}
-
-/// Where an item group deferred from a walk of content the walk does not
-/// take stands in that walk: the walk's writes, and the arms the group is in.
-#[derive(Clone)]
-struct PathOf {
-    writes: std::rc::Rc<std::cell::RefCell<PathWrites>>,
-    arms: std::rc::Rc<[Arm]>,
-}
-
-impl PathOf {
-    /// Whether `name` (lower-cased) is written on the path of the group: in
-    /// no arm another arm of whose `<Choose>` holds the group. Asked of the
-    /// names a judgement reads, so its cost is theirs, not the walk's.
-    fn reaches(&self, name: &str) -> bool {
-        self.reaches_counting(name, true)
-    }
-
-    /// [`Self::reaches`], counting nothing: for a census, whose work is not
-    /// the walk's.
-    #[cfg(any(test, feature = "test-support"))]
-    fn reaches_uncounted(&self, name: &str) -> bool {
-        self.reaches_counting(name, false)
-    }
-
-    /// [`Self::reaches`], counting the writes it examines where `counted`.
-    #[cfg_attr(not(any(test, feature = "test-support")), allow(unused_variables))]
-    fn reaches_counting(&self, name: &str, counted: bool) -> bool {
-        self.writes.borrow().writes.get(name).is_some_and(|writes| {
-            writes.iter().any(|arms| {
-                if counted {
-                    crate::cost::count(|costs| costs.path_writes_examined += 1);
-                }
-                arms.iter().all(|(choose, arm)| {
-                    self.arms
-                        .iter()
-                        .all(|(other, other_arm)| other != choose || other_arm == arm)
-                })
-            })
-        })
-    }
-
-    /// Whether `name` (lower-cased) reaches the group with a final value that
-    /// is not certain ([`PathWrites::settled`], which must be computed).
-    fn unknown(&self, name: &str) -> bool {
-        self.writes
-            .borrow()
-            .settled
-            .as_ref()
-            .is_some_and(|settled| settled.contains(name))
-            && self.reaches(name)
-    }
 }
 
 impl Expansion {
@@ -2026,15 +1853,10 @@ impl<'r> State<'r> {
             walk_opaque: None,
             walk_opaque_at: None,
             rejection: None,
-            noted_sites: Vec::new(),
-            second_walk: false,
-            rewritten_after_refusal: HashSet::new(),
-            second_walk_needed: std::cell::Cell::new(false),
-            site_file: None,
             reach_doubted: 0,
             taken_import_path_certain: false,
             item_pass: None,
-            speculation: None,
+            untaken: None,
             arm_decisions: HashMap::new(),
             diagnostic_roots: HashMap::new(),
         }
@@ -2543,15 +2365,10 @@ impl<'r> State<'r> {
             walk_opaque: _,
             walk_opaque_at: _,
             rejection,
-            noted_sites: _,
-            second_walk: _,
-            rewritten_after_refusal: _,
-            second_walk_needed: _,
-            site_file: _,
             reach_doubted: _,
             taken_import_path_certain: _,
             item_pass: _,
-            speculation: _,
+            untaken: _,
             arm_decisions: _,
             diagnostic_roots: _,
         } = self;
@@ -2612,7 +2429,7 @@ impl<'r> State<'r> {
         if package_reference_uncertainties.is_empty() {
             package_references_uncertain = false;
         }
-        // MSBuild may reject the project, and then holds nothing, whatever the
+        // MSBuild rejects the project, and then holds nothing, whatever the
         // walk bound before or after the construct: every facet is withdrawn,
         // each axis naming the rejection as its cause. The property reads
         // were withdrawn above, by `read_property`.
@@ -2633,8 +2450,8 @@ impl<'r> State<'r> {
             // list already, by its own name.
             _ => !define_constants_uncertain,
         };
-        // A possible rejection withdraws every read, this one's with them, and is
-        // the cause recorded below.
+        // A rejection withdraws every read, this one's with them, and is the
+        // cause recorded below.
         if rewritten && rejection.is_none() {
             define_constants_uncertain = true;
             define_constants_uncertainties.push(DefineConstantsUncertaintyCause {
@@ -2672,7 +2489,11 @@ impl<'r> State<'r> {
                 origin: rejection.origin.clone(),
             });
         }
-        let is_partial = !diagnostics.is_empty();
+        debug_assert!(
+            !diagnostics.is_empty() || hidden_content.is_none(),
+            "content the walk did not see is unexplained: {hidden_content:?}"
+        );
+        let is_partial = !diagnostics.is_empty() || hidden_content.is_some();
         let mut items = into_resolved_items(compile_first);
         items.extend(into_resolved_items(explicit_compile_before));
         items.extend(into_resolved_items(compile_before));
@@ -2932,13 +2753,8 @@ impl<'r> State<'r> {
             DiagnosticKind::ImportFailed { path, reason }
                 if !matches!(reason, ImportFailReason::DepthLimit { .. }) =>
             {
-                let certainty = rejection::import_failure_certainty(self, path, reason);
-                Some((
-                    path.display().to_string(),
-                    reason.clone(),
-                    span.clone(),
-                    certainty,
-                ))
+                rejection::import_failure_is_certain(self, path, reason)
+                    .then(|| (path.display().to_string(), reason.clone(), span.clone()))
             }
             _ => None,
         };
@@ -3036,12 +2852,10 @@ impl<'r> State<'r> {
                 });
         }
         self.diagnostics.push(Diagnostic { kind, span, origin });
-        if let Some((project, reason, span, certainty)) = failed_import {
+        if let Some((project, reason, span)) = failed_import {
             self.note_rejection(
-                certainty,
                 crate::RejectionCause::Import {
                     project,
-                    gate_undecided: false,
                     why: crate::UnloadableImport::Failed(reason),
                 },
                 span,
@@ -3168,10 +2982,6 @@ impl<'r> State<'r> {
     /// value (skipped under a gate, or refused after [`PropertyMap::unbind`]).
     /// A write that stores one goes through [`Self::write_property`].
     fn apply_property_provenance(&mut self, name: &str, provenance: PropertyProvenance) {
-        if matches!(provenance.refused, RefusedOutcome::Set) {
-            self.rewritten_after_refusal
-                .remove(&name.to_ascii_lowercase());
-        }
         // A write that stored nothing holds a value only if it may have
         // happened: one under a gate that decided against it holds none.
         if provenance.is_doubtful() {
@@ -3186,14 +2996,6 @@ impl<'r> State<'r> {
     /// cannot enter the table without the write saying what it does to the
     /// name's trust.
     fn write_property(&mut self, name: &str, value: Escaped, provenance: PropertyProvenance) {
-        let second_walk = self.second_walk;
-        crate::cost::count(|costs| {
-            if second_walk {
-                costs.second_walk_property_writes += 1;
-            } else {
-                costs.property_writes += 1;
-            }
-        });
         let held = (!provenance.is_doubtful()).then_some(&value);
         self.note_foreign_write(name, held);
         self.directory_build.note_write(name);
@@ -3235,7 +3037,7 @@ impl<'r> State<'r> {
     /// The way the gate `condition` of a reference, its group or an arm of a
     /// `<Choose>` around it decides whatever the names the walk doubts hold
     /// (the reference gates' policy: unpinned or SDK-tainted, held as no value
-    /// it can show undefined, or written on the path the judgement walks), on
+    /// it can show undefined, or written on the path of content the walk does not take), on
     /// the values it holds, three-valued (`condition::decide_without`), `Exists`
     /// resolved against `dir`, or, with none, probing nothing (an `Exists` leaf
     /// then decides nothing): a gate MSBuild may not evaluate (a `<When>` after
@@ -3249,7 +3051,7 @@ impl<'r> State<'r> {
         let unknown = |name: &str| {
             self.trust_of(name).reference_is_untrusted()
                 || (!self.lookup.is_bound(name) && !self.undefined_read_is_exact(name))
-                || self.speculatively_unheld(name)
+                || self.unheld_on_the_path(name)
         };
         if self.walk_opaque.is_some() && properties::property_references(condition).any(unknown) {
             return None;
@@ -3881,7 +3683,6 @@ impl<'r> State<'r> {
         };
         let mut had_undefined = false;
         let mut had_unsupported = false;
-        let throws = rejection::throws_in(&issues);
         let mut direct_undefined: Vec<String> = Vec::new();
         // The direct reads whose diagnostic doubted on every axis: the self-
         // append's own read did not doubt the define axis, so a root naming
@@ -3907,7 +3708,7 @@ impl<'r> State<'r> {
                 Issue::Unsupported { expression }
                 | Issue::ReturnsBoolean { expression }
                 | Issue::ReturnsValue { expression }
-                | Issue::Throws { expression, .. } => {
+                | Issue::Throws { expression } => {
                     had_unsupported = true;
                     DiagnosticKind::UnsupportedPropertyExpression { expression }
                 }
@@ -3993,7 +3794,6 @@ impl<'r> State<'r> {
             had_undefined,
             had_unsupported,
             unpinned_root,
-            throws,
         }
     }
 
@@ -4232,12 +4032,6 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                     .contains(&c.tag_name().name().to_ascii_lowercase())
             });
             if all_protected {
-                // MSBuild still evaluates the group's own condition, though it
-                // discards each write unevaluated.
-                if attribute(node, "Condition").is_some() {
-                    let reached = rejection::reach_is_certain(state);
-                    rejection::judge_unwalked_gate(node, current_file_dir, reached, state);
-                }
                 return;
             }
             // A group that writes `<DefineConstants>` makes its own condition
@@ -4328,10 +4122,6 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                     state.enclosing_condition_stale = saved_stale;
                 }
                 CondGate::Skip => {
-                    // MSBuild may take the group, and evaluate its writes.
-                    if !gate_certain {
-                        rejection::judge_properties(node, false, state);
-                    }
                     if group_condition_maybe_wrong || sdk_group_condition_taint {
                         // The gate could not be pinned down, so the group's
                         // writes may actually run in the real build — the
@@ -4364,7 +4154,6 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                         group_unpinned_root.as_ref(),
                         state,
                     );
-                    rejection::judge_properties(node, false, state);
                     emit_unsupported_condition(node, state);
                     state.define_context = prev;
                     state.package_context = prev_pkg;
@@ -4432,11 +4221,6 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                 CondGate::Skip => {
                     state.import_gate_context = prev_gate;
                     state.package_import_gate_context = prev_pkg_gate;
-                    // As for a bare `<Import>` (#820).
-                    if gate_raised_doubt || !route_decided {
-                        rejection::judge_imports(node, current_file_dir, false, state);
-                        rejection::undecided_import_group(node, current_file_dir, state);
-                    }
                     // The imports the walk did not see may run, unless each
                     // one's own gate fails whatever the uncertain names hold.
                     if let Some(cause) = stale_gate {
@@ -4459,8 +4243,6 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                     emit_unsupported_condition(node, state);
                     state.import_gate_context = prev_gate;
                     state.package_import_gate_context = prev_pkg_gate;
-                    rejection::judge_imports(node, current_file_dir, false, state);
-                    rejection::undecided_import_group(node, current_file_dir, state);
                 }
             }
         }
@@ -4480,11 +4262,6 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                 state.record_target_definition(node);
             } else {
                 state.record_using_task(node);
-            }
-            // MSBuild evaluates a `<UsingTask>`'s condition after every item,
-            // and never a `<Target>`'s in evaluation.
-            if node.tag_name().name() == "UsingTask" {
-                state.defer_item_group(node, DeferredGroupKind::UsingTask);
             }
             state.push(
                 DiagnosticKind::UnsupportedConstruct {
@@ -4696,9 +4473,9 @@ fn handle_choose(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
         // there rules its branch out, which a gate read after the marks would
         // not.
         for branch in &whens[first_unsure.unwrap_or(from)..=from] {
-            rejection::judge_branch(*branch, current_file_dir, false, state);
+            untaken::visit_branch(*branch, state);
         }
-        rejection::judge_whens(node, from + 1, current_file_dir, false, state);
+        untaken::visit_whens(node, from + 1, state);
         // The branches MSBuild may take: every one but those a gate false
         // whatever the uncertain names hold rules out, and those after one
         // whose gate holds whatever they hold, each decided on the state
@@ -4710,18 +4487,7 @@ fn handle_choose(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
             let mut live = vec![whens[from]];
             let mut taken = false;
             for branch in whens[from + 1..].iter().copied() {
-                let decision = attribute(branch, "Condition").and_then(|condition| {
-                    match condition::decide_without(
-                        &condition,
-                        &state.lookup,
-                        None,
-                        state.condition_site(),
-                        &|name| !directory_build::is_certain(state, name),
-                    ) {
-                        condition::Decision::Decided(value) => Some(value),
-                        _ => None,
-                    }
-                });
+                let decision = untaken::gate(branch, state);
                 if decision != Some(false) {
                     live.push(branch);
                 }
@@ -4755,13 +4521,13 @@ fn handle_choose(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
     let walked = chosen.map_or(whens.len(), |(index, _)| index);
     if let Some(first) = first_unsure {
         for branch in &whens[first..walked] {
-            rejection::judge_branch(*branch, current_file_dir, false, state);
+            untaken::visit_branch(*branch, state);
         }
     }
     if !chosen_is_certain {
-        rejection::judge_whens(node, walked + 1, current_file_dir, false, state);
+        untaken::visit_whens(node, walked + 1, state);
     }
-    state.arm_decisions.remove(&rejection::choose_key(node));
+    state.arm_decisions.remove(&untaken::choose_key(node));
     // From the first gate the walk decided on a stale value, MSBuild may take
     // any branch but the walk's up to the first whose gate holds whatever the
     // uncertain names hold (and `<Otherwise>` only if none does), skipping
@@ -5069,33 +4835,10 @@ fn walk_property_child_inner(
         state.trust_for_raw(&condition).stale().is_none()
             || directory_build::decided_from_certain_inputs(state, &condition, &entry_dir)
     });
-    // Whether MSBuild evaluates the body exactly when the walk does
-    // ([`rejection`]), asked of the values the gate reads: only for a body
-    // that throws, or one the walk skips.
-    // `None` where the gate reads a value that may decide it otherwise.
-    let own_gate = |state: &State<'_>| match attribute(node, "Condition") {
-        None => Some(true),
-        Some(condition) => {
-            directory_build::decision_from_certain_inputs(state, &condition, &entry_dir)
-        }
-    };
     let diagnostics_before_condition = state.diagnostics.len();
     let gate = evaluate_property_condition(node, state);
     let own_condition_maybe_wrong = state.diagnostics.len() != diagnostics_before_condition
         || matches!(&gate, CondGate::Unsupported);
-    // MSBuild may take a write the walk skips, and evaluate its body: one
-    // whose gate holds whatever the walk could not evaluate in it (`… Or
-    // true`) it takes wherever the walk reaches it.
-    if !matches!(gate, CondGate::Run) {
-        match own_gate(state) {
-            Some(false) => {}
-            Some(true) => {
-                let reached = rejection::reach_is_certain(state);
-                rejection::judge_unwalked_body(node, reached, state);
-            }
-            None => rejection::judge_unwalked_body(node, false, state),
-        }
-    }
     let write_condition_maybe_wrong = inherited_condition_maybe_wrong || own_condition_maybe_wrong;
     let condition_taints_property = inherited_sdk_package_taint
         || condition_uses_sdk_taint
@@ -5173,10 +4916,6 @@ fn walk_property_child_inner(
     // — distinct from "undefined", and used in real projects to clear an
     // inherited value.
     let Some(raw) = collect_element_text(node) else {
-        // MSBuild expands the body as it reads it, its inner XML included,
-        // and may throw on an expression there.
-        let reached = rejection::reach_is_certain(state) && own_gate(state) == Some(true);
-        rejection::judge_unwalked_body(node, reached, state);
         // A body we cannot model (an element or processing instruction). Same
         // treatment as an unevaluable expansion below: drop any prior binding
         // rather than let a stale value stand in for a write whose result we
@@ -5226,17 +4965,6 @@ fn walk_property_child_inner(
     let value_uses_sdk_taint = state.raw_uses_sdk_package_taint(&raw);
     let expansion = state.expand_property_pass_value(&raw, node.range(), &name);
     state.in_define_value = prev_in_value;
-    if !expansion.throws.is_empty() {
-        let reached = rejection::reach_is_certain(state) && own_gate(state) == Some(true);
-        let expressions = expansion.throws.clone();
-        rejection::judge_throwing_expression(
-            state,
-            expressions,
-            reached,
-            node.range(),
-            rejection::text_at(node, None),
-        );
-    }
     let value_taints_property = condition_taints_property
         || value_uses_sdk_taint
         || (state.in_sdk_subtree && expansion.had_issue());
@@ -5387,27 +5115,8 @@ fn walk_property_child_inner(
         // a `Directory.Build.*` import point ([`directory_build`]).
         stale: StaleOutcome::after_write(stale_by, write_condition_maybe_wrong),
     };
-    // A rewrite of a refused name whose value is the project's own
-    // (`State::rewritten_after_refusal`): clean, and reading no name whose
-    // refusal no such rewrite discharged (a toolset seed in a refused slot,
-    // the name itself before this write).
-    let rewrites_a_refusal = state.lookup.trust(&name).refused()
-        && !provenance.is_doubtful()
-        && !properties::property_references(&raw).any(|read| {
-            state.lookup.trust(read).refused()
-                && !state
-                    .rewritten_after_refusal
-                    .contains(&read.to_ascii_lowercase())
-        });
     let (value, carried) = expansion.value.into_parts();
     state.write_property(&name, value, provenance);
-    // The mark describes the name's binding now: a later write that does not
-    // qualify (a copy of a seed over the rewrite) takes it away.
-    if rewrites_a_refusal {
-        state.rewritten_after_refusal.insert(lower.clone());
-    } else {
-        state.rewritten_after_refusal.remove(&lower);
-    }
     // The verdict above is computed from the value's text (the reference
     // scan) and the write's gate; the value itself carries the trust of what
     // its expansion actually read. The stored trust must hold everything the
@@ -5655,28 +5364,11 @@ fn evaluate_condition_with_exemptions(
     for name in eval.undefined_properties {
         state.push_undefined_read(name, node.range());
     }
-    // MSBuild throws on an illegal condition it evaluates, and the whole
-    // project with it. The item pass judges its conditions group by group
-    // instead ([`rejection::judge_deferred`]): MSBuild evaluates some the walk
-    // does not.
-    if state.item_pass.is_none() {
-        let reached = rejection::reach_is_certain(state);
-        rejection::judge_condition_rejection(
-            state,
-            cond,
-            eval.outcome,
-            current_file_dir,
-            reached,
-            node.range(),
-            rejection::text_at(node, Some("Condition")),
-        );
-    }
     match eval.outcome {
         condition::Outcome::True => CondGate::Run,
         condition::Outcome::False => CondGate::Skip,
-        // An illegal condition is judged above as a rejection, which withdraws
-        // what the walk publishes; the walk carries on past it as past an
-        // unmodelled one, for the read set and the diagnostics.
+        // MSBuild rejects a project whose illegal condition it evaluates, which
+        // is out of domain: here it is one the walk cannot evaluate.
         condition::Outcome::Illegal | condition::Outcome::Unsupported => CondGate::Unsupported,
     }
 }
@@ -6442,10 +6134,6 @@ fn diagnose_item_op(node: Node<'_, '_>, attr: &str, state: &mut State<'_>) -> bo
 /// recurse into the referenced file via [`walk_external_file`].
 fn handle_import(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<'_>) {
     if !state.follow_imports {
-        // MSBuild evaluates the import's condition, which the pure walker
-        // judges though it follows no import.
-        let reached = rejection::reach_is_certain(state);
-        rejection::judge_unwalked(node, current_file_dir, reached, state);
         let project = attribute(node, "Project")
             .as_deref()
             .unwrap_or("")
@@ -6535,11 +6223,6 @@ fn follow_explicit_import(node: Node<'_, '_>, current_file_dir: &Path, state: &m
     match gate {
         CondGate::Run => {}
         CondGate::Skip => {
-            // A gate the walk did not decide from certain inputs may hold in
-            // the build, which then makes the import (#820).
-            if gate_raised_doubt || !route_decided {
-                rejection::undecided_import(node, current_file_dir, state);
-            }
             // The file the walk did not see may run.
             if let Some(cause) = stale_gate {
                 state.latch_walk_opaque((*cause).clone(), gate_construct(node), node.range());
@@ -6553,7 +6236,6 @@ fn follow_explicit_import(node: Node<'_, '_>, current_file_dir: &Path, state: &m
             emit_unsupported_condition(node, state);
             state.import_gate_context = prev_gate;
             state.package_import_gate_context = prev_pkg_gate;
-            rejection::undecided_import(node, current_file_dir, state);
             return;
         }
     }
@@ -6642,14 +6324,12 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
         // non-SDK path below. A rooted path that keeps a `\` is declined
         // with them ([`sdk_import_keeps_a_rooted_backslash`]).
         let expansion = state.expand(&import_project_as_expanded(project_attr_raw), node.range());
-        if expansion.had_issue()
-            || expansion.unpinned_root.is_some()
-            || sdk_import_keeps_a_rooted_backslash(
-                project_attr_raw,
-                expansion.value.ignoring_trust(),
-                &resolution,
-            )
-        {
+        let keeps_a_backslash = sdk_import_keeps_a_rooted_backslash(
+            project_attr_raw,
+            expansion.value.ignoring_trust(),
+            &resolution,
+        );
+        if expansion.had_issue() || expansion.unpinned_root.is_some() || keeps_a_backslash {
             // An SDK import whose Project path we couldn't resolve is dropped;
             // an *unpinned* path (assembled from a property the property pass
             // couldn't pin down) is just as ambiguous — a real build may
@@ -6659,6 +6339,19 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
             // reasoning as the plain `<Import>` path). Inside the SDK tree
             // Compile uncertainty is tolerated, but dependency items could
             // still be hidden.
+            // Expanding the path reports any doubt it rests on, but not this.
+            if keeps_a_backslash {
+                state.push(
+                    DiagnosticKind::UnsupportedConstruct {
+                        element: format!(
+                            "Import Sdk={sdk_name:?} Project={project_attr_raw:?} \
+                             (a rooted path that keeps a `\\`, which MSBuild may read \
+                             otherwise)"
+                        ),
+                    },
+                    node.range(),
+                );
+            }
             state.mark_structural_skip(
                 StructuralCompileItemUncertainty::SdkImportProjectUnresolved {
                     sdk: sdk_name.to_string(),
@@ -6666,7 +6359,6 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
                 },
                 node.range(),
             );
-            rejection::taken_import_with_undecided_path(node, current_file_dir, state);
             return;
         }
         // The expansion's trust was judged just above, through its scan-based
@@ -6682,17 +6374,8 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
         // locators), so only a resolved directory makes the failure certain.
         if project_attr.trim().is_empty() {
             // Judged before the skip below latches the walk opaque.
-            if matches!(&resolution, SdkResolution::Roots(roots) if roots.is_empty()) {
-                state.note_possible_rejection(
-                    crate::RejectionCause::Import {
-                        project: project_attr_raw.to_owned(),
-                        gate_undecided: false,
-                        why: crate::UnloadableImport::NoPath,
-                    },
-                    node.range(),
-                );
-            } else {
-                state.note_unloadable_import(node, crate::UnloadableImport::NoPath);
+            if !matches!(&resolution, SdkResolution::Roots(roots) if roots.is_empty()) {
+                state.note_import_of_nothing(node);
             }
             state.push(
                 DiagnosticKind::UnsupportedConstruct {
@@ -6741,7 +6424,6 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
                 },
                 node.range(),
             );
-            state.note_unloadable_import(node, crate::UnloadableImport::PathUndecided);
             return;
         }
         // MSBuild accepts either separator on either platform, as for a
@@ -6788,7 +6470,6 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
                     },
                     node.range(),
                 );
-                state.note_unloadable_import(node, crate::UnloadableImport::PathUndecided);
                 return;
             }
             // `NormalizePath` is `GetFullPath`: a relative root resolves
@@ -6860,7 +6541,7 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
             },
             node.range(),
         );
-        state.note_unloadable_import(node, crate::UnloadableImport::NoPath);
+        state.note_import_of_nothing(node);
         return;
     };
     let fixed_raw = import_project_as_expanded(raw_path);
@@ -6880,7 +6561,6 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
             },
             node.range(),
         );
-        rejection::taken_import_with_undecided_path(node, current_file_dir, state);
         return;
     }
     // The `Project` attribute is a semicolon-separated *list* of paths
@@ -6907,7 +6587,7 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
     let escaped = expansion.value.ignoring_trust().as_escaped();
     if escaped.trim().is_empty() && !escaped.contains(';') {
         // Judged before the skip below latches the walk opaque.
-        state.note_unloadable_import(node, crate::UnloadableImport::NoPath);
+        state.note_import_of_nothing(node);
         // Push the diagnostic too, not just the uncertainty: this branch
         // can be reached with a *clean* expansion (a literal `Project=""`,
         // or an exact undefined read substituting "" without any
@@ -7006,8 +6686,7 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
 /// Whether an SDK import's expanded `Project` (`escaped`, and `unescaped`
 /// decoded) is spelt from the alphabet the walk joins under an SDK root: ASCII
 /// alphanumerics, `.`, `_`, `-`, `+`, the separators, and no escape but `%2e`
-/// (`follow_import_after_gate` says why). Shared with the rejection judgement
-/// ([`rejection`]), which must name the file the walk would.
+/// (`follow_import_after_gate` says why).
 fn sdk_project_in_alphabet(escaped: &str, unescaped: &str) -> bool {
     let escapes_only_dots = escaped.match_indices('%').all(|(at, _)| {
         escaped
@@ -7035,7 +6714,6 @@ fn decline_import_path(node: Node<'_, '_>, raw_path: &str, why: &str, state: &mu
         },
         node.range(),
     );
-    state.note_unloadable_import(node, crate::UnloadableImport::PathUndecided);
 }
 
 /// Whether `escaped`, an import path in MSBuild's escaped domain, holds an
@@ -7250,8 +6928,6 @@ fn follow_wildcard_import(
             }
         }
         WildcardImport::Unmodelled => {
-            // What MSBuild imports here, it may fail to load.
-            note_undecided_wildcard(normalised, span.clone(), state);
             // Push the diagnostic too, not just the uncertainty: silently
             // returning would leave `is_partial` false with imports dropped.
             state.push(
@@ -7270,7 +6946,6 @@ fn follow_wildcard_import(
             );
         }
         WildcardImport::Unlisted { dir, message } => {
-            note_undecided_wildcard(normalised, span.clone(), state);
             // Unreadable directory is NOT zero matches — files may well
             // be there, and the dropped imports could have carried
             // anything. Diagnostic + uncertainty, same as the wildcard-
@@ -7290,21 +6965,6 @@ fn follow_wildcard_import(
             );
         }
     }
-}
-
-/// Record that MSBuild may reject the project over a wildcard import of
-/// `normalised` the walk took but could not expand: what it matches may not
-/// load.
-fn note_undecided_wildcard(normalised: &str, span: Range<usize>, state: &mut State<'_>) {
-    state.note_rejection(
-        crate::RejectionCertainty::Possible,
-        crate::RejectionCause::Import {
-            project: normalised.to_string(),
-            gate_undecided: false,
-            why: crate::UnloadableImport::PathUndecided,
-        },
-        span,
-    );
 }
 
 /// What a wildcard import of `normalised` (a path with each `\` read as
@@ -7610,15 +7270,6 @@ fn walk_import_file(path: &Path, span: Range<usize>, collapse: bool, state: &mut
     // not the one MSBuild opens, so decline. MSBuild may name no file there
     // and refuse the project, so nothing after this commits either.
     if cfg!(unix) && path.as_os_str().as_encoded_bytes().contains(&b'\\') {
-        state.note_rejection(
-            crate::RejectionCertainty::Possible,
-            crate::RejectionCause::Import {
-                project: path.display().to_string(),
-                gate_undecided: false,
-                why: crate::UnloadableImport::PathUndecided,
-            },
-            span.clone(),
-        );
         state.push(
             DiagnosticKind::UnsupportedConstruct {
                 element: format!(
@@ -7792,10 +7443,6 @@ fn walk_import_file(path: &Path, span: Range<usize>, collapse: bool, state: &mut
     // against the link target, picking the wrong sibling file.
     // `canon` is reserved for `walked_files` identity.
     let frame = state.enter_this_file(path);
-    // The file's constructs are its own, for a site's construct
-    // ([`State::site_file`]); what failed before it loaded is the import's,
-    // in the importing file.
-    let saved_site_file = state.site_file.replace(canon.as_path().into());
     // Deferred `<ItemGroup>`s recorded while inside this file must know
     // which document to replay against — same pre-canonical-path identity
     // as the `MSBuildThisFile` frame above. `retained: None` until the
@@ -8017,7 +7664,6 @@ fn walk_import_file(path: &Path, span: Range<usize>, collapse: bool, state: &mut
     state.in_foreign_document = saved_in_foreign_document;
     state.depth -= 1;
     state.current_file = saved_current_file;
-    state.site_file = saved_site_file;
     state.exit_this_file(frame);
 }
 
@@ -8081,7 +7727,7 @@ fn contains_metadata_reference(s: &str) -> bool {
 /// one with whitespace that is content before a CDATA section
 /// (`&#160;<![CDATA[a]]>`), which MSBuild's releases read in two ways
 /// ([`crate::document::inner_contents`]).
-fn collect_element_text(node: Node<'_, '_>) -> Option<String> {
+pub(crate) fn collect_element_text(node: Node<'_, '_>) -> Option<String> {
     crate::document::inner_contents(&crate::document::element_content(node)?)
 }
 

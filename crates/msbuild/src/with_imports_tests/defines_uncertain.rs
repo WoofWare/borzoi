@@ -497,20 +497,17 @@ fn a_list_diagnostic_tracing_is_taken_out_of_is_doubted() {
     }
 }
 
-/// A project MSBuild may reject has every read withdrawn, the tracing switch's
+/// A project MSBuild rejects has every read withdrawn, the tracing switch's
 /// with them, and is doubted for that alone.
 #[test]
-fn a_possible_rejection_is_not_laid_to_diagnostic_tracing() {
+fn a_rejection_is_not_laid_to_diagnostic_tracing() {
     let parsed = parse_project(
         "<Project/>",
         "<Project/>",
         &[],
         &[],
-        &format!(
-            "<PropertyGroup><DisableDiagnosticTracing>false</DisableDiagnosticTracing><P>a</P>\
-             <R Condition=\"{UNDECIDED}\">$(P[10])</R><DefineConstants>MINE</DefineConstants>\
-             </PropertyGroup>"
-        ),
+        "<PropertyGroup><DisableDiagnosticTracing>false</DisableDiagnosticTracing>\
+         <DefineConstants>MINE</DefineConstants></PropertyGroup><Target/>",
     );
     let causes: Vec<_> = parsed
         .define_constants_uncertainties

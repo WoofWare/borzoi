@@ -147,7 +147,7 @@ fn buffer_diagnostics_observed(
                 //
                 // Meta-import diagnostics (`ImportFailed`, `SdkNotFound`,
                 // `SdkVersionNotSatisfied`, `SdkResolverAbsent`,
-                // `UnresolvedImport`, `MayBeRejected`, `Rejected`) describe
+                // `UnresolvedImport`, `Rejected`) describe
                 // the *integrity of the import chain*. Top-level ones are
                 // already `Buffer`-origin because the walker pushes them
                 // before descending. But a *nested* import that itself
@@ -166,7 +166,6 @@ fn buffer_diagnostics_observed(
                                 | DiagnosticKind::SdkResolutionUnsupported { .. }
                                 | DiagnosticKind::SdkResolverAbsent { .. }
                                 | DiagnosticKind::UnresolvedImport { .. }
-                                | DiagnosticKind::MayBeRejected { .. }
                                 | DiagnosticKind::Rejected { .. }
                         )
                 })
@@ -1011,8 +1010,7 @@ fn message(kind: &DiagnosticKind, discovery_failure: Option<&DiscoveryError>) ->
                 path.display()
             )
         }
-        DiagnosticKind::MayBeRejected { cause } => rejection_message(cause, false),
-        DiagnosticKind::Rejected { cause } => rejection_message(cause, true),
+        DiagnosticKind::Rejected { cause } => rejection_message(cause),
     }
 }
 
@@ -1049,104 +1047,24 @@ pub(crate) fn load_time_error_text(error: &LoadTimeError) -> String {
     }
 }
 
-/// The message for a construct that makes MSBuild reject the project
-/// (`certain`), or that may.
-fn rejection_message(cause: &RejectionCause, certain: bool) -> String {
+/// The message for a construct that makes MSBuild reject the project.
+fn rejection_message(cause: &RejectionCause) -> String {
     match cause {
-        RejectionCause::Import {
-            project,
-            gate_undecided,
-            why,
-        } => {
-            let gate = if *gate_undecided {
-                ", under a condition I can't evaluate,"
-            } else {
-                ""
-            };
+        RejectionCause::Import { project, why } => {
             let why = match why {
-                UnloadableImport::PathUndecided => "a path I can't compute".to_string(),
                 UnloadableImport::NoPath => "no path".to_string(),
                 UnloadableImport::Failed(reason) => import_fail_message(reason),
             };
-            if certain {
-                format!(
-                    "MSBuild rejects this project: it imports `{project}`, which loads nothing \
-                     ({why}) — no evaluated value is trusted"
-                )
-            } else {
-                format!(
-                    "MSBuild may reject this project: it may import `{project}`{gate} which \
-                     loads nothing ({why}) — no evaluated value is trusted"
-                )
-            }
-        }
-        RejectionCause::IllegalCondition { condition } if certain => format!(
-            "MSBuild rejects this project: it cannot evaluate the condition `{condition}` — \
-             no evaluated value is trusted"
-        ),
-        RejectionCause::IllegalCondition { condition } => format!(
-            "MSBuild may reject this project: it may be unable to evaluate the condition \
-             `{condition}` — no evaluated value is trusted"
-        ),
-        RejectionCause::LoadTime(error) => {
-            let rejects = if certain { "rejects" } else { "may reject" };
             format!(
-                "MSBuild {rejects} this project: a file it loads holds {}, which it refuses \
-                 before evaluating anything — no evaluated value is trusted",
-                load_time_error_text(error)
+                "MSBuild rejects this project: it imports `{project}`, which loads nothing \
+                 ({why}) — no evaluated value is trusted"
             )
         }
-        RejectionCause::IllegalItemOperation { item } => {
-            let rejects = if certain { "rejects" } else { "may reject" };
-            format!(
-                "MSBuild {rejects} this project: a `<{item}>` item removes with \
-                 `MatchOnMetadata` by more than item types — no evaluated value is trusted"
-            )
-        }
-        RejectionCause::ThrowingExpression { expression } if certain => format!(
-            "MSBuild rejects this project: it cannot evaluate the property function \
-             `{expression}` — no evaluated value is trusted"
+        RejectionCause::LoadTime(error) => format!(
+            "MSBuild rejects this project: a file it loads holds {}, which it refuses before \
+             evaluating anything — no evaluated value is trusted",
+            load_time_error_text(error)
         ),
-        RejectionCause::ThrowingExpression { expression } => format!(
-            "MSBuild may reject this project: it may be unable to evaluate the property \
-             function `{expression}` — no evaluated value is trusted"
-        ),
-        RejectionCause::UnjudgedMetadata { text } => format!(
-            "MSBuild may reject this project: it may be unable to evaluate the item \
-             metadatum `{text}` — no evaluated value is trusted"
-        ),
-        RejectionCause::UsingTaskRegistration {
-            task,
-            attribute,
-            value,
-        } => {
-            // A possible refusal is one Borzoi cannot rule out: on a value
-            // MSBuild may not read, or by a rule it does not know.
-            if certain {
-                format!(
-                    "MSBuild rejects this project: a `<UsingTask>` of `{task}` has `{attribute}` \
-                     `{value}`, which it refuses to register — no evaluated value is trusted"
-                )
-            } else {
-                format!(
-                    "MSBuild may reject this project: Borzoi cannot confirm it registers a \
-                     `<UsingTask>` of `{task}` with `{attribute}` `{value}` (as Borzoi reads it) \
-                     — no evaluated value is trusted"
-                )
-            }
-        }
-        RejectionCause::UsingTaskParameterCollision {
-            task,
-            first,
-            second,
-        } => {
-            let rejects = if certain { "rejects" } else { "may reject" };
-            format!(
-                "MSBuild {rejects} this project: a `<UsingTask>` of `{task}` declares parameters \
-                 `{first}` and `{second}`, one name to MSBuild, which ignores case — rename \
-                 one; no evaluated value is trusted"
-            )
-        }
     }
 }
 
@@ -1192,31 +1110,6 @@ mod tests {
     use proptest::prelude::*;
     use std::fs;
     use tempfile::TempDir;
-
-    /// A registration the walk only doubts claims nothing: the message says
-    /// Borzoi cannot confirm MSBuild registers it, not that the attribute has
-    /// the value, nor that MSBuild refuses it.
-    #[test]
-    fn a_possible_registration_refusal_claims_nothing_of_the_value() {
-        let cause = RejectionCause::UsingTaskRegistration {
-            task: "X".into(),
-            attribute: "ParameterType".to_owned(),
-            value: "System.TimeSpan".into(),
-        };
-        let possible = rejection_message(&cause, false);
-        assert!(
-            possible.contains("cannot confirm it registers"),
-            "{possible}"
-        );
-        assert!(!possible.contains("has `ParameterType`"), "{possible}");
-        assert!(!possible.contains("refuse"), "{possible}");
-        let certain = rejection_message(&cause, true);
-        assert!(
-            certain.contains("has `ParameterType` `System.TimeSpan`"),
-            "{certain}"
-        );
-        assert!(certain.contains("refuses to register"), "{certain}");
-    }
 
     /// A `get_env` closure supplying `%LOCALAPPDATA%` (used only on Windows;
     /// the Unix branches read the home directory, not the environment).
@@ -1981,97 +1874,95 @@ mod tests {
     /// evaluation partial, and one message at the buffer's import names the first
     /// construct that hid some, however it did, and whatever else the file
     /// holds: every construct below, alone, and before and after each other. A
-    /// project that may not evaluate at all says that instead.
+    /// project MSBuild rejects says that instead.
     #[test]
     fn the_first_content_missed_in_an_imported_file_is_named_once() {
         let uncomputed = "$([System.String]::Copy('other.props'))";
         let undecided = "'É' == 'é'";
-        // Each construct, what the message that names it says (`None` where it
-        // hides nothing), and whether MSBuild may reject a project for it, as
-        // the walk judges.
-        let constructs: Vec<(String, Option<&str>, bool)> = vec![
-            ("<Import Project=\"other.props\" />".to_owned(), None, false),
+        /// What a construct makes the messages say, by the text that names it.
+        #[derive(Clone, Copy, PartialEq)]
+        enum Says<'a> {
+            Nothing,
+            /// The walk's diagnostic of the import, wherever it stands.
+            Reported(&'a str),
+            /// The same, and that MSBuild rejects the project, unless content was
+            /// missed before it, which may have changed what is imported.
+            Rejects(&'a str),
+            /// The warning, where it is the first to hide content.
+            Warned(&'a str),
+        }
+        use Says::{Nothing, Rejects, Reported, Warned};
+        let constructs: Vec<(String, Says)> = vec![
+            ("<Import Project=\"other.props\" />".to_owned(), Nothing),
             (
                 format!(
                     "<Choose><When Condition=\"{undecided}\"><ItemGroup><Compile Include=\"a.fs\" />\
                      </ItemGroup></When></Choose>"
                 ),
-                None,
-                false,
+                Nothing,
             ),
             (
                 format!("<Import Project=\"{uncomputed}\" />"),
-                Some("an `<Import Project=\"$([System.String]::Copy('other.props'))\">`"),
-                true,
+                Warned("an `<Import Project=\"$([System.String]::Copy('other.props'))\">`"),
             ),
             (
                 "<Import Project=\"$(P).props\" />".to_owned(),
-                Some("an `<Import Project=\"$(P).props\">`"),
-                true,
+                Warned("an `<Import Project=\"$(P).props\">`"),
             ),
             (
                 format!("<Import Project=\"other.props\" Condition=\"{undecided}\" />"),
-                Some(
+                Warned(
                     "an `<Import Project=\"other.props\" Condition=\"'É' == 'é'\">` whose condition \
                      depends on `'É' == 'é'`",
                 ),
-                false,
             ),
             // Two gates of opposite ways on a name whose value the walk does not
             // know, so it takes one and not the other.
             (
                 "<Import Project=\"other.props\" Condition=\"'$(P)' != 'x'\" />".to_owned(),
-                Some(
+                Warned(
                     "an `<Import Project=\"other.props\" Condition=\"'$(P)' != 'x'\">` whose \
                      condition depends on `$(P)`",
                 ),
-                false,
             ),
             (
                 "<Import Project=\"alt.props\" Condition=\"'$(P)' == 'x'\" />".to_owned(),
-                Some(
+                Warned(
                     "an `<Import Project=\"alt.props\" Condition=\"'$(P)' == 'x'\">` whose \
                      condition depends on `$(P)`",
                 ),
-                false,
             ),
             (
                 format!(
                     "<ImportGroup Condition=\"{undecided}\"><Import Project=\"other.props\" />\
                      </ImportGroup>"
                 ),
-                Some(
+                Warned(
                     "an `<ImportGroup Condition=\"'É' == 'é'\">` whose condition depends on \
                      `'É' == 'é'`",
                 ),
-                false,
             ),
             // A path the walk cannot tell from one it imported already: it folds
             // no case outside ASCII.
             (
                 "<Import Project=\"σ.props;Σ.props\" />".to_owned(),
-                Some("Σ.props\">` I couldn't resolve to one definite file"),
-                false,
+                Warned("Σ.props\">` I couldn't resolve to one definite file"),
             ),
             (
                 "<Sdk Name=\"Some.Sdk\" />".to_owned(),
-                Some("the SDK `Some.Sdk`, named in a form I don't evaluate"),
-                false,
+                Warned("the SDK `Some.Sdk`, named in a form I don't evaluate"),
             ),
             (
                 "<Import Sdk=\"No.Such.Sdk\" Project=\"Sdk.props\" />".to_owned(),
-                Some("No.Such.Sdk"),
-                false,
+                Reported("No.Such.Sdk"),
             ),
             (
                 "<Import Project=\"malformed.props\" />".to_owned(),
-                Some("malformed.props"),
-                true,
+                Reported("malformed.props"),
             ),
             (
                 "<Import Project=\"missing.props\" Condition=\"'$(Q)' == ''\" />".to_owned(),
-                Some("missing.props"),
-                true,
+                Rejects("missing.props"),
             ),
         ];
         let tmp = TempDir::new().unwrap();
@@ -2082,7 +1973,7 @@ mod tests {
         let project = tmp.path().join("App.fsproj");
         let text = "<Project>\n  <Import Project=\"shared.props\" />\n</Project>";
         let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("dotnet")));
-        let nothing = (String::new(), None, false);
+        let nothing = (String::new(), Nothing);
         let (mut named, mut silent, mut rejected) = (0usize, 0usize, 0usize);
         for first in std::iter::once(&nothing).chain(&constructs) {
             for second in &constructs {
@@ -2098,56 +1989,51 @@ mod tests {
                     diags.iter().all(|d| d.range.start.line == 1),
                     "{shared}\n{messages:#?}"
                 );
-                let is_rejection = |m: &&str| {
-                    m.starts_with("MSBuild rejects this project")
-                        || m.starts_with("MSBuild may reject this project")
-                };
+                // In the walk's order: a file's `<Sdk>` elements before the rest.
+                let mut met = [first, second];
+                met.sort_by_key(|construct| !construct.0.starts_with("<Sdk "));
+                let hides: Vec<Says> = met.iter().map(|c| c.1).filter(|s| *s != Nothing).collect();
+                let of = |text: &str| messages.iter().filter(|m| m.contains(text)).count();
+                let rejects = matches!(hides.first(), Some(Rejects(_)));
                 assert_eq!(
-                    messages.iter().any(is_rejection),
-                    first.2 || second.2,
+                    of("rejects this project"),
+                    usize::from(rejects),
                     "{shared}\n{messages:#?}"
                 );
-                if first.2 || second.2 {
-                    let ours = messages
-                        .iter()
-                        .filter(|m| m.contains("a file imported here has"));
-                    assert_eq!(ours.count(), 0, "{shared}\n{messages:#?}");
-                    rejected += 1;
-                    continue;
-                }
-                // A file's `<Sdk>` elements are looked for before the rest of it.
-                let sdk = second.1.filter(|_| second.0.starts_with("<Sdk "));
-                let Some(cause) = sdk.or(first.1).or(second.1) else {
-                    assert_eq!(messages, [""; 0], "{shared}");
-                    silent += 1;
-                    continue;
-                };
-                // An SDK that is not found is reported wherever it is named; any
-                // other construct only where it is the first to hide content.
-                let not_found = |construct: &str| construct.contains("No.Such.Sdk");
-                let reported = usize::from(not_found(&first.0)) + usize::from(not_found(&second.0));
-                let warned = usize::from(!not_found(cause));
-                let of = |text: &str| messages.iter().filter(|m| m.contains(text)).count();
+                let warned = usize::from(matches!(hides.first(), Some(Warned(_))));
                 assert_eq!(
-                    (
-                        of("No.Such.Sdk"),
-                        of("a file imported here has"),
-                        of(cause),
-                        messages.len()
-                    ),
-                    (
-                        reported,
-                        warned,
-                        if warned == 1 { 1 } else { reported },
-                        reported + warned
-                    ),
-                    "{cause}\n{shared}\n{messages:#?}"
+                    of("a file imported here has"),
+                    warned,
+                    "{shared}\n{messages:#?}"
                 );
-                named += 1;
+                let reported: Vec<&str> = hides
+                    .iter()
+                    .filter_map(|says| match says {
+                        Reported(text) | Rejects(text) => Some(*text),
+                        Nothing | Warned(_) => None,
+                    })
+                    .collect();
+                assert_eq!(
+                    messages.len(),
+                    usize::from(rejects) + warned + reported.len(),
+                    "{shared}\n{messages:#?}"
+                );
+                for text in &reported {
+                    assert!(of(text) > 0, "{text}\n{shared}\n{messages:#?}");
+                }
+                match hides.first() {
+                    None => silent += 1,
+                    Some(Rejects(_)) => rejected += 1,
+                    Some(Warned(text)) => {
+                        assert_eq!(of(text), 1, "{text}\n{shared}\n{messages:#?}");
+                        named += 1;
+                    }
+                    Some(_) => named += 1,
+                }
             }
         }
         assert!(
-            named >= 30 && silent >= 4 && rejected >= 30,
+            named >= 100 && silent >= 4 && rejected >= 10,
             "{named} named, {silent} silent, {rejected} rejected"
         );
     }
@@ -2222,52 +2108,47 @@ mod tests {
     }
 
     #[test]
-    fn a_certain_rejection_is_an_error_and_a_possible_one_a_warning() {
-        // The missing import fails MSBuild's evaluation, and so does the
-        // condition MSBuild cannot parse: each fails the build, so each is an
-        // error at its construct. Under a gate the walk cannot decide, MSBuild
-        // may never evaluate the condition: a warning.
+    fn a_rejection_is_one_error_and_what_may_reject_is_none() {
+        // The missing import fails MSBuild's evaluation: an error at its
+        // construct. A condition MSBuild cannot parse is reported as one we
+        // cannot evaluate, whether or not MSBuild reaches it.
         let tmp = TempDir::new().unwrap();
         let project = tmp.path().join("App.fsproj");
         let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("dotnet")));
-        for (text, line, severity) in [
+        for (text, line) in [
             (
                 "<Project>\n  <Import Project=\"./does-not-exist.props\" />\n</Project>",
-                1,
-                DiagnosticSeverity::ERROR,
+                Some(1),
             ),
             (
                 "<Project>\n  <PropertyGroup>\n    <R Condition=\"tr ue\">x</R>\n  </PropertyGroup>\n</Project>",
-                2,
-                DiagnosticSeverity::ERROR,
+                None,
             ),
             (
                 "<Project>\n  <PropertyGroup Condition=\"'É' == 'é'\">\n    \
                  <R Condition=\"tr ue\">x</R>\n  </PropertyGroup>\n</Project>",
-                2,
-                DiagnosticSeverity::WARNING,
+                None,
             ),
         ] {
             let diags = diagnostics_for(text, &project, &env, &default_extras());
-            let rejections: Vec<_> = diags
-                .iter()
-                .filter(|d| {
-                    d.message.starts_with("MSBuild rejects this project")
-                        || d.message.starts_with("MSBuild may reject this project")
-                })
-                .collect();
-            assert_eq!(rejections.len(), 1, "{text}\n{diags:#?}");
-            assert_eq!(rejections[0].severity, Some(severity), "{text}");
-            assert_eq!(rejections[0].range.start.line, line, "{text}");
-            let errors = diags
+            assert!(!diags.is_empty(), "{text}");
+            assert!(
+                diags.iter().all(|d| !d.message.contains("may reject")),
+                "{text}\n{diags:#?}"
+            );
+            let errors: Vec<_> = diags
                 .iter()
                 .filter(|d| d.severity == Some(DiagnosticSeverity::ERROR))
-                .count();
-            assert_eq!(
-                errors,
-                usize::from(severity == DiagnosticSeverity::ERROR),
-                "{diags:#?}"
-            );
+                .collect();
+            assert_eq!(errors.len(), usize::from(line.is_some()), "{diags:#?}");
+            if let Some(line) = line {
+                assert!(
+                    errors[0]
+                        .message
+                        .starts_with("MSBuild rejects this project")
+                );
+                assert_eq!(errors[0].range.start.line, line, "{text}");
+            }
         }
     }
 

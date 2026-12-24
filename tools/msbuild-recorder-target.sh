@@ -4,8 +4,8 @@
 #
 # Usage: bash tools/msbuild-recorder-target.sh <checkout> <recorder.rs>
 #
-# `tools/path-fixup-baseline.sh` and `tools/rejection-baseline.sh` run their
-# recorder at a pinned revision, which may be older than the one integration
+# `tools/path-fixup-baseline.sh` runs its recorder at a pinned revision, which
+# may be older than the one integration
 # binary `crates/msbuild/tests/all`. The recorder is written as a group of
 # that binary (`use crate::common;`). At a revision that has the binary it
 # joins it as one more group; at one whose tests are a target per file beside

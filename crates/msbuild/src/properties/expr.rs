@@ -176,7 +176,7 @@ struct Member<'a> {
 // Parser
 // ============================================================================
 
-pub(crate) fn is_name_byte(b: u8) -> bool {
+fn is_name_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')
 }
 
@@ -305,6 +305,14 @@ pub(crate) fn expression_texts(raw: &str) -> impl Iterator<Item = &str> {
 pub(crate) fn expressions_reading_metadata(raw: &str) -> Vec<&str> {
     expression_texts(raw)
         .filter(|expression| expression.contains("%("))
+        .collect()
+}
+
+/// The outermost `$(…)` expressions of `raw` that are not a plain `$(Name)`,
+/// in order.
+pub(crate) fn computing_expressions(raw: &str) -> Vec<&str> {
+    expression_texts(raw)
+        .filter(|expression| !is_referenceable_name(&expression[2..expression.len() - 1]))
         .collect()
 }
 
