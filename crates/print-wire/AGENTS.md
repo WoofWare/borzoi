@@ -39,7 +39,11 @@ This crate has none of its own, and CI's job for `cst` runs them.
 `schema.rs` there reads the grammar out of the document and encodes, decodes and
 draws from it with no type of this crate, so the grammar cannot drift from the
 code. The table of values is prose and is written out again there, so a change to
-a row fails only the digest. `mod.rs` states the properties.
+a row fails only the digest. `meaning.rs` holds what the document says a wire
+means to the tree's `Debug` output, name by name, so the writer and the reader
+cannot be wrong alike: a variant or a field is named in the grammar as it is in
+the tree, and a new type of the tree that the grammar leaves out, as it holds one
+value and no more, is added to its `WRAPPERS`. `mod.rs` states the properties.
 
 ```sh
 nix develop -c cargo test -p borzoi-cst --test all print_roundtrip::wire::
