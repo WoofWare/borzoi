@@ -446,34 +446,50 @@ impl<'a> Resolver<'a> {
         if entity.kind != EntityKind::Union || entity.is_require_qualified_access {
             return;
         }
-        let cases: Option<Vec<(String, Resolution)>> = match &entity.union_cases {
-            UnionCases::Known(cases) => cases
-                .iter()
-                .map(|c| {
-                    self.assemblies
-                        .union_case_index(handle, &c.name)
-                        .map(|case| {
-                            (
-                                c.name.clone(),
-                                Resolution::UnionCase {
-                                    union: handle,
-                                    case,
-                                },
-                            )
-                        })
-                })
-                .collect(),
-            UnionCases::Unknowable => None,
-        };
+        // Each case with what it commits to: the case itself, or, for one a
+        // private representation hides, a decline. FCS adds every case
+        // whatever its access, so a hidden one shadows by position and a use
+        // of it is an access error.
+        let cases: Option<Vec<(String, Result<Resolution, DeclineCause>)>> =
+            match &entity.union_cases {
+                UnionCases::Known { cases, hidden } => cases
+                    .iter()
+                    .map(|c| {
+                        self.assemblies
+                            .union_case_index(handle, &c.name)
+                            .map(|case| {
+                                (
+                                    c.name.clone(),
+                                    Ok(Resolution::UnionCase {
+                                        union: handle,
+                                        case,
+                                    }),
+                                )
+                            })
+                    })
+                    .chain(hidden.iter().map(|name| {
+                        Some((
+                            name.clone(),
+                            Err(DeclineCause::CaseRepresentationInaccessible),
+                        ))
+                    }))
+                    .collect(),
+                UnionCases::Unknowable => None,
+            };
         let Some(cases) = cases else {
             self.scope.opacity.raise_value();
             self.scope.open_generation += 1;
             return;
         };
         let generation = self.scope.open_generation;
-        let entries = cases.into_iter().map(|(name, res)| {
-            let mut entry =
-                ScopeEntry::opened(self.assemblies.names(), &name, res, generation, open_pos);
+        let names = self.assemblies.names();
+        let entries = cases.into_iter().map(|(name, answer)| {
+            let mut entry = match answer {
+                Ok(res) => ScopeEntry::opened(names, &name, res, generation, open_pos),
+                Err(cause) => {
+                    ScopeEntry::opened_declined(names, &name, cause, generation, open_pos)
+                }
+            };
             entry.opened_case = true;
             entry
         });

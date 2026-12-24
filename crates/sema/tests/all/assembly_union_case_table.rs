@@ -1630,6 +1630,39 @@ const IMPLICIT: &[Row] = &[
         ],
     },
     Row {
+        label: "a value added after a hidden implicit case of its name",
+        decls: &[],
+        src: "module UcI12\n\
+              type Hidden = | Length | Other\n\
+              let a = Hidden.Length\n",
+        probes: &[
+            defer(
+                "Hidden.",
+                0,
+                "SemaUnionCaseAutoOpenFixture:Shadow.Implicit.Values.Hidden:member",
+                "an implicit value and an implicit case of the name, in an order the seed does not hold",
+            ),
+            defer(
+                "Hidden.Length",
+                0,
+                "System.Runtime:System.String.Length:member",
+                "an implicit value and an implicit case of the name, in an order the seed does not hold",
+            ),
+        ],
+    },
+    Row {
+        label: "a value added after a hidden implicit case of its name, bare",
+        decls: &[],
+        src: "module UcI13\n\
+              let a = Hidden\n",
+        probes: &[defer(
+            "Hidden",
+            0,
+            "SemaUnionCaseAutoOpenFixture:Shadow.Implicit.Values.Hidden:member",
+            "an implicit value and an implicit case of the name, in an order the seed does not hold",
+        )],
+    },
+    Row {
         label: "a dotted head that is a case of two implicit surfaces is left to the type",
         decls: &[],
         src: "module UcI14\n\
@@ -1879,6 +1912,50 @@ const TWO_HALVES: &[Row] = &[
                 "CaseTwice.Length",
                 0,
                 "proj:UcH13.CaseTwice.Length:unioncase",
+            ),
+        ],
+    },
+    Row {
+        label: "UnionBeneath: a dotted head that is a hidden case of one half and a value of the other, the file's type after the open",
+        decls: &[],
+        src: "module UcH14\n\
+              open Demo.NsFold.UnionBeneath\n\
+              type BeneathHidden = | Length | Other\n\
+              let a = BeneathHidden.Length\n",
+        probes: &[
+            defer(
+                "BeneathHidden.",
+                0,
+                "SemaFSharpAbbrevFixture:Demo.NsFold.UnionBeneath.BeneathHidden:member",
+                "the name is a case of one half and a value of the other, in reference order",
+            ),
+            defer(
+                "BeneathHidden.Length",
+                0,
+                "System.Runtime:System.String.Length:member",
+                "the name is a case of one half and a value of the other, in reference order",
+            ),
+        ],
+    },
+    Row {
+        label: "UnionBeneath: a dotted head that is a hidden case of one half and a value of the other, the file's type before the open",
+        decls: &[],
+        src: "module UcH15\n\
+              type BeneathHidden = | Length | Other\n\
+              open Demo.NsFold.UnionBeneath\n\
+              let a = BeneathHidden.Length\n",
+        probes: &[
+            defer(
+                "BeneathHidden.",
+                0,
+                "SemaFSharpAbbrevFixture:Demo.NsFold.UnionBeneath.BeneathHidden:member",
+                "the name is a case of one half and a value of the other, in reference order",
+            ),
+            defer(
+                "BeneathHidden.Length",
+                0,
+                "System.Runtime:System.String.Length:member",
+                "the name is a case of one half and a value of the other, in reference order",
             ),
         ],
     },
