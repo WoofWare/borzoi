@@ -363,6 +363,12 @@ const PAIRS: &[Pair] = &[
         verdict: "same",
     },
     Pair {
+        name: "an index on a receiver in parentheses, written as an application",
+        original: "let r (a: int list) = (a : int list)[0]\n",
+        printing: Printing::Text("let r (a: int list) = (a : int list) [0]\n"),
+        verdict: "printing-errors FS3217",
+    },
+    Pair {
         name: "a function's lambda in parentheses",
         original: "let f (a: int) = fun (1.0 | 2.0) -> a\n",
         printing: Printing::Text("let f (a: int) = (fun (1.0 | 2.0) -> a)\n"),
@@ -1194,6 +1200,37 @@ fn the_comparison_tells_each_pair_as_fcs_does() {
         })
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// An application whose list argument starts where its receiver ends is
+/// what F#'s checker reads as an index, which the tree has no form for, so
+/// it is declined; with a space before the `[` it is an application.
+#[test]
+fn the_lowering_declines_an_index_on_a_receiver_that_is_not_atomic() {
+    const TEXTS: &[(&str, bool)] = &[
+        ("let r (a: int list) = (a : int list)[0]\n", false),
+        ("let r (a: int list) = (a : int list) [0]\n", true),
+        ("let r (a: int list) = (a)[0]\n", false),
+        ("let r (f: int list -> int) = (f)[0; 1]\n", false),
+        (
+            "let r (a: int list) = (a : int list)[for x in 1 .. 2 -> x]\n",
+            false,
+        ),
+        // A curried call is declined too, as F# warns there.
+        ("let r (f: int -> int list) = f (0)[0]\n", false),
+        // An array argument is no index.
+        ("let r (f: int[] -> int) = (f : int[] -> int)[|0|]\n", true),
+        // An infix receiver stays an operator's application.
+        ("let r (x: int list) = x @[1]\n", true),
+        // An atomic indexer is declined by its own mark (`bracket_indexer`).
+        ("let r (a: int list) = a[0]\n", false),
+    ];
+    let wrong: Vec<&str> = TEXTS
+        .iter()
+        .filter(|(text, lowers)| lower_whole(text, SourceKind::File).is_some() != *lowers)
+        .map(|(text, _)| *text)
+        .collect();
+    assert!(wrong.is_empty(), "misread: {wrong:#?}");
 }
 
 /// Which spellings of an application lower. The printer writes a head that is

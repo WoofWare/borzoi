@@ -947,6 +947,34 @@ pub struct NormalisedBinding {
     pub expr: NormalisedExpr,
 }
 
+/// Whether `app` is an application the checker reads as an index when its
+/// list argument starts exactly where its receiver ends
+/// ([`NormalisedExpr::AdjacentListApp`]): an `App` neither atomic nor infix,
+/// whose argument is a list and whose receiver is no infix application.
+pub fn adjacent_list_shape(app: &NormalisedExpr) -> bool {
+    let NormalisedExpr::App {
+        is_atomic: false,
+        is_infix: false,
+        func,
+        arg,
+        ..
+    } = app
+    else {
+        return false;
+    };
+    !matches!(**func, NormalisedExpr::App { is_infix: true, .. })
+        && matches!(
+            **arg,
+            NormalisedExpr::ArrayOrList {
+                is_array: false,
+                ..
+            } | NormalisedExpr::ArrayOrListComputed {
+                is_array: false,
+                ..
+            }
+        )
+}
+
 /// `SynAttribute { TypeName; ArgExpr; Target; AppliesToGetterAndSetter; Range }`.
 /// `type_name` is the `TypeName` `SynLongIdent` segments; `arg` is the
 /// `ArgExpr` (a bare `[<Foo>]` carries FCS's synthetic `mkSynUnit`, i.e.
@@ -1251,16 +1279,28 @@ pub enum NormalisedExpr {
         /// [`from_fcs`](super::from_fcs) derives it. Our side reads
         /// [`AppExpr::is_bracket_indexer`](borzoi_cst::syntax::AppExpr::is_bracket_indexer),
         /// the accessor the type inferrer consults, which reads the parser's
-        /// marker token rather than the argument's shape. (The checker's other
-        /// arm, a `NonAtomic` application whose list argument is merely
-        /// range-adjacent, as in `(f x)[1]`, is a checking rule, not a parse
-        /// fact. Both arms are type-directed in the end: the checker reads
-        /// either shape as an application when the receiver unifies with a
-        /// function type.)
+        /// marker token rather than the argument's shape. The checker's other
+        /// arm, a `NonAtomic` application whose list argument is
+        /// range-adjacent, as in `(f x)[1]`, is
+        /// [`AdjacentListApp`](Self::AdjacentListApp) round the `App`. Both
+        /// arms are type-directed in the end: the checker reads either shape
+        /// as an application when the receiver unifies with a function type.
         bracket_indexer: bool,
         func: Box<NormalisedExpr>,
         arg: Box<NormalisedExpr>,
     },
+    /// The other arm of the checker's `isAdjacentListExpr`
+    /// (`CheckExpressions.fs`): an [`App`](Self::App) that is neither atomic
+    /// nor infix, whose argument is a list (not an array) starting exactly
+    /// where its receiver ends, `(a : int list)[0]`, and whose receiver is no
+    /// infix operator's application (so `x +[1]` stays an operator's). FCS's
+    /// tree records the adjacency only in its ranges
+    /// (`synLeftExpr.Range.IsAdjacentTo synArg.Range`), so each side wraps the
+    /// `App` itself: [`from_fcs`](super::from_fcs) by the receiver's range
+    /// and the argument's, ours by the receiver's last non-trivia token and
+    /// the argument's first. [`adjacent_list_shape`] is the part of the rule
+    /// the two sides share.
+    AdjacentListApp(Box<NormalisedExpr>),
     /// A prefix operator applied to its operand (`-p`, `!r`, `%q`): the
     /// `SynExpr.App` FCS's `mkSynPrefix` builds, a `NonAtomic` application
     /// that is not infix, whose function is the operator as `mkSynOperator`
