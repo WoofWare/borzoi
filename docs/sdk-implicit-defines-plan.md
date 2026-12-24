@@ -94,6 +94,10 @@ closed domain:
   writes an input or an output of the define targets or the task, or replaces
   one of those targets. `ParsedProject::foreign_definitions` records what is
   needed.
+- It declines where a build may compile before the targets run. From SDK 9 on
+  they run after `PrepareForBuild`, so a target that compiles sooner hands fsc
+  none of the names. `evaluator::target_order` finds what may run sooner from the
+  project's own targets.
 - **Not claimed:** a property whose *name* the build works out, as
   `Nerdbank.GitVersioning` sets its own (`PropertyName="%(X.Identity)"`). A
   package that set `DefineConstants` that way could make the answer wrong. The
