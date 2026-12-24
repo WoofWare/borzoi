@@ -227,7 +227,9 @@ const GENERIC: &str = "type T<'t> =\n    { X : 't }\n";
 
 /// What opens a member of each kind, up to its name. How its parameters are
 /// grouped is read alike in both, and neither's signature says which it is.
-const KINDS: [&str; 2] = ["static member ", "member this."];
+const KINDS: [&str; 2] = [STATIC, INSTANCE];
+const STATIC: &str = "static member ";
+const INSTANCE: &str = "member this.";
 
 fn param_text(host: &str, kind: &str, param: &Param, returns: &str) -> String {
     format!("{host}    {kind}M {}{returns} = 1\n", param.text)
@@ -488,11 +490,12 @@ fn argument_spellings() -> Vec<String> {
     spellings
 }
 
-/// A type whose members take each of `arguments`, in turn.
-fn members_taking<'a>(arguments: impl IntoIterator<Item = &'a String>) -> String {
+/// A type whose members, of `kind` ([`KINDS`]), take each of `arguments`, in
+/// turn.
+fn members_taking<'a>(kind: &str, arguments: impl IntoIterator<Item = &'a String>) -> String {
     let mut text = RECORD.to_owned();
     for (i, argument) in arguments.into_iter().enumerate() {
-        text += &format!("    static member M{i} ({argument}) = 1\n");
+        text += &format!("    {kind}M{i} ({argument}) = 1\n");
     }
     text
 }
@@ -500,10 +503,24 @@ fn members_taking<'a>(arguments: impl IntoIterator<Item = &'a String>) -> String
 /// Of every argument FCS accepts, the lowering declines it for an alias or
 /// F# compiles its printing as it does the text, parameters' names included.
 #[test]
-fn an_arguments_parentheses_are_kept_or_declined() {
+fn a_static_members_argument_keeps_its_parentheses_or_is_declined() {
+    arguments_parentheses_are_kept_or_declined(STATIC);
+}
+
+/// [`a_static_members_argument_keeps_its_parentheses_or_is_declined`], of an
+/// instance member's.
+#[test]
+fn an_instance_members_argument_keeps_its_parentheses_or_is_declined() {
+    arguments_parentheses_are_kept_or_declined(INSTANCE);
+}
+
+fn arguments_parentheses_are_kept_or_declined(kind: &str) {
     let lang = DefaultVersion::LANGUAGE;
     let spellings = argument_spellings();
-    let texts: Vec<String> = spellings.iter().map(|s| members_taking([s])).collect();
+    let texts: Vec<String> = spellings
+        .iter()
+        .map(|s| members_taking(kind, [s]))
+        .collect();
     let accepted: Vec<usize> = check_text_errors(&texts, lang)
         .iter()
         .enumerate()
@@ -527,7 +544,7 @@ fn an_arguments_parentheses_are_kept_or_declined() {
     let files: Vec<&[&String]> = kept.chunks(40).collect();
     let failures = par_map(files.len(), |i| {
         let checks_as = |arguments: &[&String]| {
-            let text = members_taking(arguments.iter().copied());
+            let text = members_taking(kind, arguments.iter().copied());
             printing_checks_as(&text, &clean(&text))
         };
         let Err(of_file) = checks_as(files[i]) else {
@@ -703,9 +720,9 @@ fn a_members_head_is_kept_whole_or_declined_for_what_it_holds() {
     hold(&HEAD, types_of);
 }
 
-/// A member an operator names, `static member (+) …`, or whose argument is
-/// one, is declined: F# gives it the operator's compiled name, and the tree's
-/// name is an identifier.
+/// A member of either kind an operator names, `static member (+) …`, or whose
+/// argument is one, is declined: F# gives it the operator's compiled name, and
+/// the tree's name is an identifier.
 #[test]
 fn a_member_or_argument_named_by_an_operator_is_declined() {
     let lang = DefaultVersion::LANGUAGE;
@@ -719,26 +736,28 @@ fn a_member_or_argument_named_by_an_operator_is_declined() {
             format!("M {op} = 1"),
             format!("M (a, {op}) = 1"),
         ];
-        sites.map(|member| {
-            let text = format!("{RECORD}    static member {member}\n");
-            let json = fcs_record_at(&text, lang);
-            if fcs_parse_had_errors(&json) {
-                return None;
-            }
-            let read = lower_file_strict::<DefaultVersion>(&normalise_fcs_dump(&json));
-            Some(read.is_err())
+        KINDS.map(|kind| {
+            sites.each_ref().map(|member| {
+                let text = format!("{RECORD}    {kind}{member}\n");
+                let json = fcs_record_at(&text, lang);
+                if fcs_parse_had_errors(&json) {
+                    return None;
+                }
+                let read = lower_file_strict::<DefaultVersion>(&normalise_fcs_dump(&json));
+                Some(read.is_err())
+            })
         })
     });
     let admitted = names
         .iter()
         .zip(&read)
-        .filter(|(_, sites)| sites.contains(&Some(false)))
+        .filter(|(_, sites)| sites.as_flattened().contains(&Some(false)))
         .map(|(name, sites)| format!("({name}) is read as an identifier: {sites:?}"))
         .collect();
     report(admitted);
     for op in ["+", "?", "?<-", ".[]"] {
         let i = names.iter().position(|name| name == op).expect("listed");
-        assert_eq!(read[i], [Some(true); 4], "FCS's parser refuses {op}");
+        assert_eq!(read[i], [[Some(true); 4]; 2], "FCS's parser refuses {op}");
     }
 }
 
@@ -800,18 +819,23 @@ fn spells_twice(list: &str) -> bool {
 
 fn params_at<V: Version>() {
     let lists = param_lists();
-    let texts: Vec<String> = lists
+    // No list binds `this`, which F# refuses beside an instance member's.
+    let of_kinds: Vec<(&str, &String)> = KINDS
         .iter()
-        .map(|list| format!("{RECORD}    static member M {list} = 1\n"))
+        .flat_map(|kind| lists.iter().map(move |list| (*kind, list)))
         .collect();
-    let refused = lists
+    let texts: Vec<String> = of_kinds
+        .iter()
+        .map(|(kind, list)| format!("{RECORD}    {kind}M {list} = 1\n"))
+        .collect();
+    let refused = of_kinds
         .iter()
         .zip(admitted_and_accepted::<V>(&texts))
         // `(x | _)` is refused for its sides (FS0018).
-        .filter(|(list, (admitted, _))| {
+        .filter(|((_, list), (admitted, _))| {
             !admitted && !spells_twice(list) && !list.contains("(x | _)")
         })
-        .map(|(list, _)| format!("the tree refuses {list} at {}", V::LANGUAGE))
+        .map(|((kind, list), _)| format!("the tree refuses {kind}M {list} at {}", V::LANGUAGE))
         .collect();
     report(refused);
 }

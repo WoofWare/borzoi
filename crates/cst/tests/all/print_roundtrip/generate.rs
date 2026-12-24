@@ -942,7 +942,9 @@ fn member_params<V: Version>() -> BoxedStrategy<MemberParams<V>> {
 
 /// A definition's members.
 fn members<V: Version>() -> BoxedStrategy<Vec<Member<V>>> {
-    let mut self_ids = vec![ident().prop_map(SelfId::Name).boxed()];
+    // The lowering declines `global` there, quoted or not (#1641).
+    let self_name = ident().prop_filter("`global`", |name| name.as_str() != "global");
+    let mut self_ids = vec![self_name.prop_map(SelfId::Name).boxed()];
     if let Some(gate) = V::SingleUnderscorePattern::WITNESS {
         self_ids.push(Just(SelfId::Underscore(gate)).boxed());
     }
