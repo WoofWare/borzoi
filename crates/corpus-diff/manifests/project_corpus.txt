@@ -5971,7 +5971,6 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:172:12-15 "Seq"	assembly-deferral unbound-name qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:172:12-22 "toList"	assembly-deferral qualified-access project_path_shadow@explicit_open
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:174:42-48 "NodeId"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:174:64-67 "Map"	assembly-deferral shadowable-type project_type_path_shadow@explicit_open
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:174:68-74 "NodeId"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:174:76-82 "NodeId"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Skeleton/Skeleton.fs:175:39-45 "NodeId"	project-deferral shadowable-type earlier_type_opened_over@pre_walk x2
