@@ -15,11 +15,11 @@ use borzoi_print::tree::{
     AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
     Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn,
     Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings,
-    LinearPat, ListBody, ListComp, LocalBindings, MatchClause, Member, MemberParams,
+    LinearPat, ListBody, ListComp, LocalBindings, MatchClause, Member, MemberDefn, MemberParams,
     ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName,
     NestedModule, ParamGroup, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections,
-    StaticMember, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField,
-    UseBang, UseBinding, UseName,
+    SelfId, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang,
+    UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -805,14 +805,30 @@ impl<V: Version> Reader<'_, V> {
 
     fn member(&mut self) -> Read<Member<V>> {
         Ok(match self.uint()? {
-            0 => Member::Static(StaticMember {
-                attributes: self.attributes().at("Static.attributes")?,
-                name: self.ident().at("Static.name")?,
-                params: self.member_params().at("Static.params")?,
-                return_type: self.option(Self::ty).at("Static.return_type")?,
-                body: self.expr().at("Static.body")?,
-            }),
+            0 => Member::Static(self.member_defn().at("Static.member")?),
+            1 => Member::Instance {
+                self_id: self.self_id().at("Instance.self_id")?,
+                member: self.member_defn().at("Instance.member")?,
+            },
             tag => return Err(self.unknown_tag(tag)),
+        })
+    }
+
+    fn self_id(&mut self) -> Read<SelfId<V>> {
+        Ok(match self.uint()? {
+            0 => SelfId::Name(self.ident().at("Name.name")?),
+            1 => SelfId::Underscore(self.feature(LanguageFeature::SingleUnderscorePattern)?),
+            tag => return Err(self.unknown_tag(tag)),
+        })
+    }
+
+    fn member_defn(&mut self) -> Read<MemberDefn<V>> {
+        Ok(MemberDefn {
+            attributes: self.attributes().at("attributes")?,
+            name: self.ident().at("name")?,
+            params: self.member_params().at("params")?,
+            return_type: self.option(Self::ty).at("return_type")?,
+            body: self.expr().at("body")?,
         })
     }
 
