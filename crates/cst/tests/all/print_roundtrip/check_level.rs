@@ -1500,6 +1500,120 @@ fn a_text_checks_the_same_three_lines_lower() {
     assert!(moved.is_empty(), "{}", moved.join("\n"));
 }
 
+/// Texts beside the signature of each record `Definitions` holds of a member
+/// or a slot, in order. A slot is of the type that declares it alone: one that
+/// inherits, implements or abbreviates that type adds none. A property has a
+/// record of its own and one of each accessor, which its signature is, and a
+/// slot with a default body one of each.
+const DECLARED: &[(&str, &[&str])] = &[
+    (
+        "type I =\n    abstract M : int * string -> int\n    abstract N : (int * string) -> int\n",
+        &[
+            "M:Checked.I.M(System.Int32,System.String)",
+            "M:Checked.I.N(System.Tuple{System.Int32,System.String})",
+        ],
+    ),
+    (
+        "type I =\n    abstract M : unit -> int\n    abstract M : int -> int\n",
+        &["M:Checked.I.M", "M:Checked.I.M(System.Int32)"],
+    ),
+    (
+        "type I =\n    abstract G<'a> : 'a -> 'a\n    static abstract S : int -> int\n",
+        &["M:Checked.I.G``1(``0)", "M:Checked.I.S(System.Int32)"],
+    ),
+    (
+        "type I =\n    abstract P : int\n",
+        &["P:Checked.I.P", "P:Checked.I.P"],
+    ),
+    (
+        "type I =\n    abstract Q : int with get, set\n",
+        &[
+            "P:Checked.I.Q",
+            "P:Checked.I.Q",
+            "P:Checked.I.Q(System.Int32)",
+        ],
+    ),
+    (
+        "type I =\n    abstract M : int -> int\ntype J =\n    inherit I\n    abstract N : int -> int\n",
+        &["M:Checked.I.M(System.Int32)", "M:Checked.J.N(System.Int32)"],
+    ),
+    (
+        "type I =\n    abstract M : int -> int\n    abstract P : int\ntype A = I\n",
+        &[
+            "M:Checked.I.M(System.Int32)",
+            "P:Checked.I.P",
+            "P:Checked.I.P",
+        ],
+    ),
+    (
+        "type I<'a> =\n    abstract M : 'a -> 'a\n    abstract P : 'a\ntype A = I<int>\n",
+        &["M:Checked.I`1.M(`0)", "P:Checked.I`1.P", "P:Checked.I`1.P"],
+    ),
+    ("type A = System.Collections.Generic.IList<int>\n", &[]),
+    (
+        "type A = System.ComponentModel.INotifyPropertyChanged\n",
+        &[],
+    ),
+    (
+        "type D = delegate of int * string -> int\ntype A = D\n",
+        &["M:Checked.D.Invoke(System.Int32,System.String)"],
+    ),
+    (
+        "[<AbstractClass>]\ntype C() =\n    abstract M : int -> int\n    default _.M a = a\n    abstract N : int -> int\n",
+        &[
+            "M:Checked.C.#ctor",
+            "M:Checked.C.M(System.Int32)",
+            "M:Checked.C.M(System.Int32)",
+            "M:Checked.C.N(System.Int32)",
+        ],
+    ),
+    (
+        "type I =\n    abstract M : int -> int\ntype C() =\n    interface I with\n        member _.M a = a\n",
+        &[
+            "M:Checked.C.#ctor",
+            "M:Checked.C.Checked.I.M(System.Int32)",
+            "M:Checked.I.M(System.Int32)",
+        ],
+    ),
+    (
+        "type C() =\n    override _.ToString() = \"\"\n",
+        &["M:Checked.C.#ctor", "M:Checked.C.ToString"],
+    ),
+];
+
+/// `Definitions` holds a record for each slot a text declares, and for no
+/// other.
+#[test]
+fn definitions_hold_the_slots_a_text_declares() {
+    let found = par_map(DECLARED.len(), |i| {
+        let text = DECLARED[i].0;
+        let Check::Clean(clean) = check(text, SourceKind::File) else {
+            panic!("FCS reports an error in:\n{text}")
+        };
+        let mut signatures: Vec<String> = clean
+            .definitions
+            .iter()
+            .filter_map(|(record, &n)| {
+                let value: Value = serde_json::from_str(record).expect("a record is JSON");
+                // An entity's record has no parameters.
+                value.get("Parameters")?;
+                let signature = value["Signature"].as_str().expect("a signature");
+                Some(vec![signature.to_owned(); n])
+            })
+            .flatten()
+            .collect();
+        signatures.sort();
+        signatures
+    });
+    let wrong: Vec<String> = DECLARED
+        .iter()
+        .zip(&found)
+        .filter(|((_, want), got)| !got.iter().eq(want.iter()))
+        .map(|((text, want), got)| format!("{text}holds {got:?}, the table says {want:?}"))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A text is checked as the kind of file it is given as: a file is warned of
 /// the value it discards, and a script is not.
 #[test]

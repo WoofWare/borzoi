@@ -9283,10 +9283,11 @@ let rec private addDeclarationCurrencies (into: TreeCurrencies) (d: FSharpImplem
     | FSharpImplementationFileDeclaration.Entity(e, sub) ->
         into.Definitions.Add(currencyEntity e)
         // An abstract slot has no body, so it is no declaration of the file's:
-        // only its type lists it.
-        for m in e.MembersFunctionsAndValues do
-            if m.IsDispatchSlot then
-                into.Definitions.Add(currencyValue m)
+        // only its type lists it. An abbreviation lists what it abbreviates.
+        if not e.IsFSharpAbbreviation then
+            for m in e.MembersFunctionsAndValues do
+                if m.IsDispatchSlot then
+                    into.Definitions.Add(currencyValue m)
         List.iter (addDeclarationCurrencies into) sub
     | FSharpImplementationFileDeclaration.MemberOrFunctionOrValue(v, parameters, body) ->
         into.Definitions.Add(currencyValue v)
@@ -9378,7 +9379,8 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 ///     function or member with its documentation
 ///     signature (which holds the compiled parameter list), its type, and
 ///     its curried parameter groups by name and type. An abstract slot, which
-///     has no body, and a delegate's `Invoke` have a member's record.
+///     has no body, and a delegate's `Invoke` have a member's record, and a
+///     property that is a slot one beside those of its accessors.
 ///   * `Binders`: each value the typed tree binds, by name and type, the
 ///     kinds of constraint `typarConstraints` reads of that type's
 ///     parameters, and whether it is mutable and whether compiler-generated:
