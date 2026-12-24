@@ -652,7 +652,7 @@ fn a_reference_reading_a_refused_name_is_no_certain_omission() {
         // expansion stops at it before it reports the read.
         format!(
             "<PropertyGroup><P>{refused}</P></PropertyGroup>\
-             <ItemGroup><ProjectReference Include=\"$(P.Substring(1)).fsproj\" /></ItemGroup>\
+             <ItemGroup><ProjectReference Include=\"$(P.Trim()).fsproj\" /></ItemGroup>\
              <ItemGroup><ProjectReference Include=\"A.fsproj\" /></ItemGroup>"
         ),
         // An `Exclude` reading it, which the walk drops the element for.
@@ -811,7 +811,7 @@ fn the_arms_after_a_taken_one_are_not_probed() {
         format!(
             "<Project><PropertyGroup><G>{REFUSED_BODY}</G></PropertyGroup>\
              <Choose><When{UNSUPPORTED_TRUE}><ItemGroup><None Include=\"a\" /></ItemGroup></When>\
-             <When Condition=\"'$(G.Substring(0))' == 'yes' And Exists('not-reached')\">\
+             <When Condition=\"'$(G.Trim())' == 'yes' And Exists('not-reached')\">\
              <ItemGroup><None Include=\"b\" /></ItemGroup></When></Choose></Project>"
         ),
         // The same with a reference in the later arm: whether that arm is
@@ -820,7 +820,7 @@ fn the_arms_after_a_taken_one_are_not_probed() {
         format!(
             "<Project><PropertyGroup><G>{REFUSED_BODY}</G></PropertyGroup>\
              <Choose><When{UNSUPPORTED_TRUE}><ItemGroup><None Include=\"a\" /></ItemGroup></When>\
-             <When Condition=\"'$(G.Substring(0))' == 'yes' And Exists('not-reached')\">\
+             <When Condition=\"'$(G.Trim())' == 'yes' And Exists('not-reached')\">\
              <ItemGroup><ProjectReference Include=\"$(G).fsproj\" /></ItemGroup></When></Choose></Project>"
         ),
         // A nested `<Choose>` after hidden content (an import under a gate

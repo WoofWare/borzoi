@@ -306,6 +306,7 @@ crates/msbuild/tests/all/sdk_import_project_path_diff.rs	pending	2
 crates/msbuild/tests/all/sdk_paths_root_choice_diff.rs	pending	2
 crates/msbuild/tests/all/startup_directory_diff.rs	pending	2
 crates/msbuild/tests/all/stock_root_diff.rs	not-applicable	a closed table of changes, alone and in pairs, to a copy of the files the installed SDKs ship; the strings and names a workload document can hold are workload_locator_diff.rs's
+crates/msbuild/tests/all/string_position_diff.rs	draws	string_position=value
 crates/msbuild/tests/all/taint_closure_metamorphic.rs	pending	2
 crates/msbuild/tests/all/toolset_seed_provenance.rs	pending	2
 crates/msbuild/tests/all/value_or_default_diff.rs	draws	value_or_default=value
