@@ -490,36 +490,58 @@ fn argument_spellings() -> Vec<String> {
     spellings
 }
 
-/// A type whose members, of `kind` ([`KINDS`]), take each of `arguments`, in
-/// turn.
-fn members_taking<'a>(kind: &str, arguments: impl IntoIterator<Item = &'a String>) -> String {
+/// A type whose members, opened by `kind` as [`KINDS`]' are, take each of
+/// `arguments`, in turn, and give `body`.
+fn members_taking<'a>(
+    kind: &str,
+    arguments: impl IntoIterator<Item = &'a String>,
+    body: &str,
+) -> String {
     let mut text = RECORD.to_owned();
     for (i, argument) in arguments.into_iter().enumerate() {
-        text += &format!("    {kind}M{i} ({argument}) = 1\n");
+        text += &format!("    {kind}M{i} ({argument}) = {body}\n");
     }
     text
 }
 
-/// Of every argument FCS accepts, the lowering declines it for an alias or
-/// F# compiles its printing as it does the text, parameters' names included.
 #[test]
 fn a_static_members_argument_keeps_its_parentheses_or_is_declined() {
-    arguments_parentheses_are_kept_or_declined(STATIC);
+    reads_aliases(&arguments_kept(STATIC, "1"));
 }
 
 /// [`a_static_members_argument_keeps_its_parentheses_or_is_declined`], of an
 /// instance member's.
 #[test]
 fn an_instance_members_argument_keeps_its_parentheses_or_is_declined() {
-    arguments_parentheses_are_kept_or_declined(INSTANCE);
+    reads_aliases(&arguments_kept(INSTANCE, "1"));
 }
 
-fn arguments_parentheses_are_kept_or_declined(kind: &str) {
+/// The same of a member whose instance has a name the arguments bind, and whose
+/// body reads that name. F# refuses an argument of that name (FS0038) and
+/// accepts a pattern that binds it inside one, which shadows the instance, in
+/// the printing as in the text.
+#[test]
+fn an_argument_may_shadow_the_instance() {
+    let kept = arguments_kept("member a.", "a");
+    let is_kept = |s: &str| kept.iter().any(|k| k == s);
+    for s in ["_", "(a, b)", "Some a", "a as b"] {
+        assert!(is_kept(s), "{s} is not kept");
+    }
+    for s in ["a", "(a)", "a : _", "a, b"] {
+        assert!(!is_kept(s), "{s} is kept");
+    }
+}
+
+/// The arguments FCS accepts of a member opened by `kind` that gives `body`,
+/// but for the ones the lowering declines for an alias. Fails unless F#
+/// compiles each one's printing as it does the text, parameters' names
+/// included.
+fn arguments_kept(kind: &str, body: &str) -> Vec<String> {
     let lang = DefaultVersion::LANGUAGE;
     let spellings = argument_spellings();
     let texts: Vec<String> = spellings
         .iter()
-        .map(|s| members_taking(kind, [s]))
+        .map(|s| members_taking(kind, [s], body))
         .collect();
     let accepted: Vec<usize> = check_text_errors(&texts, lang)
         .iter()
@@ -544,7 +566,7 @@ fn arguments_parentheses_are_kept_or_declined(kind: &str) {
     let files: Vec<&[&String]> = kept.chunks(40).collect();
     let failures = par_map(files.len(), |i| {
         let checks_as = |arguments: &[&String]| {
-            let text = members_taking(kind, arguments.iter().copied());
+            let text = members_taking(kind, arguments.iter().copied(), body);
             printing_checks_as(&text, &clean(&text))
         };
         let Err(of_file) = checks_as(files[i]) else {
@@ -560,8 +582,12 @@ fn arguments_parentheses_are_kept_or_declined(kind: &str) {
         alone
     });
     report(failures.into_iter().flatten().collect());
-    // The two readings of an alias, and what neither is.
-    let is_kept = |s: &str| kept.iter().any(|k| *k == s);
+    kept.into_iter().cloned().collect()
+}
+
+/// `kept` has the two readings of an alias, and not what neither is.
+fn reads_aliases(kept: &[String]) {
+    let is_kept = |s: &str| kept.iter().any(|k| k == s);
     for s in [
         "a as b",
         "(a as b)",
@@ -819,7 +845,7 @@ fn spells_twice(list: &str) -> bool {
 
 fn params_at<V: Version>() {
     let lists = param_lists();
-    // No list binds `this`, which F# refuses beside an instance member's.
+    // No list binds `this`, which F# refuses as an instance member's argument.
     let of_kinds: Vec<(&str, &String)> = KINDS
         .iter()
         .flat_map(|kind| lists.iter().map(move |list| (*kind, list)))

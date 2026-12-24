@@ -1584,8 +1584,10 @@ impl<V: Version> Member<V> {
 
 /// What an instance member calls the value it is a member of.
 ///
-/// The tree does not check it against the member's parameters: F# reports a
-/// name bound by both (FS0038).
+/// The tree does not check it against the member's parameters. F# reports an
+/// argument of the same name (FS0038), and a pattern that binds the name inside
+/// an argument, `member this.M ((this, x)) = …`, shadows the instance in the
+/// body, as a `let` there would.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelfId<V: Version> {
     /// `this`, or any other name.

@@ -52,8 +52,10 @@ that is a pattern.
 A member's parameters are grouped as a function's are not (`tree::MemberParams`),
 as F# compiles `M (a, b)`, `M ((a, b))` and `M (a) (b)` to three methods with
 no diagnostic. An instance member (`tree::Member::Instance`) is a static one but
-for its self identifier, any name or, from F# 4.7, `_`; the tree does not hold
-that name apart from the parameters', as F# reports a clash (FS0038).
+for its self identifier, any name or, from F# 4.7, `_`. The tree does not hold
+that name apart from the parameters': F# reports an argument of the same name
+(FS0038), and a pattern that binds it inside an argument shadows the instance, in
+the printing as in the text.
 `print_roundtrip::members` holds both kinds to FCS: a table
 of parameter lists, each spelled several ways, to the signature F# compiles it
 to, and it and a list of programs whose members read their type, their instance,
