@@ -13,7 +13,7 @@ ConsumePlugin/GeneratedFileSystem.fs	kept=8 dropped=4
 ConsumePlugin/GeneratedJson.fs	kept=2 dropped=7
 ConsumePlugin/GeneratedMock.fs	kept=22 dropped=11
 ConsumePlugin/GeneratedMockNoAttributes.fs	kept=8 dropped=8
-ConsumePlugin/GeneratedPureGymDto.fs	kept=2 dropped=15
+ConsumePlugin/GeneratedPureGymDto.fs	kept=4 dropped=13
 ConsumePlugin/GeneratedRecord.fs	kept=2 dropped=0
 ConsumePlugin/GeneratedRestClient.fs	kept=105 dropped=15
 ConsumePlugin/GeneratedSerde.fs	kept=24 dropped=16

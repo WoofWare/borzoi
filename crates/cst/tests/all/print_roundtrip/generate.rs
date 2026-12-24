@@ -804,6 +804,7 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
                     fields: Vec1::from_vec(fields).expect("non-empty"),
                 }),
             (b.clone(), ident()).prop_map(|(expr, field)| Expr::FieldGet { expr, field }),
+            (b.clone(), b.clone()).prop_map(|(expr, index)| Expr::Index { expr, index }),
             (long_ident(), b.clone()).prop_map(|(target, value)| Expr::Set { target, value }),
             (params(2), b.clone()).prop_map(|(params, body)| Expr::Lambda { params, body }),
             clauses(inner.clone()).prop_map(Expr::Function),
