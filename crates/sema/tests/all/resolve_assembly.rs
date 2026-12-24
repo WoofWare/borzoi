@@ -2214,7 +2214,7 @@ fn env_shadow_color(kind: EntityKind, is_struct: bool, arity: usize) -> Assembly
     // channel, not the case fold, so give the union knowable cases that cannot
     // collide with the `Color` value under test.
     if kind == EntityKind::Union {
-        e.union_cases = UnionCases::Known(vec![UnionCase::unread("Hue", 0)]);
+        e.union_cases = UnionCases::accessible(vec![UnionCase::unread("Hue", 0)]);
     }
     AssemblyEnv::from_entities(vec![e])
 }
@@ -4565,7 +4565,7 @@ fn an_enumerable_union_does_not_stale_an_earlier_opens_values() {
     union.kind = EntityKind::Union;
     union.members = vec![];
     union.nested_types = vec![];
-    union.union_cases = UnionCases::Known(vec![
+    union.union_cases = UnionCases::accessible(vec![
         UnionCase::unread("Red", 0),
         UnionCase::unread("Green", 1),
     ]);
@@ -4607,7 +4607,7 @@ fn an_enumerable_union_case_shadows_an_earlier_opens_value() {
     union.kind = EntityKind::Union;
     union.members = vec![];
     union.nested_types = vec![];
-    union.union_cases = UnionCases::Known(vec![UnionCase::unread("Red", 0)]);
+    union.union_cases = UnionCases::accessible(vec![UnionCase::unread("Red", 0)]);
     let mut m = template.clone();
     m.namespace = vec!["Tycon".to_string()];
     m.name = "M".to_string();
@@ -4653,7 +4653,7 @@ fn an_rqa_unions_cases_do_not_shadow_an_earlier_opens_value() {
     union.members = vec![];
     union.nested_types = vec![];
     union.is_require_qualified_access = true;
-    union.union_cases = UnionCases::Known(vec![UnionCase::unread("Red", 0)]);
+    union.union_cases = UnionCases::accessible(vec![UnionCase::unread("Red", 0)]);
     let mut m = template.clone();
     m.namespace = vec!["Tycon".to_string()];
     m.name = "M".to_string();
@@ -4811,12 +4811,9 @@ fn an_opened_exception_constructor_is_a_definite_target() {
     );
 }
 
-/// Codex round 21: a union with a PRIVATE representation (`type U = private | Hidden`)
-/// knowably contributes no case to a cross-assembly `open` — FCS resolves an earlier
-/// same-named binding, so the knowably-empty case list (`Some([])`) must be neither
-/// residue nor a shadow.
-#[test]
-fn a_private_representation_union_shadows_nothing() {
+/// An env whose module `Tycon.M` holds `type Concealed = private | Hidden`:
+/// accessible, not `[<RequireQualifiedAccess>]`, its one case hidden.
+fn private_representation_env() -> AssemblyEnv {
     let template = fixture_entities()
         .into_iter()
         .find(|e| e.namespace == vec!["Demo".to_string()] && e.name == "Calc")
@@ -4828,32 +4825,117 @@ fn a_private_representation_union_shadows_nothing() {
     union.kind = EntityKind::Union;
     union.members = vec![];
     union.nested_types = vec![];
-    union.union_cases = UnionCases::Known(Vec::new());
+    union.union_cases = UnionCases::Known {
+        cases: Vec::new(),
+        hidden: vec!["Hidden".to_string()],
+    };
     let mut m = template.clone();
     m.namespace = vec!["Tycon".to_string()];
     m.name = "M".to_string();
     m.kind = EntityKind::Module;
     m.members = vec![];
     m.nested_types = vec![union];
-    let env = AssemblyEnv::from_entities(vec![m]);
+    AssemblyEnv::from_entities(vec![m])
+}
 
-    // The earlier open's `Hidden` value keeps resolving: the private case is
-    // inaccessible cross-assembly, so FCS binds the earlier name.
-    let file0 = impl_file("module P\n\nlet Hidden = 1\n");
-    let file1 = impl_file("module Test\nopen P\nopen Tycon.M\nlet x = Hidden\n");
-    let proj = resolve_project(&[file0, file1], &env);
+/// A union with a PRIVATE representation (`type U = private | Hidden`) still
+/// adds its case to the name environment through an `open`: FCS adds every
+/// case with no access check (`AddUnionCases2`), binds the case, and reports
+/// the access error. So the hidden case shadows an earlier same-named
+/// binding, and the use commits to neither.
+#[test]
+fn a_private_representation_case_contests_its_bare_name() {
+    let env = private_representation_env();
+    let file0 = impl_file(
+        "module P
 
+let Hidden = 1
+",
+    );
     let src1 = "module Test\nopen P\nopen Tycon.M\nlet x = Hidden\n";
+    let proj = resolve_project(&[file0, impl_file(src1)], &env);
+
     let i = src1.rfind("Hidden").expect("use");
     let use_range = span(i, "Hidden".len());
     assert!(
         matches!(
             proj.file(1).resolution_at(use_range),
-            Some(Resolution::Item(_))
+            Some(Resolution::Deferred(_))
         ),
-        "a private-representation union contributes no case: the earlier open's \
-         `Hidden` resolves — got {:?}",
+        "the hidden case shadows the earlier open's `Hidden`: the use declines — got {:?}",
         proj.file(1).resolution_at(use_range)
+    );
+}
+
+#[test]
+fn a_private_representation_case_shadows_an_earlier_let_in_both_positions() {
+    let env = private_representation_env();
+    let src = "module P\nlet Hidden = 1\nopen Tycon.M\nlet y = Hidden\n\
+               let f v = match v with Hidden -> 1 | _ -> 0\n";
+    let rf = resolve(src, &env);
+    for n in [1, 2] {
+        let i = src.match_indices("Hidden").nth(n).expect("use").0;
+        let res = rf.resolution_at(span(i, "Hidden".len()));
+        assert!(
+            res.is_none_or(|r| matches!(r, Resolution::Deferred(_))),
+            "`Hidden` ({n}) must not commit to the earlier `let` — got {res:?}"
+        );
+    }
+}
+
+#[test]
+fn a_private_representation_case_declines_the_names_under_it() {
+    // `Hidden x` resolves to the hidden case, an access error whose effect on
+    // the arguments is not measured: `x` neither binds nor names the outer
+    // value.
+    let env = private_representation_env();
+    let src = "module P\nopen Tycon.M\nlet x = 1\n\
+               let f v = match v with Hidden x -> x | _ -> 0\n";
+    let rf = resolve(src, &env);
+    let occurrences: Vec<usize> = src.match_indices(" x").map(|(i, _)| i + 1).collect();
+    let (arg, arm) = (occurrences[1], occurrences[2]);
+    assert!(
+        rf.opaque_binders().contains(&span(arg, 1)),
+        "the argument is an opaque binder"
+    );
+    for i in [arg, arm] {
+        let def = rf
+            .resolution_at(span(i, 1))
+            .and_then(|r| rf.resolved_def(r));
+        assert!(def.is_none(), "`x` at {i} commits to nothing — got {def:?}");
+    }
+}
+
+#[test]
+fn a_hidden_case_head_the_scan_declines_still_declines_the_names_under_it() {
+    // An `open type` of a project type after the `open` stales the hidden
+    // case, so the head scan stops at that guard. A hidden case's
+    // attributes are unread, so it may be one F# rejects, abandoning the
+    // pattern: `x` must not commit to the arm binder.
+    let env = private_representation_env();
+    let src = "module P\ntype Local() = class end\nopen Tycon.M\nopen type Local\nlet x = 1\n\
+               let f v = match v with Hidden x -> x | _ -> 0\n";
+    let rf = resolve(src, &env);
+    let occurrences: Vec<usize> = src.match_indices(" x").map(|(i, _)| i + 1).collect();
+    let (arg, arm) = (occurrences[1], occurrences[2]);
+    for i in [arg, arm] {
+        let def = rf
+            .resolution_at(span(i, 1))
+            .and_then(|r| rf.resolved_def(r));
+        assert!(def.is_none(), "`x` at {i} commits to nothing — got {def:?}");
+    }
+}
+
+#[test]
+fn open_type_of_a_private_representation_union_contests_the_case_name() {
+    let env = private_representation_env();
+    let src = "module P\nlet Hidden = 1\nopen type Tycon.M.Concealed\nlet y = Hidden\n";
+    let rf = resolve(src, &env);
+    let i = src.rfind("Hidden").expect("use");
+    let res = rf.resolution_at(span(i, "Hidden".len()));
+    assert!(
+        res.is_none_or(|r| matches!(r, Resolution::Deferred(_))),
+        "`open type` brings the hidden case in too — got {res:?}"
     );
 }
 
@@ -6214,7 +6296,7 @@ fn a_contested_union_case_tail_does_not_commit_a_rival_dlls_member() {
         e.kind = EntityKind::Union;
         e.members = vec![];
         e.nested_types = vec![];
-        e.union_cases = UnionCases::Known(vec![UnionCase::unread("Red", 0)]);
+        e.union_cases = UnionCases::accessible(vec![UnionCase::unread("Red", 0)]);
         e
     };
     // The middle candidate is a class whose STATIC is named `Red` — the member
@@ -6663,7 +6745,10 @@ fn an_unenumerable_union_never_cedes_its_tail_to_a_lower_reading() {
     let mut holder = unenumerable_union(vec!["High".to_string()]);
     holder.name = "H".to_string();
     holder.kind = EntityKind::Module;
-    holder.union_cases = UnionCases::Known(Vec::new());
+    holder.union_cases = UnionCases::Known {
+        cases: Vec::new(),
+        hidden: Vec::new(),
+    };
     holder.nested_types = vec![unenumerable_union(vec![])];
 
     let mut root_holder = holder.clone();

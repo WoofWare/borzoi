@@ -44,7 +44,7 @@ fn row<'a>(entities: &'a [Entity], namespace: &[&str], path: &[&str]) -> &'a Ent
 
 fn case_names(e: &Entity) -> Option<Vec<&str>> {
     match &e.union_cases {
-        UnionCases::Known(cases) => Some(cases.iter().map(|c| c.name.as_str()).collect()),
+        UnionCases::Known { cases, .. } => Some(cases.iter().map(|c| c.name.as_str()).collect()),
         UnionCases::Unknowable => None,
     }
 }
