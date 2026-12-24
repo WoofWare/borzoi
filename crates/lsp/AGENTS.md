@@ -42,7 +42,8 @@ project's reference packs are read from (#1622). A pick in another
 where that root holds the .NET runtime the SDK names: the host runs the SDK on
 the runtime of the root it was picked in, never on the host root's (#1295). A
 root holding only a newer runtime declines, though the host may roll forward to
-it.
+it, and so does any such pick while a variable that steers the host's choice of
+runtime is set (`RUNTIME_CHOICE_VARIABLES`).
 Depends on
 `borzoi-cst` for tokens/parse trees and `borzoi-sema` for name
 resolution. Consumes `borzoi-msbuild`

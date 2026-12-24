@@ -2339,7 +2339,7 @@ fn sdks_path_override_finds_the_nonempty_case_variant() {
     ]);
     assert_eq!(
         build_env_toolset_override(&mixed),
-        Some(ToolsetOverride {
+        Some(SetVariable {
             name: "MSBuildSDKsPath",
             value: "/real/Sdks".to_string()
         })
@@ -2352,7 +2352,7 @@ fn sdks_path_override_finds_the_nonempty_case_variant() {
     ]);
     assert_eq!(
         build_env_toolset_override(&mixed_rev),
-        Some(ToolsetOverride {
+        Some(SetVariable {
             name: "MSBuildSDKsPath",
             value: "/real/Sdks".to_string()
         })
@@ -2379,7 +2379,7 @@ fn msbuild_exe_path_is_a_toolset_override() {
     for name in ["MSBUILD_EXE_PATH", "msbuild_exe_path"] {
         assert_eq!(
             build_env_toolset_override(&set(name, dll)),
-            Some(ToolsetOverride {
+            Some(SetVariable {
                 name: "MSBUILD_EXE_PATH",
                 value: dll.to_string()
             }),

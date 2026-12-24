@@ -169,11 +169,33 @@ fn env(root: &Path) -> SdkDiscoveryEnv {
     env
 }
 
+/// What the host says where it finds no runtime to start an SDK on.
+const NO_RUNTIME_FOUND: &str = "You must install or update .NET to run this application.";
+
+/// The version of the SDK `dotnet` runs in `dir`, as that SDK says it; or what
+/// is said where none runs.
+fn sdk_version_run(dotnet: &Path, dir: &Path) -> Result<String, String> {
+    let mut cmd = std::process::Command::new(dotnet);
+    cmd.current_dir(dir)
+        .env_remove("DOTNET_ROOT")
+        .arg("--version");
+    let out = borzoi_spawn::BoundedCommand::new(cmd)
+        .timeout(std::time::Duration::from_secs(300))
+        .run()
+        .expect("dotnet --version finishes before its deadline");
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).into_owned())
+    }
+}
+
 /// For every [`CASES`] layout, the on-demand restore the LSP would run for
 /// the project runs the NuGet of the SDK discovery committed; and discovery
 /// commits or declines as pinned. A decline leaves no root to read reference
 /// packs from (`Workspace::dotnet_root_for_project`), so the LSP runs no
-/// restore; one run all the same runs no NuGet, as the SDK does not start.
+/// restore; the host root's launcher, which would start it, says there that it
+/// finds no runtime, and in every other case that it runs the committed SDK.
 /// Every case is run before any failure is reported.
 #[test]
 fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
@@ -270,16 +292,17 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
                      {resolved:?}"
                 ));
             }
-            let served = workspace.served_tfm_for_project(&project);
-            let ran = restore_to_scratch(&project, &alt, &served, Some(&env), &Observer::new())
-                .shadow
-                .and_then(|shadow| shadow.identity);
-            if let Some(ran) = ran {
-                failures.push(format!(
-                    "{case:?}: discovery declines, and a restore runs NuGet {}",
-                    ran.as_str()
-                ));
-            }
+        }
+        // The SDK the host root's launcher starts there, or that it finds no
+        // runtime to start it on.
+        let started = sdk_version_run(&host.join("dotnet"), &project_dir);
+        let as_pinned = match (case.verdict, &started) {
+            (Verdict::Commits, Ok(version)) => version == low,
+            (Verdict::Declines, Err(says)) => says.contains(NO_RUNTIME_FOUND),
+            _ => false,
+        };
+        if !as_pinned {
+            failures.push(format!("{case:?}: the host root's launcher: {started:?}"));
         }
         if let (Some(committed), Some(root)) = (&committed, &root) {
             let served = workspace.served_tfm_for_project(&project);

@@ -119,8 +119,8 @@ fn write_root(real: &Path, at: &Path, what: Root, label: &str) {
     }
 }
 
-/// The real build's `Picked`, or `None` when it fails.
-fn built(dotnet: &Path, project: &Path) -> Option<String> {
+/// The real build's `Picked`, or what it says when it fails.
+fn built(dotnet: &Path, project: &Path) -> Result<String, String> {
     let mut cmd = Command::new(dotnet);
     cmd.current_dir(project.parent().unwrap())
         .env_clear()
@@ -135,9 +135,13 @@ fn built(dotnet: &Path, project: &Path) -> Option<String> {
         .timeout(Duration::from_secs(300))
         .run()
         .expect("dotnet msbuild runs");
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    } else {
+        Err([out.stdout, out.stderr]
+            .map(|text| String::from_utf8_lossy(&text).into_owned())
+            .concat())
+    }
 }
 
 #[test]
@@ -239,13 +243,16 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
         }
         let theirs = built(&dotnet, &project);
         println!("{first:?}, {second:?}: ours {ours:?}, MSBuild {theirs:?}");
-        if matches!(second, Root::WithNameNoRuntime) && theirs.is_some() {
+        let finds_no_runtime = theirs.as_ref().is_err_and(|says| {
+            says.contains("You must install or update .NET to run this application.")
+        });
+        if finds_no_runtime != matches!(second, Root::WithNameNoRuntime) {
             failures.push(format!(
-                "{first:?}, {second:?}: a build runs, and picks {theirs:?}"
+                "{first:?}, {second:?}: whether the host finds a runtime: {theirs:?}"
             ));
         }
         if let Some(ours) = ours
-            && ours != theirs
+            && ours != theirs.clone().ok()
         {
             failures.push(format!(
                 "{first:?}, {second:?}: we resolve {ours:?}, MSBuild {theirs:?}"

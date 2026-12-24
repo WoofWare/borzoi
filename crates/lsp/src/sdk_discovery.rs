@@ -69,11 +69,12 @@
 //! .NET runtime, as the host takes the runtime from the directory two levels
 //! above the SDK it resolves (#1295). A root without one runs no build. So such
 //! a pick is committed only where its root holds the runtime version the SDK
-//! names in its `dotnet.runtimeconfig.json` (`runs_on_a_runtime_of`), which
-//! is the one it ships with, and which starts it whatever the environment says
-//! of rolling forward. Where the root holds only a newer one, a build may start
-//! by rolling forward, and discovery declines. R's own runtime is not asked
-//! about: R is the install the user's own `dotnet` runs from.
+//! names in its `dotnet.runtimeconfig.json`, which is the one it ships with,
+//! beside no broken one the host might choose instead (`runs_on_a_runtime_of`),
+//! and the build environment sets nothing that bears on the choice. Where the
+//! root holds only a newer version, a build may start by rolling forward, and
+//! discovery declines. R's own runtime is not asked about: R is the install the
+//! user's own `dotnet` runs from.
 //!
 //! The answer is a read like any other: an evaluation that commits, or
 //! declines, through it records the question and the answer
@@ -603,7 +604,12 @@ pub struct SdkDiscovery {
     /// every listed name is unset or empty — MSBuild treats an empty value
     /// as unset (probed for `MSBuildSDKsPath`: it computes its own directory
     /// and resolution succeeds).
-    unmodelled_toolset_override: Option<ToolsetOverride>,
+    unmodelled_toolset_override: Option<SetVariable>,
+    /// A non-empty build-environment variable, one of
+    /// [`RUNTIME_CHOICE_VARIABLES`]: the host then may not start an SDK on a
+    /// runtime its install holds, so a pick outside the host's install
+    /// declines ([`Self::confirm`]).
+    runtime_choice_variable: Option<SetVariable>,
     /// The project's directory, as discovery was handed it, whose real path
     /// the host cross-check asks hostfxr about.
     project_dir: PathBuf,
@@ -751,6 +757,7 @@ impl SdkDiscovery {
                 .map(|home| home.join(".dotnet")),
             workload_overrides_present: env.workload_overrides_present,
             unmodelled_toolset_override: build_env_toolset_override(&env.build_environment),
+            runtime_choice_variable: first_set(&RUNTIME_CHOICE_VARIABLES, &env.build_environment),
             project_dir: project_path.parent().unwrap_or(&walk_start).to_path_buf(),
             hostfxr_helper: env.hostfxr_helper.clone(),
         })
@@ -835,7 +842,7 @@ impl SdkDiscovery {
         // resolve independently rather than risk committing a resolution the
         // override changes (correctness over availability; declining is always
         // sound — the walker degrades).
-        if let Some(ToolsetOverride { name, value }) = &self.unmodelled_toolset_override {
+        if let Some(SetVariable { name, value }) = &self.unmodelled_toolset_override {
             return Err(SdkResolveError::UnsupportedLayout {
                 reason: format!(
                     "the build environment sets {name}={value}, which moves the SDKs or the \
@@ -948,7 +955,8 @@ impl SdkDiscovery {
     /// ([`launcher_runs_from`]), hostfxr's answer is a success naming exactly
     /// `realpath(root/sdk)/<picked's name>`, once, and, where `root` is
     /// another install than the host's, it holds the runtime the SDK runs on
-    /// ([`runs_on_a_runtime_of`]); otherwise `UnsupportedLayout`, logged with
+    /// ([`runs_on_a_runtime_of`]) and the build environment sets none of
+    /// [`RUNTIME_CHOICE_VARIABLES`]; otherwise `UnsupportedLayout`, logged with
     /// the reason. The answer is asked through `observer`, which records it
     /// with the question, as are the reads that choose the question, those of
     /// the launcher and those of the runtime.
@@ -1049,7 +1057,14 @@ impl SdkDiscovery {
         if host_install.as_deref() == Some(install) {
             return Ok(());
         }
-        runs_on_a_runtime_of(install, picked, observer).map_err(|why| {
+        let starts = match &self.runtime_choice_variable {
+            Some(SetVariable { name, value }) => Err(format!(
+                "the build environment sets {name}={value}, which bears on whether one there \
+                 is chosen"
+            )),
+            None => runs_on_a_runtime_of(install, picked, observer),
+        };
+        starts.map_err(|why| {
             crate::log_warn!(
                 "SDK discovery declines its pick: no build of it was seen to start",
                 picked = picked.display(),
@@ -1381,19 +1396,33 @@ fn launcher_runs_from(root: &Path, observer: &Observer) -> Result<PathBuf, Strin
 /// the install's `shared` directory name it.
 const NETCORE_APP: &str = "Microsoft.NETCore.App";
 
-/// `Ok` where `install`, the .NET install the host takes the runtime of the SDK
-/// `picked` from, holds the very version the SDK names; otherwise why it does
-/// not, or why that cannot be said.
+/// The environment variables by which the host chooses among an install's
+/// runtimes: every one its framework resolver and its reader of
+/// `runtimeconfig.json` read.
+const RUNTIME_CHOICE_VARIABLES: [&str; 4] = [
+    "DOTNET_DISABLE_RUNTIME_VERSIONS",
+    "DOTNET_ROLL_FORWARD",
+    "DOTNET_ROLL_FORWARD_ON_NO_CANDIDATE_FX",
+    "DOTNET_ROLL_FORWARD_TO_PRERELEASE",
+];
+
+/// `Ok` where the host, none of [`RUNTIME_CHOICE_VARIABLES`] set, starts the
+/// SDK `picked` on a runtime of `install`, the .NET install it takes the SDK's
+/// runtime from; otherwise why that was not seen.
 ///
 /// The host reads the version V from the SDK's `dotnet.runtimeconfig.json`,
-/// and runs the SDK on the version among `install/shared/Microsoft.NETCore.App`
-/// that its roll-forward policy chooses from V, passing over one without its
-/// `.deps.json`. No policy leaves it none to choose where V is there. Without
-/// V, whether a newer version is chosen depends on the policy, which the
-/// environment sets, so that is not said. What V's directory holds beside the
-/// `.deps.json` is trusted, as an SDK's is (`borzoi_msbuild::running_sdk_dir`).
+/// lists `install/shared/Microsoft.NETCore.App`, and chooses V or a newer
+/// version from the list, passing over one that has no `.deps.json`. It takes
+/// one whose `.deps.json` is anything at all, and does not start where that is
+/// no file. So the SDK starts where the directory lists whole, V is in it with
+/// its `.deps.json` a regular file, and every other entry's is one too or is
+/// not there: whichever the host chooses is then a runtime. What such a
+/// version's directory holds besides is trusted, as an SDK's is
+/// (`borzoi_msbuild::running_sdk_dir`). Without V, the host may still roll
+/// forward to a newer version, which is not modelled.
 fn runs_on_a_runtime_of(install: &Path, picked: &Path, observer: &Observer) -> Result<(), String> {
     use borzoi_msbuild::observed::{self, EntryKind};
+    use std::io::ErrorKind;
     let config = picked.join("dotnet.runtimeconfig.json");
     let text = observed::read_to_string(observer, &config).map_err(|failure| {
         format!(
@@ -1407,18 +1436,44 @@ fn runs_on_a_runtime_of(install: &Path, picked: &Path, observer: &Observer) -> R
             config.display()
         )
     })?;
-    let deps = install
-        .join("shared")
-        .join(NETCORE_APP)
-        .join(&version)
-        .join(format!("{NETCORE_APP}.deps.json"));
-    match observed::kind(observer, &deps) {
-        Ok(EntryKind::File) => Ok(()),
-        other => Err(format!(
-            "it needs the version {version}, which is not there: {} is no file that can be read \
-             ({other:?})",
-            deps.display()
-        )),
+    let runtimes = install.join("shared").join(NETCORE_APP);
+    let listed = observed::read_dir(observer, &runtimes)
+        .and_then(|entries| entries.into_iter().collect::<Result<Vec<_>, _>>())
+        .map_err(|failure| {
+            format!(
+                "it needs the version {version}, which was not seen there: {} cannot be listed: \
+                 {failure}",
+                runtimes.display()
+            )
+        })?;
+    let mut holds_it = false;
+    for entry in listed {
+        let deps = runtimes
+            .join(&entry.name)
+            .join(format!("{NETCORE_APP}.deps.json"));
+        match observed::kind(observer, &deps) {
+            Ok(EntryKind::File) => holds_it |= entry.name == version.as_str(),
+            Err(failure)
+                if matches!(
+                    failure.kind(),
+                    ErrorKind::NotFound | ErrorKind::NotADirectory
+                ) => {}
+            other => {
+                return Err(format!(
+                    "the host may choose a version there that does not run: {} is not seen to \
+                     be a file ({other:?})",
+                    deps.display()
+                ));
+            }
+        }
+    }
+    if holds_it {
+        Ok(())
+    } else {
+        Err(format!(
+            "it needs the version {version}, which was not seen there: {} holds no such runtime",
+            runtimes.display()
+        ))
     }
 }
 
@@ -1520,10 +1575,10 @@ fn resolve_across_roots(
 /// not on it is not claimed to leave the toolset alone, only not modelled.
 const TOOLSET_OVERRIDES: [&str; 2] = ["MSBuildSDKsPath", "MSBUILD_EXE_PATH"];
 
-/// A non-empty build-environment variable from [`TOOLSET_OVERRIDES`]: its
-/// listed name and the value it carried.
+/// A non-empty build-environment variable: the name it was looked for by
+/// ([`first_set`]) and the value it carried.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ToolsetOverride {
+struct SetVariable {
     name: &'static str,
     value: String,
 }
@@ -1531,6 +1586,11 @@ struct ToolsetOverride {
 /// The first name of [`TOOLSET_OVERRIDES`] a build environment sets to a
 /// non-empty value, if any (see
 /// [`SdkDiscovery::unmodelled_toolset_override`]).
+fn build_env_toolset_override(build_environment: &HashMap<String, String>) -> Option<SetVariable> {
+    first_set(&TOOLSET_OVERRIDES, build_environment)
+}
+
+/// The first of `names` a build environment sets to a non-empty value, if any.
 ///
 /// Matched case-insensitively on the key: on Unix the real build reads the
 /// exact-case variable, so a variant spelling matching here can only make us
@@ -1543,16 +1603,17 @@ struct ToolsetOverride {
 /// rather than an arbitrary one: on Unix an exact non-empty variable can
 /// coexist with an empty case variant, and picking the empty one would miss
 /// the real override that MSBuild does read.
-fn build_env_toolset_override(
+fn first_set(
+    names: &[&'static str],
     build_environment: &HashMap<String, String>,
-) -> Option<ToolsetOverride> {
-    TOOLSET_OVERRIDES.into_iter().find_map(|listed| {
+) -> Option<SetVariable> {
+    names.iter().find_map(|listed| {
         build_environment
             .iter()
             .filter(|(name, _)| name.eq_ignore_ascii_case(listed))
             .map(|(_, value)| value)
             .find(|value| !value.is_empty())
-            .map(|value| ToolsetOverride {
+            .map(|value| SetVariable {
                 name: listed,
                 value: value.clone(),
             })
