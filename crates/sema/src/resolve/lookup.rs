@@ -3397,14 +3397,14 @@ impl<'a> Resolver<'a> {
     /// references; where none commits, records which guard declined it, if one
     /// did ([`Self::bare_case_decline`]).
     /// Returns the scope entry the head must still enter, if any. A head that
-    /// no case reference takes, and that no unfolded implicit surface could
-    /// supply as a case (FSharp.Core's `None`, which the walk does not fold),
-    /// is a variable to FCS (`fun X -> X`): the entry declines, hiding from the
-    /// body whatever the enclosing scope gives the name — a value, a type, an
-    /// opened type's member. A case reference with no committed target (an
-    /// opaque or possible case: `type T = X` where `X` may name a type) does
-    /// not prove the head is no variable, so the head enters the same
-    /// declining entry; where the case is certain, that only over-declines.
+    /// no case reference takes is a variable to FCS (`fun X -> X`): the entry
+    /// declines, hiding from the body whatever the enclosing scope gives the
+    /// name — a value, a type, an opened type's member. That holds too for a
+    /// name an unfolded implicit surface supplies, which may be a value there
+    /// and no case. A case reference with no committed target (an opaque or
+    /// possible case: `type T = X` where `X` may name a type) does not prove
+    /// the head is no variable either, so the head enters the same declining
+    /// entry. Where the name is a case after all, that only over-declines.
     pub(super) fn resolve_provisional_case_head(
         &mut self,
         name: &str,
@@ -3422,10 +3422,9 @@ impl<'a> Resolver<'a> {
         // A case behind an entity that may carry an error-level attribute
         // ([`Self::behind_attributed_entity`]) may be out of FCS's reach, and
         // the head a variable to it.
-        let a_variable = match res {
-            None => self.unfolded_implicit_surface(name).is_none(),
-            Some(r) => matches!(r, Resolution::Deferred(_)) || self.behind_attributed_entity(r),
-        };
+        let a_variable = res.is_none_or(|r| {
+            matches!(r, Resolution::Deferred(_)) || self.behind_attributed_entity(r)
+        });
         if a_variable {
             self.out.opaque_binders.insert(range);
         }
