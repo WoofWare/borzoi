@@ -90,9 +90,11 @@ A type variable it is given is bare, as F# refuses `nameof<('T)>`.
 `print_roundtrip::type_app` holds it to FCS as `index` holds a get, by a grid of
 spellings and a list of uses, and both read a use's declarations apart from it, as
 the tree need not hold them.
-A path that starts with `global` lowers to one that starts with a name quoted as
-``` ``global`` ```, here as in every other form that holds a path, and #1562 owns
-that.
+Four spellings lower to a tree that prints as another program in every form that
+holds a path, a type or a name, a type application among them: a path that starts
+with `global`, a measure product (`kg m`, which prints as `m<(kg)>`), an operator
+whose name holds `?`, and a quoted name of operator characters. #1562 owns all
+four, so one met in a new form is no defect of that form.
 The generator's patterns apply the
 prelude's three active patterns to arguments F# reads as expressions, each
 drawn for its parameter's type out of the scope around the whole pattern,
