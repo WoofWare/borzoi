@@ -986,3 +986,52 @@ fn nested_bodies_resolve_in_linear_allocations_in_their_height() {
         failures.join("\n")
     );
 }
+
+/// How many allocations resolving `src` as a one-file implementation project
+/// makes on the calling thread.
+fn resolution_thread_allocations(src: &str) -> usize {
+    let parsed = parse(src);
+    let file =
+        SourceFile::Impl(ImplFile::cast(parsed.root.clone()).expect("an implementation file"));
+    let qnof = qualified_names(
+        std::slice::from_ref(&file),
+        &[PathBuf::from("/probe/Probe.fs")],
+    )
+    .pop()
+    .expect("one name per file");
+    let files = vec![ProjectFile::new(file, qnof, SyntaxRecovery::of(&parsed))];
+    let env = AssemblyEnv::default();
+    let before = alloc_limit::thread_allocations();
+    let resolved = resolve_project_files(&files, &env);
+    let made = alloc_limit::thread_allocations() - before;
+    drop(resolved);
+    made
+}
+
+/// The allocations a damaged file may cost beyond twice its clean twin's.
+const DAMAGE_ALLOCATION_SLACK: usize = 2_000;
+
+/// A broken declaration that spells no member keyword declares no extension
+/// member, so the damage pass builds no name for it (#1221): resolving
+/// `let x = a` followed by 200 index steps costs at most twice as many
+/// allocations with a stray ` )` at its end as without, plus
+/// [`DAMAGE_ALLOCATION_SLACK`]. Spelling each of the damaged declaration's
+/// 800 tokens into the name sets costs about a hundred allocations a token.
+#[test]
+fn a_damaged_declaration_with_no_member_keyword_builds_no_name() {
+    let clean = format!("let x = a{}\n", ".[0]".repeat(200));
+    let damaged = format!("let x = a{} )\n", ".[0]".repeat(200));
+    assert!(parse(&clean).errors.is_empty(), "the clean twin parses");
+    assert!(
+        !parse(&damaged).errors.is_empty(),
+        "the damaged twin is recovered"
+    );
+    let [clean_count, damaged_count] = stack_probe::on_stack(WALK_STACK_BYTES, move || {
+        [clean, damaged].map(|src| resolution_thread_allocations(&src))
+    });
+    println!("clean {clean_count} allocations, damaged {damaged_count}");
+    assert!(
+        damaged_count <= 2 * clean_count + DAMAGE_ALLOCATION_SLACK,
+        "the damaged file made {damaged_count} allocations; its clean twin {clean_count}"
+    );
+}
