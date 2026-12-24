@@ -173,6 +173,16 @@ fn evaluate(xml: &str) -> ParsedProject {
     .unwrap()
 }
 
+/// The value `read` claims MSBuild gives the property: a property it holds
+/// unset reads as empty.
+fn claimed(read: &PropertyRead) -> Option<&str> {
+    match read {
+        PropertyRead::Value(value) => Some(value),
+        PropertyRead::Unset => Some(""),
+        PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => None,
+    }
+}
+
 /// What a sweep has graded.
 struct Grader {
     oracles: Vec<(String, Oracle)>,
@@ -428,7 +438,7 @@ fn a_hostile_text_is_searched_and_cut_as_msbuild_does() {
                     xml_escaped(&format!("|{call}|"))
                 );
                 let ours = evaluate(&xml).property("R");
-                let committed = ours.value();
+                let committed = claimed(&ours);
                 census.reached(
                     &hostile,
                     if committed.is_some() {
@@ -556,11 +566,7 @@ fn a_native_aot_builds_target_os_is_msbuilds() {
                 };
                 for name in NAMES {
                     let read = parsed.property(name);
-                    let ours = match &read {
-                        PropertyRead::Value(value) => Some(value.as_str()),
-                        PropertyRead::Unset => Some(""),
-                        PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => None,
-                    };
+                    let ours = claimed(&read);
                     let undecided = target == "winy-x64" && ours.is_none();
                     if !undecided && ours != Some(theirs[*name].as_str()) {
                         failures.push(format!(
