@@ -32,7 +32,8 @@
 //! names no SDK reports nothing, as it evaluates the same either way.
 //!
 //! See [`crate::position::offset_to_position`] for how byte spans (from
-//! roxmltree, by way of the msbuild parser) become UTF-16 LSP positions.
+//! roxmltree, by way of the msbuild parser) become UTF-16 LSP positions. Each
+//! text's spans go through one [`LineIndex`], as building one scans the text.
 
 use borzoi_msbuild::observed::{self as msbuild_observed, Observer, ReadSet};
 use std::collections::{HashMap, HashSet};
@@ -49,7 +50,7 @@ use borzoi_msbuild::{
 };
 
 use crate::paths::lexically_normalize;
-use crate::position::offset_to_position;
+use crate::position::LineIndex;
 use crate::project_graph::{ProjectGraph, ProjectKind, classify};
 use crate::sdk_discovery::{DiscoveryError, SdkDiscovery, SdkDiscoveryEnv};
 use crate::tfm_policy;
@@ -132,6 +133,7 @@ fn buffer_diagnostics_observed(
         observer,
     ) {
         Ok(parsed) => {
+            let lines = LineIndex::new(text);
             let lang_version_refusal =
                 lang_version_refusal_diagnostic(&parsed, &env.build_environment, build_properties);
             let shown: Vec<_> = parsed
@@ -172,15 +174,15 @@ fn buffer_diagnostics_observed(
                 .collect();
             let mut diags: Vec<Diagnostic> = shown
                 .iter()
-                .map(|d| to_lsp_diagnostic(text, &d.kind, &d.span, discovery_failure))
+                .map(|d| to_lsp_diagnostic(&lines, &d.kind, &d.span, discovery_failure))
                 .collect();
-            diags.extend(missed_in_an_import(text, &parsed, &shown));
+            diags.extend(missed_in_an_import(&lines, &parsed, &shown));
             // Only a reference the verdict holds as the build's: MSBuild warns
             // for an item its build has (#1176).
             let references = crate::workspace::buffer_evaluation(&parsed)
                 .kept_references()
                 .unwrap_or_default();
-            diags.extend(reference_diagnostics(text, references, observer));
+            diags.extend(reference_diagnostics(text, &lines, references, observer));
             // RestoreStale (consumer #3 stage 3.2): a real, SDK-resolved project
             // whose `obj/project.assets.json` is absent — the file the semantic
             // layer reads for cross-assembly resolution. `resolved_sdk_root` gates
@@ -392,6 +394,7 @@ fn serve_chosen_tfm(
 /// lexically-normalised path, the identity [`crate::project_graph`] uses.
 fn reference_diagnostics(
     text: &str,
+    lines: &LineIndex<'_>,
     references: &[ResolvedItem],
     observer: &Observer,
 ) -> Vec<Diagnostic> {
@@ -400,7 +403,7 @@ fn reference_diagnostics(
         .filter(|item| span_points_at_project_reference(text, &item.span))
         .filter_map(|item| {
             reference_problem(&item.include, observer)
-                .map(|message| reference_diagnostic(text, &item.span, message))
+                .map(|message| reference_diagnostic(lines, &item.span, message))
         })
         .collect()
 }
@@ -487,6 +490,7 @@ pub fn graph_diagnostics(text: &str, entry: &Path, graph: &ProjectGraph) -> Vec<
         })
         .collect();
 
+    let lines = LineIndex::new(text);
     let mut out = Vec::new();
     let mut seen_edges: HashSet<usize> = HashSet::new();
     for edge in &entry_node.references {
@@ -502,7 +506,7 @@ pub fn graph_diagnostics(text: &str, entry: &Path, graph: &ProjectGraph) -> Vec<
             continue;
         }
         out.push(reference_diagnostic(
-            text,
+            &lines,
             &edge.span,
             cycle_message(entry, &edge.target),
         ));
@@ -545,16 +549,25 @@ fn cycle_message(entry: &Path, first_hop: &Path) -> String {
     )
 }
 
+/// A byte span of the text `lines` indexes, as an LSP range.
+fn range_of(lines: &LineIndex<'_>, span: &std::ops::Range<usize>) -> Range {
+    Range {
+        start: lines.position(span.start),
+        end: lines.position(span.end),
+    }
+}
+
 /// Build a `WARNING` diagnostic at `span` (consistent with the module's
 /// uniform-warning convention). Unlike [`to_lsp_diagnostic`] the message is
 /// supplied directly — these are LSP-level reference problems, not msbuild
 /// [`DiagnosticKind`]s.
-fn reference_diagnostic(text: &str, span: &std::ops::Range<usize>, message: String) -> Diagnostic {
+fn reference_diagnostic(
+    lines: &LineIndex<'_>,
+    span: &std::ops::Range<usize>,
+    message: String,
+) -> Diagnostic {
     Diagnostic {
-        range: Range {
-            start: offset_to_position(text, span.start),
-            end: offset_to_position(text, span.end),
-        },
+        range: range_of(lines, span),
         severity: Some(DiagnosticSeverity::WARNING),
         source: Some("borzoi".to_string()),
         message,
@@ -800,7 +813,7 @@ fn lsp_error_at_origin(message: String) -> Diagnostic {
 /// decide, of an SDK it cannot find, has two faults and two messages, since
 /// either stays when the other is mended.
 fn missed_in_an_import(
-    text: &str,
+    lines: &LineIndex<'_>,
     parsed: &ParsedProject,
     shown: &[&borzoi_msbuild::Diagnostic],
 ) -> Option<Diagnostic> {
@@ -830,10 +843,7 @@ fn missed_in_an_import(
         ),
     };
     Some(Diagnostic {
-        range: Range {
-            start: offset_to_position(text, hidden.span.start),
-            end: offset_to_position(text, hidden.span.end),
-        },
+        range: range_of(lines, &hidden.span),
         severity: Some(DiagnosticSeverity::WARNING),
         source: Some("borzoi".to_string()),
         message: format!(
@@ -846,7 +856,7 @@ fn missed_in_an_import(
 /// `discovery_failure` is why the buffer was evaluated without an SDK
 /// resolver, or `None` if it was evaluated with one.
 fn to_lsp_diagnostic(
-    text: &str,
+    lines: &LineIndex<'_>,
     kind: &DiagnosticKind,
     span: &std::ops::Range<usize>,
     discovery_failure: Option<&DiscoveryError>,
@@ -867,10 +877,7 @@ fn to_lsp_diagnostic(
         _ => None,
     };
     Diagnostic {
-        range: Range {
-            start: offset_to_position(text, span.start),
-            end: offset_to_position(text, span.end),
-        },
+        range: range_of(lines, span),
         severity: Some(severity(kind)),
         source: Some("borzoi".to_string()),
         message: message(kind, discovery_failure),
@@ -1104,6 +1111,7 @@ fn describe_available(versions: &[SdkVersion]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::position::offset_to_position;
     use proptest::prelude::*;
     use std::fs;
     use tempfile::TempDir;
@@ -3149,5 +3157,130 @@ mod tests {
             dep("/p/B.fsproj", &["/p/A.fsproj"]),
         ]);
         assert!(graph_diagnostics(text, entry, &graph).is_empty());
+    }
+
+    // --- One index per text -------------------------------------------------
+
+    /// `count` elements, one a line, each after characters of one, two and
+    /// four UTF-8 bytes, in a project whose lines end `\r\n`; and the range of
+    /// each element.
+    fn project_of(count: usize, element: impl Fn(usize) -> String) -> (String, Vec<Range>) {
+        let mut text = String::from("<Project>\r\n  <ItemGroup>\r\n");
+        let mut spans = Vec::new();
+        for i in 0..count {
+            text.push_str("    <!-- aé𝄞 -->");
+            let start = text.len();
+            text.push_str(&element(i));
+            spans.push(start..text.len());
+            text.push_str("\r\n");
+        }
+        text.push_str("  </ItemGroup>\r\n</Project>\r\n");
+        let ranges = spans
+            .iter()
+            .map(|span| Range {
+                start: offset_to_position(&text, span.start),
+                end: offset_to_position(&text, span.end),
+            })
+            .collect();
+        (text, ranges)
+    }
+
+    /// The ranges of the diagnostics whose message contains `said`, in order.
+    fn ranges_saying(diags: &[Diagnostic], said: &str) -> Vec<Range> {
+        diags
+            .iter()
+            .filter(|d| d.message.contains(said))
+            .map(|d| d.range)
+            .collect()
+    }
+
+    /// Building a [`LineIndex`] scans the whole text, so a buffer's
+    /// diagnostics build one however many they are: the evaluation's and the
+    /// references' share it, and so does the warning of content missed in an
+    /// import.
+    #[test]
+    fn a_buffers_diagnostics_index_its_text_once() {
+        let tmp = TempDir::new().unwrap();
+        let project = tmp.path().join("App.fsproj");
+        let env = env_with(|_| {});
+        fs::write(
+            tmp.path().join("hides.props"),
+            "<Project><Import Project=\"$([System.String]::Copy('other.props'))\" /></Project>",
+        )
+        .unwrap();
+        for count in [1, 40] {
+            let (text, ranges) = project_of(2 * count, |i| {
+                if i < count {
+                    format!("<Compile Include=\"@(Nothing{i})\" />")
+                } else {
+                    format!("<ProjectReference Include=\"Missing{i}.fsproj\" />")
+                }
+            });
+            let (built, diags) =
+                LineIndex::built_by(|| diagnostics_for(&text, &project, &env, &default_extras()));
+            assert_eq!(
+                ranges_saying(&diags, "item reference not expanded"),
+                ranges[..count],
+                "{diags:#?}"
+            );
+            assert_eq!(
+                ranges_saying(&diags, "referenced project does not exist"),
+                ranges[count..],
+                "{diags:#?}"
+            );
+            assert_eq!(built, 1, "{} diagnostics", diags.len());
+
+            let import = "<Import Project=\"hides.props\" />";
+            let (text, ranges) =
+                project_of(count, |i| format!("<Compile Include=\"@(Nothing{i})\" />"));
+            let text = text.replace("</Project>", &format!("{import}</Project>"));
+            let (built, diags) =
+                LineIndex::built_by(|| diagnostics_for(&text, &project, &env, &default_extras()));
+            assert_eq!(
+                ranges_saying(&diags, "item reference not expanded"),
+                ranges,
+                "{diags:#?}"
+            );
+            let start = text.find(import).unwrap();
+            assert_eq!(
+                ranges_saying(&diags, "a file imported here has"),
+                [Range {
+                    start: offset_to_position(&text, start),
+                    end: offset_to_position(&text, start + import.len()),
+                }],
+                "{diags:#?}"
+            );
+            assert_eq!(built, 1, "{} diagnostics", diags.len());
+        }
+    }
+
+    /// [`a_buffers_diagnostics_index_its_text_once`], for the cycle warnings,
+    /// which are of a text of their own (the buffer's without its byte-order
+    /// mark).
+    #[test]
+    fn a_buffers_cycles_index_its_text_once() {
+        let entry = Path::new("/p/A.fsproj");
+        for count in [1, 40] {
+            let element = |i: usize| format!("<ProjectReference Include=\"B{i}.fsproj\" />");
+            let (text, ranges) = project_of(count, element);
+            let mut entry_node = dep("/p/A.fsproj", &[]);
+            entry_node.references = (0..count)
+                .map(|i| {
+                    let start = text.find(&element(i)).unwrap();
+                    Edge {
+                        target: pb(&format!("/p/B{i}.fsproj")),
+                        span: start..start + element(i).len(),
+                        kind: EdgeKind::Full,
+                    }
+                })
+                .collect();
+            let nodes = std::iter::once(entry_node)
+                .chain((0..count).map(|i| dep(&format!("/p/B{i}.fsproj"), &["/p/A.fsproj"])))
+                .collect();
+            let graph = graph_of(nodes);
+            let (built, diags) = LineIndex::built_by(|| graph_diagnostics(&text, entry, &graph));
+            assert_eq!(ranges_saying(&diags, "project reference cycle"), ranges);
+            assert_eq!(built, 1, "{} diagnostics", diags.len());
+        }
     }
 }
