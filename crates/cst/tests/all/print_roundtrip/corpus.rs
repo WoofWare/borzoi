@@ -271,14 +271,15 @@ fn every_generated_tree_round_trips() {
 /// constructs share a reason.
 #[test]
 fn a_dropped_type_definition_is_counted_under_its_construct() {
-    let table: [(&str, &[&str]); 33] = [
+    let table: [(&str, &[&str]); 35] = [
+        ("type extension: no members", &["type T with\n    end\n"]),
         (
-            "type extension",
-            &[
-                "type T with\n    static member A = 1\n",
-                "type T with\n    member _.A = 1\n",
-                "type A.B with\n    member _.A = 1\n",
-            ],
+            "type extension: access",
+            &["type internal T with\n    member _.A = 1\n"],
+        ),
+        (
+            "type extension: in a group",
+            &["type T with\n    member _.A = 1\nand U with\n    member _.A = 1\n"],
         ),
         (
             "type member: static",

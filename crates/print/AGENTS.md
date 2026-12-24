@@ -66,6 +66,15 @@ every head one or two spellings away from a plain one, over a table of what F#'s
 grammar admits in each slot of it, to that comparison or to being declined for
 the reason the table gives the spelling;
 and the names its parameters may bind to the checker on every list over a pool.
+A type extension (`tree::TypeExtension`) is a path, the names it gives the type's
+parameters, and at least one member. Whether F# makes the members the type's own
+or compiles them to functions is by where the type is defined, which neither the
+text nor the tree says, and the tree checks nothing of the type, as F# reports
+what it does not extend. `print_roundtrip::extensions` holds it to FCS, with types
+of the same module and of others: every extension one or two spellings away from a
+plain one, as a member's head is held, and a list of programs that read what one
+adds, to the check-level comparison and to the checker at every version. A member
+of one is held with the others above.
 An abstract slot's arguments are grouped too (`tree::AbstractSlot`), by the
 parentheses in its type, and the tree checks neither its name nor its types, as
 F# reports what it refuses of either. `print_roundtrip::slots` holds a type of

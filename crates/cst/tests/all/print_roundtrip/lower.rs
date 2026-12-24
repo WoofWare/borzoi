@@ -31,8 +31,8 @@ use borzoi_print::tree::{
     LinearPat, ListBody, ListComp, LocalBindings, MatchClause, Member, MemberDefn, MemberParams,
     ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName,
     NestedModule, ParamGroup, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections,
-    SelfId, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang,
-    UseBinding, UseName,
+    SelfId, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension, TypeRepr, UnionCase,
+    UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -449,7 +449,11 @@ fn decl<V: Version>(d: &NormalisedDecl, in_rec: bool) -> L<ModuleDecl<V>> {
             name: ident(name)?,
             target: long_ident(long_id)?,
         }),
-        NormalisedDecl::Types(defns) => Ok(ModuleDecl::Types(vec1(defns, type_defn)?)),
+        NormalisedDecl::Types(defns) => match defns.as_slice() {
+            [d] if is_extension(d) => type_extension(d).map(ModuleDecl::Extension),
+            defns if defns.iter().any(is_extension) => decline("type extension: in a group"),
+            _ => Ok(ModuleDecl::Types(vec1(defns, type_defn)?)),
+        },
         NormalisedDecl::Exception(exn) => {
             if !exn.attributes.is_empty()
                 || exn.access.is_some()
@@ -470,9 +474,65 @@ fn decl<V: Version>(d: &NormalisedDecl, in_rec: bool) -> L<ModuleDecl<V>> {
     }
 }
 
+/// Whether `d` is `type T with …`.
+fn is_extension(d: &NormalisedTypeDefn) -> bool {
+    matches!(
+        d.repr,
+        NormalisedTypeRepr::ObjectModel {
+            kind: NormalisedTypeDefnKind::Augmentation,
+            ..
+        }
+    )
+}
+
+fn type_extension<V: Version>(d: &NormalisedTypeDefn) -> L<TypeExtension<V>> {
+    // Every field by name, so that one the normalised AST gains is one this
+    // must read or decline.
+    let NormalisedTypeDefn {
+        attributes,
+        access,
+        long_id,
+        head_type,
+        typars,
+        typar_form: _,
+        constraints,
+        implicit_ctor,
+        repr: _,
+        members,
+    } = d;
+    if head_type.is_some() {
+        return decline("type extension of a tuple type");
+    }
+    // F# takes an access and reads nothing off it, and refuses attributes
+    // (FS3246).
+    if access.is_some() {
+        return decline("type extension: access");
+    }
+    if !attributes.is_empty() {
+        return decline("type extension: attributes");
+    }
+    if !constraints.is_empty() {
+        return decline("type parameter constraints");
+    }
+    if let Some(ctor) = implicit_ctor {
+        return Err(member_kind(ctor));
+    }
+    // The keyword and the quoted name are one in the normalised tree (#1641),
+    // and F# keeps them apart.
+    if long_id.first().is_some_and(|name| name == "global") {
+        return decline("type extension: `global` in its type's name");
+    }
+    let members = members.iter().map(member).collect::<L<Vec<_>>>()?;
+    Ok(TypeExtension {
+        name: long_ident(long_id)?,
+        typars: typars.iter().map(typar_decl).collect::<L<_>>()?,
+        members: Vec1::from_vec(members).ok_or(Decline("type extension: no members"))?,
+    })
+}
+
 fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
     if d.head_type.is_some() {
-        return decline("type extension of a tuple type");
+        return decline("type definition named by a type");
     }
     if !d.constraints.is_empty() {
         return decline("type parameter constraints");
@@ -481,13 +541,6 @@ fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
         return Err(member_kind(ctor));
     }
     let members = match (&d.repr, d.members.first()) {
-        (
-            NormalisedTypeRepr::ObjectModel {
-                kind: NormalisedTypeDefnKind::Augmentation,
-                ..
-            },
-            Some(_),
-        ) => return Err(TYPE_EXTENSION),
         (NormalisedTypeRepr::Record { .. } | NormalisedTypeRepr::Union { .. }, _) => {
             d.members.iter().map(member).collect::<L<Vec<_>>>()?
         }
@@ -700,9 +753,6 @@ fn param_group<V: Version>(p: &NormalisedPat) -> L<ParamGroup<V>> {
     vec1(args, argument).map(ParamGroup::Args)
 }
 
-/// Why `type T with …` has no tree, whatever its members.
-const TYPE_EXTENSION: Decline = Decline("type extension");
-
 /// Why a type definition holding `m` has no tree: the kind of member `m` is.
 /// Of a definition's members the first is the one whose kind it is dropped
 /// for. `static` makes another kind of a `member` alone: a `static let`, say,
@@ -846,7 +896,7 @@ fn slot_type(t: &NormalisedType) -> L<Type> {
 fn object_model(kind: NormalisedTypeDefnKind, members: &[NormalisedMember]) -> Option<Decline> {
     use NormalisedTypeDefnKind as K;
     match kind {
-        K::Augmentation => Some(TYPE_EXTENSION),
+        K::Augmentation => unreachable!("`type_extension` reads it"),
         K::Class => Some(Decline("type: class … end")),
         K::Struct => Some(Decline("type: struct … end")),
         K::Interface => Some(Decline("type: interface … end")),

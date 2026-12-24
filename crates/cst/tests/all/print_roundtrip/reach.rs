@@ -252,7 +252,10 @@ fn decls_nodes<'a, V: Version>(decls: &'a [ModuleDecl<V>], in_rec: bool, f: Visi
                     }
                 }
             }
-            ModuleDecl::Open(_) | ModuleDecl::ModuleAbbrev { .. } | ModuleDecl::Exception(_) => {}
+            ModuleDecl::Open(_)
+            | ModuleDecl::ModuleAbbrev { .. }
+            | ModuleDecl::Extension(_)
+            | ModuleDecl::Exception(_) => {}
         }
     }
 }

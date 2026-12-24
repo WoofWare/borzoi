@@ -205,6 +205,8 @@ pub enum ModuleDecl<V: Version> {
     ModuleAbbrev { name: Ident, target: LongIdent },
     /// `type A = … and B = …`
     Types(Vec1<TypeDefn<V>>),
+    /// `type T with …`
+    Extension(TypeExtension<V>),
     /// `exception E of …`
     Exception(ExceptionDefn),
 }
@@ -956,7 +958,10 @@ impl<V: Version> ModuleDecl<V> {
                         .any(|e| !matches!(e, Expr::Const(_)))
                 }),
             }),
-            ModuleDecl::Expr(_) | ModuleDecl::Open(_) | ModuleDecl::ModuleAbbrev { .. } => {}
+            ModuleDecl::Expr(_)
+            | ModuleDecl::Open(_)
+            | ModuleDecl::ModuleAbbrev { .. }
+            | ModuleDecl::Extension(_) => {}
         }
         Ok((values, entities))
     }
@@ -1539,6 +1544,23 @@ impl<V: Version> TypeRepr<V> {
         }
         used
     }
+}
+
+/// `type A.T<'a, 'b> with <members>`: members added to a type defined before.
+///
+/// F# makes them the type's own where it is defined in the same file and the
+/// same namespace or module, and otherwise compiles them to functions of the
+/// module the extension is in. The tree does not say which, as the text does
+/// not, and checks nothing of the type: F# reports one it does not find, one
+/// with another number of parameters (FS0957), one it does not extend, such as
+/// an abbreviation (FS0964), and one defined elsewhere than the namespace the
+/// extension stands directly in (FS0644). It takes no attributes (FS3246).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeExtension<V: Version> {
+    pub name: LongIdent,
+    /// The names the members use for the type's parameters, in order.
+    pub typars: Vec<TyparName>,
+    pub members: Vec1<Member<V>>,
 }
 
 /// An abstract slot, `abstract M : a * b -> c -> t`.

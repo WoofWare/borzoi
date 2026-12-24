@@ -38,6 +38,7 @@ mod compiled_name_wildcard;
 mod corpus;
 mod duplicates;
 mod expr_args;
+mod extensions;
 mod fantomas;
 mod gates;
 mod generate;

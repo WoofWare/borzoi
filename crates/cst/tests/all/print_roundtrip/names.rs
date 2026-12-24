@@ -9,7 +9,7 @@ use borzoi_print::names::{
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AbstractSlot, Const, ExceptionDefn, ForDirection, Member, MemberDefn, MemberParams, ModuleBody,
-    ParamGroup, RecordField, SelfId, Type, TypeRepr, UnionCase, UnionField,
+    ParamGroup, RecordField, SelfId, Type, TypeExtension, TypeRepr, UnionCase, UnionField,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{DefaultVersion, Version};
@@ -309,6 +309,12 @@ fn name_positions(id: &Ident) -> ImplFile {
 /// properties of a union, static and an instance's.
 fn member_positions(id: &Ident) -> ImplFile {
     let own = Ident::new("Own of T").expect("an identifier");
+    // The lowering declines a member of `global` and an extension of a type
+    // there, quoted or not (#1641).
+    let not_global = match id.as_str() {
+        "global" => Ident::new("this").expect("an identifier"),
+        _ => id.clone(),
+    };
     let members = |params: MemberParams<_>| {
         let member = MemberDefn {
             attributes: Vec::new(),
@@ -317,13 +323,8 @@ fn member_positions(id: &Ident) -> ImplFile {
             return_type: Some(Type::Name(single(id))),
             body: name(id),
         };
-        // The lowering declines a member of `global`, quoted or not (#1641).
-        let self_id = match id.as_str() {
-            "global" => Ident::new("this").expect("an identifier"),
-            _ => id.clone(),
-        };
         let of_instance = Member::Instance {
-            self_id: SelfId::Name(self_id),
+            self_id: SelfId::Name(not_global.clone()),
             member: member.clone(),
         };
         vec![Member::Static(member), of_instance]
@@ -359,6 +360,18 @@ fn member_positions(id: &Ident) -> ImplFile {
         },
         Vec::new(),
     ));
+    let extension = |name: LongIdent| {
+        let members = members(MemberParams::none());
+        ModuleDecl::Extension(TypeExtension {
+            name,
+            typars: Vec::new(),
+            members: Vec1::from_vec(members).expect("two members"),
+        })
+    };
+    let extensions = [
+        extension(single(&not_global)),
+        extension(LongIdent(Vec1::new(not_global.clone(), vec![id.clone()]))),
+    ];
     let decls = [("T", record), ("U", union), ("I", slots)]
         .into_iter()
         .map(|(name, repr)| {
@@ -368,6 +381,7 @@ fn member_positions(id: &Ident) -> ImplFile {
                 TypeDefn::new(Vec::new(), None, name, Vec::new(), repr).expect("a definition");
             ModuleDecl::Types(Vec1::new(defn, Vec::new()))
         })
+        .chain(extensions)
         .collect();
     ImplFile::AnonModule(super::one_list(decls))
 }
