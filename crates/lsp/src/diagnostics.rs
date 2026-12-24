@@ -34,7 +34,7 @@
 //! fails to lex can't be parsed as an expression — so a lexically-broken
 //! token squiggles once, not thrice.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range as Span;
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::Arc;
@@ -210,10 +210,11 @@ fn parser_diagnostics(
     errors: &[(PreprocError, Span<usize>)],
     lines: &LineIndex<'_>,
 ) -> Vec<Diagnostic> {
-    let reported_spans: Vec<Span<usize>> = errors
-        .iter()
-        .map(|(err, span)| err.reporting_span(span.clone()))
-        .collect();
+    let reported = ReportedSpans::new(
+        errors
+            .iter()
+            .map(|(err, span)| err.reporting_span(span.clone())),
+    );
     // Tag each parse diagnostic with its LSP severity, then share the dedup
     // (against the preprocessor's spans) and the offset→position mapping.
     parse
@@ -233,10 +234,7 @@ fn parser_diagnostics(
         // the preprocessor never produces it — so it must survive even when it
         // shares a directive's span with a malformed-condition error (e.g.
         // `#elif !` under < F# 11).
-        .filter(|(e, _)| {
-            is_language_version_diagnostic(&e.message)
-                || !reported_spans.iter().any(|l| spans_overlap(&e.span, l))
-        })
+        .filter(|(e, _)| is_language_version_diagnostic(&e.message) || !reported.overlap(&e.span))
         .map(|(e, severity)| Diagnostic {
             range: Range {
                 start: lines.position(e.span.start),
@@ -262,18 +260,65 @@ fn is_language_version_diagnostic(message: &str) -> bool {
     message.contains("Please use language version")
 }
 
-/// Half-open intersection of two byte ranges. A zero-width span `[n, n)`
-/// (the parser emits these for "expected …" placeholders) is treated as
-/// overlapping `[a, b)` when `a <= n <= b`, so a placeholder sitting
-/// exactly at the start or end of a lex error still dedups.
-fn spans_overlap(a: &Span<usize>, b: &Span<usize>) -> bool {
-    if a.start == a.end {
-        return b.start <= a.start && a.start <= b.end;
+/// The spans the preprocessor reports, indexed so that asking whether a span
+/// overlaps any of them takes a few binary searches, not a pass over them all.
+///
+/// Two spans overlap when their half-open ranges intersect. A zero-width span
+/// `[n, n)` (the parser emits these for "expected …" placeholders) is treated
+/// as overlapping `[a, b)` when `a <= n <= b`, so a placeholder sitting exactly
+/// at the start or end of a lex error still dedups.
+struct ReportedSpans {
+    /// The spans that are not zero-width, by ascending start: each one's
+    /// start, and the greatest end among it and those before it.
+    wide: Vec<(usize, usize)>,
+    /// Where the zero-width spans are, ascending.
+    points: Vec<usize>,
+}
+
+impl ReportedSpans {
+    fn new(spans: impl Iterator<Item = Span<usize>>) -> ReportedSpans {
+        let (points, mut wide): (Vec<_>, Vec<_>) = spans
+            .map(|span| (span.start, span.end))
+            .partition(|(start, end)| start == end);
+        let mut points: Vec<usize> = points.into_iter().map(|(at, _)| at).collect();
+        points.sort_unstable();
+        wide.sort_unstable();
+        let mut greatest = 0;
+        for (_, end) in &mut wide {
+            greatest = greatest.max(*end);
+            *end = greatest;
+        }
+        ReportedSpans { wide, points }
     }
-    if b.start == b.end {
-        return a.start <= b.start && b.start <= a.end;
+
+    /// Whether `span` overlaps any of the reported spans.
+    fn overlap(&self, span: &Span<usize>) -> bool {
+        // The first point not before `span` is the only one to try: a later
+        // one is within `span` only if that one is.
+        let point = search(&self.points, |&at| at < span.start);
+        if self.points.get(point).is_some_and(|&at| at <= span.end) {
+            return true;
+        }
+        // Of the wide spans that start early enough to overlap `span`, one
+        // ends late enough exactly when the greatest end among them does.
+        let zero_width = span.start == span.end;
+        let early = search(&self.wide, |&(start, _)| {
+            start < span.end || (zero_width && start == span.end)
+        });
+        early.checked_sub(1).is_some_and(|last| {
+            let greatest = self.wide[last].1;
+            span.start < greatest || (zero_width && span.start == greatest)
+        })
     }
-    a.start < b.end && b.start < a.end
+}
+
+/// [`slice::partition_point`], its comparisons counted for the tests.
+fn search<T>(sorted: &[T], before: impl Fn(&T) -> bool) -> usize {
+    sorted.partition_point(|item| {
+        #[cfg(test)]
+        crate::work::add(1);
+        before(item)
+    })
 }
 
 /// Partition diagnostics by the virtual file their **start** line maps to
@@ -295,9 +340,9 @@ fn group_by_line_directives(
     store: &LineDirectiveStore,
 ) -> Vec<FileDiagnostics> {
     let mut same_file: Vec<Diagnostic> = Vec::new();
-    // Cross-file groups in first-appearance order. A linear scan to find the
-    // matching group is fine: a buffer names only a handful of virtual files.
+    // Cross-file groups in first-appearance order, and where each file's is.
     let mut cross: Vec<FileDiagnostics> = Vec::new();
+    let mut group_of: HashMap<String, usize> = HashMap::new();
     for mut d in diags {
         let Some(remapped) = store.remap(d.range.start.line) else {
             same_file.push(d);
@@ -308,12 +353,15 @@ fn group_by_line_directives(
         d.range.end.line = (i64::from(d.range.end.line) + delta).max(0) as u32;
         match remapped.file {
             None => same_file.push(d),
-            Some(file) => match cross.iter_mut().find(|g| g.file.as_deref() == Some(&file)) {
-                Some(group) => group.diagnostics.push(d),
-                None => cross.push(FileDiagnostics {
-                    file: Some(file),
-                    diagnostics: vec![d],
-                }),
+            Some(file) => match group_of.get(&file) {
+                Some(&group) => cross[group].diagnostics.push(d),
+                None => {
+                    group_of.insert(file.clone(), cross.len());
+                    cross.push(FileDiagnostics {
+                        file: Some(file),
+                        diagnostics: vec![d],
+                    });
+                }
             },
         }
     }
@@ -863,6 +911,85 @@ mod tests {
         }
     }
 
+    // --- the overlap dedup --------------------------------------------
+
+    /// The reference [`ReportedSpans`] is held to, for one pair of spans.
+    /// Half-open intersection of two byte ranges. A zero-width span `[n, n)`
+    /// (the parser emits these for "expected …" placeholders) is treated as
+    /// overlapping `[a, b)` when `a <= n <= b`, so a placeholder sitting
+    /// exactly at the start or end of a lex error still dedups.
+    fn spans_overlap(a: &Span<usize>, b: &Span<usize>) -> bool {
+        if a.start == a.end {
+            return b.start <= a.start && a.start <= b.end;
+        }
+        if b.start == b.end {
+            return a.start <= b.start && b.start <= a.end;
+        }
+        a.start < b.end && b.start < a.end
+    }
+
+    /// Spans over few enough offsets that they often touch, nest and repeat, in
+    /// any order; many are zero-width, and some end before they start.
+    fn arb_span() -> impl Strategy<Value = Span<usize>> {
+        prop_oneof![
+            4 => (0usize..24, 0usize..6).prop_map(|(start, width)| start..start + width),
+            1 => (0usize..24).prop_map(|at| at..at),
+            1 => (0usize..24, 0usize..24).prop_map(|(start, end)| start..end),
+        ]
+    }
+
+    proptest! {
+        /// A span overlaps the reported ones exactly when it overlaps one.
+        #[test]
+        fn reported_spans_agree_with_trying_each(
+            reported in prop::collection::vec(arb_span(), 0..8),
+            spans in prop::collection::vec(arb_span(), 1..16),
+        ) {
+            let index = ReportedSpans::new(reported.iter().cloned());
+            for span in &spans {
+                prop_assert_eq!(
+                    index.overlap(span),
+                    reported.iter().any(|l| spans_overlap(span, l)),
+                    "{:?} against {:?}", span, &reported
+                );
+            }
+        }
+    }
+
+    // --- how the cost grows with the errors ------------------------------
+
+    /// The steps ([`crate::work`]) that the diagnostics of `line`, which holds
+    /// an error, take when it is repeated `n` times.
+    fn steps_for(line: &str, n: usize) -> usize {
+        let src = line.repeat(n);
+        let before = crate::work::done();
+        let groups = grouped_diagnostics(
+            &src,
+            &no_symbols(),
+            SourceKind::Implementation,
+            LanguageVersion::Preview,
+        );
+        let steps = crate::work::done() - before;
+        let published: usize = groups.iter().map(|g| g.diagnostics.len()).sum();
+        assert!(published >= n, "{published} diagnostics for {n} errors");
+        assert!(steps >= n, "{steps} steps counted for {n} errors");
+        steps
+    }
+
+    /// Eight times the errors take little more than eight times the steps,
+    /// whether they share a line or have one each. A step per pair of errors,
+    /// or per error and byte of its line, would make it 64 times.
+    #[test]
+    fn steps_grow_with_the_errors_not_their_square() {
+        for line in ["x ` ", "x `\n"] {
+            let (few, many) = (steps_for(line, 250), steps_for(line, 2000));
+            assert!(
+                many <= 16 * few,
+                "{line:?}: {few} steps for 250 errors, {many} for 2000"
+            );
+        }
+    }
+
     // --- #line grouping helpers ---------------------------------------
 
     use borzoi_cst::directives::LineDirective;
@@ -883,10 +1010,7 @@ mod tests {
             (
                 1u32..50,
                 0u32..1000,
-                prop::option::of(prop_oneof![
-                    Just("a.fs".to_string()),
-                    Just("b.fs".to_string())
-                ]),
+                prop::option::of(prop::sample::select(vec!["a.fs", "b.fs", "c.fs", "d.fs"])),
             ),
             0..20,
         )
@@ -897,7 +1021,7 @@ mod tests {
                 store.push(LineDirective {
                     generated_line,
                     virtual_line,
-                    file,
+                    file: file.map(str::to_string),
                 });
                 generated_line = generated_line.saturating_add(gap);
             }
@@ -937,6 +1061,66 @@ mod tests {
             store.push(d);
         }
         store
+    }
+
+    /// The reference [`group_by_line_directives`] is held to: each
+    /// diagnostic's group is found by a scan of the groups so far.
+    fn grouped_by_scan(diags: Vec<Diagnostic>, store: &LineDirectiveStore) -> Vec<FileDiagnostics> {
+        let mut same_file: Vec<Diagnostic> = Vec::new();
+        let mut cross: Vec<FileDiagnostics> = Vec::new();
+        for mut d in diags {
+            let Some(remapped) = store.remap(d.range.start.line) else {
+                same_file.push(d);
+                continue;
+            };
+            let delta = i64::from(remapped.line) - i64::from(d.range.start.line);
+            d.range.start.line = remapped.line;
+            d.range.end.line = (i64::from(d.range.end.line) + delta).max(0) as u32;
+            match remapped.file {
+                None => same_file.push(d),
+                Some(file) => match cross.iter_mut().find(|g| g.file.as_deref() == Some(&file)) {
+                    Some(group) => group.diagnostics.push(d),
+                    None => cross.push(FileDiagnostics {
+                        file: Some(file),
+                        diagnostics: vec![d],
+                    }),
+                },
+            }
+        }
+        let mut out = Vec::with_capacity(cross.len() + 1);
+        out.push(FileDiagnostics {
+            file: None,
+            diagnostics: same_file,
+        });
+        out.extend(cross);
+        out
+    }
+
+    /// Grouping `n` diagnostics costs about the same whether their directives
+    /// name one file or `n`. A comparison per pair of files would make the
+    /// second hundreds of times the first.
+    #[test]
+    fn grouping_costs_no_more_for_many_files() {
+        const N: u32 = 10_000;
+        let fastest = |file: fn(u32) -> String| {
+            let store = store_of((0..N).map(|i| ld(2 * i, 1, Some(&file(i)))).collect());
+            let diags: Vec<Diagnostic> = (0..N)
+                .map(|i| diag_at(Position::new(2 * i + 1, 0), Position::new(2 * i + 1, 1)))
+                .collect();
+            (0..3)
+                .map(|_| {
+                    let diags = diags.clone();
+                    let start = std::time::Instant::now();
+                    let groups = group_by_line_directives(diags, &store);
+                    (start.elapsed(), groups.len())
+                })
+                .min()
+                .expect("three runs")
+        };
+        let (one, one_groups) = fastest(|_| "file00000.fs".to_string());
+        let (many, many_groups) = fastest(|i| format!("file{i:05}.fs"));
+        assert_eq!((one_groups, many_groups), (2, N as usize + 1));
+        assert!(many < 30 * one, "one file: {one:?}, {N} files: {many:?}");
     }
 
     /// An empty store yields a single same-file group holding every input
@@ -1250,6 +1434,19 @@ mod tests {
             got.sort();
             want.sort();
             prop_assert_eq!(got, want);
+        }
+
+        /// Finding a diagnostic's group by its file's name gives the groups a
+        /// scan for it does, in the same order.
+        #[test]
+        fn group_agrees_with_a_scan_per_file(
+            store in arb_store(),
+            diags in prop::collection::vec(arb_diag(), 0..20),
+        ) {
+            prop_assert_eq!(
+                group_by_line_directives(diags.clone(), &store),
+                grouped_by_scan(diags, &store)
+            );
         }
 
         /// The same-file group is always element 0, and the cross-file groups
