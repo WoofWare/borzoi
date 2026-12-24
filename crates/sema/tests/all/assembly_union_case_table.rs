@@ -1882,6 +1882,28 @@ const TWO_HALVES: &[Row] = &[
             ),
         ],
     },
+    Row {
+        label: "HiddenCase: a `let`, then an open of a hidden case and a module of its name",
+        decls: &[],
+        src: "module UcH40\n\
+              let HcName = \"let\"\n\
+              open Demo.HiddenCase.WithModule\n\
+              let a : string = HcName.Length\n",
+        probes: &[
+            defer(
+                "HcName.Length",
+                0,
+                "SemaAutoOpenFixture:Demo.HiddenCase.WithModule.HcName.Length:member",
+                "the hidden case takes the name from the value, and is no evidence of what has it",
+            ),
+            defer(
+                "HcName.",
+                0,
+                "SemaAutoOpenFixture:Demo.HiddenCase.WithModule.HcName:module",
+                "the hidden case takes the name from the value, and is no evidence of what has it",
+            ),
+        ],
+    },
 ];
 
 /// Rows graded with a library of recognisers (`tests/fixtures/active_pattern_env`):

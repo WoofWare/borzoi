@@ -19,8 +19,9 @@ use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::test_support::missing::{Gap, lacking};
 use borzoi_sema::{
-    AbbreviationVisibility, AssemblyEnv, AssemblyProjectionInput, EntityHandle, ProjectItems,
-    Resolution, ResolvedFile, SemanticClass, SyntaxRecovery, resolve_file, resolve_project,
+    AbbreviationVisibility, AssemblyEnv, AssemblyProjectionInput, DeclineCause, EntityHandle,
+    ProjectItems, Resolution, ResolvedFile, SemanticClass, SyntaxRecovery, resolve_file,
+    resolve_project,
 };
 use std::path::PathBuf;
 
@@ -2214,7 +2215,7 @@ fn env_shadow_color(kind: EntityKind, is_struct: bool, arity: usize) -> Assembly
     // channel, not the case fold, so give the union knowable cases that cannot
     // collide with the `Color` value under test.
     if kind == EntityKind::Union {
-        e.union_cases = UnionCases::Known(vec![UnionCase::unread("Hue", 0)]);
+        e.union_cases = UnionCases::accessible(vec![UnionCase::unread("Hue", 0)]);
     }
     AssemblyEnv::from_entities(vec![e])
 }
@@ -4565,7 +4566,7 @@ fn an_enumerable_union_does_not_stale_an_earlier_opens_values() {
     union.kind = EntityKind::Union;
     union.members = vec![];
     union.nested_types = vec![];
-    union.union_cases = UnionCases::Known(vec![
+    union.union_cases = UnionCases::accessible(vec![
         UnionCase::unread("Red", 0),
         UnionCase::unread("Green", 1),
     ]);
@@ -4607,7 +4608,7 @@ fn an_enumerable_union_case_shadows_an_earlier_opens_value() {
     union.kind = EntityKind::Union;
     union.members = vec![];
     union.nested_types = vec![];
-    union.union_cases = UnionCases::Known(vec![UnionCase::unread("Red", 0)]);
+    union.union_cases = UnionCases::accessible(vec![UnionCase::unread("Red", 0)]);
     let mut m = template.clone();
     m.namespace = vec!["Tycon".to_string()];
     m.name = "M".to_string();
@@ -4653,7 +4654,7 @@ fn an_rqa_unions_cases_do_not_shadow_an_earlier_opens_value() {
     union.members = vec![];
     union.nested_types = vec![];
     union.is_require_qualified_access = true;
-    union.union_cases = UnionCases::Known(vec![UnionCase::unread("Red", 0)]);
+    union.union_cases = UnionCases::accessible(vec![UnionCase::unread("Red", 0)]);
     let mut m = template.clone();
     m.namespace = vec!["Tycon".to_string()];
     m.name = "M".to_string();
@@ -4811,12 +4812,9 @@ fn an_opened_exception_constructor_is_a_definite_target() {
     );
 }
 
-/// Codex round 21: a union with a PRIVATE representation (`type U = private | Hidden`)
-/// knowably contributes no case to a cross-assembly `open` — FCS resolves an earlier
-/// same-named binding, so the knowably-empty case list (`Some([])`) must be neither
-/// residue nor a shadow.
-#[test]
-fn a_private_representation_union_shadows_nothing() {
+/// An env whose module `Tycon.M` holds `type Concealed = private | Hidden`:
+/// accessible, not `[<RequireQualifiedAccess>]`, its one case hidden.
+fn private_representation_env() -> AssemblyEnv {
     let template = fixture_entities()
         .into_iter()
         .find(|e| e.namespace == vec!["Demo".to_string()] && e.name == "Calc")
@@ -4828,33 +4826,78 @@ fn a_private_representation_union_shadows_nothing() {
     union.kind = EntityKind::Union;
     union.members = vec![];
     union.nested_types = vec![];
-    union.union_cases = UnionCases::Known(Vec::new());
+    union.union_cases = UnionCases::Known {
+        cases: Vec::new(),
+        hidden: vec!["Hidden".to_string()],
+    };
     let mut m = template.clone();
     m.namespace = vec!["Tycon".to_string()];
     m.name = "M".to_string();
     m.kind = EntityKind::Module;
     m.members = vec![];
     m.nested_types = vec![union];
-    let env = AssemblyEnv::from_entities(vec![m]);
+    AssemblyEnv::from_entities(vec![m])
+}
 
-    // The earlier open's `Hidden` value keeps resolving: the private case is
-    // inaccessible cross-assembly, so FCS binds the earlier name.
-    let file0 = impl_file("module P\n\nlet Hidden = 1\n");
-    let file1 = impl_file("module Test\nopen P\nopen Tycon.M\nlet x = Hidden\n");
-    let proj = resolve_project(&[file0, file1], &env);
-
+/// A union with a PRIVATE representation (`type U = private | Hidden`) still
+/// adds its case to the name environment through an `open`: FCS adds every
+/// case with no access check (`AddUnionCases2`), and reports a use of a hidden
+/// one as an access error. So the case takes the name from an earlier `open`.
+#[test]
+fn a_private_representation_case_takes_an_earlier_opens_name() {
+    let env = private_representation_env();
     let src1 = "module Test\nopen P\nopen Tycon.M\nlet x = Hidden\n";
-    let i = src1.rfind("Hidden").expect("use");
-    let use_range = span(i, "Hidden".len());
-    assert!(
-        matches!(
-            proj.file(1).resolution_at(use_range),
-            Some(Resolution::Item(_))
-        ),
-        "a private-representation union contributes no case: the earlier open's \
-         `Hidden` resolves — got {:?}",
-        proj.file(1).resolution_at(use_range)
+    let proj = resolve_project(
+        &[impl_file("module P\n\nlet Hidden = 1\n"), impl_file(src1)],
+        &env,
     );
+    let i = src1.rfind("Hidden").expect("use");
+    let res = proj.file(1).resolution_at(span(i, "Hidden".len()));
+    assert!(
+        matches!(res, Some(Resolution::Deferred(_))),
+        "the use declines, got {res:?}"
+    );
+}
+
+/// The case takes an earlier `let`'s name too, bare and at the head of a dotted
+/// path, whether the case came by an `open` of its container or an `open type`
+/// of its union. A `let` after the open has the name back.
+#[test]
+fn a_private_representation_case_takes_an_earlier_lets_name() {
+    let env = private_representation_env();
+    for open in ["open Tycon.M", "open type Tycon.M.Concealed"] {
+        let src = format!(
+            "module P\nlet Hidden = \"\"\n{open}\nlet a = Hidden\nlet b = Hidden.Length\n\
+             module Inner =\n    let Hidden = \"\"\n    let c = Hidden\n"
+        );
+        let rf = resolve(&src, &env);
+        let at: Vec<usize> = src.match_indices("Hidden").map(|(i, _)| i).collect();
+        let [_, bare, head, later, after] = at[..] else {
+            panic!("five spellings of the name in {src}");
+        };
+        for i in [bare, head] {
+            let res = rf.resolution_at(span(i, "Hidden".len()));
+            assert!(
+                matches!(res, Some(Resolution::Deferred(_))),
+                "{open}: `Hidden` at {i} declines, got {res:?}"
+            );
+        }
+        assert_eq!(
+            rf.decline_site(span(bare, "Hidden".len()))
+                .map(|site| site.cause),
+            Some(DeclineCause::CaseRepresentationInaccessible),
+            "{open}: a bare use says why it declines"
+        );
+        let def = rf
+            .resolution_at(span(after, "Hidden".len()))
+            .and_then(|r| rf.resolved_def(r))
+            .expect("the later `let` answers");
+        assert_eq!(
+            def.range,
+            span(later, "Hidden".len()),
+            "{open}: the later `let` answers"
+        );
+    }
 }
 
 /// Codex round 22, P1: the generation barrier must shadow **lexical bindings** too,
@@ -6214,7 +6257,7 @@ fn a_contested_union_case_tail_does_not_commit_a_rival_dlls_member() {
         e.kind = EntityKind::Union;
         e.members = vec![];
         e.nested_types = vec![];
-        e.union_cases = UnionCases::Known(vec![UnionCase::unread("Red", 0)]);
+        e.union_cases = UnionCases::accessible(vec![UnionCase::unread("Red", 0)]);
         e
     };
     // The middle candidate is a class whose STATIC is named `Red` — the member
@@ -6663,7 +6706,7 @@ fn an_unenumerable_union_never_cedes_its_tail_to_a_lower_reading() {
     let mut holder = unenumerable_union(vec!["High".to_string()]);
     holder.name = "H".to_string();
     holder.kind = EntityKind::Module;
-    holder.union_cases = UnionCases::Known(Vec::new());
+    holder.union_cases = UnionCases::accessible(Vec::new());
     holder.nested_types = vec![unenumerable_union(vec![])];
 
     let mut root_holder = holder.clone();

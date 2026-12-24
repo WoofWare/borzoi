@@ -356,7 +356,7 @@ pub fn walk_doc_ids(
             f(id);
         }
     }
-    if let UnionCases::Known(cases) = &entity.union_cases {
+    if let UnionCases::Known { cases, .. } = &entity.union_cases {
         for case in cases {
             // fsc's class-per-case representation nests a class named after a
             // case that carries fields, and that class's type key *is* the
@@ -1997,7 +1997,7 @@ mod tests {
         // carrier is a nested type is keyed once, by that type.
         let mut union = ent(&["N"], "Shape", 0);
         union.kind = EntityKind::Union;
-        union.union_cases = UnionCases::Known(vec![
+        union.union_cases = UnionCases::accessible(vec![
             crate::UnionCase::unread("Circle", 0),
             crate::UnionCase::unread("Empty", 1),
         ]);
