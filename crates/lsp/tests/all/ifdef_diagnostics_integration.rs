@@ -27,9 +27,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use borzoi::diagnostics::diagnostics_for;
+use borzoi::project_deferral::ProjectEvaluation;
 use borzoi::sdk_discovery::{SdkDiscovery, SdkDiscoveryEnv};
 use borzoi_msbuild::SdkResolveError;
 use borzoi_msbuild::observed::Observer;
+use borzoi_verdict::Verdict;
 use tempfile::TempDir;
 
 const SOURCE_WITH_BAD_ELSE: &str = "\
@@ -453,4 +455,24 @@ fn file_outside_any_project_uses_default_symbol_set() {
             .any(|d| d.message.contains("unterminated string")),
         "{diags:#?}"
     );
+}
+
+/// The define verdict of each project named, for measuring what the declines
+/// cost on real ones: `BORZOI_DEFINES_CENSUS` lists restored `.fsproj` files,
+/// separated by `:`.
+#[test]
+#[ignore = "a census of the projects BORZOI_DEFINES_CENSUS names"]
+fn defines_verdict_census() {
+    let projects = std::env::var("BORZOI_DEFINES_CENSUS").expect("BORZOI_DEFINES_CENSUS is set");
+    for project in projects.split(':') {
+        let mut workspace = crate::common::host_workspace();
+        let verdict = match workspace.project_evaluation(Path::new(project)) {
+            ProjectEvaluation::Failed => "failed".to_string(),
+            ProjectEvaluation::Evaluated { defines, .. } => match defines {
+                Verdict::Certain(defines) => format!("certain, {} symbols", defines.len()),
+                Verdict::Unknown(why) => format!("{why:?}"),
+            },
+        };
+        println!("{project}: {verdict}");
+    }
 }

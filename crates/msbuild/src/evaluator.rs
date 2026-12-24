@@ -99,6 +99,7 @@ pub(crate) mod property_reads;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod reads;
 mod rejection;
+mod target_order;
 mod untaken;
 use framework_defines::FrameworkDefines;
 use item_pass::{
@@ -766,6 +767,9 @@ fn collect_local_overrides(root: Node<'_, '_>) -> HashSet<String> {
 /// `walk_doc_body` is also invoked on external files via
 /// [`walk_external_file`].
 fn walk_doc_body(root: Node<'_, '_>, current_file_dir: &Path, state: &mut State<'_>) {
+    if let Some(targets) = attribute(root, "InitialTargets") {
+        state.target_order.record_initial(&targets);
+    }
     // The executor does not run `InitialTargets` yet; it declines a project
     // any of whose files names some.
     #[cfg(any(test, feature = "test-support"))]
@@ -1338,6 +1342,8 @@ struct State<'r> {
     /// The definitions the walk met of the targets that add the framework's
     /// symbols to the define list ([`framework_defines`]).
     define_targets: framework_defines::DefineTargets,
+    /// When each `<Target>` the walk met runs ([`target_order`]).
+    target_order: target_order::TargetOrder,
     /// Whether a file the walk reached names `InitialTargets`, which MSBuild
     /// runs before any target a build asks for.
     #[cfg(any(test, feature = "test-support"))]
@@ -1854,6 +1860,7 @@ impl<'r> State<'r> {
             #[cfg(any(test, feature = "test-support"))]
             target_definitions: Vec::new(),
             define_targets: framework_defines::DefineTargets::default(),
+            target_order: target_order::TargetOrder::default(),
             #[cfg(any(test, feature = "test-support"))]
             initial_targets_named: false,
             #[cfg(any(test, feature = "test-support"))]
@@ -2373,6 +2380,7 @@ impl<'r> State<'r> {
             #[cfg(any(test, feature = "test-support"))]
                 target_definitions: _,
             define_targets: _,
+            target_order: _,
             #[cfg(any(test, feature = "test-support"))]
                 initial_targets_named: _,
             #[cfg(any(test, feature = "test-support"))]
@@ -4304,6 +4312,7 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
             if node.tag_name().name() == "Target" {
                 let name = attribute(node, "Name").unwrap_or_default();
                 state.define_targets.record(&name, node);
+                state.target_order.record(&name, node);
                 #[cfg(any(test, feature = "test-support"))]
                 state.record_target_definition(node);
             } else {
