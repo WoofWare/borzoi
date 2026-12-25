@@ -1254,11 +1254,12 @@ fn a_gate_decided_by_exists_keeps_no_fabricated_edge() {
 /// the control.
 #[test]
 fn a_metadatum_gate_the_walk_cannot_decide_leaves_the_metadatum_unknown() {
-    const BY_VALUE: [&str; 4] = [
+    const BY_VALUE: [&str; 5] = [
         "ReferenceOutputAssembly",
         "IncludeAssets",
         "ExcludeAssets",
         "PrivateAssets",
+        "OutputItemType",
     ];
     const BY_PRESENCE: [&str; 9] = [
         "BuildReference",
@@ -1300,6 +1301,7 @@ fn a_metadatum_gate_the_walk_cannot_decide_leaves_the_metadatum_unknown() {
         "IncludeAssets" => item.include_assets.clone(),
         "ExcludeAssets" => item.exclude_assets.clone(),
         "PrivateAssets" => item.private_assets.clone(),
+        "OutputItemType" => item.output_item_type.clone(),
         other => unreachable!("{other}"),
     };
     let undecided = [
