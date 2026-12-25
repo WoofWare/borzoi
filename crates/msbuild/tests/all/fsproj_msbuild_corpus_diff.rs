@@ -1372,6 +1372,9 @@ fn structural_package_reference_uncertainty_message(
         StructuralPackageReferenceUncertainty::UnsupportedChoose => {
             "unsupported <Choose> may hide dependency items".to_string()
         }
+        StructuralPackageReferenceUncertainty::GlobalOptOutUndecided { attribute } => {
+            format!("TreatAsLocalProperty=\"{attribute}\" could not be decided")
+        }
     }
 }
 

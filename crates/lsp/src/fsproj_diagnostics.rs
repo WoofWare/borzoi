@@ -1516,8 +1516,7 @@ mod tests {
 
     /// The exact shape review flagged twice: a caller-supplied
     /// `TargetFramework` global *and* an opt-out we cannot read
-    /// (`TreatAsLocalProperty="$(LocalNames)"`, which MSBuild expands and we do
-    /// not). The concern was that `tfm_choice` returns `CallerOwned` there, so
+    /// (`TreatAsLocalProperty="$([System.Text.RegularExpressions.Regex]::Replace('TargetFramework', 'q', ''))"`). The concern was that `tfm_choice` returns `CallerOwned` there, so
     /// the buffer's early return never consults `reseed_outcome` while the
     /// workspace does.
     ///
@@ -1531,7 +1530,7 @@ mod tests {
     fn a_caller_seeded_unreadable_opt_out_keeps_both_surfaces_together() {
         let (_tmp, project, env) = multi_tfm_scaffold();
         let text = format!(
-            "<Project TreatAsLocalProperty=\"$(LocalNames)\">\n  <PropertyGroup>\n    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>\n  </PropertyGroup>\n{}{}</Project>",
+            "<Project TreatAsLocalProperty=\"$([System.Text.RegularExpressions.Regex]::Replace('TargetFramework', 'q', ''))\">\n  <PropertyGroup>\n    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>\n  </PropertyGroup>\n{}{}</Project>",
             gated_group("'$(TargetFramework)' == 'net8.0'", &witness_name("net8.0")),
             gated_group(
                 "'$(TargetFramework)' == 'net10.0'",
@@ -1642,7 +1641,7 @@ mod tests {
             // TFM other than the one it was seeded with.
             let local = match treat_as_local {
                 1 => " TreatAsLocalProperty=\"TargetFramework\"",
-                2 => " TreatAsLocalProperty=\"$(LocalNames)\"",
+                2 => " TreatAsLocalProperty=\"$([System.Text.RegularExpressions.Regex]::Replace('TargetFramework', 'q', ''))\"",
                 _ => "",
             };
             let text = format!(
