@@ -23,16 +23,16 @@ nested | (0 ) | between [<A>]⏎exception E | loses `let x = 1`
 nested | (0 ) | between [<A>]⏎let w = 1 | loses `[<A>]`
 nested | (0 ) | between [<A>]⏎let w = 1 | loses `let x = 1`
 nested | (0 ) | between [<A>]⏎module B =⏎    let w = 1 | loses `[<A>]`
+nested | (0 ) | between [<A>]⏎module B =⏎    let w = 1 | loses `let x = 1`
 nested | (0 ) | between [<A>]⏎type T = int | loses `[<A>]`
-nested | (0 ) | between exception E | loses `exception E`
+nested | (0 ) | between [<A>]⏎type T = int | loses `let x = 1`
 nested | (0 ) | between exception E | loses `let x = 1`
 nested | (0 ) | between let w = 1 | loses `let w = 1`
 nested | (0 ) | between let w = 1 | loses `let x = 1`
-nested | (0 ) | between module B = List | loses `module B = List`
-nested | (0 ) | between module B =⏎    let w = 1 | loses `module B =`
+nested | (0 ) | between module B = List | loses `let x = 1`
+nested | (0 ) | between module B =⏎    let w = 1 | loses `let x = 1`
 nested | (0 ) | between open System | loses `let x = 1`
-nested | (0 ) | between open System | loses `open System`
-nested | (0 ) | between type T = int | loses `type T = int`
+nested | (0 ) | between type T = int | loses `let x = 1`
 nested | (0 ) | body (*c*) module B =⏎    let w = 1 | loses `let w = 1`
 nested | (0 ) | body (*c*) w | loses `let a = (0 )`
 nested | (0 ) | body [<A>] module B =⏎    let w = 1 | loses `let w = 1`
@@ -68,7 +68,6 @@ nested | (0 ) | outer [<A>]⏎open System | loses `[<A>]`
 nested | (0 ) | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | (0 ) | outer exception E | loses `let x = 1`
 nested | (0 ) | outer module B = List | loses `let x = 1`
-nested | (0 ) | outer open System | loses `let x = 1`
 nested | (0 ) | outer type T = int | loses `let x = 1`
 nested | (0 ) | same-line (*c*) module B = List | loses `module B = List`
 nested | (0 ) | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
@@ -670,8 +669,6 @@ nested | (0 else 1 | between let w = 1 | loses `let z = 3`
 nested | (0 else 1 | between module B = List | loses `let x = 1`
 nested | (0 else 1 | between module B = List | loses `let z = 3`
 nested | (0 else 1 | between module B = List | loses `module B = List`
-nested | (0 else 1 | between module B =⏎    let w = 1 | loses `let x = 1`
-nested | (0 else 1 | between module B =⏎    let w = 1 | loses `let z = 3`
 nested | (0 else 1 | between module B =⏎    let w = 1 | loses `module B =`
 nested | (0 else 1 | between open System | loses `let x = 1`
 nested | (0 else 1 | between open System | loses `let z = 3`
@@ -731,8 +728,6 @@ nested | (0 else 1 | body [<A>]⏎let w = 1 | loses `let x = 1`
 nested | (0 else 1 | body [<A>]⏎let w = 1 | loses `let z = 3`
 nested | (0 else 1 | body [<A>]⏎module B = List | loses `let x = 1`
 nested | (0 else 1 | body [<A>]⏎module B = List | loses `let z = 3`
-nested | (0 else 1 | body [<A>]⏎module B =⏎    let w = 1 | loses `let x = 1`
-nested | (0 else 1 | body [<A>]⏎module B =⏎    let w = 1 | loses `let z = 3`
 nested | (0 else 1 | body [<A>]⏎type T = int | loses `let x = 1`
 nested | (0 else 1 | body [<A>]⏎type T = int | loses `let z = 3`
 nested | (0 else 1 | body exception E | loses `exception E`
@@ -799,8 +794,6 @@ nested | (0 else 1 | deeper [<A>]⏎let w = 1 | loses `let x = 1`
 nested | (0 else 1 | deeper [<A>]⏎let w = 1 | loses `let z = 3`
 nested | (0 else 1 | deeper [<A>]⏎module B = List | loses `let x = 1`
 nested | (0 else 1 | deeper [<A>]⏎module B = List | loses `let z = 3`
-nested | (0 else 1 | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let x = 1`
-nested | (0 else 1 | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let z = 3`
 nested | (0 else 1 | deeper [<A>]⏎type T = int | loses `let x = 1`
 nested | (0 else 1 | deeper [<A>]⏎type T = int | loses `let z = 3`
 nested | (0 else 1 | deeper exception E | loses `exception E`
@@ -1326,7 +1319,6 @@ nested | (0 in | outer [<A>]⏎open System | loses `[<A>]`
 nested | (0 in | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | (0 in | outer exception E | loses `let x = 1`
 nested | (0 in | outer module B = List | loses `let x = 1`
-nested | (0 in | outer open System | loses `let x = 1`
 nested | (0 in | outer type T = int | loses `let x = 1`
 nested | (0 in | same-line (*c*) module B = List | loses `let a = (0 in (*c*) module B = List`
 nested | (0 in | same-line (*c*) module B = List | loses `module B = List`
@@ -1335,9 +1327,7 @@ nested | (0 in | same-line (*c*) module B =⏎    let w = 1 | loses `let w = 1`
 nested | (0 in | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 nested | (0 in | same-line (*c*) type T = int | loses `let a = (0 in (*c*) type T = int`
 nested | (0 in | same-line (*c*) type T = int | loses `type T = int`
-nested | (0 in | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 nested | (0 in | same-line [<A>] exception E | loses `[<A>] exception E`
-nested | (0 in | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 nested | (0 in | same-line [<A>]⏎exception E | loses `[<A>]`
 nested | (0 in | same-line module B = List | loses `let a = (0 in module B = List`
 nested | (0 in | same-line module B = List | loses `module B = List`
@@ -1797,21 +1787,9 @@ nested | (0 type | same-line open System | loses `type open System`
 nested | (0 type | same-line type T = int | loses `type T = int`
 nested | (0 type | same-line type T = int | loses `type type T = int`
 nested | (0 type | same-line w | loses `type w`
-nested | (0 with | between (*c*) exception E | loses `let a = (0 with`
-nested | (0 with | between (*c*) exception E | loses `let x = 1`
-nested | (0 with | between (*c*) exception E | loses `let z = 3`
-nested | (0 with | between (*c*) module B = List | loses `let a = (0 with`
 nested | (0 with | between (*c*) module B = List | loses `module B = List`
-nested | (0 with | between (*c*) module B =⏎    let w = 1 | loses `let a = (0 with`
 nested | (0 with | between (*c*) module B =⏎    let w = 1 | loses `module B =`
-nested | (0 with | between (*c*) open System | loses `let a = (0 with`
-nested | (0 with | between (*c*) open System | loses `let x = 1`
-nested | (0 with | between (*c*) open System | loses `let z = 3`
-nested | (0 with | between (*c*) type T = int | loses `let a = (0 with`
 nested | (0 with | between (*c*) type T = int | loses `type T = int`
-nested | (0 with | between (*c*) w | loses `let a = (0 with`
-nested | (0 with | between (*c*) w | loses `let x = 1`
-nested | (0 with | between (*c*) w | loses `let z = 3`
 nested | (0 with | between ; exception E | loses `let z = 3`
 nested | (0 with | between ; let w = 1 | loses `let x = 1`
 nested | (0 with | between ; let w = 1 | loses `let z = 3`
@@ -1862,21 +1840,9 @@ nested | (0 with | between type T = int | loses `let x = 1`
 nested | (0 with | between type T = int | loses `let z = 3`
 nested | (0 with | between type T = int | loses `type T = int`
 nested | (0 with | between w | loses `let z = 3`
-nested | (0 with | body (*c*) exception E | loses `let a = (0 with`
-nested | (0 with | body (*c*) exception E | loses `let x = 1`
-nested | (0 with | body (*c*) exception E | loses `let z = 3`
-nested | (0 with | body (*c*) module B = List | loses `let a = (0 with`
 nested | (0 with | body (*c*) module B = List | loses `module B = List`
-nested | (0 with | body (*c*) module B =⏎    let w = 1 | loses `let a = (0 with`
 nested | (0 with | body (*c*) module B =⏎    let w = 1 | loses `module B =`
-nested | (0 with | body (*c*) open System | loses `let a = (0 with`
-nested | (0 with | body (*c*) open System | loses `let x = 1`
-nested | (0 with | body (*c*) open System | loses `let z = 3`
-nested | (0 with | body (*c*) type T = int | loses `let a = (0 with`
 nested | (0 with | body (*c*) type T = int | loses `type T = int`
-nested | (0 with | body (*c*) w | loses `let a = (0 with`
-nested | (0 with | body (*c*) w | loses `let x = 1`
-nested | (0 with | body (*c*) w | loses `let z = 3`
 nested | (0 with | body ; exception E | loses `let z = 3`
 nested | (0 with | body ; let w = 1 | loses `let x = 1`
 nested | (0 with | body ; let w = 1 | loses `let z = 3`
@@ -1915,101 +1881,27 @@ nested | (0 with | body module B =⏎    let w = 1 | loses `module B =`
 nested | (0 with | body open System | loses `let z = 3`
 nested | (0 with | body type T = int | loses `type T = int`
 nested | (0 with | body w | loses `let z = 3`
-nested | (0 with | deeper (*c*) exception E | loses `let a = (0 with`
-nested | (0 with | deeper (*c*) exception E | loses `let x = 1`
-nested | (0 with | deeper (*c*) exception E | loses `let z = 3`
-nested | (0 with | deeper (*c*) module B = List | loses `let a = (0 with`
 nested | (0 with | deeper (*c*) module B = List | loses `module B = List`
-nested | (0 with | deeper (*c*) module B =⏎    let w = 1 | loses `let a = (0 with`
 nested | (0 with | deeper (*c*) module B =⏎    let w = 1 | loses `module B =`
-nested | (0 with | deeper (*c*) open System | loses `let a = (0 with`
-nested | (0 with | deeper (*c*) open System | loses `let x = 1`
-nested | (0 with | deeper (*c*) open System | loses `let z = 3`
-nested | (0 with | deeper (*c*) type T = int | loses `let a = (0 with`
 nested | (0 with | deeper (*c*) type T = int | loses `type T = int`
-nested | (0 with | deeper (*c*) w | loses `let a = (0 with`
-nested | (0 with | deeper (*c*) w | loses `let x = 1`
-nested | (0 with | deeper (*c*) w | loses `let z = 3`
-nested | (0 with | deeper ; exception E | loses `let a = (0 with`
-nested | (0 with | deeper ; exception E | loses `let x = 1`
-nested | (0 with | deeper ; exception E | loses `let z = 3`
-nested | (0 with | deeper ; let w = 1 | loses `let a = (0 with`
-nested | (0 with | deeper ; let w = 1 | loses `let x = 1`
-nested | (0 with | deeper ; let w = 1 | loses `let z = 3`
-nested | (0 with | deeper ; module B = List | loses `let a = (0 with`
 nested | (0 with | deeper ; module B = List | loses `module B = List`
 nested | (0 with | deeper ; module B =⏎    let w = 1 | loses `let w = 1`
 nested | (0 with | deeper ; module B =⏎    let w = 1 | loses `module B =`
-nested | (0 with | deeper ; open System | loses `let a = (0 with`
-nested | (0 with | deeper ; open System | loses `let x = 1`
-nested | (0 with | deeper ; open System | loses `let z = 3`
-nested | (0 with | deeper ; type T = int | loses `let a = (0 with`
 nested | (0 with | deeper ; type T = int | loses `type T = int`
-nested | (0 with | deeper ; w | loses `let a = (0 with`
-nested | (0 with | deeper ; w | loses `let x = 1`
-nested | (0 with | deeper ; w | loses `let z = 3`
-nested | (0 with | deeper [<A>] exception E | loses `let a = (0 with`
-nested | (0 with | deeper [<A>] exception E | loses `let x = 1`
-nested | (0 with | deeper [<A>] exception E | loses `let z = 3`
-nested | (0 with | deeper [<A>] let w = 1 | loses `let a = (0 with`
-nested | (0 with | deeper [<A>] let w = 1 | loses `let x = 1`
-nested | (0 with | deeper [<A>] let w = 1 | loses `let z = 3`
-nested | (0 with | deeper [<A>] module B = List | loses `let a = (0 with`
 nested | (0 with | deeper [<A>] module B = List | loses `module B = List`
 nested | (0 with | deeper [<A>] module B =⏎    let w = 1 | loses `module B =`
-nested | (0 with | deeper [<A>] open System | loses `let a = (0 with`
-nested | (0 with | deeper [<A>] open System | loses `let x = 1`
-nested | (0 with | deeper [<A>] open System | loses `let z = 3`
-nested | (0 with | deeper [<A>] type T = int | loses `let a = (0 with`
 nested | (0 with | deeper [<A>] type T = int | loses `type T = int`
-nested | (0 with | deeper [<A>] w | loses `let a = (0 with`
-nested | (0 with | deeper [<A>] w | loses `let x = 1`
-nested | (0 with | deeper [<A>] w | loses `let z = 3`
-nested | (0 with | deeper [<A>]⏎exception E | loses `let a = (0 with`
-nested | (0 with | deeper [<A>]⏎exception E | loses `let x = 1`
-nested | (0 with | deeper [<A>]⏎exception E | loses `let z = 3`
-nested | (0 with | deeper [<A>]⏎module B = List | loses `let a = (0 with`
 nested | (0 with | deeper [<A>]⏎module B = List | loses `module B = List`
 nested | (0 with | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let w = 1`
 nested | (0 with | deeper [<A>]⏎module B =⏎    let w = 1 | loses `module B =`
-nested | (0 with | deeper [<A>]⏎open System | loses `let a = (0 with`
-nested | (0 with | deeper [<A>]⏎open System | loses `let x = 1`
-nested | (0 with | deeper [<A>]⏎open System | loses `let z = 3`
-nested | (0 with | deeper [<A>]⏎type T = int | loses `let a = (0 with`
 nested | (0 with | deeper [<A>]⏎type T = int | loses `type T = int`
-nested | (0 with | deeper [<A>]⏎w | loses `let a = (0 with`
-nested | (0 with | deeper [<A>]⏎w | loses `let x = 1`
-nested | (0 with | deeper [<A>]⏎w | loses `let z = 3`
-nested | (0 with | deeper exception E | loses `let a = (0 with`
-nested | (0 with | deeper exception E | loses `let x = 1`
-nested | (0 with | deeper exception E | loses `let z = 3`
-nested | (0 with | deeper module B = List | loses `let a = (0 with`
 nested | (0 with | deeper module B = List | loses `module B = List`
 nested | (0 with | deeper module B =⏎    let w = 1 | loses `let w = 1`
 nested | (0 with | deeper module B =⏎    let w = 1 | loses `module B =`
-nested | (0 with | deeper open System | loses `let a = (0 with`
-nested | (0 with | deeper open System | loses `let x = 1`
-nested | (0 with | deeper open System | loses `let z = 3`
-nested | (0 with | deeper type T = int | loses `let a = (0 with`
 nested | (0 with | deeper type T = int | loses `type T = int`
-nested | (0 with | deeper w | loses `let a = (0 with`
-nested | (0 with | deeper w | loses `let x = 1`
-nested | (0 with | deeper w | loses `let z = 3`
-nested | (0 with | outer (*c*) exception E | loses `let a = (0 with`
-nested | (0 with | outer (*c*) exception E | loses `let x = 1`
-nested | (0 with | outer (*c*) exception E | loses `let z = 3`
-nested | (0 with | outer (*c*) module B = List | loses `let a = (0 with`
 nested | (0 with | outer (*c*) module B = List | loses `module B = List`
-nested | (0 with | outer (*c*) module B =⏎    let w = 1 | loses `let a = (0 with`
 nested | (0 with | outer (*c*) module B =⏎    let w = 1 | loses `module B =`
-nested | (0 with | outer (*c*) open System | loses `let a = (0 with`
-nested | (0 with | outer (*c*) open System | loses `let x = 1`
-nested | (0 with | outer (*c*) open System | loses `let z = 3`
-nested | (0 with | outer (*c*) type T = int | loses `let a = (0 with`
 nested | (0 with | outer (*c*) type T = int | loses `type T = int`
-nested | (0 with | outer (*c*) w | loses `let a = (0 with`
-nested | (0 with | outer (*c*) w | loses `let x = 1`
-nested | (0 with | outer (*c*) w | loses `let z = 3`
 nested | (0 with | outer ; exception E | loses `let z = 3`
 nested | (0 with | outer ; let w = 1 | loses `let x = 1`
 nested | (0 with | outer ; let w = 1 | loses `let z = 3`
@@ -2057,88 +1949,20 @@ nested | (0 with | outer type T = int | loses `let x = 1`
 nested | (0 with | outer type T = int | loses `let z = 3`
 nested | (0 with | outer type T = int | loses `type T = int`
 nested | (0 with | outer w | loses `let z = 3`
-nested | (0 with | same-line (*c*) exception E | loses `let a = (0 with (*c*) exception E`
-nested | (0 with | same-line (*c*) exception E | loses `let x = 1`
-nested | (0 with | same-line (*c*) exception E | loses `let z = 3`
-nested | (0 with | same-line (*c*) module B = List | loses `let a = (0 with (*c*) module B = List`
 nested | (0 with | same-line (*c*) module B = List | loses `module B = List`
-nested | (0 with | same-line (*c*) module B =⏎    let w = 1 | loses `let a = (0 with (*c*) module B =`
 nested | (0 with | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
-nested | (0 with | same-line (*c*) open System | loses `let a = (0 with (*c*) open System`
-nested | (0 with | same-line (*c*) open System | loses `let x = 1`
-nested | (0 with | same-line (*c*) open System | loses `let z = 3`
-nested | (0 with | same-line (*c*) type T = int | loses `let a = (0 with (*c*) type T = int`
 nested | (0 with | same-line (*c*) type T = int | loses `type T = int`
-nested | (0 with | same-line (*c*) w | loses `let a = (0 with (*c*) w`
-nested | (0 with | same-line (*c*) w | loses `let x = 1`
-nested | (0 with | same-line (*c*) w | loses `let z = 3`
-nested | (0 with | same-line ; exception E | loses `let a = (0 with ; exception E`
-nested | (0 with | same-line ; exception E | loses `let x = 1`
-nested | (0 with | same-line ; exception E | loses `let z = 3`
-nested | (0 with | same-line ; let w = 1 | loses `let a = (0 with ; let w = 1`
-nested | (0 with | same-line ; let w = 1 | loses `let x = 1`
-nested | (0 with | same-line ; let w = 1 | loses `let z = 3`
-nested | (0 with | same-line ; module B = List | loses `let a = (0 with ; module B = List`
 nested | (0 with | same-line ; module B = List | loses `module B = List`
-nested | (0 with | same-line ; module B =⏎    let w = 1 | loses `let a = (0 with ; module B =`
 nested | (0 with | same-line ; module B =⏎    let w = 1 | loses `module B =`
-nested | (0 with | same-line ; open System | loses `let a = (0 with ; open System`
-nested | (0 with | same-line ; open System | loses `let x = 1`
-nested | (0 with | same-line ; open System | loses `let z = 3`
-nested | (0 with | same-line ; type T = int | loses `let a = (0 with ; type T = int`
 nested | (0 with | same-line ; type T = int | loses `type T = int`
-nested | (0 with | same-line ; w | loses `let a = (0 with ; w`
-nested | (0 with | same-line ; w | loses `let x = 1`
-nested | (0 with | same-line ; w | loses `let z = 3`
-nested | (0 with | same-line [<A>] exception E | loses `let a = (0 with [<A>] exception E`
-nested | (0 with | same-line [<A>] exception E | loses `let x = 1`
-nested | (0 with | same-line [<A>] exception E | loses `let z = 3`
-nested | (0 with | same-line [<A>] let w = 1 | loses `let a = (0 with [<A>] let w = 1`
-nested | (0 with | same-line [<A>] let w = 1 | loses `let x = 1`
-nested | (0 with | same-line [<A>] let w = 1 | loses `let z = 3`
-nested | (0 with | same-line [<A>] module B = List | loses `let a = (0 with [<A>] module B = List`
 nested | (0 with | same-line [<A>] module B = List | loses `module B = List`
-nested | (0 with | same-line [<A>] module B =⏎    let w = 1 | loses `let a = (0 with [<A>] module B =`
 nested | (0 with | same-line [<A>] module B =⏎    let w = 1 | loses `module B =`
-nested | (0 with | same-line [<A>] open System | loses `let a = (0 with [<A>] open System`
-nested | (0 with | same-line [<A>] open System | loses `let x = 1`
-nested | (0 with | same-line [<A>] open System | loses `let z = 3`
-nested | (0 with | same-line [<A>] type T = int | loses `let a = (0 with [<A>] type T = int`
 nested | (0 with | same-line [<A>] type T = int | loses `type T = int`
-nested | (0 with | same-line [<A>] w | loses `let a = (0 with [<A>] w`
-nested | (0 with | same-line [<A>] w | loses `let x = 1`
-nested | (0 with | same-line [<A>] w | loses `let z = 3`
-nested | (0 with | same-line [<A>]⏎exception E | loses `let x = 1`
-nested | (0 with | same-line [<A>]⏎exception E | loses `let z = 3`
-nested | (0 with | same-line [<A>]⏎let w = 1 | loses `let a = (0 with [<A>]`
-nested | (0 with | same-line [<A>]⏎let w = 1 | loses `let w = 1`
-nested | (0 with | same-line [<A>]⏎let w = 1 | loses `let x = 1`
-nested | (0 with | same-line [<A>]⏎let w = 1 | loses `let z = 3`
-nested | (0 with | same-line [<A>]⏎module B = List | loses `let a = (0 with [<A>]`
-nested | (0 with | same-line [<A>]⏎module B = List | loses `module B = List`
-nested | (0 with | same-line [<A>]⏎module B =⏎    let w = 1 | loses `let a = (0 with [<A>]`
-nested | (0 with | same-line [<A>]⏎module B =⏎    let w = 1 | loses `module B =`
-nested | (0 with | same-line [<A>]⏎open System | loses `let x = 1`
-nested | (0 with | same-line [<A>]⏎open System | loses `let z = 3`
-nested | (0 with | same-line [<A>]⏎type T = int | loses `let a = (0 with [<A>]`
-nested | (0 with | same-line [<A>]⏎type T = int | loses `type T = int`
 nested | (0 with | same-line [<A>]⏎w | loses `let x = 1`
 nested | (0 with | same-line [<A>]⏎w | loses `let z = 3`
-nested | (0 with | same-line exception E | loses `let a = (0 with exception E`
-nested | (0 with | same-line exception E | loses `let x = 1`
-nested | (0 with | same-line exception E | loses `let z = 3`
-nested | (0 with | same-line module B = List | loses `let a = (0 with module B = List`
 nested | (0 with | same-line module B = List | loses `module B = List`
-nested | (0 with | same-line module B =⏎    let w = 1 | loses `let a = (0 with module B =`
 nested | (0 with | same-line module B =⏎    let w = 1 | loses `module B =`
-nested | (0 with | same-line open System | loses `let a = (0 with open System`
-nested | (0 with | same-line open System | loses `let x = 1`
-nested | (0 with | same-line open System | loses `let z = 3`
-nested | (0 with | same-line type T = int | loses `let a = (0 with type T = int`
 nested | (0 with | same-line type T = int | loses `type T = int`
-nested | (0 with | same-line w | loses `let a = (0 with w`
-nested | (0 with | same-line w | loses `let x = 1`
-nested | (0 with | same-line w | loses `let z = 3`
 nested | (0 } | between (*c*) module B = List | loses `let x = 1`
 nested | (0 } | between (*c*) module B = List | loses `let z = 3`
 nested | (0 } | between (*c*) type T = int | loses `let x = 1`
@@ -2278,7 +2102,6 @@ nested | 0 ) | outer [<A>]⏎open System | loses `[<A>]`
 nested | 0 ) | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | 0 ) | outer exception E | loses `let x = 1`
 nested | 0 ) | outer module B = List | loses `let x = 1`
-nested | 0 ) | outer open System | loses `let x = 1`
 nested | 0 ) | outer type T = int | loses `let x = 1`
 nested | 0 -> | between ; exception E | loses `let x = 1`
 nested | 0 -> | between ; let w = 1 | loses `let x = 1`
@@ -2329,7 +2152,6 @@ nested | 0 -> | outer [<A>]⏎open System | loses `[<A>]`
 nested | 0 -> | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | 0 -> | outer exception E | loses `let x = 1`
 nested | 0 -> | outer module B = List | loses `let x = 1`
-nested | 0 -> | outer open System | loses `let x = 1`
 nested | 0 -> | outer type T = int | loses `let x = 1`
 nested | 0 ] | between ; exception E | loses `let x = 1`
 nested | 0 ] | between ; let w = 1 | loses `let x = 1`
@@ -2380,7 +2202,6 @@ nested | 0 ] | outer [<A>]⏎open System | loses `[<A>]`
 nested | 0 ] | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | 0 ] | outer exception E | loses `let x = 1`
 nested | 0 ] | outer module B = List | loses `let x = 1`
-nested | 0 ] | outer open System | loses `let x = 1`
 nested | 0 ] | outer type T = int | loses `let x = 1`
 nested | 0 else 1 | between ; exception E | loses `let x = 1`
 nested | 0 else 1 | between ; let w = 1 | loses `let x = 1`
@@ -2410,7 +2231,6 @@ nested | 0 else 1 | body ; module B =⏎    let w = 1 | loses `module B =`
 nested | 0 else 1 | body ; open System | loses `open System`
 nested | 0 else 1 | body ; type T = int | loses `type T = int`
 nested | 0 else 1 | body ; w | loses `w`
-nested | 0 else 1 | body [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 nested | 0 else 1 | body [<A>] open System | loses `[<A>] open System`
 nested | 0 else 1 | body [<A>] w | loses `w`
 nested | 0 else 1 | body [<A>]⏎open System | loses `[<A>]`
@@ -2432,7 +2252,6 @@ nested | 0 else 1 | outer [<A>]⏎open System | loses `[<A>]`
 nested | 0 else 1 | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | 0 else 1 | outer exception E | loses `let x = 1`
 nested | 0 else 1 | outer module B = List | loses `let x = 1`
-nested | 0 else 1 | outer open System | loses `let x = 1`
 nested | 0 else 1 | outer type T = int | loses `let x = 1`
 nested | 0 end | between ; exception E | loses `let x = 1`
 nested | 0 end | between ; let w = 1 | loses `let x = 1`
@@ -2483,7 +2302,6 @@ nested | 0 end | outer [<A>]⏎open System | loses `[<A>]`
 nested | 0 end | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | 0 end | outer exception E | loses `let x = 1`
 nested | 0 end | outer module B = List | loses `let x = 1`
-nested | 0 end | outer open System | loses `let x = 1`
 nested | 0 end | outer type T = int | loses `let x = 1`
 nested | 0 in | between (*c*) module B = List | loses `let a = 0 in`
 nested | 0 in | between (*c*) module B = List | loses `module B = List`
@@ -2512,16 +2330,16 @@ nested | 0 in | between [<A>]⏎exception E | loses `let x = 1`
 nested | 0 in | between [<A>]⏎let w = 1 | loses `[<A>]`
 nested | 0 in | between [<A>]⏎let w = 1 | loses `let x = 1`
 nested | 0 in | between [<A>]⏎module B =⏎    let w = 1 | loses `[<A>]`
+nested | 0 in | between [<A>]⏎module B =⏎    let w = 1 | loses `let x = 1`
 nested | 0 in | between [<A>]⏎type T = int | loses `[<A>]`
-nested | 0 in | between exception E | loses `exception E`
+nested | 0 in | between [<A>]⏎type T = int | loses `let x = 1`
 nested | 0 in | between exception E | loses `let x = 1`
 nested | 0 in | between let w = 1 | loses `let w = 1`
 nested | 0 in | between let w = 1 | loses `let x = 1`
-nested | 0 in | between module B = List | loses `module B = List`
-nested | 0 in | between module B =⏎    let w = 1 | loses `module B =`
+nested | 0 in | between module B = List | loses `let x = 1`
+nested | 0 in | between module B =⏎    let w = 1 | loses `let x = 1`
 nested | 0 in | between open System | loses `let x = 1`
-nested | 0 in | between open System | loses `open System`
-nested | 0 in | between type T = int | loses `type T = int`
+nested | 0 in | between type T = int | loses `let x = 1`
 nested | 0 in | body (*c*) module B = List | loses `let a = 0 in`
 nested | 0 in | body (*c*) module B = List | loses `module B = List`
 nested | 0 in | body (*c*) module B =⏎    let w = 1 | loses `let a = 0 in`
@@ -2570,7 +2388,6 @@ nested | 0 in | outer [<A>]⏎open System | loses `[<A>]`
 nested | 0 in | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | 0 in | outer exception E | loses `let x = 1`
 nested | 0 in | outer module B = List | loses `let x = 1`
-nested | 0 in | outer open System | loses `let x = 1`
 nested | 0 in | outer type T = int | loses `let x = 1`
 nested | 0 in | same-line (*c*) module B = List | loses `let a = 0 in (*c*) module B = List`
 nested | 0 in | same-line (*c*) module B = List | loses `module B = List`
@@ -2579,9 +2396,7 @@ nested | 0 in | same-line (*c*) module B =⏎    let w = 1 | loses `let w = 1`
 nested | 0 in | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 nested | 0 in | same-line (*c*) type T = int | loses `let a = 0 in (*c*) type T = int`
 nested | 0 in | same-line (*c*) type T = int | loses `type T = int`
-nested | 0 in | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 nested | 0 in | same-line [<A>] exception E | loses `[<A>] exception E`
-nested | 0 in | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 nested | 0 in | same-line [<A>]⏎exception E | loses `[<A>]`
 nested | 0 in | same-line module B = List | loses `let a = 0 in module B = List`
 nested | 0 in | same-line module B = List | loses `module B = List`
@@ -2597,66 +2412,43 @@ nested | 0 type | between (*c*) module B =⏎    let w = 1 | loses `let w = 1`
 nested | 0 type | between (*c*) module B =⏎    let w = 1 | loses `module B =`
 nested | 0 type | between (*c*) open System | loses `type`
 nested | 0 type | between (*c*) type T = int | loses `type T = int`
-nested | 0 type | between ; exception E | loses `exception E`
 nested | 0 type | between ; exception E | loses `let x = 1`
-nested | 0 type | between ; exception E | loses `type`
-nested | 0 type | between ; let w = 1 | loses `let w = 1`
 nested | 0 type | between ; let w = 1 | loses `let x = 1`
-nested | 0 type | between ; let w = 1 | loses `type`
 nested | 0 type | between ; module B = List | loses `let x = 1`
-nested | 0 type | between ; module B = List | loses `module B = List`
-nested | 0 type | between ; module B = List | loses `type`
-nested | 0 type | between ; module B =⏎    let w = 1 | loses `let w = 1`
 nested | 0 type | between ; module B =⏎    let w = 1 | loses `let x = 1`
-nested | 0 type | between ; module B =⏎    let w = 1 | loses `module B =`
-nested | 0 type | between ; module B =⏎    let w = 1 | loses `type`
 nested | 0 type | between ; open System | loses `let x = 1`
-nested | 0 type | between ; open System | loses `open System`
-nested | 0 type | between ; open System | loses `type`
 nested | 0 type | between ; type T = int | loses `let x = 1`
-nested | 0 type | between ; type T = int | loses `type T = int`
-nested | 0 type | between ; type T = int | loses `type`
-nested | 0 type | between ; w | loses `type`
-nested | 0 type | between ; w | loses `w`
 nested | 0 type | between [<A>] exception E | loses `[<A>] exception E`
 nested | 0 type | between [<A>] exception E | loses `let x = 1`
-nested | 0 type | between [<A>] exception E | loses `type`
 nested | 0 type | between [<A>] let w = 1 | loses `[<A>] let w = 1`
 nested | 0 type | between [<A>] let w = 1 | loses `let x = 1`
-nested | 0 type | between [<A>] let w = 1 | loses `type`
 nested | 0 type | between [<A>] module B =⏎    let w = 1 | loses `[<A>] module B =`
 nested | 0 type | between [<A>] module B =⏎    let w = 1 | loses `let w = 1`
-nested | 0 type | between [<A>] module B =⏎    let w = 1 | loses `let x = 1`
-nested | 0 type | between [<A>] module B =⏎    let w = 1 | loses `type`
 nested | 0 type | between [<A>] type T = int | loses `[<A>] type T = int`
 nested | 0 type | between [<A>] type T = int | loses `let x = 1`
-nested | 0 type | between [<A>] type T = int | loses `type`
 nested | 0 type | between [<A>]⏎exception E | loses `[<A>]`
 nested | 0 type | between [<A>]⏎exception E | loses `let x = 1`
-nested | 0 type | between [<A>]⏎exception E | loses `type`
 nested | 0 type | between [<A>]⏎let w = 1 | loses `[<A>]`
 nested | 0 type | between [<A>]⏎let w = 1 | loses `let x = 1`
-nested | 0 type | between [<A>]⏎let w = 1 | loses `type`
 nested | 0 type | between [<A>]⏎module B =⏎    let w = 1 | loses `[<A>]`
-nested | 0 type | between [<A>]⏎module B =⏎    let w = 1 | loses `type`
+nested | 0 type | between [<A>]⏎module B =⏎    let w = 1 | loses `let w = 1`
+nested | 0 type | between [<A>]⏎module B =⏎    let w = 1 | loses `let x = 1`
 nested | 0 type | between [<A>]⏎type T = int | loses `[<A>]`
-nested | 0 type | between [<A>]⏎type T = int | loses `type`
+nested | 0 type | between [<A>]⏎type T = int | loses `let x = 1`
 nested | 0 type | between exception E | loses `exception E`
 nested | 0 type | between exception E | loses `let x = 1`
-nested | 0 type | between exception E | loses `type`
 nested | 0 type | between let w = 1 | loses `let w = 1`
 nested | 0 type | between let w = 1 | loses `let x = 1`
 nested | 0 type | between let w = 1 | loses `type`
+nested | 0 type | between module B = List | loses `let x = 1`
 nested | 0 type | between module B = List | loses `module B = List`
-nested | 0 type | between module B = List | loses `type`
+nested | 0 type | between module B =⏎    let w = 1 | loses `let w = 1`
+nested | 0 type | between module B =⏎    let w = 1 | loses `let x = 1`
 nested | 0 type | between module B =⏎    let w = 1 | loses `module B =`
-nested | 0 type | between module B =⏎    let w = 1 | loses `type`
 nested | 0 type | between open System | loses `let x = 1`
-nested | 0 type | between open System | loses `open System`
 nested | 0 type | between open System | loses `type`
+nested | 0 type | between type T = int | loses `let x = 1`
 nested | 0 type | between type T = int | loses `type T = int`
-nested | 0 type | between type T = int | loses `type`
-nested | 0 type | between w | loses `type`
 nested | 0 type | body (*c*) exception E | loses `exception E`
 nested | 0 type | body (*c*) let w = 1 | loses `type`
 nested | 0 type | body (*c*) module B = List | loses `module B = List`
@@ -2814,8 +2606,6 @@ nested | 0 type | same-line open System | loses `type open System`
 nested | 0 type | same-line type T = int | loses `type T = int`
 nested | 0 type | same-line type T = int | loses `type type T = int`
 nested | 0 type | same-line w | loses `type w`
-nested | 0 with | between (*c*) module B =⏎    let w = 1 | loses `let w = 1`
-nested | 0 with | body (*c*) module B =⏎    let w = 1 | loses `let w = 1`
 nested | 0 with | deeper [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 nested | 0 with | same-line [<A>]⏎exception E | loses `exception E`
 nested | 0 with | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -2872,7 +2662,6 @@ nested | 0 } | outer [<A>]⏎open System | loses `[<A>]`
 nested | 0 } | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | 0 } | outer exception E | loses `let x = 1`
 nested | 0 } | outer module B = List | loses `let x = 1`
-nested | 0 } | outer open System | loses `let x = 1`
 nested | 0 } | outer type T = int | loses `let x = 1`
 nested | <@ 0 ) | between (*c*) exception E | loses `let z = 3`
 nested | <@ 0 ) | between (*c*) let w = 1 | loses `let x = 1`
@@ -3732,8 +3521,6 @@ nested | <@ 0 else 1 | between let w = 1 | loses `let z = 3`
 nested | <@ 0 else 1 | between module B = List | loses `let x = 1`
 nested | <@ 0 else 1 | between module B = List | loses `let z = 3`
 nested | <@ 0 else 1 | between module B = List | loses `module B = List`
-nested | <@ 0 else 1 | between module B =⏎    let w = 1 | loses `let x = 1`
-nested | <@ 0 else 1 | between module B =⏎    let w = 1 | loses `let z = 3`
 nested | <@ 0 else 1 | between module B =⏎    let w = 1 | loses `module B =`
 nested | <@ 0 else 1 | between open System | loses `let x = 1`
 nested | <@ 0 else 1 | between open System | loses `let z = 3`
@@ -3793,8 +3580,6 @@ nested | <@ 0 else 1 | body [<A>]⏎let w = 1 | loses `let x = 1`
 nested | <@ 0 else 1 | body [<A>]⏎let w = 1 | loses `let z = 3`
 nested | <@ 0 else 1 | body [<A>]⏎module B = List | loses `let x = 1`
 nested | <@ 0 else 1 | body [<A>]⏎module B = List | loses `let z = 3`
-nested | <@ 0 else 1 | body [<A>]⏎module B =⏎    let w = 1 | loses `let x = 1`
-nested | <@ 0 else 1 | body [<A>]⏎module B =⏎    let w = 1 | loses `let z = 3`
 nested | <@ 0 else 1 | body [<A>]⏎type T = int | loses `let x = 1`
 nested | <@ 0 else 1 | body [<A>]⏎type T = int | loses `let z = 3`
 nested | <@ 0 else 1 | body exception E | loses `exception E`
@@ -3861,8 +3646,6 @@ nested | <@ 0 else 1 | deeper [<A>]⏎let w = 1 | loses `let x = 1`
 nested | <@ 0 else 1 | deeper [<A>]⏎let w = 1 | loses `let z = 3`
 nested | <@ 0 else 1 | deeper [<A>]⏎module B = List | loses `let x = 1`
 nested | <@ 0 else 1 | deeper [<A>]⏎module B = List | loses `let z = 3`
-nested | <@ 0 else 1 | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let x = 1`
-nested | <@ 0 else 1 | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let z = 3`
 nested | <@ 0 else 1 | deeper [<A>]⏎type T = int | loses `let x = 1`
 nested | <@ 0 else 1 | deeper [<A>]⏎type T = int | loses `let z = 3`
 nested | <@ 0 else 1 | deeper exception E | loses `exception E`
@@ -4388,7 +4171,6 @@ nested | <@ 0 in | outer [<A>]⏎open System | loses `[<A>]`
 nested | <@ 0 in | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | <@ 0 in | outer exception E | loses `let x = 1`
 nested | <@ 0 in | outer module B = List | loses `let x = 1`
-nested | <@ 0 in | outer open System | loses `let x = 1`
 nested | <@ 0 in | outer type T = int | loses `let x = 1`
 nested | <@ 0 in | same-line (*c*) module B = List | loses `let a = <@ 0 in (*c*) module B = List`
 nested | <@ 0 in | same-line (*c*) module B = List | loses `module B = List`
@@ -4397,9 +4179,7 @@ nested | <@ 0 in | same-line (*c*) module B =⏎    let w = 1 | loses `let w = 1
 nested | <@ 0 in | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 nested | <@ 0 in | same-line (*c*) type T = int | loses `let a = <@ 0 in (*c*) type T = int`
 nested | <@ 0 in | same-line (*c*) type T = int | loses `type T = int`
-nested | <@ 0 in | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 nested | <@ 0 in | same-line [<A>] exception E | loses `[<A>] exception E`
-nested | <@ 0 in | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 nested | <@ 0 in | same-line [<A>]⏎exception E | loses `[<A>]`
 nested | <@ 0 in | same-line module B = List | loses `let a = <@ 0 in module B = List`
 nested | <@ 0 in | same-line module B = List | loses `module B = List`
@@ -4859,21 +4639,9 @@ nested | <@ 0 type | same-line open System | loses `type open System`
 nested | <@ 0 type | same-line type T = int | loses `type T = int`
 nested | <@ 0 type | same-line type T = int | loses `type type T = int`
 nested | <@ 0 type | same-line w | loses `type w`
-nested | <@ 0 with | between (*c*) exception E | loses `let a = <@ 0 with`
-nested | <@ 0 with | between (*c*) exception E | loses `let x = 1`
-nested | <@ 0 with | between (*c*) exception E | loses `let z = 3`
-nested | <@ 0 with | between (*c*) module B = List | loses `let a = <@ 0 with`
 nested | <@ 0 with | between (*c*) module B = List | loses `module B = List`
-nested | <@ 0 with | between (*c*) module B =⏎    let w = 1 | loses `let a = <@ 0 with`
 nested | <@ 0 with | between (*c*) module B =⏎    let w = 1 | loses `module B =`
-nested | <@ 0 with | between (*c*) open System | loses `let a = <@ 0 with`
-nested | <@ 0 with | between (*c*) open System | loses `let x = 1`
-nested | <@ 0 with | between (*c*) open System | loses `let z = 3`
-nested | <@ 0 with | between (*c*) type T = int | loses `let a = <@ 0 with`
 nested | <@ 0 with | between (*c*) type T = int | loses `type T = int`
-nested | <@ 0 with | between (*c*) w | loses `let a = <@ 0 with`
-nested | <@ 0 with | between (*c*) w | loses `let x = 1`
-nested | <@ 0 with | between (*c*) w | loses `let z = 3`
 nested | <@ 0 with | between ; exception E | loses `let z = 3`
 nested | <@ 0 with | between ; let w = 1 | loses `let x = 1`
 nested | <@ 0 with | between ; let w = 1 | loses `let z = 3`
@@ -4924,21 +4692,9 @@ nested | <@ 0 with | between type T = int | loses `let x = 1`
 nested | <@ 0 with | between type T = int | loses `let z = 3`
 nested | <@ 0 with | between type T = int | loses `type T = int`
 nested | <@ 0 with | between w | loses `let z = 3`
-nested | <@ 0 with | body (*c*) exception E | loses `let a = <@ 0 with`
-nested | <@ 0 with | body (*c*) exception E | loses `let x = 1`
-nested | <@ 0 with | body (*c*) exception E | loses `let z = 3`
-nested | <@ 0 with | body (*c*) module B = List | loses `let a = <@ 0 with`
 nested | <@ 0 with | body (*c*) module B = List | loses `module B = List`
-nested | <@ 0 with | body (*c*) module B =⏎    let w = 1 | loses `let a = <@ 0 with`
 nested | <@ 0 with | body (*c*) module B =⏎    let w = 1 | loses `module B =`
-nested | <@ 0 with | body (*c*) open System | loses `let a = <@ 0 with`
-nested | <@ 0 with | body (*c*) open System | loses `let x = 1`
-nested | <@ 0 with | body (*c*) open System | loses `let z = 3`
-nested | <@ 0 with | body (*c*) type T = int | loses `let a = <@ 0 with`
 nested | <@ 0 with | body (*c*) type T = int | loses `type T = int`
-nested | <@ 0 with | body (*c*) w | loses `let a = <@ 0 with`
-nested | <@ 0 with | body (*c*) w | loses `let x = 1`
-nested | <@ 0 with | body (*c*) w | loses `let z = 3`
 nested | <@ 0 with | body ; exception E | loses `let z = 3`
 nested | <@ 0 with | body ; let w = 1 | loses `let x = 1`
 nested | <@ 0 with | body ; let w = 1 | loses `let z = 3`
@@ -4977,101 +4733,27 @@ nested | <@ 0 with | body module B =⏎    let w = 1 | loses `module B =`
 nested | <@ 0 with | body open System | loses `let z = 3`
 nested | <@ 0 with | body type T = int | loses `type T = int`
 nested | <@ 0 with | body w | loses `let z = 3`
-nested | <@ 0 with | deeper (*c*) exception E | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper (*c*) exception E | loses `let x = 1`
-nested | <@ 0 with | deeper (*c*) exception E | loses `let z = 3`
-nested | <@ 0 with | deeper (*c*) module B = List | loses `let a = <@ 0 with`
 nested | <@ 0 with | deeper (*c*) module B = List | loses `module B = List`
-nested | <@ 0 with | deeper (*c*) module B =⏎    let w = 1 | loses `let a = <@ 0 with`
 nested | <@ 0 with | deeper (*c*) module B =⏎    let w = 1 | loses `module B =`
-nested | <@ 0 with | deeper (*c*) open System | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper (*c*) open System | loses `let x = 1`
-nested | <@ 0 with | deeper (*c*) open System | loses `let z = 3`
-nested | <@ 0 with | deeper (*c*) type T = int | loses `let a = <@ 0 with`
 nested | <@ 0 with | deeper (*c*) type T = int | loses `type T = int`
-nested | <@ 0 with | deeper (*c*) w | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper (*c*) w | loses `let x = 1`
-nested | <@ 0 with | deeper (*c*) w | loses `let z = 3`
-nested | <@ 0 with | deeper ; exception E | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper ; exception E | loses `let x = 1`
-nested | <@ 0 with | deeper ; exception E | loses `let z = 3`
-nested | <@ 0 with | deeper ; let w = 1 | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper ; let w = 1 | loses `let x = 1`
-nested | <@ 0 with | deeper ; let w = 1 | loses `let z = 3`
-nested | <@ 0 with | deeper ; module B = List | loses `let a = <@ 0 with`
 nested | <@ 0 with | deeper ; module B = List | loses `module B = List`
 nested | <@ 0 with | deeper ; module B =⏎    let w = 1 | loses `let w = 1`
 nested | <@ 0 with | deeper ; module B =⏎    let w = 1 | loses `module B =`
-nested | <@ 0 with | deeper ; open System | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper ; open System | loses `let x = 1`
-nested | <@ 0 with | deeper ; open System | loses `let z = 3`
-nested | <@ 0 with | deeper ; type T = int | loses `let a = <@ 0 with`
 nested | <@ 0 with | deeper ; type T = int | loses `type T = int`
-nested | <@ 0 with | deeper ; w | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper ; w | loses `let x = 1`
-nested | <@ 0 with | deeper ; w | loses `let z = 3`
-nested | <@ 0 with | deeper [<A>] exception E | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper [<A>] exception E | loses `let x = 1`
-nested | <@ 0 with | deeper [<A>] exception E | loses `let z = 3`
-nested | <@ 0 with | deeper [<A>] let w = 1 | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper [<A>] let w = 1 | loses `let x = 1`
-nested | <@ 0 with | deeper [<A>] let w = 1 | loses `let z = 3`
-nested | <@ 0 with | deeper [<A>] module B = List | loses `let a = <@ 0 with`
 nested | <@ 0 with | deeper [<A>] module B = List | loses `module B = List`
 nested | <@ 0 with | deeper [<A>] module B =⏎    let w = 1 | loses `module B =`
-nested | <@ 0 with | deeper [<A>] open System | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper [<A>] open System | loses `let x = 1`
-nested | <@ 0 with | deeper [<A>] open System | loses `let z = 3`
-nested | <@ 0 with | deeper [<A>] type T = int | loses `let a = <@ 0 with`
 nested | <@ 0 with | deeper [<A>] type T = int | loses `type T = int`
-nested | <@ 0 with | deeper [<A>] w | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper [<A>] w | loses `let x = 1`
-nested | <@ 0 with | deeper [<A>] w | loses `let z = 3`
-nested | <@ 0 with | deeper [<A>]⏎exception E | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper [<A>]⏎exception E | loses `let x = 1`
-nested | <@ 0 with | deeper [<A>]⏎exception E | loses `let z = 3`
-nested | <@ 0 with | deeper [<A>]⏎module B = List | loses `let a = <@ 0 with`
 nested | <@ 0 with | deeper [<A>]⏎module B = List | loses `module B = List`
 nested | <@ 0 with | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let w = 1`
 nested | <@ 0 with | deeper [<A>]⏎module B =⏎    let w = 1 | loses `module B =`
-nested | <@ 0 with | deeper [<A>]⏎open System | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper [<A>]⏎open System | loses `let x = 1`
-nested | <@ 0 with | deeper [<A>]⏎open System | loses `let z = 3`
-nested | <@ 0 with | deeper [<A>]⏎type T = int | loses `let a = <@ 0 with`
 nested | <@ 0 with | deeper [<A>]⏎type T = int | loses `type T = int`
-nested | <@ 0 with | deeper [<A>]⏎w | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper [<A>]⏎w | loses `let x = 1`
-nested | <@ 0 with | deeper [<A>]⏎w | loses `let z = 3`
-nested | <@ 0 with | deeper exception E | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper exception E | loses `let x = 1`
-nested | <@ 0 with | deeper exception E | loses `let z = 3`
-nested | <@ 0 with | deeper module B = List | loses `let a = <@ 0 with`
 nested | <@ 0 with | deeper module B = List | loses `module B = List`
 nested | <@ 0 with | deeper module B =⏎    let w = 1 | loses `let w = 1`
 nested | <@ 0 with | deeper module B =⏎    let w = 1 | loses `module B =`
-nested | <@ 0 with | deeper open System | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper open System | loses `let x = 1`
-nested | <@ 0 with | deeper open System | loses `let z = 3`
-nested | <@ 0 with | deeper type T = int | loses `let a = <@ 0 with`
 nested | <@ 0 with | deeper type T = int | loses `type T = int`
-nested | <@ 0 with | deeper w | loses `let a = <@ 0 with`
-nested | <@ 0 with | deeper w | loses `let x = 1`
-nested | <@ 0 with | deeper w | loses `let z = 3`
-nested | <@ 0 with | outer (*c*) exception E | loses `let a = <@ 0 with`
-nested | <@ 0 with | outer (*c*) exception E | loses `let x = 1`
-nested | <@ 0 with | outer (*c*) exception E | loses `let z = 3`
-nested | <@ 0 with | outer (*c*) module B = List | loses `let a = <@ 0 with`
 nested | <@ 0 with | outer (*c*) module B = List | loses `module B = List`
-nested | <@ 0 with | outer (*c*) module B =⏎    let w = 1 | loses `let a = <@ 0 with`
 nested | <@ 0 with | outer (*c*) module B =⏎    let w = 1 | loses `module B =`
-nested | <@ 0 with | outer (*c*) open System | loses `let a = <@ 0 with`
-nested | <@ 0 with | outer (*c*) open System | loses `let x = 1`
-nested | <@ 0 with | outer (*c*) open System | loses `let z = 3`
-nested | <@ 0 with | outer (*c*) type T = int | loses `let a = <@ 0 with`
 nested | <@ 0 with | outer (*c*) type T = int | loses `type T = int`
-nested | <@ 0 with | outer (*c*) w | loses `let a = <@ 0 with`
-nested | <@ 0 with | outer (*c*) w | loses `let x = 1`
-nested | <@ 0 with | outer (*c*) w | loses `let z = 3`
 nested | <@ 0 with | outer ; exception E | loses `let z = 3`
 nested | <@ 0 with | outer ; let w = 1 | loses `let x = 1`
 nested | <@ 0 with | outer ; let w = 1 | loses `let z = 3`
@@ -5119,88 +4801,20 @@ nested | <@ 0 with | outer type T = int | loses `let x = 1`
 nested | <@ 0 with | outer type T = int | loses `let z = 3`
 nested | <@ 0 with | outer type T = int | loses `type T = int`
 nested | <@ 0 with | outer w | loses `let z = 3`
-nested | <@ 0 with | same-line (*c*) exception E | loses `let a = <@ 0 with (*c*) exception E`
-nested | <@ 0 with | same-line (*c*) exception E | loses `let x = 1`
-nested | <@ 0 with | same-line (*c*) exception E | loses `let z = 3`
-nested | <@ 0 with | same-line (*c*) module B = List | loses `let a = <@ 0 with (*c*) module B = List`
 nested | <@ 0 with | same-line (*c*) module B = List | loses `module B = List`
-nested | <@ 0 with | same-line (*c*) module B =⏎    let w = 1 | loses `let a = <@ 0 with (*c*) module B =`
 nested | <@ 0 with | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
-nested | <@ 0 with | same-line (*c*) open System | loses `let a = <@ 0 with (*c*) open System`
-nested | <@ 0 with | same-line (*c*) open System | loses `let x = 1`
-nested | <@ 0 with | same-line (*c*) open System | loses `let z = 3`
-nested | <@ 0 with | same-line (*c*) type T = int | loses `let a = <@ 0 with (*c*) type T = int`
 nested | <@ 0 with | same-line (*c*) type T = int | loses `type T = int`
-nested | <@ 0 with | same-line (*c*) w | loses `let a = <@ 0 with (*c*) w`
-nested | <@ 0 with | same-line (*c*) w | loses `let x = 1`
-nested | <@ 0 with | same-line (*c*) w | loses `let z = 3`
-nested | <@ 0 with | same-line ; exception E | loses `let a = <@ 0 with ; exception E`
-nested | <@ 0 with | same-line ; exception E | loses `let x = 1`
-nested | <@ 0 with | same-line ; exception E | loses `let z = 3`
-nested | <@ 0 with | same-line ; let w = 1 | loses `let a = <@ 0 with ; let w = 1`
-nested | <@ 0 with | same-line ; let w = 1 | loses `let x = 1`
-nested | <@ 0 with | same-line ; let w = 1 | loses `let z = 3`
-nested | <@ 0 with | same-line ; module B = List | loses `let a = <@ 0 with ; module B = List`
 nested | <@ 0 with | same-line ; module B = List | loses `module B = List`
-nested | <@ 0 with | same-line ; module B =⏎    let w = 1 | loses `let a = <@ 0 with ; module B =`
 nested | <@ 0 with | same-line ; module B =⏎    let w = 1 | loses `module B =`
-nested | <@ 0 with | same-line ; open System | loses `let a = <@ 0 with ; open System`
-nested | <@ 0 with | same-line ; open System | loses `let x = 1`
-nested | <@ 0 with | same-line ; open System | loses `let z = 3`
-nested | <@ 0 with | same-line ; type T = int | loses `let a = <@ 0 with ; type T = int`
 nested | <@ 0 with | same-line ; type T = int | loses `type T = int`
-nested | <@ 0 with | same-line ; w | loses `let a = <@ 0 with ; w`
-nested | <@ 0 with | same-line ; w | loses `let x = 1`
-nested | <@ 0 with | same-line ; w | loses `let z = 3`
-nested | <@ 0 with | same-line [<A>] exception E | loses `let a = <@ 0 with [<A>] exception E`
-nested | <@ 0 with | same-line [<A>] exception E | loses `let x = 1`
-nested | <@ 0 with | same-line [<A>] exception E | loses `let z = 3`
-nested | <@ 0 with | same-line [<A>] let w = 1 | loses `let a = <@ 0 with [<A>] let w = 1`
-nested | <@ 0 with | same-line [<A>] let w = 1 | loses `let x = 1`
-nested | <@ 0 with | same-line [<A>] let w = 1 | loses `let z = 3`
-nested | <@ 0 with | same-line [<A>] module B = List | loses `let a = <@ 0 with [<A>] module B = List`
 nested | <@ 0 with | same-line [<A>] module B = List | loses `module B = List`
-nested | <@ 0 with | same-line [<A>] module B =⏎    let w = 1 | loses `let a = <@ 0 with [<A>] module B =`
 nested | <@ 0 with | same-line [<A>] module B =⏎    let w = 1 | loses `module B =`
-nested | <@ 0 with | same-line [<A>] open System | loses `let a = <@ 0 with [<A>] open System`
-nested | <@ 0 with | same-line [<A>] open System | loses `let x = 1`
-nested | <@ 0 with | same-line [<A>] open System | loses `let z = 3`
-nested | <@ 0 with | same-line [<A>] type T = int | loses `let a = <@ 0 with [<A>] type T = int`
 nested | <@ 0 with | same-line [<A>] type T = int | loses `type T = int`
-nested | <@ 0 with | same-line [<A>] w | loses `let a = <@ 0 with [<A>] w`
-nested | <@ 0 with | same-line [<A>] w | loses `let x = 1`
-nested | <@ 0 with | same-line [<A>] w | loses `let z = 3`
-nested | <@ 0 with | same-line [<A>]⏎exception E | loses `let x = 1`
-nested | <@ 0 with | same-line [<A>]⏎exception E | loses `let z = 3`
-nested | <@ 0 with | same-line [<A>]⏎let w = 1 | loses `let a = <@ 0 with [<A>]`
-nested | <@ 0 with | same-line [<A>]⏎let w = 1 | loses `let w = 1`
-nested | <@ 0 with | same-line [<A>]⏎let w = 1 | loses `let x = 1`
-nested | <@ 0 with | same-line [<A>]⏎let w = 1 | loses `let z = 3`
-nested | <@ 0 with | same-line [<A>]⏎module B = List | loses `let a = <@ 0 with [<A>]`
-nested | <@ 0 with | same-line [<A>]⏎module B = List | loses `module B = List`
-nested | <@ 0 with | same-line [<A>]⏎module B =⏎    let w = 1 | loses `let a = <@ 0 with [<A>]`
-nested | <@ 0 with | same-line [<A>]⏎module B =⏎    let w = 1 | loses `module B =`
-nested | <@ 0 with | same-line [<A>]⏎open System | loses `let x = 1`
-nested | <@ 0 with | same-line [<A>]⏎open System | loses `let z = 3`
-nested | <@ 0 with | same-line [<A>]⏎type T = int | loses `let a = <@ 0 with [<A>]`
-nested | <@ 0 with | same-line [<A>]⏎type T = int | loses `type T = int`
 nested | <@ 0 with | same-line [<A>]⏎w | loses `let x = 1`
 nested | <@ 0 with | same-line [<A>]⏎w | loses `let z = 3`
-nested | <@ 0 with | same-line exception E | loses `let a = <@ 0 with exception E`
-nested | <@ 0 with | same-line exception E | loses `let x = 1`
-nested | <@ 0 with | same-line exception E | loses `let z = 3`
-nested | <@ 0 with | same-line module B = List | loses `let a = <@ 0 with module B = List`
 nested | <@ 0 with | same-line module B = List | loses `module B = List`
-nested | <@ 0 with | same-line module B =⏎    let w = 1 | loses `let a = <@ 0 with module B =`
 nested | <@ 0 with | same-line module B =⏎    let w = 1 | loses `module B =`
-nested | <@ 0 with | same-line open System | loses `let a = <@ 0 with open System`
-nested | <@ 0 with | same-line open System | loses `let x = 1`
-nested | <@ 0 with | same-line open System | loses `let z = 3`
-nested | <@ 0 with | same-line type T = int | loses `let a = <@ 0 with type T = int`
 nested | <@ 0 with | same-line type T = int | loses `type T = int`
-nested | <@ 0 with | same-line w | loses `let a = <@ 0 with w`
-nested | <@ 0 with | same-line w | loses `let x = 1`
-nested | <@ 0 with | same-line w | loses `let z = 3`
 nested | <@ 0 } | between (*c*) exception E | loses `let z = 3`
 nested | <@ 0 } | between (*c*) let w = 1 | loses `let x = 1`
 nested | <@ 0 } | between (*c*) let w = 1 | loses `let z = 3`
@@ -6326,8 +5940,6 @@ nested | begin 0 else 1 | between let w = 1 | loses `let z = 3`
 nested | begin 0 else 1 | between module B = List | loses `let x = 1`
 nested | begin 0 else 1 | between module B = List | loses `let z = 3`
 nested | begin 0 else 1 | between module B = List | loses `module B = List`
-nested | begin 0 else 1 | between module B =⏎    let w = 1 | loses `let x = 1`
-nested | begin 0 else 1 | between module B =⏎    let w = 1 | loses `let z = 3`
 nested | begin 0 else 1 | between module B =⏎    let w = 1 | loses `module B =`
 nested | begin 0 else 1 | between open System | loses `let x = 1`
 nested | begin 0 else 1 | between open System | loses `let z = 3`
@@ -6387,8 +5999,6 @@ nested | begin 0 else 1 | body [<A>]⏎let w = 1 | loses `let x = 1`
 nested | begin 0 else 1 | body [<A>]⏎let w = 1 | loses `let z = 3`
 nested | begin 0 else 1 | body [<A>]⏎module B = List | loses `let x = 1`
 nested | begin 0 else 1 | body [<A>]⏎module B = List | loses `let z = 3`
-nested | begin 0 else 1 | body [<A>]⏎module B =⏎    let w = 1 | loses `let x = 1`
-nested | begin 0 else 1 | body [<A>]⏎module B =⏎    let w = 1 | loses `let z = 3`
 nested | begin 0 else 1 | body [<A>]⏎type T = int | loses `let x = 1`
 nested | begin 0 else 1 | body [<A>]⏎type T = int | loses `let z = 3`
 nested | begin 0 else 1 | body exception E | loses `exception E`
@@ -6455,8 +6065,6 @@ nested | begin 0 else 1 | deeper [<A>]⏎let w = 1 | loses `let x = 1`
 nested | begin 0 else 1 | deeper [<A>]⏎let w = 1 | loses `let z = 3`
 nested | begin 0 else 1 | deeper [<A>]⏎module B = List | loses `let x = 1`
 nested | begin 0 else 1 | deeper [<A>]⏎module B = List | loses `let z = 3`
-nested | begin 0 else 1 | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let x = 1`
-nested | begin 0 else 1 | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let z = 3`
 nested | begin 0 else 1 | deeper [<A>]⏎type T = int | loses `let x = 1`
 nested | begin 0 else 1 | deeper [<A>]⏎type T = int | loses `let z = 3`
 nested | begin 0 else 1 | deeper exception E | loses `exception E`
@@ -6652,16 +6260,16 @@ nested | begin 0 end | between [<A>]⏎exception E | loses `let x = 1`
 nested | begin 0 end | between [<A>]⏎let w = 1 | loses `[<A>]`
 nested | begin 0 end | between [<A>]⏎let w = 1 | loses `let x = 1`
 nested | begin 0 end | between [<A>]⏎module B =⏎    let w = 1 | loses `[<A>]`
+nested | begin 0 end | between [<A>]⏎module B =⏎    let w = 1 | loses `let x = 1`
 nested | begin 0 end | between [<A>]⏎type T = int | loses `[<A>]`
-nested | begin 0 end | between exception E | loses `exception E`
+nested | begin 0 end | between [<A>]⏎type T = int | loses `let x = 1`
 nested | begin 0 end | between exception E | loses `let x = 1`
 nested | begin 0 end | between let w = 1 | loses `let w = 1`
 nested | begin 0 end | between let w = 1 | loses `let x = 1`
-nested | begin 0 end | between module B = List | loses `module B = List`
-nested | begin 0 end | between module B =⏎    let w = 1 | loses `module B =`
+nested | begin 0 end | between module B = List | loses `let x = 1`
+nested | begin 0 end | between module B =⏎    let w = 1 | loses `let x = 1`
 nested | begin 0 end | between open System | loses `let x = 1`
-nested | begin 0 end | between open System | loses `open System`
-nested | begin 0 end | between type T = int | loses `type T = int`
+nested | begin 0 end | between type T = int | loses `let x = 1`
 nested | begin 0 end | body (*c*) module B =⏎    let w = 1 | loses `let w = 1`
 nested | begin 0 end | body (*c*) w | loses `let a = begin 0 end`
 nested | begin 0 end | body [<A>] module B =⏎    let w = 1 | loses `let w = 1`
@@ -6697,7 +6305,6 @@ nested | begin 0 end | outer [<A>]⏎open System | loses `[<A>]`
 nested | begin 0 end | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | begin 0 end | outer exception E | loses `let x = 1`
 nested | begin 0 end | outer module B = List | loses `let x = 1`
-nested | begin 0 end | outer open System | loses `let x = 1`
 nested | begin 0 end | outer type T = int | loses `let x = 1`
 nested | begin 0 end | same-line (*c*) module B = List | loses `module B = List`
 nested | begin 0 end | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
@@ -6793,7 +6400,6 @@ nested | begin 0 in | outer [<A>]⏎open System | loses `[<A>]`
 nested | begin 0 in | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | begin 0 in | outer exception E | loses `let x = 1`
 nested | begin 0 in | outer module B = List | loses `let x = 1`
-nested | begin 0 in | outer open System | loses `let x = 1`
 nested | begin 0 in | outer type T = int | loses `let x = 1`
 nested | begin 0 in | same-line (*c*) module B = List | loses `let a = begin 0 in (*c*) module B = List`
 nested | begin 0 in | same-line (*c*) module B = List | loses `module B = List`
@@ -6802,9 +6408,7 @@ nested | begin 0 in | same-line (*c*) module B =⏎    let w = 1 | loses `let w 
 nested | begin 0 in | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 nested | begin 0 in | same-line (*c*) type T = int | loses `let a = begin 0 in (*c*) type T = int`
 nested | begin 0 in | same-line (*c*) type T = int | loses `type T = int`
-nested | begin 0 in | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 nested | begin 0 in | same-line [<A>] exception E | loses `[<A>] exception E`
-nested | begin 0 in | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 nested | begin 0 in | same-line [<A>]⏎exception E | loses `[<A>]`
 nested | begin 0 in | same-line module B = List | loses `let a = begin 0 in module B = List`
 nested | begin 0 in | same-line module B = List | loses `module B = List`
@@ -7264,21 +6868,9 @@ nested | begin 0 type | same-line open System | loses `type open System`
 nested | begin 0 type | same-line type T = int | loses `type T = int`
 nested | begin 0 type | same-line type T = int | loses `type type T = int`
 nested | begin 0 type | same-line w | loses `type w`
-nested | begin 0 with | between (*c*) exception E | loses `let a = begin 0 with`
-nested | begin 0 with | between (*c*) exception E | loses `let x = 1`
-nested | begin 0 with | between (*c*) exception E | loses `let z = 3`
-nested | begin 0 with | between (*c*) module B = List | loses `let a = begin 0 with`
 nested | begin 0 with | between (*c*) module B = List | loses `module B = List`
-nested | begin 0 with | between (*c*) module B =⏎    let w = 1 | loses `let a = begin 0 with`
 nested | begin 0 with | between (*c*) module B =⏎    let w = 1 | loses `module B =`
-nested | begin 0 with | between (*c*) open System | loses `let a = begin 0 with`
-nested | begin 0 with | between (*c*) open System | loses `let x = 1`
-nested | begin 0 with | between (*c*) open System | loses `let z = 3`
-nested | begin 0 with | between (*c*) type T = int | loses `let a = begin 0 with`
 nested | begin 0 with | between (*c*) type T = int | loses `type T = int`
-nested | begin 0 with | between (*c*) w | loses `let a = begin 0 with`
-nested | begin 0 with | between (*c*) w | loses `let x = 1`
-nested | begin 0 with | between (*c*) w | loses `let z = 3`
 nested | begin 0 with | between ; exception E | loses `let z = 3`
 nested | begin 0 with | between ; let w = 1 | loses `let x = 1`
 nested | begin 0 with | between ; let w = 1 | loses `let z = 3`
@@ -7329,21 +6921,9 @@ nested | begin 0 with | between type T = int | loses `let x = 1`
 nested | begin 0 with | between type T = int | loses `let z = 3`
 nested | begin 0 with | between type T = int | loses `type T = int`
 nested | begin 0 with | between w | loses `let z = 3`
-nested | begin 0 with | body (*c*) exception E | loses `let a = begin 0 with`
-nested | begin 0 with | body (*c*) exception E | loses `let x = 1`
-nested | begin 0 with | body (*c*) exception E | loses `let z = 3`
-nested | begin 0 with | body (*c*) module B = List | loses `let a = begin 0 with`
 nested | begin 0 with | body (*c*) module B = List | loses `module B = List`
-nested | begin 0 with | body (*c*) module B =⏎    let w = 1 | loses `let a = begin 0 with`
 nested | begin 0 with | body (*c*) module B =⏎    let w = 1 | loses `module B =`
-nested | begin 0 with | body (*c*) open System | loses `let a = begin 0 with`
-nested | begin 0 with | body (*c*) open System | loses `let x = 1`
-nested | begin 0 with | body (*c*) open System | loses `let z = 3`
-nested | begin 0 with | body (*c*) type T = int | loses `let a = begin 0 with`
 nested | begin 0 with | body (*c*) type T = int | loses `type T = int`
-nested | begin 0 with | body (*c*) w | loses `let a = begin 0 with`
-nested | begin 0 with | body (*c*) w | loses `let x = 1`
-nested | begin 0 with | body (*c*) w | loses `let z = 3`
 nested | begin 0 with | body ; exception E | loses `let z = 3`
 nested | begin 0 with | body ; let w = 1 | loses `let x = 1`
 nested | begin 0 with | body ; let w = 1 | loses `let z = 3`
@@ -7382,101 +6962,27 @@ nested | begin 0 with | body module B =⏎    let w = 1 | loses `module B =`
 nested | begin 0 with | body open System | loses `let z = 3`
 nested | begin 0 with | body type T = int | loses `type T = int`
 nested | begin 0 with | body w | loses `let z = 3`
-nested | begin 0 with | deeper (*c*) exception E | loses `let a = begin 0 with`
-nested | begin 0 with | deeper (*c*) exception E | loses `let x = 1`
-nested | begin 0 with | deeper (*c*) exception E | loses `let z = 3`
-nested | begin 0 with | deeper (*c*) module B = List | loses `let a = begin 0 with`
 nested | begin 0 with | deeper (*c*) module B = List | loses `module B = List`
-nested | begin 0 with | deeper (*c*) module B =⏎    let w = 1 | loses `let a = begin 0 with`
 nested | begin 0 with | deeper (*c*) module B =⏎    let w = 1 | loses `module B =`
-nested | begin 0 with | deeper (*c*) open System | loses `let a = begin 0 with`
-nested | begin 0 with | deeper (*c*) open System | loses `let x = 1`
-nested | begin 0 with | deeper (*c*) open System | loses `let z = 3`
-nested | begin 0 with | deeper (*c*) type T = int | loses `let a = begin 0 with`
 nested | begin 0 with | deeper (*c*) type T = int | loses `type T = int`
-nested | begin 0 with | deeper (*c*) w | loses `let a = begin 0 with`
-nested | begin 0 with | deeper (*c*) w | loses `let x = 1`
-nested | begin 0 with | deeper (*c*) w | loses `let z = 3`
-nested | begin 0 with | deeper ; exception E | loses `let a = begin 0 with`
-nested | begin 0 with | deeper ; exception E | loses `let x = 1`
-nested | begin 0 with | deeper ; exception E | loses `let z = 3`
-nested | begin 0 with | deeper ; let w = 1 | loses `let a = begin 0 with`
-nested | begin 0 with | deeper ; let w = 1 | loses `let x = 1`
-nested | begin 0 with | deeper ; let w = 1 | loses `let z = 3`
-nested | begin 0 with | deeper ; module B = List | loses `let a = begin 0 with`
 nested | begin 0 with | deeper ; module B = List | loses `module B = List`
 nested | begin 0 with | deeper ; module B =⏎    let w = 1 | loses `let w = 1`
 nested | begin 0 with | deeper ; module B =⏎    let w = 1 | loses `module B =`
-nested | begin 0 with | deeper ; open System | loses `let a = begin 0 with`
-nested | begin 0 with | deeper ; open System | loses `let x = 1`
-nested | begin 0 with | deeper ; open System | loses `let z = 3`
-nested | begin 0 with | deeper ; type T = int | loses `let a = begin 0 with`
 nested | begin 0 with | deeper ; type T = int | loses `type T = int`
-nested | begin 0 with | deeper ; w | loses `let a = begin 0 with`
-nested | begin 0 with | deeper ; w | loses `let x = 1`
-nested | begin 0 with | deeper ; w | loses `let z = 3`
-nested | begin 0 with | deeper [<A>] exception E | loses `let a = begin 0 with`
-nested | begin 0 with | deeper [<A>] exception E | loses `let x = 1`
-nested | begin 0 with | deeper [<A>] exception E | loses `let z = 3`
-nested | begin 0 with | deeper [<A>] let w = 1 | loses `let a = begin 0 with`
-nested | begin 0 with | deeper [<A>] let w = 1 | loses `let x = 1`
-nested | begin 0 with | deeper [<A>] let w = 1 | loses `let z = 3`
-nested | begin 0 with | deeper [<A>] module B = List | loses `let a = begin 0 with`
 nested | begin 0 with | deeper [<A>] module B = List | loses `module B = List`
 nested | begin 0 with | deeper [<A>] module B =⏎    let w = 1 | loses `module B =`
-nested | begin 0 with | deeper [<A>] open System | loses `let a = begin 0 with`
-nested | begin 0 with | deeper [<A>] open System | loses `let x = 1`
-nested | begin 0 with | deeper [<A>] open System | loses `let z = 3`
-nested | begin 0 with | deeper [<A>] type T = int | loses `let a = begin 0 with`
 nested | begin 0 with | deeper [<A>] type T = int | loses `type T = int`
-nested | begin 0 with | deeper [<A>] w | loses `let a = begin 0 with`
-nested | begin 0 with | deeper [<A>] w | loses `let x = 1`
-nested | begin 0 with | deeper [<A>] w | loses `let z = 3`
-nested | begin 0 with | deeper [<A>]⏎exception E | loses `let a = begin 0 with`
-nested | begin 0 with | deeper [<A>]⏎exception E | loses `let x = 1`
-nested | begin 0 with | deeper [<A>]⏎exception E | loses `let z = 3`
-nested | begin 0 with | deeper [<A>]⏎module B = List | loses `let a = begin 0 with`
 nested | begin 0 with | deeper [<A>]⏎module B = List | loses `module B = List`
 nested | begin 0 with | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let w = 1`
 nested | begin 0 with | deeper [<A>]⏎module B =⏎    let w = 1 | loses `module B =`
-nested | begin 0 with | deeper [<A>]⏎open System | loses `let a = begin 0 with`
-nested | begin 0 with | deeper [<A>]⏎open System | loses `let x = 1`
-nested | begin 0 with | deeper [<A>]⏎open System | loses `let z = 3`
-nested | begin 0 with | deeper [<A>]⏎type T = int | loses `let a = begin 0 with`
 nested | begin 0 with | deeper [<A>]⏎type T = int | loses `type T = int`
-nested | begin 0 with | deeper [<A>]⏎w | loses `let a = begin 0 with`
-nested | begin 0 with | deeper [<A>]⏎w | loses `let x = 1`
-nested | begin 0 with | deeper [<A>]⏎w | loses `let z = 3`
-nested | begin 0 with | deeper exception E | loses `let a = begin 0 with`
-nested | begin 0 with | deeper exception E | loses `let x = 1`
-nested | begin 0 with | deeper exception E | loses `let z = 3`
-nested | begin 0 with | deeper module B = List | loses `let a = begin 0 with`
 nested | begin 0 with | deeper module B = List | loses `module B = List`
 nested | begin 0 with | deeper module B =⏎    let w = 1 | loses `let w = 1`
 nested | begin 0 with | deeper module B =⏎    let w = 1 | loses `module B =`
-nested | begin 0 with | deeper open System | loses `let a = begin 0 with`
-nested | begin 0 with | deeper open System | loses `let x = 1`
-nested | begin 0 with | deeper open System | loses `let z = 3`
-nested | begin 0 with | deeper type T = int | loses `let a = begin 0 with`
 nested | begin 0 with | deeper type T = int | loses `type T = int`
-nested | begin 0 with | deeper w | loses `let a = begin 0 with`
-nested | begin 0 with | deeper w | loses `let x = 1`
-nested | begin 0 with | deeper w | loses `let z = 3`
-nested | begin 0 with | outer (*c*) exception E | loses `let a = begin 0 with`
-nested | begin 0 with | outer (*c*) exception E | loses `let x = 1`
-nested | begin 0 with | outer (*c*) exception E | loses `let z = 3`
-nested | begin 0 with | outer (*c*) module B = List | loses `let a = begin 0 with`
 nested | begin 0 with | outer (*c*) module B = List | loses `module B = List`
-nested | begin 0 with | outer (*c*) module B =⏎    let w = 1 | loses `let a = begin 0 with`
 nested | begin 0 with | outer (*c*) module B =⏎    let w = 1 | loses `module B =`
-nested | begin 0 with | outer (*c*) open System | loses `let a = begin 0 with`
-nested | begin 0 with | outer (*c*) open System | loses `let x = 1`
-nested | begin 0 with | outer (*c*) open System | loses `let z = 3`
-nested | begin 0 with | outer (*c*) type T = int | loses `let a = begin 0 with`
 nested | begin 0 with | outer (*c*) type T = int | loses `type T = int`
-nested | begin 0 with | outer (*c*) w | loses `let a = begin 0 with`
-nested | begin 0 with | outer (*c*) w | loses `let x = 1`
-nested | begin 0 with | outer (*c*) w | loses `let z = 3`
 nested | begin 0 with | outer ; exception E | loses `let z = 3`
 nested | begin 0 with | outer ; let w = 1 | loses `let x = 1`
 nested | begin 0 with | outer ; let w = 1 | loses `let z = 3`
@@ -7524,88 +7030,20 @@ nested | begin 0 with | outer type T = int | loses `let x = 1`
 nested | begin 0 with | outer type T = int | loses `let z = 3`
 nested | begin 0 with | outer type T = int | loses `type T = int`
 nested | begin 0 with | outer w | loses `let z = 3`
-nested | begin 0 with | same-line (*c*) exception E | loses `let a = begin 0 with (*c*) exception E`
-nested | begin 0 with | same-line (*c*) exception E | loses `let x = 1`
-nested | begin 0 with | same-line (*c*) exception E | loses `let z = 3`
-nested | begin 0 with | same-line (*c*) module B = List | loses `let a = begin 0 with (*c*) module B = List`
 nested | begin 0 with | same-line (*c*) module B = List | loses `module B = List`
-nested | begin 0 with | same-line (*c*) module B =⏎    let w = 1 | loses `let a = begin 0 with (*c*) module B =`
 nested | begin 0 with | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
-nested | begin 0 with | same-line (*c*) open System | loses `let a = begin 0 with (*c*) open System`
-nested | begin 0 with | same-line (*c*) open System | loses `let x = 1`
-nested | begin 0 with | same-line (*c*) open System | loses `let z = 3`
-nested | begin 0 with | same-line (*c*) type T = int | loses `let a = begin 0 with (*c*) type T = int`
 nested | begin 0 with | same-line (*c*) type T = int | loses `type T = int`
-nested | begin 0 with | same-line (*c*) w | loses `let a = begin 0 with (*c*) w`
-nested | begin 0 with | same-line (*c*) w | loses `let x = 1`
-nested | begin 0 with | same-line (*c*) w | loses `let z = 3`
-nested | begin 0 with | same-line ; exception E | loses `let a = begin 0 with ; exception E`
-nested | begin 0 with | same-line ; exception E | loses `let x = 1`
-nested | begin 0 with | same-line ; exception E | loses `let z = 3`
-nested | begin 0 with | same-line ; let w = 1 | loses `let a = begin 0 with ; let w = 1`
-nested | begin 0 with | same-line ; let w = 1 | loses `let x = 1`
-nested | begin 0 with | same-line ; let w = 1 | loses `let z = 3`
-nested | begin 0 with | same-line ; module B = List | loses `let a = begin 0 with ; module B = List`
 nested | begin 0 with | same-line ; module B = List | loses `module B = List`
-nested | begin 0 with | same-line ; module B =⏎    let w = 1 | loses `let a = begin 0 with ; module B =`
 nested | begin 0 with | same-line ; module B =⏎    let w = 1 | loses `module B =`
-nested | begin 0 with | same-line ; open System | loses `let a = begin 0 with ; open System`
-nested | begin 0 with | same-line ; open System | loses `let x = 1`
-nested | begin 0 with | same-line ; open System | loses `let z = 3`
-nested | begin 0 with | same-line ; type T = int | loses `let a = begin 0 with ; type T = int`
 nested | begin 0 with | same-line ; type T = int | loses `type T = int`
-nested | begin 0 with | same-line ; w | loses `let a = begin 0 with ; w`
-nested | begin 0 with | same-line ; w | loses `let x = 1`
-nested | begin 0 with | same-line ; w | loses `let z = 3`
-nested | begin 0 with | same-line [<A>] exception E | loses `let a = begin 0 with [<A>] exception E`
-nested | begin 0 with | same-line [<A>] exception E | loses `let x = 1`
-nested | begin 0 with | same-line [<A>] exception E | loses `let z = 3`
-nested | begin 0 with | same-line [<A>] let w = 1 | loses `let a = begin 0 with [<A>] let w = 1`
-nested | begin 0 with | same-line [<A>] let w = 1 | loses `let x = 1`
-nested | begin 0 with | same-line [<A>] let w = 1 | loses `let z = 3`
-nested | begin 0 with | same-line [<A>] module B = List | loses `let a = begin 0 with [<A>] module B = List`
 nested | begin 0 with | same-line [<A>] module B = List | loses `module B = List`
-nested | begin 0 with | same-line [<A>] module B =⏎    let w = 1 | loses `let a = begin 0 with [<A>] module B =`
 nested | begin 0 with | same-line [<A>] module B =⏎    let w = 1 | loses `module B =`
-nested | begin 0 with | same-line [<A>] open System | loses `let a = begin 0 with [<A>] open System`
-nested | begin 0 with | same-line [<A>] open System | loses `let x = 1`
-nested | begin 0 with | same-line [<A>] open System | loses `let z = 3`
-nested | begin 0 with | same-line [<A>] type T = int | loses `let a = begin 0 with [<A>] type T = int`
 nested | begin 0 with | same-line [<A>] type T = int | loses `type T = int`
-nested | begin 0 with | same-line [<A>] w | loses `let a = begin 0 with [<A>] w`
-nested | begin 0 with | same-line [<A>] w | loses `let x = 1`
-nested | begin 0 with | same-line [<A>] w | loses `let z = 3`
-nested | begin 0 with | same-line [<A>]⏎exception E | loses `let x = 1`
-nested | begin 0 with | same-line [<A>]⏎exception E | loses `let z = 3`
-nested | begin 0 with | same-line [<A>]⏎let w = 1 | loses `let a = begin 0 with [<A>]`
-nested | begin 0 with | same-line [<A>]⏎let w = 1 | loses `let w = 1`
-nested | begin 0 with | same-line [<A>]⏎let w = 1 | loses `let x = 1`
-nested | begin 0 with | same-line [<A>]⏎let w = 1 | loses `let z = 3`
-nested | begin 0 with | same-line [<A>]⏎module B = List | loses `let a = begin 0 with [<A>]`
-nested | begin 0 with | same-line [<A>]⏎module B = List | loses `module B = List`
-nested | begin 0 with | same-line [<A>]⏎module B =⏎    let w = 1 | loses `let a = begin 0 with [<A>]`
-nested | begin 0 with | same-line [<A>]⏎module B =⏎    let w = 1 | loses `module B =`
-nested | begin 0 with | same-line [<A>]⏎open System | loses `let x = 1`
-nested | begin 0 with | same-line [<A>]⏎open System | loses `let z = 3`
-nested | begin 0 with | same-line [<A>]⏎type T = int | loses `let a = begin 0 with [<A>]`
-nested | begin 0 with | same-line [<A>]⏎type T = int | loses `type T = int`
 nested | begin 0 with | same-line [<A>]⏎w | loses `let x = 1`
 nested | begin 0 with | same-line [<A>]⏎w | loses `let z = 3`
-nested | begin 0 with | same-line exception E | loses `let a = begin 0 with exception E`
-nested | begin 0 with | same-line exception E | loses `let x = 1`
-nested | begin 0 with | same-line exception E | loses `let z = 3`
-nested | begin 0 with | same-line module B = List | loses `let a = begin 0 with module B = List`
 nested | begin 0 with | same-line module B = List | loses `module B = List`
-nested | begin 0 with | same-line module B =⏎    let w = 1 | loses `let a = begin 0 with module B =`
 nested | begin 0 with | same-line module B =⏎    let w = 1 | loses `module B =`
-nested | begin 0 with | same-line open System | loses `let a = begin 0 with open System`
-nested | begin 0 with | same-line open System | loses `let x = 1`
-nested | begin 0 with | same-line open System | loses `let z = 3`
-nested | begin 0 with | same-line type T = int | loses `let a = begin 0 with type T = int`
 nested | begin 0 with | same-line type T = int | loses `type T = int`
-nested | begin 0 with | same-line w | loses `let a = begin 0 with w`
-nested | begin 0 with | same-line w | loses `let x = 1`
-nested | begin 0 with | same-line w | loses `let z = 3`
 nested | begin 0 } | between (*c*) exception E | loses `let z = 3`
 nested | begin 0 } | between (*c*) let w = 1 | loses `let x = 1`
 nested | begin 0 } | between (*c*) let w = 1 | loses `let z = 3`
@@ -7969,7 +7407,6 @@ nested | fun x -> ) | outer [<A>]⏎open System | loses `[<A>]`
 nested | fun x -> ) | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | fun x -> ) | outer exception E | loses `let x = 1`
 nested | fun x -> ) | outer module B = List | loses `let x = 1`
-nested | fun x -> ) | outer open System | loses `let x = 1`
 nested | fun x -> ) | outer type T = int | loses `let x = 1`
 nested | fun x -> ) | same-line [<A>]⏎exception E | loses `exception E`
 nested | fun x -> ) | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -8074,7 +7511,6 @@ nested | fun x -> -> | outer [<A>]⏎open System | loses `[<A>]`
 nested | fun x -> -> | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | fun x -> -> | outer exception E | loses `let x = 1`
 nested | fun x -> -> | outer module B = List | loses `let x = 1`
-nested | fun x -> -> | outer open System | loses `let x = 1`
 nested | fun x -> -> | outer type T = int | loses `let x = 1`
 nested | fun x -> -> | same-line [<A>]⏎exception E | loses `exception E`
 nested | fun x -> -> | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -8179,7 +7615,6 @@ nested | fun x -> ] | outer [<A>]⏎open System | loses `[<A>]`
 nested | fun x -> ] | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | fun x -> ] | outer exception E | loses `let x = 1`
 nested | fun x -> ] | outer module B = List | loses `let x = 1`
-nested | fun x -> ] | outer open System | loses `let x = 1`
 nested | fun x -> ] | outer type T = int | loses `let x = 1`
 nested | fun x -> ] | same-line [<A>]⏎exception E | loses `exception E`
 nested | fun x -> ] | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -8189,9 +7624,7 @@ nested | fun x -> ] | same-line [<A>]⏎open System | loses `open System`
 nested | fun x -> ] | same-line [<A>]⏎type T = int | loses `type T = int`
 nested | fun x -> ] | same-line [<A>]⏎w | loses `let a = fun x -> ] [<A>]`
 nested | fun x -> else 1 | between (*c*) let w = 1 | loses `let w = 1`
-nested | fun x -> else 1 | between (*c*) module B =⏎    let w = 1 | loses `let w = 1`
 nested | fun x -> else 1 | body (*c*) let w = 1 | loses `let w = 1`
-nested | fun x -> else 1 | body (*c*) module B =⏎    let w = 1 | loses `let w = 1`
 nested | fun x -> else 1 | deeper ; exception E | loses `exception E`
 nested | fun x -> else 1 | deeper ; let w = 1 | loses `let w = 1`
 nested | fun x -> else 1 | deeper ; module B = List | loses `module B = List`
@@ -8200,7 +7633,6 @@ nested | fun x -> else 1 | deeper ; module B =⏎    let w = 1 | loses `module B
 nested | fun x -> else 1 | deeper ; open System | loses `open System`
 nested | fun x -> else 1 | deeper ; type T = int | loses `type T = int`
 nested | fun x -> else 1 | deeper ; w | loses `w`
-nested | fun x -> else 1 | deeper [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 nested | fun x -> else 1 | deeper let w = 1 | loses `let w = 1`
 nested | fun x -> else 1 | outer (*c*) let w = 1 | loses `let w = 1`
 nested | fun x -> else 1 | same-line (*c*) module B = List | loses `module B = List`
@@ -8312,7 +7744,6 @@ nested | fun x -> end | outer [<A>]⏎open System | loses `[<A>]`
 nested | fun x -> end | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | fun x -> end | outer exception E | loses `let x = 1`
 nested | fun x -> end | outer module B = List | loses `let x = 1`
-nested | fun x -> end | outer open System | loses `let x = 1`
 nested | fun x -> end | outer type T = int | loses `let x = 1`
 nested | fun x -> end | same-line [<A>]⏎exception E | loses `exception E`
 nested | fun x -> end | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -8406,7 +7837,6 @@ nested | fun x -> in | outer [<A>]⏎open System | loses `[<A>]`
 nested | fun x -> in | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | fun x -> in | outer exception E | loses `let x = 1`
 nested | fun x -> in | outer module B = List | loses `let x = 1`
-nested | fun x -> in | outer open System | loses `let x = 1`
 nested | fun x -> in | outer type T = int | loses `let x = 1`
 nested | fun x -> in | same-line (*c*) module B = List | loses `let a = fun x -> in (*c*) module B = List`
 nested | fun x -> in | same-line (*c*) module B = List | loses `module B = List`
@@ -8415,9 +7845,7 @@ nested | fun x -> in | same-line (*c*) module B =⏎    let w = 1 | loses `let w
 nested | fun x -> in | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 nested | fun x -> in | same-line (*c*) type T = int | loses `let a = fun x -> in (*c*) type T = int`
 nested | fun x -> in | same-line (*c*) type T = int | loses `type T = int`
-nested | fun x -> in | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 nested | fun x -> in | same-line [<A>] exception E | loses `[<A>] exception E`
-nested | fun x -> in | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 nested | fun x -> in | same-line [<A>]⏎exception E | loses `[<A>]`
 nested | fun x -> in | same-line module B = List | loses `let a = fun x -> in module B = List`
 nested | fun x -> in | same-line module B = List | loses `module B = List`
@@ -8655,7 +8083,6 @@ nested | fun x -> with | outer [<A>]⏎open System | loses `[<A>]`
 nested | fun x -> with | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | fun x -> with | outer exception E | loses `let x = 1`
 nested | fun x -> with | outer module B = List | loses `let x = 1`
-nested | fun x -> with | outer open System | loses `let x = 1`
 nested | fun x -> with | outer type T = int | loses `let x = 1`
 nested | fun x -> with | same-line (*c*) module B = List | loses `module B = List`
 nested | fun x -> with | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
@@ -8765,7 +8192,6 @@ nested | fun x -> } | outer [<A>]⏎open System | loses `[<A>]`
 nested | fun x -> } | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | fun x -> } | outer exception E | loses `let x = 1`
 nested | fun x -> } | outer module B = List | loses `let x = 1`
-nested | fun x -> } | outer open System | loses `let x = 1`
 nested | fun x -> } | outer type T = int | loses `let x = 1`
 nested | fun x -> } | same-line [<A>]⏎exception E | loses `exception E`
 nested | fun x -> } | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -8942,7 +8368,6 @@ nested | if 0 then -> | outer [<A>]⏎open System | loses `[<A>]`
 nested | if 0 then -> | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | if 0 then -> | outer exception E | loses `let x = 1`
 nested | if 0 then -> | outer module B = List | loses `let x = 1`
-nested | if 0 then -> | outer open System | loses `let x = 1`
 nested | if 0 then -> | outer type T = int | loses `let x = 1`
 nested | if 0 then -> | same-line [<A>]⏎exception E | loses `exception E`
 nested | if 0 then -> | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -9119,7 +8544,6 @@ nested | if 0 then else 1 | outer [<A>]⏎open System | loses `[<A>]`
 nested | if 0 then else 1 | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | if 0 then else 1 | outer exception E | loses `let x = 1`
 nested | if 0 then else 1 | outer module B = List | loses `let x = 1`
-nested | if 0 then else 1 | outer open System | loses `let x = 1`
 nested | if 0 then else 1 | outer type T = int | loses `let x = 1`
 nested | if 0 then else 1 | same-line [<A>] module B = List | loses `module B = List`
 nested | if 0 then else 1 | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
@@ -9288,7 +8712,6 @@ nested | if 0 then in | outer [<A>]⏎open System | loses `[<A>]`
 nested | if 0 then in | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | if 0 then in | outer exception E | loses `let x = 1`
 nested | if 0 then in | outer module B = List | loses `let x = 1`
-nested | if 0 then in | outer open System | loses `let x = 1`
 nested | if 0 then in | outer type T = int | loses `let x = 1`
 nested | if 0 then in | same-line (*c*) module B = List | loses `let a = if 0 then in (*c*) module B = List`
 nested | if 0 then in | same-line (*c*) module B = List | loses `module B = List`
@@ -9297,9 +8720,7 @@ nested | if 0 then in | same-line (*c*) module B =⏎    let w = 1 | loses `let 
 nested | if 0 then in | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 nested | if 0 then in | same-line (*c*) type T = int | loses `let a = if 0 then in (*c*) type T = int`
 nested | if 0 then in | same-line (*c*) type T = int | loses `type T = int`
-nested | if 0 then in | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 nested | if 0 then in | same-line [<A>] exception E | loses `[<A>] exception E`
-nested | if 0 then in | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 nested | if 0 then in | same-line [<A>]⏎exception E | loses `[<A>]`
 nested | if 0 then in | same-line module B = List | loses `let a = if 0 then in module B = List`
 nested | if 0 then in | same-line module B = List | loses `module B = List`
@@ -9357,7 +8778,6 @@ nested | if 0 then type | outer [<A>]⏎open System | loses `[<A>]`
 nested | if 0 then type | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | if 0 then type | outer exception E | loses `let x = 1`
 nested | if 0 then type | outer module B = List | loses `let x = 1`
-nested | if 0 then type | outer open System | loses `let x = 1`
 nested | if 0 then type | outer type T = int | loses `let x = 1`
 nested | if 0 then with | between (*c*) exception E | loses `exception E`
 nested | if 0 then with | between (*c*) let w = 1 | loses `let w = 1`
@@ -9588,7 +9008,6 @@ nested | match 0 with | _ -> ) | outer [<A>]⏎open System | loses `[<A>]`
 nested | match 0 with | _ -> ) | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | match 0 with | _ -> ) | outer exception E | loses `let x = 1`
 nested | match 0 with | _ -> ) | outer module B = List | loses `let x = 1`
-nested | match 0 with | _ -> ) | outer open System | loses `let x = 1`
 nested | match 0 with | _ -> ) | outer type T = int | loses `let x = 1`
 nested | match 0 with | _ -> ) | same-line [<A>]⏎exception E | loses `exception E`
 nested | match 0 with | _ -> ) | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -9696,7 +9115,6 @@ nested | match 0 with | _ -> -> | outer [<A>]⏎open System | loses `[<A>]`
 nested | match 0 with | _ -> -> | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | match 0 with | _ -> -> | outer exception E | loses `let x = 1`
 nested | match 0 with | _ -> -> | outer module B = List | loses `let x = 1`
-nested | match 0 with | _ -> -> | outer open System | loses `let x = 1`
 nested | match 0 with | _ -> -> | outer type T = int | loses `let x = 1`
 nested | match 0 with | _ -> -> | same-line [<A>]⏎exception E | loses `exception E`
 nested | match 0 with | _ -> -> | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -9804,7 +9222,6 @@ nested | match 0 with | _ -> ] | outer [<A>]⏎open System | loses `[<A>]`
 nested | match 0 with | _ -> ] | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | match 0 with | _ -> ] | outer exception E | loses `let x = 1`
 nested | match 0 with | _ -> ] | outer module B = List | loses `let x = 1`
-nested | match 0 with | _ -> ] | outer open System | loses `let x = 1`
 nested | match 0 with | _ -> ] | outer type T = int | loses `let x = 1`
 nested | match 0 with | _ -> ] | same-line [<A>]⏎exception E | loses `exception E`
 nested | match 0 with | _ -> ] | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -9814,7 +9231,6 @@ nested | match 0 with | _ -> ] | same-line [<A>]⏎open System | loses `open Sys
 nested | match 0 with | _ -> ] | same-line [<A>]⏎type T = int | loses `type T = int`
 nested | match 0 with | _ -> ] | same-line [<A>]⏎w | loses `let a = match 0 with | _ -> ] [<A>]`
 nested | match 0 with | _ -> else 1 | between (*c*) let w = 1 | loses `let w = 1`
-nested | match 0 with | _ -> else 1 | between (*c*) module B =⏎    let w = 1 | loses `let w = 1`
 nested | match 0 with | _ -> else 1 | between (*c*) w | loses `let a = match 0 with | _ -> else 1`
 nested | match 0 with | _ -> else 1 | between ; exception E | loses `let x = 1`
 nested | match 0 with | _ -> else 1 | between ; let w = 1 | loses `let x = 1`
@@ -9837,7 +9253,6 @@ nested | match 0 with | _ -> else 1 | between module B =⏎    let w = 1 | loses
 nested | match 0 with | _ -> else 1 | between open System | loses `let x = 1`
 nested | match 0 with | _ -> else 1 | between type T = int | loses `let x = 1`
 nested | match 0 with | _ -> else 1 | body (*c*) let w = 1 | loses `let w = 1`
-nested | match 0 with | _ -> else 1 | body (*c*) module B =⏎    let w = 1 | loses `let w = 1`
 nested | match 0 with | _ -> else 1 | body (*c*) w | loses `let a = match 0 with | _ -> else 1`
 nested | match 0 with | _ -> else 1 | body ; exception E | loses `exception E`
 nested | match 0 with | _ -> else 1 | body ; let w = 1 | loses `let w = 1`
@@ -9847,7 +9262,6 @@ nested | match 0 with | _ -> else 1 | body ; module B =⏎    let w = 1 | loses 
 nested | match 0 with | _ -> else 1 | body ; open System | loses `open System`
 nested | match 0 with | _ -> else 1 | body ; type T = int | loses `type T = int`
 nested | match 0 with | _ -> else 1 | body ; w | loses `w`
-nested | match 0 with | _ -> else 1 | body [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 nested | match 0 with | _ -> else 1 | body [<A>] open System | loses `[<A>] open System`
 nested | match 0 with | _ -> else 1 | body [<A>] w | loses `w`
 nested | match 0 with | _ -> else 1 | body [<A>]⏎open System | loses `[<A>]`
@@ -9861,7 +9275,6 @@ nested | match 0 with | _ -> else 1 | deeper ; module B =⏎    let w = 1 | lose
 nested | match 0 with | _ -> else 1 | deeper ; open System | loses `open System`
 nested | match 0 with | _ -> else 1 | deeper ; type T = int | loses `type T = int`
 nested | match 0 with | _ -> else 1 | deeper ; w | loses `w`
-nested | match 0 with | _ -> else 1 | deeper [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 nested | match 0 with | _ -> else 1 | deeper let w = 1 | loses `let w = 1`
 nested | match 0 with | _ -> else 1 | deeper w | loses `let a = match 0 with | _ -> else 1`
 nested | match 0 with | _ -> else 1 | outer (*c*) let w = 1 | loses `let w = 1`
@@ -9882,7 +9295,6 @@ nested | match 0 with | _ -> else 1 | outer [<A>]⏎open System | loses `[<A>]`
 nested | match 0 with | _ -> else 1 | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | match 0 with | _ -> else 1 | outer exception E | loses `let x = 1`
 nested | match 0 with | _ -> else 1 | outer module B = List | loses `let x = 1`
-nested | match 0 with | _ -> else 1 | outer open System | loses `let x = 1`
 nested | match 0 with | _ -> else 1 | outer type T = int | loses `let x = 1`
 nested | match 0 with | _ -> else 1 | same-line [<A>]⏎let w = 1 | loses `let w = 1`
 nested | match 0 with | _ -> else 1 | same-line [<A>]⏎w | loses `let a = match 0 with | _ -> else 1 [<A>]`
@@ -9985,7 +9397,6 @@ nested | match 0 with | _ -> end | outer [<A>]⏎open System | loses `[<A>]`
 nested | match 0 with | _ -> end | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | match 0 with | _ -> end | outer exception E | loses `let x = 1`
 nested | match 0 with | _ -> end | outer module B = List | loses `let x = 1`
-nested | match 0 with | _ -> end | outer open System | loses `let x = 1`
 nested | match 0 with | _ -> end | outer type T = int | loses `let x = 1`
 nested | match 0 with | _ -> end | same-line [<A>]⏎exception E | loses `exception E`
 nested | match 0 with | _ -> end | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -10079,7 +9490,6 @@ nested | match 0 with | _ -> in | outer [<A>]⏎open System | loses `[<A>]`
 nested | match 0 with | _ -> in | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | match 0 with | _ -> in | outer exception E | loses `let x = 1`
 nested | match 0 with | _ -> in | outer module B = List | loses `let x = 1`
-nested | match 0 with | _ -> in | outer open System | loses `let x = 1`
 nested | match 0 with | _ -> in | outer type T = int | loses `let x = 1`
 nested | match 0 with | _ -> in | same-line (*c*) module B = List | loses `let a = match 0 with | _ -> in (*c*) module B = List`
 nested | match 0 with | _ -> in | same-line (*c*) module B = List | loses `module B = List`
@@ -10088,9 +9498,7 @@ nested | match 0 with | _ -> in | same-line (*c*) module B =⏎    let w = 1 | l
 nested | match 0 with | _ -> in | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 nested | match 0 with | _ -> in | same-line (*c*) type T = int | loses `let a = match 0 with | _ -> in (*c*) type T = int`
 nested | match 0 with | _ -> in | same-line (*c*) type T = int | loses `type T = int`
-nested | match 0 with | _ -> in | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 nested | match 0 with | _ -> in | same-line [<A>] exception E | loses `[<A>] exception E`
-nested | match 0 with | _ -> in | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 nested | match 0 with | _ -> in | same-line [<A>]⏎exception E | loses `[<A>]`
 nested | match 0 with | _ -> in | same-line module B = List | loses `let a = match 0 with | _ -> in module B = List`
 nested | match 0 with | _ -> in | same-line module B = List | loses `module B = List`
@@ -10331,7 +9739,6 @@ nested | match 0 with | _ -> with | outer [<A>]⏎open System | loses `[<A>]`
 nested | match 0 with | _ -> with | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | match 0 with | _ -> with | outer exception E | loses `let x = 1`
 nested | match 0 with | _ -> with | outer module B = List | loses `let x = 1`
-nested | match 0 with | _ -> with | outer open System | loses `let x = 1`
 nested | match 0 with | _ -> with | outer type T = int | loses `let x = 1`
 nested | match 0 with | _ -> with | same-line (*c*) module B = List | loses `module B = List`
 nested | match 0 with | _ -> with | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
@@ -10450,7 +9857,6 @@ nested | match 0 with | _ -> } | outer [<A>]⏎open System | loses `[<A>]`
 nested | match 0 with | _ -> } | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | match 0 with | _ -> } | outer exception E | loses `let x = 1`
 nested | match 0 with | _ -> } | outer module B = List | loses `let x = 1`
-nested | match 0 with | _ -> } | outer open System | loses `let x = 1`
 nested | match 0 with | _ -> } | outer type T = int | loses `let x = 1`
 nested | match 0 with | _ -> } | same-line [<A>]⏎exception E | loses `exception E`
 nested | match 0 with | _ -> } | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -10555,7 +9961,6 @@ nested | try 0 with | _ -> ) | outer [<A>]⏎open System | loses `[<A>]`
 nested | try 0 with | _ -> ) | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | try 0 with | _ -> ) | outer exception E | loses `let x = 1`
 nested | try 0 with | _ -> ) | outer module B = List | loses `let x = 1`
-nested | try 0 with | _ -> ) | outer open System | loses `let x = 1`
 nested | try 0 with | _ -> ) | outer type T = int | loses `let x = 1`
 nested | try 0 with | _ -> ) | same-line [<A>]⏎exception E | loses `exception E`
 nested | try 0 with | _ -> ) | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -10660,7 +10065,6 @@ nested | try 0 with | _ -> -> | outer [<A>]⏎open System | loses `[<A>]`
 nested | try 0 with | _ -> -> | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | try 0 with | _ -> -> | outer exception E | loses `let x = 1`
 nested | try 0 with | _ -> -> | outer module B = List | loses `let x = 1`
-nested | try 0 with | _ -> -> | outer open System | loses `let x = 1`
 nested | try 0 with | _ -> -> | outer type T = int | loses `let x = 1`
 nested | try 0 with | _ -> -> | same-line [<A>]⏎exception E | loses `exception E`
 nested | try 0 with | _ -> -> | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -10765,7 +10169,6 @@ nested | try 0 with | _ -> ] | outer [<A>]⏎open System | loses `[<A>]`
 nested | try 0 with | _ -> ] | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | try 0 with | _ -> ] | outer exception E | loses `let x = 1`
 nested | try 0 with | _ -> ] | outer module B = List | loses `let x = 1`
-nested | try 0 with | _ -> ] | outer open System | loses `let x = 1`
 nested | try 0 with | _ -> ] | outer type T = int | loses `let x = 1`
 nested | try 0 with | _ -> ] | same-line [<A>]⏎exception E | loses `exception E`
 nested | try 0 with | _ -> ] | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -10775,7 +10178,6 @@ nested | try 0 with | _ -> ] | same-line [<A>]⏎open System | loses `open Syste
 nested | try 0 with | _ -> ] | same-line [<A>]⏎type T = int | loses `type T = int`
 nested | try 0 with | _ -> ] | same-line [<A>]⏎w | loses `let a = try 0 with | _ -> ] [<A>]`
 nested | try 0 with | _ -> else 1 | between (*c*) let w = 1 | loses `let w = 1`
-nested | try 0 with | _ -> else 1 | between (*c*) module B =⏎    let w = 1 | loses `let w = 1`
 nested | try 0 with | _ -> else 1 | between (*c*) w | loses `let a = try 0 with | _ -> else 1`
 nested | try 0 with | _ -> else 1 | between ; exception E | loses `let x = 1`
 nested | try 0 with | _ -> else 1 | between ; let w = 1 | loses `let x = 1`
@@ -10798,7 +10200,6 @@ nested | try 0 with | _ -> else 1 | between module B =⏎    let w = 1 | loses `
 nested | try 0 with | _ -> else 1 | between open System | loses `let x = 1`
 nested | try 0 with | _ -> else 1 | between type T = int | loses `let x = 1`
 nested | try 0 with | _ -> else 1 | body (*c*) let w = 1 | loses `let w = 1`
-nested | try 0 with | _ -> else 1 | body (*c*) module B =⏎    let w = 1 | loses `let w = 1`
 nested | try 0 with | _ -> else 1 | body (*c*) w | loses `let a = try 0 with | _ -> else 1`
 nested | try 0 with | _ -> else 1 | body ; exception E | loses `exception E`
 nested | try 0 with | _ -> else 1 | body ; let w = 1 | loses `let w = 1`
@@ -10808,7 +10209,6 @@ nested | try 0 with | _ -> else 1 | body ; module B =⏎    let w = 1 | loses `m
 nested | try 0 with | _ -> else 1 | body ; open System | loses `open System`
 nested | try 0 with | _ -> else 1 | body ; type T = int | loses `type T = int`
 nested | try 0 with | _ -> else 1 | body ; w | loses `w`
-nested | try 0 with | _ -> else 1 | body [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 nested | try 0 with | _ -> else 1 | body [<A>] open System | loses `[<A>] open System`
 nested | try 0 with | _ -> else 1 | body [<A>] w | loses `w`
 nested | try 0 with | _ -> else 1 | body [<A>]⏎open System | loses `[<A>]`
@@ -10822,7 +10222,6 @@ nested | try 0 with | _ -> else 1 | deeper ; module B =⏎    let w = 1 | loses 
 nested | try 0 with | _ -> else 1 | deeper ; open System | loses `open System`
 nested | try 0 with | _ -> else 1 | deeper ; type T = int | loses `type T = int`
 nested | try 0 with | _ -> else 1 | deeper ; w | loses `w`
-nested | try 0 with | _ -> else 1 | deeper [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 nested | try 0 with | _ -> else 1 | deeper let w = 1 | loses `let w = 1`
 nested | try 0 with | _ -> else 1 | deeper w | loses `let a = try 0 with | _ -> else 1`
 nested | try 0 with | _ -> else 1 | outer (*c*) let w = 1 | loses `let w = 1`
@@ -10843,7 +10242,6 @@ nested | try 0 with | _ -> else 1 | outer [<A>]⏎open System | loses `[<A>]`
 nested | try 0 with | _ -> else 1 | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | try 0 with | _ -> else 1 | outer exception E | loses `let x = 1`
 nested | try 0 with | _ -> else 1 | outer module B = List | loses `let x = 1`
-nested | try 0 with | _ -> else 1 | outer open System | loses `let x = 1`
 nested | try 0 with | _ -> else 1 | outer type T = int | loses `let x = 1`
 nested | try 0 with | _ -> else 1 | same-line [<A>]⏎let w = 1 | loses `let w = 1`
 nested | try 0 with | _ -> else 1 | same-line [<A>]⏎w | loses `let a = try 0 with | _ -> else 1 [<A>]`
@@ -10943,7 +10341,6 @@ nested | try 0 with | _ -> end | outer [<A>]⏎open System | loses `[<A>]`
 nested | try 0 with | _ -> end | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | try 0 with | _ -> end | outer exception E | loses `let x = 1`
 nested | try 0 with | _ -> end | outer module B = List | loses `let x = 1`
-nested | try 0 with | _ -> end | outer open System | loses `let x = 1`
 nested | try 0 with | _ -> end | outer type T = int | loses `let x = 1`
 nested | try 0 with | _ -> end | same-line [<A>]⏎exception E | loses `exception E`
 nested | try 0 with | _ -> end | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -11037,7 +10434,6 @@ nested | try 0 with | _ -> in | outer [<A>]⏎open System | loses `[<A>]`
 nested | try 0 with | _ -> in | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | try 0 with | _ -> in | outer exception E | loses `let x = 1`
 nested | try 0 with | _ -> in | outer module B = List | loses `let x = 1`
-nested | try 0 with | _ -> in | outer open System | loses `let x = 1`
 nested | try 0 with | _ -> in | outer type T = int | loses `let x = 1`
 nested | try 0 with | _ -> in | same-line (*c*) module B = List | loses `let a = try 0 with | _ -> in (*c*) module B = List`
 nested | try 0 with | _ -> in | same-line (*c*) module B = List | loses `module B = List`
@@ -11046,9 +10442,7 @@ nested | try 0 with | _ -> in | same-line (*c*) module B =⏎    let w = 1 | los
 nested | try 0 with | _ -> in | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 nested | try 0 with | _ -> in | same-line (*c*) type T = int | loses `let a = try 0 with | _ -> in (*c*) type T = int`
 nested | try 0 with | _ -> in | same-line (*c*) type T = int | loses `type T = int`
-nested | try 0 with | _ -> in | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 nested | try 0 with | _ -> in | same-line [<A>] exception E | loses `[<A>] exception E`
-nested | try 0 with | _ -> in | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 nested | try 0 with | _ -> in | same-line [<A>]⏎exception E | loses `[<A>]`
 nested | try 0 with | _ -> in | same-line module B = List | loses `let a = try 0 with | _ -> in module B = List`
 nested | try 0 with | _ -> in | same-line module B = List | loses `module B = List`
@@ -11306,7 +10700,6 @@ nested | try 0 with | _ -> with | outer [<A>]⏎open System | loses `[<A>]`
 nested | try 0 with | _ -> with | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | try 0 with | _ -> with | outer exception E | loses `let x = 1`
 nested | try 0 with | _ -> with | outer module B = List | loses `let x = 1`
-nested | try 0 with | _ -> with | outer open System | loses `let x = 1`
 nested | try 0 with | _ -> with | outer type T = int | loses `let x = 1`
 nested | try 0 with | _ -> with | same-line [<A>]⏎exception E | loses `exception E`
 nested | try 0 with | _ -> with | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -11411,7 +10804,6 @@ nested | try 0 with | _ -> } | outer [<A>]⏎open System | loses `[<A>]`
 nested | try 0 with | _ -> } | outer [<A>]⏎type T = int | loses `let x = 1`
 nested | try 0 with | _ -> } | outer exception E | loses `let x = 1`
 nested | try 0 with | _ -> } | outer module B = List | loses `let x = 1`
-nested | try 0 with | _ -> } | outer open System | loses `let x = 1`
 nested | try 0 with | _ -> } | outer type T = int | loses `let x = 1`
 nested | try 0 with | _ -> } | same-line [<A>]⏎exception E | loses `exception E`
 nested | try 0 with | _ -> } | same-line [<A>]⏎let w = 1 | loses `let w = 1`
@@ -11787,8 +11179,6 @@ top | (0 else 1 | body [<A>]⏎let w = 1 | loses `let x = 1`
 top | (0 else 1 | body [<A>]⏎let w = 1 | loses `let z = 3`
 top | (0 else 1 | body [<A>]⏎module B = List | loses `let x = 1`
 top | (0 else 1 | body [<A>]⏎module B = List | loses `let z = 3`
-top | (0 else 1 | body [<A>]⏎module B =⏎    let w = 1 | loses `let x = 1`
-top | (0 else 1 | body [<A>]⏎module B =⏎    let w = 1 | loses `let z = 3`
 top | (0 else 1 | body [<A>]⏎type T = int | loses `let x = 1`
 top | (0 else 1 | body [<A>]⏎type T = int | loses `let z = 3`
 top | (0 else 1 | body exception E | loses `exception E`
@@ -11839,8 +11229,6 @@ top | (0 else 1 | deeper [<A>]⏎let w = 1 | loses `let x = 1`
 top | (0 else 1 | deeper [<A>]⏎let w = 1 | loses `let z = 3`
 top | (0 else 1 | deeper [<A>]⏎module B = List | loses `let x = 1`
 top | (0 else 1 | deeper [<A>]⏎module B = List | loses `let z = 3`
-top | (0 else 1 | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let x = 1`
-top | (0 else 1 | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let z = 3`
 top | (0 else 1 | deeper [<A>]⏎type T = int | loses `let x = 1`
 top | (0 else 1 | deeper [<A>]⏎type T = int | loses `let z = 3`
 top | (0 else 1 | deeper exception E | loses `exception E`
@@ -12117,9 +11505,7 @@ top | (0 in | same-line (*c*) module B =⏎    let w = 1 | loses `let w = 1`
 top | (0 in | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 top | (0 in | same-line (*c*) type T = int | loses `let a = (0 in (*c*) type T = int`
 top | (0 in | same-line (*c*) type T = int | loses `type T = int`
-top | (0 in | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 top | (0 in | same-line [<A>] exception E | loses `[<A>] exception E`
-top | (0 in | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 top | (0 in | same-line [<A>]⏎exception E | loses `[<A>]`
 top | (0 in | same-line module B = List | loses `let a = (0 in module B = List`
 top | (0 in | same-line module B = List | loses `module B = List`
@@ -12348,21 +11734,9 @@ top | (0 type | same-line open System | loses `type open System`
 top | (0 type | same-line type T = int | loses `type T = int`
 top | (0 type | same-line type T = int | loses `type type T = int`
 top | (0 type | same-line w | loses `type w`
-top | (0 with | body (*c*) exception E | loses `let a = (0 with`
-top | (0 with | body (*c*) exception E | loses `let x = 1`
-top | (0 with | body (*c*) exception E | loses `let z = 3`
-top | (0 with | body (*c*) module B = List | loses `let a = (0 with`
 top | (0 with | body (*c*) module B = List | loses `module B = List`
-top | (0 with | body (*c*) module B =⏎    let w = 1 | loses `let a = (0 with`
 top | (0 with | body (*c*) module B =⏎    let w = 1 | loses `module B =`
-top | (0 with | body (*c*) open System | loses `let a = (0 with`
-top | (0 with | body (*c*) open System | loses `let x = 1`
-top | (0 with | body (*c*) open System | loses `let z = 3`
-top | (0 with | body (*c*) type T = int | loses `let a = (0 with`
 top | (0 with | body (*c*) type T = int | loses `type T = int`
-top | (0 with | body (*c*) w | loses `let a = (0 with`
-top | (0 with | body (*c*) w | loses `let x = 1`
-top | (0 with | body (*c*) w | loses `let z = 3`
 top | (0 with | body ; exception E | loses `let z = 3`
 top | (0 with | body ; let w = 1 | loses `let x = 1`
 top | (0 with | body ; let w = 1 | loses `let z = 3`
@@ -12401,163 +11775,36 @@ top | (0 with | body module B =⏎    let w = 1 | loses `module B =`
 top | (0 with | body open System | loses `let z = 3`
 top | (0 with | body type T = int | loses `type T = int`
 top | (0 with | body w | loses `let z = 3`
-top | (0 with | deeper (*c*) exception E | loses `let a = (0 with`
-top | (0 with | deeper (*c*) exception E | loses `let x = 1`
-top | (0 with | deeper (*c*) exception E | loses `let z = 3`
-top | (0 with | deeper (*c*) module B = List | loses `let a = (0 with`
 top | (0 with | deeper (*c*) module B = List | loses `module B = List`
-top | (0 with | deeper (*c*) module B =⏎    let w = 1 | loses `let a = (0 with`
 top | (0 with | deeper (*c*) module B =⏎    let w = 1 | loses `module B =`
-top | (0 with | deeper (*c*) open System | loses `let a = (0 with`
-top | (0 with | deeper (*c*) open System | loses `let x = 1`
-top | (0 with | deeper (*c*) open System | loses `let z = 3`
-top | (0 with | deeper (*c*) type T = int | loses `let a = (0 with`
 top | (0 with | deeper (*c*) type T = int | loses `type T = int`
-top | (0 with | deeper (*c*) w | loses `let a = (0 with`
-top | (0 with | deeper (*c*) w | loses `let x = 1`
-top | (0 with | deeper (*c*) w | loses `let z = 3`
-top | (0 with | deeper ; exception E | loses `let a = (0 with`
-top | (0 with | deeper ; exception E | loses `let x = 1`
-top | (0 with | deeper ; exception E | loses `let z = 3`
-top | (0 with | deeper ; let w = 1 | loses `let a = (0 with`
-top | (0 with | deeper ; let w = 1 | loses `let x = 1`
-top | (0 with | deeper ; let w = 1 | loses `let z = 3`
-top | (0 with | deeper ; module B = List | loses `let a = (0 with`
 top | (0 with | deeper ; module B = List | loses `module B = List`
 top | (0 with | deeper ; module B =⏎    let w = 1 | loses `let w = 1`
 top | (0 with | deeper ; module B =⏎    let w = 1 | loses `module B =`
-top | (0 with | deeper ; open System | loses `let a = (0 with`
-top | (0 with | deeper ; open System | loses `let x = 1`
-top | (0 with | deeper ; open System | loses `let z = 3`
-top | (0 with | deeper ; type T = int | loses `let a = (0 with`
 top | (0 with | deeper ; type T = int | loses `type T = int`
-top | (0 with | deeper ; w | loses `let a = (0 with`
-top | (0 with | deeper ; w | loses `let x = 1`
-top | (0 with | deeper ; w | loses `let z = 3`
-top | (0 with | deeper [<A>] exception E | loses `let a = (0 with`
-top | (0 with | deeper [<A>] exception E | loses `let x = 1`
-top | (0 with | deeper [<A>] exception E | loses `let z = 3`
-top | (0 with | deeper [<A>] let w = 1 | loses `let a = (0 with`
-top | (0 with | deeper [<A>] let w = 1 | loses `let x = 1`
-top | (0 with | deeper [<A>] let w = 1 | loses `let z = 3`
-top | (0 with | deeper [<A>] module B = List | loses `let a = (0 with`
 top | (0 with | deeper [<A>] module B = List | loses `module B = List`
 top | (0 with | deeper [<A>] module B =⏎    let w = 1 | loses `module B =`
-top | (0 with | deeper [<A>] open System | loses `let a = (0 with`
-top | (0 with | deeper [<A>] open System | loses `let x = 1`
-top | (0 with | deeper [<A>] open System | loses `let z = 3`
-top | (0 with | deeper [<A>] type T = int | loses `let a = (0 with`
 top | (0 with | deeper [<A>] type T = int | loses `type T = int`
-top | (0 with | deeper [<A>] w | loses `let a = (0 with`
-top | (0 with | deeper [<A>] w | loses `let x = 1`
-top | (0 with | deeper [<A>] w | loses `let z = 3`
-top | (0 with | deeper [<A>]⏎exception E | loses `let a = (0 with`
-top | (0 with | deeper [<A>]⏎exception E | loses `let x = 1`
-top | (0 with | deeper [<A>]⏎exception E | loses `let z = 3`
-top | (0 with | deeper [<A>]⏎module B = List | loses `let a = (0 with`
 top | (0 with | deeper [<A>]⏎module B = List | loses `module B = List`
 top | (0 with | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let w = 1`
 top | (0 with | deeper [<A>]⏎module B =⏎    let w = 1 | loses `module B =`
-top | (0 with | deeper [<A>]⏎open System | loses `let a = (0 with`
-top | (0 with | deeper [<A>]⏎open System | loses `let x = 1`
-top | (0 with | deeper [<A>]⏎open System | loses `let z = 3`
-top | (0 with | deeper [<A>]⏎type T = int | loses `let a = (0 with`
 top | (0 with | deeper [<A>]⏎type T = int | loses `type T = int`
-top | (0 with | deeper [<A>]⏎w | loses `let a = (0 with`
-top | (0 with | deeper [<A>]⏎w | loses `let x = 1`
-top | (0 with | deeper [<A>]⏎w | loses `let z = 3`
-top | (0 with | deeper exception E | loses `let a = (0 with`
-top | (0 with | deeper exception E | loses `let x = 1`
-top | (0 with | deeper exception E | loses `let z = 3`
-top | (0 with | deeper module B = List | loses `let a = (0 with`
 top | (0 with | deeper module B = List | loses `module B = List`
 top | (0 with | deeper module B =⏎    let w = 1 | loses `let w = 1`
 top | (0 with | deeper module B =⏎    let w = 1 | loses `module B =`
-top | (0 with | deeper open System | loses `let a = (0 with`
-top | (0 with | deeper open System | loses `let x = 1`
-top | (0 with | deeper open System | loses `let z = 3`
-top | (0 with | deeper type T = int | loses `let a = (0 with`
 top | (0 with | deeper type T = int | loses `type T = int`
-top | (0 with | deeper w | loses `let a = (0 with`
-top | (0 with | deeper w | loses `let x = 1`
-top | (0 with | deeper w | loses `let z = 3`
-top | (0 with | same-line (*c*) exception E | loses `let a = (0 with (*c*) exception E`
-top | (0 with | same-line (*c*) exception E | loses `let x = 1`
-top | (0 with | same-line (*c*) exception E | loses `let z = 3`
-top | (0 with | same-line (*c*) module B = List | loses `let a = (0 with (*c*) module B = List`
 top | (0 with | same-line (*c*) module B = List | loses `module B = List`
-top | (0 with | same-line (*c*) module B =⏎    let w = 1 | loses `let a = (0 with (*c*) module B =`
 top | (0 with | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
-top | (0 with | same-line (*c*) open System | loses `let a = (0 with (*c*) open System`
-top | (0 with | same-line (*c*) open System | loses `let x = 1`
-top | (0 with | same-line (*c*) open System | loses `let z = 3`
-top | (0 with | same-line (*c*) type T = int | loses `let a = (0 with (*c*) type T = int`
 top | (0 with | same-line (*c*) type T = int | loses `type T = int`
-top | (0 with | same-line (*c*) w | loses `let a = (0 with (*c*) w`
-top | (0 with | same-line (*c*) w | loses `let x = 1`
-top | (0 with | same-line (*c*) w | loses `let z = 3`
-top | (0 with | same-line ; exception E | loses `let a = (0 with ; exception E`
-top | (0 with | same-line ; exception E | loses `let x = 1`
-top | (0 with | same-line ; exception E | loses `let z = 3`
-top | (0 with | same-line ; let w = 1 | loses `let a = (0 with ; let w = 1`
-top | (0 with | same-line ; let w = 1 | loses `let x = 1`
-top | (0 with | same-line ; let w = 1 | loses `let z = 3`
-top | (0 with | same-line ; module B = List | loses `let a = (0 with ; module B = List`
 top | (0 with | same-line ; module B = List | loses `module B = List`
-top | (0 with | same-line ; module B =⏎    let w = 1 | loses `let a = (0 with ; module B =`
 top | (0 with | same-line ; module B =⏎    let w = 1 | loses `module B =`
-top | (0 with | same-line ; open System | loses `let a = (0 with ; open System`
-top | (0 with | same-line ; open System | loses `let x = 1`
-top | (0 with | same-line ; open System | loses `let z = 3`
-top | (0 with | same-line ; type T = int | loses `let a = (0 with ; type T = int`
 top | (0 with | same-line ; type T = int | loses `type T = int`
-top | (0 with | same-line ; w | loses `let a = (0 with ; w`
-top | (0 with | same-line ; w | loses `let x = 1`
-top | (0 with | same-line ; w | loses `let z = 3`
-top | (0 with | same-line [<A>] exception E | loses `let a = (0 with [<A>] exception E`
-top | (0 with | same-line [<A>] exception E | loses `let x = 1`
-top | (0 with | same-line [<A>] exception E | loses `let z = 3`
-top | (0 with | same-line [<A>] let w = 1 | loses `let a = (0 with [<A>] let w = 1`
-top | (0 with | same-line [<A>] let w = 1 | loses `let x = 1`
-top | (0 with | same-line [<A>] let w = 1 | loses `let z = 3`
-top | (0 with | same-line [<A>] module B = List | loses `let a = (0 with [<A>] module B = List`
 top | (0 with | same-line [<A>] module B = List | loses `module B = List`
-top | (0 with | same-line [<A>] module B =⏎    let w = 1 | loses `let a = (0 with [<A>] module B =`
 top | (0 with | same-line [<A>] module B =⏎    let w = 1 | loses `module B =`
-top | (0 with | same-line [<A>] open System | loses `let a = (0 with [<A>] open System`
-top | (0 with | same-line [<A>] open System | loses `let x = 1`
-top | (0 with | same-line [<A>] open System | loses `let z = 3`
-top | (0 with | same-line [<A>] type T = int | loses `let a = (0 with [<A>] type T = int`
 top | (0 with | same-line [<A>] type T = int | loses `type T = int`
-top | (0 with | same-line [<A>] w | loses `let a = (0 with [<A>] w`
-top | (0 with | same-line [<A>] w | loses `let x = 1`
-top | (0 with | same-line [<A>] w | loses `let z = 3`
-top | (0 with | same-line [<A>]⏎exception E | loses `let x = 1`
-top | (0 with | same-line [<A>]⏎exception E | loses `let z = 3`
-top | (0 with | same-line [<A>]⏎let w = 1 | loses `let a = (0 with [<A>]`
-top | (0 with | same-line [<A>]⏎let w = 1 | loses `let w = 1`
-top | (0 with | same-line [<A>]⏎let w = 1 | loses `let x = 1`
-top | (0 with | same-line [<A>]⏎let w = 1 | loses `let z = 3`
-top | (0 with | same-line [<A>]⏎module B = List | loses `let a = (0 with [<A>]`
-top | (0 with | same-line [<A>]⏎module B =⏎    let w = 1 | loses `let a = (0 with [<A>]`
-top | (0 with | same-line [<A>]⏎open System | loses `let x = 1`
-top | (0 with | same-line [<A>]⏎open System | loses `let z = 3`
-top | (0 with | same-line [<A>]⏎type T = int | loses `let a = (0 with [<A>]`
-top | (0 with | same-line exception E | loses `let a = (0 with exception E`
-top | (0 with | same-line exception E | loses `let x = 1`
-top | (0 with | same-line exception E | loses `let z = 3`
-top | (0 with | same-line module B = List | loses `let a = (0 with module B = List`
 top | (0 with | same-line module B = List | loses `module B = List`
-top | (0 with | same-line module B =⏎    let w = 1 | loses `let a = (0 with module B =`
 top | (0 with | same-line module B =⏎    let w = 1 | loses `module B =`
-top | (0 with | same-line open System | loses `let a = (0 with open System`
-top | (0 with | same-line open System | loses `let x = 1`
-top | (0 with | same-line open System | loses `let z = 3`
-top | (0 with | same-line type T = int | loses `let a = (0 with type T = int`
 top | (0 with | same-line type T = int | loses `type T = int`
-top | (0 with | same-line w | loses `let a = (0 with w`
-top | (0 with | same-line w | loses `let x = 1`
-top | (0 with | same-line w | loses `let z = 3`
 top | (0 } | body (*c*) module B = List | loses `let x = 1`
 top | (0 } | body (*c*) module B = List | loses `let z = 3`
 top | (0 } | body (*c*) type T = int | loses `let x = 1`
@@ -12664,9 +11911,7 @@ top | 0 in | same-line (*c*) module B =⏎    let w = 1 | loses `let w = 1`
 top | 0 in | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 top | 0 in | same-line (*c*) type T = int | loses `let a = 0 in (*c*) type T = int`
 top | 0 in | same-line (*c*) type T = int | loses `type T = int`
-top | 0 in | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 top | 0 in | same-line [<A>] exception E | loses `[<A>] exception E`
-top | 0 in | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 top | 0 in | same-line [<A>]⏎exception E | loses `[<A>]`
 top | 0 in | same-line module B = List | loses `let a = 0 in module B = List`
 top | 0 in | same-line module B = List | loses `module B = List`
@@ -13279,8 +12524,6 @@ top | <@ 0 else 1 | body [<A>]⏎let w = 1 | loses `let x = 1`
 top | <@ 0 else 1 | body [<A>]⏎let w = 1 | loses `let z = 3`
 top | <@ 0 else 1 | body [<A>]⏎module B = List | loses `let x = 1`
 top | <@ 0 else 1 | body [<A>]⏎module B = List | loses `let z = 3`
-top | <@ 0 else 1 | body [<A>]⏎module B =⏎    let w = 1 | loses `let x = 1`
-top | <@ 0 else 1 | body [<A>]⏎module B =⏎    let w = 1 | loses `let z = 3`
 top | <@ 0 else 1 | body [<A>]⏎type T = int | loses `let x = 1`
 top | <@ 0 else 1 | body [<A>]⏎type T = int | loses `let z = 3`
 top | <@ 0 else 1 | body exception E | loses `exception E`
@@ -13331,8 +12574,6 @@ top | <@ 0 else 1 | deeper [<A>]⏎let w = 1 | loses `let x = 1`
 top | <@ 0 else 1 | deeper [<A>]⏎let w = 1 | loses `let z = 3`
 top | <@ 0 else 1 | deeper [<A>]⏎module B = List | loses `let x = 1`
 top | <@ 0 else 1 | deeper [<A>]⏎module B = List | loses `let z = 3`
-top | <@ 0 else 1 | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let x = 1`
-top | <@ 0 else 1 | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let z = 3`
 top | <@ 0 else 1 | deeper [<A>]⏎type T = int | loses `let x = 1`
 top | <@ 0 else 1 | deeper [<A>]⏎type T = int | loses `let z = 3`
 top | <@ 0 else 1 | deeper exception E | loses `exception E`
@@ -13609,9 +12850,7 @@ top | <@ 0 in | same-line (*c*) module B =⏎    let w = 1 | loses `let w = 1`
 top | <@ 0 in | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 top | <@ 0 in | same-line (*c*) type T = int | loses `let a = <@ 0 in (*c*) type T = int`
 top | <@ 0 in | same-line (*c*) type T = int | loses `type T = int`
-top | <@ 0 in | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 top | <@ 0 in | same-line [<A>] exception E | loses `[<A>] exception E`
-top | <@ 0 in | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 top | <@ 0 in | same-line [<A>]⏎exception E | loses `[<A>]`
 top | <@ 0 in | same-line module B = List | loses `let a = <@ 0 in module B = List`
 top | <@ 0 in | same-line module B = List | loses `module B = List`
@@ -13840,21 +13079,9 @@ top | <@ 0 type | same-line open System | loses `type open System`
 top | <@ 0 type | same-line type T = int | loses `type T = int`
 top | <@ 0 type | same-line type T = int | loses `type type T = int`
 top | <@ 0 type | same-line w | loses `type w`
-top | <@ 0 with | body (*c*) exception E | loses `let a = <@ 0 with`
-top | <@ 0 with | body (*c*) exception E | loses `let x = 1`
-top | <@ 0 with | body (*c*) exception E | loses `let z = 3`
-top | <@ 0 with | body (*c*) module B = List | loses `let a = <@ 0 with`
 top | <@ 0 with | body (*c*) module B = List | loses `module B = List`
-top | <@ 0 with | body (*c*) module B =⏎    let w = 1 | loses `let a = <@ 0 with`
 top | <@ 0 with | body (*c*) module B =⏎    let w = 1 | loses `module B =`
-top | <@ 0 with | body (*c*) open System | loses `let a = <@ 0 with`
-top | <@ 0 with | body (*c*) open System | loses `let x = 1`
-top | <@ 0 with | body (*c*) open System | loses `let z = 3`
-top | <@ 0 with | body (*c*) type T = int | loses `let a = <@ 0 with`
 top | <@ 0 with | body (*c*) type T = int | loses `type T = int`
-top | <@ 0 with | body (*c*) w | loses `let a = <@ 0 with`
-top | <@ 0 with | body (*c*) w | loses `let x = 1`
-top | <@ 0 with | body (*c*) w | loses `let z = 3`
 top | <@ 0 with | body ; exception E | loses `let z = 3`
 top | <@ 0 with | body ; let w = 1 | loses `let x = 1`
 top | <@ 0 with | body ; let w = 1 | loses `let z = 3`
@@ -13893,163 +13120,36 @@ top | <@ 0 with | body module B =⏎    let w = 1 | loses `module B =`
 top | <@ 0 with | body open System | loses `let z = 3`
 top | <@ 0 with | body type T = int | loses `type T = int`
 top | <@ 0 with | body w | loses `let z = 3`
-top | <@ 0 with | deeper (*c*) exception E | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper (*c*) exception E | loses `let x = 1`
-top | <@ 0 with | deeper (*c*) exception E | loses `let z = 3`
-top | <@ 0 with | deeper (*c*) module B = List | loses `let a = <@ 0 with`
 top | <@ 0 with | deeper (*c*) module B = List | loses `module B = List`
-top | <@ 0 with | deeper (*c*) module B =⏎    let w = 1 | loses `let a = <@ 0 with`
 top | <@ 0 with | deeper (*c*) module B =⏎    let w = 1 | loses `module B =`
-top | <@ 0 with | deeper (*c*) open System | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper (*c*) open System | loses `let x = 1`
-top | <@ 0 with | deeper (*c*) open System | loses `let z = 3`
-top | <@ 0 with | deeper (*c*) type T = int | loses `let a = <@ 0 with`
 top | <@ 0 with | deeper (*c*) type T = int | loses `type T = int`
-top | <@ 0 with | deeper (*c*) w | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper (*c*) w | loses `let x = 1`
-top | <@ 0 with | deeper (*c*) w | loses `let z = 3`
-top | <@ 0 with | deeper ; exception E | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper ; exception E | loses `let x = 1`
-top | <@ 0 with | deeper ; exception E | loses `let z = 3`
-top | <@ 0 with | deeper ; let w = 1 | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper ; let w = 1 | loses `let x = 1`
-top | <@ 0 with | deeper ; let w = 1 | loses `let z = 3`
-top | <@ 0 with | deeper ; module B = List | loses `let a = <@ 0 with`
 top | <@ 0 with | deeper ; module B = List | loses `module B = List`
 top | <@ 0 with | deeper ; module B =⏎    let w = 1 | loses `let w = 1`
 top | <@ 0 with | deeper ; module B =⏎    let w = 1 | loses `module B =`
-top | <@ 0 with | deeper ; open System | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper ; open System | loses `let x = 1`
-top | <@ 0 with | deeper ; open System | loses `let z = 3`
-top | <@ 0 with | deeper ; type T = int | loses `let a = <@ 0 with`
 top | <@ 0 with | deeper ; type T = int | loses `type T = int`
-top | <@ 0 with | deeper ; w | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper ; w | loses `let x = 1`
-top | <@ 0 with | deeper ; w | loses `let z = 3`
-top | <@ 0 with | deeper [<A>] exception E | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper [<A>] exception E | loses `let x = 1`
-top | <@ 0 with | deeper [<A>] exception E | loses `let z = 3`
-top | <@ 0 with | deeper [<A>] let w = 1 | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper [<A>] let w = 1 | loses `let x = 1`
-top | <@ 0 with | deeper [<A>] let w = 1 | loses `let z = 3`
-top | <@ 0 with | deeper [<A>] module B = List | loses `let a = <@ 0 with`
 top | <@ 0 with | deeper [<A>] module B = List | loses `module B = List`
 top | <@ 0 with | deeper [<A>] module B =⏎    let w = 1 | loses `module B =`
-top | <@ 0 with | deeper [<A>] open System | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper [<A>] open System | loses `let x = 1`
-top | <@ 0 with | deeper [<A>] open System | loses `let z = 3`
-top | <@ 0 with | deeper [<A>] type T = int | loses `let a = <@ 0 with`
 top | <@ 0 with | deeper [<A>] type T = int | loses `type T = int`
-top | <@ 0 with | deeper [<A>] w | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper [<A>] w | loses `let x = 1`
-top | <@ 0 with | deeper [<A>] w | loses `let z = 3`
-top | <@ 0 with | deeper [<A>]⏎exception E | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper [<A>]⏎exception E | loses `let x = 1`
-top | <@ 0 with | deeper [<A>]⏎exception E | loses `let z = 3`
-top | <@ 0 with | deeper [<A>]⏎module B = List | loses `let a = <@ 0 with`
 top | <@ 0 with | deeper [<A>]⏎module B = List | loses `module B = List`
 top | <@ 0 with | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let w = 1`
 top | <@ 0 with | deeper [<A>]⏎module B =⏎    let w = 1 | loses `module B =`
-top | <@ 0 with | deeper [<A>]⏎open System | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper [<A>]⏎open System | loses `let x = 1`
-top | <@ 0 with | deeper [<A>]⏎open System | loses `let z = 3`
-top | <@ 0 with | deeper [<A>]⏎type T = int | loses `let a = <@ 0 with`
 top | <@ 0 with | deeper [<A>]⏎type T = int | loses `type T = int`
-top | <@ 0 with | deeper [<A>]⏎w | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper [<A>]⏎w | loses `let x = 1`
-top | <@ 0 with | deeper [<A>]⏎w | loses `let z = 3`
-top | <@ 0 with | deeper exception E | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper exception E | loses `let x = 1`
-top | <@ 0 with | deeper exception E | loses `let z = 3`
-top | <@ 0 with | deeper module B = List | loses `let a = <@ 0 with`
 top | <@ 0 with | deeper module B = List | loses `module B = List`
 top | <@ 0 with | deeper module B =⏎    let w = 1 | loses `let w = 1`
 top | <@ 0 with | deeper module B =⏎    let w = 1 | loses `module B =`
-top | <@ 0 with | deeper open System | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper open System | loses `let x = 1`
-top | <@ 0 with | deeper open System | loses `let z = 3`
-top | <@ 0 with | deeper type T = int | loses `let a = <@ 0 with`
 top | <@ 0 with | deeper type T = int | loses `type T = int`
-top | <@ 0 with | deeper w | loses `let a = <@ 0 with`
-top | <@ 0 with | deeper w | loses `let x = 1`
-top | <@ 0 with | deeper w | loses `let z = 3`
-top | <@ 0 with | same-line (*c*) exception E | loses `let a = <@ 0 with (*c*) exception E`
-top | <@ 0 with | same-line (*c*) exception E | loses `let x = 1`
-top | <@ 0 with | same-line (*c*) exception E | loses `let z = 3`
-top | <@ 0 with | same-line (*c*) module B = List | loses `let a = <@ 0 with (*c*) module B = List`
 top | <@ 0 with | same-line (*c*) module B = List | loses `module B = List`
-top | <@ 0 with | same-line (*c*) module B =⏎    let w = 1 | loses `let a = <@ 0 with (*c*) module B =`
 top | <@ 0 with | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
-top | <@ 0 with | same-line (*c*) open System | loses `let a = <@ 0 with (*c*) open System`
-top | <@ 0 with | same-line (*c*) open System | loses `let x = 1`
-top | <@ 0 with | same-line (*c*) open System | loses `let z = 3`
-top | <@ 0 with | same-line (*c*) type T = int | loses `let a = <@ 0 with (*c*) type T = int`
 top | <@ 0 with | same-line (*c*) type T = int | loses `type T = int`
-top | <@ 0 with | same-line (*c*) w | loses `let a = <@ 0 with (*c*) w`
-top | <@ 0 with | same-line (*c*) w | loses `let x = 1`
-top | <@ 0 with | same-line (*c*) w | loses `let z = 3`
-top | <@ 0 with | same-line ; exception E | loses `let a = <@ 0 with ; exception E`
-top | <@ 0 with | same-line ; exception E | loses `let x = 1`
-top | <@ 0 with | same-line ; exception E | loses `let z = 3`
-top | <@ 0 with | same-line ; let w = 1 | loses `let a = <@ 0 with ; let w = 1`
-top | <@ 0 with | same-line ; let w = 1 | loses `let x = 1`
-top | <@ 0 with | same-line ; let w = 1 | loses `let z = 3`
-top | <@ 0 with | same-line ; module B = List | loses `let a = <@ 0 with ; module B = List`
 top | <@ 0 with | same-line ; module B = List | loses `module B = List`
-top | <@ 0 with | same-line ; module B =⏎    let w = 1 | loses `let a = <@ 0 with ; module B =`
 top | <@ 0 with | same-line ; module B =⏎    let w = 1 | loses `module B =`
-top | <@ 0 with | same-line ; open System | loses `let a = <@ 0 with ; open System`
-top | <@ 0 with | same-line ; open System | loses `let x = 1`
-top | <@ 0 with | same-line ; open System | loses `let z = 3`
-top | <@ 0 with | same-line ; type T = int | loses `let a = <@ 0 with ; type T = int`
 top | <@ 0 with | same-line ; type T = int | loses `type T = int`
-top | <@ 0 with | same-line ; w | loses `let a = <@ 0 with ; w`
-top | <@ 0 with | same-line ; w | loses `let x = 1`
-top | <@ 0 with | same-line ; w | loses `let z = 3`
-top | <@ 0 with | same-line [<A>] exception E | loses `let a = <@ 0 with [<A>] exception E`
-top | <@ 0 with | same-line [<A>] exception E | loses `let x = 1`
-top | <@ 0 with | same-line [<A>] exception E | loses `let z = 3`
-top | <@ 0 with | same-line [<A>] let w = 1 | loses `let a = <@ 0 with [<A>] let w = 1`
-top | <@ 0 with | same-line [<A>] let w = 1 | loses `let x = 1`
-top | <@ 0 with | same-line [<A>] let w = 1 | loses `let z = 3`
-top | <@ 0 with | same-line [<A>] module B = List | loses `let a = <@ 0 with [<A>] module B = List`
 top | <@ 0 with | same-line [<A>] module B = List | loses `module B = List`
-top | <@ 0 with | same-line [<A>] module B =⏎    let w = 1 | loses `let a = <@ 0 with [<A>] module B =`
 top | <@ 0 with | same-line [<A>] module B =⏎    let w = 1 | loses `module B =`
-top | <@ 0 with | same-line [<A>] open System | loses `let a = <@ 0 with [<A>] open System`
-top | <@ 0 with | same-line [<A>] open System | loses `let x = 1`
-top | <@ 0 with | same-line [<A>] open System | loses `let z = 3`
-top | <@ 0 with | same-line [<A>] type T = int | loses `let a = <@ 0 with [<A>] type T = int`
 top | <@ 0 with | same-line [<A>] type T = int | loses `type T = int`
-top | <@ 0 with | same-line [<A>] w | loses `let a = <@ 0 with [<A>] w`
-top | <@ 0 with | same-line [<A>] w | loses `let x = 1`
-top | <@ 0 with | same-line [<A>] w | loses `let z = 3`
-top | <@ 0 with | same-line [<A>]⏎exception E | loses `let x = 1`
-top | <@ 0 with | same-line [<A>]⏎exception E | loses `let z = 3`
-top | <@ 0 with | same-line [<A>]⏎let w = 1 | loses `let a = <@ 0 with [<A>]`
-top | <@ 0 with | same-line [<A>]⏎let w = 1 | loses `let w = 1`
-top | <@ 0 with | same-line [<A>]⏎let w = 1 | loses `let x = 1`
-top | <@ 0 with | same-line [<A>]⏎let w = 1 | loses `let z = 3`
-top | <@ 0 with | same-line [<A>]⏎module B = List | loses `let a = <@ 0 with [<A>]`
-top | <@ 0 with | same-line [<A>]⏎module B =⏎    let w = 1 | loses `let a = <@ 0 with [<A>]`
-top | <@ 0 with | same-line [<A>]⏎open System | loses `let x = 1`
-top | <@ 0 with | same-line [<A>]⏎open System | loses `let z = 3`
-top | <@ 0 with | same-line [<A>]⏎type T = int | loses `let a = <@ 0 with [<A>]`
-top | <@ 0 with | same-line exception E | loses `let a = <@ 0 with exception E`
-top | <@ 0 with | same-line exception E | loses `let x = 1`
-top | <@ 0 with | same-line exception E | loses `let z = 3`
-top | <@ 0 with | same-line module B = List | loses `let a = <@ 0 with module B = List`
 top | <@ 0 with | same-line module B = List | loses `module B = List`
-top | <@ 0 with | same-line module B =⏎    let w = 1 | loses `let a = <@ 0 with module B =`
 top | <@ 0 with | same-line module B =⏎    let w = 1 | loses `module B =`
-top | <@ 0 with | same-line open System | loses `let a = <@ 0 with open System`
-top | <@ 0 with | same-line open System | loses `let x = 1`
-top | <@ 0 with | same-line open System | loses `let z = 3`
-top | <@ 0 with | same-line type T = int | loses `let a = <@ 0 with type T = int`
 top | <@ 0 with | same-line type T = int | loses `type T = int`
-top | <@ 0 with | same-line w | loses `let a = <@ 0 with w`
-top | <@ 0 with | same-line w | loses `let x = 1`
-top | <@ 0 with | same-line w | loses `let z = 3`
 top | <@ 0 } | body (*c*) exception E | loses `let z = 3`
 top | <@ 0 } | body (*c*) let w = 1 | loses `let x = 1`
 top | <@ 0 } | body (*c*) let w = 1 | loses `let z = 3`
@@ -14692,8 +13792,6 @@ top | begin 0 else 1 | body [<A>]⏎let w = 1 | loses `let x = 1`
 top | begin 0 else 1 | body [<A>]⏎let w = 1 | loses `let z = 3`
 top | begin 0 else 1 | body [<A>]⏎module B = List | loses `let x = 1`
 top | begin 0 else 1 | body [<A>]⏎module B = List | loses `let z = 3`
-top | begin 0 else 1 | body [<A>]⏎module B =⏎    let w = 1 | loses `let x = 1`
-top | begin 0 else 1 | body [<A>]⏎module B =⏎    let w = 1 | loses `let z = 3`
 top | begin 0 else 1 | body [<A>]⏎type T = int | loses `let x = 1`
 top | begin 0 else 1 | body [<A>]⏎type T = int | loses `let z = 3`
 top | begin 0 else 1 | body exception E | loses `exception E`
@@ -14744,8 +13842,6 @@ top | begin 0 else 1 | deeper [<A>]⏎let w = 1 | loses `let x = 1`
 top | begin 0 else 1 | deeper [<A>]⏎let w = 1 | loses `let z = 3`
 top | begin 0 else 1 | deeper [<A>]⏎module B = List | loses `let x = 1`
 top | begin 0 else 1 | deeper [<A>]⏎module B = List | loses `let z = 3`
-top | begin 0 else 1 | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let x = 1`
-top | begin 0 else 1 | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let z = 3`
 top | begin 0 else 1 | deeper [<A>]⏎type T = int | loses `let x = 1`
 top | begin 0 else 1 | deeper [<A>]⏎type T = int | loses `let z = 3`
 top | begin 0 else 1 | deeper exception E | loses `exception E`
@@ -14898,9 +13994,7 @@ top | begin 0 in | same-line (*c*) module B =⏎    let w = 1 | loses `let w = 1
 top | begin 0 in | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 top | begin 0 in | same-line (*c*) type T = int | loses `let a = begin 0 in (*c*) type T = int`
 top | begin 0 in | same-line (*c*) type T = int | loses `type T = int`
-top | begin 0 in | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 top | begin 0 in | same-line [<A>] exception E | loses `[<A>] exception E`
-top | begin 0 in | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 top | begin 0 in | same-line [<A>]⏎exception E | loses `[<A>]`
 top | begin 0 in | same-line module B = List | loses `let a = begin 0 in module B = List`
 top | begin 0 in | same-line module B = List | loses `module B = List`
@@ -15129,21 +14223,9 @@ top | begin 0 type | same-line open System | loses `type open System`
 top | begin 0 type | same-line type T = int | loses `type T = int`
 top | begin 0 type | same-line type T = int | loses `type type T = int`
 top | begin 0 type | same-line w | loses `type w`
-top | begin 0 with | body (*c*) exception E | loses `let a = begin 0 with`
-top | begin 0 with | body (*c*) exception E | loses `let x = 1`
-top | begin 0 with | body (*c*) exception E | loses `let z = 3`
-top | begin 0 with | body (*c*) module B = List | loses `let a = begin 0 with`
 top | begin 0 with | body (*c*) module B = List | loses `module B = List`
-top | begin 0 with | body (*c*) module B =⏎    let w = 1 | loses `let a = begin 0 with`
 top | begin 0 with | body (*c*) module B =⏎    let w = 1 | loses `module B =`
-top | begin 0 with | body (*c*) open System | loses `let a = begin 0 with`
-top | begin 0 with | body (*c*) open System | loses `let x = 1`
-top | begin 0 with | body (*c*) open System | loses `let z = 3`
-top | begin 0 with | body (*c*) type T = int | loses `let a = begin 0 with`
 top | begin 0 with | body (*c*) type T = int | loses `type T = int`
-top | begin 0 with | body (*c*) w | loses `let a = begin 0 with`
-top | begin 0 with | body (*c*) w | loses `let x = 1`
-top | begin 0 with | body (*c*) w | loses `let z = 3`
 top | begin 0 with | body ; exception E | loses `let z = 3`
 top | begin 0 with | body ; let w = 1 | loses `let x = 1`
 top | begin 0 with | body ; let w = 1 | loses `let z = 3`
@@ -15182,163 +14264,36 @@ top | begin 0 with | body module B =⏎    let w = 1 | loses `module B =`
 top | begin 0 with | body open System | loses `let z = 3`
 top | begin 0 with | body type T = int | loses `type T = int`
 top | begin 0 with | body w | loses `let z = 3`
-top | begin 0 with | deeper (*c*) exception E | loses `let a = begin 0 with`
-top | begin 0 with | deeper (*c*) exception E | loses `let x = 1`
-top | begin 0 with | deeper (*c*) exception E | loses `let z = 3`
-top | begin 0 with | deeper (*c*) module B = List | loses `let a = begin 0 with`
 top | begin 0 with | deeper (*c*) module B = List | loses `module B = List`
-top | begin 0 with | deeper (*c*) module B =⏎    let w = 1 | loses `let a = begin 0 with`
 top | begin 0 with | deeper (*c*) module B =⏎    let w = 1 | loses `module B =`
-top | begin 0 with | deeper (*c*) open System | loses `let a = begin 0 with`
-top | begin 0 with | deeper (*c*) open System | loses `let x = 1`
-top | begin 0 with | deeper (*c*) open System | loses `let z = 3`
-top | begin 0 with | deeper (*c*) type T = int | loses `let a = begin 0 with`
 top | begin 0 with | deeper (*c*) type T = int | loses `type T = int`
-top | begin 0 with | deeper (*c*) w | loses `let a = begin 0 with`
-top | begin 0 with | deeper (*c*) w | loses `let x = 1`
-top | begin 0 with | deeper (*c*) w | loses `let z = 3`
-top | begin 0 with | deeper ; exception E | loses `let a = begin 0 with`
-top | begin 0 with | deeper ; exception E | loses `let x = 1`
-top | begin 0 with | deeper ; exception E | loses `let z = 3`
-top | begin 0 with | deeper ; let w = 1 | loses `let a = begin 0 with`
-top | begin 0 with | deeper ; let w = 1 | loses `let x = 1`
-top | begin 0 with | deeper ; let w = 1 | loses `let z = 3`
-top | begin 0 with | deeper ; module B = List | loses `let a = begin 0 with`
 top | begin 0 with | deeper ; module B = List | loses `module B = List`
 top | begin 0 with | deeper ; module B =⏎    let w = 1 | loses `let w = 1`
 top | begin 0 with | deeper ; module B =⏎    let w = 1 | loses `module B =`
-top | begin 0 with | deeper ; open System | loses `let a = begin 0 with`
-top | begin 0 with | deeper ; open System | loses `let x = 1`
-top | begin 0 with | deeper ; open System | loses `let z = 3`
-top | begin 0 with | deeper ; type T = int | loses `let a = begin 0 with`
 top | begin 0 with | deeper ; type T = int | loses `type T = int`
-top | begin 0 with | deeper ; w | loses `let a = begin 0 with`
-top | begin 0 with | deeper ; w | loses `let x = 1`
-top | begin 0 with | deeper ; w | loses `let z = 3`
-top | begin 0 with | deeper [<A>] exception E | loses `let a = begin 0 with`
-top | begin 0 with | deeper [<A>] exception E | loses `let x = 1`
-top | begin 0 with | deeper [<A>] exception E | loses `let z = 3`
-top | begin 0 with | deeper [<A>] let w = 1 | loses `let a = begin 0 with`
-top | begin 0 with | deeper [<A>] let w = 1 | loses `let x = 1`
-top | begin 0 with | deeper [<A>] let w = 1 | loses `let z = 3`
-top | begin 0 with | deeper [<A>] module B = List | loses `let a = begin 0 with`
 top | begin 0 with | deeper [<A>] module B = List | loses `module B = List`
 top | begin 0 with | deeper [<A>] module B =⏎    let w = 1 | loses `module B =`
-top | begin 0 with | deeper [<A>] open System | loses `let a = begin 0 with`
-top | begin 0 with | deeper [<A>] open System | loses `let x = 1`
-top | begin 0 with | deeper [<A>] open System | loses `let z = 3`
-top | begin 0 with | deeper [<A>] type T = int | loses `let a = begin 0 with`
 top | begin 0 with | deeper [<A>] type T = int | loses `type T = int`
-top | begin 0 with | deeper [<A>] w | loses `let a = begin 0 with`
-top | begin 0 with | deeper [<A>] w | loses `let x = 1`
-top | begin 0 with | deeper [<A>] w | loses `let z = 3`
-top | begin 0 with | deeper [<A>]⏎exception E | loses `let a = begin 0 with`
-top | begin 0 with | deeper [<A>]⏎exception E | loses `let x = 1`
-top | begin 0 with | deeper [<A>]⏎exception E | loses `let z = 3`
-top | begin 0 with | deeper [<A>]⏎module B = List | loses `let a = begin 0 with`
 top | begin 0 with | deeper [<A>]⏎module B = List | loses `module B = List`
 top | begin 0 with | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let w = 1`
 top | begin 0 with | deeper [<A>]⏎module B =⏎    let w = 1 | loses `module B =`
-top | begin 0 with | deeper [<A>]⏎open System | loses `let a = begin 0 with`
-top | begin 0 with | deeper [<A>]⏎open System | loses `let x = 1`
-top | begin 0 with | deeper [<A>]⏎open System | loses `let z = 3`
-top | begin 0 with | deeper [<A>]⏎type T = int | loses `let a = begin 0 with`
 top | begin 0 with | deeper [<A>]⏎type T = int | loses `type T = int`
-top | begin 0 with | deeper [<A>]⏎w | loses `let a = begin 0 with`
-top | begin 0 with | deeper [<A>]⏎w | loses `let x = 1`
-top | begin 0 with | deeper [<A>]⏎w | loses `let z = 3`
-top | begin 0 with | deeper exception E | loses `let a = begin 0 with`
-top | begin 0 with | deeper exception E | loses `let x = 1`
-top | begin 0 with | deeper exception E | loses `let z = 3`
-top | begin 0 with | deeper module B = List | loses `let a = begin 0 with`
 top | begin 0 with | deeper module B = List | loses `module B = List`
 top | begin 0 with | deeper module B =⏎    let w = 1 | loses `let w = 1`
 top | begin 0 with | deeper module B =⏎    let w = 1 | loses `module B =`
-top | begin 0 with | deeper open System | loses `let a = begin 0 with`
-top | begin 0 with | deeper open System | loses `let x = 1`
-top | begin 0 with | deeper open System | loses `let z = 3`
-top | begin 0 with | deeper type T = int | loses `let a = begin 0 with`
 top | begin 0 with | deeper type T = int | loses `type T = int`
-top | begin 0 with | deeper w | loses `let a = begin 0 with`
-top | begin 0 with | deeper w | loses `let x = 1`
-top | begin 0 with | deeper w | loses `let z = 3`
-top | begin 0 with | same-line (*c*) exception E | loses `let a = begin 0 with (*c*) exception E`
-top | begin 0 with | same-line (*c*) exception E | loses `let x = 1`
-top | begin 0 with | same-line (*c*) exception E | loses `let z = 3`
-top | begin 0 with | same-line (*c*) module B = List | loses `let a = begin 0 with (*c*) module B = List`
 top | begin 0 with | same-line (*c*) module B = List | loses `module B = List`
-top | begin 0 with | same-line (*c*) module B =⏎    let w = 1 | loses `let a = begin 0 with (*c*) module B =`
 top | begin 0 with | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
-top | begin 0 with | same-line (*c*) open System | loses `let a = begin 0 with (*c*) open System`
-top | begin 0 with | same-line (*c*) open System | loses `let x = 1`
-top | begin 0 with | same-line (*c*) open System | loses `let z = 3`
-top | begin 0 with | same-line (*c*) type T = int | loses `let a = begin 0 with (*c*) type T = int`
 top | begin 0 with | same-line (*c*) type T = int | loses `type T = int`
-top | begin 0 with | same-line (*c*) w | loses `let a = begin 0 with (*c*) w`
-top | begin 0 with | same-line (*c*) w | loses `let x = 1`
-top | begin 0 with | same-line (*c*) w | loses `let z = 3`
-top | begin 0 with | same-line ; exception E | loses `let a = begin 0 with ; exception E`
-top | begin 0 with | same-line ; exception E | loses `let x = 1`
-top | begin 0 with | same-line ; exception E | loses `let z = 3`
-top | begin 0 with | same-line ; let w = 1 | loses `let a = begin 0 with ; let w = 1`
-top | begin 0 with | same-line ; let w = 1 | loses `let x = 1`
-top | begin 0 with | same-line ; let w = 1 | loses `let z = 3`
-top | begin 0 with | same-line ; module B = List | loses `let a = begin 0 with ; module B = List`
 top | begin 0 with | same-line ; module B = List | loses `module B = List`
-top | begin 0 with | same-line ; module B =⏎    let w = 1 | loses `let a = begin 0 with ; module B =`
 top | begin 0 with | same-line ; module B =⏎    let w = 1 | loses `module B =`
-top | begin 0 with | same-line ; open System | loses `let a = begin 0 with ; open System`
-top | begin 0 with | same-line ; open System | loses `let x = 1`
-top | begin 0 with | same-line ; open System | loses `let z = 3`
-top | begin 0 with | same-line ; type T = int | loses `let a = begin 0 with ; type T = int`
 top | begin 0 with | same-line ; type T = int | loses `type T = int`
-top | begin 0 with | same-line ; w | loses `let a = begin 0 with ; w`
-top | begin 0 with | same-line ; w | loses `let x = 1`
-top | begin 0 with | same-line ; w | loses `let z = 3`
-top | begin 0 with | same-line [<A>] exception E | loses `let a = begin 0 with [<A>] exception E`
-top | begin 0 with | same-line [<A>] exception E | loses `let x = 1`
-top | begin 0 with | same-line [<A>] exception E | loses `let z = 3`
-top | begin 0 with | same-line [<A>] let w = 1 | loses `let a = begin 0 with [<A>] let w = 1`
-top | begin 0 with | same-line [<A>] let w = 1 | loses `let x = 1`
-top | begin 0 with | same-line [<A>] let w = 1 | loses `let z = 3`
-top | begin 0 with | same-line [<A>] module B = List | loses `let a = begin 0 with [<A>] module B = List`
 top | begin 0 with | same-line [<A>] module B = List | loses `module B = List`
-top | begin 0 with | same-line [<A>] module B =⏎    let w = 1 | loses `let a = begin 0 with [<A>] module B =`
 top | begin 0 with | same-line [<A>] module B =⏎    let w = 1 | loses `module B =`
-top | begin 0 with | same-line [<A>] open System | loses `let a = begin 0 with [<A>] open System`
-top | begin 0 with | same-line [<A>] open System | loses `let x = 1`
-top | begin 0 with | same-line [<A>] open System | loses `let z = 3`
-top | begin 0 with | same-line [<A>] type T = int | loses `let a = begin 0 with [<A>] type T = int`
 top | begin 0 with | same-line [<A>] type T = int | loses `type T = int`
-top | begin 0 with | same-line [<A>] w | loses `let a = begin 0 with [<A>] w`
-top | begin 0 with | same-line [<A>] w | loses `let x = 1`
-top | begin 0 with | same-line [<A>] w | loses `let z = 3`
-top | begin 0 with | same-line [<A>]⏎exception E | loses `let x = 1`
-top | begin 0 with | same-line [<A>]⏎exception E | loses `let z = 3`
-top | begin 0 with | same-line [<A>]⏎let w = 1 | loses `let a = begin 0 with [<A>]`
-top | begin 0 with | same-line [<A>]⏎let w = 1 | loses `let w = 1`
-top | begin 0 with | same-line [<A>]⏎let w = 1 | loses `let x = 1`
-top | begin 0 with | same-line [<A>]⏎let w = 1 | loses `let z = 3`
-top | begin 0 with | same-line [<A>]⏎module B = List | loses `let a = begin 0 with [<A>]`
-top | begin 0 with | same-line [<A>]⏎module B =⏎    let w = 1 | loses `let a = begin 0 with [<A>]`
-top | begin 0 with | same-line [<A>]⏎open System | loses `let x = 1`
-top | begin 0 with | same-line [<A>]⏎open System | loses `let z = 3`
-top | begin 0 with | same-line [<A>]⏎type T = int | loses `let a = begin 0 with [<A>]`
-top | begin 0 with | same-line exception E | loses `let a = begin 0 with exception E`
-top | begin 0 with | same-line exception E | loses `let x = 1`
-top | begin 0 with | same-line exception E | loses `let z = 3`
-top | begin 0 with | same-line module B = List | loses `let a = begin 0 with module B = List`
 top | begin 0 with | same-line module B = List | loses `module B = List`
-top | begin 0 with | same-line module B =⏎    let w = 1 | loses `let a = begin 0 with module B =`
 top | begin 0 with | same-line module B =⏎    let w = 1 | loses `module B =`
-top | begin 0 with | same-line open System | loses `let a = begin 0 with open System`
-top | begin 0 with | same-line open System | loses `let x = 1`
-top | begin 0 with | same-line open System | loses `let z = 3`
-top | begin 0 with | same-line type T = int | loses `let a = begin 0 with type T = int`
 top | begin 0 with | same-line type T = int | loses `type T = int`
-top | begin 0 with | same-line w | loses `let a = begin 0 with w`
-top | begin 0 with | same-line w | loses `let x = 1`
-top | begin 0 with | same-line w | loses `let z = 3`
 top | begin 0 } | body (*c*) exception E | loses `let z = 3`
 top | begin 0 } | body (*c*) let w = 1 | loses `let x = 1`
 top | begin 0 } | body (*c*) let w = 1 | loses `let z = 3`
@@ -15665,9 +14620,7 @@ top | fun x -> in | same-line (*c*) module B =⏎    let w = 1 | loses `let w = 
 top | fun x -> in | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 top | fun x -> in | same-line (*c*) type T = int | loses `let a = fun x -> in (*c*) type T = int`
 top | fun x -> in | same-line (*c*) type T = int | loses `type T = int`
-top | fun x -> in | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 top | fun x -> in | same-line [<A>] exception E | loses `[<A>] exception E`
-top | fun x -> in | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 top | fun x -> in | same-line [<A>]⏎exception E | loses `[<A>]`
 top | fun x -> in | same-line module B = List | loses `let a = fun x -> in module B = List`
 top | fun x -> in | same-line module B = List | loses `module B = List`
@@ -15968,9 +14921,7 @@ top | if 0 then in | same-line (*c*) module B =⏎    let w = 1 | loses `let w =
 top | if 0 then in | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 top | if 0 then in | same-line (*c*) type T = int | loses `let a = if 0 then in (*c*) type T = int`
 top | if 0 then in | same-line (*c*) type T = int | loses `type T = int`
-top | if 0 then in | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 top | if 0 then in | same-line [<A>] exception E | loses `[<A>] exception E`
-top | if 0 then in | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 top | if 0 then in | same-line [<A>]⏎exception E | loses `[<A>]`
 top | if 0 then in | same-line module B = List | loses `let a = if 0 then in module B = List`
 top | if 0 then in | same-line module B = List | loses `module B = List`
@@ -16203,9 +15154,7 @@ top | match 0 with | _ -> in | same-line (*c*) module B =⏎    let w = 1 | lose
 top | match 0 with | _ -> in | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 top | match 0 with | _ -> in | same-line (*c*) type T = int | loses `let a = match 0 with | _ -> in (*c*) type T = int`
 top | match 0 with | _ -> in | same-line (*c*) type T = int | loses `type T = int`
-top | match 0 with | _ -> in | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 top | match 0 with | _ -> in | same-line [<A>] exception E | loses `[<A>] exception E`
-top | match 0 with | _ -> in | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 top | match 0 with | _ -> in | same-line [<A>]⏎exception E | loses `[<A>]`
 top | match 0 with | _ -> in | same-line module B = List | loses `let a = match 0 with | _ -> in module B = List`
 top | match 0 with | _ -> in | same-line module B = List | loses `module B = List`
@@ -16520,9 +15469,7 @@ top | try 0 with | _ -> in | same-line (*c*) module B =⏎    let w = 1 | loses 
 top | try 0 with | _ -> in | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 top | try 0 with | _ -> in | same-line (*c*) type T = int | loses `let a = try 0 with | _ -> in (*c*) type T = int`
 top | try 0 with | _ -> in | same-line (*c*) type T = int | loses `type T = int`
-top | try 0 with | _ -> in | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 top | try 0 with | _ -> in | same-line [<A>] exception E | loses `[<A>] exception E`
-top | try 0 with | _ -> in | same-line [<A>] module B =⏎    let w = 1 | loses `let w = 1`
 top | try 0 with | _ -> in | same-line [<A>]⏎exception E | loses `[<A>]`
 top | try 0 with | _ -> in | same-line module B = List | loses `let a = try 0 with | _ -> in module B = List`
 top | try 0 with | _ -> in | same-line module B = List | loses `module B = List`

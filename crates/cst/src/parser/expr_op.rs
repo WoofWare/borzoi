@@ -1545,6 +1545,10 @@ impl<'src> Parser<'src> {
             message: format!("expected an expression after {op}"),
             span,
         });
+        self.operand_do_refused |= matches!(
+            self.peek(),
+            Some((Ok(FilteredToken::Virtual(Virtual::Do | Virtual::DoBang)), _))
+        );
         self.builder.start_node(SyntaxKind::ERROR);
         self.builder.finish_node();
     }

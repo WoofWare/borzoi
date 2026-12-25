@@ -33,6 +33,7 @@ impl<'src> Parser<'src> {
             last_binding_owns_close: false,
             rhs_closed_cleanly: false,
             in_place_recoveries: 0,
+            operand_do_refused: false,
             warnings: Vec::new(),
             interp_nest: Vec::new(),
             obj_brace_base_new: None,

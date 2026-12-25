@@ -224,6 +224,61 @@ pub(super) enum BodyScope {
     Nested,
 }
 
+/// Where the shared [`Parser::parse_module_decls`] loop stands in FCS's
+/// `moduleDefnsOrExpr` (`pars.fsy`), which decides what may come next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModulePlace {
+    /// At the start, or after `topSeparators`: any declaration.
+    Separated,
+    /// After a definition, with no separator since: only another definition
+    /// (`moduleDefnOrDirective moduleDefns`), and that once this one has ended.
+    AfterDefinition(DefinitionEnd),
+    /// After an expression, which only `topSeparators` can follow
+    /// (`declExpr topSeparators moduleDefnsOrExpr`), so nothing may.
+    AfterExpression,
+}
+
+/// What ends a definition the declaration loop has parsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DefinitionEnd {
+    /// It has ended.
+    Ended,
+    /// Its own blocks closing, back to this lex-filter block depth, the one it
+    /// began at.
+    AtDepth(i32),
+    /// An `ODECLEND`: a light `let` (`hardwhiteDefnBindingsTerminator`), a type
+    /// or exception with an augmentation (`WITH classDefnBlock declEnd`), and a
+    /// definition with an error in it, from which FCS's parser discards tokens
+    /// as far as one.
+    AtDeclEnd,
+}
+
+impl ModulePlace {
+    /// Whether a definition may begin here, at block depth `depth`.
+    fn takes_definition(self, depth: i32) -> bool {
+        match self {
+            ModulePlace::Separated | ModulePlace::AfterDefinition(DefinitionEnd::Ended) => true,
+            ModulePlace::AfterDefinition(DefinitionEnd::AtDepth(began_at)) => depth <= began_at,
+            ModulePlace::AfterDefinition(DefinitionEnd::AtDeclEnd)
+            | ModulePlace::AfterExpression => false,
+        }
+    }
+
+    /// Whether a `let` that is not light, or an attribute list that may lead
+    /// one, may begin here. At a body's top level that takes a separator or an
+    /// `ODECLEND`. FCS's grammar takes one after any definition (`exception E⏎
+    /// let a = 1`), but its lex filter keeps such a `let`'s context open and
+    /// reports the line after it (FS0058). Ours does not, so taking it would
+    /// accept what FCS rejects. Deeper, a block was left open and is reported.
+    fn takes_unlight_let(self, depth: i32) -> bool {
+        let at_depth = matches!(
+            self,
+            ModulePlace::AfterDefinition(DefinitionEnd::AtDepth(_))
+        );
+        self.takes_definition(depth) && !(at_depth && depth == 0)
+    }
+}
+
 impl<'src> Parser<'src> {
     /// Phase 1 entry point. The whole file is wrapped in an `IMPL_FILE` node
     /// holding one or more `MODULE_OR_NAMESPACE`s — FCS's
@@ -836,21 +891,20 @@ impl<'src> Parser<'src> {
         header_present: bool,
         begin_delimited: bool,
     ) -> (bool, bool, bool) {
-        // Tracks whether the previous decl ended without a `Virtual::BlockSep`
-        // separator. While `needs_sep` is true, any raw expr-starter on the
-        // same logical row is a syntax error rather than a new decl — the
-        // decl parser stopped because the token can't continue the previous
+        // What may come next. Anywhere but [`ModulePlace::Separated`], an
+        // expr-starter is a syntax error rather than a new decl — the decl
+        // parser stopped because the token can't continue the previous
         // expression (e.g. `a & b`: AMP isn't infix and isn't an app-arg
         // continuation, so `parse_app_expr` returns early). Treating that
         // dangling raw as a new top-level decl would diverge from FCS, which
         // emits "Unexpected symbol" error 10 and drops the trailing tokens.
-        let mut needs_sep = false;
+        let mut place = ModulePlace::Separated;
         // Whether at least one declaration has been parsed in this body. Gates
         // the top-level `;;` separator: `topSeparators` only follows a
         // `moduleDefnOrDirective` (`pars.fsy:1281`), so a *leading* `;;` (before
         // any decl) is an error in FCS ("Unexpected symbol ';;'"), whereas a
-        // post-decl `;;` is an inert separator. Unlike `needs_sep` (which a
-        // BlockSep/virtual resets between decls) this latches once set.
+        // post-decl `;;` is an inert separator. Unlike `place` this latches
+        // once set.
         let mut seen_decl = false;
         // Whether any parsed prefix content is *not* a `#` compiler directive.
         // A hash-only prefix before a file-scope `namespace` is legal and
@@ -881,6 +935,7 @@ impl<'src> Parser<'src> {
         let mut line_ends = LineEnd::default();
         while let Some((res, span)) = self.peek().cloned() {
             self.advance_block_depth(&mut depth, &mut depth_pos);
+            let (errors_before, raw_before) = (self.errors.len(), self.raw_pos);
             // A verbose-syntax `module X = begin … end` body ends at the real
             // `end` token (the body decls sit *inside* both the OBLOCKBEGIN block
             // and the `begin`/`end` pair, so `end` arrives before the body-closing
@@ -923,13 +978,19 @@ impl<'src> Parser<'src> {
             // the body's top level. At positive depth a raw `let`/`use` is still
             // inside a preceding decl's unclosed block (e.g. after a rejected `;`
             // in an open type body, `type T =⏎ | A⏎ ; let x = 1`, where an
-            // `OBLOCKSEP` cleared `needs_sep`); promoting it to a module `LET_DECL`
+            // `OBLOCKSEP` separated them); promoting it to a module `LET_DECL`
             // there would leak it out of the malformed body. `Virtual::Let` is the
             // offside module binding, which only surfaces here at depth 0 anyway.
-            if matches!(&res, Ok(FilteredToken::Virtual(Virtual::Let)))
-                || (depth == 0 && matches!(&res, Ok(FilteredToken::Raw(Token::Let | Token::Use))))
+            // The exception is a raw keyword after a definition that has ended,
+            // inside a block still open (`let v = (a⏎do ()⏎let after = 2`): that
+            // block is the lex filter's, not a declaration's.
+            let after_definition = matches!(place, ModulePlace::AfterDefinition(_));
+            let light = matches!(&res, Ok(FilteredToken::Virtual(Virtual::Let)));
+            if light
+                || ((depth == 0 || (after_definition && place.takes_unlight_let(depth)))
+                    && matches!(&res, Ok(FilteredToken::Raw(Token::Let | Token::Use))))
             {
-                if needs_sep {
+                if !(light && place.takes_definition(depth) || place.takes_unlight_let(depth)) {
                     self.errors.push(ParseError {
                         message: "unexpected token".to_string(),
                         span,
@@ -937,23 +998,31 @@ impl<'src> Parser<'src> {
                     self.bump_into(SyntaxKind::ERROR);
                     continue;
                 }
-                let unseparated_next = self.parse_module_let();
+                let (unseparated_next, is_definition) = self.parse_module_let(after_definition);
                 // A trailing `;` inside the binding's `typedSequentialExpr` RHS
                 // (`let x = a;`) is absorbed by the RHS block, so it never reaches
                 // the loop's `Semi` arm. The following decl is still separated the
                 // normal way: a newline-separated offside decl (`let x = a;⏎
                 // let y = b`) is preceded by the binding's `OBLOCKEND`/`OBLOCKSEP`
-                // virtuals, which the layout-virtual arm consumes and which clear
-                // `needs_sep` before the next decl. So this stays `true` (matching
-                // every other decl arm); a *same-line* non-expression follower
+                // virtuals, which the layout-virtual arm consumes, before the next
+                // decl. A *same-line* non-expression follower
                 // (`let x = a; open X`) is correctly rejected — the RHS block
-                // swallowed it and no separator cleared `needs_sep`.
+                // swallowed it, and a definition alone may not be
+                // followed by an expression.
                 //
                 // `parse_module_let` also handles the `let … in …` forms: a body
                 // directly after the `in` yields a `SynModuleDecl.Expr(LetOrUse)`,
                 // while an `in` followed by a dedented sibling stays a flat
                 // `SynModuleDecl.Let` with the `in` claimed as a bare terminator.
-                needs_sep = !unseparated_next;
+                place = if !is_definition {
+                    ModulePlace::AfterExpression
+                } else {
+                    ModulePlace::AfterDefinition(match &res {
+                        _ if unseparated_next => DefinitionEnd::Ended,
+                        Ok(FilteredToken::Virtual(_)) => DefinitionEnd::AtDeclEnd,
+                        _ => DefinitionEnd::AtDepth(depth),
+                    })
+                };
                 seen_decl = true;
                 seen_non_hash_decl = true;
                 continue;
@@ -963,7 +1032,7 @@ impl<'src> Parser<'src> {
             // filtered stream; detect it before the expression-starter path
             // since `open` is not an expression starter.
             if let Ok(FilteredToken::Raw(Token::Open)) = &res {
-                if needs_sep {
+                if !place.takes_definition(depth) {
                     self.errors.push(ParseError {
                         message: "unexpected token".to_string(),
                         span,
@@ -972,7 +1041,7 @@ impl<'src> Parser<'src> {
                     continue;
                 }
                 self.parse_open_decl();
-                needs_sep = true;
+                place = self.after_definition(depth, errors_before);
                 seen_decl = true;
                 seen_non_hash_decl = true;
                 continue;
@@ -999,7 +1068,7 @@ impl<'src> Parser<'src> {
             if matches!(self.peek(), Some((Ok(FilteredToken::Raw(_)), _)))
                 && self.raw_module_head_eq() == Some(true)
             {
-                if needs_sep {
+                if !place.takes_definition(depth) {
                     self.errors.push(ParseError {
                         message: "unexpected token".to_string(),
                         span,
@@ -1008,7 +1077,7 @@ impl<'src> Parser<'src> {
                     continue;
                 }
                 self.parse_nested_module_decl();
-                needs_sep = true;
+                place = self.after_definition(depth, errors_before);
                 seen_decl = true;
                 seen_non_hash_decl = true;
                 continue;
@@ -1029,7 +1098,7 @@ impl<'src> Parser<'src> {
             if matches!(self.peek(), Some((Ok(FilteredToken::Raw(_)), _)))
                 && self.raw_leading_type_defn()
             {
-                if needs_sep {
+                if !place.takes_definition(depth) {
                     self.errors.push(ParseError {
                         message: "unexpected token".to_string(),
                         span,
@@ -1038,7 +1107,7 @@ impl<'src> Parser<'src> {
                     continue;
                 }
                 self.parse_type_defn();
-                needs_sep = true;
+                place = self.after_augmentable_definition(depth, errors_before, raw_before);
                 seen_decl = true;
                 seen_non_hash_decl = true;
                 continue;
@@ -1049,7 +1118,7 @@ impl<'src> Parser<'src> {
             // keyword through — so it surfaces here as a real filtered
             // `Token::Exception`, detected like `open`.
             if let Ok(FilteredToken::Raw(Token::Exception)) = &res {
-                if needs_sep {
+                if !place.takes_definition(depth) {
                     self.errors.push(ParseError {
                         message: "unexpected token".to_string(),
                         span,
@@ -1058,7 +1127,7 @@ impl<'src> Parser<'src> {
                     continue;
                 }
                 self.parse_exception_defn();
-                needs_sep = true;
+                place = self.after_augmentable_definition(depth, errors_before, raw_before);
                 seen_decl = true;
                 seen_non_hash_decl = true;
                 continue;
@@ -1068,7 +1137,7 @@ impl<'src> Parser<'src> {
             // so it surfaces here as a real filtered `Token::Extern`, detected like
             // `exception`.
             if let Ok(FilteredToken::Raw(Token::Extern)) = &res {
-                if needs_sep {
+                if !place.takes_definition(depth) {
                     self.errors.push(ParseError {
                         message: "unexpected token".to_string(),
                         span,
@@ -1077,7 +1146,7 @@ impl<'src> Parser<'src> {
                     continue;
                 }
                 self.parse_extern_decl_at(None);
-                needs_sep = true;
+                place = self.after_definition(depth, errors_before);
                 seen_decl = true;
                 seen_non_hash_decl = true;
                 continue;
@@ -1086,7 +1155,7 @@ impl<'src> Parser<'src> {
             // `SynModuleDecl.HashDirective`. `#` reaches the filtered stream as a
             // plain raw `Token::Hash` (LexFilter opens no context for it).
             if let Ok(FilteredToken::Raw(Token::Hash)) = &res {
-                if needs_sep {
+                if !place.takes_definition(depth) {
                     self.errors.push(ParseError {
                         message: "unexpected token".to_string(),
                         span,
@@ -1097,9 +1166,9 @@ impl<'src> Parser<'src> {
                 self.parse_hash_directive();
                 // A `#`-directive's args have a natural end, so FCS lets the next
                 // declaration follow *without* a separator (`#I "/tmp" let x = 1`,
-                // `#I "/tmp" #load "a.fs"`). Leave `needs_sep = false` so the loop
-                // dispatches the following construct directly.
-                needs_sep = false;
+                // `#I "/tmp" #load "a.fs"`), so the loop dispatches the following
+                // construct directly.
+                place = ModulePlace::Separated;
                 seen_decl = true;
                 continue;
             }
@@ -1112,7 +1181,7 @@ impl<'src> Parser<'src> {
             // `[<` *not* followed by a `let`/`use` is flagged rather than
             // silently mis-parsed.
             if let Ok(FilteredToken::Raw(Token::LBrackLess)) = &res {
-                if needs_sep {
+                if !place.takes_unlight_let(depth) {
                     self.errors.push(ParseError {
                         message: "unexpected token".to_string(),
                         span,
@@ -1151,12 +1220,11 @@ impl<'src> Parser<'src> {
                         // lists (under `cp`) as their own `ATTRIBUTES_DECL`, then
                         // `continue` so the loop re-dispatches the `let` fresh
                         // (non-attributed) into `parse_module_let`, which builds the
-                        // `EXPR_DECL`. `needs_sep = false` lets the `let` begin its
+                        // `EXPR_DECL`. `place` stays, so the `let` begins its
                         // own decl even on the same line. (Mirrors the no-valid-
                         // carrier attribute path below.)
                         self.builder.start_node_at(cp, SyntaxKind::ATTRIBUTES_DECL);
                         self.builder.finish_node();
-                        needs_sep = false;
                         seen_decl = true;
                         seen_non_hash_decl = true;
                         continue;
@@ -1165,7 +1233,9 @@ impl<'src> Parser<'src> {
                     // attribute lists + the binding in one `LET_DECL` via the
                     // checkpoint, so the attrs are leading children of the binding.
                     self.parse_let_decl_at(Some(cp), SyntaxKind::LET_DECL);
-                    needs_sep = true;
+                    // The attributes hide whether the `let` is light, and nothing has
+                    // looked for its `ODECLEND`.
+                    place = ModulePlace::AfterDefinition(DefinitionEnd::AtDeclEnd);
                     seen_decl = true;
                     seen_non_hash_decl = true;
                 } else if self.raw_leading_type_defn() {
@@ -1196,7 +1266,7 @@ impl<'src> Parser<'src> {
                         self.bump_layout_virtual();
                     }
                     self.parse_type_defn_at(Some(cp));
-                    needs_sep = true;
+                    place = self.after_augmentable_definition(depth, errors_before, raw_before);
                     seen_decl = true;
                     seen_non_hash_decl = true;
                 } else if !matches!(
@@ -1227,7 +1297,7 @@ impl<'src> Parser<'src> {
                         self.bump_into(SyntaxKind::ERROR);
                     }
                     self.parse_exception_defn_at(Some(cp));
-                    needs_sep = true;
+                    place = self.after_augmentable_definition(depth, errors_before, raw_before);
                     seen_decl = true;
                     seen_non_hash_decl = true;
                 } else if !matches!(
@@ -1253,7 +1323,7 @@ impl<'src> Parser<'src> {
                         self.bump_into(SyntaxKind::ERROR);
                     }
                     self.parse_extern_decl_at(Some(cp));
-                    needs_sep = true;
+                    place = self.after_definition(depth, errors_before);
                     seen_decl = true;
                     seen_non_hash_decl = true;
                 } else if !matches!(
@@ -1291,7 +1361,7 @@ impl<'src> Parser<'src> {
                         self.bump_layout_virtual();
                     }
                     self.parse_nested_module_decl_at(Some(cp), false);
-                    needs_sep = true;
+                    place = self.after_definition(depth, errors_before);
                     seen_decl = true;
                     seen_non_hash_decl = true;
                 } else if scope == BodyScope::File
@@ -1329,7 +1399,7 @@ impl<'src> Parser<'src> {
                     }
                     self.parse_named_module_header();
                     header_parsed = true;
-                    needs_sep = false;
+                    place = ModulePlace::Separated;
                 } else if self.at_module_body_end(begin_delimited)
                     || (self.raw_module_head_eq().is_none()
                         && self.next_non_trivia_raw_at_pos().is_some_and(|t| {
@@ -1372,7 +1442,7 @@ impl<'src> Parser<'src> {
                     // head shows its *name* (an expr-starter ident) as the next raw,
                     // so exclude it via `raw_module_head_eq`. Wrap the parsed
                     // attribute lists (under `cp`) in an `ATTRIBUTES_DECL`; leave
-                    // `needs_sep = false` so the following expression — even on the
+                    // `place` alone so the following expression — even on the
                     // same line — begins its own decl.
                     //
                     // At the end of scope FCS keeps the same `Attributes` decl but
@@ -1394,7 +1464,6 @@ impl<'src> Parser<'src> {
                     }
                     self.builder.start_node_at(cp, SyntaxKind::ATTRIBUTES_DECL);
                     self.builder.finish_node();
-                    needs_sep = false;
                     seen_decl = true;
                     seen_non_hash_decl = true;
                 } else {
@@ -1417,7 +1486,7 @@ impl<'src> Parser<'src> {
                             .to_string(),
                         span: follow_span,
                     });
-                    needs_sep = false;
+                    place = ModulePlace::Separated;
                     // Body content (an attribute prefix) has begun, so a following
                     // `namespace` makes this the FS0222 illegal-prefix case
                     // (`[<AutoOpen>]⏎namespace N`) rather than a fresh header —
@@ -1433,7 +1502,7 @@ impl<'src> Parser<'src> {
             // LexFilter as a raw `Token::SemiSemi` (its only role there is to
             // short-circuit the offside rule, `LexFilter.fs:1806`). After a
             // decl it is inert: emit it as a `SEMISEMI_TOK` and clear
-            // `needs_sep` so the following decl parses cleanly — crucially for
+            // `place` so the following decl parses cleanly — crucially for
             // `open`/`type`, whose decls leave no `BlockEnd` virtual to reset
             // it, so without this the trailing `let` would cascade into
             // spurious errors. A *leading* `;;` (no decl yet) is not a valid
@@ -1442,17 +1511,17 @@ impl<'src> Parser<'src> {
             // — so it falls through to the generic error path below.
             if seen_decl && matches!(&res, Ok(FilteredToken::Raw(Token::SemiSemi))) {
                 self.bump_into(SyntaxKind::SEMISEMI_TOK);
-                needs_sep = false;
+                place = ModulePlace::Separated;
                 continue;
             }
             // A single `;` is also a top-level decl separator
             // (`topSeparator: SEMICOLON`, `pars.fsy:6967`) — the same inert role
             // as `;;`. It reaches the loop after a non-block decl that does not
             // absorb it (`open`/`exception`/a module abbreviation/an expression
-            // decl, which stop at the `;`); emit a `SEMI_TOK` and clear
-            // `needs_sep`. A `let` binding's `typedSequentialExpr` RHS *does*
+            // decl, which stop at the `;`); emit a `SEMI_TOK` and reset
+            // `place`. A `let` binding's `typedSequentialExpr` RHS *does*
             // absorb a trailing `;` (so `let x = a; b` is one `Sequential` decl)
-            // — handled by the `needs_sep` reset on the let arm.
+            // — handled on the let arm.
             //
             // The depth gate is essential. Unlike `;;`, a single `;` does not
             // short-circuit the offside rule (FCS's `isSemiSemi`,
@@ -1469,7 +1538,7 @@ impl<'src> Parser<'src> {
             // free.
             if seen_decl && matches!(&res, Ok(FilteredToken::Raw(Token::Semi))) && depth == 0 {
                 self.bump_into(SyntaxKind::SEMI_TOK);
-                needs_sep = false;
+                place = ModulePlace::Separated;
                 continue;
             }
             if self.peek_is_expr_start() {
@@ -1480,10 +1549,10 @@ impl<'src> Parser<'src> {
                 // tokens sit deeper than this body's offside line, so they
                 // cannot begin a declaration of it; FCS never makes one of
                 // them either. Same handling as a same-line continuation.
-                if needs_sep || depth > 0 {
+                if place != ModulePlace::Separated || depth > 0 {
                     // Same-line continuation that couldn't be absorbed by
                     // the prior decl. Record an error and bump as ERROR;
-                    // keep `needs_sep` true so any further dangling raws on
+                    // keep `place` so any further dangling raws on
                     // this row also error rather than starting fresh decls.
                     self.errors.push(ParseError {
                         message: "unexpected token".to_string(),
@@ -1493,7 +1562,7 @@ impl<'src> Parser<'src> {
                     continue;
                 }
                 self.parse_module_decl();
-                needs_sep = true;
+                place = ModulePlace::AfterExpression;
                 seen_decl = true;
                 seen_non_hash_decl = true;
                 continue;
@@ -1503,7 +1572,7 @@ impl<'src> Parser<'src> {
             // LexFilter scaffolding Phase 1 doesn't model semantically; emit
             // them into the tree as zero-width ERROR placeholders
             // without generating a user-visible parse error. A BlockSep also
-            // resets `needs_sep` — the offside separator is the canonical
+            // resets `place` — the offside separator is the canonical
             // decl boundary, so the next expr-starter is allowed to begin a
             // fresh decl.
             if let Ok(FilteredToken::Virtual(v)) = &res {
@@ -1529,9 +1598,13 @@ impl<'src> Parser<'src> {
                     return (seen_decl, seen_non_hash_decl, header_parsed);
                 }
                 self.bump_layout_virtual();
-                if *v != Virtual::BlockEnd {
-                    needs_sep = false;
-                }
+                place = match (place, v) {
+                    (_, Virtual::BlockEnd) => place,
+                    (ModulePlace::AfterDefinition(_), Virtual::DeclEnd) => {
+                        ModulePlace::AfterDefinition(DefinitionEnd::Ended)
+                    }
+                    _ => ModulePlace::Separated,
+                };
                 // Leading layout scaffolding before the first decl — for a
                 // whole-file `module`/`namespace` header this includes the body's
                 // opening `OBLOCKBEGIN`. Re-base the single-`;` depth past it so
@@ -1553,17 +1626,47 @@ impl<'src> Parser<'src> {
             // generic "unexpected token". `bump_into` advances `raw_pos`
             // past the underlying raw, so the `drain_raw_up_to` `Err` arm
             // never sees this case — we have to record the lex error here.
-            // A layout virtual the debris absorbed clears `needs_sep` just as
+            // A layout virtual the debris absorbed resets `place` just as
             // the virtual arm above would have: what follows may begin a
             // declaration (`let f class = 5`, whose `=` opens a block, then
             // `exit 1` on a later line with no `OBLOCKSEP` before it).
             if self.consume_stray_debris(&mut line_ends) {
-                needs_sep = false;
+                place = ModulePlace::Separated;
             }
             seen_decl = true;
             seen_non_hash_decl = true;
         }
         (seen_decl, seen_non_hash_decl, header_parsed)
+    }
+
+    /// The place after a definition that began at block depth `depth`, with
+    /// `errors_before` errors recorded.
+    fn after_definition(&self, depth: i32, errors_before: usize) -> ModulePlace {
+        ModulePlace::AfterDefinition(if self.errors.len() > errors_before {
+            DefinitionEnd::AtDeclEnd
+        } else {
+            DefinitionEnd::AtDepth(depth)
+        })
+    }
+
+    /// [`Self::after_definition`] for a type or an exception, which began with
+    /// the raw cursor at `raw_before`: one with a `with` ends at that's
+    /// terminator. (A `with` inside a member only makes this stricter.)
+    fn after_augmentable_definition(
+        &self,
+        depth: i32,
+        errors_before: usize,
+        raw_before: usize,
+    ) -> ModulePlace {
+        let augmented = self
+            .raw_tokens
+            .items(raw_before..self.raw_pos)
+            .any(|(t, _)| matches!(t, Ok(TriviaToken::Lexed(Token::With))));
+        if augmented {
+            ModulePlace::AfterDefinition(DefinitionEnd::AtDeclEnd)
+        } else {
+            self.after_definition(depth, errors_before)
+        }
     }
 
     /// Bump the stray token at the cursor, and the debris it begins, as

@@ -91,6 +91,7 @@ mod parser_diff_new_expr;
 mod parser_diff_obj_expr;
 mod parser_diff_offside;
 mod parser_diff_offside_utf16_grid;
+mod parser_diff_open_bracket_recovery;
 mod parser_diff_operandless_yield_grid;
 mod parser_diff_operator_matrix;
 mod parser_diff_operators;

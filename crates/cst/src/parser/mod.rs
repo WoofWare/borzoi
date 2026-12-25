@@ -1457,6 +1457,10 @@ struct Parser<'src> {
     /// keeps it, its body and the declarations after it; elsewhere (`e, let x
     /// = 1⏎ x`) FCS drops it, and we keep it and read on as if it were clean.
     in_place_recoveries: usize,
+    /// Whether an infix operator was left without its right operand at a `do`,
+    /// which FCS takes as that operand, since the module `let` being parsed
+    /// began ([`Self::parse_module_let`]).
+    operand_do_refused: bool,
     /// Warning-severity diagnostics (FCS `warning(...)` cases that leave
     /// `hadErrors` false). Kept separate from `errors` — see [`Parse`].
     warnings: Vec<ParseError>,
