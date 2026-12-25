@@ -245,6 +245,11 @@ pub fn install_host_sdk_dir(version_dir: &std::path::Path) {
     }
 }
 
+/// An `Sdk.targets` holding the targets by which SDK 10 adds the framework's symbols
+/// to `DefineConstants`, as every SDK's reaches some: under an SDK without them the
+/// define list is not certain. A project that names no framework is given none.
+pub const DEFINE_TARGETS: &str = include_str!("evaluator/define_targets/sdk10.targets");
+
 /// [`install_host_sdk_dir`] for the SDK version directory holding `sdk_root`,
 /// a `{dotnet_root}/sdk/{version}/Sdks/{name}/Sdk` directory.
 pub fn install_host_sdk_of(sdk_root: &std::path::Path) {
