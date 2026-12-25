@@ -173,8 +173,7 @@ impl<'a> ProjectEvaluation<'a> {
     /// so the assembly env built from them is incomplete: the list may lack
     /// references the build has
     /// ([`ReferencesUnknown::Incomplete`]), or a kept
-    /// reference's compile contribution turns on metadata the evaluator could
-    /// not resolve, or on significant P2P metadata the walk does not model
+    /// reference's compile contribution is inexact
     /// (`workspace::CompileContribution::exact`), read for an entry edge or
     /// not as `is_entry` says. The predicate `workspace::references_incomplete`
     /// applies (modulo the same walk-purpose gate). Never together with
@@ -207,12 +206,31 @@ impl<'a> ProjectEvaluation<'a> {
     /// The kept references whose compile contribution is inexact, as
     /// [`Self::may_lack_reference_edges`] reads them: none when the edges are
     /// dropped.
-    fn inexact_references(&self, is_entry: bool) -> Vec<&ResolvedItem> {
+    pub fn inexact_references(&self, is_entry: bool) -> Vec<&'a ResolvedItem> {
         self.kept_references()
             .unwrap_or_default()
             .iter()
-            .filter(|item| !crate::workspace::compile_edge_kind(item, is_entry).exact)
+            .filter(|item| {
+                !crate::workspace::compile_edge_kind(item, self.edge_owner(is_entry)).exact
+            })
             .collect()
+    }
+
+    /// Whose references these are, for the compile closure: an entry's carry
+    /// the entry's transitive-reference policy, read from its own
+    /// `DisableTransitiveProjectReferences`.
+    pub(crate) fn edge_owner(&self, is_entry: bool) -> crate::workspace::EdgeOwner {
+        use crate::workspace::{EdgeOwner, TransitiveReferences};
+        if !is_entry {
+            return EdgeOwner::Transitive;
+        }
+        EdgeOwner::Entry(match self {
+            ProjectEvaluation::Evaluated { parsed, .. } => {
+                TransitiveReferences::of(&parsed.property("DisableTransitiveProjectReferences"))
+            }
+            // No references to classify.
+            ProjectEvaluation::Failed => TransitiveReferences::Unknown,
+        })
     }
 }
 
@@ -267,9 +285,9 @@ pub enum DeferredCapability {
     ProjectReferenceEdges,
     /// A complete set of referenced assemblies. The project's
     /// `<ProjectReference>` edges are kept and followed, but the list may lack
-    /// references the build has, or a reference's compile contribution turns
-    /// on metadata the evaluator could not resolve (or the walk does not
-    /// model), so the build may reference assemblies the `AssemblyEnv` lacks,
+    /// references the build has, or a kept reference's compile contribution
+    /// is inexact (`workspace::CompileContribution::exact`), so the build may
+    /// reference assemblies the `AssemblyEnv` lacks,
     /// and the env is marked incomplete: a name it does not find is not proof
     /// the build lacks it.
     ///
@@ -748,7 +766,7 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
             dropped.chain(
                 eval.inexact_references(true)
                     .into_iter()
-                    .map(render_inexact_reference),
+                    .map(|item| render_inexact_reference(item, eval.edge_owner(true))),
             ),
         ));
     }
@@ -763,10 +781,14 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
 /// are, could change what the reference contributes, so an unknown filter a
 /// known one already decides, or a `PrivateAssets` an entry edge does not
 /// read, is never named.
-fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
+fn render_inexact_reference(
+    item: &borzoi_msbuild::ResolvedItem,
+    owner: crate::workspace::EdgeOwner,
+) -> String {
+    use crate::workspace::{EdgeOwner, TransitiveReferences};
     use borzoi_msbuild::{ItemMetadataValue, ResolvedItem};
     type Field = fn(&mut ResolvedItem) -> &mut ItemMetadataValue;
-    let fields: [(&str, Field, &[&str]); 4] = [
+    let fields: [(&str, Field, &[&str]); 5] = [
         (
             "ReferenceOutputAssembly",
             |item| &mut item.reference_output_assembly,
@@ -787,8 +809,13 @@ fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
             |item| &mut item.private_assets,
             &["compile", "runtime"],
         ),
+        (
+            "OutputItemType",
+            |item| &mut item.output_item_type,
+            &["Analyzer", "Reference"],
+        ),
     ];
-    let original = crate::workspace::compile_edge_kind(item, true);
+    let original = crate::workspace::compile_edge_kind(item, owner);
     let what: Vec<&str> = fields
         .into_iter()
         .filter(|(_, field, values)| {
@@ -801,7 +828,7 @@ fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
                 .map(|value| {
                     let mut probe = item.clone();
                     *field(&mut probe) = value;
-                    crate::workspace::compile_edge_kind(&probe, true)
+                    crate::workspace::compile_edge_kind(&probe, owner)
                 })
                 .collect();
             // Named where resolving it could change the verdict: its
@@ -822,6 +849,102 @@ fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
     }
     if item.unmodelled_reference_metadata {
         parts.push("P2P metadata borzoi does not model".to_string());
+    }
+    // A known metadatum is named only where it is why the reference is
+    // inexact: clearing it would change the verdict.
+    let matters = |field: Field| {
+        let mut probe = item.clone();
+        *field(&mut probe) = ItemMetadataValue::ABSENT;
+        crate::workspace::compile_edge_kind(&probe, owner) != original
+    };
+    if let ItemMetadataValue::Known(Some(v)) = &item.reference_output_assembly
+        && matters(|item| &mut item.reference_output_assembly)
+    {
+        match crate::workspace::nuget_keeps_reference(v) {
+            None => parts.push(format!(
+                "ReferenceOutputAssembly={v:?}, which borzoi cannot read as NuGet's restore does"
+            )),
+            Some(kept) if kept != (borzoi_msbuild::msbuild_boolean(v) == Some(true)) => {
+                parts.push(format!(
+                    "ReferenceOutputAssembly=\"{v}\", which the build and NuGet's restore \
+                     read apart"
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    let unread_lists: Vec<String> = [
+        ("IncludeAssets", (|item| &mut item.include_assets) as Field),
+        ("ExcludeAssets", |item| &mut item.exclude_assets),
+        ("PrivateAssets", |item| &mut item.private_assets),
+    ]
+    .into_iter()
+    .filter_map(|(name, field)| {
+        let mut probe = item.clone();
+        let ItemMetadataValue::Known(Some(v)) = field(&mut probe) else {
+            return None;
+        };
+        let why = if !v.is_ascii() {
+            "a token outside ASCII"
+        } else if crate::workspace::holds_escape(v) {
+            "an escape NuGet's restore decodes again"
+        } else {
+            return None;
+        };
+        matters(field).then(|| format!("{name}: {why}"))
+    })
+    .collect();
+    if !unread_lists.is_empty() {
+        parts.push(format!(
+            "asset lists borzoi cannot read as NuGet does ({})",
+            unread_lists.join("; ")
+        ));
+    }
+    if owner == EdgeOwner::Entry(TransitiveReferences::Unknown) {
+        let under = |policy| crate::workspace::compile_edge_kind(item, EdgeOwner::Entry(policy));
+        if under(TransitiveReferences::Included) != original
+            || under(TransitiveReferences::Disabled) != original
+        {
+            parts.push(
+                "the project's DisableTransitiveProjectReferences, which borzoi cannot read"
+                    .to_string(),
+            );
+        }
+    }
+    if let ItemMetadataValue::Known(Some(v)) = &item.output_item_type
+        && matters(|item| &mut item.output_item_type)
+    {
+        parts.push(format!(
+            "OutputItemType=\"{v}\", whose items may add its output to the compiler's \
+             references"
+        ));
+    }
+    // A C# target is followed only with its whole subtree, and a target of
+    // another kind not at all, so where the build references its output
+    // alone the env can follow nothing. Said only where that is exactly what the build references
+    // through it: the same reference to an F# project, whatever its
+    // `OutputItemType` may add to the output, is an exact `OutputOnly`.
+    let as_fsharp = ResolvedItem {
+        include: item.include.with_extension("fsproj"),
+        output_item_type: ItemMetadataValue::ABSENT,
+        ..item.clone()
+    };
+    let as_fsharp = crate::workspace::compile_edge_kind(&as_fsharp, owner);
+    let how_read = match crate::project_graph::classify(&item.include) {
+        crate::project_graph::ProjectKind::FSharp => None,
+        crate::project_graph::ProjectKind::CSharp => {
+            Some("borzoi reads a C# project only with its references")
+        }
+        crate::project_graph::ProjectKind::Other => Some("borzoi reads no project of its kind"),
+    };
+    if let Some(how_read) = how_read
+        && as_fsharp.exact
+        && as_fsharp.edge == Some(crate::project_graph::EdgeKind::OutputOnly)
+    {
+        parts.push(format!(
+            "a project that is not F# whose own output alone the build references, where \
+             {how_read}"
+        ));
     }
     if parts.is_empty() {
         parts.push("metadata the evaluator could not resolve".to_string());
