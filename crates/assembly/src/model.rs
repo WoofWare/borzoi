@@ -2253,6 +2253,12 @@ pub struct Field {
     /// (the CLR uses `Literal` instead), so a consumer must check this flag to
     /// avoid treating a constant as mutable.
     pub is_literal: bool,
+    /// `true` when the field's row has the ECMA-335 `SpecialName` flag
+    /// (`0x0200`): an enum's `value__`, and a field marked
+    /// `[System.Runtime.CompilerServices.SpecialName]`. F#'s completion list
+    /// leaves such a field out. `false` for an F# record field, whose row is
+    /// its property.
+    pub is_special_name: bool,
     /// `true` when the field carries
     /// `[System.Runtime.CompilerServices.RequiredMemberAttribute]`. C# 11
     /// emits it on every field declared with the `required` keyword;

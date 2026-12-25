@@ -3432,6 +3432,7 @@ impl Ecma335Assembly {
             is_init_only: f.is_init_only,
             is_volatile: mods.volatile,
             is_literal: f.is_literal,
+            is_special_name: f.is_special_name,
             is_required: self.has_attribute(
                 &f.attributes,
                 "System.Runtime.CompilerServices",
@@ -4365,6 +4366,7 @@ impl Ecma335Assembly {
             // A record field re-projected from its `CompilationMapping(Field)`
             // property is not a literal.
             is_literal: false,
+            is_special_name: false,
             is_required: false,
             compiler_feature_required: Vec::new(),
             obsolete: self.detect_obsolete(&p.attributes)?,

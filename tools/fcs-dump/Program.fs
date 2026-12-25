@@ -10435,6 +10435,31 @@ let private namesInScopeAtEnd
     |> List.sort
     |> List.toArray
 
+/// The names FCS's completion lists right after the last `.` of each line of
+/// `text`, as `DisplayName`s, each once and sorted; `null` for a line with no
+/// `.`. The dotted name before it is read as an editor reads it.
+let private namesAfterLastDots
+    (parseResults: FSharpParseFileResults)
+    (checkResults: FSharpCheckFileResults)
+    (text: string)
+    : objnull [] =
+    text.Split('\n')
+    |> Array.mapi (fun i lineText ->
+        match lineText.LastIndexOf '.' with
+        | -1 -> null
+        | dot ->
+            checkResults.GetDeclarationListSymbols(
+                Some parseResults,
+                i + 1,
+                lineText,
+                FSharp.Compiler.EditorServices.QuickParse.GetPartialLongNameEx(lineText, dot)
+            )
+            |> List.collect (List.map (fun u -> u.Symbol.DisplayName))
+            |> List.distinct
+            |> List.sort
+            |> List.toArray
+            |> box)
+
 /// Resident, multi-projection single-file oracle: the amortised-startup engine
 /// behind `sema`'s per-case differential loops (`resolve_diff`, `infer_*_diff`,
 /// `attr_resolution_diff`, `overloads_oracle`, …). Each of those otherwise spawns
@@ -10574,6 +10599,10 @@ let private fileBatchCore () =
                 | "names-in-scope" ->
                     let names = namesInScopeAtEnd parseResults checkResults text
                     JsonSerializer.Serialize({| Names = names; Errors = errorLines () |}, compact)
+                | "names-after-dot" ->
+                    // See `namesAfterLastDots`. Batch-only.
+                    let lines = namesAfterLastDots parseResults checkResults text
+                    JsonSerializer.Serialize({| Lines = lines; Errors = errorLines () |}, compact)
                 | "assembly-entities" ->
                     // Every entity each of `refs` declares, at every
                     // accessibility: FCS's view of the loaded assembly and an

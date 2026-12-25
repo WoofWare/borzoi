@@ -6309,6 +6309,7 @@ mod tests {
             is_static: true,
             is_init_only: false,
             is_literal: true,
+            is_special_name: false,
             is_volatile: false,
             is_required: false,
             compiler_feature_required: Vec::new(),

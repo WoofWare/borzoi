@@ -448,6 +448,7 @@ fn decorate_type_def(td: &mut TypeDef, modifier: CustomMod) {
             accessibility: _,
             is_static: _,
             is_literal: _,
+            is_special_name: _,
             is_init_only: _,
             signature,
             attributes: _,

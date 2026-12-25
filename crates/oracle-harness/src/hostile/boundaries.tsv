@@ -413,6 +413,7 @@ crates/sema/tests/all/common/scope_gen.rs	pending	3
 crates/sema/tests/all/common/tier_corpus.rs	pending	3
 crates/sema/tests/all/companion_head_diff.rs	pending	3
 crates/sema/tests/all/companion_module_case_matrix.rs	pending	3
+crates/sema/tests/all/completion_names_diff.rs	not-applicable	every public type of the .NET reference pack and of two C# fixture libraries, each completed on; it generates no input: the one file it writes names those types
 crates/sema/tests/all/contributor_name_oracle.rs	pending	3
 crates/sema/tests/all/dotted_head_order_grid.rs	not-applicable	a closed table of the scopes that can supply the head of a two-segment path (opened, enclosing, implicitly opened and root assembly namespaces, earlier files' modules and types, this file's modules and types before and after its open, and project [<AutoOpen>] modules), every compatible pair of them crossed with which holds the tail and with expression, pattern and type position, in both reference orders, each held to FCS; the providers and their order are the table's own dimension, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/entity_placement.rs	pending	3
