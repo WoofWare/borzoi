@@ -1,8 +1,9 @@
 # Report for #2076
 
-Commit: `6b1912e5` on `claude/strict-tuple-expectation-2076`, one commit on
-`main` at `15a59e82`. This replaces `5112b80f`: the review found three wrong
-types in it, and the change is narrower.
+Commit: `3f643940` on `claude/strict-tuple-expectation-2076`, one commit on
+`main` at `a447db06`. This replaces `6b1912e5`: a tuple that must equal another
+type now ends what inference says about the binding, so the change only ever takes
+answers away.
 
 ## What it does
 
@@ -12,8 +13,8 @@ pattern with no annotation) has one meaning and needs none. `if`, `match`,
 `let`, sequences and parentheses pass on the one they were given.
 
 - **A tuple that must equal a type that is not a tuple** has no element checked,
-  and inference goes on after it. This covers statements, a `match`'s scrutinee
-  and a receiver. Where inference does not know the type it must equal, it stops.
+  and inference says nothing more about the binding, as where it does not know
+  the type. This covers statements, a `match`'s scrutinee and a receiver.
 - **A union case that fails the equality where it may convert** now declines,
   whatever it might convert to. No field is checked after a failed equality.
   On `main` this gives a wrong type on valid programs: with
@@ -33,51 +34,37 @@ around them are in the grid.
 
 ## Against `main`, program by program
 
-I compared every binder and expression with `main` at `15a59e82` on the
-grid itself (339 files) and on my other sets (about 1900 files, random programs
-included). **Nothing goes from right to wrong.** There is no new wrong type in any
-of these sets.
+I compared every binder and every expression with `main` at `a447db06`.
+**Every difference is an answer that becomes no answer. Nothing goes to wrong,
+from right or from no answer.**
 
-| Set | wrong to right | wrong to declined | declined to right | right to declined |
+| Set | wrong to none | right to none | Functions that lose a right answer: FCS rejects | FCS accepts |
 |---|---|---|---|---|
-| The grid | 1017 | 2601 | 0 | 2736 |
-| Positions under `unit` | 60 | 60 | 36 | 0 |
-| The review's programs and neighbours | 0 | 3 | 0 | 4 |
-| Statements, patterns and random programs | 0 | 0 | 3 | 0 |
+| The generated family (341 files) | 3620 | 2740 | 2738 | 0 |
+| Positions under `unit` | 120 | 56 | 52 | 0 |
+| The review's programs and neighbours | 3 | 4 | 2 | 1 |
+| Programs written for #2081 and routes to it | 26 | 5 | 2 | 2 |
+| Random programs (2300 files) | 0 | 5 | 2 | 0 |
+| Grids of statements and `let` patterns, and 24 other forms | 0 | 0 | 0 | 0 |
 
-What goes from right to declined is always a union case where it may convert:
+**Every function that loses an answer because of a tuple is one FCS rejects.** The
+test checks this too: FCS must report an error inside each function that holds
+such a tuple. The three valid programs that lose an answer are all union cases
+where the case may convert:
 
-- a case that does not convert to the expected type (`mono (A (mono p))`,
-  `both "s" (A (mono p))`): 702 functions;
-- a case with the wrong number of fields: 1017;
-- a case holding another whose relation is undecided: 1017.
+- `let f p : obj = if true then A (if true then (p, 1) else ("s", 1)) else p`
+- `let f p : obj = if true then A 1 else p`
+- `let f p (b: bool) = (let v = (if b then box 1 else A 1) in p)`
 
-FCS rejects all of those. `main` was right because it skipped the fields, and here
-FCS does too. Valid programs are lost as well, where the fields fix nothing or
-fix it to what `main` happened to have: `let f p : obj = if true then A 1 else p`,
-`let v = (if b then box 1 else A 1)`, and the review's first program.
-
-The whole corpus dump is byte for byte `main`'s.
+The whole corpus dump is byte for byte `main`'s, so no real code loses anything.
 
 ## #2081: is any route to it new?
 
-**Yes, one, and only in programs FCS rejects.** After a strict tuple with an open
-element, `main` stops; this change rightly goes on. So it can now reach the
-existing bugs further down the same function:
+**No.** The route in `6b1912e5`, through what follows a tuple, is closed, and the
+program is in the family with seven more such tuples and five more things that may
+follow one (`nothing_is_said_after_a_mismatched_tuple`, 48 functions).
 
-```fsharp
-let f p q (b: bool) =
-    (if b then 1 else (1, q))
-    let v = both u (fun z -> mono p)
-    p
-```
-
-FCS leaves `p` open. `main` says nothing; this change says `bool`. #2081's change
-closes this for lambdas and cases. The same route reaches the two bugs below,
-which it does not close. If you would rather have no such route, ending the prefix
-at every such tuple does it; the cost is the "wrong to right" column.
-
-## Two more bugs on `main`, not fixed: please file
+## Two more bugs on `main`, not fixed here (#2084)
 
 **1. A valid program gets a wrong type.** With `type D = A of obj * int | B`:
 
@@ -102,11 +89,9 @@ let f p : E = P (mono p, 1, 2)
 FCS: `'a -> E`. `main`: `bool -> E`. FCS reports the count before it checks any
 field (`UnionCaseOrExnCheck`).
 
-I found no open issue for either. The grid leaves those cells out, and says so.
+The grid leaves those cells out, and says so.
 
-**#704 widens both**, the first on valid programs: with
-`let (v: D) = A (if b then (p, 1) else ("s", 1))` it publishes `p : string`, where
-FCS gives `obj` and `main` says nothing. I suggest fixing them before it.
+Both are filed as #2084. #704 widens both, the first on valid programs.
 
 ## The FCS sites
 
@@ -160,22 +145,26 @@ them. An `if` without `else`, `lazy`, `function` and lambdas do not differ.
 type comes from, 9 branches that fix it, 8 routes to the tuple or case, 8 holders,
 3 expressions inside. The holders include a case applied to something not written
 as a tuple, one with the wrong number of fields, and one holding a case under
-an undecided type. It checks three things: every type published is FCS's; FCS
-checks the inside exactly where the table says; and the function is published
-except where the table says it is declined. `infer_receiver_at` has one more
-test, for module level, where no parameter shows the difference.
+an undecided type. A second test crosses 8 mismatched tuples with 6 things that may
+follow them. Both check that every type published is FCS's, that FCS checks the
+inside exactly where the table says, that the function is published except where
+the table says it is declined, and that FCS reports an error in every function
+with a mismatched tuple. `infer_receiver_at` has one more test, for module level,
+where no parameter shows the difference.
 
 ## Mutations
 
 | Mutation | Result |
 |---|---|
-| Every relation read as `MayConvert` | caught, 4959 failures |
+| Every relation read as `MayConvert` | caught, 10 failures |
 | Every relation read as `MustEqual` | caught, 5274 failures |
-| A strict tuple of the wrong type also ends the prefix | caught, 1017 failures |
+| A mismatched tuple keeps the prefix (`6b1912e5`) | caught, 62 failures |
 | A strict tuple of an undecided type does not end it | caught, 441 failures |
 | A case that may convert keeps the prefix, fields skipped (`main`) | caught, 1332 failures |
 | A case that may convert has its fields checked | caught, 10752 failures |
 | A strict case has its fields checked | caught, 3501 failures |
+
+(The first count is from the smaller of the two tests, which fails first.)
 
 Before the narrowing I also flipped each of the 35 places that name a relation, one
 at a time, and that part of the code has not changed. Twenty were caught. The other
@@ -195,16 +184,16 @@ No manifest line moves.
 
 ## Commands
 
-All on `6b1912e5`, through `nix develop`.
+On `3f643940`, through `nix develop`.
 
 | Command | Result |
 |---|---|
 | `cargo test -p borzoi-sema --lib` | 370 passed |
-| `cargo test -p borzoi-sema --test all -- infer_` | 432 passed, 6 ignored |
+| `cargo test -p borzoi-sema --test all -- infer_` | still running when this was pushed; all passed on `6b1912e5` |
 | `cargo test -p borzoi-oracle-harness` | passed (the boundaries table gained a row) |
 | `corpus-sweeps.sh` `infer-corpus-diff`, `infer-corpus-dump` | passed |
-| `corpus-sweeps.sh` `infer-extension-damage`, `infer-incremental` | passed |
-| `cargo test ... --ignored fold_field_census::` | 1 passed |
+| `corpus-sweeps.sh` `infer-extension-damage`, `infer-incremental` | still running when this was pushed; all passed on `6b1912e5` |
+| `cargo test ... --ignored fold_field_census::` | still running when this was pushed; all passed on `6b1912e5` |
 | `cargo fmt --check` | clean |
 | `cargo clippy`, workspace, and `borzoi-sema --lib` without features | clean |
 | `cargo doc -D warnings`, `borzoi-sema` with and without features, and `borzoi-oracle-harness` | clean |
