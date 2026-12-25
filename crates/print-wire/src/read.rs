@@ -108,9 +108,9 @@ pub struct ReadError {
 pub enum Why {
     /// The bytes are no value of the schema.
     Malformed(Malformed),
-    /// The tree does not take a value that the bytes hold or begin. The first
-    /// [`ReadError::offset`] of them begin a wire of the schema. The reader stops
-    /// there, so what follows may be malformed.
+    /// The tree does not take a value. The reader stops at the first thing wrong
+    /// that it meets, so this does not say that the bytes are otherwise a value
+    /// of the schema.
     Refused(Refusal),
 }
 
@@ -390,8 +390,8 @@ impl<'a, V> Reader<'a, V> {
         self.list_of(0, item)
     }
 
-    /// A list of `least` elements or more. One of fewer is malformed from its
-    /// length on, whatever its elements are.
+    /// A list of `least` elements or more. One of fewer is malformed whatever its
+    /// elements are, so none is read.
     fn list_of<T>(
         &mut self,
         least: usize,
