@@ -594,3 +594,68 @@ fn fsyacc_terminals_over_the_corpus() {
         &regenerate_ignored("parser_corpus_diff"),
     );
 }
+
+/// The keys of the checked-in manifest `name` (each line's text before its
+/// tab).
+fn manifest_keys(name: &str) -> HashSet<String> {
+    let path = crate::common::corpus_manifest::manifest_path(name);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split('\t').next())
+        .map(str::to_string)
+        .collect()
+}
+
+/// FsYacc's engine over every implementation file whose terminal stream
+/// is FCS's (those `fsyacc_terminals_corpus.txt` does not pin), graded
+/// against FCS's verdict (`crate::fsyacc_engine::grade`): the engine
+/// rejects no file FCS accepts, and each file FCS rejects that it does not
+/// is pinned in `tests/manifests/fsyacc_corpus.txt` with the value-dependent
+/// actions it reduced and FCS's errors.
+#[test]
+#[ignore = "full-corpus FsYacc engine (us + FCS); run with --ignored under nix develop"]
+fn fsyacc_engine_over_the_corpus() {
+    use crate::fsyacc_engine::{Graded, grade};
+    let root = corpus_root();
+    let mut files = collect_fsharp_corpus_files(&root)
+        .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
+    sort_by_corpus_key(&root, &mut files);
+    let pinned_streams = manifest_keys("fsyacc_terminals_corpus");
+    files.retain(|p| !is_signature_path(p) && !pinned_streams.contains(&corpus_relative(&root, p)));
+    let graded: Vec<Option<(String, Graded)>> = par_map(files.len(), |i| {
+        let path = &files[i];
+        let src = match read_corpus_source(path) {
+            Ok(src) => src,
+            Err(err) if err.is_non_utf8() => return None,
+            Err(err) => panic!("{err}"),
+        };
+        Some((
+            corpus_relative(&root, path),
+            grade(&src, &fcs_ast_batch(path)),
+        ))
+    });
+    let mut pinned = Vec::new();
+    let mut false_rejections = Vec::new();
+    for (key, g) in graded.into_iter().flatten() {
+        match g {
+            Graded::Agree => {}
+            Graded::NoFcsVerdict => pinned.push((key, "no-fcs-verdict".to_string())),
+            Graded::Unrejected(why) => pinned.push((key, why)),
+            Graded::FalseRejection(why) => false_rejections.push(format!("{key}: {why}")),
+        }
+    }
+    let actual = Manifest::from_keyed(pinned).expect("one entry per file");
+    check_manifest(
+        "fsyacc_corpus",
+        &actual,
+        &regenerate_ignored("parser_corpus_diff"),
+    );
+    assert!(
+        false_rejections.is_empty(),
+        "the engine rejects {} files FCS accepts:\n{}",
+        false_rejections.len(),
+        false_rejections.join("\n")
+    );
+}
