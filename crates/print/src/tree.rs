@@ -1590,7 +1590,8 @@ pub enum TypeMember<V: Version> {
     Interface(InterfaceImpl<V>),
 }
 
-/// `interface I<int> with <members>`: an interface the type implements.
+/// An interface and the members that implement it, of a type, `interface I<int>
+/// with <members>`, or an object expression, `{ new I<int> with <members> }`.
 ///
 /// A member of one is reached through the interface alone. The tree knows
 /// nothing of the interface's slots, so it checks no member against them, nor
@@ -1602,9 +1603,10 @@ pub enum TypeMember<V: Version> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceImpl<V: Version> {
     pub interface: InterfaceType,
-    /// With none, `interface I`, for an interface that needs nothing
-    /// implemented. The tree does not hold `interface I with` and no members,
-    /// which F# checks against the slots of `I` where it skips `interface I`.
+    /// With none, `interface I` or `{ new I }`, for an interface that needs
+    /// nothing implemented. The tree does not hold `interface I with` and no
+    /// members, which F# checks against the slots of `I` where it skips
+    /// `interface I`; in an object expression F# refuses that `with` (FS0010).
     pub members: Vec<InstanceMember<V>>,
 }
 
@@ -2063,6 +2065,10 @@ pub enum Expr<V: Version> {
         expr: Box<Expr<V>>,
         index: Box<Expr<V>>,
     },
+    /// `{ new I with <members> }`: a value of the interface `I`. As it is no
+    /// type of the program's, the interface may be at a `_` or at a type
+    /// variable nothing declares.
+    Object(Box<InterfaceImpl<V>>),
     /// `f<int>`, `(e).M<int>`: a name given its type arguments. What it names
     /// may be a type, as in `C<int> ()` and `C<int>.S`.
     TypeApp {
@@ -2527,6 +2533,7 @@ pub fn needs_parentheses<V: Version, K: Context>(e: &Expr<V>) -> bool {
         | Expr::Record { .. }
         | Expr::FieldGet { .. }
         | Expr::Index { .. }
+        | Expr::Object(_)
         | Expr::TypeApp { .. }
         | Expr::Set { .. }
         | Expr::Lambda { .. }

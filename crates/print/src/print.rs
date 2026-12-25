@@ -14,7 +14,7 @@
 //! * Every expression is on one line, so the only columns the offside rule sees
 //!   are the starts of declaration lines. A construct that pushes an offside
 //!   context at its own column (`|`, `when`, `{ f =`, `[`) never has a second
-//!   line to be offside on. Two constructs break lines, in an expression too:
+//!   line to be offside on. Three constructs break lines, in an expression too:
 //!   `let rec … and …` (and `let! … and! …`), whose `and` F# accepts only at the
 //!   start of a line in its `let`'s column; and a computation expression's
 //!   body, whose statements F# separates only by layout, one per line in the
@@ -23,7 +23,11 @@
 //!   line in the statement's column. A break's column is always past every
 //!   context pushed earlier on its line, so only the contexts the break is
 //!   meant to end see it, and every line of a body starts at the body's
-//!   column, so the output grows linearly with the tree.
+//!   column. A list's elements that break lines start at one column too, so a
+//!   list prints in space linear in its elements. Other siblings that break
+//!   lines do not: in a tuple, or an application's arguments, each starts to the
+//!   right of the last line of the one before, so the space grows with the
+//!   square of their number (#2040).
 //! * Expressions use the verbose forms (`let … in`, `do … done`), which need no
 //!   layout.
 //!
@@ -34,9 +38,9 @@ use crate::names::{EntityPath, Ident, LongIdent, Operator, PrefixOperator, Typar
 use crate::tree::{
     AbstractSlot, Access, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp,
     CompClause, CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, InstanceMember,
-    InterfaceImpl, LetBindings, ListBody, MatchClause, Member, MemberDefn, ModuleDecl,
-    NamespaceName, NestedModule, ParamGroup, Pat, Range, SelfId, Stmt, Type, TypeAppHead, TypeDefn,
-    TypeMember, TypeRepr, UnionField, UseName, needs_parentheses,
+    InterfaceImpl, InterfaceType, LetBindings, ListBody, MatchClause, Member, MemberDefn,
+    ModuleDecl, NamespaceName, NestedModule, ParamGroup, Pat, Range, SelfId, Stmt, Type,
+    TypeAppHead, TypeDefn, TypeMember, TypeRepr, UnionField, UseName, needs_parentheses,
 };
 use crate::version::{Gate, Version};
 
@@ -416,10 +420,7 @@ impl Printer {
     /// of none has neither, as F# takes no `with end`.
     fn interface_impl<V: Version>(&mut self, i: &InterfaceImpl<V>, depth: usize) {
         self.out.push_str("interface ");
-        self.long_ident(&i.interface.name);
-        if !i.interface.args.is_empty() {
-            self.type_args(&i.interface.args);
-        }
+        self.interface_type(&i.interface);
         if i.members.is_empty() {
             return;
         }
@@ -431,6 +432,13 @@ impl Printer {
         }
         self.indent(depth);
         self.out.push_str("end");
+    }
+
+    fn interface_type(&mut self, i: &InterfaceType) {
+        self.long_ident(&i.name);
+        if !i.args.is_empty() {
+            self.type_args(&i.args);
+        }
     }
 
     /// A member from its name on.
@@ -610,6 +618,22 @@ impl Printer {
                 self.out.push_str(".[");
                 self.expr(index);
                 self.out.push(']');
+            }
+            // F# separates members only by layout, and refuses an attribute on
+            // one that follows `with` on its line, so each has a line of its
+            // own.
+            Expr::Object(object) => {
+                let column = self.column() + 4;
+                self.out.push_str("{ new ");
+                self.interface_type(&object.interface);
+                for (i, member) in object.members.iter().enumerate() {
+                    if i == 0 {
+                        self.out.push_str(" with");
+                    }
+                    self.newline_at(column);
+                    self.instance_member(member);
+                }
+                self.out.push_str(" }");
             }
             Expr::Set { target, value } => {
                 self.long_ident(target);
@@ -1451,6 +1475,7 @@ fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
             LetBindings::NonRec(b) => all(&mut [b.body(), &**body].into_iter()),
             LetBindings::Rec(_) => false,
         },
+        Expr::Object(object) => object.members.is_empty(),
         Expr::Const(_)
         | Expr::Null
         | Expr::Name(_)
@@ -1541,7 +1566,10 @@ fn clauses_one_line<V: Version>(
 mod tests {
     use super::print_impl_file;
     use crate::names::{Ident, LongIdent, Operator, ValueName};
-    use crate::tree::{Const, InBuilder, InCollection, ListBody};
+    use crate::tree::{
+        Const, InBuilder, InCollection, InstanceMember, InterfaceImpl, InterfaceType, ListBody,
+        MemberDefn, MemberParams, SelfId,
+    };
     type ForSource = crate::tree::ForSource<DefaultVersion>;
     use crate::vec::{Vec1, Vec2};
     use crate::version::{Available, DefaultVersion};
@@ -2872,25 +2900,47 @@ mod tests {
         )))))
     }
 
-    /// A list literal of `n` two-line computation expressions.
-    fn list_of_computations(n: usize) -> Expr {
-        let element = || {
-            computation(Comp {
-                init: vec![CompItem::Stmt(Stmt::DoBang {
-                    gate: Available,
-                    expr: name("a"),
-                })],
-                last: Stmt::Return {
-                    gate: Available,
-                    expr: name("b"),
-                },
-            })
-        };
-        let items = (1..n).map(|_| element()).collect();
+    /// A list literal of `n` copies of `element`.
+    fn list_of(n: usize, element: &Expr) -> Expr {
+        let items = vec![element.clone(); n - 1];
         Expr::List(Some(Box::new(ListBody::Elements(Vec1::new(
-            element(),
+            element.clone(),
             items,
         )))))
+    }
+
+    /// A computation expression of two lines.
+    fn two_statements() -> Expr {
+        computation(Comp {
+            init: vec![CompItem::Stmt(Stmt::DoBang {
+                gate: Available,
+                expr: name("a"),
+            })],
+            last: Stmt::Return {
+                gate: Available,
+                expr: name("b"),
+            },
+        })
+    }
+
+    /// `{ new I with member this.M = (a) }`, on two lines.
+    fn one_member() -> Expr {
+        Expr::Object(Box::new(InterfaceImpl {
+            interface: InterfaceType {
+                name: LongIdent::single(id("I")),
+                args: Vec::new(),
+            },
+            members: vec![InstanceMember {
+                self_id: SelfId::Name(id("this")),
+                member: MemberDefn {
+                    attributes: Vec::new(),
+                    name: id("M"),
+                    params: MemberParams::new(Vec::new()).expect("no parameter"),
+                    return_type: None,
+                    body: name("a"),
+                },
+            }],
+        }))
     }
 
     #[test]
@@ -2914,12 +2964,15 @@ mod tests {
 
     #[test]
     fn a_list_of_multiline_elements_prints_in_linear_space() {
-        let small = let_x(list_of_computations(100)).len();
-        let large = let_x(list_of_computations(1000)).len();
-        assert!(
-            large <= 11 * small,
-            "{small} bytes for 100, {large} for 1000"
-        );
+        for element in [two_statements(), one_member()] {
+            assert!(let_x(element.clone()).lines().count() > 1);
+            let small = let_x(list_of(100, &element)).len();
+            let large = let_x(list_of(1000, &element)).len();
+            assert!(
+                large <= 11 * small,
+                "{small} bytes for 100, {large} for 1000 of {element:?}"
+            );
+        }
     }
 
     #[test]

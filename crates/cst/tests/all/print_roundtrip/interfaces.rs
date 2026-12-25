@@ -157,7 +157,7 @@ fn an_implementation_is_kept_whole_or_declined_for_what_it_holds() {
 
 /// The types of the slots whose implementations take every small argument: of
 /// one argument, two, a pair, a pair and one more, and an option.
-const SLOTS: &[&str] = &[
+pub(super) const SLOTS: &[&str] = &[
     "int -> int",
     "int * int -> int",
     "(int * int) -> int",
@@ -203,7 +203,7 @@ fn an_implementations_argument_keeps_its_parentheses_or_is_declined() {
 
 /// Interfaces [`PROGRAMS`] implement, apart from them as the tree does not hold
 /// each.
-const DECLARATIONS: &str = "module N =
+pub(super) const DECLARATIONS: &str = "module N =
     type E = interface end
     type I =
         abstract M : int -> int
