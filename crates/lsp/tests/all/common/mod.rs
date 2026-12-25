@@ -1340,3 +1340,34 @@ pub fn checkout_key(path: &Path) -> String {
             .join("/")
     )
 }
+
+/// Write beside the SDK project at `project` what a restore of it under `framework`
+/// writes, as far as the LSP reads it, the project having no packages. Without one the
+/// LSP takes none of an SDK project's symbols for known.
+pub fn write_restore_record(project: &Path, framework: &str) {
+    let obj = project.with_file_name("obj");
+    std::fs::create_dir_all(&obj).expect("the project's obj directory");
+    let assets = serde_json::json!({
+        "version": 3,
+        "targets": { framework: {} },
+        "libraries": {},
+        "packageFolders": {},
+        "project": {
+            "restore": { "projectPath": project },
+            "frameworks": { framework: { "targetAlias": framework } },
+        },
+    });
+    let name = project.file_name().expect("a project has a name");
+    let name = name.to_str().expect("a UTF-8 name");
+    for (file, text) in [
+        ("project.assets.json".to_string(), assets.to_string()),
+        (
+            "project.nuget.cache".to_string(),
+            "{\"success\": true}".to_string(),
+        ),
+        (format!("{name}.nuget.g.props"), "<Project />".to_string()),
+        (format!("{name}.nuget.g.targets"), "<Project />".to_string()),
+    ] {
+        std::fs::write(obj.join(file), text).expect("a file of the record");
+    }
+}

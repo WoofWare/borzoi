@@ -63,6 +63,13 @@ is not compared. It reports wrong
 inputs; it does not correct them. The corpus projects, and switches outside
 those four dimensions, are not compared.
 
+`tests/project_resolution/framework_choice_diff.rs` holds the symbols the LSP
+serves to a real build over every place a project may write `TargetFramework` and
+`TargetFrameworks`, which the SDK reads part of the way through the evaluation.
+`restore_record_diff.rs` beside it holds them to a build of the project as it was at its
+last restore, whatever it says of packages now, and covers what may befall the files of
+a restore: a package adds symbols through those files.
+
 `tests/project_resolution/fcs_dump_boundary.rs` holds `fcs-dump`'s resident
 ops to the hostile-value library (`crates/oracle-harness/AGENTS.md`): every
 wire mutation of a good request to `file-batch`, `uses-project-batch`,
