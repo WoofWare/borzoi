@@ -84,6 +84,7 @@ crates/cst/tests/all/parser_diff_arg_name_generator.rs	pending	3
 crates/cst/tests/all/parser_diff_bare_member_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_brace_body_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_decl_sequence_grid.rs	pending	3
+crates/cst/tests/all/parser_diff_do_operand_grid.rs	not-applicable	a closed table of what comes before a `do` or `do!`, what follows its body, the line and column that follower sits on, and the file around it, each cell held to FCS, and each cell cut after every token before two more declarations, held to FCS's recovery and to `main`'s; the token sequences and columns are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_dot_access.rs	not-applicable	pinned single cases, and a closed table of the numbers a cons-field access is written with (each spelling of an F# int, under each sign), in its get and its set form, each held to FCS; the number's spelling is the dimension and is listed whole, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_dot_dot_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_dot_index_spacing.rs	pending	3

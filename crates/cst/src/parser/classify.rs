@@ -610,6 +610,9 @@ pub(super) fn raw_after_lparen_starts_expr(tok: &Token<'_>) -> bool {
             | Token::Let
             | Token::Use
             | Token::Do
+            // `(do! e)` — LexFilter opens a block after `(`, so the `do!`
+            // arrives as `Virtual::DoBang`, which `parse_minus_expr` dispatches.
+            | Token::DoBang
             | Token::DotDot
             | Token::IntDotDot(_)
             // `(..^1)` — a parenthesised open-lower from-end slice. The lex-filter

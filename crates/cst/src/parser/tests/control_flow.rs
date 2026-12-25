@@ -672,23 +672,27 @@ fn attributed_bang_binder_rejects_without_panicking() {
     }
 }
 
-/// `do e` as a bare *infix operand* (`1 + do f`, `id <| do f`) — FCS accepts
-/// these (a `declExpr` RHS at `%prec expr_let`), but since `do` always has unit
-/// type they are never meaningful code, and the infix-RHS lookahead
-/// (`is_expr_start_at`) deliberately does not admit `Virtual::Do`. The contract
-/// is **clean rejection, never a panic**, with the tree lossless — the same
-/// documented limitation as the non-block bang binders above. (The realistic
-/// forms — `(do f)`, `f (do g)`, a sequence/tuple body — all parse; only a bare
-/// `do` operand directly under an infix operator declines.)
+/// `do e` and `do! e` as an infix operator's right operand, and `do! e` in
+/// parentheses, alone or as an argument: FCS's `declExpr` takes `ODO` and
+/// `ODO_BANG` (`pars.fsy:4694`) wherever its right operand is a `declExpr`,
+/// so these parse to `Do`/`DoBang` under the application (issue 1394).
 #[test]
-fn do_as_infix_operand_rejects_without_panicking() {
-    for source in ["let x = 1 + do f\n", "let x = id <| do f\n"] {
-        let parse = parse(source);
+fn do_and_do_bang_parse_as_operands() {
+    for (source, kind) in [
+        ("let x = 1 + do f\n", SyntaxKind::DO_EXPR),
+        ("let x = id <| do f\n", SyntaxKind::DO_EXPR),
+        ("let x = a + do! f\n", SyntaxKind::DO_BANG_EXPR),
+        ("let v = f (do! x)\n", SyntaxKind::DO_BANG_EXPR),
+        ("let v = (do! x)\n", SyntaxKind::DO_BANG_EXPR),
+    ] {
+        let parsed = parse(source);
+        assert!(parsed.errors.is_empty(), "{source:?}: {:?}", parsed.errors);
+        assert_lossless(source, &parsed);
         assert!(
-            !parse.errors.is_empty(),
-            "bare `do` infix operand is expected to error (lenient deferral): {source:?}",
+            tree_contains_kind(&parsed.root, kind),
+            "{source:?} has no {kind:?}:\n{}",
+            debug_tree(&parsed.root)
         );
-        assert_lossless(source, &parse);
     }
 }
 
