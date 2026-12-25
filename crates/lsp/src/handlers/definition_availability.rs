@@ -105,6 +105,13 @@ pub enum Analysis {
     /// names were in reach and no referenced-assembly name was, and every
     /// name one of them could declare is declined.
     WithoutReferences(DeclinedReferences),
+    /// With its evaluated project, against an env short of exactly the built
+    /// output of some project it references ([`ReferenceShortfall::NotBuilt`]),
+    /// for a reason a missing assembly may be behind (every reason but those
+    /// whose own sentence already says what is missing, and an identifier the
+    /// analyzer recorded nothing for): building the reference may give the
+    /// name an answer.
+    WithoutBuiltReferences,
     /// On its own, because no evaluated project compiles it.
     SingleFile,
     /// On its own although an evaluated project compiles it: a signature file,
@@ -125,14 +132,18 @@ impl DefinitionUnavailable {
     /// for `shortfall`: an [`UnavailableReason::IncompleteAssemblies`] whose
     /// env lacks only unbuilt project references says so
     /// ([`UnavailableReason::ReferencesNotBuilt`]); a file of a project whose
+    /// env is short of exactly unbuilt project references says, after the
+    /// reason's own sentence, that building them may answer, wherever a
+    /// missing assembly may be behind the reason
+    /// ([`Analysis::WithoutBuiltReferences`]); a file of a project whose
     /// references were not resolved at all says why, whatever the reason
     /// ([`Analysis::WithoutReferences`]), as any of its declines may be one a
     /// reference would answer; a file analysed on its own, whose env read
     /// nothing, blames the `open` after the declaration rather than a
     /// project's DLL ([`UnavailableReason::OpenedOverUnread`]); and every
-    /// other explanation stands. A [`UnavailableReason::ShadowableType`]
-    /// already names a reference among its possible sources, so no shortfall
-    /// changes it.
+    /// other explanation stands. No shortfall changes a reason's sentence but
+    /// IncompleteAssemblies': a [`UnavailableReason::ShadowableType`]'s
+    /// already names a reference among its possible sources.
     pub fn in_env(self, shortfall: Option<ReferenceShortfall>) -> Self {
         let alone = matches!(self.analysis, Analysis::SingleFile | Analysis::Signature);
         let reason = match (self.reason, shortfall) {
@@ -148,6 +159,11 @@ impl DefinitionUnavailable {
             (Analysis::Project, Some(ReferenceShortfall::Declined(declined))) => {
                 Analysis::WithoutReferences(declined)
             }
+            (Analysis::Project, Some(ReferenceShortfall::NotBuilt))
+                if reason.an_unbuilt_reference_may_be_behind() =>
+            {
+                Analysis::WithoutBuiltReferences
+            }
             (analysis, _) => analysis,
         };
         DefinitionUnavailable { reason, analysis }
@@ -162,6 +178,7 @@ impl DefinitionUnavailable {
         let note = match self.analysis {
             Analysis::Project => None,
             Analysis::WithoutReferences(declined) => Some(unresolved_references_note(declined)),
+            Analysis::WithoutBuiltReferences => Some(UNBUILT_NOTE.to_string()),
             Analysis::SingleFile => Some(DEGRADED_NOTE.to_string()),
             Analysis::Signature => Some(SIGNATURE_NOTE.to_string()),
         };
@@ -226,6 +243,29 @@ fn declined_cause_sentence(why: ReferencesDeclined) -> &'static str {
 }
 
 impl UnavailableReason {
+    /// Whether an assembly the analyzer did not read could be behind this
+    /// decline, so that building an unbuilt project reference may give the
+    /// name an answer. Nobody has read the missing assembly, so this cannot
+    /// say that it will.
+    fn an_unbuilt_reference_may_be_behind(self) -> bool {
+        match self {
+            UnavailableReason::UnboundName
+            | UnavailableReason::QualifiedAccess
+            | UnavailableReason::ShadowableType
+            | UnavailableReason::Unresolved => true,
+            // The analyzer recorded no resolution here, so nothing ties the
+            // gap to an assembly (it covers a file's own module name too).
+            UnavailableReason::UntrackedName => false,
+            // Its own sentence already says to build the references.
+            UnavailableReason::ReferencesNotBuilt => false,
+            // `in_env` makes it `ReferencesNotBuilt` under this shortfall.
+            UnavailableReason::IncompleteAssemblies => false,
+            // Only a file analysed on its own gets it, and its own sentence
+            // says what the analysis hasn't read.
+            UnavailableReason::OpenedOverUnread => false,
+        }
+    }
+
     /// The one-sentence explanation of this reason (no header, no degraded
     /// note). Kept `&'static str` so it's trivially testable and allocation-free.
     fn sentence(self) -> &'static str {
@@ -280,6 +320,12 @@ impl UnavailableReason {
         }
     }
 }
+
+/// The note for a file of a project whose env lacks only the built output of
+/// a project it references, after a reason a missing assembly may be behind.
+const UNBUILT_NOTE: &str = "_A project this one references has no built output where the analyzer \
+                            looks for it, so the analyzer hasn't read what that project declares. \
+                            Building the referenced projects may give this name an answer._";
 
 /// The note appended in single-file fallback: the file wasn't analysed as part
 /// of an evaluated project, so anything cross-file or cross-assembly is out of
@@ -687,15 +733,21 @@ mod tests {
 
     /// The env's shortfall changes these explanations and no other: a file
     /// analysed alone blames the `open` after the declaration, an
-    /// incomplete env that lacks only unbuilt project references says so,
-    /// and a file of a project whose references were not resolved says why,
-    /// whatever the reason.
+    /// incomplete env that lacks only unbuilt project references says so, a
+    /// reason a missing assembly may be behind notes that building may answer
+    /// there, and a file of a project whose references were not resolved says
+    /// why, whatever the reason.
     #[test]
-    fn only_an_incomplete_env_short_of_a_build_is_explained_as_unbuilt() {
-        let analyses = [Analysis::Project, Analysis::SingleFile, Analysis::Signature]
-            .into_iter()
-            .chain(declined_shortfalls().map(Analysis::WithoutReferences))
-            .collect::<Vec<_>>();
+    fn the_shortfall_changes_only_the_explanations_it_bears_on() {
+        let analyses = [
+            Analysis::Project,
+            Analysis::WithoutBuiltReferences,
+            Analysis::SingleFile,
+            Analysis::Signature,
+        ]
+        .into_iter()
+        .chain(declined_shortfalls().map(Analysis::WithoutReferences))
+        .collect::<Vec<_>>();
         for reason in REASONS {
             for analysis in analyses.iter().copied() {
                 for shortfall in [
@@ -718,10 +770,18 @@ mod tests {
                         ) => UnavailableReason::ReferencesNotBuilt,
                         _ => reason,
                     };
-                    let want_analysis = match (analysis, shortfall) {
-                        (Analysis::Project, Some(ReferenceShortfall::Declined(declined))) => {
+                    let want_analysis = match (reason, analysis, shortfall) {
+                        (_, Analysis::Project, Some(ReferenceShortfall::Declined(declined))) => {
                             Analysis::WithoutReferences(declined)
                         }
+                        (
+                            UnavailableReason::UnboundName
+                            | UnavailableReason::QualifiedAccess
+                            | UnavailableReason::ShadowableType
+                            | UnavailableReason::Unresolved,
+                            Analysis::Project,
+                            Some(ReferenceShortfall::NotBuilt),
+                        ) => Analysis::WithoutBuiltReferences,
                         _ => analysis,
                     };
                     assert_eq!(
@@ -830,6 +890,71 @@ mod tests {
             for b in &notes[i + 1..] {
                 assert_ne!(a, b, "each cause is told in its own words");
             }
+        }
+    }
+
+    /// In a project whose env lacks only unbuilt project references, every
+    /// reason a missing assembly may be behind keeps its own sentence and is
+    /// followed by a note that building the references may answer, hedged,
+    /// since nobody has read the missing assembly. An unreadable reference's
+    /// decline says so in its own sentence, with no second note; and an
+    /// identifier the analyzer recorded nothing for gets none, as does a
+    /// file analysed alone's decline over an `open`, whose own sentence says
+    /// what the analysis hasn't read.
+    #[test]
+    fn a_decline_an_unbuilt_reference_may_be_behind_says_to_build_it() {
+        for reason in REASONS {
+            let body = DefinitionUnavailable {
+                reason,
+                analysis: Analysis::Project,
+            }
+            .in_env(Some(ReferenceShortfall::NotBuilt))
+            .explain();
+            let note = body.contains(UNBUILT_NOTE);
+            match reason {
+                UnavailableReason::UnboundName
+                | UnavailableReason::QualifiedAccess
+                | UnavailableReason::ShadowableType
+                | UnavailableReason::Unresolved => {
+                    assert_eq!(
+                        body,
+                        format!(
+                            "**No definition available**\n\n{}\n\n{UNBUILT_NOTE}",
+                            reason.sentence()
+                        ),
+                        "{reason:?}"
+                    );
+                    assert!(note);
+                }
+                UnavailableReason::IncompleteAssemblies | UnavailableReason::ReferencesNotBuilt => {
+                    assert!(!note, "{reason:?}: {body}");
+                    assert!(
+                        body.ends_with(UnavailableReason::ReferencesNotBuilt.sentence()),
+                        "{reason:?}: {body}"
+                    );
+                }
+                UnavailableReason::OpenedOverUnread | UnavailableReason::UntrackedName => {
+                    assert!(!note, "{reason:?}: {body}");
+                    assert!(!body.contains("uild"), "{reason:?}: {body}");
+                }
+            }
+        }
+        assert!(UNBUILT_NOTE.contains("no built output"));
+        assert!(UNBUILT_NOTE.contains("Building the referenced projects may"));
+        assert!(!UNBUILT_NOTE.contains("will"));
+        // Every other shortfall leaves a qualified access without the note.
+        for shortfall in [
+            None,
+            Some(ReferenceShortfall::Unread),
+            Some(ReferenceShortfall::UnreadAndNotBuilt),
+        ] {
+            let body = DefinitionUnavailable {
+                reason: UnavailableReason::QualifiedAccess,
+                analysis: Analysis::Project,
+            }
+            .in_env(shortfall)
+            .explain();
+            assert!(!body.contains(UNBUILT_NOTE), "{shortfall:?}: {body}");
         }
     }
 
