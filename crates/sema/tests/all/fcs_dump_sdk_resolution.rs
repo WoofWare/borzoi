@@ -15,7 +15,11 @@
 //! fails there and FCS warns (FS3384). That warning is the observable: a walk
 //! that went past the `global.json` would resolve where nothing warns. The
 //! test pins the warning per row, so a host where the pin stops being
-//! observable fails instead of passing vacuously.
+//! observable fails instead of passing vacuously. Each side also carries
+//! whether the oracle's modes would answer from it (`Accepted`), so a shared
+//! resolution that refuses where the direct one answers, or the reverse,
+//! differs too; here every pin is one no installed SDK satisfies, so both
+//! must be accepted.
 //!
 //! Unix only: the link row needs `std::os::unix::fs::symlink`.
 
@@ -32,6 +36,9 @@ use crate::common::{ensure_contributor_fixture_built, invoke_fcs_dump_script_opt
 struct Side {
     other_options: Vec<String>,
     diagnostics: Vec<String>,
+    /// Whether the oracle's modes answer from this resolution, rather than
+    /// refusing it for its SDK.
+    accepted: bool,
 }
 
 #[derive(Deserialize, Debug)]
@@ -173,6 +180,15 @@ fn shared_script_resolution_is_the_per_directory_one() {
                 row.label,
                 answer.resolved_as.display()
             ));
+        }
+        for (side, which) in [(&answer.shared, "shared"), (&answer.direct, "direct")] {
+            if !side.accepted {
+                failures.push(format!(
+                    "{}: the {which} resolution is refused, though dotnet says no installed \
+                     SDK satisfies the pin: {:?}",
+                    row.label, side.diagnostics
+                ));
+            }
         }
         let warned = answer
             .direct

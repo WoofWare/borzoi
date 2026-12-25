@@ -279,13 +279,163 @@ let private isScriptPath (absolute: string) =
 // Script resolution.
 // ============================================================================
 
+/// FCS's diagnostic that it could not determine a script's .NET SDK
+/// (`scriptSdkNotDetermined` and its siblings share the number).
+let private sdkUndetermined = 3384
+
+/// The line hostfxr prints when no installed SDK satisfies a `global.json`'s
+/// pin, before it exits 155 (`SdkResolveFailure`).
+let private hostfxrSdkCommandMarker = "  * You intended to execute a .NET SDK command:"
+
+/// Whether `output` has [`hostfxrSdkCommandMarker`] as a whole line. A path
+/// that `dotnet` prints in another message may hold the text, but it does not
+/// make up the line.
+let private reportsUnsatisfiedPin (output: string) : bool =
+    output.Split('\n')
+    |> Array.exists (fun line -> line.TrimEnd('\r') = hostfxrSdkCommandMarker)
+
+/// How long the probe of [`sdkPinVerdict`] waits for `dotnet --version`: the
+/// bound FCS's own run has (`FxResolver`).
+let private sdkProbeTimeout = TimeSpan.FromSeconds 30.0
+
+/// The `dotnet` FCS runs to find a script's SDK, found as FCS finds it
+/// (`CompilerLocation.getDotnetHostPath`): `DOTNET_HOST_PATH` if it names a
+/// file, else the `dotnet` three levels above the runtime's own assembly
+/// directory. FCS goes on to search `PATH`; where neither of the first two
+/// exists this answers `None`, which refuses.
+let private dotnetHostAsFcsFindsIt () : string option =
+    let exists (path: string) =
+        try
+            File.Exists path
+        with _ ->
+            false
+    let name = if OperatingSystem.IsWindows() then "dotnet.exe" else "dotnet"
+    match Option.ofObj (Environment.GetEnvironmentVariable "DOTNET_HOST_PATH") with
+    | Some value when value <> "" && exists value -> Some value
+    | _ ->
+        match Option.ofObj (Path.GetDirectoryName(typeof<Int32>.Assembly.Location)) with
+        | Some runtimeDir ->
+            let candidate = Path.GetFullPath(Path.Combine(runtimeDir, "..", "..", "..", name))
+            if exists candidate then Some candidate else None
+        | None -> None
+
+/// What `dotnet` says of the SDK a directory selects, when FCS could not
+/// learn it.
+type private SdkPinVerdict =
+    /// `dotnet --version` exited 155 with hostfxr's own report
+    /// ([`hostfxrSdkCommandMarker`]): no installed SDK satisfies the
+    /// directory's pin, so FCS's fallback SDK is what any run in the
+    /// directory checks against on this toolchain.
+    | NoInstalledSdkSatisfiesThePin
+    /// Anything else: the fallback SDK may not be the one the directory
+    /// selects.
+    | Undetermined of why: string
+
+/// The directories [`probeSdkPin`] found [`NoInstalledSdkSatisfiesThePin`].
+/// Only that verdict is kept: it is a function of the directory's
+/// `global.json` and the installed SDKs, while an [`Undetermined`] one may be
+/// a probe that met a loaded machine, and is asked again next time.
+let private sdkPinVerdicts =
+    System.Collections.Concurrent.ConcurrentDictionary<string, SdkPinVerdict>()
+
+/// Run `dotnet --version` as FCS runs it for the directory `dir`: the same
+/// host ([`dotnetHostAsFcsFindsIt`]), in `dir` if it exists and otherwise in
+/// the current directory, without `MSBuildSDKsPath`, under the same bound.
+/// FCS's message is never read: only this run's exit code and output decide.
+let private probeSdkPin (dir: string) : SdkPinVerdict =
+    match dotnetHostAsFcsFindsIt () with
+    | None -> Undetermined "no dotnet host was found as FCS finds one"
+    | Some host ->
+        try
+            let psi = System.Diagnostics.ProcessStartInfo(host, "--version")
+            if Directory.Exists dir then
+                psi.WorkingDirectory <- dir
+            psi.RedirectStandardInput <- true
+            psi.RedirectStandardOutput <- true
+            psi.RedirectStandardError <- true
+            psi.UseShellExecute <- false
+            psi.Environment.Remove "MSBuildSDKsPath" |> ignore
+            use p = new System.Diagnostics.Process(StartInfo = psi)
+            if not (p.Start()) then
+                Undetermined(sprintf "%s did not start" host)
+            else
+                p.StandardInput.Close()
+                let stdout = p.StandardOutput.ReadToEndAsync()
+                let stderr = p.StandardError.ReadToEndAsync()
+                if not (p.WaitForExit sdkProbeTimeout) then
+                    (try p.Kill true with _ -> ())
+                    Undetermined(sprintf "%s --version did not exit within %O" host sdkProbeTimeout)
+                elif not (System.Threading.Tasks.Task.WaitAll([| stdout :> System.Threading.Tasks.Task; stderr |], sdkProbeTimeout)) then
+                    Undetermined(sprintf "%s --version's output did not end within %O" host sdkProbeTimeout)
+                else
+                    p.WaitForExit()
+                    let reported =
+                        reportsUnsatisfiedPin stdout.Result || reportsUnsatisfiedPin stderr.Result
+                    if p.ExitCode = 155 && reported then
+                        NoInstalledSdkSatisfiesThePin
+                    else
+                        Undetermined(
+                            sprintf
+                                "%s --version exited %d%s"
+                                host
+                                p.ExitCode
+                                (if reported then "" else " without hostfxr's report of an unsatisfied pin")
+                        )
+        with ex ->
+            Undetermined(sprintf "%s --version could not be run: %s" host ex.Message)
+
+/// [`probeSdkPin`] of `dir`, asked again until it is
+/// [`NoInstalledSdkSatisfiesThePin`] ([`sdkPinVerdicts`]).
+let private sdkPinVerdict (dir: string) : SdkPinVerdict =
+    match sdkPinVerdicts.TryGetValue dir with
+    | true, verdict -> verdict
+    | false, _ ->
+        match probeSdkPin dir with
+        | NoInstalledSdkSatisfiesThePin as verdict -> sdkPinVerdicts.GetOrAdd(dir, verdict)
+        | undetermined -> undetermined
+
+/// Why a script resolution of the file `path` whose diagnostics are `diags`
+/// may not be answered from, or `None` when it may.
+///
+/// FCS finds a script's SDK by running `dotnet --version` in the script's
+/// directory (`FxResolver`). When that fails it warns FS3384 and falls back to
+/// the installed SDK whose directory name sorts last. That fallback stands
+/// only where `dotnet` itself says no installed SDK satisfies the directory's
+/// pin ([`sdkPinVerdict`]), a function of the `global.json` and the installed
+/// SDKs. Any other failure (a `dotnet` killed, timed out or crashing, a
+/// `global.json` it cannot read, no host) might have selected another SDK had
+/// it run. The fallback does not depend on how FCS's own run failed, so a
+/// probe that hears `dotnet` say so stands for that run however it failed.
+/// FCS holds its run's failure for the directory until its caches are
+/// cleared, so a directory whose `dotnet` failed for a passing reason, and
+/// whose pin is satisfiable, is refused until then.
+/// FS3384 also names FCS failing to read the chosen SDK's
+/// `dotnet.runtimeconfig.json`, which this does not tell apart: a read of an
+/// installed SDK's own file, failing only on a broken or changing install.
+let private sdkRefusal (path: string) (diags: FSharp.Compiler.Diagnostics.FSharpDiagnostic list) : string option =
+    if diags |> List.exists (fun d -> d.ErrorNumber = sdkUndetermined) then
+        let dir = Option.ofObj (Path.GetDirectoryName path) |> Option.defaultValue ""
+        match sdkPinVerdict dir with
+        | NoInstalledSdkSatisfiesThePin -> None
+        | Undetermined why ->
+            Some(
+                sprintf
+                    "FS%04d: FCS could not learn which .NET SDK the script %s selects, and dotnet does not say that no installed SDK satisfies its directory's pin, so FCS's fallback SDK may not be it (%s)"
+                    sdkUndetermined
+                    path
+                    why
+            )
+    else
+        None
+
 /// Script resolution of `sourceText` as though it were the file `path`, with
-/// the SDK's references: the one place this oracle asks FCS to resolve a
-/// script, and so to pick the .NET SDK its directory selects. Every mode
-/// resolves through here, so a rule about which resolutions the oracle may
-/// answer from is written once, here; `fcs_dump_script_resolution_site` in
-/// `borzoi-sema`'s tests holds the source to that.
-let private scriptOptions
+/// the SDK's references, as FCS reports it: the options and every diagnostic,
+/// FS3384 included. The one place this oracle asks FCS to resolve a script,
+/// and so to pick the .NET SDK its directory selects;
+/// `fcs_dump_script_resolution_site` in `borzoi-sema`'s tests holds the source
+/// to that. Read through [`scriptResolution`], which says whether it may be
+/// answered from.
+let private scriptResolutionAsReported
     (checker: FSharpChecker)
     (path: string)
     (sourceText: ISourceText)
@@ -298,6 +448,46 @@ let private scriptOptions
         useSdkRefs = true,
         otherFlags = otherFlags)
     |> Async.RunSynchronously
+
+/// A script resolution, and why it may not be answered from, or `None` when it
+/// may ([`sdkRefusal`]).
+type private ScriptResolution =
+    { Options: FSharpProjectOptions
+      Diagnostics: FSharp.Compiler.Diagnostics.FSharpDiagnostic list
+      Refusal: string option }
+
+/// [`scriptResolutionAsReported`] with its verdict. Only
+/// `script-options-batch`, whose answer is the resolution itself, reads a
+/// refused one; every other mode takes it through [`accepted`].
+let private scriptResolution
+    (checker: FSharpChecker)
+    (path: string)
+    (sourceText: ISourceText)
+    (otherFlags: string[])
+    : ScriptResolution
+    =
+    let opts, diags = scriptResolutionAsReported checker path sourceText otherFlags
+    { Options = opts
+      Diagnostics = diags
+      Refusal = sdkRefusal path diags }
+
+/// What a mode answers from: the resolution, refused where FCS's fallback SDK
+/// may not be the one the script's directory selects. The refusal is an
+/// exception, which each mode reports as it reports any: a `BatchError` line, a
+/// file's `Ok: false`, a failed exit.
+let private accepted (resolution: ScriptResolution) =
+    match resolution.Refusal with
+    | Some why -> failwith why
+    | None -> resolution.Options, resolution.Diagnostics
+
+/// The [`accepted`] [`scriptResolution`].
+let private scriptOptions
+    (checker: FSharpChecker)
+    (path: string)
+    (sourceText: ISourceText)
+    (otherFlags: string[])
+    =
+    scriptResolution checker path sourceText otherFlags |> accepted
 
 // ============================================================================
 // Files that are not regular.
@@ -6548,13 +6738,23 @@ let private scriptOptionsAs (checker: FSharpChecker) (path: string) (text: strin
 /// the result through the returned options' `ProjectFileName` and
 /// `SourceFiles` too, and through the text of the diagnostics. **Callers must
 /// replace both fields**; the diagnostics may name the shared directory.
+let private projectScriptResolution
+    (checker: FSharpChecker)
+    (firstPath: string)
+    (firstText: string)
+    (otherFlags: string[])
+    : ScriptResolution
+    =
+    scriptResolution checker (sharedScriptPath firstPath firstText) (SourceText.ofString firstText) otherFlags
+
+/// The [`accepted`] [`projectScriptResolution`].
 let private projectScriptOptions
     (checker: FSharpChecker)
     (firstPath: string)
     (firstText: string)
     (otherFlags: string[])
     =
-    scriptOptionsAs checker (sharedScriptPath firstPath firstText) firstText otherFlags
+    projectScriptResolution checker firstPath firstText otherFlags |> accepted
 
 /// The file name the empty script of [`singleFileOptions`] stands under.
 let private sdkScriptName = "fcs-dump-sdk.fsx"
@@ -6777,17 +6977,18 @@ let private dumpAttrsBatch () =
     | None -> ()
 
 /// `script-options-batch`: for each absolute path on stdin, the script
-/// resolution [`projectScriptOptions`] makes and the one made in the file's own
+/// resolution [`projectScriptResolution`] makes and the one made in the file's own
 /// directory, as `{ "ResolvedAs", "Shared", "Direct" }`, each side its
-/// `OtherOptions` and its diagnostics' severities and numbers. The test-only
-/// oracle for the claim that sharing changes nothing a caller reads.
+/// `OtherOptions`, its diagnostics' severities and numbers, and whether a mode
+/// would answer from it (`Accepted`, [`accepted`]). The test-only oracle for the claim that sharing changes nothing a caller reads.
 let private scriptOptionsBatch () =
     let checker = liveChecker (FSharpChecker.Create())
     let compact = buildOptionsCompact ()
-    let side (opts: FSharpProjectOptions, diags: FSharp.Compiler.Diagnostics.FSharpDiagnostic list) =
-        {| OtherOptions = opts.OtherOptions
+    let side (resolution: ScriptResolution) =
+        {| OtherOptions = resolution.Options.OtherOptions
            Diagnostics =
-            diags |> List.map (fun d -> sprintf "%A FS%04d" d.Severity d.ErrorNumber) |> List.toArray |}
+            resolution.Diagnostics |> List.map (fun d -> sprintf "%A FS%04d" d.Severity d.ErrorNumber) |> List.toArray
+           Accepted = Option.isNone resolution.Refusal |}
     let mutable line = Console.In.ReadLine()
     while not (isNull line) do
         let path = (Option.ofObj line |> Option.defaultValue "").Trim()
@@ -6800,8 +7001,8 @@ let private scriptOptionsBatch () =
                     let text = readRegularText path
                     JsonSerializer.Serialize(
                         {| ResolvedAs = sharedScriptPath path text
-                           Shared = side (projectScriptOptions checker path text [||])
-                           Direct = side (scriptOptionsAs checker path text [||]) |},
+                           Shared = side (projectScriptResolution checker path text [||])
+                           Direct = side (scriptResolution checker path (SourceText.ofString text) [||]) |},
                         compact
                     )
                 with ex ->
