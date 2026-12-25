@@ -26,10 +26,15 @@
 use borzoi::observed::Unobserved;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use borzoi::diagnostics::diagnostics_for;
+use borzoi::project_deferral::{FoldOutcome, FoldRefusal, ProjectEvaluation, deferrals};
 use borzoi::sdk_discovery::{SdkDiscovery, SdkDiscoveryEnv};
+use borzoi::semantic::ProjectId;
+use borzoi::vfs::Nanos;
 use borzoi_msbuild::SdkResolveError;
+use borzoi_verdict::Verdict;
 use tempfile::TempDir;
 
 const SOURCE_WITH_BAD_ELSE: &str = "\
@@ -113,11 +118,12 @@ fn dropping_define_exposes_dead_branch_diagnostic() {
 
 /// An ordinary SDK project, which writes no `DefineConstants`, is parsed from
 /// the branch a debug build compiles: the SDK derives `DEBUG` from the
-/// configuration, and the LSP evaluates under `Configuration=Debug`. The broken
+/// configuration, and the LSP evaluates under `Configuration=Debug`; and its
+/// targets add the framework's symbols. The broken
 /// branch is silent when it is the one the compiler skips, and reported when it
 /// is the one it reads.
 #[test]
-fn an_ordinary_sdk_project_is_read_from_its_debug_branch() {
+fn an_ordinary_sdk_project_is_read_from_the_branch_its_build_compiles() {
     let tmp = TempDir::new().unwrap();
     write(
         &tmp.path().join("Sample.fsproj"),
@@ -131,6 +137,13 @@ fn an_ordinary_sdk_project_is_read_from_its_debug_branch() {
         ("!DEBUG", true),
         ("RELEASE", true),
         ("!RELEASE", false),
+        ("NET10_0", false),
+        ("NET8_0", true),
+        ("NET8_0_OR_GREATER", false),
+        ("!NET8_0_OR_GREATER", true),
+        ("NET11_0_OR_GREATER", true),
+        ("NETCOREAPP3_1_OR_GREATER", false),
+        ("NETSTANDARD || NETFRAMEWORK", true),
     ]
     .map(|(condition, reads_the_broken_branch)| {
         (
@@ -151,6 +164,177 @@ fn an_ordinary_sdk_project_is_read_from_its_debug_branch() {
             *reads_the_broken_branch,
             "under {symbols:?}:\n{source}\n{diags:#?}"
         );
+    }
+}
+
+/// Where the SDK's targets add symbols that are not modelled, for a target
+/// platform here, the project keeps those its build is known to define: a file
+/// that asks about `DEBUG` is folded and one that asks about any symbol not
+/// known to be defined is refused, whether the build defines it (`WINDOWS`) or
+/// not (`MINE`).
+#[test]
+fn a_symbol_the_sdk_may_add_is_the_only_kind_undecided() {
+    for (condition, folds) in [
+        ("DEBUG", true),
+        ("!DEBUG", true),
+        ("COMPILED && DEBUG", true),
+        ("WINDOWS", false),
+        ("NET8_0_OR_GREATER", false),
+        ("MINE", false),
+        ("DEBUG && MINE", false),
+        // `DEBUG` settles it, so `MINE` is never asked about.
+        ("DEBUG || MINE", true),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let project = tmp.path().join("Sample.fsproj");
+        write(
+            &project,
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n\
+             <PropertyGroup><TargetFramework>net10.0</TargetFramework>\
+             <TargetPlatformIdentifier>Windows</TargetPlatformIdentifier></PropertyGroup>\n\
+             <ItemGroup><Compile Include=\"Lib.fs\" /></ItemGroup>\n</Project>\n",
+        );
+        write(
+            &tmp.path().join("Lib.fs"),
+            &format!("module Lib\n#if {condition}\nlet x = 1\n#endif\n"),
+        );
+        let mut workspace = crate::common::host_workspace().with_ownership_ceiling(tmp.path());
+        let symbols = workspace.file_symbols(&tmp.path().join("Lib.fs"));
+        assert!(symbols.decided.names("DEBUG") && symbols.symbols.contains("DEBUG"));
+        assert!(!symbols.decided.names("WINDOWS") && !symbols.symbols.contains("WINDOWS"));
+        let folded = borzoi::semantic::SemanticState::new()
+            .parses_for_project(&project, &mut workspace, &borzoi::vfs::Vfs::new())
+            .is_some();
+        assert_eq!(folded, folds, "#if {condition}");
+    }
+}
+
+/// `dotnet build` adds the switches in a `Directory.Build.rsp` to the build, which
+/// the evaluation does not see: no symbol is decided while there is one, and the
+/// reason names it. One that appears or goes is seen by the same workspace, though
+/// the project is not touched.
+#[test]
+fn a_response_file_above_the_project_leaves_every_symbol_undecided() {
+    let tmp = TempDir::new().unwrap();
+    let root = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
+    let project = root.join("src/Sample.fsproj");
+    write(
+        &project,
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n\
+         <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>\n\
+         <ItemGroup><Compile Include=\"Lib.fs\" /></ItemGroup>\n</Project>\n",
+    );
+    write(
+        &root.join("src/Lib.fs"),
+        "module Lib\n#if DEBUG\nlet x = 1\n#endif\n",
+    );
+    let response_file = root.join("Directory.Build.rsp");
+    let mut workspace = crate::common::host_workspace().with_ownership_ceiling(&root);
+    for (switches, decided) in [
+        (None, true),
+        (Some("-p:Configuration=Release"), false),
+        (Some("-verbosity:quiet"), false),
+        (None, true),
+    ] {
+        match switches {
+            Some(switches) => write(&response_file, switches),
+            None => {
+                let _ = fs::remove_file(&response_file);
+            }
+        }
+        workspace.begin_generation(Nanos::of(SystemTime::now()));
+        workspace.validate(&ProjectId::new(&project));
+        let evaluation = workspace.project_evaluation(&project);
+        let ProjectEvaluation::Evaluated { defines, .. } = evaluation else {
+            panic!("{switches:?}: the project evaluates");
+        };
+        assert_eq!(
+            matches!(defines, Verdict::Certain(_)),
+            decided,
+            "{switches:?}"
+        );
+        let why = FoldRefusal::UndecidedSymbols {
+            file: root.join("src/Lib.fs"),
+            names: vec!["DEBUG".to_string()],
+        };
+        let said: Vec<String> = deferrals(evaluation, FoldOutcome::Refused(&why))
+            .iter()
+            .map(|deferral| deferral.clause())
+            .collect();
+        let path = response_file.to_str().expect("a UTF-8 path");
+        let is_named = said.iter().any(|clause| clause.contains(path));
+        assert_eq!(is_named, !decided, "{switches:?}: {said:?}");
+        let folded = borzoi::semantic::SemanticState::new()
+            .parses_for_project(&project, &mut workspace, &borzoi::vfs::Vfs::new())
+            .is_some();
+        assert_eq!(folded, decided, "{switches:?}");
+        workspace.end_generation();
+    }
+}
+
+/// A project that sets `TargetFrameworks`, to one framework or to several, is built
+/// for each by a build of its own, which is not modelled: no symbol but `COMPILED` is
+/// decided, a file that asks about none is folded, and the reason for refusing one
+/// that does names the property. One that writes `TargetFramework` beside it is built
+/// once, as any other.
+#[test]
+fn a_build_for_each_of_the_target_frameworks_leaves_every_symbol_undecided() {
+    let both = "<TargetFrameworks>net10.0;netstandard2.0</TargetFrameworks>";
+    let pinned = format!("{both}<TargetFramework>net10.0</TargetFramework>");
+    for (frameworks, asks, decided) in [
+        (both, "NET8_0_OR_GREATER", false),
+        (both, "DEBUG", false),
+        (both, "COMPILED", false),
+        (
+            "<TargetFrameworks>net10.0</TargetFrameworks>",
+            "DEBUG",
+            false,
+        ),
+        (&pinned, "NET8_0_OR_GREATER", true),
+    ] {
+        let case = format!("{frameworks}: {asks}");
+        let tmp = TempDir::new().unwrap();
+        let project = tmp.path().join("Sample.fsproj");
+        let file = tmp.path().join("Lib.fs");
+        write(
+            &project,
+            &format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n<PropertyGroup>{frameworks}</PropertyGroup>\n\
+                 <ItemGroup><Compile Include=\"Lib.fs\" /></ItemGroup>\n</Project>\n"
+            ),
+        );
+        write(
+            &file,
+            &format!("module Lib\n#if {asks}\nlet x = 1\n#endif\n"),
+        );
+        let mut workspace = crate::common::host_workspace().with_ownership_ceiling(tmp.path());
+        let evaluation = workspace.project_evaluation(&project);
+        let ProjectEvaluation::Evaluated { defines, .. } = evaluation else {
+            panic!("{case}: the project evaluates");
+        };
+        match defines {
+            Verdict::Certain(defines) => {
+                assert!(decided, "{case}");
+                assert!(defines.iter().any(|define| define == asks), "{case}");
+            }
+            Verdict::Unknown(_) => assert!(!decided, "{case}: {defines:?}"),
+        }
+        let why = FoldRefusal::UndecidedSymbols {
+            file,
+            names: vec![asks.to_string()],
+        };
+        let said: Vec<String> = deferrals(evaluation, FoldOutcome::Refused(&why))
+            .iter()
+            .map(|deferral| deferral.clause())
+            .collect();
+        let is_named = said
+            .iter()
+            .any(|clause| clause.contains("`TargetFrameworks`"));
+        assert_eq!(is_named, !decided, "{case}: {said:?}");
+        let folded = borzoi::semantic::SemanticState::new()
+            .parses_for_project(&project, &mut workspace, &borzoi::vfs::Vfs::new())
+            .is_some();
+        assert_eq!(folded, decided || asks == "COMPILED", "{case}");
     }
 }
 
@@ -403,4 +587,24 @@ fn file_outside_any_project_uses_default_symbol_set() {
             .any(|d| d.message.contains("unterminated string")),
         "{diags:#?}"
     );
+}
+
+/// The define verdict of each project named, for measuring what the declines
+/// cost on real ones: `BORZOI_DEFINES_CENSUS` lists restored `.fsproj` files,
+/// separated by `:`.
+#[test]
+#[ignore = "a census of the projects BORZOI_DEFINES_CENSUS names"]
+fn defines_verdict_census() {
+    let projects = std::env::var("BORZOI_DEFINES_CENSUS").expect("BORZOI_DEFINES_CENSUS is set");
+    for project in projects.split(':') {
+        let mut workspace = crate::common::host_workspace();
+        let verdict = match workspace.project_evaluation(Path::new(project)) {
+            ProjectEvaluation::Failed => "failed".to_string(),
+            ProjectEvaluation::Evaluated { defines, .. } => match defines {
+                Verdict::Certain(defines) => format!("certain, {} symbols", defines.len()),
+                Verdict::Unknown(why) => format!("{why:?}"),
+            },
+        };
+        println!("{project}: {verdict}");
+    }
 }

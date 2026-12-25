@@ -61,6 +61,8 @@ struct Served<'a> {
     not_an_inner_build: bool,
     /// Pass 1 is served in place of an inner build.
     inner_build_discarded: bool,
+    /// Another build starts the one served.
+    is_dispatched: bool,
 }
 
 /// The evaluator's verdict on a reference list it doubts.
@@ -90,7 +92,10 @@ fn evaluated_as<'a>(parsed: &'a ParsedProject, served: Served<'a>) -> ProjectEva
             tfm_unknown: false,
         }
     } else {
-        ServedBuild::Inner { chosen_tfm: None }
+        ServedBuild::Inner {
+            chosen_tfm: None,
+            is_dispatched: served.is_dispatched,
+        }
     };
     crate::workspace::served_evaluation_for_tests(parsed, served.defines, served.references, &build)
 }
@@ -258,13 +263,21 @@ mod properties {
     );
 
     /// The served-build states `workspace::ServedBuild` can represent: an
-    /// inner build, pass 1 kept in place of one, and pass 1 of a document that
-    /// may overwrite its `TargetFramework` (only ever a discarded pass).
+    /// build that no other starts, one that another does, pass 1 kept in place of
+    /// one, and pass 1 of a document that may overwrite its `TargetFramework` (only
+    /// ever a discarded pass).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum ArbBuild {
         Inner,
+        Dispatched,
         Discarded,
         NotAnInnerBuild,
+    }
+
+    impl ArbBuild {
+        fn is_discarded(self) -> bool {
+            matches!(self, ArbBuild::Discarded | ArbBuild::NotAnInnerBuild)
+        }
     }
 
     fn served(arb: &Arb) -> Served<'_> {
@@ -273,6 +286,7 @@ mod properties {
             references: arb.2,
             not_an_inner_build: arb.3 == ArbBuild::NotAnInnerBuild,
             inner_build_discarded: arb.3 == ArbBuild::Discarded,
+            is_dispatched: arb.3 == ArbBuild::Dispatched,
         }
     }
 
@@ -289,6 +303,7 @@ mod properties {
             prop_oneof![Just(None), Just(UNCERTAIN), Just(INCOMPLETE)],
             prop_oneof![
                 Just(ArbBuild::Inner),
+                Just(ArbBuild::Dispatched),
                 Just(ArbBuild::Discarded),
                 Just(ArbBuild::NotAnInnerBuild),
             ],
@@ -312,7 +327,7 @@ mod properties {
                     };
                     // A discarded pass's Compile items are doubted where it is
                     // discarded (`workspace::discarded_inner_build`).
-                    parsed.items_uncertain = items || build != ArbBuild::Inner;
+                    parsed.items_uncertain = items || build.is_discarded();
                     parsed.compile_item_uncertainties = compile_idx
                         .into_iter()
                         .map(|i| CompileItemUncertaintyCause {
@@ -424,7 +439,7 @@ mod properties {
             // any file: the Compile items and a discarded pass.
             prop_assert_eq!(
                 evaluation_declines_project_fold(eval),
-                arb.0.items_uncertain || arb.3 != ArbBuild::Inner
+                arb.0.items_uncertain || arb.3.is_discarded()
             );
         }
 
@@ -453,13 +468,13 @@ mod properties {
                         prop_assert!(head.contains(SENTENCE), "{:?}", d);
                         prop_assert_eq!(causes.iter().filter(|c| c.contains(SENTENCE)).count(), 1);
                     }
-                    ArbBuild::Discarded | ArbBuild::Inner => {
+                    ArbBuild::Discarded | ArbBuild::Inner | ArbBuild::Dispatched => {
                         prop_assert!(!mentions(SENTENCE), "{:?}", d);
                         prop_assert!(!mentions("TreatAsLocalProperty"), "{:?}", d);
                     }
                 }
             }
-            if arb.3 != ArbBuild::Inner {
+            if arb.3.is_discarded() {
                 prop_assert!(!ds.is_empty());
             }
         }
@@ -1722,7 +1737,12 @@ fn served_verdicts_decide_as_the_flags_did() {
     let mut points = 0;
     for defines_doubted in [false, true] {
         for refs in [Refs::Certain, Refs::Incomplete, Refs::Uncertain] {
-            for (discarded, not_an_inner_build) in [(false, false), (true, false), (true, true)] {
+            for (discarded, not_an_inner_build, is_dispatched) in [
+                (false, false, false),
+                (false, false, true),
+                (true, false, false),
+                (true, true, false),
+            ] {
                 points += 1;
                 let parsed = if discarded {
                     &discarded_parsed
@@ -1745,15 +1765,17 @@ fn served_verdicts_decide_as_the_flags_did() {
                         references,
                         not_an_inner_build,
                         inner_build_discarded: discarded,
+                        is_dispatched,
                     },
                 );
                 let case = format!(
                     "defines doubted {defines_doubted}, references {refs:?}, discarded \
-                     {discarded}, not an inner build {not_an_inner_build}"
+                     {discarded}, not an inner build {not_an_inner_build}, dispatched {is_dispatched}"
                 );
-                // The flags as they stood: a discarded pass raised both.
+                // The flags as they stood: a discarded pass raised both. What another
+                // build starts is doubted for its defines alone.
                 let references_uncertain = refs == Refs::Uncertain || discarded;
-                let defines_uncertain = defines_doubted || discarded;
+                let defines_uncertain = defines_doubted || discarded || is_dispatched;
                 let drops = references_uncertain || not_an_inner_build;
                 let list_may_lack = !drops && refs == Refs::Incomplete;
                 assert_eq!(eval.drops_reference_edges(), drops, "{case}");
@@ -1779,7 +1801,55 @@ fn served_verdicts_decide_as_the_flags_did() {
             }
         }
     }
-    assert_eq!(points, 2 * 3 * 3, "every point of the closed input");
+    assert_eq!(points, 2 * 3 * 4, "every point of the closed input");
+}
+
+fn arranged(what: Arrangement) -> ProjectArrangement {
+    let file = PathBuf::from("/r/Directory.Build.props");
+    ProjectArrangement { file, what }
+}
+
+/// What a file of the project's own does to the order of the build is named, with the
+/// file.
+#[test]
+fn an_arrangement_of_the_projects_own_is_named_with_its_file() {
+    let name = || "Mine".to_string();
+    for (what, named) in [
+        (Arrangement::ImportsOfSdk, "imports the SDK's files"),
+        (Arrangement::InitialTargets, "`InitialTargets`"),
+        (Arrangement::OrderProperty { name: name() }, "`Mine`"),
+        (Arrangement::ReplacesTarget { name: name() }, "`Mine`"),
+        (Arrangement::EarlyTarget { name: name() }, "`Mine`"),
+    ] {
+        let text =
+            render_framework_defines_unknown(&FrameworkDefinesUnknown::Arrangement(arranged(what)));
+        assert!(text.contains(named), "{text}");
+        assert!(text.contains("`/r/Directory.Build.props`"), "{text}");
+    }
+}
+
+/// A project of several frameworks loses only a file that asks about an undecided
+/// symbol, and the message says why.
+#[test]
+fn several_frameworks_are_named_where_a_file_asks_about_a_symbol() {
+    let parsed = certain_project();
+    let refusal = FoldRefusal::UndecidedSymbols {
+        file: PathBuf::from("/r/A.fs"),
+        names: vec!["DEBUG".to_string()],
+    };
+    let served = Served {
+        is_dispatched: true,
+        ..Served::default()
+    };
+    let eval = evaluated_as(&parsed, served);
+    assert!(deferrals(eval, FoldOutcome::Succeeded).is_empty());
+    let ds = deferrals(eval, FoldOutcome::Refused(&refusal));
+    let [deferral] = &ds[..] else {
+        panic!("{ds:?}");
+    };
+    let causes = deferral.causes().recorded();
+    let cause = causes.last().expect("a cause");
+    assert!(cause.contains("`TargetFrameworks`"), "{cause}");
 }
 
 /// An asset list holding an escape NuGet's restore decodes again is named,
