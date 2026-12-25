@@ -11,7 +11,8 @@
 //!   unless bare F# would read it otherwise (an `if` as the statement, `a = b`
 //!   in a builder's braces as a record's field), which only a list takes in
 //!   parentheses ([`crate::tree::needs_parentheses`]).
-//! * An expression that may break lines has a line of its own, two columns in
+//! * An expression that may break lines, or a record type whose fields'
+//!   attributes may, has a line of its own, two columns in
 //!   from what it is part of (`Printer::block`), so its column is by how deep it
 //!   is nested and not by what stands before it; one surely on one line stays on
 //!   the line it is met on. A line in between is F#'s only where nothing on the
@@ -86,6 +87,7 @@ fn print_file<V: Version>(file: &ImplFile<V>, one_line_nodes: usize) -> Printer 
         column_at_counted: 0,
         home: 0,
         one_line_nodes,
+        breaks: 0,
         #[cfg(test)]
         scanned: 0,
     };
@@ -135,6 +137,8 @@ struct Printer {
     home: usize,
     /// How many nodes one question of [`Printer::on_one_line`] looks at.
     one_line_nodes: usize,
+    /// How many lines [`Printer::newline_at`] has broken.
+    breaks: usize,
     /// How many bytes [`Printer::column`] has scanned in all.
     #[cfg(test)]
     scanned: usize,
@@ -149,11 +153,26 @@ impl Printer {
         self.home = 2 * depth;
     }
 
-    /// What `write` writes, from the next column on.
+    /// What `write` writes, from the next column on, which is a few past
+    /// [`Printer::home`] if it breaks lines.
     fn starting_here(&mut self, write: impl FnOnce(&mut Self)) {
+        self.starting_after(0, write);
+    }
+
+    /// [`Printer::starting_here`], after something `width` columns wide that F#
+    /// takes no line break after, so that the lines `write` breaks are indented
+    /// past it. Nothing else a tree makes wide may stand between `home` and what
+    /// breaks lines, or its width is repeated on each of them.
+    fn starting_after(&mut self, width: usize, write: impl FnOnce(&mut Self)) {
         let here = self.column();
         let home = std::mem::replace(&mut self.home, here);
+        let breaks = self.breaks;
         write(self);
+        // `let rec [<` is the widest of the keywords and brackets.
+        debug_assert!(
+            self.breaks == breaks || here <= home + width + 10,
+            "lines broken {here} columns in, from something at {home}"
+        );
         self.home = home;
     }
 
@@ -419,19 +438,24 @@ impl Printer {
                 self.ty(ty);
             }
             TypeRepr::Record { fields, .. } => {
-                self.out.push_str(" { ");
-                self.starting_here(|p| {
-                    p.separated(fields.as_slice(), "; ", |p, f| {
-                        p.leading_attributes(&f.attributes);
-                        if f.is_mutable {
-                            p.out.push_str("mutable ");
-                        }
-                        p.ident(&f.name);
-                        p.out.push_str(" : ");
-                        p.ty(&f.ty);
-                    })
+                let one_line =
+                    (fields.as_slice().iter()).all(|f| self.attributes_on_one_line(&f.attributes));
+                self.out.push(' ');
+                self.block(one_line, |p| {
+                    p.out.push_str("{ ");
+                    p.starting_here(|p| {
+                        p.separated(fields.as_slice(), "; ", |p, f| {
+                            p.leading_attributes(&f.attributes);
+                            if f.is_mutable {
+                                p.out.push_str("mutable ");
+                            }
+                            p.ident(&f.name);
+                            p.out.push_str(" : ");
+                            p.ty(&f.ty);
+                        })
+                    });
+                    p.out.push_str(" }");
                 });
-                self.out.push_str(" }");
             }
             TypeRepr::Union { cases, .. } => {
                 for case in cases.as_slice() {
@@ -688,7 +712,7 @@ impl Printer {
             // and `-(-(x))` is no `--` (FS1208).
             Expr::Prefix { op, arg } => {
                 self.out.push_str(op.as_str());
-                self.parenthesised(arg);
+                self.starting_after(op.as_str().len(), |p| p.parenthesised(arg));
             }
             Expr::Infix { op, lhs, rhs } => {
                 self.expr(lhs);
@@ -984,7 +1008,7 @@ impl Printer {
             for _ in 1..names.len() {
                 self.out.push('(');
             }
-            self.parenthesised(root);
+            self.starting_after(names.len(), |p| p.parenthesised(root));
         }
         for (i, name) in names.into_iter().rev().enumerate() {
             if i > 0 && !bare {
@@ -1067,7 +1091,8 @@ impl Printer {
                             }
                             p.ident(&arg.name);
                             p.out.push_str(" = ");
-                            p.parenthesised(&arg.value);
+                            let width = p.column() - p.home;
+                            p.starting_after(width, |p| p.parenthesised(&arg.value));
                         });
                     });
                 }
@@ -1122,6 +1147,7 @@ impl Printer {
     fn newline_at(&mut self, column: usize) {
         self.out.truncate(self.out.trim_end_matches(' ').len());
         self.out.push('\n');
+        self.breaks += 1;
         self.out.extend(std::iter::repeat_n(' ', column));
         self.counted = self.out.len();
         self.column_at_counted = column;
@@ -3473,6 +3499,46 @@ mod tests {
                 large <= 11 * small,
                 "{what}: {small} bytes for 100, {large} for 1000"
             );
+        }
+    }
+
+    /// The attributes of a record's fields break lines in the same columns
+    /// whatever the type's header is: its attributes, its name and its parameters.
+    #[test]
+    fn a_wide_type_header_is_not_repeated_per_line() {
+        let attribute = |e| Attribute::<DefaultVersion> {
+            name: LongIdent::single(id("A")),
+            args: ConstructorArgs::Value(e),
+        };
+        let text = |attributes: Vec<_>, name: &str, typars: Vec<crate::names::TyparName>| {
+            let field = RecordField {
+                attributes: vec![attribute(two_statements())],
+                is_mutable: false,
+                name: id("x"),
+                ty: Type::Name(LongIdent::single(id("int"))),
+            };
+            let repr = TypeRepr::Record {
+                fields: Vec1::new(field, Vec::new()),
+                members: Vec::new(),
+            };
+            let name = EntityName::new(id(name)).expect("a type's name");
+            let defn = TypeDefn::new(attributes, None, name, typars, repr).expect("a type");
+            file(vec![ModuleDecl::Types(Vec1::new(defn, Vec::new()))])
+        };
+        let below = |text: String| text.split_once('\n').expect("two lines").1.to_owned();
+        let narrow = below(text(Vec::new(), "T", Vec::new()));
+        let wide = "x".repeat(200);
+        let string = Expr::Const(Const::String(wide.clone()));
+        for wide in [
+            text(vec![attribute(string)], "T", Vec::new()),
+            text(Vec::new(), &wide.to_uppercase(), Vec::new()),
+            text(
+                Vec::new(),
+                "T",
+                vec![crate::names::TyparName::new(&wide).expect("a variable")],
+            ),
+        ] {
+            assert_eq!(below(wide), narrow);
         }
     }
 
