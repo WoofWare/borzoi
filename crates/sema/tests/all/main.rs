@@ -36,6 +36,7 @@ mod classify_diff;
 mod commit_surface;
 mod companion_head_diff;
 mod companion_module_case_matrix;
+mod completion_names_diff;
 mod contributor_name_oracle;
 mod decline_cause;
 mod dotted_head_order_grid;
