@@ -35,7 +35,7 @@ use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
-use schema::{DOCUMENT, Draw, SCHEMA, Shape, Ty, Value, decode_file};
+use schema::{DOCUMENT, Draw, SCHEMA, Shape, Ty, Value, begins_a_file, decode_file};
 
 /// The wire of the tree `file` holds, at whichever version.
 fn rewritten(file: &File) -> Result<Vec<u8>, TooDeep> {
@@ -104,6 +104,9 @@ fn check_bytes(bytes: &[u8]) -> Result<Result<File, ReadError>, String> {
             path_is_of_the_grammar(error)?;
             if matches!(error.why, Why::Malformed(_)) && value.is_some() {
                 return Err(format!("a file of the grammar is refused: {error}"));
+            }
+            if matches!(error.why, Why::Refused(_)) && !begins_a_file(&bytes[..error.offset]) {
+                return Err(format!("what begins no file is not malformed: {error}"));
             }
         }
     }
@@ -389,6 +392,9 @@ fn each_malformed_wire_is_refused_for_its_own_reason() {
         (from(11, &[1, 2, 0]), Malformed::TooFew),
         (from(11, &[1, 8, 1, 1]), Malformed::TooFew),
         (from(11, &[1, 0, 15, 1, 0xff]), Malformed::NotUtf8),
+        // `Expr (Tuple [OpValue "\x1a"])`: too short a list, before what the
+        // tree refuses in it.
+        (from(11, &[1, 8, 1, 3, 1, 0x1a]), Malformed::TooFew),
     ];
     for (bytes, why) in table {
         let answer = check_bytes(&bytes).unwrap_or_else(|e| panic!("{bytes:?}: {e}"));
@@ -398,6 +404,23 @@ fn each_malformed_wire_is_refused_for_its_own_reason() {
             "{bytes:?}"
         );
     }
+}
+
+/// The reader stops at what the tree refuses, and says nothing of the bytes that
+/// follow: a `DotLambda` in an F# 7 file is refused with its path left out.
+#[test]
+fn a_refusal_comes_before_what_is_malformed_after_it() {
+    let whole = file_bytes("V7_0", "(AnonModule [(Expr (DotLambda [\"A\"]))])");
+    // The path is a length, and a name of a length and a byte.
+    let cut = &whole[..whole.len() - 3];
+    assert!(decode_file(cut).is_none());
+    assert!(!begins_a_file(&[&whole[..9], &[0x7f]].concat()));
+    let refused = |bytes: &[u8]| {
+        let answer = check_bytes(bytes).unwrap_or_else(|e| panic!("{bytes:?}: {e}"));
+        answer.expect_err("no such expression in F# 7")
+    };
+    assert!(matches!(refused(&whole).why, Why::Refused(_)));
+    assert_eq!(refused(cut), refused(&whole));
 }
 
 /// An error says what is wrong, and where by the grammar's names.
