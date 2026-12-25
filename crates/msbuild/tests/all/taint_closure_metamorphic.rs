@@ -364,10 +364,12 @@ fn facts(project: &ParsedProject, names: &[&'static str]) -> Facts {
     );
     out.insert(
         Fact::DefineConstants,
-        match project.define_constants() {
-            Verdict::Certain(defines) => Some(vec![format!("{defines:?}")]),
-            Verdict::Unknown(_) => None,
-        },
+        // As evaluated: an SDK here has none of the targets that add to the list,
+        // without which the published one is never certain.
+        project
+            .evaluated_define_constants
+            .as_ref()
+            .map(|defines| vec![format!("{defines:?}")]),
     );
     out.insert(
         Fact::TargetName,

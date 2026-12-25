@@ -189,6 +189,52 @@ arguments of real builds, on SDK 10 and SDK 8, over a closed table of projects,
 and pins each outcome in `tests/manifests/fsc_defines_grid.txt`. A `wrong` line
 there is a defect on record (#1250, `docs/sdk-implicit-defines-plan.md`), which
 no change may add to.
+The framework's symbols in that list (`NET8_0_OR_GREATER`) come from
+`evaluator::framework_defines`, a model of the SDK's define targets keyed by
+their text (`evaluator/define_targets/`). `framework_defines_diff` runs the
+targets of each installed SDK but SDK 11, which has SDK 10's text, and holds the
+model to them; SDK 9 is graded by
+hand, by naming its directory in `BORZOI_FRAMEWORK_DEFINES_SDKS`. A text joins
+the graded ones only with its grading. The symbols are worked out from SDK 10 on;
+of an older SDK's targets only that they add to the list is claimed. Whether a
+project may change the order in which the SDK runs its targets before then is
+`evaluator::target_order`'s. It takes the SDK's own order as given, which
+`sdk_running_order` holds each installed SDK's text to, and declines a project
+that may start one of the SDK's targets sooner; `target_order_diff` holds the
+answer to the symbols real builds compile with. It does not predict what an SDK
+target started early would do, nor interpret what a target outside the SDK says:
+a list there that is not literal names declines, and so must any new reading.
+The project's own files, as against a package's, are held to more:
+`evaluator::own_files` lists what they may do to the order of the build, and the rest
+declines. So a finding about an arrangement in a project's own file is answered by
+that list, not by a rule for it; `target_order_diff` draws whose the documents are.
+A project of several frameworks is built for each by a build that compiles nothing
+itself, and has targets and documents of its own. That one is not modelled: the define
+list of an inner evaluation says nothing of what it does, and the LSP, which knows
+which evaluation it serves, takes the symbols of one it starts for unknown
+(`workspace::ServedBuild::Inner`). The `Build` of the build that starts them
+does not lead to the define targets, and an SDK's evaluation where it does not declines,
+every symbol of it, whatever the reason. So a fixture SDK whose define list is to be certain needs them
+(`test_support::define_targets`).
+Where MSBuild's command line adds the switches of a `Directory.Build.rsp` or a
+`MSBuild.rsp` to the build, the define list declines whatever the file holds;
+`auto_response_file_diff` holds the search for one to `dotnet msbuild`. A
+`MSBuild.rsp` above the project declines too: a build of a solution beside it reads it.
+The list is that of a plain `dotnet build`, which builds `Build`. A finding about
+what a rebuild, `pack`, `publish`, `test` or another target on the command line does
+is out of the claim, which the maintainer chose (2026-12-26).
+The list is of the project as last restored, whose packages' files the evaluation
+read. That there was such a restore is the LSP's to see to (`borzoi::restore_record`).
+A finding that the project's packages have changed since is out of the claim, which
+the maintainer chose (2026-12-26). So is one that needs a project whose own restore does
+more than NuGet's, or that sets out in another way to interfere with its own build
+(2026-12-27): `docs/sdk-implicit-defines-plan.md` lists those met.
+Three gaps are
+accepted (`ParsedProject::define_constants`'s documentation), so a review finding
+of any of these kinds is closed: a property whose name the build works out is not
+looked for, nor is a build of this project by another one that a target outside
+the SDK builds with an `MSBuild` task, nor is a build of this project under other
+global properties than those it was evaluated under.
 The workload locator SDKs (`sdk_resolver/workloads.rs`) have their own
 test-only oracle, `tools/workload-oracle`, which loads each installed SDK's
 workload resolver by reflection (on that SDK's runtime, so SDK 11's

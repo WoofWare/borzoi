@@ -245,6 +245,26 @@ pub fn install_host_sdk_dir(version_dir: &std::path::Path) {
     }
 }
 
+/// An `Sdk.targets` holding the targets by which SDK 10 adds the framework's symbols
+/// to `DefineConstants`, and those that lead there from `Build`, as every SDK's reaches
+/// some: under an SDK whose build does not come to them nothing is known of the define
+/// list. A project that names no framework is given no symbol.
+pub fn define_targets() -> String {
+    let leading: String = crate::evaluator::target_order::CHAIN
+        .iter()
+        .map(|(name, condition)| {
+            format!(
+                "  <Target Name=\"{name}\" Condition=\"{condition}\" \
+                 DependsOnTargets=\"$({name}DependsOn)\" />\n"
+            )
+        })
+        .collect();
+    let adding = include_str!("evaluator/define_targets/sdk10.targets");
+    let adding = adding.trim_end();
+    let adding = adding.strip_suffix("</Project>").expect("one closed");
+    format!("{adding}{leading}</Project>\n")
+}
+
 /// [`install_host_sdk_dir`] for the SDK version directory holding `sdk_root`,
 /// a `{dotnet_root}/sdk/{version}/Sdks/{name}/Sdk` directory.
 pub fn install_host_sdk_of(sdk_root: &std::path::Path) {
