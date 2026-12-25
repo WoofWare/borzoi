@@ -319,6 +319,7 @@ crates/msbuild/tests/all/stock_root_diff.rs	not-applicable	a closed table of cha
 crates/msbuild/tests/all/string_position_diff.rs	draws	string_position=value
 crates/msbuild/tests/all/taint_closure_metamorphic.rs	pending	2
 crates/msbuild/tests/all/toolset_seed_provenance.rs	pending	2
+crates/msbuild/tests/all/treat_as_local_diff.rs	not-applicable	a closed grid, run whole, of which writes of a global MSBuild lets through: the attribute that names it, the file that has it, what decides whether that file is reached and where the writes are; a hostile name or value is compared as any other is
 crates/msbuild/tests/all/value_or_default_diff.rs	draws	value_or_default=value
 crates/msbuild/tests/all/version_compare_to_diff.rs	draws	version_compare_to=value
 crates/msbuild/tests/all/version_to_string_diff.rs	draws	version_to_string=value

@@ -531,6 +531,11 @@ pub enum StructuralCompileItemUncertainty {
     /// `<ProjectReference>` mutations: always when the file's identity was in
     /// doubt, else only when the file the walk doubted declares some.
     DirectoryBuildImportUndecided { project: String, references: bool },
+    /// A root's `TreatAsLocalProperty`, whose text is `attribute`, that may or may
+    /// not let a later write change a property the caller gave: the walk cannot
+    /// expand it, or does not know that MSBuild enters the file. Such a write may
+    /// be anywhere after it.
+    GlobalOptOutUndecided { attribute: String },
 }
 
 impl StructuralCompileItemUncertainty {
@@ -695,6 +700,9 @@ pub enum StructuralPackageReferenceUncertainty {
     /// package-affecting item in a still-possible branch, or one MSBuild would
     /// refuse to load.
     UnsupportedChoose,
+    /// [`StructuralCompileItemUncertainty::GlobalOptOutUndecided`]: a property
+    /// that says how packages are versioned may be one the caller gave.
+    GlobalOptOutUndecided { attribute: String },
 }
 
 /// Which MSBuild-implicit file was discovered. The three are distinct

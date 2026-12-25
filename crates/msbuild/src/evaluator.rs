@@ -149,12 +149,10 @@ fn pure_walk<'r>(
     observer: &'r Observer,
 ) -> State<'r> {
     let root = doc.root_element();
-    let local_overrides = collect_local_overrides(root);
     let mut state = State::new(
         project_path,
         extra_properties,
         environment,
-        &local_overrides,
         false,
         None,
         None,
@@ -167,6 +165,7 @@ fn pure_walk<'r>(
         .record_document(root, project_path);
     // MSBuild loads the project before it evaluates any of it.
     rejection::judge_load_time(root, &mut state);
+    opt_out_globals(root, &mut state);
     // SDK resolution requires IO, which the pure walker doesn't do.
     // Surface the attribute so the caller knows the result may be
     // incomplete (Compile defaults, etc.). Mirrors what
@@ -275,12 +274,10 @@ fn walk_imported<'r>(
     observer: &'r Observer,
 ) -> State<'r> {
     let root = doc.root_element();
-    let local_overrides = collect_local_overrides(root);
     let mut state = State::new(
         project_path,
         extra_properties,
         environment,
-        &local_overrides,
         true,
         sdk_resolver,
         glob_resolver,
@@ -310,6 +307,7 @@ fn walk_imported<'r>(
         .discover(implicit_props, implicit_targets);
     let project_dir = project_path.parent().unwrap_or_else(|| Path::new(""));
 
+    opt_out_globals(root, &mut state);
     // The entry root offers its `DefaultTargets` before its implicit SDK
     // imports, as each imported root does in [`walk_external_file`].
     latch_default_targets(root, &mut state);
@@ -730,24 +728,55 @@ pub(crate) fn is_msbuild_true(value: &str) -> bool {
     condition::parse_msbuild_bool(value) == Some(true)
 }
 
-/// `TreatAsLocalProperty="Foo;Bar"` on `<Project>` is MSBuild's escape
-/// hatch: names listed here can be locally reassigned even when
-/// supplied as global properties. Without honouring it we'd silently
-/// drop the project's writes and keep substituting the caller's value
-/// — a real-world divergence (the F# SDK uses this attribute for
-/// `RestoreAdditionalProjectSources`). Names are stored lowercased to
-/// match MSBuild's OrdinalIgnoreCase property-name comparison.
-fn collect_local_overrides(root: Node<'_, '_>) -> HashSet<String> {
-    attribute(root, "TreatAsLocalProperty")
-        .as_deref()
-        .map(|s| {
-            s.split(';')
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .map(str::to_ascii_lowercase)
-                .collect()
-        })
-        .unwrap_or_default()
+/// Let the writes from here to the end of the walk change the caller globals that
+/// `root`, a project the walk is entering, names in `TreatAsLocalProperty`. MSBuild
+/// expands the attribute there, before anything in the file, its SDK's props
+/// included, and never takes the names back: a write in any later file counts
+/// (`treat_as_local_diff`). A reserved name stays read-only.
+///
+/// Where the walk does not know the names, or that MSBuild enters the file, and
+/// the attribute may name a global, what later writes do is as unknown as if the
+/// walk could not see them, so it hides them as it does such content.
+fn opt_out_globals(root: Node<'_, '_>, state: &mut State<'_>) {
+    let Some(raw) = attribute(root, "TreatAsLocalProperty") else {
+        return;
+    };
+    let expansion = item_pass::expand_silent(&raw, state);
+    let is_reached = rejection::reach_is_certain(state);
+    // MSBuild may have entered the file sooner, with other values.
+    let is_read = !expansion.had_issue()
+        && rejection::operands_are_certain(state, &raw)
+        && (is_reached || !raw.contains("$("));
+    let names: HashSet<String> = if is_read {
+        let list = expansion.value.ignoring_trust().as_escaped().split(';');
+        list.map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect()
+    } else {
+        HashSet::from([raw.to_ascii_lowercase()])
+    };
+    state.locally_overridable.extend(names.iter().cloned());
+    let named = |global: &&String| {
+        !state.reserved.contains(*global) && (!is_read || names.contains(*global))
+    };
+    let globals: Vec<String> = state.protected.iter().filter(named).cloned().collect();
+    if is_read && is_reached {
+        for global in globals {
+            state.protected.remove(&global);
+        }
+        return;
+    }
+    if !globals.is_empty() {
+        // Reports what kept the attribute from being read. What puts the file in
+        // doubt was reported where it does.
+        state.expand(&raw, root.range());
+        let attribute = raw.into_owned();
+        state.mark_structural_skip(
+            StructuralCompileItemUncertainty::GlobalOptOutUndecided { attribute },
+            root.range(),
+        );
+    }
 }
 
 /// Walk every element child of `root` as a top-level construct.
@@ -887,7 +916,8 @@ struct State<'r> {
     lookup: PropertyMap,
     /// Lowercased names whose project-side writes must be discarded —
     /// `properties::well_known` seeds (always) plus the caller's
-    /// `extra_properties` (unless `TreatAsLocalProperty` opts them out).
+    /// `extra_properties`, but for those a root the walk has entered opts out
+    /// ([`opt_out_globals`]).
     /// Writes targeting these names — under any casing — are silently
     /// ignored, matching MSBuild's "global properties override project
     /// properties" / "reserved properties are read-only" rules.
@@ -901,20 +931,18 @@ struct State<'r> {
     locally_overridable: HashSet<String>,
     /// Lowercased names of MSBuild reserved well-known properties
     /// (everything seeded by [`properties::well_known`]). Snapshot
-    /// taken at construction time. Used by [`walk_external_file`] to
+    /// taken at construction time. Used by [`opt_out_globals`] to
     /// distinguish "protected because reserved" from "protected
-    /// because supplied as a global property" when an imported
+    /// because supplied as a global property" when a
     /// `<Project TreatAsLocalProperty="...">` asks to unprotect a
     /// name: MSBuild's `TreatAsLocalProperty` only applies to
     /// globals, not reserved names, so we never unprotect anything
-    /// in this set even if an import lists it.
+    /// in this set even if a root lists it.
     reserved: HashSet<String>,
     /// Lowercased names supplied as *read-only globals*
-    /// (`extra_properties`, minus the entry project's
-    /// `TreatAsLocalProperty` opt-outs). Immutable for the whole walk:
-    /// unlike `protected`, it is never touched by `walk_external_file`'s
-    /// per-file `TreatAsLocalProperty` handling, so it is a stable
-    /// answer to "is this property a sticky global?". A global's value
+    /// (`extra_properties`). Immutable for the whole walk, unlike
+    /// `protected`, from which [`opt_out_globals`] takes those a root names;
+    /// a global is sticky while it is in both. A sticky global's value
     /// cannot be rewritten by MSBuild's `Microsoft.Common.props`
     /// default-fill assignments, so an *empty* sticky global stays
     /// empty rather than defaulting to "true" / the discovered path.
@@ -1531,7 +1559,6 @@ impl<'r> State<'r> {
         project_path: &Path,
         extra_properties: &HashMap<String, String>,
         environment: &HashMap<String, String>,
-        local_overrides: &HashSet<String>,
         follow_imports: bool,
         sdk_resolver: Option<&'r SdkResolver<'r>>,
         glob_resolver: Option<&'r GlobResolver<'r>>,
@@ -1545,10 +1572,9 @@ impl<'r> State<'r> {
         {
             lookup.insert_escaped("MSBuildStartupDirectory", seed);
         }
-        // Reserved well-known names are unconditionally protected;
-        // `TreatAsLocalProperty` is documented to apply to *global*
-        // properties only, so listing a reserved name there must not
-        // unprotect it.
+        // Reserved well-known names are unconditionally protected: a root
+        // that lists one in `TreatAsLocalProperty` leaves it so
+        // ([`opt_out_globals`]).
         let mut reserved: HashSet<String> = lookup
             .canonical_keys()
             .map(|k| k.to_ascii_lowercase())
@@ -1728,15 +1754,12 @@ impl<'r> State<'r> {
             // escape in one is live, exactly as in project XML. Plain insert.
             lookup.insert(k.clone(), v.clone());
             let lower = k.to_ascii_lowercase();
-            if !local_overrides.contains(&lower) {
-                protected.insert(lower.clone());
-                // A non-treated-as-local global is read-only for the
-                // whole walk: record it so the target executor can tell an
-                // empty global (sticky) from an unset/body-written empty
-                // (default-fillable).
-                #[cfg(any(test, feature = "test-support"))]
-                sticky_globals.insert(lower);
-            }
+            // Until a root opts it out ([`opt_out_globals`]).
+            protected.insert(lower.clone());
+            // So that the target executor can tell an empty global (sticky)
+            // from an unset/body-written empty (default-fillable).
+            #[cfg(any(test, feature = "test-support"))]
+            sticky_globals.insert(lower);
         }
         let entry_project_dir = project_path
             .parent()
@@ -1745,7 +1768,7 @@ impl<'r> State<'r> {
         Self {
             lookup,
             protected,
-            locally_overridable: local_overrides.clone(),
+            locally_overridable: HashSet::new(),
             reserved,
             #[cfg(any(test, feature = "test-support"))]
             sticky_globals,
@@ -2624,13 +2647,9 @@ impl<'r> State<'r> {
     /// global property — i.e. one MSBuild's `Microsoft.Common.props`
     /// default-fill cannot write through. See [`State::sticky_globals`].
     ///
-    /// A name only counts as sticky while it is *also* still protected:
-    /// an imported root's `TreatAsLocalProperty` unprotects a global for
-    /// that file's scope (removing it from [`State::protected`]), which
-    /// makes it locally writable there — so the default-fill *can* write
-    /// through and the sticky-global short-circuit must stand down. This
-    /// keeps the answer in lockstep with the `TreatAsLocalProperty` model
-    /// `walk_external_file` already implements via `protected`.
+    /// A name only counts as sticky while it is *also* still protected: from
+    /// the root that opts a global out on ([`opt_out_globals`]), the
+    /// default-fill *can* write through.
     #[cfg(any(test, feature = "test-support"))]
     fn is_sticky_global(&self, name: &str) -> bool {
         let lower = name.to_ascii_lowercase();
@@ -5931,6 +5950,11 @@ fn package_structural_uncertainty_from_compile(
                 project: project.clone(),
             }
         }
+        StructuralCompileItemUncertainty::GlobalOptOutUndecided { attribute } => {
+            StructuralPackageReferenceUncertainty::GlobalOptOutUndecided {
+                attribute: attribute.clone(),
+            }
+        }
     }
 }
 
@@ -7705,25 +7729,6 @@ fn walk_import_file(path: &Path, span: Range<usize>, collapse: bool, state: &mut
     // `/elsewhere/local.props`. `canon` is still used (above) for
     // `walked_files` — the one place resolved identity matters.
     let file_dir: PathBuf = path.parent().map(Path::to_path_buf).unwrap_or_default();
-    // `TreatAsLocalProperty` on an imported root unprotects names
-    // for the scope of that file. MSBuild specifies it only applies
-    // to *global* properties — not reserved well-known names — so
-    // we exclude names in `state.reserved` from the unprotection.
-    // Track exactly what we removed so the corresponding restore
-    // doesn't re-add names that the entry project itself had marked
-    // local (and which therefore were never in `state.protected`).
-    let imported_overrides = collect_local_overrides(doc.root_element());
-    // Record the opt-out regardless of whether this walk had a matching global
-    // to unprotect: the question a consumer asks is "could the document have
-    // overwritten a global of this name", which does not depend on what the
-    // caller happened to supply *this* time.
-    state
-        .locally_overridable
-        .extend(imported_overrides.iter().cloned());
-    let unprotected: Vec<String> = imported_overrides
-        .into_iter()
-        .filter(|name| !state.reserved.contains(name) && state.protected.remove(name))
-        .collect();
     // Nested SDK roots are spliced through the same machinery the
     // entry project uses: `resolve_project_sdk` returns paths on a
     // happy resolve and pushes the appropriate diagnostic for every
@@ -7734,6 +7739,7 @@ fn walk_import_file(path: &Path, span: Range<usize>, collapse: bool, state: &mut
     // for any descent beyond the first) all just work.
     // MSBuild loads the file before it evaluates any of it.
     rejection::judge_load_time(doc.root_element(), state);
+    opt_out_globals(doc.root_element(), state);
     latch_default_targets(doc.root_element(), state);
     // The file's own imports say for themselves how they name their paths;
     // its implicit SDK imports are not explicit imports.
@@ -7748,9 +7754,6 @@ fn walk_import_file(path: &Path, span: Range<usize>, collapse: bool, state: &mut
         walk_external_file(&paths.targets, doc.root_element().range(), state);
     }
     state.taken_import_path_certain = saved_path_certain;
-    for name in unprotected {
-        state.protected.insert(name);
-    }
     state.import_site_span = saved_import_site_span;
     state.in_sdk_subtree = saved_in_sdk_subtree;
     state.in_foreign_document = saved_in_foreign_document;
