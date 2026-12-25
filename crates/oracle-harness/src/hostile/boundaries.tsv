@@ -203,6 +203,7 @@ crates/lsp/tests/all/host_launcher.rs	not-applicable	its installs are a closed p
 crates/lsp/tests/all/hover_served_exhaustive.rs	not-applicable	sweeps every cursor byte of the closed table of fixture projects find-references is graded over, holding what hover describes there to the serving precedence; the fixtures are the dimension, and positions under hostile source text are the handler differential's perturbed run (crates/corpus-diff/src/handler_diff.rs)
 crates/lsp/tests/all/incremental_state_machine.rs	pending	3
 crates/lsp/tests/all/observed_counts.rs	pending	3
+crates/lsp/tests/all/parse_configuration_served_diff.rs	not-applicable	a closed grid, run whole, of what a file the walk does not enter imports (an opt-out, a property, an item, an SDK), imported everywhere or in an inner build only, under a configuration beside the project or above it, built by SDK 11; the files are fixed text, and what varies is which build reads them and what the LSP serves of it
 crates/lsp/tests/all/parser_corpus_sweep.rs	pending	3
 crates/lsp/tests/all/path_equal_buffers.rs	draws	path_equal_buffers_source=source
 crates/lsp/tests/all/project_check_records.rs	draws	project_check_requests=wire
@@ -309,6 +310,7 @@ crates/msbuild/tests/all/global_json_host_field_diff.rs	draws	global_json_fields
 crates/msbuild/tests/all/global_json_lookup_diff.rs	pending	2
 crates/msbuild/tests/all/item_expression_separator_grid.rs	not-applicable	a closed table of item-expression forms whose arguments hold a separator, over Compile and ProjectReference and both glob seams, each held to MSBuild; the forms are the dimension, so no value is drawn from a hostile alphabet
 crates/msbuild/tests/all/metadata_property_value_diff.rs	draws	compile_order_property_values=value
+crates/msbuild/tests/all/parse_configuration_diff.rs	not-applicable	a closed grid, run whole, of each kind of construct a parse configuration may skip and of those none skips, in the project and in an import, under a configuration beside the project, above it, named by the environment, naming something else, a directory of its name, and none, built by SDK 11 and SDK 10; the files are fixed text and the walk reads only whether a configuration is there, which the placements cover
 crates/msbuild/tests/all/path_fixup_diff.rs	pending	2
 crates/msbuild/tests/all/path_fixup_expansion_diff.rs	pending	2
 crates/msbuild/tests/all/path_spelling_generative_diff.rs	pending	2

@@ -612,6 +612,12 @@ fn structural_compile_item_uncertainty_message(kind: &StructuralCompileItemUncer
         StructuralCompileItemUncertainty::GlobalOptOutUndecided { attribute } => {
             format!("TreatAsLocalProperty=\"{attribute}\" could not be decided")
         }
+        StructuralCompileItemUncertainty::FileNotEntered { file } => {
+            format!(
+                "{} was not entered, as a parse configuration may have MSBuild skip some of it, and may hide Compile items",
+                file.display()
+            )
+        }
     }
 }
 
@@ -644,6 +650,11 @@ fn msbuild_diagnostic_message(kind: &DiagnosticKind) -> String {
         }
         DiagnosticKind::UnsupportedConstruct { element } => {
             format!("unsupported MSBuild construct: <{element}>")
+        }
+        DiagnosticKind::MaySkipUnderParseConfiguration { construct } => {
+            format!(
+                "a parse configuration may have MSBuild skip {construct:?}, so the file was not read"
+            )
         }
         DiagnosticKind::UnsupportedGlob { pattern } => {
             format!("glob pattern not expanded: {pattern}")

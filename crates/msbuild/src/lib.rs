@@ -935,6 +935,10 @@ pub struct ParsedProject {
     /// which holds a `$(`. A consumer asking "may the document overwrite my
     /// global?" must treat such an entry as a possible yes.
     ///
+    /// **A file the walk does not enter puts every global of the evaluation
+    /// here** (a parse configuration may skip some of it, #1128): it may import
+    /// a file whose root opts any of them out.
+    ///
     /// The consumer this exists for is a caller that supplies a global and then
     /// needs to know whether the evaluation it got back was really conducted
     /// under it: the LSP seeds `TargetFramework` to obtain an inner build, and a

@@ -1375,6 +1375,12 @@ fn structural_package_reference_uncertainty_message(
         StructuralPackageReferenceUncertainty::GlobalOptOutUndecided { attribute } => {
             format!("TreatAsLocalProperty=\"{attribute}\" could not be decided")
         }
+        StructuralPackageReferenceUncertainty::FileNotEntered { file } => {
+            format!(
+                "{} was not entered, as a parse configuration may have MSBuild skip some of it, and may hide dependency items",
+                file.display()
+            )
+        }
     }
 }
 

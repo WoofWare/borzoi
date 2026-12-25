@@ -1169,6 +1169,12 @@ pub(crate) fn render_structural(structural: &StructuralCompileItemUncertainty) -
             "a `TreatAsLocalProperty=\"{attribute}\"` I couldn't decide, which may let the \
              project change a property I evaluate it under"
         ),
+        StructuralCompileItemUncertainty::FileNotEntered { file } => format!(
+            "`{}`, which holds an element or attribute that isn't MSBuild's own. MSBuild skips \
+             those that a `Directory.Parse.config` or `MSBUILD_PARSE_CONFIG` lists, and I don't \
+             read that list, so I didn't read the file",
+            file.display()
+        ),
     }
 }
 
@@ -1189,6 +1195,10 @@ fn render_diagnostic_kind(kind: &DiagnosticKind) -> String {
         DiagnosticKind::UnsupportedConstruct { element } => {
             format!("a `<{element}>` element I don't evaluate")
         }
+        DiagnosticKind::MaySkipUnderParseConfiguration { construct } => format!(
+            "{}, which a parse configuration may have MSBuild skip, so I didn't read its file",
+            crate::fsproj_diagnostics::load_time_error_text(construct)
+        ),
         DiagnosticKind::UnsupportedGlob { pattern } => {
             format!("a wildcard include `{pattern}` I don't expand")
         }
