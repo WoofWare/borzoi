@@ -58,9 +58,8 @@ enum Expect {
     /// FCS binds nothing here; the walk declines it.
     Abandoned,
     /// FCS binds nothing here, but the walk interns it: a module value the
-    /// deconstruction exports, which the walk cannot decline through every
-    /// `open` of its module (see `prepare_binding`). FCS binds it whenever the
-    /// head resolves, so the gap is confined to code that does not compile.
+    /// deconstruction exports. FCS binds it whenever the head resolves, so the
+    /// gap is confined to code that does not compile.
     ExportedGap,
 }
 

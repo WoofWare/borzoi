@@ -77,6 +77,9 @@ enum DeclKind {
     LetFunction,
     LetLiteral,
     LetTuple,
+    /// Capitalised names that a pattern binds, which it reads as constructors
+    /// where some are in scope.
+    LetCapitals,
     PartialPattern,
     TotalPattern,
     Union,
@@ -240,11 +243,12 @@ impl AutoOpenAttr {
 }
 
 impl DeclKind {
-    const BASE: [DeclKind; 26] = [
+    const BASE: [DeclKind; 27] = [
         DeclKind::LetValue,
         DeclKind::LetFunction,
         DeclKind::LetLiteral,
         DeclKind::LetTuple,
+        DeclKind::LetCapitals,
         DeclKind::PartialPattern,
         DeclKind::TotalPattern,
         DeclKind::Union,
@@ -310,6 +314,7 @@ impl DeclKind {
         !matches!(
             self,
             DeclKind::LetTuple
+                | DeclKind::LetCapitals
                 | DeclKind::AutoOpenException
                 | DeclKind::Class
                 | DeclKind::AutoOpenClass
@@ -532,6 +537,18 @@ fn decl(kind: DeclKind, i: usize, rng: &mut Rng) -> Decl {
         DeclKind::LetTuple => {
             lines(&mut d, &[format!("let (oraTa{i}, oraTb{i}) = ({i}, {i})")]);
             d.names.extend([format!("oraTa{i}"), format!("oraTb{i}")]);
+        }
+        DeclKind::LetCapitals => {
+            lines(
+                &mut d,
+                &[
+                    format!("let (OraCa{i}, oraCb{i}) = ({i}, {i})"),
+                    format!("let (OraCc{i}) = {i}"),
+                    format!("let (OraCd{i} as oraCe{i}) = {i}"),
+                ],
+            );
+            d.names
+                .extend(["OraCa", "oraCb", "OraCc", "OraCd", "oraCe"].map(|n| format!("{n}{i}")));
         }
         DeclKind::PartialPattern => {
             lines(

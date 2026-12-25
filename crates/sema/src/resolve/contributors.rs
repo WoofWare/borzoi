@@ -963,6 +963,12 @@ impl Resolver<'_> {
     /// the module adds that the fold does not model, from this file and
     /// earlier ones.
     pub(super) fn module_open_contributions(&mut self, path: &[String], pos: u32) {
+        let contribution = self.module_open_contribution(path);
+        self.push_contribution(&contribution, pos);
+    }
+
+    /// What an `open` of project module `path` adds that its fold does not model.
+    fn module_open_contribution(&self, path: &[String]) -> Contribution {
         let mut contribution = Contribution::default();
         for (p, c) in &self.out.contributions.module_opens {
             if p == path {
@@ -972,7 +978,17 @@ impl Resolver<'_> {
         if let Some(c) = self.preceding.module_open_contributions.get(path) {
             contribution.merge(c);
         }
-        self.push_contribution(&contribution, pos);
+        contribution
+    }
+
+    /// What an `open` of project module `path` adds that the walk has no identity
+    /// for: what its fold does not model ([`Self::module_open_contributions`]) and
+    /// its possible union cases ([`Self::possible_cases_in`]).
+    pub(super) fn unidentified_members(&self, path: &[String]) -> Contribution {
+        let mut out = self.module_open_contribution(path);
+        let cases = self.possible_cases_in(path);
+        out.names.extend(cases.into_iter().map(|(name, _)| name));
+        out
     }
 
     /// After an `open` (or the implicit open) of project namespace `path`:
