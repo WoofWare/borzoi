@@ -5253,7 +5253,8 @@ otherwise than from `reads_begin`: a worker thread's observer is made from
 its caller's date; an MSBuild evaluation, whose own read set has none, is
 run by the function that dates it (`ReadsBegan::evaluate`); and a cached
 evaluation's reads, which an env's graph walk joins to its own, are dated by
-when they were last confirmed (`DatedReads::confirm`). A reader nothing
+when they were last confirmed (`CheckedReads`, which keeps them with their
+own checks). A reader nothing
 confirms observes through `Unobserved::msbuild_observer`, whose read set is
 undated and makes no check.
 

@@ -20,8 +20,9 @@
 //!   an evaluation's own read set ([`ParsedProject::read_set`]) has none, and
 //!   gets one only from the function that runs it. Two sets joined take the
 //!   earlier date.
-//! - A cached set is dated again by confirming it (`DatedReads::confirm`):
-//!   a read that gets its recorded answer again is a read made again.
+//! - A cached set is kept with its own checks (`CheckedReads`), and dated
+//!   again by confirming them: a read that gets its recorded answer again is
+//!   a read made again.
 //!
 //! The functions of [`crate::workspace::Workspace`] that make checks take a
 //! [`DatedReads`] alone. The crate's `clippy.toml` bans the calls that would
@@ -243,28 +244,77 @@ impl DatedReads {
         }
     }
 
-    /// Whether every one of `checks` holds now, as `checker` confirms them:
-    /// the checks made of these reads, less those the caller trusts on
-    /// another ground (D3's axiom, with no watch event since they were last
-    /// confirmed). If so, the reads would be made again with the same
-    /// answers, so they are dated by when the confirmation began.
-    pub(crate) fn confirm<'c, D: Probe>(
-        &mut self,
-        checker: &ReadChecks<D>,
-        checks: impl IntoIterator<Item = &'c Check>,
-    ) -> bool {
-        let began = ReadsBegan::now(checker);
-        let holds = checks.into_iter().all(|check| checker.holds(check));
-        if holds {
-            self.began = began;
-        }
-        holds
-    }
-
     /// `reads`, which a test states rather than makes, as of `began`.
     #[cfg(test)]
     pub(crate) fn stated(reads: ReadSet, began: ReadsBegan) -> DatedReads {
         DatedReads { reads, began }
+    }
+}
+
+/// A read set kept with the checks made of it, so that confirming it, which
+/// dates it again, confirms its own reads.
+#[derive(Debug)]
+pub(crate) struct CheckedReads {
+    reads: DatedReads,
+    /// Confirmed every time: the reads not in `exempt`, and any more the
+    /// maker asks for (that an exempt read's version directory is there).
+    confirmed: Vec<Check>,
+    /// The reads trusted without confirming them until a watch event (D3's
+    /// axiom).
+    exempt: Vec<Check>,
+}
+
+impl CheckedReads {
+    /// `reads`, dated by `checker`, with `confirmed` and `exempt`, the checks
+    /// made of them: every read has its check in one of the two, each in the
+    /// reads' order.
+    pub(crate) fn new<D: Probe>(
+        reads: DatedReads,
+        checker: &ReadChecks<D>,
+        (confirmed, exempt): (Vec<Check>, Vec<Check>),
+    ) -> CheckedReads {
+        reads.began.epoch_in(checker);
+        let (mut of_confirmed, mut of_exempt) = (
+            confirmed.iter().map(Check::read).peekable(),
+            exempt.iter().map(Check::read).peekable(),
+        );
+        for read in reads.reads.reads() {
+            assert!(
+                of_confirmed.next_if_eq(&read).is_some() || of_exempt.next_if_eq(&read).is_some(),
+                "a read of a cached set has no check: {read:?}"
+            );
+        }
+        CheckedReads {
+            reads,
+            confirmed,
+            exempt,
+        }
+    }
+
+    pub(crate) fn reads(&self) -> &DatedReads {
+        &self.reads
+    }
+
+    /// Whether the reads get their answers again, as `checker`, which dated
+    /// them, confirms them: the exempt ones too `after_event`, a watch event
+    /// having arrived since they were last confirmed. If so they are as good
+    /// as made again, and are dated by when the confirmation began.
+    pub(crate) fn confirm<D: Probe>(&mut self, checker: &ReadChecks<D>, after_event: bool) -> bool {
+        self.reads.began.epoch_in(checker);
+        let began = ReadsBegan::now(checker);
+        let holds = self.confirmed.iter().all(|check| checker.holds(check))
+            && (!after_event || self.exempt.iter().all(|check| checker.holds(check)));
+        if holds {
+            self.reads.began = began;
+        }
+        holds
+    }
+
+    /// The checks alone, for a holder that keeps their witnesses.
+    pub(crate) fn into_checks(self) -> Vec<Check> {
+        let mut checks = self.confirmed;
+        checks.extend(self.exempt);
+        checks
     }
 }
 

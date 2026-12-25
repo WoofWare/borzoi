@@ -43,7 +43,7 @@
 //! [`crate::fsproj_diagnostics`]), but evaluation still completes and the
 //! body's own `<DefineConstants>` are still collected.
 
-use crate::dated_reads::{DatedObserver, DatedReads, ReadsBegan};
+use crate::dated_reads::{CheckedReads, DatedObserver, DatedReads, ReadsBegan};
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::observed::Calls;
 use crate::observed::EvaluationCounts;
@@ -502,29 +502,25 @@ struct CachedEvaluation {
     /// whether the entry it would consult now is the same.
     id: EvaluationId,
     evaluated: Option<EvaluatedProject>,
-    /// The reads to confirm before serving `evaluated` again: everything the
-    /// evaluation and the reads preparing it observed ([`Evaluation::reads`]),
-    /// less the immutable contents (`Evaluation::checks_and_exempt`).
-    checks: Vec<Check>,
-    /// The reads of immutable contents it trusts rather than confirms (D3's
-    /// axiom), confirmed only after a structural watch event
-    /// ([`Self::event_since`]): an event is what covers an in-place change
-    /// to an installed version.
-    exempt: Vec<Check>,
+    /// Every read the evaluation and the reads preparing it made
+    /// ([`Evaluation::reads`]), the immutable contents included: what an env
+    /// whose graph walk consulted this entry depends on through it
+    /// (`project_graph_impl`). Kept with its checks, confirmed before serving
+    /// `evaluated` again, and dated by when they last were, or by the
+    /// evaluation. Those of immutable contents are exempt (D3's axiom;
+    /// `Evaluation::checks_and_exempt`), confirmed only after a structural
+    /// watch event ([`Self::event_since`]): an event is what covers an
+    /// in-place change to an installed version.
+    reads: CheckedReads,
     /// A structural watch event has arrived since the entry was last
     /// confirmed ([`Workspace::note_structural_event`]), so its next
-    /// confirmation covers `exempt` too.
+    /// confirmation covers the exempt reads too.
     event_since: bool,
     /// Where the immutable contents its reads may include live, which an env
     /// built from this project's references exempts too
     /// ([`Workspace::env_checks`]).
     immutable: ImmutableRoots,
-    /// Every read the evaluation depends on, the immutable contents
-    /// included: what an env whose graph walk consulted this entry depends
-    /// on through it (`project_graph_impl`). Dated by when `checks` were
-    /// last confirmed ([`DatedReads::confirm`]), or when it was evaluated.
-    reads: DatedReads,
-    /// The generation that last confirmed `checks` (or that evaluated it);
+    /// The generation that last confirmed `reads` (or that evaluated it);
     /// `None` when it was evaluated outside a generation.
     validated_in: Option<u64>,
 }
@@ -1565,9 +1561,7 @@ impl Workspace {
     /// Hold the checks of `dropped`, the evaluation of `project` just
     /// dropped, until `project` is evaluated again ([`Self::retired`]).
     fn retire(&mut self, project: ProjectId, dropped: CachedEvaluation) {
-        let mut checks = dropped.checks;
-        checks.extend(dropped.exempt);
-        self.retired.insert(project, checks);
+        self.retired.insert(project, dropped.reads.into_checks());
     }
 
     /// A structural watch event arrived (a project file, an import, a
@@ -2139,10 +2133,7 @@ impl Workspace {
             return;
         }
         let checker = &self.checker;
-        let exempt = cached.exempt.iter().filter(|_| cached.event_since);
-        let holds = cached
-            .reads
-            .confirm(checker, cached.checks.iter().chain(exempt));
+        let holds = cached.reads.confirm(checker, cached.event_since);
         if holds {
             cached.validated_in = Some(generation);
             cached.event_since = false;
@@ -2943,17 +2934,15 @@ impl Workspace {
                 // one's are made, so that the reads the two share keep
                 // their witnesses.
                 let started = evaluation.reads.began().time();
-                let (checks, exempt) = evaluation.checks_and_exempt(checker, |version| {
+                let checks = evaluation.checks_and_exempt(checker, |version| {
                     nuget_committed_before(checker, version, started)
                 });
                 retired.remove(project);
                 CachedEvaluation {
                     id,
-                    checks,
-                    exempt,
+                    reads: CheckedReads::new(evaluation.reads, checker, checks),
                     event_since: false,
                     immutable: evaluation.immutable,
-                    reads: evaluation.reads,
                     evaluated: evaluation.evaluated,
                     // Read in this generation, so confirmed for it.
                     validated_in: generation,
@@ -3094,7 +3083,7 @@ impl Workspace {
             .filter(|cached| generation.is_some() && cached.validated_in == generation)
             .filter(|_| entry_id.as_path() == entry)
             .inspect(|cached| {
-                observer.absorb((cached.reads.clone(), ReadCounts::default()));
+                observer.absorb((cached.reads.reads().clone(), ReadCounts::default()));
             })
             .map(|cached| cached.evaluated.as_ref());
         build_graph(entry, |path| {
