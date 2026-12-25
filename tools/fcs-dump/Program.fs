@@ -2386,6 +2386,59 @@ let private tryGetEncodedAttributeBytes (attr: obj) : byte[] option =
     | "Encoded" -> Some(nonNullObj fields.[1] :?> byte[])
     | _ -> None
 
+/// The `[obsolete ...]` string of a decoded `System.ObsoleteAttribute`, as
+/// `format_obsolete` in the Rust-side `test_support` renders it.
+let private renderObsolete (isError: bool) (message: string option) : string =
+    match isError, message with
+    | false, None -> "[obsolete]"
+    | false, Some m -> sprintf "[obsolete: %s]" m
+    | true, None -> "[obsolete error]"
+    | true, Some m -> sprintf "[obsolete error: %s]" m
+
+/// The `[obsolete ...]` string of the raw IL row `ilCarrier` (a property or a
+/// field), or `null`: its `System.ObsoleteAttribute`'s blob (ECMA-335
+/// II.23.3), decoded here because FCS leaves it encoded. The constructors are
+/// `()`, `(string)` and `(string, bool)`. A named argument is refused loud: no
+/// fixture sets one on a property or a field.
+let private ilObsolete (carrierLabel: string) (ilCarrier: obj) : objnull =
+    match tryFindIlAttributeByFullName "System.ObsoleteAttribute" ilCarrier carrierLabel with
+    | None -> null
+    | Some attr ->
+        let refuse why =
+            failwithf "fcs-dump entities: ObsoleteAttribute on %s %s" carrierLabel why
+        let data =
+            match tryGetEncodedAttributeBytes attr with
+            | Some data -> data
+            | None -> refuse "is not an encoded blob"
+        let args =
+            getProp (getProp attr "Method") "FormalArgTypes" :?> System.Collections.IEnumerable
+            |> Seq.cast<obj>
+            |> Seq.length
+        use reader = new BinaryReader(new MemoryStream(data))
+        if reader.ReadUInt16() <> 1us then
+            refuse "has a malformed prolog"
+        // A SerString: 0xFF is null, else a compressed length (II.23.2) and
+        // that many bytes of UTF-8.
+        let readString () =
+            match int (reader.ReadByte()) with
+            | 0xFF -> None
+            | first ->
+                let length =
+                    if first &&& 0x80 = 0 then
+                        first
+                    elif first &&& 0x40 = 0 then
+                        ((first &&& 0x3F) <<< 8) ||| int (reader.ReadByte())
+                    else
+                        refuse "has a message of 16 KiB or more"
+                Some(System.Text.Encoding.UTF8.GetString(reader.ReadBytes length))
+        let message = if args >= 1 then readString () else None
+        let isError = args >= 2 && reader.ReadByte() <> 0uy
+        if args > 2 then
+            refuse (sprintf "has %d constructor arguments" args)
+        if reader.ReadUInt16() <> 0us || reader.BaseStream.Position <> int64 data.Length then
+            refuse "has named arguments or trailing bytes"
+        box (renderObsolete isError message)
+
 /// Decode the well-known "single byte" or "byte[]" shape used by the
 /// `Nullable*` family of attributes. The blob format (ECMA-335 II.23.3)
 /// is:
@@ -3495,6 +3548,7 @@ let private projectIlField
                      Signature = signature
                      Access = fieldAccessStringFromAttributes attrs
                      Flags = flags
+                     Obsolete = ilObsolete (sprintf "field `%s`" name) ilFieldDef
                      GenericParameters = ([||]: obj array) |})
 
 /// Project an [`ILPropertyDef`] (as untyped `obj`) to the JSON shape the
@@ -3688,6 +3742,7 @@ let private projectIlProperty
                      Access = accessStringFromAttributes maskedAccess
                      GetterAccess = getterAccess
                      Flags = flags
+                     Obsolete = ilObsolete (sprintf "property `%s`" name) ilPropDef
                      GenericParameters = ([||]: obj array) |})
 
 /// Project an [`ILEventDef`] (as untyped `obj`) to the JSON shape the Rust
@@ -4024,11 +4079,13 @@ let private tryFormatObsolete (attrs: System.Collections.Generic.IList<FSharpAtt
         // `Ecma335Assembly`'s reader decodes long CA strings correctly, so
         // the message is emitted verbatim however long it is — FCS likewise
         // decodes it faithfully.
-        match isError, message with
-        | false, None -> "[obsolete]"
-        | false, Some m -> sprintf "[obsolete: %s]" m
-        | true, None -> "[obsolete error]"
-        | true, Some m -> sprintf "[obsolete error: %s]" m)
+        renderObsolete isError message)
+
+/// [`tryFormatObsolete`] as a JSON cell.
+let private obsoleteCell (attrs: System.Collections.Generic.IList<FSharpAttribute>) : objnull =
+    match tryFormatObsolete attrs with
+    | Some s -> box s
+    | None -> null
 
 /// Render the `[experimental ...]` string the diff harness expects
 /// when `attrs` contains a `System.Diagnostics.CodeAnalysis.ExperimentalAttribute`,
@@ -4810,6 +4867,9 @@ let private projectField
            Signature = renderTypeInScope typeTypars emptyTypars f.FieldType
            Access = accessString f.Accessibility
            Flags = fieldFlags f
+           // fsc emits a record field's attributes on its property, and an
+           // explicit `val` field's or an enum case's on the field.
+           Obsolete = obsoleteCell (Seq.append f.PropertyAttributes f.FieldAttributes |> Seq.toArray)
            GenericParameters = ([||]: obj array) |}
 
 let private projectMember
@@ -5200,6 +5260,7 @@ let rec private projectEntity (e: FSharpEntity) : objnull =
                        Access = fsharpPropertyAccessString m
                        GetterAccess = getterAccess
                        Flags = flags
+                       Obsolete = obsoleteCell m.Attributes
                        GenericParameters = ([||]: obj array) |})
     let events =
         // Phase 3d: same constraint as properties — only the raw IL path.
@@ -5237,6 +5298,7 @@ let rec private projectEntity (e: FSharpEntity) : objnull =
                             "static"
                             if signature = "System.Decimal" then "init_only" else "literal"
                         |]
+                       Obsolete = obsoleteCell m.Attributes
                        GenericParameters = ([||]: obj array) |})
         else
             Seq.empty

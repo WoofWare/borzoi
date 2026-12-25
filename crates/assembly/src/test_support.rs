@@ -114,9 +114,8 @@ pub struct NormalisedMember {
     /// Formal type parameters in declaration order, populated for generic
     /// methods. Empty for non-method members and for non-generic methods.
     pub generic_parameters: Vec<NormalisedGenericParameter>,
-    /// Same shape as [`NormalisedEntity::obsolete`]; populated for
-    /// methods only (the other [`Member`] kinds don't yet carry a
-    /// projected `obsolete` field on the Rust side).
+    /// Same shape as [`NormalisedEntity::obsolete`]; populated for every
+    /// kind but events, whose [`Event`] carries no `obsolete` field.
     pub obsolete: Option<String>,
     /// Same shape as [`NormalisedEntity::experimental`]; populated for
     /// methods only (the other [`Member`] kinds don't yet carry a
@@ -522,7 +521,7 @@ fn normalise_member(m: &Member) -> NormalisedMember {
                 s
             },
             generic_parameters: vec![],
-            obsolete: None,
+            obsolete: f.obsolete.as_ref().map(format_obsolete),
             experimental: None,
             getter_access: None,
             arg_groups: None,
@@ -580,7 +579,7 @@ fn normalise_property(p: &Property) -> NormalisedMember {
         access: access_str(p.access).into(),
         flags,
         generic_parameters: vec![],
-        obsolete: None,
+        obsolete: p.obsolete.as_ref().map(format_obsolete),
         experimental: None,
         getter_access: p.getter_access.map(|a| access_str(a).to_string()),
         arg_groups: None,
@@ -1365,8 +1364,7 @@ struct FcsMember {
     flags: Vec<String>,
     #[serde(rename = "GenericParameters", default)]
     generic_parameters: Vec<FcsGenericParameter>,
-    /// See [`FcsEntity::obsolete`]. Populated for methods; the other
-    /// member kinds always emit `null`.
+    /// See [`FcsEntity::obsolete`]. Populated for every kind but events.
     #[serde(rename = "Obsolete", default)]
     obsolete: Option<String>,
     /// See [`FcsEntity::experimental`]. Populated for methods; the other

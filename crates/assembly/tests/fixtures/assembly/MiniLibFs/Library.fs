@@ -142,6 +142,25 @@ type SPoint = { SX: int; SY: int }
 [<System.Obsolete>]
 type ObsoleteRecordFs = { Tag: string }
 
+// The attribute on data members: fsc emits a record field's on its property, a
+// `val` field's on the field, and a literal's on the static literal field.
+type ObsoleteFieldRecordFs =
+    { [<System.Obsolete("use Fresh")>]
+      Stale: string
+      Fresh: string }
+
+type ObsoleteMembersFs() =
+    [<DefaultValue; System.Obsolete("gone", true)>]
+    val mutable GoneVal: int
+
+    [<System.Obsolete>]
+    member _.OldProperty = 1
+
+module ObsoleteLiteralFs =
+    [<Literal>]
+    [<System.Obsolete("use New")>]
+    let Old = 1
+
 [<System.Obsolete("use Choice2 instead")>]
 type ObsoleteUnionFs =
     | A

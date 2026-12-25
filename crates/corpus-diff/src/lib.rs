@@ -6097,6 +6097,7 @@ mod tests {
             is_literal: false,
             is_required: false,
             compiler_feature_required: vec![],
+            obsolete: None,
             nullability: borzoi_assembly::Nullability::Oblivious,
             custom_attrs: vec![],
         })

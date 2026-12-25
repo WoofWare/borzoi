@@ -3438,6 +3438,7 @@ impl Ecma335Assembly {
                 "RequiredMemberAttribute",
             )?,
             compiler_feature_required: self.detect_compiler_feature_required(&f.attributes)?,
+            obsolete: self.detect_obsolete(&f.attributes)?,
             nullability,
             custom_attrs: Vec::new(),
         })
@@ -3619,6 +3620,7 @@ impl Ecma335Assembly {
                 "RequiredMemberAttribute",
             )?,
             compiler_feature_required: self.detect_compiler_feature_required(&p.attributes)?,
+            obsolete: self.detect_obsolete(&p.attributes)?,
             nullability,
             custom_attrs: Vec::new(),
             implements,
@@ -4365,6 +4367,7 @@ impl Ecma335Assembly {
             is_literal: false,
             is_required: false,
             compiler_feature_required: Vec::new(),
+            obsolete: self.detect_obsolete(&p.attributes)?,
             nullability: Nullability::Oblivious,
             custom_attrs: Vec::new(),
         })

@@ -9195,6 +9195,7 @@ pub(crate) mod from_views_tests {
             getter_access: Some(Access::Public),
             is_required: false,
             compiler_feature_required: vec![],
+            obsolete: None,
             nullability: Nullability::Oblivious,
             custom_attrs: vec![],
             implements: Vec::new(),
