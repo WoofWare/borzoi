@@ -317,3 +317,34 @@ fn an_update_reading_a_stale_value_may_strand() {
         parsed.diagnostics
     );
 }
+
+/// An import the walk follows through a value hidden content may have
+/// rewritten is not certainly the file it names, so it is registered as
+/// doubted: a later literal import of that file is not skipped as a certain
+/// duplicate, and a name written between the two that the file also writes
+/// is not published (#1046). MSBuild gives `between` where the hidden file
+/// leaves `Side` alone (the literal import is then a duplicate), and `from-a`
+/// where it rewrites `Side` to another file.
+#[test]
+fn a_doubted_import_is_no_certain_duplicate_of_a_later_literal_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    write_at(
+        tmp.path(),
+        "a.props",
+        "<Project>\n  <PropertyGroup>\n    <X>from-a</X>\n  </PropertyGroup>\n</Project>\n",
+    );
+    let parsed = parse(
+        tmp.path(),
+        &format!(
+            "  <PropertyGroup>\n    <Side>a.props</Side>\n  </PropertyGroup>\n{}  \
+             <Import Project=\"$(Side)\" />\n  <PropertyGroup>\n    <X>between</X>\n  \
+             </PropertyGroup>\n  <Import Project=\"a.props\" />\n",
+            hidden_import()
+        ),
+    );
+    assert!(
+        matches!(parsed.property("X"), PropertyRead::Untrusted(_)),
+        "{:?}",
+        parsed.property("X")
+    );
+}
