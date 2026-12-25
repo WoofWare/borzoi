@@ -659,3 +659,52 @@ fn fsyacc_engine_over_the_corpus() {
         false_rejections.join("\n")
     );
 }
+
+/// FCS's module-level declarations read off FsYacc's engine
+/// (`crate::fsyacc_units`) over every implementation file FCS rejects whose
+/// terminal stream is FCS's: each file where the engine's kept units and
+/// FCS's differ is pinned in `tests/manifests/fsyacc_units_corpus.txt`, with
+/// the reason: `uncertain` where the run passed a reduction that may raise
+/// on parsed values, `unexplained` otherwise. At most
+/// `crate::fsyacc_units::NO_GO_SHARE` of the files may be unexplained.
+#[test]
+#[ignore = "full-corpus FsYacc units (us + FCS); run with --ignored under nix develop"]
+fn fsyacc_units_over_the_corpus() {
+    let root = corpus_root();
+    let mut files = collect_fsharp_corpus_files(&root)
+        .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
+    sort_by_corpus_key(&root, &mut files);
+    let pinned_streams = manifest_keys("fsyacc_terminals_corpus");
+    files.retain(|p| !is_signature_path(p) && !pinned_streams.contains(&corpus_relative(&root, p)));
+    let graded: Vec<Option<Option<(String, String)>>> = par_map(files.len(), |i| {
+        let path = &files[i];
+        let src = match read_corpus_source(path) {
+            Ok(src) => src,
+            Err(err) if err.is_non_utf8() => return None,
+            Err(err) => panic!("{err}"),
+        };
+        let json = fcs_ast_batch(path);
+        if !json.contains("\"ParseHadErrors\":true") {
+            return None;
+        }
+        Some(crate::fsyacc_units::pin(&src, &json).map(|why| (corpus_relative(&root, path), why)))
+    });
+    let rejected = graded.iter().flatten().count();
+    let pinned: Vec<(String, String)> = graded.into_iter().flatten().flatten().collect();
+    let unexplained = pinned
+        .iter()
+        .filter(|(_, why)| why.starts_with("unexplained"))
+        .count();
+    eprintln!("{rejected} rejected files with FCS's stream, {unexplained} unexplained");
+    let actual = Manifest::from_keyed(pinned).expect("one entry per file");
+    check_manifest(
+        "fsyacc_units_corpus",
+        &actual,
+        &regenerate_ignored("parser_corpus_diff"),
+    );
+    assert!(
+        (unexplained as f64) <= crate::fsyacc_units::NO_GO_SHARE * rejected as f64,
+        "{unexplained} of {rejected} rejected files disagree for no named reason: more than \
+         the plan's go or no-go allows"
+    );
+}

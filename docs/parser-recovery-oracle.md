@@ -230,6 +230,22 @@ placement follows from its error states rather than from the layout:
   keeps every later declaration, a column-0 one included, in the innermost
   module.
 
+## FCS's own engine as a grader
+
+`borzoi_cst::parser::fsyacc` (the test-only `fsyacc-reference` feature)
+holds FCS's parser tables, rebuilds the terminal stream FCS's parser reads
+from ours (`terminals`), runs FsYacc's engine over it (`engine`, with what
+each grammar action reports in `verdict`), and reads FCS's module-level
+declarations off its reductions (`units`). Each step is graded against FCS:
+`tests/all/fsyacc_tables.rs`, `fsyacc_terminals.rs`, `fsyacc_engine.rs` and
+`fsyacc_units.rs`, with the corpus halves in `parser_corpus_diff.rs`. Where
+our terminal stream is FCS's, the engine's kept units are FCS's declarations
+(kind, enclosing modules, first token) on every recovery-grid cell graded
+and on all but a handful of rejected corpus files
+(`fsyacc_units_corpus.txt`), so it can say where a damaged file's
+declarations start without guessing from layout. A source whose stream
+differs is pinned with where (`fsyacc_terminals*.txt`, `fsyacc_units.txt`).
+
 ## What remains
 
 These were measured on 2026-10-30, after the fixes in this change. Of the 731
