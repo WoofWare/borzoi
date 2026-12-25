@@ -333,8 +333,8 @@ PrefixOperator = text:string                    -- as written before its operand
 
 Bytes that are no `File`, and a `File` that is no tree: the format says what is
 well formed, and the tree's own constructors say what of that F# can be given.
-`borzoi-print-wire` stops at the first of either it finds, so a file it says the
-tree refuses may be malformed after that. A
+`borzoi-print-wire` stops at the first of either it finds, so bytes it says the
+tree refuses may be no `File` either. A
 construct marked with the version it is from is refused in a file of an earlier
 one, and one marked for a builder's body is refused in a list's or an array's.
 Each other refusal is documented at the constructor that makes it, in
