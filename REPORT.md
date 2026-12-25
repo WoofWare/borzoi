@@ -1,5 +1,123 @@
 # #1394: `do` and `do!` as an operand — port report
 
+## Round 2: BLOCKED, stopped as instructed
+
+Branch `claude/do-as-an-operand-1394` is one commit,
+`f0b9a3450b0675321b16497725ff3577406a4803`, on `origin/main` `c20054f`:
+the coordinator's `69216580b` (identical to my round-1 diff), rebased
+without conflict, plus the reworked recovery test and its regenerated
+manifests. **No parser change was made in this round**, and on that commit
+`diff_do_operand_recovery` **fails**, as it should: it finds 2,020
+declarations FCS and `main` keep that the branch loses.
+
+### The test (review points 1–3): done
+
+1. Header units (no enclosing scope; `start` is the module's ordinal) are
+   left out, so the first declaration is graded. Both recovery manifests,
+   base included, regenerated (`main`'s base at `c20054f`: 39,182 keys).
+2. Clean input is a hard assertion: where FCS accepts a source we must
+   accept it with FCS's normalised tree. It runs after the base is written,
+   so `tools/cst-grid-base.sh` still works over `main`. **On the branch it
+   passes: every FCS-clean source of the product is ours with FCS's tree**
+   (run with the base check disabled, then restored), including the review's
+   `let v = a + do f + 1 done…`.
+3. Heads: `let v = `, `let v =⏎    `, bare (the expression is the
+   declaration). Tails: `let after`/`let last`; a stray `;` then both; `do ()`
+   then `let after`. 3 × 3 × the cut set, deduplicated by text (a cut ending
+   in `;` before the plain tail is the stray-`;` source of the cut before
+   it): about 225,000 sources, ~3.5 min as an ordinary test on this 4-core
+   machine (no ignored sweep: CI lists sweep steps by name in `ci.yml`,
+   which this port may not edit). Too slow for an ordinary test? Then it
+   needs sampling or a CI step; I did not sample.
+
+Fixed on the way: the first version produced duplicate sources (two
+expression/tail pairs spell one file), which made `Manifest::from_entries`
+panic; sources are deduplicated by text.
+
+### It finds both review regressions (confirmed against FCS by the test's own FCS units)
+
+- `a + do⏎;⏎let after = 2⏎let last = 0` (and `a + do!`, `a && do`): FCS
+  keeps `after` and `last` as module-level `Let`s, `main` too; the branch
+  nests them in the `do`'s body.
+- `let v = (do! f⏎do ()⏎let after = 2`: FCS keeps `v` as a `Let`; `main`
+  keeps it; the branch loses it (the file becomes one `EXPR_DECL`).
+
+### All 2,020 regressions, by family
+
+| family | count | example |
+|---|---|---|
+| A: unclosed bracket holding a `do!`/`do` operand, then the `do ()` tail: first declaration lost | 1,709 (1,589 `do!`, 120 `do`) | `let v = (do! f && b⏎do ()⏎let after = 2` |
+| B: stray `;` tail after an operand `do`/`do!` (empty body, broken follower, or a closed paren with an offside follower): the `let`s after lost | 259 | `a && do⏎;⏎…`, `(do! f⏎ ,)⏎;⏎…`, `let v = a && do f⏎&&⏎;⏎…` |
+| C: closed paren with an offside follower, plain or `do ()` tail: the `let`s after lost | 52 | `(do! f⏎ ,)⏎let after = 2⏎let last = 0` |
+
+### Why I stopped: no single rule, three pre-existing generic gaps
+
+Each family has a keyword-free twin where `main`'s parser (the branch's
+parser on those sources is `main`'s: the change touches only `do`/`do!`
+paths) loses exactly what FCS keeps. Probed against FCS:
+
+| gap | keyword-free source, FCS keeps / we keep | port family |
+|---|---|---|
+| G1: a `let` whose RHS leaves a bracket unclosed, then a column-0 `do` declaration: the `let` becomes a `let … in` expression | `let v = (a⏎do ()⏎let after = 2`: FCS `[Let, -, Let]`, us `[Expr, -, nowhere]`; same for `(a && b`, `(lazy f`, `[a`, and `(do f`, which `main` already admits | A |
+| G2: a stray `;` line after a broken expression: the declarations after it are lost | `a && lazy⏎;⏎let after = 2⏎let last = 0`, `let v = a && b⏎&&⏎;⏎…`, `a && (f⏎ ,)⏎;⏎…`: FCS keeps both `let`s, we keep neither | B |
+| G3: a closed paren whose body has an offside follower | `(lazy f⏎ ,)⏎let after = 2⏎let last = 0`: FCS keeps both, we keep neither | C |
+
+(For contrast, the bare `do⏎;⏎let after = 2⏎let last = 0` is not a gap:
+FCS nests the `let`s too.)
+
+The port does not add a recovery mechanism; admitting `do`/`do!` as an
+operand and after `(` routes them into these three. The coordinator's
+guess (operand-body recovery consuming the module's tokens) is right for
+G2's empty-body cells (`a && do⏎;`, where the lex-filter opens the body
+block at the column-0 `;`, so the later `let`s arrive inside it), but G1 is
+the module-level `let` deciding it is `let … in` after a damaged RHS, and
+G3 is the paren's recovery, not a body's. One rule would have to fix three
+generic recovery paths in `decls`, paren recovery and the `;`-separator
+handling, each of which `main` already gets wrong for `lazy`, plain
+parentheses and plain infix operators, and each shared by the other
+recovery grids (module_recover, rhs_error, bracket_leftovers, debris). A
+`do`/`do!`-only guard at each would be the list of special cases the
+brief rules out.
+
+### Options as I see them (the coordinator's call)
+
+- Keep only the forms that recover cleanly. From the families, that would
+  mean dropping `do!` after `(` (most of A and C) and keeping the infix
+  operand; but the infix operand alone still hits G2 (`a && do⏎;`, ~24
+  cells per keyword) and part of A (`a && do f⏎ .[ done⏎do ()`). So no
+  subset of this change is regression-free on this grid; dropping both gates
+  is the night commit's whole claim.
+- Or fix G1–G3 generically first (each a separate issue, each improving
+  `main` on its keyword-free twins), then land this port on top unchanged.
+  I recommend this: the twins above are ready-made failing cases.
+
+### Commands this round
+
+- `git fetch origin +refs/reviews/claude/do-as-an-operand-1394/1:…`; its
+  parent `69216580b` diffed against my `d69a678`: identical. Reset the
+  branch to it, `git rebase origin/main` (`c20054f`): clean.
+- `CARGO_BUILD_JOBS=2 bash tools/cst-grid-base.sh` twice: the first run hit
+  the duplicate-source panic, so no `do_operand_recovery` base; after the
+  dedupe, ok. Only `do_operand_recovery.base.txt` kept, the other base
+  files it rewrote reverted.
+- `BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-cst --test all -- parser_diff_do_operand_grid::diff_do_operand_recovery`:
+  FAILED (expected): "2020 cells of `do_operand_recovery` diverge from FCS
+  where `main`'s parser agrees with it" (manifest regenerated, 32,255 lines).
+- The same with the base check disabled: ok (clean gate passes).
+- A throwaway `#[ignore]` probe test (removed) for the keyword-free twins.
+- `cargo fmt --all --check`, `cargo clippy -p borzoi-cst --all-targets --all-features -- -D warnings`,
+  `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi-cst`: ok.
+- The container restarted mid-round; one test run was lost and re-run.
+
+### Not run this round
+
+The whole `borzoi-cst` suite, `cargo test -p borzoi-sema`, the cst and sema
+sweeps and workspace clippy: no parser change was made, and the branch is
+known to fail `diff_do_operand_recovery`, so they would not tell anyone
+anything the round-1 runs did not.
+
+## Round 1 (superseded where round 2 says otherwise)
+
 Branch: `claude/do-as-an-operand-1394`, one commit on `origin/main`:
 `d69a6782d318ae42ca0c80a46374bad37791f266` (on `f34fcc4`).
 
