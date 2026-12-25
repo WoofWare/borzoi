@@ -910,9 +910,8 @@ fn the_sweep_keeps_permissions() {
 /// `Directory.Build.*` import blocks, and breaks a rule a parse configuration
 /// may relax (MSB4066), so the evaluator also looks for a
 /// `Directory.Parse.config` in every directory above it. The SDK is laid out
-/// twice: beside nothing, and in a dotnet root's `sdk/<version>/Sdks/` layout,
-/// whose version directory is the MSBuild that reads `Directory.Build.rsp`
-/// files above the project. A read whose parent is above the tree's root is a
+/// twice: beside nothing, and in a dotnet root's `sdk/<version>/Sdks/` layout.
+/// Whichever MSBuild builds the project reads a `Directory.Build.rsp` above it. A read whose parent is above the tree's root is a
 /// probe above the tree, unless the read is of one of the root's own
 /// ancestors (a listing or a stat of the directory itself), which names no
 /// file a tool searches for.
@@ -926,7 +925,11 @@ fn every_name_probed_above_the_tree_is_a_searched_name() {
     for (layout, expected) in [
         (
             None,
-            &["Directory.Build.props", "Directory.Parse.config"][..],
+            &[
+                "Directory.Build.props",
+                "Directory.Parse.config",
+                "Directory.Build.rsp",
+            ][..],
         ),
         (
             Some("sdk/1.0.100/Sdks/Std/Sdk"),

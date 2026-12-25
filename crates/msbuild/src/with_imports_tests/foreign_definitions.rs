@@ -499,3 +499,69 @@ fn a_blank_name_defines_a_target() {
         assert_eq!(foreign.defines_target("Mine"), target == " mine");
     }
 }
+
+/// What a target outside the SDK does to the define list is reported in its own
+/// file, the project's before another's.
+#[test]
+fn a_target_s_doubt_of_the_define_list_names_its_file() {
+    use crate::DefineConstantsUncertaintyCauseKind as Kind;
+    let writes = "<Target Name='T'><PropertyGroup><DefineConstants>B</DefineConstants>\
+                  </PropertyGroup></Target>";
+    let compiles = "<Target Name='T'><Fsc /></Target>";
+    for (body, name) in [(writes, Some("DefineConstants")), (compiles, None)] {
+        for (in_project, in_import) in [(true, false), (false, true), (true, true)] {
+            let tmp = TempDir::new().unwrap();
+            let project = |has: bool| format!("<Project>{}</Project>", if has { body } else { "" });
+            let imported = write_at(tmp.path(), "user.targets", &project(in_import));
+            let text = project(in_project)
+                .replace("</Project>", "<Import Project='user.targets' /></Project>");
+            let entry = write_at(tmp.path(), "Demo.fsproj", &text);
+            let result = parse_file_with_extras(&entry, HashMap::new());
+            let [cause] = &result.define_constants_uncertainties[..] else {
+                panic!("one cause: {:?}", result.define_constants_uncertainties);
+            };
+            let (file, origin) = match in_project {
+                true => (entry, crate::DiagnosticOrigin::Buffer),
+                false => (imported, crate::DiagnosticOrigin::Imported),
+            };
+            let file = canon(&file);
+            let kind = match name {
+                Some(name) => Kind::DefineInputInTarget {
+                    name: name.to_string(),
+                    file,
+                },
+                None => Kind::CompilerRunOutsideSdk { file },
+            };
+            assert_eq!((&cause.kind, &cause.origin), (&kind, &origin), "{body}");
+        }
+    }
+}
+
+/// A target that runs the F# compiler's task, by any name MSBuild finds it by, and
+/// nothing else of the name.
+#[test]
+fn a_target_that_runs_the_compiler_is_recorded() {
+    for (body, compiles) in [
+        ("<Target Name='T'><Fsc /></Target>", true),
+        ("<Target Name='T'><fSC /></Target>", true),
+        (
+            "<Target Name='T'><Microsoft.FSharp.Build.Fsc /></Target>",
+            true,
+        ),
+        ("<Target Name='T' xmlns:m='m'><m:Fsc /></Target>", true),
+        ("<Target Name='T'><Csc /></Target>", false),
+        ("<Target Name='Fsc' DependsOnTargets='Fsc' />", false),
+        (
+            "<Target Name='T'><PropertyGroup><Fsc>x</Fsc></PropertyGroup>\
+             <ItemGroup><Fsc Include='x' /></ItemGroup></Target>",
+            false,
+        ),
+        ("<PropertyGroup><Fsc>x</Fsc></PropertyGroup>", false),
+    ] {
+        let source = format!("<Project>{body}</Project>");
+        let document = crate::document::parse(&source).unwrap();
+        let mut foreign = crate::ForeignDefinitions::default();
+        foreign.record_document(document.root_element(), Path::new("p"));
+        assert_eq!(!foreign.compiles.is_empty(), compiles, "{body}");
+    }
+}
