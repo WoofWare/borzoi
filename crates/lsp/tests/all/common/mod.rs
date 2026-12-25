@@ -1340,3 +1340,41 @@ pub fn checkout_key(path: &Path) -> String {
             .join("/")
     )
 }
+
+/// Write beside the SDK project at `project` what a restore of it under `framework`
+/// writes, as far as the LSP reads it, the project having no packages. Without one the
+/// LSP takes none of an SDK project's symbols for known.
+pub fn write_restore_record(project: &Path, framework: &str) {
+    let obj = project.with_file_name("obj");
+    std::fs::create_dir_all(&obj).expect("the project's obj directory");
+    let mut projects = serde_json::Map::new();
+    projects.insert(
+        project.display().to_string(),
+        serde_json::json!({
+            "restore": {
+                "projectPath": project,
+                "outputPath": obj,
+                "projectStyle": "PackageReference",
+            },
+            "frameworks": { framework: { "targetAlias": framework } },
+        }),
+    );
+    let graph = serde_json::json!({ "projects": projects });
+    let cache = serde_json::json!({
+        "version": 2,
+        "success": true,
+        "projectFilePath": project,
+        "expectedPackageFiles": [],
+    });
+    let name = project.file_name().expect("a project has a name");
+    let name = name.to_str().expect("a UTF-8 name");
+    for (file, text) in [
+        (format!("{name}.nuget.dgspec.json"), graph.to_string()),
+        ("project.nuget.cache".to_string(), cache.to_string()),
+        ("project.assets.json".to_string(), "{}".to_string()),
+        (format!("{name}.nuget.g.props"), "<Project />".to_string()),
+        (format!("{name}.nuget.g.targets"), "<Project />".to_string()),
+    ] {
+        std::fs::write(obj.join(file), text).expect("a file of the record");
+    }
+}
