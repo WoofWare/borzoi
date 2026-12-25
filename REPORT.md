@@ -1,179 +1,130 @@
-# Port of #1128: report, round 3 (the review's three findings)
+# Port of #1128: report, round 4 (the second review's three findings)
 
-**Outcome: pushed. P1, P2 and P3 are fixed, and the LSP-level grid is added. Every required check passes (see "Checks"). Codex hasn't reviewed it; that is the coordinator's.**
+**Outcome: pushed. All three findings are fixed, and every requested check passes (see "Checks"). Codex hasn't reviewed this round; that is the coordinator's.**
 
 ## Commit
 
-- Branch `claude/uncertain-file-is-not-entered-1128`, force-pushed.
-- Commit `a4e73fbcd251c815d4e7cb0a3ee992d569da4b44`, one commit on top of `origin/main` `af1b3efa06c4527a9cb7fe3ecdfe2300de7c7c9e`.
-- Started, as asked, from the coordinator's `09cd8ac`, the parent of `refs/reviews/claude/uncertain-file-is-not-entered-1128/1`, which already sat on today's `main`. I amended it, so the author line is still the coordinator's.
-- The message is updated for the three fixes and ends with the `Co-Authored-By: Claude Opus 5.6` line, with no `Claude-Session` line.
-- No conflicts: `main` didn't move between the fetch and the push.
+- Branch `claude/uncertain-file-is-not-entered-1128`, force-pushed with a lease over `a4e73fb`.
+- Commit `04c06a6ff3a6143781a1db3c24c0c616124549b5`, one commit on top of `origin/main` `a143e354ddf273ecf9ac191cb14035c14333f3bd`.
+- Started, as asked, from the coordinator's `c8def4c`, the parent of `refs/reviews/claude/uncertain-file-is-not-entered-1128/2`. `git range-diff` shows it is identical to my `a4e73fb` rebased.
+- I amended it, so the author line is still the coordinator's. The amend was made here, so it may not carry the coordinator's signature.
+- The message is updated for the three fixes. It ends with the `Co-Authored-By: Claude Opus 5.6` line and has no `Claude-Session` line.
+- No conflicts.
 
-## P1: a file the walk doesn't enter leaves every global's opt-out undecided
+## 1. A possible override is said to be possible (P2, `evaluator.rs:806`)
 
-**The fix.** `judge_load_time` now calls `leave_opt_outs_undecided` (in `evaluator.rs`, beside `opt_out_globals`) for a file it doesn't enter. That puts every global of the evaluation on `locally_overridable_properties`, the caller's own included (every name in `protected` that isn't reserved).
+**The new state, in `borzoi-msbuild`.** A file the walk doesn't enter no longer puts every global on `locally_overridable_properties`.
 
-- The globals stay read-only to the walk, which the file has already latched opaque.
-- `ignores_opt_outs` is respected, as in `opt_out_globals`.
-- The `ParsedProject::locally_overridable_properties` doc now says a file the walk doesn't enter puts every global there.
-- The root's own `TreatAsLocalProperty` is still read as before. The decompiled `ProjectParser` never verifies the root's attributes, and only attributes outside an element's valid set reach `CheckSkipAttribute`, so no configuration can skip `TreatAsLocalProperty`.
+- That set again names only what a document's `TreatAsLocalProperty` holds.
+- The first such file is published instead as a new field, `ParsedProject::opt_outs_undecided_by: Option<PathBuf>`. It is recorded only where the evaluation had a global the document could opt out, and only where `MSBUILDIGNORETREATASLOCALPROPERTY` is unset, as `opt_out_globals` does.
+- The `locally_overridable_properties` doc paragraph that round 3 added is removed; the new field's doc says a consumer must take it as a possible yes.
+- `directory_build.rs`'s list of `State` fields names the new one among the over-approximations.
 
-**Codex's case, reproduced and fixed.** `workspace::tests::a_seeded_pass_with_a_file_it_does_not_enter_is_not_served_as_its_seed` is Codex's shape:
+**The new state, in the LSP.** It carries the reason as a value, not as text rebuilt from other fields:
 
-- the project targets `net10.0;net8.0`;
-- it imports `i.props` only under `'$(TargetFramework)' != ''`;
-- `i.props` holds a configured-away `<ext:PropertyGroup />` and imports `Local.props`, which has `TreatAsLocalProperty="TargetFramework"` and writes `net8.0`.
+- `project_deferral::SeedOverride` has three variants:
+  - `OptsOut`: a document names `TargetFramework`;
+  - `UnexpandedOptOut { attribute }`: an attribute the walk couldn't expand, which is `reseed_outcome`'s existing `$(` branch;
+  - `UnreadFile { file }`: `opt_outs_undecided_by`.
+- `tfm_policy::ReseedOutcome::Overridable(SeedOverride)` carries it.
+- So do `ServedBuild::Discarded { not_an_inner_build: Option<SeedOverride> }` and `EvaluatedProject::not_an_inner_build`.
+- `ProjectEvaluation::Evaluated { not_an_inner_build: Option<&SeedOverride> }` holds it at the end. `outer_build_cause` phrases each variant (`seed_override_text`).
+- Every decline is the same as before: only the reason changed, and `.is_some()` replaced the bool at the four places it decided anything (three in `workspace.rs`'s node and reference logic, and `tfm_untrusted`).
 
-`served_tfm_for_project` now gives `Untrusted`. With the fix disabled it gives `Tfm("net10.0")`, and the test fails. The msbuild-level twin is `a_file_the_walk_does_not_enter_leaves_every_globals_opt_out_undecided`. It checks that `{configuration, targetframework}` are listed, and that a file the walk does enter lists none.
+**The text the user sees, pinned word for word** by `project_deferral::tests::each_cause_of_an_evaluation_that_is_no_inner_build_is_said_as_known`:
 
-### The other kinds of hidden content, on `main` today: three wrong answers to file
+| Cause | Text |
+|---|---|
+| A real opt-out (unchanged from `main`) | this project opts `TargetFramework` out of the build globals (`TreatAsLocalProperty`), so it overwrites the target framework I select and no evaluation of it is the build that actually runs |
+| An undecided one: an attribute the walk couldn't expand | this project's `TreatAsLocalProperty` holds `$(optouts)`, which I could not expand and which may name `TargetFramework`, so it may overwrite the target framework I select, and I don't know that any evaluation of it is the build that actually runs |
+| A file not read | I didn't read `/w/i.props` (a parse configuration may have MSBuild skip some of it), and a file it imports may opt `TargetFramework` out of the build globals and overwrite the target framework I select, so I don't know that any evaluation of this project is the build that actually runs |
 
-An opt-out sits only on the root of an imported file, so the question is what hides an import. I probed with a throwaway LSP test on a clean `origin/main` (`af1b3ef`) worktree, using `Workspace::default()` and no SDK. I then checked MSBuild's answer with SDK 10.0.401 and no configuration: `dotnet msbuild Sample.fsproj -p:TargetFramework=net10.0 -getProperty:TargetFramework`.
+Other tests:
 
-In every case `Local.props` is:
+- `workspace::tests::a_seeded_pass_with_a_file_it_does_not_enter_is_not_served_as_its_seed` (Codex's round-1 repro) now also asserts that the workspace serves `SeedOverride::UnreadFile` naming `i.props`.
+- `served_build_decides_every_reachable_point` runs every outcome, each cause included, and checks that the cause served is the one that decided.
 
-```xml
-<Project TreatAsLocalProperty="TargetFramework"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>
-```
+**`GlobalOptOutUndecided` on `main`: partly fixed.** One state didn't fix both cases, and I kept to the message, as asked:
 
-and `Sample.fsproj` is:
+- **Fixed:** the `$(` entry (an attribute the walk couldn't expand) had its own branch in `reseed_outcome` already. It now says "may".
+- **Not fixed:** an attribute the walk *did* expand to `TargetFramework`, in a file whose entry is in doubt (`opt_out_globals`'s `is_read && !is_reached`), still reads as `OptsOut`, "opts … out … so it overwrites".
+  - The walk puts those names in `locally_overridable_properties` beside the decided ones, so the LSP can't tell them apart without guessing.
+  - The fix would be to split decided from undecided names in the evaluator, which changes `treat_as_local_diff`'s reading too.
+  - I haven't built an example that reaches this path. An undecided import gate (round 3's `'É' == 'é'`) hides the file entirely, so it never gets to `opt_out_globals`. The path is whatever enters a root whose reach `rejection::reach_is_certain` doubts, such as the fallback walks `directory_build.rs` describes.
+- **Also unchanged:** the real opt-out's own text still says "overwrites" when the document only opts out and may never write.
 
-```xml
-<Project><PropertyGroup><TargetFrameworks>net10.0;net8.0</TargetFrameworks></PropertyGroup>IMPORT</Project>
-```
+## 2. The grid exercises the seeded build (P2, `parse_configuration_served_diff.rs:276`)
 
-| IMPORT | `main` serves | MSBuild (SDK 10.0.401) ends at |
-|---|---|---|
-| `<Import Project="$([System.Environment]::GetEnvironmentVariable('BORZOI_PROBE_NONE'))Local.props" Condition="'$(TargetFramework)' != ''" />` | `Tfm("net10.0")` | `net8.0` |
-| `<Import Project="Local.props" Condition="'$(TargetFramework)' != '' and 'É' == 'é'" />` | `Tfm("net10.0")` | `net8.0` |
-| `<Import Project="$([System.Text.RegularExpressions.Regex]::Replace('Xocal.props', 'X', 'L'))" Condition="'$(TargetFramework)' != ''" />` | `Tfm("net10.0")` | `net8.0` |
+Each of the 16 cells now also builds the project as the inner build of the first framework it declares, `net11.0`, independently of what the LSP serves. It uses the workspace's `build_properties()` plus `-p:TargetFramework=net11.0`. It asserts what the nested file does there (`Nested::shows_in`):
 
-These are wrong answers on `main`:
+- opt-out: `TargetFramework` ends at `net10.0`;
+- property: `NESTED` is defined;
+- item: `Nested.fs` is compiled;
+- SDK: `TRACE` is defined. An SDK-less project defines nothing.
 
-- an import path the walk can't compute (a property function it doesn't evaluate);
-- an import gate the walk can't decide.
+Every cell also asserts that the configured-away `<ext:PropertyGroup>`'s `WRONG` define is absent. The decline pin (`Untrusted`, no defines, no fold) and the comparison against the served build stay as they were.
 
-In each case the file isn't walked and the opt-out is never seen. `tfm_policy::reseed_outcome` reads only `locally_overridable_properties` and never `hidden_content`, so it takes the seed as read-only. `treat_as_local_diff` doesn't catch this, because it excuses an evaluation with hidden content (its `saw_all`). As you asked, I haven't fixed these here.
+**A cell fails when its nested file has no effect in the real build.** With `nested.props` written as `<Project />`, all 16 cells failed, each with "MSBuild's inner build shows nothing of the nested …". I then restored the file.
 
-The same probe, for the rest:
+## 3. Each cell holds its own `TempDir` (P3, `parse_configuration_served_diff.rs:108`)
 
-- **Already declined:** `$([MSBuild]::ValueOrDefault('', 'Local.props'))`, a wildcard `Loca*.props`, and a top-level `<Sdk Name=…/>` element all serve `Untrusted`, as does the plain import (opt-out seen).
-- **Can't hide an import:** an unsupported `<Choose>`. `When` and `Otherwise` take only `PropertyGroup`, `ItemGroup`, `Choose` and `ItemDefinitionGroup` (decompiled `ProjectParser`).
-- **Out of domain:** an import that fails to load (malformed XML, or a missing file MSBuild reaches) makes MSBuild reject the project.
-- **Not settled:** `<Import Project="Sdk.props" Sdk="Probe.Sdk" …/>` served `Tfm("net10.0")`, but only because no SDK resolves in that test, for MSBuild either. A custom SDK MSBuild resolves (an `msbuild-sdks` package) and the LSP doesn't would be the same shape. I didn't test it.
+`write_cell` now makes a `tempfile::TempDir` and returns its guard, which `cell` holds until it returns. The clock-named `scratch_dir` and the `remove_dir_all` are gone.
 
-## P2: a clean file costs what it does on `main`
+`crates/msbuild/tests/all/parse_configuration_diff.rs` already held a `tempfile::TempDir` in each cell's tree (`_tmp`), so it needed no change.
 
-`judge_load_time` now runs `first_violation(root, false)` first, as `main` does:
+## Checks (head `04c06a6`)
 
-- **No violation:** the file is entered. That is one loader pass, and the disk isn't asked about a configuration.
-- **First violation relaxable, or unsure:** `first_skippable` runs. The configuration check (`parse_configuration_may_apply`) is asked only if that finds something.
-- **First violation sure and not relaxable:** the result is as before. MSBuild refuses the file at that violation whatever a configuration skips, and `first_skippable` would have returned `None` there anyway.
+All ran through `nix develop --command`, with tests under `setpriv --bounding-set=-dac_override,-dac_read_search`. Logs are in the session scratchpad (`run4/`).
 
-The rest of `main`'s logic follows unchanged.
-
-The loader now counts its passes in tests (`loader::passes()`, a `cfg(test)` thread-local, bumped by `first_violation` and `first_skippable`). The new test `a_file_that_breaks_no_rule_costs_one_loader_pass_and_no_configuration_query` evaluates an entry with two clean nested imports through the reference entry point. It does so with no configuration, one beside, and one above, and asserts:
-
-- exactly 3 passes;
-- no `Directory.Parse.config` read in `read_set`.
-
-Under round 2's order (`first_skippable` first, unconditionally), the same tree costs 6 passes (mutation (d)). I didn't take a timing.
-
-## P3: the open file's diagnostic names the construct and the cause
-
-A new `DiagnosticKind::MaySkipUnderParseConfiguration { construct: LoadTimeError }` replaces the `UnsupportedConstruct { element }` that `judge_load_time` used to push. The loader's relaxed pass now keeps the whole first skipped `Violation`, not only its span, so the attribute is named.
-
-For `<PropertyGroup ext:Condition="false">` in the open project file, the LSP now says:
-
-> this file holds an attribute `ext:Condition` that `<PropertyGroup>` does not take. MSBuild skips such an element or attribute where a `Directory.Parse.config` or `MSBUILD_PARSE_CONFIG` lists it, and refuses the file where none does; I don't read that list, so I didn't read the file
-
-For an import, the warning at the `<Import>` is unchanged. It comes from the coordinator's `FileNotEntered` rendering.
-
-- `project_deferral` and corpus-diff render the new kind too.
-- The msbuild test `a_file_a_parse_configuration_may_skip_some_of_is_not_entered` now pins the construct for each of its four files, in both walkers and as an import, including `UnrecognizedAttribute { element: "PropertyGroup", attribute: "ext:Condition" }`.
-- The LSP test `fsproj_diagnostics::tests::a_file_a_parse_configuration_may_skip_some_of_says_why_it_was_not_read` checks the entry message and the import warning.
-
-## The grid at the level of what the LSP serves
-
-The new `crates/lsp/tests/all/parse_configuration_served_diff.rs` runs on the released SDK 11 (`BORZOI_DOTNET_ROOT_SDK11_RELEASE`, 11.0.100, pinned by `global.json`). It has 16 cells: 4 nested kinds × 2 gates × 2 placements.
-
-**The tree.** An SDK-less `App.fsproj` targets `net11.0;net10.0` and imports `i.props`. The import is either unconditional or behind `'$(TargetFramework)' != ''`, which only the seeded pass sees. `i.props` holds `<ext:PropertyGroup><DefineConstants>WRONG…`, which a `Directory.Parse.config` (beside the project or above it) lists, and imports `nested.props`. `nested.props` holds one of:
-
-- an opt-out: `TreatAsLocalProperty="TargetFramework"`, writing `net10.0`;
-- a property: `DefineConstants` = `NESTED`;
-- an item: `Compile Include="Nested.fs"`;
-- an SDK: `<Project Sdk="Microsoft.NET.Sdk">`. The probe showed it moving `DefineConstants` from empty to `TRACE;DEBUG`.
-
-**What it compares.** The LSP side is a real `Workspace` on that root. Its served answers are:
-
-- `served_tfm_for_project`;
-- the `Certain` defines from `project_evaluation`;
-- the Compile order of `SemanticState::parses_for_project`.
-
-MSBuild runs `dotnet msbuild -t:BorzoiNop` (so the build path reads the configuration) with the server and node reuse off. It gets the workspace's `build_properties()`, plus `-p:TargetFramework=<served>` wherever a TFM is served, and reports `TargetFramework`, `DefineConstants` and `Compile`'s `FullPath`. MSBuild must load every cell.
-
-**What it asserts.**
-
-- Any committed answer MSBuild doesn't give is wrong.
-- Each cell's served answers are pinned: every cell serves `Untrusted`, no certain defines and no fold.
-
-**Results.** Passes; 16 cells in about 2 s on 4 threads. With the P1 fix disabled, 10 of 16 cells fail:
-
-- both opt-out inner-build cells with a wrong answer: `serves the TFM net11.0, and MSBuild seeded with it ends at net10.0`;
-- the other six inner-build cells only against the pin.
-
-**The cost.** P1 discards the seeded pass for *every* file not entered in it, whatever it imports, so the inner build's TFM is withheld even where the nested file only writes a property. That is the rule as given: every global's opt-out is undecided.
-
-## Checks (head `a4e73fbcd251c815d4e7cb0a3ee992d569da4b44`)
-
-All commands ran through `nix develop --command`, with tests under `setpriv --bounding-set=-dac_override,-dac_read_search`. Logs are in the session scratchpad (`run3/`).
+The first background run was stopped at its 30-minute limit during `cargo test -p borzoi`, after fmt and the msbuild tests had passed. I ran the remaining steps again from `cargo test -p borzoi` on the same head.
 
 | Check | Result |
 |---|---|
 | `cargo fmt --check` | pass |
-| `cargo test -p borzoi-msbuild -- --nocapture` | pass: 2108 passed, 0 failed, 45 ignored (1605 s). The metadata grid printed `6728 orders exact, 664 projects MSBuild rejects`, and xml:space printed `465 loaded by MSBuild, 760 values committed`, both as in round 2 |
-| `cargo test -p borzoi` | pass: 1939 passed, 0 failed, 32 ignored (1035 s), the new `parse_configuration_served_diff` among them |
+| `cargo test -p borzoi-msbuild -- --nocapture` | pass: 2109 passed, 0 failed, 45 ignored (1540 s). The metadata grid printed `6728 orders exact, 664 projects MSBuild rejects`, and xml:space printed `465 loaded by MSBuild, 760 values committed`, both unchanged |
+| `cargo test -p borzoi` | pass: 1940 passed, 0 failed, 32 ignored (975 s) |
 | `cargo test -p borzoi-corpus-diff --lib` | pass: 103 passed, 1 ignored |
-| `cargo test -p borzoi-oracle-harness --lib` (for the `boundaries.tsv` row) | pass: 255 passed, 4 ignored |
+| `cargo test -p borzoi-oracle-harness --lib` | pass: 255 passed, 4 ignored |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | pass |
 | `cargo clippy -p borzoi-msbuild --lib -- -D warnings` (featureless) | pass |
 | `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi-msbuild -p borzoi -p borzoi-corpus-diff -p borzoi-oracle-harness` | pass |
 | `RUSTDOCFLAGS="-D warnings" cargo doc -p borzoi-msbuild --no-deps --document-private-items` (featureless) | pass |
-| `bash tools/ci/corpus-sweeps.sh msbuild lsp` | pass (1010 s). Steps: msbuild-corpus, sdk-chain-attribution, hostile-text-soak, element-contents-soak, definitions-soak, lsp-parser-corpus, path-equal-buffers, xml-doc-shipped, xml-doc-source, inheritdoc |
+| `bash tools/ci/corpus-sweeps.sh msbuild lsp` | pass (1044 s). Steps: msbuild-corpus, sdk-chain-attribution, hostile-text-soak, element-contents-soak, definitions-soak, lsp-parser-corpus, path-equal-buffers, xml-doc-shipped, xml-doc-source, inheritdoc. I ran the msbuild sweeps too, since the evaluator now publishes the undecided state on a field of its own |
 
 No manifest moved, and `git status` was clean after the run.
 
 ## Mutations
 
-Each was put in, run, and then restored; the tree was clean afterwards.
-
-The script is in the scratchpad (`mut3.sh`). Each mutation ran these tests:
+The script is in the scratchpad (`mut4.sh`). Each mutation was put in, run, and then restored, and `git status` was clean after each. Each ran:
 
 - the msbuild lib tests matching `rejection`, and `import_group_with_unknown_child`;
-- `--test all parse_configuration_diff::` (msbuild);
-- the three LSP unit tests;
-- `--test all parse_configuration_served_diff::`.
+- msbuild's `parse_configuration_diff::` and `treat_as_local_diff::`;
+- the LSP unit tests: `project_deferral`, `served_build`, and this change's three;
+- the LSP's `parse_configuration_served_diff::`.
+
+The script passed two filters to one `cargo test` for the msbuild integration step, which cargo refuses. So I ran that step again by hand, one filter at a time, for (a) and (c), the two mutations on the msbuild side.
 
 | Mutation | Caught by |
 |---|---|
-| (a) The not-entered branch is disabled (`if false && …`): `main`'s behaviour | 4 msbuild unit tests (`import_group_with_unknown_child_flags_unsupported_construct`, `a_file_a_parse_configuration_may_skip_some_of_is_not_entered`, `a_file_the_walk_does_not_enter_leaves_every_globals_opt_out_undecided`, `a_rule_a_parse_configuration_may_relax_is_claimed_only_where_none_can_apply`); `parse_configuration_diff`; `fsproj_diagnostics::…says_why_it_was_not_read`; `parse_configuration_served_diff` |
-| (b) `first_skippable` stops at an unsure violation (`past_unsure: false`) | only `a_file_a_parse_configuration_may_skip_some_of_is_not_entered`. Neither grid has a cell with an unsure violation before the skippable construct |
-| (c) `leave_opt_outs_undecided` is not called (P1) | `a_file_the_walk_does_not_enter_leaves_every_globals_opt_out_undecided`; `workspace::…a_seeded_pass_with_a_file_it_does_not_enter_is_not_served_as_its_seed`; `parse_configuration_served_diff` (10 of 16 cells, as above). `parse_configuration_diff` passes: it grades the walk, not what is served |
-| (d) Round 2's cost (P2): `first_skippable` and the configuration check run first, for every file | only `a_file_that_breaks_no_rule_costs_one_loader_pass_and_no_configuration_query`: `None: one pass for each of three files`, left 6, right 3 |
+| (a) The not-entered branch is disabled (`if false && …`): `main`'s behaviour | 4 msbuild unit tests; `parse_configuration_diff`; `fsproj_diagnostics::…says_why_it_was_not_read`; `workspace::…a_seeded_pass_with_a_file_it_does_not_enter…`; `parse_configuration_served_diff`. `treat_as_local_diff` passes |
+| (c) `leave_opt_outs_undecided` is not called (no `opt_outs_undecided_by`) | `a_file_the_walk_does_not_enter_leaves_every_globals_opt_out_undecided`; `workspace::…a_seeded_pass_with_a_file_it_does_not_enter…`; `parse_configuration_served_diff`. `parse_configuration_diff` and `treat_as_local_diff` pass, as both grade the walk and not what is served |
+| (e) `reseed_outcome` ignores `opt_outs_undecided_by` | `workspace::…a_seeded_pass_with_a_file_it_does_not_enter…`; `parse_configuration_served_diff` |
+| (f) `reseed_outcome` gives `OptsOut` for an unread file (the decline kept, the reason wrong) | only `workspace::…a_seeded_pass_with_a_file_it_does_not_enter…`, which asserts the `UnreadFile` cause. The grid only pins the decline |
+| (g) The deferral says the `OptsOut` text for an unread file | only `project_deferral::tests::each_cause_of_an_evaluation_that_is_no_inner_build_is_said_as_known` |
+| Grid: `nested.props` written as `<Project />` (the nested file has no effect) | `parse_configuration_served_diff`, in all 16 cells ("MSBuild's inner build shows nothing of the nested …") |
 
-`git status` was clean after each one.
+Round 3's (b) (`first_skippable` stops at an unsure violation) and (d) (the skippable search first, for every file) were not rerun this round: their code didn't change. They were caught by `a_file_a_parse_configuration_may_skip_some_of_is_not_entered` and by the pass-count test (6 passes against 3).
 
 ## Not checked
 
 - `bash tools/ci/project-corpus-gate.sh`.
-- `MSBUILD_PARSE_CONFIG` placement in the LSP grid. The LSP takes its environment from the process, and setting a process variable in a parallel test binary isn't safe. The msbuild grid covers that placement at the walk's level.
-- A custom SDK that MSBuild resolves and the LSP doesn't, as a hider (see P1).
-- SDK 11.0.100-rc.1, a solution or traversal build, and macOS.
+- `MSBUILD_PARSE_CONFIG` placement in the LSP grid (as in round 3).
+- The `is_read && !is_reached` opt-out's wording (see section 1).
+- SDK 11.0.100-rc.1, a solution or traversal build (#2099), and macOS.
 
 ## Reviewer notes
 
-1. **The three `main` defects in the P1 table** are for you to file. They share a root: `reseed_outcome` trusts `locally_overridable_properties` without asking whether content was hidden. One fix for the class would be to treat any `hidden_content` in the seeded pass as `Overridable`, which is what this change does for the one kind it introduces.
-2. **The traversal gap from round 2 still stands.** The configuration comes from the build's starting directory, not the evaluated project's ancestors.
-3. **Round 2's attribute-only cost stands.** A file whose only skippable thing is an attribute is not entered where a configuration may apply. P1 makes that cost reach the TFM in a seeded pass too.
-4. **`count_pass` costs nothing outside tests.** It is an empty function, and the counter exists only under `cfg(test)`.
+1. **The split of decided from undecided opt-out names is the one piece left** of "make the reason true" for `main`'s `GlobalOptOutUndecided`. I have no concrete example of it (section 1).
+2. **`SeedOverride` lives in `project_deferral`,** not `tfm_policy`, because `ProjectEvaluation` is public and carries it.
+3. **`project_deferral/tests.rs`'s `evaluated_as` leaks its `ServedBuild` (`Box::leak`)** so that the `ProjectEvaluation` it returns can borrow the cause, as production's borrows the `EvaluatedProject`. This is test-only and leaks a few bytes for each call.
+4. **The served-build grid still declines in every cell.** The seeded builds are what grade it now; the served-side comparisons are kept for when a cell commits.
