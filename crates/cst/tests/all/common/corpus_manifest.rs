@@ -62,6 +62,27 @@ fn base_path(name: &str) -> PathBuf {
         .join(format!("{name}.base.txt"))
 }
 
+/// The keys of `divergent` that recovery grid `name`'s base file does not
+/// hold: where this branch diverges and `main`'s parser did not. Empty while
+/// `tools/cst-grid-base.sh` writes the base.
+pub fn not_in_base(name: &str, divergent: &[String]) -> Vec<String> {
+    if std::env::var_os(GRID_BASE_OUT_ENV).is_some() {
+        return Vec::new();
+    }
+    let path = base_path(name);
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let base = Manifest::parse(&text)
+        .unwrap_or_else(|(line, e)| panic!("{} is malformed at line {line}: {e}", path.display()));
+    let base: std::collections::BTreeSet<&str> =
+        base.entries().iter().map(String::as_str).collect();
+    divergent
+        .iter()
+        .filter(|k| !base.contains(k.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// A recovery grid must not diverge from FCS on any cell where the base
 /// parser agrees with it: every key in `divergent` (a cell, or a cell and the
 /// declaration it grades, spelled the same under any parser) must be in the

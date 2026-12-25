@@ -81,6 +81,7 @@ crates/cst/tests/all/nullness_gate.rs	pending	3
 crates/cst/tests/all/parser_diff_accessor_rules.rs	not-applicable	a closed grid of F# texts, a property's heads against its accessors' modifiers, argument groups and types, one accessor or two, each held to FCS's verdict and tree; the forms are the dimensions and every name in them is fixed, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_app_nesting.rs	pending	3
 crates/cst/tests/all/parser_diff_arg_name_generator.rs	pending	3
+crates/cst/tests/all/parser_diff_bang_binder_grid.rs	not-applicable	a closed table of the bang binder keywords, the number of `and!` followers, how each binding ends (an `in`, a line break, or both) and the column of each following line, in each of a closed list of contexts and frames, each cell, and each cut of it after every token, held to FCS (its verdict and tree, and the declarations it keeps before two more); the token sequences and columns are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_bare_member_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_brace_body_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_decl_sequence_grid.rs	pending	3

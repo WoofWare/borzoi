@@ -1428,7 +1428,7 @@ pub fn assert_parse_verdicts_and_recovery_match(source: &str) -> bool {
 
 /// The body of [`assert_parse_verdicts_match`], over FCS's `json` record of
 /// `source` and our `parse` of it.
-fn assert_verdicts_match_on(source: &str, json: &str, parse: &Parse) -> bool {
+pub fn assert_verdicts_match_on(source: &str, json: &str, parse: &Parse) -> bool {
     let fcs_rejects = fcs_parse_had_errors(json);
     let we_reject = !parse.errors.is_empty();
 
