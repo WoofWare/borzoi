@@ -11,7 +11,7 @@ use std::rc::Rc;
 use proptest::prelude::*;
 
 use super::*;
-use crate::named::{LeadsTo, Look};
+use crate::named::{Found, LeadsTo, Look};
 
 const SECOND: i128 = 1_000_000_000;
 const WINDOW: i128 = RACY_WINDOW.as_nanos() as i128;
@@ -538,9 +538,9 @@ fn a_hint_reads_a_text_again() {
     let named = Named::of([(
         a.clone(),
         Look {
-            entry: Some(file),
+            entry: Found::Entry(file),
             leads_to: LeadsTo::File(file),
-            holding: None,
+            holding: Found::Nothing,
         },
     )]);
     vfs.hint(&named);
@@ -558,9 +558,9 @@ fn a_hint_reads_a_text_again() {
     vfs.hint(&Named::of([(
         a.clone(),
         Look {
-            entry: Some(file),
+            entry: Found::Entry(file),
             leads_to: LeadsTo::File(file),
-            holding: None,
+            holding: Found::Nothing,
         },
     )]));
     assert_eq!(vfs.text_of(&a).as_deref(), Some("let c = 1\n"));

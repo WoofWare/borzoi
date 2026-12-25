@@ -37,6 +37,11 @@
 //! in doubt. A path at which the look finds nothing leads nowhere, and what
 //! is put there later has an event of its own.
 //!
+//! A call of the look that fails, but not for want of an entry there, says
+//! nothing of what the event names. An event may spell its path through a
+//! symlink, so the spelling alone does not say which steps it names either,
+//! and every answer is in doubt.
+//!
 //! The looks are taken once for an event, whichever caches are then judged
 //! by them, and after the change, which the event follows. A change no event
 //! names is outside the guarantee, as D1 says, and so is one that comes
@@ -68,6 +73,34 @@ impl EntryId {
     }
 }
 
+/// What one call about a path found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Found {
+    Entry(EntryId),
+    /// Nothing is there: no path leads anywhere through it.
+    Nothing,
+    /// The call failed otherwise, which says nothing of what is there.
+    Unknown,
+}
+
+impl Found {
+    fn of(stamp: io::Result<Stamp>) -> Found {
+        match stamp {
+            Ok(stamp) => Found::Entry(EntryId::of(&stamp)),
+            Err(err) if is_absence(&err) => Found::Nothing,
+            Err(_) => Found::Unknown,
+        }
+    }
+}
+
+/// Whether a call about a path failed because nothing is there.
+fn is_absence(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
+
 /// What a path that passes through a named one comes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeadsTo {
@@ -80,16 +113,29 @@ pub enum LeadsTo {
     Further,
 }
 
+impl From<Found> for LeadsTo {
+    /// Where a path leads whose final entry, no directory, was found so.
+    fn from(found: Found) -> LeadsTo {
+        match found {
+            Found::Entry(file) => LeadsTo::File(file),
+            Found::Nothing => LeadsTo::Nothing,
+            // Beyond a symlink whose own entry is known, this alone says
+            // that where it leads is not.
+            Found::Unknown => LeadsTo::Further,
+        }
+    }
+}
+
 /// What a look at one named path found.
 #[derive(Clone, Copy, Debug)]
 pub struct Look {
     /// The entry there, not following a symlink: an event names what
     /// changed, a symlink and not its target.
-    pub entry: Option<EntryId>,
+    pub entry: Found,
     /// Where it leads, following symlinks.
     pub leads_to: LeadsTo,
     /// The directory holding it, following symlinks.
-    pub holding: Option<EntryId>,
+    pub holding: Found,
 }
 
 impl Look {
@@ -97,53 +143,39 @@ impl Look {
     /// directory holding it, and for a symlink as many as two more, each
     /// counted by `count`.
     fn at(disk: &impl Probe, path: &Path, count: &impl Fn()) -> Look {
-        let nowhere = |err: &io::Error| {
-            matches!(
-                err.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            )
+        let lstat = |path: &Path| {
+            count();
+            disk.lstat(path)
         };
-        let failed = |err: io::Error| {
-            if nowhere(&err) {
-                LeadsTo::Nothing
-            } else {
-                LeadsTo::Further
+        let stat = |path: &Path| {
+            count();
+            Found::of(disk.stat(path))
+        };
+        let found = lstat(path);
+        let kind = found.as_ref().ok().map(|found| found.kind);
+        let entry = Found::of(found.map(|found| found.stamp));
+        let leads_to = match kind {
+            Some(Kind::Dir) => LeadsTo::Further,
+            Some(Kind::Other) | None => LeadsTo::from(entry),
+            Some(Kind::Link) => {
+                // With a separator after it, an `lstat` follows the link,
+                // and fails so where it leads to a file.
+                let mut as_directory = path.as_os_str().to_owned();
+                as_directory.push("/");
+                match lstat(Path::new(&as_directory)) {
+                    Ok(_) => LeadsTo::Further,
+                    Err(err) if err.kind() == io::ErrorKind::NotADirectory => {
+                        LeadsTo::from(stat(path))
+                    }
+                    Err(err) if is_absence(&err) => LeadsTo::Nothing,
+                    Err(_) => LeadsTo::Further,
+                }
             }
         };
-        count();
-        let found = disk.lstat(path);
-        let entry = found.as_ref().ok().map(|found| EntryId::of(&found.stamp));
-        let leads_to = match found {
-            Ok(found) => match found.kind {
-                Kind::Dir => LeadsTo::Further,
-                Kind::Other => LeadsTo::File(EntryId::of(&found.stamp)),
-                Kind::Link => {
-                    // With a separator after it, an `lstat` follows the
-                    // link, and fails so where it leads to a file.
-                    let mut as_directory = path.as_os_str().to_owned();
-                    as_directory.push("/");
-                    count();
-                    match disk.lstat(Path::new(&as_directory)) {
-                        Err(err) if err.kind() == io::ErrorKind::NotADirectory => {
-                            count();
-                            disk.stat(path)
-                                .map_or_else(failed, |stamp| LeadsTo::File(EntryId::of(&stamp)))
-                        }
-                        Err(err) => failed(err),
-                        Ok(_) => LeadsTo::Further,
-                    }
-                }
-            },
-            Err(err) => failed(err),
-        };
-        let holding = path.parent().and_then(|parent| {
-            count();
-            disk.stat(parent).ok()
-        });
         Look {
             entry,
             leads_to,
-            holding: holding.as_ref().map(EntryId::of),
+            holding: path.parent().map_or(Found::Nothing, stat),
         }
     }
 }
@@ -164,6 +196,9 @@ pub struct Named {
     holding_paths: HashSet<PathKey>,
     /// The directories holding them.
     holding: HashSet<EntryId>,
+    /// Whether some call could not tell which entry is at a named path, or
+    /// which directory holds it: any may be the one.
+    unknown: bool,
 }
 
 impl Named {
@@ -185,7 +220,18 @@ impl Named {
         let mut named = Named::default();
         for (path, look) in looks {
             named.paths.insert(path_dedup_key(&path));
-            named.entries.extend(look.entry);
+            for (found, known) in [
+                (look.entry, &mut named.entries),
+                (look.holding, &mut named.holding),
+            ] {
+                match found {
+                    Found::Entry(id) => {
+                        known.insert(id);
+                    }
+                    Found::Nothing => {}
+                    Found::Unknown => named.unknown = true,
+                }
+            }
             match look.leads_to {
                 LeadsTo::Nothing => {}
                 LeadsTo::File(file) => {
@@ -196,7 +242,6 @@ impl Named {
             named
                 .holding_paths
                 .extend(path.parent().map(path_dedup_key));
-            named.holding.extend(look.holding);
         }
         named
     }
@@ -206,14 +251,17 @@ impl Named {
         self.paths.is_empty()
     }
 
-    /// Whether the event names the entry at `path`, which is one of
-    /// `entries`.
+    /// Whether the event may name the entry at `path`, which is one of
+    /// `entries`: it does, or what it names is unknown.
     pub fn names(&self, path: &PathKey, entries: impl IntoIterator<Item = EntryId>) -> bool {
-        self.paths.contains(path) || entries.into_iter().any(|id| self.entries.contains(&id))
+        self.unknown
+            || self.paths.contains(path)
+            || entries.into_iter().any(|id| self.entries.contains(&id))
     }
 
-    /// Whether the event names an entry of the directory `path` spells, or
-    /// of `directory`.
+    /// Whether the event names an entry of the directory `path` spells, or of
+    /// `directory`. Where what it names is unknown, [`Self::names`] answers
+    /// for every step of a walk, this directory among them.
     pub fn names_entry_of(&self, path: &PathKey, directory: Option<EntryId>) -> bool {
         self.holding_paths.contains(path) || directory.is_some_and(|id| self.holding.contains(&id))
     }

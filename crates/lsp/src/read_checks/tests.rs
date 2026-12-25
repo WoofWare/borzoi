@@ -9,7 +9,6 @@ use crate::observed::Unobserved;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use borzoi_msbuild::observed::{BytesDigest, EntryKind, Failure, Listed, TextDigest, text_digest};
 use proptest::prelude::*;
@@ -60,6 +59,9 @@ struct Model {
     /// passes through two states at most: the disk as it began, and as it
     /// ends.
     interleaved: Option<Interleaved>,
+    /// Which `stat` or `lstat` from now fails with an I/O error that is no
+    /// absence, once: one an event's look makes ([`Report::fails`]).
+    failing: Option<usize>,
     /// Every listing also reports an entry it could not read, as a
     /// transient I/O error during iteration does.
     unreadable_entry: bool,
@@ -83,6 +85,7 @@ impl Model {
             reuse: false,
             freed: Vec::new(),
             interleaved: None,
+            failing: None,
             unreadable_entry: false,
             canonical_spells_as_asked: true,
         };
@@ -482,6 +485,21 @@ impl Model {
         Ok(Model::stamp_of(&self.entries[&target]))
     }
 
+    /// Fail if the call now made is the one [`Model::failing`] names.
+    fn call(&mut self) -> io::Result<()> {
+        match self.failing {
+            Some(0) => {
+                self.failing = None;
+                Err(io::Error::from(io::ErrorKind::Other))
+            }
+            Some(after) => {
+                self.failing = Some(after - 1);
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
     fn stamp_of(entry: &Entry) -> Stamp {
         let size = match &entry.node {
             Node::File(bytes) => bytes.len() as u64,
@@ -499,6 +517,7 @@ impl Model {
 
 impl Disk for Rc<RefCell<Model>> {
     fn stat(&self, path: &Path) -> io::Result<Stamp> {
+        self.borrow_mut().call()?;
         let pending = due(&mut self.borrow_mut().interleaved, true);
         if let Some(op) = pending {
             self.borrow_mut().apply(&op);
@@ -529,6 +548,7 @@ impl Probe for Rc<RefCell<Model>> {
     }
 
     fn lstat(&self, path: &Path) -> io::Result<Lstat> {
+        self.borrow_mut().call()?;
         let pending = due(&mut self.borrow_mut().interleaved, true);
         if let Some(op) = pending {
             self.borrow_mut().apply(&op);
@@ -658,7 +678,7 @@ enum Op {
     /// "not covered"): every entry that was there keeps its stamps. Then
     /// hint the checker with the paths it changed, as a watch event naming
     /// them does ([`ReadChecks::hint`]).
-    Stealth(Box<Op>, Spelling),
+    Stealth(Box<Op>, Report),
 }
 
 /// How a watch event spells the paths it names.
@@ -684,8 +704,46 @@ impl Spelling {
     }
 }
 
-fn spelling() -> impl Strategy<Value = Spelling> {
-    prop_oneof![Just(Spelling::Real), Just(Spelling::Linked)]
+/// How a watch event reports a change, and how the look at the paths it
+/// names goes.
+#[derive(Clone, Copy, Debug)]
+struct Report {
+    spelt: Spelling,
+    /// Which of the look's calls fails, counted from the first, with an I/O
+    /// error that says nothing of what is there. A look that makes fewer
+    /// sees none fail.
+    fails: Option<usize>,
+}
+
+impl Report {
+    /// An event that spells its paths by no symlink, and whose look goes
+    /// well.
+    const PLAIN: Report = Report {
+        spelt: Spelling::Real,
+        fails: None,
+    };
+
+    /// `checker`'s look at `paths`, and whether a call of it failed.
+    fn look(
+        self,
+        model: &RefCell<Model>,
+        checker: &ReadChecks<Rc<RefCell<Model>>>,
+        paths: Vec<PathBuf>,
+    ) -> (Named, bool) {
+        let named = self.spelt.spell(&model.borrow(), paths);
+        model.borrow_mut().failing = self.fails;
+        let named = checker.look(named.iter().map(PathBuf::as_path));
+        let left = model.borrow_mut().failing.take();
+        (named, self.fails.is_some() && left.is_none())
+    }
+}
+
+fn report() -> impl Strategy<Value = Report> {
+    (
+        prop_oneof![Just(Spelling::Real), Just(Spelling::Linked)],
+        prop_oneof![3 => Just(None), 1 => (0usize..6).prop_map(Some)],
+    )
+        .prop_map(|(spelt, fails)| Report { spelt, fails })
 }
 
 impl Op {
@@ -761,8 +819,8 @@ fn op() -> impl Strategy<Value = Op> {
         6 => change(),
         1 => (after(), change()).prop_map(|(after, op)| Op::Interleave(after, Box::new(op))),
         1 => (after(), change()).prop_map(|(after, op)| Op::InterleaveAtStat(after, Box::new(op))),
-        2 => (change(), spelling()).prop_map(|(op, spelt)| Op::Stealth(Box::new(op), spelt)),
-        2 => (rewrite(), spelling()).prop_map(|(op, spelt)| Op::Stealth(Box::new(op), spelt)),
+        2 => (change(), report()).prop_map(|(op, report)| Op::Stealth(Box::new(op), report)),
+        2 => (rewrite(), report()).prop_map(|(op, report)| Op::Stealth(Box::new(op), report)),
         4 => Just(Op::Generation),
     ]
 }
@@ -813,12 +871,13 @@ struct Seen {
     /// moved.
     born_moved: usize,
     /// Checks that found their answer moved in the first generation after a
-    /// change no stamp saw ([`Op::Stealth`]): only the hint can have told.
+    /// change no stamp saw ([`Op::Stealth`]), and that a checker no event
+    /// reaches still held: only the hint can have told.
     hinted_moved: usize,
-    /// Those of them that are texts whose length did not move either.
+    /// Those of them that are texts.
     hinted_texts: usize,
-    /// The server's source texts found so, since the last generation read
-    /// them.
+    /// The server's source texts that a `Vfs` no event reaches still served
+    /// as they were, in such a generation.
     hinted_sources: usize,
     /// Checks that came into a generation with a narrowed witness and found
     /// the disk moved.
@@ -870,11 +929,10 @@ fn look_at(
     model: &RefCell<Model>,
     checker: &ReadChecks<Rc<RefCell<Model>>>,
     change: &Op,
-    spelt: Spelling,
+    report: Report,
 ) -> (Named, bool) {
     let pending = model.borrow().interleaved.is_some();
-    let named = spelt.spell(&model.borrow(), change.named());
-    let named = checker.look(named.iter().map(PathBuf::as_path));
+    let (named, _) = report.look(model, checker, change.named());
     (named, pending && model.borrow().interleaved.is_none())
 }
 
@@ -883,12 +941,16 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
     for op in setup {
         model.borrow_mut().apply(op);
     }
-    let checks = checks(&model.borrow());
+    let checks = self::checks(&model.borrow());
     let mut checker = ReadChecks::with_disk(Rc::clone(&model));
     // The server's source texts, held to what the disk holds, through the
     // same events.
     let mut sources = Vfs::with_disk(Rc::clone(&model));
-    let mut source_texts: [Option<Arc<str>>; PATHS.len()] = Default::default();
+    // The same reads, confirmed by a checker and a `Vfs` no event reaches:
+    // what they take for unmoved, though it has, only an event can show.
+    let unhinted_checks = self::checks(&model.borrow());
+    let mut unhinted = ReadChecks::with_disk(Rc::clone(&model));
+    let mut unhinted_sources = Vfs::with_disk(Rc::clone(&model));
     // Listings the checker made itself, as a reader that depends on them
     // does (`ReadChecks::list`): one more per generation, held to the same
     // property in every later generation.
@@ -899,10 +961,10 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
     // See `look_at`.
     let mut moved_under_look = false;
     for op in ops {
-        if let Op::Stealth(change, spelt) = op {
+        if let Op::Stealth(change, report) = op {
             model.borrow_mut().apply(op);
-            let (named, moved) = look_at(&model, &checker, change, *spelt);
-            if moved && matches!(spelt, Spelling::Linked) {
+            let (named, moved) = look_at(&model, &checker, change, *report);
+            if moved && matches!(report.spelt, Spelling::Linked) {
                 return Ok(());
             }
             moved_under_look |= moved;
@@ -945,7 +1007,8 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
             listing.push("/");
         }
         let listed = checker.list(Path::new(&listing));
-        for (check, before) in checks.iter().zip(&before) {
+        let mut failed = vec![false; checks.len()];
+        for ((check, before), failed) in checks.iter().zip(&before).zip(&mut failed) {
             let narrow = check.wide() == Some(false);
             // Confirmed twice, as a check shared by two evaluations is: the
             // second finds its entries as the generation's first look did.
@@ -964,32 +1027,17 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
                     truth
                 );
             } else {
+                *failed = true;
                 seen.moved += 1;
                 if narrow {
                     seen.narrow_moved += 1;
                 }
-                if after_stealth {
-                    seen.hinted_moved += 1;
-                    if let (Observation::Text(Ok(then)), Observation::Text(Ok(now))) =
-                        (&check.read().observation, &truth)
-                        && then.len == now.len
-                    {
-                        seen.hinted_texts += 1;
-                    }
-                }
             }
         }
         sources.begin_generation(Nanos(now));
-        for ((p, before), last) in PATHS.iter().zip(&texts_before).zip(&mut source_texts) {
+        let mut texts = Vec::new();
+        for (p, before) in PATHS.iter().zip(&texts_before) {
             let text = sources.disk_text(Path::new(p));
-            if after_stealth
-                && let (Some(then), Some(now)) = (&*last, &text)
-                && then != now
-                && then.len() == now.len()
-            {
-                seen.hinted_sources += 1;
-            }
-            last.clone_from(&text);
             let truth = model.borrow().text(Path::new(p)).ok();
             prop_assert!(
                 moved_under_look
@@ -1000,8 +1048,26 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
                 text,
                 truth
             );
+            texts.push(text);
         }
         sources.end_generation();
+        unhinted.begin_generation(Nanos(now));
+        for (check, failed) in unhinted_checks.iter().zip(&failed) {
+            if unhinted.holds(check) && *failed && after_stealth {
+                seen.hinted_moved += 1;
+                if matches!(check.read().observation, Observation::Text(_)) {
+                    seen.hinted_texts += 1;
+                }
+            }
+        }
+        unhinted.end_generation();
+        unhinted_sources.begin_generation(Nanos(now));
+        for (p, text) in PATHS.iter().zip(&texts) {
+            if unhinted_sources.disk_text(Path::new(p)) != *text && after_stealth {
+                seen.hinted_sources += 1;
+            }
+        }
+        unhinted_sources.end_generation();
         let counts = checker.end_generation();
         if counts.listings + counts.canonicalizations < 2 * PATHS.len() as u64 {
             seen.witnessed += 1;
@@ -1189,12 +1255,12 @@ fn run_recording_again(
     let mut moved_under_look = false;
     for step in steps {
         match step {
-            Step::Op(op @ Op::Stealth(change, spelt)) => {
+            Step::Op(op @ Op::Stealth(change, report)) => {
                 model.borrow_mut().apply(op);
                 // One look, by which every checker is hinted, as the
                 // workspace hints its two.
-                let (named, moved) = look_at(&model, &checker, change, *spelt);
-                if moved && matches!(spelt, Spelling::Linked) {
+                let (named, moved) = look_at(&model, &checker, change, *report);
+                if moved && matches!(report.spelt, Spelling::Linked) {
                     return Ok(());
                 }
                 moved_under_look |= moved;
@@ -1345,7 +1411,7 @@ fn the_record_generator_reaches_shared_and_moved_witnesses() {
 fn the_generator_reaches_witnessed_and_moved_checks() {
     let mut runner = proptest::test_runner::TestRunner::deterministic();
     let mut seen = Seen::default();
-    for _ in 0..512 {
+    for _ in 0..1536 {
         let granularity = granularity().new_tree(&mut runner).unwrap().current();
         let setup = setup().new_tree(&mut runner).unwrap().current();
         let ops = prop::collection::vec(op(), 1..40)
@@ -1386,7 +1452,7 @@ fn a_text_moved_behind_its_stamp_is_read_again_after_its_event() {
         let ops: Vec<Op> = std::iter::once(Op::Generation)
             .chain(
                 ops.into_iter()
-                    .flat_map(|op| [Op::Stealth(Box::new(op), Spelling::Real), Op::Generation]),
+                    .flat_map(|op| [Op::Stealth(Box::new(op), Report::PLAIN), Op::Generation]),
             )
             .collect();
         run(1, &setup, &ops, &mut Seen::default()).unwrap();
@@ -1409,8 +1475,41 @@ fn a_witness_is_distrusted_by_a_path_the_look_finds_nothing_at() {
             Op::Generation,
             Op::Generation,
             Op::InterleaveAtStat(0, Box::new(Op::Rename(dir, aside))),
-            Op::Stealth(Box::new(change), Spelling::Real),
+            Op::Stealth(Box::new(change), Report::PLAIN),
             Op::Rename(aside, dir),
+            Op::Generation,
+        ];
+        run(1, &setup, &ops, &mut Seen::default()).unwrap();
+    }
+}
+
+/// An event that spells a path through a symlink puts a witness in doubt by
+/// what the look finds there, no spelling saying which step it names: here a
+/// directory replaced by one with an entry less, or an entry of it removed.
+/// Where the call that would say so fails, what the event named is unknown,
+/// and every witness is in doubt. (Codex, round 1.)
+#[test]
+fn a_witness_is_distrusted_by_an_event_spelt_through_a_symlink() {
+    let [dir, file] =
+        ["/w/a/b", "/w/a/b/x"].map(|p| PATHS.iter().position(|path| *path == p).unwrap());
+    let setup: Vec<Op> = std::iter::once(Op::ReuseInodes)
+        .chain(base_tree())
+        .collect();
+    // The `lstat` of the path, and the `stat` of the directory holding it.
+    for (change, fails) in [
+        (Op::Replace(dir, file), None),
+        (Op::Replace(dir, file), Some(0)),
+        (Op::Remove(file), None),
+        (Op::Remove(file), Some(1)),
+    ] {
+        let report = Report {
+            spelt: Spelling::Linked,
+            fails,
+        };
+        let ops = [
+            Op::Generation,
+            Op::Generation,
+            Op::Stealth(Box::new(change), report),
             Op::Generation,
         ];
         run(1, &setup, &ops, &mut Seen::default()).unwrap();
@@ -1421,7 +1520,7 @@ fn a_witness_is_distrusted_by_a_path_the_look_finds_nothing_at() {
 /// each was read, and no other: a save does not read every source again. A
 /// file named through a symlink to it is one of them, and one named where
 /// nothing is opens nothing. An event naming a directory, or a symlink to
-/// one, reads every text again.
+/// one, reads every text again, and so does one a look failed at.
 #[test]
 fn an_event_opens_the_texts_it_can_have_moved() {
     let model = Rc::new(RefCell::new(Model::new(1)));
@@ -1437,15 +1536,26 @@ fn an_event_opens_the_texts_it_can_have_moved() {
     let mut vfs = Vfs::with_disk(Rc::clone(&model));
     // Two files, by five paths.
     let texts = ["/w/x", "/w/s", "/w/a/b/x", "/w/c/a/b/x", "/l/b/x"].map(Path::new);
-    let mut opens = |named: &[&str]| {
+    let mut opens_after = |named: &[&str], fails: Option<usize>| {
+        model.borrow_mut().failing = fails;
         vfs.hint(&checker.look(named.iter().map(Path::new)));
+        assert_eq!(model.borrow().failing, None, "{named:?} made no such call");
         vfs.begin_generation(Nanos(model.borrow().clock));
         for text in texts {
             assert_eq!(vfs.disk_text(text).as_deref(), Some("x"), "{text:?}");
         }
         vfs.end_generation().counts.opens
     };
-    assert_eq!(opens(&[]), 5, "the first reads");
+    // A call of the look that fails says nothing of what the event named.
+    // At a symlink the first finds the link, the second tells a directory
+    // beyond it from a file, and the third says which file.
+    assert_eq!(opens_after(&["/w/none"], Some(0)), 5, "the first reads");
+    for (named, calls) in [("/w/x", 2), ("/w/s", 4), ("/w/c/a", 3)] {
+        for call in 0..calls {
+            assert_eq!(opens_after(&[named], Some(call)), 5, "{named} at {call}");
+        }
+    }
+    let mut opens = |named: &[&str]| opens_after(named, None);
     assert_eq!(opens(&[]), 0);
     assert_eq!(opens(&["/w/a/b/x"]), 3);
     assert_eq!(opens(&["/l/b/../b/x"]), 3);
@@ -1878,8 +1988,8 @@ struct Churn {
     dir: usize,
     change: Sibling,
     /// Made on a file system whose stamps do not move, then named by an event
-    /// that spells its paths so.
-    stealthy: Option<Spelling>,
+    /// that reports it so.
+    stealthy: Option<Report>,
 }
 
 #[derive(Clone, Debug)]
@@ -1927,10 +2037,10 @@ impl Churn {
                 vec![self.at(from), self.at(to)]
             }
         };
-        if let Some(spelt) = self.stealthy {
+        if self.stealthy.is_some() {
             let mut named = Vec::new();
             model.keeping_stamps(|model| named = change(model));
-            spelt.spell(model, named)
+            named
         } else {
             change(model)
         }
@@ -1947,7 +2057,7 @@ fn churn() -> impl Strategy<Value = Churn> {
         n.clone().prop_map(Sibling::Write),
         (n.clone(), n).prop_map(|(a, b)| Sibling::Rename(a, b)),
     ];
-    (0..CHURNED.len(), sibling, prop::option::of(spelling())).prop_map(|(dir, change, stealthy)| {
+    (0..CHURNED.len(), sibling, prop::option::of(report())).prop_map(|(dir, change, stealthy)| {
         Churn {
             dir,
             change,
@@ -2040,11 +2150,11 @@ enum Change {
     Sibling(Churn),
     /// A [`Component`] change, as these model operations, made on a file
     /// system whose stamps move or (`stealthy`) do not, then hinted
-    /// under an event that spells its paths so.
+    /// under an event that reports it so.
     Component {
         kind: Component,
         ops: Vec<Op>,
-        stealthy: Option<Spelling>,
+        stealthy: Option<Report>,
     },
 }
 
@@ -2060,7 +2170,7 @@ fn component() -> impl Strategy<Value = Change> {
         dir.prop_map(|p| (Component::Recreated, vec![Op::Rename(p, 12), Op::Dir(p)])),
         (0..CHURNED.len()).prop_map(|dir| (Component::Protected, vec![Op::Protect(dir, true)])),
     ];
-    (ops, prop::option::of(spelling())).prop_map(|((kind, ops), stealthy)| Change::Component {
+    (ops, prop::option::of(report())).prop_map(|((kind, ops), stealthy)| Change::Component {
         kind,
         ops,
         stealthy,
@@ -2134,15 +2244,17 @@ fn run_ancestor_changes(
     let narrowed: Vec<bool> = checks.iter().map(|c| c.wide() == Some(false)).collect();
     let mut churned: Vec<PathBuf> = Vec::new();
     let mut kinds: Vec<Component> = Vec::new();
+    // Whether a look failed: what its event named is then unknown, and any
+    // check may be asked again.
+    let mut looked_in_vain = false;
     for change in changes {
         match change {
             Change::Sibling(churn) => {
                 let named = churn.apply(&mut model.borrow_mut());
-                if churn.stealthy.is_some() {
-                    checker.hint(
-                        &checker.event(),
-                        &checker.look(named.iter().map(PathBuf::as_path)),
-                    );
+                if let Some(report) = churn.stealthy {
+                    let (named, failed) = report.look(&model, &checker, named);
+                    checker.hint(&checker.event(), &named);
+                    looked_in_vain |= failed;
                 }
                 churned.push(PathBuf::from(CHURNED[churn.dir]));
             }
@@ -2153,17 +2265,15 @@ fn run_ancestor_changes(
             } => {
                 kinds.push(*kind);
                 let named: Vec<PathBuf> = ops.iter().flat_map(Op::named).collect();
-                if let Some(spelt) = stealthy {
+                if let Some(report) = stealthy {
                     model.borrow_mut().keeping_stamps(|model| {
                         for op in ops {
                             model.apply(op);
                         }
                     });
-                    let named = spelt.spell(&model.borrow(), named);
-                    checker.hint(
-                        &checker.event(),
-                        &checker.look(named.iter().map(PathBuf::as_path)),
-                    );
+                    let (named, failed) = report.look(&model, &checker, named);
+                    checker.hint(&checker.event(), &named);
+                    looked_in_vain |= failed;
                 } else {
                     for op in ops {
                         model.borrow_mut().apply(op);
@@ -2196,7 +2306,7 @@ fn run_ancestor_changes(
             *seen.caught.entry(*kind).or_default() += 1;
         }
         let Some(deciding) = deciding else { continue };
-        if !kinds.is_empty() {
+        if !kinds.is_empty() || looked_in_vain {
             continue;
         }
         if churned.contains(deciding) {

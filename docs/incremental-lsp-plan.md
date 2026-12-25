@@ -5443,6 +5443,9 @@ path leads to (`may_move`):
 - or a named path is now a directory, or a symlink to one. Any path may lead
   on through that, so every text is in doubt.
 
+Where a call of the look fails, but not for want of an entry, what the event
+names is unknown, and every witness and every text is in doubt.
+
 A text in doubt is read again by its next read, in the same generation or a
 later one. It is no longer dropped, so unchanged bytes keep their allocation.
 
@@ -5482,8 +5485,9 @@ Oracle:
   changes gain a same-length rewrite, in place or in a copy of a directory
   moved into its place, with inodes reused or not, on file systems whose
   stamps move or do not. Against path equality the property fails in both
-  cases above. The non-vacuity check counts the texts whose change only the
-  hint can have shown.
+  cases above. Events are spelt through symlinks too, and a call of the look
+  may fail. The non-vacuity check counts the changes that a checker and a
+  `Vfs` no event reaches do not see: those only the hint can show.
 - `an_event_opens_the_texts_it_can_have_moved`: the opens an event costs, by
   what it names.
 - `server::tests::a_watched_files_notification_reads_the_sources_it_can_have_moved`:
