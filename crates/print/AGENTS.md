@@ -114,9 +114,15 @@ get and slice one or two spellings away from a plain get, over what is indexed, 
 index or range, and what stands before and after, as a member's head is held; and a
 list of uses of indexers that read their argument as a call does, and of slicers, to
 the check-level comparison and to the checker at every version.
-Which texts name an argument, in a get, a call or an attribute, is held there too:
+Which texts name an argument, in a get, a call, a `new` or an attribute, is held there too:
 a table of the spellings of an equality (`x = e`, `(=) x e`, `?x = e`, `(x) = e`),
 over members that differ by whether it is read as one.
+An object made with `new` (`tree::Expr::New`) is of a name, applied to types or not,
+and its constructor is given what an attribute's is (`tree::ConstructorArgs`): one
+value, or an argument list, whose named arguments may be properties to set.
+`print_roundtrip::constructed` holds it to FCS as `index` holds a get, by a grid of
+spellings and a list of uses, both read apart from the classes they make objects of,
+as the tree has none.
 A type application (`tree::Expr::TypeApp`), and a member of one, is bare before an
 argument or a member, where in parentheses it is a value: `(C<int>).S` reads no
 static member of `C<int>`, and `(c.M<int>) 1` calls another thing than `c.M<int>

@@ -410,12 +410,17 @@ fn args<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Args<V>> {
     .boxed()
 }
 
-fn attributes<V: Version>(arg: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Vec<Attribute<V>>> {
-    let args = prop_oneof![
+fn constructor_args<V: Version>(arg: BoxedStrategy<Expr<V>>) -> BoxedStrategy<ConstructorArgs<V>> {
+    prop_oneof![
         2 => Just(ConstructorArgs::Value(Expr::Const(Const::Unit))),
         1 => arg.clone().prop_map(ConstructorArgs::Value),
         1 => args(arg).prop_map(ConstructorArgs::List),
-    ];
+    ]
+    .boxed()
+}
+
+fn attributes<V: Version>(arg: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Vec<Attribute<V>>> {
+    let args = constructor_args(arg);
     prop_oneof![
         3 => Just(Vec::new()),
         1 => prop::collection::vec(
@@ -814,6 +819,18 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
             )
                 .prop_map(|(expr, from, to)| Expr::Slice { expr, from, to }),
             interface_impl(inner.clone()).prop_map(|object| Expr::Object(Box::new(object))),
+            (
+                long_ident(),
+                prop::collection::vec(ty(), 0..=2),
+                constructor_args(inner.clone())
+            )
+                .prop_map(|(name, args_of, args)| Expr::New {
+                    ty: NamedType {
+                        name,
+                        args: args_of
+                    },
+                    args: Box::new(args)
+                }),
             (
                 prop_oneof![
                     long_ident().prop_map(TypeAppHead::Name),

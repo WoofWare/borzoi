@@ -216,10 +216,14 @@ fn each_node<'a, V: Version>(file: &'a ImplFile<V>, f: Visit<'a, '_, V>) {
 
 fn attributes_nodes<'a, V: Version>(attributes: &'a [Attribute<V>], f: Visit<'a, '_, V>) {
     for a in attributes {
-        match &a.args {
-            ConstructorArgs::Value(e) => expr_nodes(e, f),
-            ConstructorArgs::List(args) => args_nodes(args, f),
-        }
+        constructor_nodes(&a.args, f);
+    }
+}
+
+fn constructor_nodes<'a, V: Version>(args: &'a ConstructorArgs<V>, f: Visit<'a, '_, V>) {
+    match args {
+        ConstructorArgs::Value(e) => expr_nodes(e, f),
+        ConstructorArgs::List(args) => args_nodes(args, f),
     }
 }
 
@@ -420,6 +424,7 @@ fn expr_nodes<'a, V: Version>(e: &'a Expr<V>, f: Visit<'a, '_, V>) {
             expr_nodes(expr, f);
             expr_nodes(index, f);
         }
+        Expr::New { args, .. } => constructor_nodes(args, f),
         Expr::Slice { expr, from, to } => {
             expr_nodes(expr, f);
             for bound in [from, to].into_iter().flatten() {
@@ -656,6 +661,13 @@ fn annotates<V: Version>(e: &Expr<V>, name: &Ident, ty: &Type) -> bool {
                     }
                 }
         }
+        Expr::New { args, .. } => match &**args {
+            ConstructorArgs::Value(e) => at(e),
+            ConstructorArgs::List(Args::Positional(items)) => items.as_slice().iter().any(at),
+            ConstructorArgs::List(Args::Named { positional, named }) => {
+                positional.iter().any(at) || named.as_slice().iter().any(|(_, e)| at(e))
+            }
+        },
         Expr::Infix { lhs, rhs, .. } => at(lhs) || at(rhs),
         Expr::Tuple(items) => items.as_slice().iter().any(at),
         Expr::List(body) | Expr::Array(body) => match body.as_deref() {

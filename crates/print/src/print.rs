@@ -433,7 +433,7 @@ impl Printer {
     /// of none has neither, as F# takes no `with end`.
     fn interface_impl<V: Version>(&mut self, i: &InterfaceImpl<V>, depth: usize) {
         self.out.push_str("interface ");
-        self.interface_type(&i.interface);
+        self.named_type(&i.interface);
         if i.members.is_empty() {
             return;
         }
@@ -447,7 +447,7 @@ impl Printer {
         self.out.push_str("end");
     }
 
-    fn interface_type(&mut self, i: &NamedType) {
+    fn named_type(&mut self, i: &NamedType) {
         self.long_ident(&i.name);
         if !i.args.is_empty() {
             self.type_args(&i.args);
@@ -632,6 +632,15 @@ impl Printer {
                 self.expr(index);
                 self.out.push(']');
             }
+            Expr::New { ty, args } => {
+                self.out.push_str("new ");
+                self.named_type(ty);
+                self.out.push(' ');
+                match &**args {
+                    ConstructorArgs::Value(e) => self.argument(e),
+                    ConstructorArgs::List(args) => self.args(args),
+                }
+            }
             Expr::Slice { expr, from, to } => {
                 self.expr(expr);
                 self.out.push_str(".[");
@@ -658,7 +667,7 @@ impl Printer {
             Expr::Object(object) => {
                 let column = self.column() + 4;
                 self.out.push_str("{ new ");
-                self.interface_type(&object.interface);
+                self.named_type(&object.interface);
                 for (i, member) in object.members.iter().enumerate() {
                     if i == 0 {
                         self.out.push_str(" with");
@@ -1480,6 +1489,15 @@ fn prints_on_one_line<V: Version>(e: &Expr<V>) -> bool {
     one_line(e, &mut budget)
 }
 
+/// The arguments of a list, in the order they are written.
+fn arg_values<V: Version>(args: &Args<V>) -> impl Iterator<Item = &Expr<V>> {
+    let (positional, named) = match args {
+        Args::Positional(items) => (items.as_slice(), &[][..]),
+        Args::Named { positional, named } => (positional.as_slice(), named.as_slice()),
+    };
+    positional.iter().chain(named.iter().map(|(_, e)| e))
+}
+
 fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
     if *budget == 0 {
         return false;
@@ -1509,6 +1527,10 @@ fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
             LetBindings::Rec(_) => false,
         },
         Expr::Object(object) => object.members.is_empty(),
+        Expr::New { args, .. } => match &**args {
+            ConstructorArgs::Value(e) => one_line(e, budget),
+            ConstructorArgs::List(args) => all(&mut arg_values(args)),
+        },
         Expr::Slice { expr, from, to } => {
             let bounds = [from, to].into_iter().flatten();
             all(&mut std::iter::once(&**expr).chain(bounds.map(|bound| &**bound)))
@@ -1521,12 +1543,9 @@ fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
         | Expr::Array(None)
         | Expr::DotLambda { .. } => true,
         Expr::App { func, arg } => all(&mut [&**func, &**arg].into_iter()),
-        Expr::MethodApp { func, args } => match args {
-            Args::Positional(items) => all(&mut std::iter::once(&**func).chain(items.as_slice())),
-            Args::Named { positional, named } => all(&mut std::iter::once(&**func)
-                .chain(positional)
-                .chain(named.as_slice().iter().map(|(_, e)| e))),
-        },
+        Expr::MethodApp { func, args } => {
+            all(&mut std::iter::once(&**func).chain(arg_values(args)))
+        }
         Expr::Infix { lhs, rhs, .. } => all(&mut [&**lhs, &**rhs].into_iter()),
         Expr::Tuple(items) => all(&mut items.as_slice().iter()),
         Expr::Record { copy, fields } => all(&mut copy
@@ -1604,8 +1623,8 @@ mod tests {
     use super::print_impl_file;
     use crate::names::{Ident, LongIdent, Operator, ValueName};
     use crate::tree::{
-        Const, InBuilder, InCollection, InstanceMember, InterfaceImpl, ListBody, MemberDefn,
-        MemberParams, NamedType, SelfId,
+        Const, ConstructorArgs, InBuilder, InCollection, InstanceMember, InterfaceImpl, ListBody,
+        MemberDefn, MemberParams, NamedType, SelfId,
     };
     type ForSource = crate::tree::ForSource<DefaultVersion>;
     use crate::vec::{Vec1, Vec2};
@@ -1881,6 +1900,36 @@ mod tests {
             arg: Box::new(name("b")),
         };
         assert_eq!(let_x(call), "let x = ((1).A (b))\n");
+    }
+
+    #[test]
+    fn a_constructor_reads_its_arguments_as_a_call_does() {
+        let new = |args| Expr::New {
+            ty: NamedType {
+                name: LongIdent(Vec1::new(id("A"), vec![id("T")])),
+                args: Vec::new(),
+            },
+            args: Box::new(args),
+        };
+        let pair = || Vec2::new(name("a"), name("b"), Vec::new());
+        for (args, text) in [
+            (ConstructorArgs::Value(Expr::Const(Const::Unit)), "()"),
+            (ConstructorArgs::Value(name("a")), "(a)"),
+            (ConstructorArgs::Value(Expr::Tuple(pair())), "(((a), (b)))"),
+            (
+                ConstructorArgs::List(Args::Positional(pair())),
+                "((a), (b))",
+            ),
+            (
+                ConstructorArgs::List(Args::Named {
+                    positional: vec![name("a")],
+                    named: Vec1::new((id("X"), name("b")), Vec::new()),
+                }),
+                "((a), X = (b))",
+            ),
+        ] {
+            assert_eq!(let_x(new(args)), format!("let x = (new A.T {text})\n"));
+        }
     }
 
     #[test]

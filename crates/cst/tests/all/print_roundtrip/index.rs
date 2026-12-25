@@ -443,18 +443,21 @@ let r = { x = 1 }
     report(failures);
 }
 
-/// Each of [`EQUALITIES`] that F# accepts in a call, an attribute or a get is
+/// Each of [`EQUALITIES`] that F# accepts in a call, an attribute, a `new` or a
+/// get is
 /// kept, and its printing checks as it does, or is declined for the reason the
 /// table gives; and F# accepts each in a call and in a get.
 #[test]
 fn an_equality_is_an_argument_where_fsharp_reads_one() {
-    const CALLS: usize = 5;
-    const PLACES: [(&str, &str); 7] = [
+    const CALLS: usize = 7;
+    const PLACES: [(&str, &str); 9] = [
         ("let v (o : T) = o.M(", ")\n"),
         ("let v (o : T) = o.M (0, ", ")\n"),
         ("let v (o : T) = o.O (", ")\n"),
         ("[<At(", ")>]\nlet v = 1\n"),
         ("[<At (0, ", ")>]\nlet v = 1\n"),
+        ("let v = new AtAttribute (", ")\n"),
+        ("let v = new AtAttribute (0, ", ")\n"),
         ("let v (o : T) = o.[", "]\n"),
         ("let v (o : O) = o.[", "]\n"),
     ];
