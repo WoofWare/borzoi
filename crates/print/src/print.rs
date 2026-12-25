@@ -11,25 +11,39 @@
 //!   unless bare F# would read it otherwise (an `if` as the statement, `a = b`
 //!   in a builder's braces as a record's field), which only a list takes in
 //!   parentheses ([`crate::tree::needs_parentheses`]).
-//! * Every expression is on one line, so the only columns the offside rule sees
-//!   are the starts of declaration lines. A construct that pushes an offside
-//!   context at its own column (`|`, `when`, `{ f =`, `[`) never has a second
-//!   line to be offside on. Three constructs break lines, in an expression too:
-//!   `let rec … and …` (and `let! … and! …`), whose `and` F# accepts only at the
-//!   start of a line in its `let`'s column; and a computation expression's
-//!   body, whose statements F# separates only by layout, one per line in the
-//!   column of the first (a list literal's elements included), with each later
-//!   part of a statement (`else`, a `|` clause, `with`, `finally`) starting a
-//!   line in the statement's column. A break's column is always past every
-//!   context pushed earlier on its line, so only the contexts the break is
-//!   meant to end see it, and every line of a body starts at the body's
-//!   column. A list's elements that break lines start at one column too, so a
-//!   list prints in space linear in its elements. Other siblings that break
-//!   lines do not: in a tuple, or an application's arguments, each starts to the
-//!   right of the last line of the one before, so the space grows with the
-//!   square of their number (#2040).
+//! * An expression that may break lines has a line of its own, two columns in
+//!   from what it is part of (`Printer::block`), so its column is by how deep it
+//!   is nested and not by what stands before it; one surely on one line stays on
+//!   the line it is met on. A line in between is F#'s only where nothing on the
+//!   line before opened an offside context further right, and where a break is
+//!   not itself read:
+//!   * a `|` clause, a `when` guard, a member's or a slot's keyword and a `..`
+//!     start the line they would share, as F# holds what follows each to its
+//!     column;
+//!   * a named argument's value and a range's bound stay beside the `=` or the
+//!     `..`, after which F# takes no break;
+//!   * the elements of a list and the fields of a record that break lines start
+//!     lines in the first's column with no `;`, which F# would read as inside the
+//!     value before it.
+//!
+//!   Three constructs break lines whatever is in them: `let rec … and …` (and
+//!   `let! … and! …`), whose `and` F# accepts only at the start of a line in its
+//!   `let`'s column; the members of an object expression; and a computation
+//!   expression's body, whose statements F# separates only by layout, one per
+//!   line in the column of the first (a list's comprehension too), with each
+//!   later part of a statement (`else`, a `|` clause, `with`, `finally`) starting
+//!   a line in the statement's column.
 //! * Expressions use the verbose forms (`let … in`, `do … done`), which need no
 //!   layout.
+//!
+//! So the text is linear in the size of the tree times the depth of its nesting:
+//! a line is indented by a few columns for each expression it is inside, and by
+//! the name an argument it is inside is passed by, or the prefix operator applied
+//! to it. A chain of
+//! applications, of sequences or of `let … in` is one level however long it is.
+//! A chain of anything else (`a + b + c`, `a :: b :: c`, `else if`) nests, a level
+//! for each link, so one whose links break lines prints to text quadratic in its
+//! length.
 //!
 //! Elsewhere layout matters only between declarations: each starts its own
 //! line, and a nested module's declarations are indented two columns past it.
@@ -48,18 +62,30 @@ use crate::version::{Gate, Version};
 /// `file` as F# source.
 ///
 /// The output favours being obviously right over being readable. Every
-/// expression, pattern and type is parenthesised, every expression sits on one
-/// line, and expressions use the verbose forms (`let … in`, `do … done`); the
-/// module docs of the printer say why each choice is made.
+/// expression, pattern and type is parenthesised, and expressions use the verbose
+/// forms (`let … in`, `do … done`); the module docs of the printer say why each
+/// choice is made, and what bounds the length of the text.
 pub fn print_impl_file<V: Version>(file: &ImplFile<V>) -> String {
-    print_file(file).out
+    print_file(file, 64).out
 }
 
-fn print_file<V: Version>(file: &ImplFile<V>) -> Printer {
+/// [`print_impl_file`], but with every expression on a line of its own, down to
+/// each name. What a line break may stand before is what this layout breaks
+/// before, so a test that holds it to F# holds every break the other makes.
+#[doc(hidden)]
+pub fn print_impl_file_with_every_break<V: Version>(file: &ImplFile<V>) -> String {
+    print_file(file, 0).out
+}
+
+/// `file`, with an expression surely on one line only if it is of at most
+/// `one_line_nodes` nodes.
+fn print_file<V: Version>(file: &ImplFile<V>, one_line_nodes: usize) -> Printer {
     let mut p = Printer {
         out: String::new(),
         counted: 0,
         column_at_counted: 0,
+        home: 0,
+        one_line_nodes,
         #[cfg(test)]
         scanned: 0,
     };
@@ -103,16 +129,69 @@ struct Printer {
     /// every statement of a long line stays linear.
     counted: usize,
     column_at_counted: usize,
+    /// The column of the first character of what is being written: a
+    /// declaration, a statement, or an expression inside its parentheses. A line
+    /// broken inside it starts here, or two columns in ([`Printer::block`]).
+    home: usize,
+    /// How many nodes one question of [`Printer::on_one_line`] looks at.
+    one_line_nodes: usize,
     /// How many bytes [`Printer::column`] has scanned in all.
     #[cfg(test)]
     scanned: usize,
 }
 
 impl Printer {
+    /// The start of a line at `depth`, which what the line holds is written from.
     fn indent(&mut self, depth: usize) {
         for _ in 0..depth {
             self.out.push_str("  ");
         }
+        self.home = 2 * depth;
+    }
+
+    /// What `write` writes, from the next column on.
+    fn starting_here(&mut self, write: impl FnOnce(&mut Self)) {
+        let here = self.column();
+        let home = std::mem::replace(&mut self.home, here);
+        write(self);
+        self.home = home;
+    }
+
+    /// What `write` writes, on a line of its own two columns in from what it is
+    /// part of, unless it prints `on_one_line` or starts where that does. So its
+    /// column does not depend on what is written before it.
+    fn block(&mut self, on_one_line: bool, write: impl FnOnce(&mut Self)) {
+        if !on_one_line && self.column() > self.home {
+            self.newline_at(self.home + 2);
+        }
+        self.starting_here(write);
+    }
+
+    /// Whether `e` surely prints without a line break. It may answer no for an
+    /// expression that could, never yes for one that breaks lines; it looks at no
+    /// more than a fixed number of nodes, so asking it of every expression costs
+    /// time linear in the tree.
+    fn on_one_line<V: Version>(&self, e: &Expr<V>) -> bool {
+        let mut budget = self.one_line_nodes;
+        one_line(e, &mut budget)
+    }
+
+    fn comp_on_one_line<V: Version, K: Context>(&self, c: &Comp<V, K>) -> bool {
+        let mut budget = self.one_line_nodes;
+        comp_on_one_line(c, &mut budget)
+    }
+
+    fn args_on_one_line<V: Version>(&self, args: &Args<V>) -> bool {
+        let mut budget = self.one_line_nodes;
+        arg_values(args).all(|e| one_line(e, &mut budget))
+    }
+
+    fn attributes_on_one_line<V: Version>(&self, attrs: &[Attribute<V>]) -> bool {
+        let mut budget = self.one_line_nodes;
+        attrs.iter().all(|a| match &a.args {
+            ConstructorArgs::Value(e) => one_line(e, &mut budget),
+            ConstructorArgs::List(args) => arg_values(args).all(|e| one_line(e, &mut budget)),
+        })
     }
 
     // ---- declarations: one per line, at `depth` ----
@@ -218,13 +297,11 @@ impl Printer {
                 self.binding(b);
             }
             LetBindings::Rec(bs) => {
-                let column = self.column();
                 for (i, b) in bs.as_slice().iter().enumerate() {
                     if i == 0 {
                         self.out.push_str("let rec");
                     } else {
-                        self.out.push('\n');
-                        self.out.extend(std::iter::repeat_n(' ', column));
+                        self.newline_at(self.home);
                         self.out.push_str("and");
                     }
                     self.binding(b);
@@ -283,7 +360,7 @@ impl Printer {
     /// is a pattern.
     fn bound<V: Version>(&mut self, body: &Expr<V>) {
         match body {
-            Expr::Lambda { .. } => self.expr_bare(body),
+            Expr::Lambda { .. } => self.block(self.on_one_line(body), |p| p.expr_bare(body)),
             _ => self.expr(body),
         }
     }
@@ -343,18 +420,17 @@ impl Printer {
             }
             TypeRepr::Record { fields, .. } => {
                 self.out.push_str(" { ");
-                for (i, f) in fields.as_slice().iter().enumerate() {
-                    if i > 0 {
-                        self.out.push_str("; ");
-                    }
-                    self.leading_attributes(&f.attributes);
-                    if f.is_mutable {
-                        self.out.push_str("mutable ");
-                    }
-                    self.ident(&f.name);
-                    self.out.push_str(" : ");
-                    self.ty(&f.ty);
-                }
+                self.starting_here(|p| {
+                    p.separated(fields.as_slice(), "; ", |p, f| {
+                        p.leading_attributes(&f.attributes);
+                        if f.is_mutable {
+                            p.out.push_str("mutable ");
+                        }
+                        p.ident(&f.name);
+                        p.out.push_str(" : ");
+                        p.ty(&f.ty);
+                    })
+                });
                 self.out.push_str(" }");
             }
             TypeRepr::Union { cases, .. } => {
@@ -381,12 +457,22 @@ impl Printer {
     /// gives, has parentheses of its own, so that a tuple is one argument and a
     /// function given is no further group.
     fn abstract_slot<V: Version>(&mut self, slot: &AbstractSlot<V>) {
-        self.leading_attributes(&slot.attributes);
+        self.own_line_attributes(&slot.attributes);
         self.out.push_str("abstract ");
         self.ident(&slot.name);
         self.out.push_str(" : ");
         for group in slot.params.groups() {
-            self.separated(group.as_slice(), " * ", Self::slot_param);
+            // F# holds the parameters after a line broken in a group to its
+            // column, so one after a `*` starts further in than the next group.
+            let home = self.home;
+            for (i, param) in group.as_slice().iter().enumerate() {
+                if i > 0 {
+                    self.out.push_str(" * ");
+                    self.home = home + 2;
+                }
+                self.slot_param(param);
+            }
+            self.home = home;
             self.out.push_str(" -> ");
         }
         self.ty(&slot.ty);
@@ -407,7 +493,7 @@ impl Printer {
     fn member<V: Version>(&mut self, member: &Member<V>) {
         match member {
             Member::Static(m) => {
-                self.leading_attributes(&m.attributes);
+                self.own_line_attributes(&m.attributes);
                 self.out.push_str("static member ");
                 self.member_defn(m);
             }
@@ -419,7 +505,7 @@ impl Printer {
         &mut self,
         InstanceMember { self_id, member }: &InstanceMember<V>,
     ) {
-        self.leading_attributes(&member.attributes);
+        self.own_line_attributes(&member.attributes);
         self.out.push_str("member ");
         match self_id {
             SelfId::Name(name) => self.ident(name),
@@ -514,7 +600,7 @@ impl Printer {
             return;
         }
         self.out.push(' ');
-        self.attribute_list(attrs);
+        self.starting_here(|p| p.attribute_list(attrs));
     }
 
     /// `[<A; B(arg)>] `, or nothing.
@@ -522,25 +608,36 @@ impl Printer {
         if attrs.is_empty() {
             return;
         }
-        self.attribute_list(attrs);
+        self.block(self.attributes_on_one_line(attrs), |p| {
+            p.attribute_list(attrs)
+        });
         self.out.push(' ');
+    }
+
+    /// `[<A; B(arg)>]` before a member or a slot, whose keyword starts the next
+    /// line, or nothing. F# holds what the member is to the column of the keyword.
+    fn own_line_attributes<V: Version>(&mut self, attrs: &[Attribute<V>]) {
+        if attrs.is_empty() {
+            return;
+        }
+        self.attribute_list(attrs);
+        self.newline_at(self.home);
     }
 
     /// `[<A; B(arg)>]`.
     fn attribute_list<V: Version>(&mut self, attrs: &[Attribute<V>]) {
         self.out.push_str("[<");
-        for (i, a) in attrs.iter().enumerate() {
-            if i > 0 {
-                self.out.push_str("; ");
-            }
-            self.long_ident(&a.name);
-            match &a.args {
-                ConstructorArgs::List(Args::Empty) => {}
-                // `argument` parenthesises, so this is `A(arg)`.
-                ConstructorArgs::Value(e) => self.argument(e),
-                ConstructorArgs::List(args) => self.args(args),
-            }
-        }
+        self.starting_here(|p| {
+            p.separated(attrs, "; ", |p, a| {
+                p.long_ident(&a.name);
+                match &a.args {
+                    ConstructorArgs::List(Args::Empty) => {}
+                    // `argument` parenthesises, so this is `A(arg)`.
+                    ConstructorArgs::Value(e) => p.argument(e),
+                    ConstructorArgs::List(args) => p.args(args),
+                }
+            })
+        });
         self.out.push_str(">]");
     }
 
@@ -554,16 +651,23 @@ impl Printer {
         });
     }
 
-    // ---- expressions: each `(…)`, on one line ----
+    // ---- expressions: each `(…)`, and a line of its own if it breaks lines ----
 
     fn expr<V: Version>(&mut self, e: &Expr<V>) {
+        self.block(self.on_one_line(e), |p| p.parenthesised(e));
+    }
+
+    /// `(e)`, from the next column on.
+    fn parenthesised<V: Version>(&mut self, e: &Expr<V>) {
         self.out.push('(');
-        self.expr_bare(e);
+        self.starting_here(|p| p.expr_bare(e));
         self.out.push(')');
     }
 
-    /// `e` without its own parentheses; its operands keep theirs.
+    /// `e` without its own parentheses, at the column [`Printer::home`] says;
+    /// its operands keep theirs.
     fn expr_bare<V: Version>(&mut self, e: &Expr<V>) {
+        debug_assert_eq!(self.column(), self.home, "an expression away from home");
         match e {
             Expr::Const(c) => self.constant(c),
             Expr::Null => self.out.push_str("null"),
@@ -584,7 +688,7 @@ impl Printer {
             // and `-(-(x))` is no `--` (FS1208).
             Expr::Prefix { op, arg } => {
                 self.out.push_str(op.as_str());
-                self.expr(arg);
+                self.parenthesised(arg);
             }
             Expr::Infix { op, lhs, rhs } => {
                 self.expr(lhs);
@@ -598,18 +702,25 @@ impl Printer {
             Expr::Array(body) => self.bracketed("[|", body.as_deref(), "|]"),
             Expr::Record { copy, fields } => {
                 self.out.push_str("{ ");
-                if let Some(copy) = copy {
-                    self.copied(copy);
-                    self.out.push_str(" with ");
-                }
-                for (i, (name, value)) in fields.as_slice().iter().enumerate() {
-                    if i > 0 {
-                        self.out.push_str("; ");
+                // F# holds the fields to the column of the record copied, and
+                // each one's value to the first field's.
+                self.starting_here(|p| {
+                    if let Some(copy) = copy {
+                        p.copied(copy);
+                        p.out.push_str(" with ");
                     }
-                    self.long_ident(name);
-                    self.out.push_str(" = ");
-                    self.expr(value);
-                }
+                    p.block(p.on_one_line(e), |p| {
+                        p.rows(
+                            fields.as_slice(),
+                            |(_, e)| e,
+                            |p, (name, value)| {
+                                p.long_ident(name);
+                                p.out.push_str(" = ");
+                                p.expr(value);
+                            },
+                        )
+                    });
+                });
                 self.out.push_str(" }");
             }
             Expr::FieldGet { expr, field } => self.member_of(expr, field),
@@ -647,17 +758,15 @@ impl Printer {
                 match (from, to) {
                     // F# reads no range of no bounds written `..`.
                     (None, None) => self.out.push('*'),
-                    (from, to) => {
-                        if let Some(from) = from {
-                            self.expr(from);
-                            self.out.push(' ');
-                        }
-                        self.out.push_str("..");
-                        if let Some(to) = to {
-                            self.out.push(' ');
-                            self.expr(to);
-                        }
+                    (None, Some(to)) => {
+                        self.out.push_str(".. ");
+                        self.expr(to);
                     }
+                    (Some(from), None) => {
+                        self.expr(from);
+                        self.out.push_str(" ..");
+                    }
+                    (Some(from), Some(to)) => self.bounds(&[from, to]),
                 }
                 self.out.push(']');
             }
@@ -665,15 +774,14 @@ impl Printer {
             // one that follows `with` on its line, so each has a line of its
             // own.
             Expr::Object(object) => {
-                let column = self.column() + 4;
                 self.out.push_str("{ new ");
                 self.named_type(&object.interface);
                 for (i, member) in object.members.iter().enumerate() {
                     if i == 0 {
                         self.out.push_str(" with");
                     }
-                    self.newline_at(column);
-                    self.instance_member(member);
+                    self.newline_at(self.home + 4);
+                    self.starting_here(|p| p.instance_member(member));
                 }
                 self.out.push_str(" }");
             }
@@ -693,13 +801,13 @@ impl Printer {
             }
             Expr::Function(clauses) => {
                 self.out.push_str("function");
-                self.clauses(clauses.as_slice());
+                self.clauses(clauses.as_slice(), self.on_one_line(e));
             }
             Expr::Match { scrutinee, clauses } => {
                 self.out.push_str("match ");
                 self.expr(scrutinee);
                 self.out.push_str(" with");
-                self.clauses(clauses.as_slice());
+                self.clauses(clauses.as_slice(), self.on_one_line(e));
             }
             Expr::IfThenElse {
                 cond,
@@ -718,12 +826,12 @@ impl Printer {
             Expr::LetIn { bindings, body } => {
                 self.let_bindings(bindings.bindings());
                 self.out.push_str(" in ");
-                self.expr(body);
+                self.rest(body);
             }
             Expr::Sequential(a, b) => {
                 self.expr(a);
                 self.out.push_str("; ");
-                self.expr(b);
+                self.rest(b);
             }
             Expr::Typed { expr, ty } => {
                 self.annotated(expr);
@@ -742,7 +850,7 @@ impl Printer {
                 self.out.push_str("try ");
                 self.expr(body);
                 self.out.push_str(" with");
-                self.clauses(clauses.as_slice());
+                self.clauses(clauses.as_slice(), self.on_one_line(e));
             }
             Expr::TryFinally { body, finally } => {
                 self.out.push_str("try ");
@@ -805,6 +913,22 @@ impl Printer {
         }
     }
 
+    /// What follows `a; ` or `let … in `. Another sequence or `let` is bare, on
+    /// a line in the column of the one before it, so that a chain of them does
+    /// not drift right: F# reads each to run as far right as it can, and the
+    /// parentheses round the first end them all.
+    fn rest<V: Version>(&mut self, e: &Expr<V>) {
+        match e {
+            Expr::LetIn { .. } | Expr::Sequential(..) => {
+                if !self.on_one_line(e) {
+                    self.newline_at(self.home);
+                }
+                self.starting_here(|p| p.expr_bare(e));
+            }
+            _ => self.expr(e),
+        }
+    }
+
     /// What a lambda gives. A function is bare: F#'s checker reads how many
     /// arguments a method's argument takes off the functions written directly
     /// in one another, stopping at a parenthesis, and chooses among the
@@ -813,7 +937,7 @@ impl Printer {
     fn lambda_body<V: Version>(&mut self, body: &Expr<V>) {
         match body {
             Expr::Lambda { .. } | Expr::Function(_) | Expr::DotLambda { .. } => {
-                self.expr_bare(body)
+                self.block(self.on_one_line(body), |p| p.expr_bare(body))
             }
             _ => self.expr(body),
         }
@@ -860,7 +984,7 @@ impl Printer {
             for _ in 1..names.len() {
                 self.out.push('(');
             }
-            self.expr(root);
+            self.parenthesised(root);
         }
         for (i, name) in names.into_iter().rev().enumerate() {
             if i > 0 && !bare {
@@ -912,9 +1036,11 @@ impl Printer {
     /// or F#'s checker reads its elements as an argument list.
     fn argument<V: Version>(&mut self, e: &Expr<V>) {
         if let Expr::Tuple(_) = e {
-            self.out.push('(');
-            self.expr(e);
-            self.out.push(')');
+            self.block(self.on_one_line(e), |p| {
+                p.out.push('(');
+                p.parenthesised(e);
+                p.out.push(')');
+            });
         } else {
             self.expr(e);
         }
@@ -923,66 +1049,82 @@ impl Printer {
     /// `(a, b, x = c)`. A named argument's name is bare, so it is not
     /// parenthesised like every other expression; a positional argument is.
     fn args<V: Version>(&mut self, args: &Args<V>) {
-        self.out.push('(');
-        match args {
-            Args::Empty => {}
-            Args::Positional(items) => self.separated(items.as_slice(), ", ", Self::expr),
-            Args::Named { positional, named } => {
-                for e in positional {
-                    self.expr(e);
-                    self.out.push_str(", ");
-                }
-                for (i, arg) in named.as_slice().iter().enumerate() {
-                    if i > 0 {
-                        self.out.push_str(", ");
+        self.block(self.args_on_one_line(args), |p| {
+            p.out.push('(');
+            p.starting_here(|p| match args {
+                Args::Empty => {}
+                Args::Positional(items) => p.separated(items.as_slice(), ", ", Self::expr),
+                Args::Named { positional, named } => {
+                    for e in positional {
+                        p.expr(e);
+                        p.out.push_str(", ");
                     }
-                    if arg.as_option {
-                        self.out.push('?');
-                    }
-                    self.ident(&arg.name);
-                    self.out.push_str(" = ");
-                    self.expr(&arg.value);
+                    p.separated(named.as_slice(), ", ", |p, arg| {
+                        // F# takes no line break after the `=`.
+                        p.block(p.on_one_line(&arg.value), |p| {
+                            if arg.as_option {
+                                p.out.push('?');
+                            }
+                            p.ident(&arg.name);
+                            p.out.push_str(" = ");
+                            p.parenthesised(&arg.value);
+                        });
+                    });
                 }
-            }
-        }
-        self.out.push(')');
+            });
+            p.out.push(')');
+        });
     }
 
     /// `open body close`, or `open close` (`[]`, `[||]`) with no body.
     fn bracketed<V: Version>(&mut self, open: &str, body: Option<&ListBody<V>>, close: &str) {
         self.out.push_str(open);
+        self.starting_here(|p| p.list_body(body));
+        self.out.push_str(close);
+    }
+
+    fn list_body<V: Version>(&mut self, body: Option<&ListBody<V>>) {
         match body {
             None => {}
-            Some(ListBody::Elements(items)) => {
-                // Elements on one line share it, `; ` apart; one that may
-                // break lines starts a line of its own in the first's column,
-                // and so does the element after it. So the elements' starts
-                // never drift right with each other's widths, and a list's
-                // width is never repeated per element.
-                let column = self.column();
-                let items = items.as_slice();
-                let one_line: Vec<bool> = items.iter().map(prints_on_one_line).collect();
-                for (i, e) in items.iter().enumerate() {
-                    if i > 0 {
-                        if one_line[i - 1] && one_line[i] {
-                            self.out.push_str("; ");
-                        } else {
-                            self.newline_at(column);
-                        }
-                    }
-                    self.expr(e);
-                }
-            }
+            Some(ListBody::Elements(items)) => self.rows(items.as_slice(), |e| e, Self::expr),
             Some(ListBody::Range(r)) => self.range(r),
             Some(ListBody::Comp(c)) => self.comp(c.comp()),
         }
-        self.out.push_str(close);
+    }
+
+    /// The elements of a list or the fields of a record. Those on one line share
+    /// it, `; ` apart; one whose `value` may break lines starts a line of its own
+    /// in the first's column, and so does the one after it. F# reads a `;` after a
+    /// field's value that has a line of its own as one inside the value.
+    fn rows<T, V: Version>(
+        &mut self,
+        items: &[T],
+        value: impl Fn(&T) -> &Expr<V>,
+        mut each: impl FnMut(&mut Self, &T),
+    ) {
+        let one_line: Vec<bool> = items
+            .iter()
+            .map(|item| self.on_one_line(value(item)))
+            .collect();
+        for (i, item) in items.iter().enumerate() {
+            if i > 0 {
+                if one_line[i - 1] && one_line[i] {
+                    self.out.push_str("; ");
+                } else {
+                    self.newline_at(self.home);
+                }
+            }
+            each(self, item);
+        }
     }
 
     /// A line break, then spaces to `column`.
     fn newline_at(&mut self, column: usize) {
+        self.out.truncate(self.out.trim_end_matches(' ').len());
         self.out.push('\n');
         self.out.extend(std::iter::repeat_n(' ', column));
+        self.counted = self.out.len();
+        self.column_at_counted = column;
     }
 
     /// A computation expression's body, its statements one per line in the
@@ -991,7 +1133,10 @@ impl Printer {
     /// statements by layout, and by nothing else that keeps them statements.
     /// A list literal's elements are statements too, so each has a line.
     fn comp<V: Version, K: Context>(&mut self, c: &Comp<V, K>) {
-        let column = self.column();
+        self.block(self.comp_on_one_line(c), |p| p.comp_items(c));
+    }
+
+    fn comp_items<V: Version, K: Context>(&mut self, c: &Comp<V, K>) {
         for item in &c.init {
             match item {
                 CompItem::Stmt(s) => self.stmt(s),
@@ -1006,7 +1151,7 @@ impl Printer {
                     // Like `and` after `let rec`, `and!` starts a line in its
                     // `let!`'s column.
                     for and in b.ands() {
-                        self.newline_at(column);
+                        self.newline_at(self.home);
                         self.out.push_str("and! ");
                         self.pat(&and.pat);
                         self.out.push_str(" = ");
@@ -1014,7 +1159,7 @@ impl Printer {
                     }
                 }
             }
-            self.newline_at(column);
+            self.newline_at(self.home);
         }
         self.stmt(&c.last);
     }
@@ -1042,7 +1187,6 @@ impl Printer {
     /// line in that column F# reads it as the next statement, and as a closing
     /// keyword it ends whatever is open before it on its line.
     fn stmt<V: Version, K: Context>(&mut self, s: &Stmt<V, K>) {
-        let column = self.column();
         match s {
             // Bare, or a builder's checker refuses it as ambiguous; one F#
             // would not read bare as an expression statement keeps its
@@ -1069,35 +1213,24 @@ impl Printer {
                 self.out.push_str(" then ");
                 self.comp(then_branch);
                 if let Some(e) = else_branch {
-                    self.newline_at(column);
-                    let first = match e.init.first() {
-                        Some(CompItem::Stmt(s)) => Some(s),
-                        Some(_) => None,
-                        None => Some(&e.last),
-                    };
-                    if let Some(Stmt::IfThenElse { .. }) = first {
-                        // F# reads `else if` on one line as `elif`, whose
-                        // context is the `else`'s column, so the branch's later
-                        // statements, in the `if`'s, would be misread.
-                        self.out.push_str("else");
-                        self.newline_at(column + 2);
-                    } else {
-                        self.out.push_str("else ");
-                    }
+                    self.newline_at(self.home);
+                    // An `if` starts a line of its own as a branch that breaks
+                    // lines does, or F# would read `elif`.
+                    self.out.push_str("else ");
                     self.comp(e);
                 }
             }
             Stmt::Match { scrutinee, clauses } => {
                 self.keyword_expr("match ", scrutinee);
                 self.out.push_str(" with");
-                self.comp_clauses(clauses.as_slice(), column);
+                self.comp_clauses(clauses.as_slice());
             }
             Stmt::MatchBang {
                 scrutinee, clauses, ..
             } => {
                 self.keyword_expr("match! ", scrutinee);
                 self.out.push_str(" with");
-                self.comp_clauses(clauses.as_slice(), column);
+                self.comp_clauses(clauses.as_slice());
             }
             Stmt::While { cond, body } => self.comp_loop("while ", cond, body),
             Stmt::WhileBang { cond, body, .. } => self.comp_loop("while! ", cond, body),
@@ -1133,14 +1266,14 @@ impl Printer {
             Stmt::TryWith { body, clauses, .. } => {
                 self.out.push_str("try ");
                 self.comp(body);
-                self.newline_at(column);
+                self.newline_at(self.home);
                 self.out.push_str("with");
-                self.comp_clauses(clauses.as_slice(), column);
+                self.comp_clauses(clauses.as_slice());
             }
             Stmt::TryFinally { body, finally } => {
                 self.out.push_str("try ");
                 self.comp(body);
-                self.newline_at(column);
+                self.newline_at(self.home);
                 self.keyword_expr("finally ", finally);
             }
         }
@@ -1156,13 +1289,32 @@ impl Printer {
     /// `(a) .. (b)` or `(a) .. (s) .. (b)`, bare: in parentheses a range is
     /// an expression, which F# has no range as.
     fn range<V: Version>(&mut self, r: &Range<V>) {
-        self.expr(&r.from);
-        if let Some(step) = &r.step {
-            self.out.push_str(" .. ");
-            self.expr(step);
+        match &r.step {
+            Some(step) => self.bounds(&[&r.from, step, &r.to]),
+            None => self.bounds(&[&r.from, &r.to]),
         }
-        self.out.push_str(" .. ");
-        self.expr(&r.to);
+    }
+
+    /// `(a) .. (b) .. (c)`. For a bound that breaks lines, the `..` before it
+    /// starts a line, as F# takes no break after one, to the right of the first
+    /// bound, where F# would read one in its column as the start of the next
+    /// element.
+    fn bounds<V: Version>(&mut self, bounds: &[&Expr<V>]) {
+        let mut budget = self.one_line_nodes;
+        let one_line = bounds.iter().all(|e| one_line(e, &mut budget));
+        self.block(one_line, |p| {
+            for (i, bound) in bounds.iter().enumerate() {
+                if i == 0 {
+                    p.expr(bound);
+                } else {
+                    p.out.push(' ');
+                    p.block(p.on_one_line(bound), |p| {
+                        p.out.push_str(".. ");
+                        p.parenthesised(bound);
+                    });
+                }
+            }
+        });
     }
 
     /// `while c do body done`.
@@ -1178,20 +1330,14 @@ impl Printer {
         self.out.push_str(" done");
     }
 
-    /// Each `| pat [when guard] -> body` on a line of its own in `column`.
-    fn comp_clauses<V: Version, K: Context>(
-        &mut self,
-        clauses: &[CompClause<V, K>],
-        column: usize,
-    ) {
+    /// Each `| pat [when guard] -> body` on a line of its own in the statement's
+    /// column.
+    fn comp_clauses<V: Version, K: Context>(&mut self, clauses: &[CompClause<V, K>]) {
         for c in clauses {
-            self.newline_at(column);
+            self.newline_at(self.home);
             self.out.push_str("| ");
             self.pat(c.pat.pat());
-            if let Some(guard) = &c.guard {
-                self.out.push_str(" when ");
-                self.expr(guard);
-            }
+            self.guard(c.guard.as_ref());
             self.out.push_str(" -> ");
             self.comp(&c.body);
         }
@@ -1208,17 +1354,30 @@ impl Printer {
         self.ty(ty);
     }
 
-    fn clauses<V: Version>(&mut self, clauses: &[MatchClause<V>]) {
+    /// Each `| pat [when guard] -> result`, all on the line of what they are part
+    /// of if that prints `on_one_line`, or each on one of its own in its column:
+    /// F# holds what a clause gives to the column of the first `|`.
+    fn clauses<V: Version>(&mut self, clauses: &[MatchClause<V>], on_one_line: bool) {
         for c in clauses {
-            self.out.push_str(" | ");
-            self.pat(c.pat.pat());
-            if let Some(guard) = &c.guard {
-                self.out.push_str(" when ");
-                self.expr(guard);
+            if on_one_line {
+                self.out.push(' ');
+            } else {
+                self.newline_at(self.home);
             }
+            self.out.push_str("| ");
+            self.pat(c.pat.pat());
+            self.guard(c.guard.as_ref());
             self.out.push_str(" -> ");
             self.expr(&c.result);
         }
+    }
+
+    /// ` when guard`, or nothing. F# holds the guard to the column of the `when`,
+    /// which starts a line for one that breaks lines.
+    fn guard<V: Version>(&mut self, guard: Option<&Expr<V>>) {
+        let Some(guard) = guard else { return };
+        self.out.push(' ');
+        self.block(self.on_one_line(guard), |p| p.keyword_expr("when ", guard));
     }
 
     // ---- patterns: each `(…)` ----
@@ -1477,15 +1636,19 @@ impl Printer {
     }
 }
 
-/// Whether `e` surely prints without a line break. It may answer no for an
-/// expression that does, never yes for one that does not; it looks at no more
-/// than a fixed number of nodes, so asking it of every element of every list
-/// costs time linear in the tree.
-fn prints_on_one_line<V: Version>(e: &Expr<V>) -> bool {
-    /// How many nodes one question looks at.
-    const BUDGET: usize = 64;
-    let mut budget = BUDGET;
-    one_line(e, &mut budget)
+/// A body of one statement that is an expression, with or without a keyword.
+/// Other statements have parts on lines of their own.
+fn comp_on_one_line<V: Version, K: Context>(c: &Comp<V, K>, budget: &mut usize) -> bool {
+    c.init.is_empty()
+        && match &c.last {
+            Stmt::Expr(e) => one_line(e.expr(), budget),
+            Stmt::DoBang { expr: e, .. }
+            | Stmt::Return { expr: e, .. }
+            | Stmt::ReturnFrom { expr: e, .. }
+            | Stmt::Yield(e)
+            | Stmt::YieldFrom(e) => one_line(e, budget),
+            _ => false,
+        }
 }
 
 /// The arguments of a list, in the order they are written.
@@ -1512,16 +1675,15 @@ fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
         true
     };
     match e {
-        // A body breaks lines between its statements and within them, and a
-        // recursive group before each `and`.
-        Expr::Computation { .. } | Expr::List(Some(_)) | Expr::Array(Some(_)) => match e {
-            Expr::List(Some(body)) | Expr::Array(Some(body)) => match &**body {
-                ListBody::Elements(items) => all(&mut items.as_slice().iter()),
-                ListBody::Range(r) => all(&mut [&r.from, &r.to].into_iter().chain(r.step.as_ref())),
-                ListBody::Comp(_) => false,
-            },
-            _ => false,
+        Expr::Computation { builder, body } => {
+            one_line(builder, budget) && comp_on_one_line(body, budget)
+        }
+        Expr::List(Some(body)) | Expr::Array(Some(body)) => match &**body {
+            ListBody::Elements(items) => all(&mut items.as_slice().iter()),
+            ListBody::Range(r) => all(&mut [&r.from, &r.to].into_iter().chain(r.step.as_ref())),
+            ListBody::Comp(c) => comp_on_one_line(c.comp(), budget),
         },
+        // A recursive group breaks the line before each `and`.
         Expr::LetIn { bindings, body } => match bindings.bindings() {
             LetBindings::NonRec(b) => all(&mut [b.body(), &**body].into_iter()),
             LetBindings::Rec(_) => false,
@@ -1621,16 +1783,18 @@ fn clauses_one_line<V: Version>(
 #[cfg(test)]
 mod tests {
     use super::print_impl_file;
-    use crate::names::{Ident, LongIdent, Operator, ValueName};
+    use crate::names::{Ident, InfixOperator, LongIdent, Operator, ValueName};
     use crate::tree::{
-        Const, ConstructorArgs, InBuilder, InCollection, InstanceMember, InterfaceImpl, ListBody,
-        MemberDefn, MemberParams, NamedArgs, NamedType, SelfId,
+        AbstractSlot, Attribute, Const, ConstructorArgs, InBuilder, InCollection, InstanceMember,
+        InterfaceImpl, ListBody, MemberDefn, MemberParams, NamedArgs, NamedType, ParamLabel,
+        RecordField, SelfId, SlotParam, SlotParams, Type, TypeDefn, TypeRepr,
     };
     type ForSource = crate::tree::ForSource<DefaultVersion>;
     use crate::vec::{Vec1, Vec2};
     use crate::version::{Available, DefaultVersion};
 
     type Args = crate::tree::Args<DefaultVersion>;
+    type MatchClause = crate::tree::MatchClause<DefaultVersion>;
     type NamedArg = crate::tree::NamedArg<DefaultVersion>;
     type Binding = crate::tree::Binding<DefaultVersion>;
     type BindingHead = crate::tree::BindingHead<DefaultVersion>;
@@ -2198,22 +2362,22 @@ mod tests {
             vec![value("g", Expr::Const(Const::Int32(2)))],
         ));
         let e = Expr::App {
-            func: Box::new(name("é")),
+            func: Box::new(name("h")),
             arg: Box::new(Expr::LetIn {
                 bindings: crate::tree::LocalBindings::new(group).unwrap(),
                 body: Box::new(name("f")),
             }),
         };
-        // `let` is at UTF-16 column 16, though `é` takes two bytes.
         assert_eq!(
             let_x(e),
-            "let x = (``é`` (let rec f = (1)\n                and g = (2) in (f)))\n"
+            "let x =\n  (h\n     (let rec f = (1)\n      and g = (2) in (f)))\n"
         );
     }
 
     /// The `and` lines up with the `let` in UTF-16 code units, whatever the
-    /// widths of what precedes it: a character of one, two, three and four
-    /// bytes in UTF-8, the last of them two code units.
+    /// widths of what precedes it, here the name an argument is passed by: a
+    /// character of one, two, three and four bytes in UTF-8, the last of them two
+    /// code units.
     #[test]
     fn an_and_counts_its_column_in_utf16_code_units() {
         for head in ["f", "é", "中", "😀", "a😀é中"] {
@@ -2221,20 +2385,26 @@ mod tests {
                 value("f", Expr::Const(Const::Int32(1))),
                 vec![value("g", Expr::Const(Const::Int32(2)))],
             ));
-            let e = Expr::App {
-                func: Box::new(name(head)),
-                arg: Box::new(Expr::LetIn {
-                    bindings: crate::tree::LocalBindings::new(group).unwrap(),
-                    body: Box::new(name("f")),
-                }),
+            let group = Expr::LetIn {
+                bindings: crate::tree::LocalBindings::new(group).unwrap(),
+                body: Box::new(name("f")),
+            };
+            let e = Expr::MethodApp {
+                func: Box::new(name("M")),
+                args: Args::Named {
+                    positional: Vec::new(),
+                    named: NamedArgs::one(id(head), group),
+                },
             };
             let printed = let_x(e);
-            let (first, second) = printed.split_once('\n').expect("two lines");
-            let let_at = first.find("let rec").expect("a `let rec`");
+            let before = printed.find("let rec").expect("a `let rec`");
+            let line = printed[..before].rfind('\n').expect("an earlier line") + 1;
+            let (first, second) = printed[line..].split_once('\n').expect("two lines");
+            let let_at = before - line;
             let column = first[..let_at].encode_utf16().count();
             assert_eq!(
                 second,
-                format!("{}and g = (2) in (f)))\n", " ".repeat(column)),
+                format!("{}and g = (2) in (f))))\n", " ".repeat(column)),
                 "after {head:?}"
             );
         }
@@ -2252,10 +2422,9 @@ mod tests {
             bindings: crate::tree::LocalBindings::new(group).unwrap(),
             body: Box::new(name("f")),
         };
-        let col = " ".repeat("let x = (".len());
         assert_eq!(
             let_x(e),
-            format!("let x = (let rec f = (async {{ return (a) }})\n{col}and g = (2) in (f))\n")
+            "let x =\n  (let rec f = (async { return (a) })\n   and g = (2) in (f))\n"
         );
     }
 
@@ -2375,6 +2544,15 @@ mod tests {
         }
     }
 
+    /// Where a body's statements start in [`in_async`].
+    const BODY: &str = "     ";
+
+    /// What `let x = (async { … })` prints for a body that prints as `body` and
+    /// takes more than one line.
+    fn in_async(body: &str) -> String {
+        format!("let x =\n  (async {{\n{BODY}{body} }})\n")
+    }
+
     #[test]
     fn a_computation_expressions_statements_are_bare_and_one_per_line() {
         let body = Comp {
@@ -2404,7 +2582,7 @@ mod tests {
         };
         assert_eq!(
             let_x(computation(body)),
-            "let x = (async { let! (x) = (a)\n                 do! (b)\n                 f (y)\n                 return (x) })\n"
+            in_async("let! (x) = (a)\n     do! (b)\n     f (y)\n     return (x)")
         );
     }
 
@@ -2435,12 +2613,11 @@ mod tests {
                     expr: name("x"),
                 },
             };
-            let col = " ".repeat("let x = (async { ".len());
             assert_eq!(
                 let_x(computation(body)),
-                format!(
-                    "let x = (async {{ let! (x) = {text}\n{col}and! (y) = (b)\n{col}and! (z) = (c)\n{col}return (x) }})\n"
-                )
+                in_async(&format!(
+                    "let! (x) = {text}\n{BODY}and! (y) = (b)\n{BODY}and! (z) = (c)\n{BODY}return (x)"
+                ))
             );
         }
     }
@@ -2461,7 +2638,7 @@ mod tests {
         }))));
         assert_eq!(
             let_x(comprehension),
-            "let x = ([(if (c) then (a) else (b))\n          yield (d)])\n"
+            "let x =\n  ([(if (c) then (a) else (b))\n    yield (d)])\n"
         );
     }
 
@@ -2489,7 +2666,8 @@ mod tests {
 
     /// Every list body of one to three expression statements, each `do u` or
     /// `v`: it is a comprehension exactly when some statement is a bare `do`,
-    /// wherever it stands, and then prints one statement per line.
+    /// wherever it stands, and then prints one statement per line, several of them
+    /// on lines after the `let`'s.
     #[test]
     fn a_list_body_is_a_comprehension_exactly_when_a_statement_is_a_bare_do() {
         let statement = |is_do: bool| {
@@ -2499,7 +2677,6 @@ mod tests {
                 name("v")
             }))
         };
-        let col = " ".repeat("let x = ([".len());
         let mut shapes: Vec<Vec<bool>> = vec![Vec::new()];
         for _ in 0..3 {
             shapes = shapes
@@ -2527,7 +2704,10 @@ mod tests {
                             .collect();
                         assert_eq!(
                             let_x(Expr::List(Some(Box::new(ListBody::Comp(comp))))),
-                            format!("let x = ([{}])\n", lines.join(&format!("\n{col}"))),
+                            match lines.as_slice() {
+                                [line] => format!("let x = ([{line}])\n"),
+                                _ => format!("let x =\n  ([{}])\n", lines.join("\n    ")),
+                            },
                             "{shape:?}"
                         );
                     }
@@ -2559,54 +2739,10 @@ mod tests {
         // `if` is not an `elif`.
         assert_eq!(
             let_x(computation(body)),
-            "let x = (async { if (c) then if (d) then return (a)\n                 else\n                   if (d) then return (a)\n                   return (b) })\n"
+            in_async(
+                "if (c) then\n       if (d) then return (a)\n     else\n       if (d) then return (a)\n       return (b)"
+            )
         );
-    }
-
-    /// The `else` is alone on its line exactly when its branch's first item
-    /// is an `if` statement: the branch's only statement, its first of
-    /// several, or neither (a `let` first, or another statement).
-    #[test]
-    fn an_else_is_alone_on_its_line_exactly_before_an_if() {
-        let inner_if = || Stmt::IfThenElse {
-            cond: name("d"),
-            then_branch: Box::new(ret("a")),
-            else_branch: None,
-        };
-        let with_else = |branch: Comp| {
-            let_x(computation(Comp::stmt(Stmt::IfThenElse {
-                cond: name("c"),
-                then_branch: Box::new(ret("b")),
-                else_branch: Some(Box::new(branch)),
-            })))
-        };
-        let col = " ".repeat("let x = (async { ".len());
-        let head = format!("let x = (async {{ if (c) then return (b)\n{col}else");
-        assert_eq!(
-            with_else(Comp::stmt(inner_if())),
-            format!("{head}\n{col}  if (d) then return (a) }})\n")
-        );
-        assert_eq!(
-            with_else(Comp {
-                init: vec![CompItem::Stmt(inner_if())],
-                last: Stmt::Return {
-                    gate: Available,
-                    expr: name("e"),
-                },
-            }),
-            format!("{head}\n{col}  if (d) then return (a)\n{col}  return (e) }})\n")
-        );
-        let let_y = LetBindings::NonRec(Box::new(value("y", Expr::Const(Const::Int32(1)))));
-        assert_eq!(
-            with_else(Comp {
-                init: vec![CompItem::Let(
-                    crate::tree::LocalBindings::new(let_y).unwrap()
-                )],
-                last: inner_if(),
-            }),
-            format!("{head} let y = (1)\n{col}     if (d) then return (a) }})\n")
-        );
-        assert_eq!(with_else(ret("e")), format!("{head} return (e) }})\n"));
     }
 
     /// One statement of each kind a builder's body holds, `if` the only one
@@ -2770,95 +2906,89 @@ mod tests {
     ];
 
     /// The text of each of [`one_of_each_statement`]'s statements, in order,
-    /// when it starts at the column `col` indents to.
-    fn statement_texts(col: &str) -> [String; 15] {
+    /// when it starts at the column `col` indents to, and whether that is all on
+    /// one line for the printer: a statement of parts is not, though it may
+    /// print on one.
+    fn statement_texts(col: &str) -> [(String, bool); 15] {
         [
-            "e".to_owned(),
-            "do! (e)".to_owned(),
-            "return (e)".to_owned(),
-            "return! (e)".to_owned(),
-            "yield (e)".to_owned(),
-            "yield! (e)".to_owned(),
-            "if (d) then return (a)".to_owned(),
-            format!("match (e) with\n{col}| (p) -> return (a)"),
-            format!("match! (e) with\n{col}| (p) -> return (a)"),
-            "while (e) do return (a) done".to_owned(),
-            "while! (e) do return (a) done".to_owned(),
-            "for i = (e) to (e) do return (a) done".to_owned(),
-            "for (i) in (e) do return (a) done".to_owned(),
-            format!("try return (a)\n{col}with\n{col}| (p) -> return (a)"),
-            format!("try return (a)\n{col}finally (e)"),
+            ("e".to_owned(), true),
+            ("do! (e)".to_owned(), true),
+            ("return (e)".to_owned(), true),
+            ("return! (e)".to_owned(), true),
+            ("yield (e)".to_owned(), true),
+            ("yield! (e)".to_owned(), true),
+            ("if (d) then return (a)".to_owned(), false),
+            (format!("match (e) with\n{col}| (p) -> return (a)"), false),
+            (format!("match! (e) with\n{col}| (p) -> return (a)"), false),
+            ("while (e) do return (a) done".to_owned(), false),
+            ("while! (e) do return (a) done".to_owned(), false),
+            ("for i = (e) to (e) do return (a) done".to_owned(), false),
+            ("for (i) in (e) do return (a) done".to_owned(), false),
+            (
+                format!("try return (a)\n{col}with\n{col}| (p) -> return (a)"),
+                false,
+            ),
+            (format!("try return (a)\n{col}finally (e)"), false),
         ]
     }
 
     /// Each kind of statement, alone in a body, prints with its own keywords.
     #[test]
     fn each_statement_kind_prints_its_own_keywords() {
-        let col = " ".repeat("let x = (async { ".len());
-        for (s, text) in one_of_each_statement()
+        for (s, (text, one_line)) in one_of_each_statement()
             .into_iter()
-            .zip(statement_texts(&col))
+            .zip(statement_texts(BODY))
         {
-            assert_eq!(
-                let_x(computation(Comp::stmt(s))),
+            let expected = if one_line {
                 format!("let x = (async {{ {text} }})\n")
-            );
+            } else {
+                in_async(&text)
+            };
+            assert_eq!(let_x(computation(Comp::stmt(s))), expected);
         }
     }
 
-    /// For each kind of item first in an `else` branch, the branch's only
-    /// statement or the first of two: the `else` ends its line exactly when
-    /// that item is an `if` statement, which starts the next line two columns
-    /// in, and is otherwise followed by a space and the item's first line.
+    /// An `else` branch of one statement on one line shares the `else`'s, and any
+    /// other starts the next line two columns in: so an `if` first in a branch is
+    /// never on the `else`'s line, where F# reads `else if` as `elif`.
     #[test]
-    fn an_else_ends_its_line_before_an_if_and_no_other_first_item() {
-        let col = " ".repeat("let x = (async { ".len());
-        let else_line = format!("\n{col}else");
-        let check = |branch: Comp, is_if: bool, first: &str| {
-            let printed = let_x(computation(Comp::stmt(Stmt::IfThenElse {
+    fn an_else_ends_its_line_before_a_branch_that_may_break_lines() {
+        let with_else = |branch: Comp| {
+            let_x(computation(Comp::stmt(Stmt::IfThenElse {
                 cond: name("c"),
                 then_branch: Box::new(ret("b")),
                 else_branch: Some(Box::new(branch)),
-            })));
-            let at = printed.find(&else_line).expect("an `else`") + else_line.len();
-            let after = &printed[at..];
-            let expected = if is_if {
-                format!("\n{col}  {first}")
-            } else {
-                format!(" {first}")
-            };
-            assert!(after.starts_with(&expected), "{expected:?} in {printed:?}");
+            })))
         };
-        // A statement's first line does not depend on its column.
-        let texts = statement_texts("");
-        for (s, text) in one_of_each_statement().into_iter().zip(&texts) {
-            let is_if = matches!(s, Stmt::IfThenElse { .. });
-            let first = text.lines().next().expect("a line");
-            check(Comp::stmt(s.clone()), is_if, first);
-            check(
-                Comp {
-                    init: vec![CompItem::Stmt(s)],
-                    last: Stmt::Return {
-                        gate: Available,
-                        expr: name("e"),
-                    },
-                },
-                is_if,
-                first,
+        let head = format!("if (c) then return (b)\n{BODY}else");
+        let deeper = format!("{BODY}  ");
+        for (s, (text, one_line)) in one_of_each_statement()
+            .into_iter()
+            .zip(statement_texts(&deeper))
+        {
+            let alone = if one_line {
+                format!("{head} {text}")
+            } else {
+                format!("{head}\n{deeper}{text}")
+            };
+            assert_eq!(with_else(Comp::stmt(s.clone())), in_async(&alone));
+            let first = Comp {
+                init: vec![CompItem::Stmt(s)],
+                ..ret("e")
+            };
+            assert_eq!(
+                with_else(first),
+                in_async(&format!("{head}\n{deeper}{text}\n{deeper}return (e)"))
             );
         }
         for (item, text) in one_of_each_binding().into_iter().zip(BINDING_TEXTS) {
-            check(
-                Comp {
-                    init: vec![item],
-                    last: Stmt::IfThenElse {
-                        cond: name("d"),
-                        then_branch: Box::new(ret("a")),
-                        else_branch: None,
-                    },
-                },
-                false,
-                text,
+            let first = Comp {
+                init: vec![item],
+                ..ret("e")
+            };
+            assert_eq!(
+                with_else(first),
+                in_async(&format!("{head}\n{deeper}{text}\n{deeper}return (e)"))
             );
         }
     }
@@ -2915,12 +3045,10 @@ mod tests {
             ),
         ];
         for (stmt, text) in statements {
-            let first = "let x = (async { ";
             assert_eq!(
                 let_x(computation(Comp::stmt(stmt.clone()))),
-                format!("{first}{} }})\n", text(&" ".repeat(first.len())))
+                in_async(&text(BODY))
             );
-            let in_then = "let x = (async { if (c) then ";
             let nested = Stmt::IfThenElse {
                 cond: name("c"),
                 then_branch: Box::new(Comp::stmt(stmt)),
@@ -2928,7 +3056,10 @@ mod tests {
             };
             assert_eq!(
                 let_x(computation(Comp::stmt(nested))),
-                format!("{in_then}{} }})\n", text(&" ".repeat(in_then.len())))
+                in_async(&format!(
+                    "if (c) then\n{BODY}  {}",
+                    text(&format!("{BODY}  "))
+                ))
             );
         }
     }
@@ -2952,7 +3083,7 @@ mod tests {
         )))));
         assert_eq!(
             let_x(comprehension),
-            "let x = ([|for (y) in (ys) do yield (y)\n                              z done|])\n"
+            "let x =\n  ([|for (y) in (ys) do\n       yield (y)\n       z done|])\n"
         );
         assert_eq!(let_x(Expr::Array(None)), "let x = ([||])\n");
     }
@@ -2975,14 +3106,10 @@ mod tests {
                 },
             })
         };
-        let open = "let x = ([";
-        let col = " ".repeat(open.len());
+        let col = "    ";
         let text = |multi: bool| {
             if multi {
-                format!(
-                    "(async {{ do! (a)\n{}return (b) }})",
-                    " ".repeat(open.len() + "(async { ".len())
-                )
+                format!("(async {{\n{col}   do! (a)\n{col}   return (b) }})")
             } else {
                 "(n)".to_owned()
             }
@@ -3007,11 +3134,16 @@ mod tests {
                 let literal = Expr::List(Some(Box::new(ListBody::Elements(
                     Vec1::from_vec(items).expect("one or more"),
                 ))));
+                let open = if shape.contains(&true) {
+                    "let x =\n  (["
+                } else {
+                    "let x = (["
+                };
                 let mut expected = format!("{open}{}", text(shape[0]));
                 for pair in shape.windows(2) {
                     if pair[0] || pair[1] {
                         expected.push('\n');
-                        expected.push_str(&col);
+                        expected.push_str(col);
                     } else {
                         expected.push_str("; ");
                     }
@@ -3023,13 +3155,13 @@ mod tests {
         }
     }
 
-    /// An element is taken to print on one line when the printer can tell so
+    /// An expression is taken to print on one line when the printer can tell so
     /// from 64 nodes: a tuple of 63 names shares its line with the names on
     /// either side of it, and one of 64, though it prints on one line too,
     /// starts a line of its own and so does the name after it.
     #[test]
     fn an_element_of_more_than_64_nodes_starts_a_line() {
-        for (names, shares) in [(63, true), (64, false)] {
+        for (names, separator) in [(63, "; "), (64, "\n    ")] {
             let tuple = Expr::Tuple(
                 Vec2::from_vec((0..names).map(|_| name("a")).collect()).expect("two or more"),
             );
@@ -3038,14 +3170,9 @@ mod tests {
                 vec![tuple, name("c")],
             )))));
             let tuple_text = format!("({})", vec!["(a)"; names].join(", "));
-            let separator = if shares {
-                "; ".to_owned()
-            } else {
-                format!("\n{}", " ".repeat("let x = ([".len()))
-            };
             assert_eq!(
                 let_x(literal),
-                format!("let x = ([(b){separator}{tuple_text}{separator}(c)])\n"),
+                format!("let x =\n  ([(b){separator}{tuple_text}{separator}(c)])\n"),
                 "{names} names"
             );
         }
@@ -3122,16 +3249,279 @@ mod tests {
         );
     }
 
+    /// An expression of a number of copies of another.
+    type Siblings = fn(usize, &Expr) -> Expr;
+
+    /// Each way an expression has any number of others in it, side by side or in a
+    /// chain that nests: what it is of `n` copies of an expression.
+    fn siblings() -> Vec<(&'static str, Siblings)> {
+        fn copies(n: usize, e: &Expr) -> Vec<Expr> {
+            vec![e.clone(); n]
+        }
+        fn two(n: usize, e: &Expr) -> Vec2<Expr> {
+            Vec2::from_vec(copies(n, e)).expect("two or more")
+        }
+        fn one<T>(items: Vec<T>) -> Vec1<T> {
+            Vec1::from_vec(items).expect("one or more")
+        }
+        fn clauses(n: usize, e: &Expr, guarded: bool) -> Vec1<MatchClause> {
+            let clause = || MatchClause {
+                pat: LinearPat::new(Pat::Wildcard).unwrap(),
+                guard: guarded.then(|| e.clone()),
+                result: if guarded { name("r") } else { e.clone() },
+            };
+            one((0..n).map(|_| clause()).collect())
+        }
+        fn chain(n: usize, e: &Expr, link: fn(Box<Expr>, Expr) -> Expr) -> Expr {
+            copies(n, e)
+                .into_iter()
+                .fold(name("f"), |rest, e| link(Box::new(rest), e))
+        }
+        vec![
+            ("tuple", |n, e| Expr::Tuple(two(n, e))),
+            ("list", list_of),
+            ("record", |n, e| Expr::Record {
+                copy: None,
+                fields: one(copies(n, e)
+                    .into_iter()
+                    .map(|e| (LongIdent::single(id("A")), e))
+                    .collect()),
+            }),
+            ("argument list", |n, e| Expr::MethodApp {
+                func: Box::new(name("M")),
+                args: Args::Positional(two(n, e)),
+            }),
+            ("named arguments", |n, e| Expr::MethodApp {
+                func: Box::new(name("M")),
+                args: Args::Named {
+                    positional: Vec::new(),
+                    named: NamedArgs::new(one((0..n)
+                        .map(|i| NamedArg {
+                            value: e.clone(),
+                            ..named_arg(&format!("a{:04}", i), "e")
+                        })
+                        .collect()))
+                    .expect("each its own name"),
+                },
+            }),
+            ("application", |n, e| {
+                chain(n, e, |func, arg| Expr::App {
+                    func,
+                    arg: Box::new(arg),
+                })
+            }),
+            ("sequence", |n, e| {
+                chain(n, e, |rest, e| Expr::Sequential(Box::new(e), rest))
+            }),
+            ("let", |n, e| {
+                chain(n, e, |body, e| Expr::LetIn {
+                    bindings: crate::tree::LocalBindings::new(LetBindings::NonRec(Box::new(
+                        value("x", e),
+                    )))
+                    .unwrap(),
+                    body,
+                })
+            }),
+            ("let and sequence", |n, e| {
+                chain(n / 2, e, |rest, e| Expr::LetIn {
+                    bindings: crate::tree::LocalBindings::new(LetBindings::NonRec(Box::new(
+                        value("x", e.clone()),
+                    )))
+                    .unwrap(),
+                    body: Box::new(Expr::Sequential(Box::new(e), rest)),
+                })
+            }),
+            ("recursive group", |n, e| {
+                let bindings = (0..n).map(|i| value(&format!("x{i:04}"), e.clone()));
+                let bindings = LetBindings::Rec(one(bindings.collect()));
+                Expr::LetIn {
+                    bindings: crate::tree::LocalBindings::new(bindings)
+                        .unwrap_or_else(|_| panic!("each has its own name")),
+                    body: Box::new(name("x")),
+                }
+            }),
+            ("match", |n, e| Expr::Match {
+                scrutinee: Box::new(name("s")),
+                clauses: clauses(n, e, false),
+            }),
+            ("guards", |n, e| Expr::Function(clauses(n, e, true))),
+            ("try with", |n, e| Expr::TryWith {
+                body: Box::new(name("s")),
+                clauses: clauses(n, e, false),
+            }),
+            ("statements", |n, e| {
+                computation(Comp {
+                    init: copies(n, e)
+                        .into_iter()
+                        .map(|e| CompItem::Stmt(Stmt::Yield(e)))
+                        .collect(),
+                    ..ret("a")
+                })
+            }),
+            ("object", |n, e| {
+                let Expr::Object(object) = one_member() else {
+                    unreachable!("an object expression")
+                };
+                let mut member = object.members[0].clone();
+                member.member.body = e.clone();
+                Expr::Object(Box::new(InterfaceImpl {
+                    members: vec![member; n],
+                    ..*object
+                }))
+            }),
+        ]
+    }
+
+    /// Ten times the siblings print to about ten times the text, if each breaks
+    /// lines, if each alone is on one line, and if only what ends them breaks any.
     #[test]
-    fn a_list_of_multiline_elements_prints_in_linear_space() {
-        for element in [two_statements(), one_member()] {
-            assert!(let_x(element.clone()).lines().count() > 1);
-            let small = let_x(list_of(100, &element)).len();
-            let large = let_x(list_of(1000, &element)).len();
+    fn siblings_print_in_linear_space() {
+        // A chain of a thousand is deeper than a test thread prints.
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn(check_siblings)
+            .expect("spawn")
+            .join()
+            .expect("each form is linear");
+    }
+
+    fn check_siblings() {
+        for (form, of) in siblings() {
+            for element in [name("a"), two_statements(), one_member()] {
+                let size = |n| let_x(of(n, &element)).len();
+                let (small, large) = (size(100), size(1000));
+                assert!(
+                    large <= 11 * small,
+                    "{form}: {small} bytes for 100, {large} for 1000 of {element:?}"
+                );
+            }
+            // The siblings, and one expression of as many lines after them.
+            let size = |n| {
+                let lines = computation(Comp {
+                    init: vec![CompItem::Stmt(Stmt::Yield(name("a"))); n],
+                    ..ret("a")
+                });
+                let_x(Expr::Tuple(Vec2::new(of(n, &name("a")), lines, Vec::new()))).len()
+            };
+            let (small, large) = (size(100), size(1000));
             assert!(
                 large <= 11 * small,
-                "{small} bytes for 100, {large} for 1000 of {element:?}"
+                "{form}: {small} bytes for 100, {large} for 1000, then as many lines"
             );
+        }
+    }
+
+    /// The fields of a record type, and the parameters of an abstract slot in one
+    /// group and in one each, whose attributes break lines: ten times as many
+    /// print to about ten times the text.
+    #[test]
+    fn attributes_that_break_lines_print_in_linear_space() {
+        let attributes = || {
+            vec![Attribute::<DefaultVersion> {
+                name: LongIdent::single(id("A")),
+                args: ConstructorArgs::Value(two_statements()),
+            }]
+        };
+        let int = || Type::Name(LongIdent::single(id("int")));
+        let label = |i: usize| id(&format!("x{i:04}"));
+        let param = |i| SlotParam {
+            label: Some(ParamLabel {
+                attributes: attributes(),
+                is_optional: false,
+                name: label(i),
+            }),
+            ty: int(),
+        };
+        let slot = |groups: Vec<Vec1<SlotParam<DefaultVersion>>>| {
+            let slot = AbstractSlot {
+                attributes: Vec::new(),
+                name: id("M"),
+                params: SlotParams::new(groups).expect("each its own name"),
+                ty: int(),
+            };
+            TypeRepr::Slots(Vec1::new(slot, Vec::new()))
+        };
+        let fields = |n: usize| {
+            let fields = (0..n).map(|i| RecordField {
+                attributes: attributes(),
+                is_mutable: false,
+                name: label(i),
+                ty: int(),
+            });
+            TypeRepr::Record {
+                fields: Vec1::from_vec(fields.collect()).expect("one or more"),
+                members: Vec::new(),
+            }
+        };
+        let one_group = |n: usize| {
+            slot(vec![
+                Vec1::from_vec((0..n).map(param).collect()).expect("one or more"),
+            ])
+        };
+        let one_each = |n: usize| slot((0..n).map(|i| Vec1::new(param(i), Vec::new())).collect());
+        let size = |repr| {
+            let name = EntityName::new(id("T")).expect("a type's name");
+            let defn = TypeDefn::new(Vec::new(), None, name, Vec::new(), repr).expect("a type");
+            file(vec![ModuleDecl::Types(Vec1::new(defn, Vec::new()))]).len()
+        };
+        for (what, small, large) in [
+            ("fields", size(fields(100)), size(fields(1000))),
+            ("one group", size(one_group(100)), size(one_group(1000))),
+            ("a group each", size(one_each(100)), size(one_each(1000))),
+        ] {
+            assert!(
+                large <= 11 * small,
+                "{what}: {small} bytes for 100, {large} for 1000"
+            );
+        }
+    }
+
+    /// What an expression is nested in moves its lines a fixed number of columns
+    /// right for each level, whatever stands beside it at each: so text is at most
+    /// quadratic in the depth of the nesting that no chain writes flat.
+    #[test]
+    fn a_level_of_nesting_indents_by_a_fixed_width() {
+        type Nest = fn(Box<Expr>, Expr) -> Expr;
+        let nests: [(&str, Nest); 5] = [
+            ("left operand", |lhs, e| Expr::Infix {
+                op: InfixOperator::new(Operator::new("+").unwrap()).unwrap(),
+                lhs,
+                rhs: Box::new(e),
+            }),
+            ("right operand", |rhs, e| Expr::Infix {
+                op: InfixOperator::new(Operator::new("+").unwrap()).unwrap(),
+                lhs: Box::new(e),
+                rhs,
+            }),
+            ("tail", |tail, e| Expr::Cons {
+                head: Box::new(e),
+                tail,
+            }),
+            ("tuple", |e, wide| {
+                Expr::Tuple(Vec2::new(wide, *e, Vec::new()))
+            }),
+            ("else", |rest, e| Expr::IfThenElse {
+                cond: Box::new(name("c")),
+                then_branch: Box::new(e),
+                else_branch: Some(rest),
+            }),
+        ];
+        let wide = Expr::Const(Const::String("x".repeat(200)));
+        for (form, nest) in nests {
+            for beside in [name("a"), wide.clone(), two_statements()] {
+                let indentation = |depth: usize| {
+                    let e =
+                        (0..depth).fold(two_statements(), |e, _| nest(Box::new(e), beside.clone()));
+                    let text = let_x(e);
+                    let indent = |line: &str| line.len() - line.trim_start().len();
+                    text.lines().map(indent).max().expect("a line")
+                };
+                let (shallow, deep) = (indentation(10), indentation(100));
+                assert!(
+                    deep - shallow <= 3 * 90,
+                    "{form}: {shallow} columns at 10, {deep} at 100"
+                );
+            }
         }
     }
 
@@ -3146,24 +3536,22 @@ mod tests {
             .expect("the drop does not overflow");
     }
 
-    /// What `Printer::scanned` meters, the text since the last count, adds up
-    /// to exactly the output before the last count: each byte once. The meter
-    /// sees that slice only: a scan of anything else that gives the same
+    /// `Printer::scanned` meters the text each count of a column reads, and
+    /// adds up to no more than the output: each byte at most once. The meter
+    /// sees that text only: a scan of anything else that gives the same
     /// column is invisible to it, and a count from anywhere but the start of
     /// the line fails `let_x`.
     #[test]
     fn the_column_is_counted_once_per_character() {
-        // Each computation asks for its column, on one ever longer line.
+        // Each expression asks for its column, on one ever longer line.
         let items: Vec<Expr> = (0..20_000).map(|_| computation(ret("a"))).collect();
         let tuple = Expr::Tuple(Vec2::from_vec(items).expect("two or more"));
         let file = ImplFile::AnonModule(
             crate::tree::ModuleDecls::new(vec![ModuleDecl::Expr(tuple)]).expect("one list"),
         );
-        let p = super::print_file(&file);
+        let p = super::print_file(&file, 64);
+        assert_eq!(p.out.lines().count(), 1);
         assert!(p.scanned <= p.out.len(), "{} of {}", p.scanned, p.out.len());
-        // The last count is the last statement's, at its `return`.
-        let last_count = p.out.rfind("return (a)").expect("a statement");
-        assert_eq!(p.scanned, last_count, "of {}", p.out.len());
     }
 
     #[test]

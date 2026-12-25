@@ -4,7 +4,7 @@
 //! This is the output half of source generation. `borzoi-cst`'s tree is
 //! lossless and comes only from parsing, so it is not something a generator can
 //! build; [`tree`] is. [`print_impl_file`] is the *reference* printer: verbose,
-//! fully parenthesised and one line per expression, so that it is easy to see
+//! fully parenthesised and laid out by one rule, so that it is easy to see
 //! it is right, and every tree prints as source F# parses back to that tree.
 //!
 //! A tree's types say which F# language version it targets ([`version`]): an
@@ -41,7 +41,7 @@ pub mod tree;
 pub mod vec;
 pub mod version;
 
-pub use print::print_impl_file;
+pub use print::{print_impl_file, print_impl_file_with_every_break};
 pub use version::LanguageVersion;
 
 /// Fails, naming the file, if the temporary directory this run's test trees

@@ -67,13 +67,13 @@ use std::collections::HashSet;
 use std::io::Write as _;
 
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
-use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     Args, Attribute, Binding, BindingHead, Expr, ExprArg, ImplFile, LinearPat, ModuleDecl,
     ModuleDecls, Params, Pat,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{LanguageVersion, Version};
+use borzoi_print::{print_impl_file, print_impl_file_with_every_break};
 
 use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
 use crate::common::{fcs_all_diagnostics, fcs_ast_batch_at, fcs_parse_had_errors};
@@ -202,11 +202,16 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
 /// Print `tree` and check it at each of `langs`, describing the failure with
 /// the printed text.
 fn round_trips_at<V: Version>(tree: &ImplFile<V>, langs: &[LanguageVersion]) -> Result<(), String> {
-    let printed = print_impl_file(tree);
-    langs
-        .iter()
-        .try_for_each(|&lang| check_printed_at(&printed, tree, lang))
-        .map_err(|why| format!("{why}\n--- printed ---\n{printed}--- end ---"))
+    for printed in [
+        print_impl_file(tree),
+        print_impl_file_with_every_break(tree),
+    ] {
+        langs
+            .iter()
+            .try_for_each(|&lang| check_printed_at(&printed, tree, lang))
+            .map_err(|why| format!("{why}\n--- printed ---\n{printed}--- end ---"))?;
+    }
+    Ok(())
 }
 
 /// Print `tree` and check it at its own version.
