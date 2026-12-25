@@ -270,6 +270,10 @@ impl Writer {
                     w.expr(value)
                 })
             }
+            Args::Empty => {
+                self.tag(2);
+                Ok(())
+            }
         }
     }
 

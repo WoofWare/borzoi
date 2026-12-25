@@ -699,6 +699,7 @@ impl<V: Version> Reader<'_, V> {
                     named: r.named_args().at("Named.named")?,
                 })
             }),
+            2 => Ok(Args::Empty),
             tag => Err(self.unknown_tag(tag)),
         }
     }

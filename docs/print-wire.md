@@ -100,6 +100,7 @@ ConstructorArgs =
 Args =
   | 0 Positional args:[Expr 2]
   | 1 Named positional:[Expr] named:[NamedArg 1]
+  | 2 Empty
 
 NamedArg = name:Ident as_option:bool value:Expr
 
@@ -363,12 +364,14 @@ A refusal names the value by its fields:
 
 Where two forms look alike, or a name does not say enough:
 
-- `[<A>]` and `[<A()>]` are both an attribute of `Value (Const Unit)`.
+- `[<A>]` and `[<A()>]` are both an attribute of `List Empty`.
 - `App` passes one argument whole, so a tuple there is one argument, `f ((a, b))`;
-  `MethodApp` passes an argument list, `f (a, b)`.
+  `MethodApp` passes an argument list, `f (a, b)`. So `f ()`, a call given
+  nothing, is a `MethodApp` of `Empty`, and `f (())`, a call given the value `()`,
+  is an `App` to `Const Unit`.
 - `New` is `new T (…)`, whose `args` are read as those two are: a `Value` is one
   argument passed whole, and a `List` an argument list. `new T ()` is of
-  `Value (Const Unit)`.
+  `List Empty`.
 - A `NamedArg` is `x = e`, or with `as_option` `?x = e`, which gives an optional
   parameter the option `e`.
 - `Index` passes one index whole, so a tuple there is one index that is a pair,
