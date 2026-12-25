@@ -25,7 +25,7 @@ use super::model::{
 use super::open_scope::{OpacityLevels, PrefixRef};
 use super::rooting::{Rooting, split_root};
 use super::state::{
-    ActivePatternShape, AssemblyPath, CaseTier, CrossFileCase, MarkReach, OpenInterpretation,
+    AssemblyPath, CaseTier, CrossFileCase, MarkReach, OpenInterpretation, OpenedApShape,
     RecordedFold, Resolver, SameFileQualified, ScopeEntry, ShadowVeto, ShorteningPrefix,
     TieredResolution,
 };
@@ -902,7 +902,11 @@ impl<'a> Resolver<'a> {
                 // contribute a same-named union case / differently-shaped
                 // recognizer that FCS binds by reference order — so its shape is
                 // untrustworthy and must not drive the split (certain-implies-exact).
-                entry.opened_ap_shape = if demoted { None } else { e.ap_shape };
+                entry.opened_ap_shape = match (e.ap_shape, demoted) {
+                    (None, _) => OpenedApShape::NotATag,
+                    (Some(_), true) => OpenedApShape::Withheld,
+                    (Some(shape), false) => OpenedApShape::Known(shape),
+                };
                 entries.push(entry);
             }
         }
@@ -3481,8 +3485,9 @@ impl<'a> Resolver<'a> {
     }
 
     /// Like [`case_reference`](Self::case_reference) but also reports the
-    /// recognizer [`ActivePatternShape`] carried on the matched scope entry —
-    /// non-`None` only for an opened **assembly** active-pattern tag, whose
+    /// recognizer [`ActivePatternShape`](super::state::ActivePatternShape) carried on the matched scope entry —
+    /// [`OpenedApShape::NotATag`] for everything but an opened **assembly**
+    /// active-pattern tag, whose
     /// `Deferred` resolution has no identity for
     /// [`resolution_active_pattern_shape`](Self::resolution_active_pattern_shape)
     /// to key on (Stage 3b). The applied-head split combines the two: this
@@ -3491,7 +3496,7 @@ impl<'a> Resolver<'a> {
     pub(super) fn applied_active_pattern_case(
         &self,
         name: &str,
-    ) -> Option<(Resolution, Option<ActivePatternShape>)> {
+    ) -> Option<(Resolution, OpenedApShape)> {
         // An *applied* head is exempt from the constant-pattern contest: a
         // literal pattern takes no arguments (FS3191), so on a clean program an
         // applied head is never the literal — the case reading is the only

@@ -2071,6 +2071,36 @@ const RECOGNISERS: &[Row] = &[
             commit("result", 1, "proj:result:member"),
         ],
     },
+    Row {
+        label: "a value with another attribute after the open",
+        decls: &[],
+        src: "module UcP40\n\
+              open Demo.ApShape.Recognizers\n\
+              let factor = 10\n\
+              [<System.Obsolete>]\n\
+              let Scale = 2\n\
+              let f n = match n with Scale factor result -> factor + result\n",
+        probes: &[
+            defer(
+                "factor",
+                1,
+                "proj:UcP40.factor:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
+            defer(
+                "factor",
+                2,
+                "proj:UcP40.factor:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
+            defer(
+                "result",
+                1,
+                "proj:result:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
+        ],
+    },
 ];
 
 /// Uses of an opened recogniser whose name a literal took after the `open`.
@@ -2082,8 +2112,18 @@ const RECOGNISERS_UNDER_A_LITERAL: &[Row] = &[
         decls: &[],
         src: "module UcL01\nopen Demo.ApShape.Recognizers\nlet factor = 10\n[<Literal>]\nlet Scale = 2\nlet f n = match n with Scale factor result -> factor + result | _ -> 0\n",
         probes: &[
-            commit("factor", 2, "proj:factor:member"),
-            commit("result", 1, "proj:result:member"),
+            defer(
+                "factor",
+                2,
+                "proj:factor:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
+            defer(
+                "result",
+                1,
+                "proj:result:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
         ],
     },
     Row {
@@ -2091,8 +2131,18 @@ const RECOGNISERS_UNDER_A_LITERAL: &[Row] = &[
         decls: &[],
         src: "module UcL02\nopen Demo.ApShape.Recognizers\nlet factor = 10\ntype C() =\n    [<Literal>]\n    let Scale = 2\n    member _.M(n: int) = match n with Scale factor result -> factor + result | _ -> 0\n",
         probes: &[
-            commit("factor", 2, "proj:factor:member"),
-            commit("result", 1, "proj:result:member"),
+            defer(
+                "factor",
+                2,
+                "proj:factor:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
+            defer(
+                "result",
+                1,
+                "proj:result:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
         ],
     },
     Row {
@@ -2100,8 +2150,18 @@ const RECOGNISERS_UNDER_A_LITERAL: &[Row] = &[
         decls: &[],
         src: "module UcL03\nopen Demo.ApShape.Recognizers\nlet factor = 10\ntype C() =\n    let [<Literal>] Scale = 2\n    member _.M(n: int) = match n with Scale factor result -> factor + result | _ -> 0\n",
         probes: &[
-            commit("factor", 2, "proj:factor:member"),
-            commit("result", 1, "proj:result:member"),
+            defer(
+                "factor",
+                2,
+                "proj:factor:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
+            defer(
+                "result",
+                1,
+                "proj:result:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
         ],
     },
 ];
