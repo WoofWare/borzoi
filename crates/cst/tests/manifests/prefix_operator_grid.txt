@@ -216,7 +216,7 @@
 "( % ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["%"]), arg: Ident("p") }
 "( %% ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["%%"]), arg: Ident("p") }
 "( %%% ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["%%%"]), arg: Ident("p") }
-"( & ) p"	fcs-rejects(FS0010) we-accept-another-tree
+"( & ) p"	both-reject(FS0010)
 "( && ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["&&"]), arg: Ident("p") }
 "( &&& ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["&&&"]), arg: Ident("p") }
 "( + ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["+"]), arg: Ident("p") }
