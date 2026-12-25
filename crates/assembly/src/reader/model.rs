@@ -456,6 +456,7 @@ pub(crate) struct Field {
     pub(crate) is_literal: bool,
     /// `readonly` (`Field` flag `InitOnly`, 0x0020).
     pub(crate) is_init_only: bool,
+    pub(crate) is_special_name: bool,
     pub(crate) signature: Result<ModifiedType, SigError>,
     pub(crate) attributes: Vec<RawAttribute>,
 }
@@ -825,6 +826,7 @@ impl HeldBlobs for Field {
             is_static: _,
             is_literal: _,
             is_init_only: _,
+            is_special_name: _,
             signature: _,
             attributes,
         } = self;
