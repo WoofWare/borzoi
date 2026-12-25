@@ -5,14 +5,15 @@
 //! does not compile. A type whose fields are private is read through its
 //! accessors here; what its constructor comes to take, the reader must pass.
 
-use borzoi_print::names::{EntityPath, Ident, LongIdent, ValueName};
+use borzoi_print::names::{EntityPath, Ident, LongIdent, TyparName, ValueName};
 use borzoi_print::tree::{
     AbstractSlot, Access, AndBang, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead,
     Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ForDirection, ForSource,
-    ImplFile, LetBang, LetBindings, ListBody, MatchClause, Member, MemberDefn, ModuleBody,
-    ModuleDecl, NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup, Pat, Range,
-    RecordField, SelfId, Stmt, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField,
-    UseBang, UseBinding, UseName,
+    ImplFile, InstanceMember, InterfaceImpl, InterfaceType, LetBang, LetBindings, ListBody,
+    MatchClause, Member, MemberDefn, ModuleBody, ModuleDecl, NamedModule, Namespace, NamespaceName,
+    NestedModule, ParamGroup, ParamLabel, Pat, Range, RecordField, SelfId, SlotParam, Stmt, Type,
+    TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang,
+    UseBinding, UseName,
 };
 use borzoi_print::version::{Gate, LanguageVersion, Version};
 
@@ -209,6 +210,10 @@ impl Writer {
                 self.tag(6);
                 self.exception(e)?;
             }
+            ModuleDecl::Extension(extension) => {
+                self.tag(7);
+                self.type_extension(extension)?;
+            }
         }
         self.leave();
         Ok(())
@@ -310,10 +315,7 @@ impl Writer {
         self.attributes(t.attributes())?;
         self.access(t.access());
         self.string(t.name().as_str());
-        self.list(t.typars(), |w, t| {
-            w.string(t.as_str());
-            Ok(())
-        })?;
+        self.typars(t.typars());
         match t.repr() {
             TypeRepr::Abbrev(ty) => {
                 self.tag(0);
@@ -322,12 +324,12 @@ impl Writer {
             TypeRepr::Record { fields, members } => {
                 self.tag(1);
                 self.list(fields.as_slice(), Self::record_field)?;
-                self.list(members, Self::member)
+                self.list(members, Self::type_member)
             }
             TypeRepr::Union { cases, members } => {
                 self.tag(2);
                 self.list(cases.as_slice(), Self::union_case)?;
-                self.list(members, Self::member)
+                self.list(members, Self::type_member)
             }
             TypeRepr::Slots(slots) => {
                 self.tag(3);
@@ -376,8 +378,55 @@ impl Writer {
         } = slot;
         self.attributes(attributes)?;
         self.ident(name);
-        self.list(params, |w, group| w.list(group.as_slice(), Self::ty))?;
+        self.list(params.groups(), |w, group| {
+            w.list(group.as_slice(), Self::slot_param)
+        })?;
         self.ty(ty)
+    }
+
+    fn slot_param<V: Version>(&mut self, param: &SlotParam<V>) -> Written {
+        let SlotParam { label, ty } = param;
+        self.option(label.as_ref(), |w, label| {
+            let ParamLabel {
+                attributes,
+                is_optional,
+                name,
+            } = label;
+            w.attributes(attributes)?;
+            w.bool(*is_optional);
+            w.ident(name);
+            Ok(())
+        })?;
+        self.ty(ty)
+    }
+
+    fn type_member<V: Version>(&mut self, member: &TypeMember<V>) -> Written {
+        match member {
+            TypeMember::Member(member) => {
+                self.tag(0);
+                self.member(member)
+            }
+            TypeMember::Interface(implementation) => {
+                self.tag(1);
+                self.interface_impl(implementation)
+            }
+        }
+    }
+
+    fn interface_impl<V: Version>(&mut self, implementation: &InterfaceImpl<V>) -> Written {
+        let InterfaceImpl {
+            interface: InterfaceType { name, args },
+            members,
+        } = implementation;
+        self.long_ident(name);
+        self.list(args, Self::ty)?;
+        self.list(members, Self::instance_member)
+    }
+
+    fn type_extension<V: Version>(&mut self, extension: &TypeExtension<V>) -> Written {
+        self.long_ident(extension.name());
+        self.typars(extension.typars());
+        self.list(extension.members(), Self::member)
     }
 
     fn member<V: Version>(&mut self, member: &Member<V>) -> Written {
@@ -386,18 +435,23 @@ impl Writer {
                 self.tag(0);
                 self.member_defn(member)
             }
-            Member::Instance { self_id, member } => {
+            Member::Instance(member) => {
                 self.tag(1);
-                match self_id {
-                    SelfId::Name(name) => {
-                        self.tag(0);
-                        self.ident(name);
-                    }
-                    SelfId::Underscore(_) => self.tag(1),
-                }
-                self.member_defn(member)
+                self.instance_member(member)
             }
         }
+    }
+
+    fn instance_member<V: Version>(&mut self, member: &InstanceMember<V>) -> Written {
+        let InstanceMember { self_id, member } = member;
+        match self_id {
+            SelfId::Name(name) => {
+                self.tag(0);
+                self.ident(name);
+            }
+            SelfId::Underscore(_) => self.tag(1),
+        }
+        self.member_defn(member)
     }
 
     fn member_defn<V: Version>(&mut self, member: &MemberDefn<V>) -> Written {
@@ -434,6 +488,11 @@ impl Writer {
     fn long_ident(&mut self, path: &LongIdent) {
         self.uint(path.segments().len() as u64);
         path.segments().iter().for_each(|i| self.ident(i));
+    }
+
+    fn typars(&mut self, typars: &[TyparName]) {
+        self.uint(typars.len() as u64);
+        typars.iter().for_each(|t| self.string(t.as_str()));
     }
 
     fn entity_path(&mut self, path: &EntityPath) {
@@ -714,6 +773,16 @@ impl Writer {
                 self.tag(36);
                 self.type_app_head(head)?;
                 self.list(args.as_slice(), Self::ty)?;
+            }
+            Expr::Slice { expr, from, to } => {
+                self.tag(37);
+                self.expr(expr)?;
+                self.option(from.as_deref(), Self::expr)?;
+                self.option(to.as_deref(), Self::expr)?;
+            }
+            Expr::Object(implementation) => {
+                self.tag(38);
+                self.interface_impl(implementation)?;
             }
         }
         self.leave();
