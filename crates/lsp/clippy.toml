@@ -54,13 +54,9 @@ disallowed-methods = [
     # and the date comes from its observer (`borzoi::dated_reads`):
     # `Workspace::reads_begin` for a reader whose reads are confirmed, and
     # `Unobserved::msbuild_observer`, on the variant that names the reader, for
-    # one whose reads are not. The last two let a read made at any time into an
-    # observer: join dated sets through `DatedObserver::absorb`, and record a
-    # cached read only with a stamp taken through the same observer.
+    # one whose reads are not.
     { path = "borzoi_msbuild::observed::Observer::new", reason = "observe through Workspace::reads_begin, or name the reader nothing confirms with Unobserved::msbuild_observer — see crates/lsp/clippy.toml" },
     { path = "borzoi_msbuild::observed::Observer::with_documents", reason = "observe through Workspace::reads_begin, or name the reader nothing confirms with Unobserved::msbuild_observer — see crates/lsp/clippy.toml" },
-    { path = "borzoi_msbuild::observed::Observer::absorb", reason = "join dated reads through DatedObserver::absorb — see crates/lsp/clippy.toml" },
-    { path = "borzoi_msbuild::observed::record_cached_read", reason = "the stamp must have been taken through the same observer; say so with #[expect] — see crates/lsp/clippy.toml" },
     # A token's range in what the LSP serves is FCS's, as in sema: the glued
     # `(*)` is three tokens FCS names as one, so a raw `text_range` keys its
     # `*` apart from sema's definition and use ranges (see

@@ -5139,9 +5139,11 @@ fn installed_dll_type_defs(
     //
     // A racy stamp speaks for the DLL only when it was taken, so the cache is
     // not asked under one: the DLL is read.
-    let stamp = msbuild_observed::stat(observer, path).ok();
-    let Some((stamp, settled)) = stamp.and_then(|stamp| Some((stamp, SettledStamp::of(&stamp)?)))
-    else {
+    let stat = msbuild_observed::stat_for_cache(observer, path).ok();
+    let Some((stat, settled)) = stat.and_then(|stat| {
+        let settled = SettledStamp::of(stat.stamp())?;
+        Some((stat, settled))
+    }) else {
         return enumerate_dll_type_defs(path, observer).map(|computed| computed.value);
     };
     let mut cause = None;
@@ -5156,11 +5158,7 @@ fn installed_dll_type_defs(
     });
     match served {
         Some(Served::Cached { value, digest }) => {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "the stamp was taken above, through this observer"
-            )]
-            msbuild_observed::record_cached_read(observer, path, stamp, digest);
+            stat.record_cached_read(digest);
             Ok(value)
         }
         Some(Served::Computed(value)) => Ok(value),
