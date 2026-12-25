@@ -6185,14 +6185,14 @@ mod tests {
     /// of ours — so the version-boundary gate, which compares tree *shape*,
     /// never fires and the guessed parse records `Reported([])`. Read as proof,
     /// that licenses publishing a type for an annotation the real build parses
-    /// otherwise. The file must read `Unretained` instead. A legality error is
+    /// otherwise. The file must read `Guessed` instead. A legality error is
     /// different: `#elif` is an error below F# 11 over the tree FCS builds at
     /// every version, so a guess on either side reads that tree, and the file
     /// keeps its reading. So does a recovery below the compiler's floor (a
     /// compiler that refuses every version below F# 8 checks at none of them),
     /// unless the guess itself lies below it.
     #[test]
-    fn a_version_gated_recovery_is_unretained_under_a_guessed_version() {
+    fn a_version_gated_recovery_is_a_guess_under_a_guessed_version() {
         use borzoi_cst::language_version::LanguageVersion;
         use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 
@@ -6266,7 +6266,7 @@ mod tests {
         for floor in [LanguageVersion::MIN, LanguageVersion::V8_0] {
             assert_eq!(
                 guess("module M\nlet f (x : System.String | null) = 1\n", floor),
-                SyntaxRecovery::Unretained,
+                SyntaxRecovery::Guessed([].into()),
                 "a guessed version proves nothing about a version-gated recovery above the \
                  floor ({floor})"
             );
@@ -6285,7 +6285,7 @@ mod tests {
         let self_id = "module M\ntype T() =\n    member _.M = 1\n";
         assert_eq!(
             guess(self_id, LanguageVersion::MIN),
-            SyntaxRecovery::Unretained
+            SyntaxRecovery::Guessed([].into())
         );
         assert_eq!(
             guess(self_id, LanguageVersion::V8_0),
@@ -6309,14 +6309,16 @@ mod tests {
             guess_at(undented, LanguageVersion::V8_0, LanguageVersion::V8_0),
             guess_at(undented, LanguageVersion::Preview, LanguageVersion::V8_0),
         );
-        assert_ne!(
-            guess_at(undented, LanguageVersion::V8_0, LanguageVersion::V8_0),
-            SyntaxRecovery::Unretained,
+        assert!(
+            matches!(
+                guess_at(undented, LanguageVersion::V8_0, LanguageVersion::V8_0),
+                SyntaxRecovery::Reported(_)
+            ),
             "invariant from the floor up"
         );
         assert_eq!(
             guess_at(undented, LanguageVersion::V7_0, LanguageVersion::V8_0),
-            SyntaxRecovery::Unretained,
+            SyntaxRecovery::Guessed([].into()),
             "a guess below the floor proves nothing about the versions above it"
         );
         // The contrast: ordinary source is version-invariant, so a guess is

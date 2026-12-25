@@ -507,11 +507,12 @@ pub(super) struct OpenOpacityState {
     /// values, so it does **not** set this.
     value: bool,
     /// Which opens in scope could supply a *dotted-path head* we do not model
-    /// (see [`DottedOpacity`]). While [`DottedOpacity::any`] holds, the
-    /// dotted-path gate in [`resolve_long_ident`](Resolver::resolve_long_ident)
-    /// leaves such a head unresolved rather than risk routing it to a
-    /// colliding cross-file / referenced-assembly path (correctness over
-    /// availability). Unlike `opaque_value_open` it does **not** make
+    /// (see [`DottedOpacity`]). The dotted-path gate in
+    /// [`resolve_long_ident`](Resolver::resolve_long_ident) leaves a head one
+    /// of them may supply ([`Resolver::open_may_supply_expression`]) unresolved
+    /// rather than risk routing it to a colliding cross-file /
+    /// referenced-assembly path (correctness over availability). Unlike
+    /// `opaque_value_open` it does **not** make
     /// [`lookup`](Resolver::lookup) skip opened entries — an opened module's bare
     /// values are modelled and must resolve. Save/restored across nested
     /// modules.
@@ -547,6 +548,14 @@ impl OpenOpacityState {
         self.dotted.add_project_module(module);
     }
 
+    /// Make every enumerable project module in scope opaque: what the project
+    /// declares is not all known from here on.
+    pub(super) fn distrust_project_modules(&mut self) {
+        if self.enumerable_project_module_open() {
+            self.dotted.set_opaque();
+        }
+    }
+
     /// Raise [`Self::unmodelled`].
     pub(super) fn raise_unmodelled(&mut self) {
         self.unmodelled = true;
@@ -578,6 +587,19 @@ impl OpenOpacityState {
     /// Whether any open in scope leaves anything unknowable.
     pub(super) fn any(&self) -> bool {
         self.value || self.dotted.any() || self.unmodelled
+    }
+
+    /// Whether an enumerable project module ([`DottedOpacity::project_modules`])
+    /// is open.
+    pub(super) fn enumerable_project_module_open(&self) -> bool {
+        !self.dotted.project_modules().is_empty()
+    }
+
+    /// [`Self::bare_or_dotted_heads_unknowable`], but for the enumerable
+    /// project modules, which [`Resolver::open_may_supply_expression`] asks
+    /// about by name.
+    pub(super) fn heads_unknowable_beyond_enumerable_project_modules(&self) -> bool {
+        self.value || self.dotted.beyond_project_modules()
     }
 
     /// Whether any open in scope leaves something unknowable beyond the

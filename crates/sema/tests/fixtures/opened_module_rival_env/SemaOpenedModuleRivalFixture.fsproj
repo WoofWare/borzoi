@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The library whose namespaces opened_module_head_grid
+       (tests/all/opened_module_head_grid.rs) opens beside the corpus's: each
+       declares every probed name as one kind of thing, in the namespace or in
+       an `[<AutoOpen>]` module of it.
+
+       `Generated.fs` is NOT checked in: it is emitted from the grid's kinds
+       before this project is built, so the fixture and the probes written
+       against it cannot drift apart. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SemaOpenedModuleRivalFixture</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Generated.fs" />
+  </ItemGroup>
+
+</Project>

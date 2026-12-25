@@ -718,7 +718,7 @@ impl Cell {
 }
 
 /// The probe's line for one cell.
-fn probe_line(cell: &Cell) -> String {
+pub fn probe_line(cell: &Cell) -> String {
     let h = &cell.head;
     match cell.position {
         Position::Expr => format!("let e{h} = {h}.{LEAF}\n"),

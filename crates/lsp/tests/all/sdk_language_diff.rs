@@ -1369,7 +1369,7 @@ fn a_guessed_version_is_held_to_the_versions_its_compiler_checks_at() {
                  {self_id:?}"
             );
             assert_eq!(
-                self_id == borzoi_sema::SyntaxRecovery::Unretained,
+                self_id == borzoi_sema::SyntaxRecovery::Guessed([].into()),
                 !enforced,
                 "{at}: {self_id:?}"
             );

@@ -630,6 +630,10 @@ pub struct ProjectItems {
     /// The names earlier files' type augmentations declare
     /// ([`FileContributions::extension_statics`]).
     pub(super) extension_statics: BTreeSet<String>,
+    /// Whether an earlier file's text may declare a module or a type that no
+    /// index here lists: the parser recovered from some of it, or did not say
+    /// ([`Damage::declares`]).
+    pub(super) damaged: bool,
     /// Whether some earlier file declares a type spelled like
     /// `StructAttribute` or `MeasureAttribute` or an abbreviation of one
     /// ([`FileContributions::declares_slot_attribute_alias`]).
@@ -1869,6 +1873,7 @@ impl ProjectItems {
             contributions,
             declares_core_attribute_alias,
             sig_screen,
+            damaged,
         } = direct;
 
         // A paired signature file's own contribution is its screen alone
@@ -1884,6 +1889,7 @@ impl ProjectItems {
         // (this file included) can rename or impersonate the two whose
         // presence the signature derivation reads.
         self.core_attribute_alias_declared |= declares_core_attribute_alias;
+        self.damaged |= damaged;
 
         // The attribute resolution's cross-file project-type guard
         // ([`Resolver::project_type_named`](super::state::Resolver)): a bare
@@ -3320,7 +3326,9 @@ pub enum DeclineCause {
     /// through.
     AbbreviationOpaque,
     /// Several references contest the rooting of this path and none is
-    /// authoritative.
+    /// authoritative; or, in a file with a project module open, where the walk
+    /// commits only an uncontested reading, two scopes resolve it differently
+    /// or a type's path resolves only in part.
     ContestedRooting,
     /// A type binding evicted the value of this name from scope, so the
     /// assembly tiers are unsafe for it.
@@ -3747,7 +3755,9 @@ impl DeclineSite {
 ///   unenumerable value);
 /// - [`opaque_dotted`](Self::opaque_dotted) — dotted-path *heads* defer (the
 ///   open's submodules / nested types are unmodelled, so a head through it
-///   could be project- or assembly-rooted);
+///   could be project- or assembly-rooted); past an `open` of one of the
+///   project's own modules, usually only a head the project declares, or one
+///   two assembly scopes supply;
 /// - [`unmodelled`](Self::unmodelled) — *qualified* paths defer (an `open
 ///   type`, or a plain `open` of an assembly module / class, whose nested
 ///   types we cannot enumerate);
@@ -4228,10 +4238,9 @@ pub struct FileSurface {
     /// What the text [`ResolvedFile::recovery`] reports damaged may declare
     /// or open (`resolve::extension_names::damage`), or `None` for a clean
     /// file. Later files read the names it may declare
-    /// ([`Self::extension_names()`]); whether it may open something is read
+    /// ([`Self::extension_names()`]), and whether it may declare a module or a
+    /// type ([`ProjectItems::damaged`]); whether it may open something is read
     /// only by the file's own gate ([`ResolvedFile::opens_unenumerated`]).
-    /// Like the reading it is
-    /// read under, resolution never consults it.
     pub(super) damage: Option<Damage>,
 }
 
@@ -4326,9 +4335,10 @@ impl FileSurface {
             sig_screen,
             // Compared by the `FoldContribution`.
             sig_exports: _,
-            // Compared by the `FoldContribution`, with `extension_names`, as
-            // `self.extension_names()`.
-            damage: _,
+            // Whether it may declare what the tree does not show. The names it
+            // spells are compared by the `FoldContribution`, with
+            // `extension_names`, as `self.extension_names()`.
+            damage,
         } = self;
         DirectContribution {
             item_count: exports.items.len(),
@@ -4339,6 +4349,7 @@ impl FileSurface {
             contributions,
             declares_core_attribute_alias: *declares_core_attribute_alias,
             sig_screen,
+            damaged: damage.as_ref().is_some_and(|d| d.declares),
         }
     }
 
@@ -4536,6 +4547,9 @@ pub(super) struct DirectContribution<'a> {
     /// implementation pairs with it. `FoldState::advance` (`resolve.rs`)
     /// passes the surface's own copy to that implementation's `extend_with`.
     sig_screen: &'a Option<Arc<SigScreen>>,
+    /// The [`Damage::declares`] of the file's [`FileSurface::damage`]:
+    /// `fold_direct` ors it into [`ProjectItems::damaged`].
+    damaged: bool,
 }
 
 impl FoldContribution<'_> {
@@ -4629,6 +4643,8 @@ fold_field_enum! {
     DeclaresCoreAttributeAlias,
     /// [`DirectContribution::sig_screen`].
     SigScreen,
+    /// [`DirectContribution::damaged`].
+    Damaged,
     /// [`FoldContribution::export_indices`].
     ExportIndices,
     /// [`FoldContribution::sig_exports`].
@@ -4657,6 +4673,7 @@ impl FoldField {
                     contributions,
                     declares_core_attribute_alias,
                     sig_screen,
+                    damaged,
                 },
             export_indices,
             sig_exports,
@@ -4676,6 +4693,7 @@ impl FoldField {
                 *declares_core_attribute_alias == direct.declares_core_attribute_alias
             }
             FoldField::SigScreen => *sig_screen == direct.sig_screen,
+            FoldField::Damaged => *damaged == direct.damaged,
             FoldField::ExportIndices => *export_indices == b.export_indices,
             FoldField::SigExports => *sig_exports == b.sig_exports,
             FoldField::ExtensionNames => *extension_names == b.extension_names,

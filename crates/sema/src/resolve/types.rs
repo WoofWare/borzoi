@@ -1947,7 +1947,8 @@ impl<'a> Resolver<'a> {
     /// It is sound but deliberately incomplete (records nothing, a sound deferral
     /// D5) when an `open` could bring an *unmodelled type* into scope that might
     /// shadow the name ([`OpenOpacityState::unmodelled`](crate::resolve::open_scope::OpenOpacityState::unmodelled) — an opened assembly module
-    /// / `open type`; [`OpenOpacityState::dotted`](crate::resolve::open_scope::OpenOpacityState::dotted) — an opened project module), or
+    /// / `open type`; [`OpenOpacityState::dotted`](crate::resolve::open_scope::OpenOpacityState::dotted) — an opened project module,
+    /// where the project declares the path's first name), or
     /// the path is project-shadowed. The `resolve_assembly_diff.rs` completeness
     /// property measures the remaining gap.
     pub(super) fn resolve_type_path(&mut self, segs: &[SyntaxToken], arity: usize) {
@@ -2017,7 +2018,9 @@ impl<'a> Resolver<'a> {
     /// 1. a same-file `[<AutoOpen>]` module's opened type (positional contest);
     /// 2. a single-segment in-file `type` (shadows any assembly type);
     /// 3. a forward-declared `rec`-block project type / nested module (defer);
-    /// 4. an opaque / unmodelled `open` (could supply a shadowing type — defer);
+    /// 4. an opaque / unmodelled `open`, or an opened project module where the
+    ///    project declares the path's first name (could supply a shadowing
+    ///    type — defer);
     /// 5. a descent into a project nested module (defer);
     /// 6. the shared assembly precedence walk
     ///    ([`Self::resolve_assembly_path_tiered`]: opens → enclosing namespace →
@@ -2103,8 +2106,9 @@ impl<'a> Resolver<'a> {
         // don't model), and `opaque_value_open` — which is *not* always implied by
         // `dotted_opacity` (the `open_imports_project_values` fallback sets only
         // the former), yet an opened project module with unenumerable contents can
-        // still supply a shadowing type.
-        if self.scope.opacity.any() {
+        // still supply a shadowing type. An enumerable one can supply only a name
+        // the project declares.
+        if self.open_may_supply_type_path(names) {
             return TypePathResolution::Deferred(DeclineSite::pre_walk(DeclineCause::OpaqueOpen));
         }
 
@@ -2150,6 +2154,18 @@ impl<'a> Resolver<'a> {
         let source = Segments::new(self.assemblies.names(), names.to_vec());
         let core = |prefix: PathKey<'_>| self.assembly_type_path_core(prefix, &source, arity);
         let shadow_at = |prefix: PrefixRef<'_>| self.type_position_shadow_at(prefix, names);
+        // A first name the reading defers is a namespace's when the reading
+        // names something past it, and otherwise one two references declare.
+        let type_goes_first =
+            |reading: &super::state::TypePathReading| match reading.idx_recs.as_slice() {
+                [(0, Resolution::Entity(first)), ..] => {
+                    Some(!self.assemblies.is_authoritative_module(*first))
+                }
+                recs => recs
+                    .iter()
+                    .any(|(_, res)| matches!(res, Resolution::Entity(_)))
+                    .then_some(false),
+            };
 
         // A manifest auto-open — `[<assembly: AutoOpen("N.Ops")>]` naming a
         // module, or `[<assembly: AutoOpen("N")>]` naming a namespace some
@@ -2265,6 +2281,7 @@ impl<'a> Resolver<'a> {
                 core,
                 false,
                 shadow_at,
+                type_goes_first,
             ) {
                 TieredResolution::Resolved { payload, tier } if payload.leaf.is_some() => {
                     commit(payload, tier)
@@ -2311,7 +2328,8 @@ impl<'a> Resolver<'a> {
                     ManifestSurfacePosition::TypeAnyArity,
                 ))
         {
-            return match self.resolve_assembly_path_tiered(core, false, shadow_at) {
+            return match self.resolve_assembly_path_tiered(core, false, shadow_at, type_goes_first)
+            {
                 TieredResolution::Resolved {
                     payload: reading,
                     tier,
@@ -2347,7 +2365,21 @@ impl<'a> Resolver<'a> {
             };
         }
 
-        match self.resolve_assembly_path_tiered(core, false, shadow_at) {
+        match self.resolve_assembly_path_tiered(core, false, shadow_at, type_goes_first) {
+            // A partial reading names the path's first type alone. FCS names
+            // the module of that type's name where it holds the rest of the
+            // path, and nothing where no scope does, so with a project module
+            // open, where only a certain reading commits
+            // ([`super::opened_modules`]), this one declines.
+            TieredResolution::Resolved { payload, tier }
+                if payload.leaf.is_none()
+                    && self.scope.opacity.enumerable_project_module_open() =>
+            {
+                TypePathResolution::Deferred(DeclineSite {
+                    cause: DeclineCause::ContestedRooting,
+                    tier,
+                })
+            }
             TieredResolution::Resolved { payload, tier } => commit(payload, tier),
             // A project entity shadows the name at winning priority, or an
             // unmodelled type shadow won the walk at a higher-or-equal
@@ -2800,7 +2832,7 @@ impl<'a> Resolver<'a> {
     /// file ([`ProjectItems::project_type_simple_names`](super::model::ProjectItems))
     /// — has the simple name `name`. The attribute resolution's project-type
     /// guard; see [`Self::attribute_candidate`].
-    fn project_type_named(&self, name: &str) -> bool {
+    pub(super) fn project_type_named(&self, name: &str) -> bool {
         self.prescan.own_type_simple_names.contains(name)
             || self.preceding.project_type_simple_names.contains(name)
     }
@@ -2812,7 +2844,7 @@ impl<'a> Resolver<'a> {
     /// ([`ProjectItems::project_module_simple_names`](super::model::ProjectItems))
     /// — has the simple name `name`. The dotted head's owner; see
     /// [`Self::project_shadow_at`].
-    fn project_module_named(&self, name: &str) -> bool {
+    pub(super) fn project_module_named(&self, name: &str) -> bool {
         self.prescan.own_module_simple_names.contains(name)
             || self.preceding.project_module_simple_names.contains(name)
     }
@@ -3223,6 +3255,7 @@ impl<'a> Resolver<'a> {
             |prefix: PathKey<'_>| self.assembly_type_path_core(prefix, &source, arity),
             false,
             |prefix: PrefixRef<'_>| self.type_position_shadow_at(prefix, &names),
+            |_| Some(true),
         ) {
             TieredResolution::Resolved { .. } => return None,
             TieredResolution::ShadowDeferred(_) => {

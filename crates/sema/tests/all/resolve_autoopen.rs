@@ -17,13 +17,14 @@
 use borzoi_sema::test_support::missing::{Gap, lacking};
 use std::path::{Path, PathBuf};
 
+use crate::common::resolve_clean_project as resolve_project;
 use borzoi_assembly::{Ecma335Assembly, Member};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{
     AssemblyEnv, DeclineCause, DeferredReason, OpenFoldSpace, OpenFoldTarget, ProjectItems,
-    Resolution, ResolvedFile, SyntaxRecovery, resolve_file, resolve_project,
+    Resolution, ResolvedFile, SyntaxRecovery, resolve_file,
 };
 
 /// The parse-recovery record for `src` — the counterpart to the tree-only

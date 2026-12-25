@@ -3993,10 +3993,12 @@ impl<'a> Resolver<'a> {
         // (FCS), so we let the self-validating module resolution below try it — it
         // falls through to member access when the head is not actually a module.
         // The qualified resolution is also skipped while an `opaque_value_open` is
-        // in scope (it could provide the head as a value we cannot enumerate) or an
-        // `dotted_opacity` is (an opened project module could provide the head
-        // as one of its unmodelled submodules/types): resolving the path then risks
-        // a wrong target.
+        // in scope (it could provide the head as a value we cannot enumerate) or a
+        // `dotted_opacity` is (an opened module could provide the head as one of
+        // its unmodelled submodules/types): resolving the path then risks a wrong
+        // target. A project module whose names are all listed provides only what
+        // the project declares, so it is asked about by name
+        // ([`Self::open_may_supply_expression`]).
         let head = &*id_text(first);
 
         // A rooted path's head is F#'s namespace-root marker, never a value: it
@@ -4023,10 +4025,10 @@ impl<'a> Resolver<'a> {
         } else {
             HeadSlot::Held
         };
-        // A `Type.Case` past enumerable project-module opens, which the
-        // block below treats as opaque: the one channel that checks the head
-        // against what they bring. A value or a staled entry still takes the
-        // head first.
+        // A `Type.Case` past enumerable project-module opens, `Type` being
+        // the project's, which the block below declines: the one channel that
+        // checks the head against what they bring. A value or a staled entry
+        // still takes the head first.
         if !head_is_definite_value
             && !head_staled
             && !rooted
@@ -4041,10 +4043,14 @@ impl<'a> Resolver<'a> {
             self.record_qualified_item(segments, id);
             return;
         }
-        if (!head_is_definite_value || matches!(head_slot, HeadSlot::Evicted))
-            && !self.scope.opacity.bare_or_dotted_heads_unknowable()
-            && !head_staled
-        {
+        let head_may_qualify = !head_is_definite_value || matches!(head_slot, HeadSlot::Evicted);
+        // Asked by name only of a head the block below would read.
+        let open_may_supply = if head_may_qualify {
+            self.open_may_supply_expression(read)
+        } else {
+            self.scope.opacity.bare_or_dotted_heads_unknowable()
+        };
+        if head_may_qualify && !open_may_supply && !head_staled {
             // A **same-file module-qualified** type-qualified case (`Pal.Color.Red`
             // where `Pal.Color` is a same-file type — Gap A). Tried **first**, before
             // the cross-file qualified-value / exact-export branches: the head
@@ -4069,12 +4075,11 @@ impl<'a> Resolver<'a> {
             //
             // Both guards apply. `!opaque_value_open`: an opaque open could shadow
             // the head with a value, making `head.rest` member access, not a module
-            // path. `!dotted_opacity.any()`: a plain `open <project module>` could
-            // supply the head from content we do not model (a submodule, or a type
-            // from an assembly the module's namespace merges with), so a head
-            // resolved relative to the *enclosing namespace* could be the wrong
-            // target — we cannot prove otherwise, so we conservatively defer while
-            // any project-module open is in scope (correctness over availability).
+            // path. `dotted_opacity`: a plain `open <project module>` could supply
+            // the head from content we do not model (a submodule, or a type from an
+            // assembly the module's namespace merges with), so a head resolved
+            // relative to the *enclosing namespace* could be the wrong target. While
+            // one is in scope, a head the project declares never gets here.
             // Stage-1 signature screen (project side): when some
             // precedence-ordered reading of this path may be
             // signature-exposed, FCS binds the signature, so none of the
@@ -4361,6 +4366,7 @@ impl<'a> Resolver<'a> {
                     |prefix| self.assembly_path_records(prefix, segments, &source),
                     true,
                     |_| ShadowVeto::None,
+                    |_| Some(false),
                 ) {
                     TieredResolution::Resolved { payload, .. } => Some(payload),
                     TieredResolution::ShadowDeferred(site) => {
@@ -4409,7 +4415,7 @@ impl<'a> Resolver<'a> {
             // kept the assembly walk from running at all; the other three are
             // reached with the walk already declined, and `record_decline`
             // keeps whichever cause spoke first.
-            let cause = if self.scope.opacity.bare_or_dotted_heads_unknowable() || head_staled {
+            let cause = if open_may_supply || head_staled {
                 DeclineCause::OpaqueValueHead
             } else if head_is_case {
                 DeclineCause::CaseQualifierHead
@@ -4430,7 +4436,7 @@ impl<'a> Resolver<'a> {
             // might have made is lost, so the census names the guard rather
             // than reading it as a clean miss.
             if !rest.is_empty()
-                && (self.scope.opacity.bare_or_dotted_heads_unknowable() || head_staled)
+                && (open_may_supply || head_staled)
                 && matches!(
                     self.out.resolutions.get(&first.fcs_range()),
                     Some(Resolution::Deferred(_)) | None
@@ -5962,22 +5968,23 @@ impl<'a> Resolver<'a> {
     /// expression path ([`resolve_long_ident`](Self::resolve_long_ident)): an opaque
     /// or `open type` open could supply the head `Color` as an unmodelled
     /// module/type/value that out-ranks the type for the qualifier, so defer while
-    /// one is in scope.
+    /// one that may is in scope ([`Self::open_may_supply_type_path`]).
     ///
     /// Returns whether the head, though it commits no resolution, certainly
     /// resolves to a case that binds its arguments
     /// ([`Self::namesake_declined_case_head_binds`]); `false` whenever it
     /// commits one, as the caller reads that from the resolutions.
     pub(super) fn record_qualified_case_pattern(&mut self, segs: &[SyntaxToken]) -> bool {
-        if self.scope.opacity.any() {
-            // Enumerable project-module opens are checked against the head
-            // instead (a pattern head is never a value, so no value test).
-            if matches!(split_root(segs), Ok((Rooting::Relative, _))) {
-                let written: Vec<String> = segs.iter().map(|t| id_text(t).to_string()).collect();
-                if let Some(id) = self.type_qualified_case_past_project_opens(&written) {
-                    self.record_qualified_item(segs, id);
-                    return false;
-                }
+        let written: Vec<String> = segs.iter().map(|t| id_text(t).to_string()).collect();
+        if self.open_may_supply_type_path(&written) {
+            // A project type's name is checked against what enumerable
+            // project-module opens bring (a pattern head is never a value, so
+            // no value test).
+            if matches!(split_root(segs), Ok((Rooting::Relative, _)))
+                && let Some(id) = self.type_qualified_case_past_project_opens(&written)
+            {
+                self.record_qualified_item(segs, id);
+                return false;
             }
             // A definite decline by a named gate, so the census says so.
             self.record_path_decline(segs, DeclineSite::pre_walk(DeclineCause::OpaqueOpen));
@@ -6011,7 +6018,6 @@ impl<'a> Resolver<'a> {
         if segs.len() >= 2 {
             // A leading `global` was deferred above, so `segs` here is an ordinary
             // (unrooted) qualified path.
-            let written: Vec<String> = segs.iter().map(|t| id_text(t).to_string()).collect();
             // Signature screen (project side), the pattern-position twin
             // of the expression gate: a possibly-signature-exposed reading
             // outranks the cross-file case candidate, so defer — with the
@@ -6383,9 +6389,10 @@ impl<'a> Resolver<'a> {
 
     /// The earlier-file case a two-segment `Type.Case` reads as while the only
     /// opens that make dotted heads opaque are enumerable project modules
-    /// ([`DottedOpacity`](super::state::DottedOpacity)) — the one channel that
-    /// may resolve past them, since it can check the head against everything
-    /// they bring.
+    /// ([`DottedOpacity`](super::state::DottedOpacity)). Every other channel
+    /// that reads past them needs a head the project declares nowhere
+    /// ([`Self::open_may_supply_expression`]); this one's is a project type, so
+    /// it checks the head against everything they bring.
     ///
     /// The case is found by the same tiered walk as every type-qualified case
     /// ([`Self::cross_file_type_case_located`]), and committed only when
@@ -6541,6 +6548,7 @@ impl<'a> Resolver<'a> {
                 leaf,
                 false,
                 shadow_at,
+                |_| Some(true),
             ) {
                 TieredResolution::Resolved { payload, .. } => (Some(payload), None),
                 TieredResolution::ShadowDeferred(site) => (None, Some(site)),
@@ -6555,7 +6563,7 @@ impl<'a> Resolver<'a> {
                 ),
             };
         }
-        match self.resolve_assembly_path_tiered(leaf, false, shadow_at) {
+        match self.resolve_assembly_path_tiered(leaf, false, shadow_at, |_| Some(true)) {
             TieredResolution::Resolved { payload, .. } => (Some(payload), None),
             TieredResolution::ShadowDeferred(site) => (None, Some(site)),
             // Nothing resolves or shadows the head: no guard declined it.

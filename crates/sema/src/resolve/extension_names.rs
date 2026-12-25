@@ -35,7 +35,7 @@
 use crate::FcsRange as _;
 use borzoi_assembly::op_name::compile_op_name;
 use borzoi_cst::syntax::{
-    AstNode, AttributeList, MemberDefn, Pat, SyntaxKind, SyntaxNode, TextRange, TypeDefn,
+    AstNode, AttributeList, MemberDefn, Pat, SyntaxKind, SyntaxNode, TextRange, TextSize, TypeDefn,
     TypeDefnRepr,
 };
 
@@ -286,6 +286,9 @@ pub(crate) struct Damage {
     /// Whether a damaged region spells `open`: FCS may recover an `open` our
     /// parser dropped, bringing a namespace's extensions into scope.
     pub(crate) opens: bool,
+    /// Whether FCS may read a module or a type our tree does not show
+    /// ([`SyntaxRecovery::declarations_read_before`]).
+    pub(crate) declares: bool,
 }
 
 /// The keywords without one of which text declares no member: every member
@@ -305,14 +308,19 @@ const MEMBER_KEYWORDS: [&str; 10] = [
 ];
 
 /// The [`Damage`] of the file rooted at `root` under `recovery`, or `None`
-/// when it parsed clean. A reading that kept no errors
-/// ([`SyntaxRecovery::Unretained`]) shows no region, so it may declare and
-/// open anything.
+/// when it parsed clean. A reading that says nothing of the build's own parse
+/// ([`SyntaxRecovery::Unretained`], [`SyntaxRecovery::Guessed`]) shows no
+/// region, so any extension may be named there and anything opened.
 pub(crate) fn damage(root: &SyntaxNode, recovery: &SyntaxRecovery) -> Option<Damage> {
-    if matches!(recovery, SyntaxRecovery::Unretained) {
+    let declares = !recovery.declarations_read_before(TextSize::new(u32::MAX));
+    if matches!(
+        recovery,
+        SyntaxRecovery::Unretained | SyntaxRecovery::Guessed(_)
+    ) {
         return Some(Damage {
             names: ExtensionNames::Unknowable(NamesUnknowable::Recovered),
             opens: true,
+            declares,
         });
     }
     let regions = recovery.damaged_regions(root)?;
@@ -356,7 +364,11 @@ pub(crate) fn damage(root: &SyntaxNode, recovery: &SyntaxRecovery) -> Option<Dam
     } else {
         spelled_names(read)
     };
-    Some(Damage { names, opens })
+    Some(Damage {
+        names,
+        opens,
+        declares,
+    })
 }
 
 /// Whether a damaged region's token stops the reading: an attribute list or
@@ -987,10 +999,11 @@ type T with
     /// token of the damaged regions into the name sets while it looks for a
     /// member keyword, and discards them when there is none.
     fn reference_damage(root: &SyntaxNode, recovery: &SyntaxRecovery) -> Option<Damage> {
-        if matches!(recovery, SyntaxRecovery::Unretained) {
+        if let SyntaxRecovery::Unretained | SyntaxRecovery::Guessed(_) = recovery {
             return Some(Damage {
                 names: ExtensionNames::Unknowable(NamesUnknowable::Recovered),
                 opens: true,
+                declares: !matches!(recovery, SyntaxRecovery::Guessed(spans) if spans.is_empty()),
             });
         }
         let regions = recovery.damaged_regions(root)?;
@@ -1050,7 +1063,11 @@ type T with
         if !declares_members && names.unknowable().is_none() {
             names = ExtensionNames::default();
         }
-        Some(Damage { names, opens })
+        Some(Damage {
+            names,
+            opens,
+            declares: true,
+        })
     }
 
     /// A closed grid of damaged declarations: every sequence of three

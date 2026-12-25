@@ -110,6 +110,8 @@ mod namespace_value_grid;
 mod open_member_order;
 mod open_shortening_matrix;
 mod open_trace_path;
+mod opened_module_damage_grid;
+mod opened_module_head_grid;
 mod operator_name_diff;
 mod overload_corpus_diff;
 mod overloads_oracle;

@@ -71,13 +71,13 @@
 
 use std::path::PathBuf;
 
+use crate::common::resolve_clean_project as resolve_project;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_oracle_harness::manifest::Manifest;
 use borzoi_sema::{
     ProjectItems, Resolution, ResolvedFile, ResolvedProject, SyntaxRecovery, resolve_file,
-    resolve_project,
 };
 
 use crate::common::{FileUses, fixture_file, invoke_fcs_dump_project, parse_fcs_uses_project};

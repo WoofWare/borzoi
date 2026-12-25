@@ -18,10 +18,11 @@
 //! Mirrors the same-file `resolve_active_patterns.rs` split tests and the
 //! cross-file style of `resolve_cross_file_cases.rs`.
 
+use crate::common::resolve_clean_project as resolve_project;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
-use borzoi_sema::{AssemblyEnv, DefKind, Resolution, resolve_project};
+use borzoi_sema::{AssemblyEnv, DefKind, Resolution};
 
 fn impl_file(src: &str) -> ImplFile {
     let p = parse(src);

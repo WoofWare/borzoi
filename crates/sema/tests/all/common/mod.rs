@@ -2869,6 +2869,30 @@ pub fn ensure_case_attr_fixture_built(fsharp: &str) -> &'static Path {
         .as_path()
 }
 
+/// Build the **opened-module rival** fixture
+/// (`tests/fixtures/opened_module_rival_env`,
+/// `SemaOpenedModuleRivalFixture.dll`) once per test binary from `fsharp`,
+/// which becomes its `Generated.fs`, and return its `.dll` path. Its source is
+/// `opened_module_head_grid`'s, so the fixture and the probes written against
+/// it cannot drift apart.
+pub fn ensure_opened_module_rival_built(fsharp: &str) -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/opened_module_rival_env");
+            let mut builds = lock_fixture_builds();
+            std::fs::write(project.join("Generated.fs"), fsharp).expect("write Generated.fs");
+            builds.dotnet_build(&project, "dotnet build opened-module rival fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaOpenedModuleRivalFixture.dll")
+        })
+        .as_path()
+}
+
 /// Build the **member-hiding** corpus (`tests/fixtures/member_hiding`) once per
 /// test binary and return its `.dll` path, writing `csharp` as its `Generated.cs`
 /// first.
@@ -3678,6 +3702,28 @@ pub fn constrained_fixture_env() -> &'static borzoi_sema::AssemblyEnv {
         ];
         borzoi_sema::AssemblyEnv::from_views(&views).expect("build AssemblyEnv")
     })
+}
+
+/// The fold of `files`, implementation files whose caller checked that they
+/// parsed without an error, as the LSP folds such files.
+/// [`borzoi_sema::resolve_project`] is given no parse, so it takes every file
+/// for one the parser may have recovered from, and past an `open` of a module
+/// of theirs a later file then answers fewer names.
+pub fn resolve_clean_project(
+    files: &[borzoi_cst::syntax::ImplFile],
+    env: &borzoi_sema::AssemblyEnv,
+) -> borzoi_sema::ResolvedProject {
+    use borzoi_sema::{ProjectFile, SourceFile, SyntaxRecovery};
+    let sources: Vec<SourceFile> = files.iter().cloned().map(SourceFile::Impl).collect();
+    let paths: Vec<PathBuf> = (0..files.len())
+        .map(|i| PathBuf::from(format!("File{i}.fs")))
+        .collect();
+    let project: Vec<ProjectFile> = borzoi_sema::qualified_names(&sources, &paths)
+        .into_iter()
+        .zip(sources)
+        .map(|(qnof, file)| ProjectFile::new(file, qnof, SyntaxRecovery::Reported([].into())))
+        .collect();
+    borzoi_sema::resolve_project_files(&project, env)
 }
 
 /// An env with no assemblies, shared by every case that resolves against

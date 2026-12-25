@@ -41,16 +41,18 @@ pub(super) struct DottedOpacity {
     /// fragment in the file being walked, no referenced-assembly half under
     /// the same path. What such a module puts in scope is exactly what the
     /// earlier files' indices list for it and its `[<AutoOpen>]`
-    /// descendants, so a channel that checks a head against those lists
-    /// ([`Resolver::opened_project_modules_leave_head`]) may resolve through
-    /// them; every other channel treats them as opaque.
+    /// descendants, and it holds no value the scope has no entry for. So a
+    /// lookup that asks whether the project could supply its head
+    /// ([`Resolver::open_may_supply_expression`],
+    /// [`Resolver::open_may_supply_type_path`]), or checks the head against
+    /// those lists ([`Resolver::opened_project_modules_leave_head`]), may
+    /// read past them.
     project_modules: Vec<Vec<String>>,
 }
 
 impl DottedOpacity {
     /// Whether any open in scope could supply a dotted head the walk does not
-    /// model — the conservative reading every channel but the type-qualified
-    /// case takes.
+    /// model, asked of no head in particular.
     pub(super) fn any(&self) -> bool {
         self.other || !self.project_modules.is_empty()
     }
@@ -643,6 +645,7 @@ impl<T> AssemblyPath<T> {
 /// entry back to its source token's range and applies it; the attribute
 /// resolution (EX-3 §2(d)) reads `leaf` — the type the whole path names — to
 /// key its verdict.
+#[derive(PartialEq)]
 pub(super) struct TypePathReading {
     /// `(segment index, resolution)` — records keyed by index into the source
     /// segment names (a namespace-qualifier or unresolvable-tail segment is

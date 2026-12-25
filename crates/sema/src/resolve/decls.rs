@@ -500,6 +500,14 @@ impl<'a> Resolver<'a> {
                 ));
             return;
         }
+        // A nested module's declarations come through here one by one.
+        let read_through = match decl {
+            ModuleDecl::NestedModule(nm) => nm.syntax().text_range().start(),
+            _ => decl.syntax().text_range().end(),
+        };
+        if !self.declarations_read_through(read_through) {
+            self.scope.opacity.distrust_project_modules();
+        }
         match decl {
             ModuleDecl::Expr(e) => {
                 if let Some(expr) = e.expr() {
@@ -1329,12 +1337,10 @@ impl<'a> Resolver<'a> {
                     // readings bind no assembly path themselves, but a name they
                     // shadow must veto a lower-tier assembly binding
                     // (`Occupied` → defer) at its true priority — so the
-                    // (filtered) group always enters `imports`. (For a project
-                    // module that veto is currently redundant — the module
-                    // interpretation sets `dotted_opacity` over the same
-                    // scope, deferring every dotted head — but the walker's view
-                    // must stay complete for the day that blanket is refined;
-                    // `project_module_open_does_not_leak_a_root_assembly_type`
+                    // (filtered) group always enters `imports`. (Over a project
+                    // module a namespace reading, kept or dropped, also makes
+                    // `dotted_opacity` opaque below, so no walk reads past the
+                    // open; `project_module_open_does_not_leak_a_root_assembly_type`
                     // pins the soundness either way.)
                     let raw_project_module = !path.is_empty() && self.is_project_module_path(&path);
                     let mut unmodelled = false;
@@ -1415,6 +1421,13 @@ impl<'a> Resolver<'a> {
                             _ => None,
                         })
                         .collect();
+                    // FCS opens a namespace this filter drops all the same, so
+                    // with one dropped the `open` may bring any name.
+                    let drops_a_reading = readings.len()
+                        < interps
+                            .iter()
+                            .filter(|i| matches!(i, OpenInterpretation::Reading(_)))
+                            .count();
                     if !readings.is_empty() {
                         self.scope.imports.push(OpenGroup {
                             entered: Entered::Open {
@@ -1802,7 +1815,7 @@ impl<'a> Resolver<'a> {
                         // *before* enumerating its `let`s so an earlier open's
                         // same-named value is shadowed (FCS: the latest open
                         // wins). It may also hold submodules/types we do not
-                        // model, so dotted heads through it stay conservative
+                        // model, so a dotted head it may supply declines
                         // (`dotted_opacity`).
                         if has_project_module {
                             // The opaque-marker arm of the provenance split
@@ -1837,9 +1850,14 @@ impl<'a> Resolver<'a> {
                                     false,
                                     false,
                                 ));
+                            // What a namespace the `open` also names holds,
+                            // FCS opens with the module, and the module's names
+                            // do not list it.
                             if !resolved_alias
                                 && !has_assembly_module
                                 && !assembly_ns_applies
+                                && !drops_a_reading
+                                && self.declarations_read_through(open.syntax().text_range().end())
                                 && self.project_module_names_enumerable(gp)
                             {
                                 self.scope.opacity.add_dotted_project_module(gp.clone());

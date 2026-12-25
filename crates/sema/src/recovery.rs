@@ -48,6 +48,13 @@ pub enum SyntaxRecovery {
     /// Exactly the spans of the [`Parse::recovery_errors`]. Empty **proves**
     /// the file parsed with no recovery: the tree is the one FCS builds.
     Reported(Arc<[TextRange]>),
+    /// The spans of a parse at a **guessed** language version, where a version
+    /// the build may check at reports others
+    /// ([`of_guessed_version`](Self::of_guessed_version)). Of the build's own
+    /// parse they prove no more than [`Unretained`](Self::Unretained), and
+    /// every question about it is answered as there. They do say how the tree
+    /// at hand was read ([`declarations_read_before`](Self::declarations_read_before)).
+    Guessed(Arc<[TextRange]>),
     /// The parse's errors were not kept, so no declaration in this file can be
     /// shown to have parsed cleanly.
     Unretained,
@@ -98,7 +105,8 @@ impl SyntaxRecovery {
     /// nested-type FS0058 fires at F# 10 and is silent below, a nullness
     /// annotation is a recovery below F# 9, and strict indentation reshapes
     /// offside code across F# 8. Reading the guess's empty error list as proof
-    /// would license exactly the commitment this type exists to withhold.
+    /// would license exactly the commitment this type exists to withhold, so
+    /// where the version decides, the reading is [`Guessed`](Self::Guessed).
     ///
     /// So the source is asked whether its tree and its recovery diagnostics
     /// depend on the version across every version the real build may check at
@@ -119,7 +127,7 @@ impl SyntaxRecovery {
     /// as [`of`](Self::of) reads none: `#elif` is an error at F# 10 and silent
     /// at preview, over the same tree either way. Few files depend on the
     /// version otherwise, which is what makes this a per-file question rather
-    /// than a blanket [`Unretained`](Self::Unretained) for every guessed
+    /// than a blanket [`Guessed`](Self::Guessed) for every guessed
     /// version: an orphan buffer is always a guess, so a blanket answer would
     /// withhold every annotation from every one of them.
     pub fn of_guessed_version(
@@ -130,11 +138,12 @@ impl SyntaxRecovery {
         compiler_floor: LanguageVersion,
     ) -> Self {
         let versions = parse.lang.min(compiler_floor)..=LanguageVersion::MAX;
-        if borzoi_cst::parser::diagnostics_are_invariant_over(source, symbols, file_kind, versions)
-        {
-            SyntaxRecovery::of(parse)
-        } else {
-            SyntaxRecovery::Unretained
+        let invariant = borzoi_cst::parser::diagnostics_are_invariant_over(
+            source, symbols, file_kind, versions,
+        );
+        match SyntaxRecovery::of(parse) {
+            SyntaxRecovery::Reported(spans) if !invariant => SyntaxRecovery::Guessed(spans),
+            reading => reading,
         }
     }
 
@@ -142,9 +151,11 @@ impl SyntaxRecovery {
     ///
     /// [`declaration_is_intact`](Self::declaration_is_intact) has exactly one
     /// consumer — the annotation gate in `infer` — so a handler that stops at
-    /// resolution reads this value not at all, and asking
+    /// resolving one file reads this value not at all, and asking
     /// [`of_guessed_version`](Self::of_guessed_version) there would buy its two
-    /// extra parses per request for an answer nobody looks at.
+    /// extra parses per request for an answer nobody looks at. A project's fold
+    /// needs each file's own reading: past an `open` of a project module,
+    /// resolution asks whether every declaration so far was parsed.
     ///
     /// [`Unretained`](Self::Unretained) rather than [`of`](Self::of) because the
     /// two differ only if inference is later added to such a path, and there the
@@ -164,7 +175,7 @@ impl SyntaxRecovery {
     /// cannot change how anything before it parsed.
     pub fn clean_through(&self, node: &SyntaxNode) -> bool {
         match self {
-            SyntaxRecovery::Unretained => false,
+            SyntaxRecovery::Unretained | SyntaxRecovery::Guessed(_) => false,
             SyntaxRecovery::Reported(spans) => {
                 let end = node.text_range().end();
                 spans.iter().all(|span| span.start() >= end)
@@ -229,8 +240,25 @@ impl SyntaxRecovery {
     /// than with a node.
     pub fn clean_before(&self, offset: TextSize) -> bool {
         match self {
-            SyntaxRecovery::Unretained => false,
+            SyntaxRecovery::Unretained | SyntaxRecovery::Guessed(_) => false,
             SyntaxRecovery::Reported(spans) => spans.iter().all(|span| span.start() >= offset),
+        }
+    }
+
+    /// Whether the tree shows every module and type the text before `offset`
+    /// declares, as whichever version the build checks at reads it: the parse
+    /// that built the tree recovered from nothing before it.
+    ///
+    /// A guessed version's parse will do, unlike for [`Self::clean_before`]. A
+    /// declaration is spelled by its keyword, and a parse with no recovery
+    /// read every such keyword as one, so a version that rejects the text
+    /// reads no declaration that this tree lacks.
+    pub fn declarations_read_before(&self, offset: TextSize) -> bool {
+        match self {
+            SyntaxRecovery::Unretained => false,
+            SyntaxRecovery::Reported(spans) | SyntaxRecovery::Guessed(spans) => {
+                spans.iter().all(|span| span.start() >= offset)
+            }
         }
     }
 
@@ -245,7 +273,7 @@ impl SyntaxRecovery {
     /// untrustworthy.
     pub fn declaration_is_intact(&self, node: &SyntaxNode) -> bool {
         let spans = match self {
-            SyntaxRecovery::Unretained => return false,
+            SyntaxRecovery::Unretained | SyntaxRecovery::Guessed(_) => return false,
             // The overwhelmingly common case, and the reason this is affordable
             // to ask per annotation node: a file that parsed clean answers
             // without touching the tree at all.
@@ -292,7 +320,7 @@ impl SyntaxRecovery {
     /// from the start of the declaration before *that* (recovery can hoist a
     /// declaration's junk into a fresh sibling node, which then holds the
     /// error) to the end of its recovery extent. `None` for a clean parse; the
-    /// whole file for a reading that kept no spans.
+    /// whole file for a reading that says nothing of the build's own parse.
     ///
     /// The regions come back sorted, disjoint and non-adjacent. Linear in the
     /// file, however many errors there are: spans are taken in order against
@@ -301,7 +329,9 @@ impl SyntaxRecovery {
     /// to the declaration before it stops at the previous region.
     pub(crate) fn damaged_regions(&self, root: &SyntaxNode) -> Option<Vec<TextRange>> {
         let spans = match self {
-            SyntaxRecovery::Unretained => return Some(vec![root.text_range()]),
+            SyntaxRecovery::Unretained | SyntaxRecovery::Guessed(_) => {
+                return Some(vec![root.text_range()]);
+            }
             SyntaxRecovery::Reported(spans) if spans.is_empty() => return None,
             SyntaxRecovery::Reported(spans) => spans,
         };

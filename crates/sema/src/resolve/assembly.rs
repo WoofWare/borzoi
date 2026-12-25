@@ -1051,6 +1051,18 @@ impl<'a> Resolver<'a> {
     ///   under-resolves;
     /// - nothing at all → [`TieredResolution::NoMatch`].
     ///
+    /// The ladder is not FCS's order throughout (#1778). FCS reads the
+    /// implicit opens and the root in reference order and the enclosing
+    /// namespace after both. In an expression it searches every module of the
+    /// head's name before any type of it, whichever scope brings either; in a
+    /// type's path or a pattern it searches the latest type of the name, and
+    /// no other type, before any module. Where a project module is open the
+    /// walk answers only what no such order can change
+    /// ([`super::opened_modules`]): it reads on past a reading that resolves
+    /// the path, and defers if another scope resolves it differently, or may.
+    /// The exception is the latest explicit `open` with a type of the name in
+    /// a type's path or a pattern, which is what FCS reads first there.
+    ///
     /// This is the one place the precedence walk lives; both the *type* path
     /// ([`Self::resolve_type_path`]) and the *value/member* path
     /// ([`Self::resolve_long_ident`]) call it, passing their own leaf
@@ -1090,17 +1102,24 @@ impl<'a> Resolver<'a> {
     /// fallback reading is held it already outranks anything at or below the
     /// current tier — shadow risk included — so the verdict is not consulted
     /// again.
-    pub(super) fn resolve_assembly_path_tiered<R>(
+    ///
+    /// `type_goes_first` — in a type's path or a pattern, whether the reading
+    /// takes the path's first name for a **type** (`None` when it does not say),
+    /// which FCS then reads before any module or namespace of the name;
+    /// `Some(false)` throughout an expression, where no type goes first.
+    pub(super) fn resolve_assembly_path_tiered<R: PartialEq>(
         &self,
         records: impl Fn(PathKey<'_>) -> AssemblyPath<R>,
         as_written_vetoes_opens: bool,
         shadow_at: impl Fn(PrefixRef<'_>) -> ShadowVeto,
+        type_goes_first: impl Fn(&R) -> Option<bool>,
     ) -> TieredResolution<R> {
         self.resolve_assembly_path_over(
             self.contributors_in_order().map(|c| (c.kind(), c.prefix)),
             records,
             as_written_vetoes_opens,
             shadow_at,
+            type_goes_first,
         )
     }
 
@@ -1114,12 +1133,13 @@ impl<'a> Resolver<'a> {
     /// `prefixes` must keep the full priority sequence's order (it may skip
     /// contributors, as the manifest veto's skips the implicit opens), or the
     /// tier ordering the verdicts assume does not hold.
-    pub(super) fn resolve_assembly_path_over<'p, R>(
+    pub(super) fn resolve_assembly_path_over<'p, R: PartialEq>(
         &self,
         prefixes: impl Iterator<Item = (ContributorKind, PrefixRef<'p>)>,
         records: impl Fn(PathKey<'_>) -> AssemblyPath<R>,
         as_written_vetoes_opens: bool,
         shadow_at: impl Fn(PrefixRef<'_>) -> ShadowVeto,
+        type_goes_first: impl Fn(&R) -> Option<bool>,
     ) -> TieredResolution<R> {
         // The veto's root reading is held and consumed when the walk reaches the
         // ROOT tier (the final, empty prefix), instead of recomputing it —
@@ -1143,9 +1163,23 @@ impl<'a> Resolver<'a> {
         // current tier — shadow risk included — so the verdict is not
         // consulted once a fallback has been seen.
         let mut fallback: Option<(R, ContributorKind)> = None;
+        // With a project module open, the reading that resolves the path is
+        // held until no lower one is seen to contest it, and a partial reading
+        // stands only alone. A partial one that may take the first name for a
+        // type contests one that does, since FCS reads only the latest.
+        let uncontested_only = self.scope.opacity.enumerable_project_module_open();
+        let mut owner: Option<(R, ContributorKind)> = None;
+        let mut partial_type: Option<ContributorKind> = None;
+        let contested = |tier| {
+            TieredResolution::ShadowDeferred(DeclineSite {
+                cause: DeclineCause::ContestedRooting,
+                tier,
+            })
+        };
+        let mut rival_fallback: Option<ContributorKind> = None;
 
         for (tier, prefix) in prefixes {
-            let veto = if fallback.is_none() {
+            let veto = if fallback.is_none() || uncontested_only {
                 shadow_at(prefix)
             } else {
                 ShadowVeto::None
@@ -1167,11 +1201,34 @@ impl<'a> Resolver<'a> {
             // variants that are not declines.
             let declining = reading.decline_cause();
             match reading {
-                AssemblyPath::Resolved { payload, owns_path } => {
-                    if owns_path {
-                        return TieredResolution::Resolved { payload, tier };
+                AssemblyPath::Resolved {
+                    payload,
+                    owns_path: true,
+                } => {
+                    let is_read_first = tier == ContributorKind::ExplicitOpen
+                        && partial_type.is_none()
+                        && type_goes_first(&payload) == Some(true);
+                    match &owner {
+                        None if !uncontested_only || is_read_first => {
+                            return TieredResolution::Resolved { payload, tier };
+                        }
+                        None => owner = Some((payload, tier)),
+                        Some((first, _)) if *first == payload => {}
+                        Some(_) => return contested(tier),
                     }
-                    fallback.get_or_insert((payload, tier));
+                }
+                AssemblyPath::Resolved {
+                    payload,
+                    owns_path: false,
+                } => {
+                    if type_goes_first(&payload) != Some(false) {
+                        partial_type = partial_type.or(Some(tier));
+                    }
+                    match &fallback {
+                        None => fallback = Some((payload, tier)),
+                        Some((first, _)) if *first == payload => {}
+                        Some(_) => rival_fallback = rival_fallback.or(Some(tier)),
+                    }
                 }
                 // A generic-abbreviation reading defers, like a project shadow —
                 // but only once *reached in priority order*. The preemptive
@@ -1193,9 +1250,14 @@ impl<'a> Resolver<'a> {
                 AssemblyPath::NoMatch => {}
             }
         }
-        match fallback {
-            Some((payload, tier)) => TieredResolution::Resolved { payload, tier },
-            None => TieredResolution::NoMatch,
+        match (owner, fallback, rival_fallback) {
+            (Some((payload, tier)), _, _) => match partial_type {
+                Some(rival) if type_goes_first(&payload) != Some(false) => contested(rival),
+                _ => TieredResolution::Resolved { payload, tier },
+            },
+            (None, Some(_), Some(tier)) if uncontested_only => contested(tier),
+            (None, Some((payload, tier)), _) => TieredResolution::Resolved { payload, tier },
+            (None, None, _) => TieredResolution::NoMatch,
         }
     }
 

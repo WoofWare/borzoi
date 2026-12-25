@@ -25,12 +25,12 @@
 //! access-restricted members, operator names, `inherit`, unindexable
 //! augmentations) defer — sound, never a wrong target.
 
+use crate::common::resolve_clean_project as resolve_project;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{
     AssemblyEnv, ProjectItems, Resolution, ResolvedFile, SyntaxRecovery, resolve_file,
-    resolve_project,
 };
 
 fn resolve(src: &str) -> ResolvedFile {

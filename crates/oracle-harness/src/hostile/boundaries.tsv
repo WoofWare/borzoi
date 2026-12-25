@@ -458,6 +458,8 @@ crates/sema/tests/all/namespace_fold_matrix.rs	pending	3
 crates/sema/tests/all/namespace_value_grid.rs	pending	3
 crates/sema/tests/all/open_shortening_matrix.rs	pending	3
 crates/sema/tests/all/open_trace_path.rs	not-applicable	a closed table of the four rootings of an open's target (the global marker, none, the escaped ``global``, the bare marker) crossed with the target's type shape, pinning the path the diagnostic trace records; the marker's spellings are the whole domain, and how the identifiers past it are spelled is id_text's, which the resolution harnesses grade
+crates/sema/tests/all/opened_module_damage_grid.rs	not-applicable	a closed table of broken F# text: every prefix, cut at a token, of a fixed list of declarations, at each of seven places of a project whose later declarations the text may hide, in both orders of those declarations, each held to FCS's own recovery of it; the text is F# a parser recovers from, which no hostile kind holds, and every name in it is the table's own
+crates/sema/tests/all/opened_module_head_grid.rs	not-applicable	a closed table of projects that open one of their own modules: every kind of declaration at every place of the project that can hold it, every way of declaring and opening the module, and every kind of declaration of a referenced library's namespace, each under the heads of dotted_head_order_grid's corpus and a fixed list of FSharp.Core and BCL names, each held to FCS and to the same file without the open; the names and the places are the table's own dimensions, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/overload_corpus_diff.rs	pending	3
 crates/sema/tests/all/project_half_matrix.rs	pending	3
 crates/sema/tests/all/record_label_gen_diff.rs	pending	3

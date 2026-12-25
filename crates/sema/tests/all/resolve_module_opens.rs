@@ -7,19 +7,24 @@
 //! - a bare use after `open Shared` resolves to `Shared`'s value;
 //! - opens and locals interleave by source order, latest wins (rows a/b);
 //! - a *dotted* head through the open (`Sub.bar`, naming a submodule we do not
-//!   model) stays conservative — it defers, never mis-resolves;
+//!   model) stays conservative — it defers, never mis-resolves — while one the
+//!   project declares nowhere (`List.map`) answers as it does without the open;
 //! - the same holds across Compile-order files (`resolve_project`);
 //! - opened entries do **not** leak into a sibling block (opens are per-block).
 //!
 //! Identifiers avoid appearing as substrings of F# keywords so the
 //! `nth`-occurrence needle lands on the intended token.
 
+use std::sync::OnceLock;
+
+use crate::common::resolve_clean_project as resolve_project;
+use crate::common::{ensure_fsharp_core_dll, ensure_system_runtime_dll};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{
     AssemblyEnv, ProjectItems, Resolution, ResolvedFile, SyntaxRecovery, resolve_file,
-    resolve_project,
+    resolve_project_files,
 };
 
 fn resolve(src: &str) -> ResolvedFile {
@@ -188,6 +193,172 @@ fn dotted_head_through_open_module_does_not_mis_route_cross_file() {
                 "use at {range:?} mis-routed to file0 (cross-file collision)"
             );
         }
+    }
+}
+
+/// FSharp.Core and the parts of the BCL that hold `DateTime` and `Console`.
+fn console_env() -> &'static AssemblyEnv {
+    static ENV: OnceLock<AssemblyEnv> = OnceLock::new();
+    ENV.get_or_init(|| {
+        let core = ensure_fsharp_core_dll();
+        let runtime = ensure_system_runtime_dll();
+        let console = runtime.with_file_name("System.Console.dll");
+        crate::unmodelled_contributor_grid::env_of(&[&core, &runtime, &console])
+    })
+}
+
+/// What the last of `files` commits to at the `n`th `needle` in it.
+fn assembly_answer(files: &[(&str, &str)], needle: &str, n: usize) -> Option<Resolution> {
+    let project = resolve_project_files(&crate::resolve_signatures::project(files), console_env());
+    let last = files.len() - 1;
+    project
+        .file(last)
+        .resolution_at(nth(files[last].1, needle, n))
+        .filter(|res| {
+            matches!(
+                res,
+                Resolution::Entity(_) | Resolution::Member { .. } | Resolution::UnionCase { .. }
+            )
+        })
+}
+
+/// An `open` of one of the project's own modules leaves the names the
+/// referenced assemblies supply answered (#1981), as they are without it,
+/// however the module is declared and opened and in every position a name is
+/// written in. `opened_module_head_grid` holds this to FCS.
+#[test]
+fn an_opened_project_module_leaves_assembly_names_answered() {
+    let uses = "let now = DateTime.UtcNow\nlet same = [1] |> List.map id\n\
+                let print () = Console.WriteLine \"x\"\nlet date (d : DateTime) = d\n\
+                let some o = match o with Option.Some v -> v | None -> 0\n";
+    for (lib, before, open, after) in [
+        (
+            "module Lib\nlet answer = 42\n",
+            "open System\n",
+            "open Lib",
+            "",
+        ),
+        (
+            "module Lib\nlet answer = 42\n",
+            "",
+            "open Lib",
+            "open System\n",
+        ),
+        (
+            "module Lib\ntype Answer = { Value : int }\n",
+            "open System\n",
+            "open Lib",
+            "",
+        ),
+        (
+            "module Acme.Lib\nlet answer = 42\n",
+            "open System\n",
+            "open Acme.Lib",
+            "",
+        ),
+        (
+            "namespace Acme\nmodule Lib =\n    let answer = 42\n",
+            "open System\n",
+            "open Lib",
+            "",
+        ),
+    ] {
+        let program = |open: &str| format!("module Acme.Program\n{before}{open}\n{after}{uses}");
+        for (needle, n) in [
+            ("DateTime.UtcNow", 0),
+            ("DateTime", 0),
+            ("List.map", 0),
+            ("List", 0),
+            ("Console", 0),
+            ("DateTime", 1),
+            ("Option.Some", 0),
+        ] {
+            let without = program(&" ".repeat(open.len()));
+            let expected = assembly_answer(&[("Lib.fs", lib), ("Program.fs", &without)], needle, n);
+            assert!(expected.is_some(), "{needle} without the open");
+            assert_eq!(
+                assembly_answer(
+                    &[("Lib.fs", lib), ("Program.fs", &program(open))],
+                    needle,
+                    n
+                ),
+                expected,
+                "{needle} past {open:?}, with {lib:?}"
+            );
+        }
+    }
+}
+
+/// Where the project declares a thing of the name, in the module opened or in
+/// scope by another route, the file declines rather than answer with the
+/// assembly's.
+#[test]
+fn an_assembly_name_the_project_declares_declines_past_an_opened_module() {
+    let plain = ("Lib.fs", "module Lib\nlet other = 1\n");
+    let earlier: [&[(&str, &str)]; 5] = [
+        &[("Lib.fs", "module Lib\nmodule List =\n    let map = 1\n")],
+        &[(
+            "Lib.fs",
+            "module Lib\n[<AutoOpen>]\nmodule Inner =\n    module List =\n        let map = 1\n",
+        )],
+        &[(
+            "Lib.fs",
+            "module Lib\ntype List() =\n    static member map = 1\n",
+        )],
+        &[
+            (
+                "Prelude.fs",
+                "namespace Acme\n[<AutoOpen>]\nmodule Prelude =\n    module List =\n        let map = 1\n",
+            ),
+            plain,
+        ],
+        // A file with no header is the module of its name.
+        &[("List.fs", "let map = 1\n"), plain],
+    ];
+    for earlier in earlier {
+        let mut files = earlier.to_vec();
+        files.push((
+            "Program.fs",
+            "module Acme.Program\nopen Lib\nlet a = List.map\n",
+        ));
+        for needle in ["List.map", "List"] {
+            assert_eq!(
+                assembly_answer(&files, needle, 0),
+                None,
+                "{needle} after {earlier:?}"
+            );
+        }
+    }
+}
+
+/// A name is read past an opened project module only where the tree shows
+/// everything the earlier files declare. A parse that recovered from nothing
+/// shows it, at a guessed language version too, though that says nothing of
+/// how the build parses the file; one that recovered, or whose errors were
+/// not kept, may not.
+#[test]
+fn an_unread_earlier_file_withholds_names_past_an_opened_module() {
+    let files = [
+        ("Lib.fs", "module Lib\nlet other = 1\n"),
+        ("Program.fs", "module Program\nopen Lib\nlet a = List.map\n"),
+    ];
+    let somewhere = TextRange::new(11.into(), 14.into());
+    for (reading, answers) in [
+        (SyntaxRecovery::Reported([].into()), true),
+        (SyntaxRecovery::Guessed([].into()), true),
+        (SyntaxRecovery::Reported([somewhere].into()), false),
+        (SyntaxRecovery::Guessed([somewhere].into()), false),
+        (SyntaxRecovery::Unretained, false),
+    ] {
+        let mut project = crate::resolve_signatures::project(&files);
+        project[0].recovery = reading.clone();
+        let resolved = resolve_project_files(&project, console_env());
+        let list = resolved.file(1).resolution_at(nth(files[1].1, "List", 0));
+        assert_eq!(
+            matches!(list, Some(Resolution::Entity(_))),
+            answers,
+            "{reading:?}: {list:?}"
+        );
     }
 }
 
