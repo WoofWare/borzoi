@@ -30,6 +30,7 @@ const WRAPPERS: &[(&str, Option<&str>)] = &[
     ("ModuleBindings", None),
     // Its other field is worked out from this one.
     ("ModuleDecls", Some("decls")),
+    ("NamedArgs", None),
     ("Params", None),
     ("PrefixOnly", None),
     ("PrefixOnlyOperator", None),

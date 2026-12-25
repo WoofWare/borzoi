@@ -11,7 +11,7 @@ use borzoi_print::names::{
     Ident, IdentError, LongIdent, OperatorError, PrefixOperatorError, TyparName, TyparNameError,
     ValueName,
 };
-use borzoi_print::tree::{DeclRefusal, InterfaceType, PatRefusal};
+use borzoi_print::tree::{DeclRefusal, NamedType, PatRefusal};
 use borzoi_print::version::{LanguageFeature, V4_6, Version};
 use borzoi_print_wire::{Constructor, Refusal, Why};
 
@@ -113,7 +113,7 @@ fn declarations() -> Vec<Row> {
             "",
             &implements(["", ""]),
             "",
-            of(DuplicateInterface(InterfaceType {
+            of(DuplicateInterface(NamedType {
                 name: interface.clone(),
                 args: Vec::new(),
             })),
@@ -415,6 +415,16 @@ fn unexplained() -> Vec<Row> {
             "Typed.ty.Array.rank",
             of(ArrayRank),
         ),
+        expr(
+            "(MethodApp Null (Named [] [{\"x\" false Null} {\"x\" true Null}]))",
+            "MethodApp.args.Named.named",
+            of(NamedArgs),
+        ),
+        expr(
+            "(New {[\"T\"] []} (List (Named [] [{\"x\" false Null} {\"x\" false Null}])))",
+            "New.args.List.args.Named.named",
+            of(NamedArgs),
+        ),
         Row {
             language: "Preview",
             file: "(NamedModule [] - [\"A\"] (Rec [(Expr Null) (Open [\"x\"])]))".to_owned(),
@@ -583,8 +593,8 @@ reasons! {
     operator: OperatorError { Empty, NotOperatorChar(_), Reserved, InvalidPrefix }
     prefix: PrefixOperatorError { Unnamed, AddressOf, NotAnOperator(_), NotPrefix }
     constructor: Constructor {
-        EntityName, UnionCaseName, ExceptionName, VarName, InfixOperator, ArrayRank, RecDecls,
-        ModuleBindings, LocalBindings, ListComp, StmtExpr, ExprArg, AliasPat,
+        EntityName, UnionCaseName, ExceptionName, VarName, InfixOperator, ArrayRank, NamedArgs,
+        RecDecls, ModuleBindings, LocalBindings, ListComp, StmtExpr, ExprArg, AliasPat,
     }
 }
 
