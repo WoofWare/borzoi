@@ -276,6 +276,13 @@
 //! [`Expected::Unknown`]: each relation FCS would take against it taints what
 //! it touches, where FCS would take it.
 //!
+//! **What is inside a form FCS may not check.** A lambda, an applied union
+//! case, a tuple, an `if` without an `else` and a `while` are related to their
+//! expected type before their parts are checked, and where that fails FCS checks
+//! none of them. Unless the expected type is known to fit the form, the prefix
+//! ends before its parts, and nothing recorded inside is kept, of any kind
+//! ([`Gen::inside`]).
+//!
 //! **The faithful prefix and taint.** A decision ([`Gen::decide`]) is taken
 //! only while the binding's prefix is faithful ([`Scope::complete`]): the
 //! table then holds what FCS's does, but for its *tainted* classes — those a
@@ -531,6 +538,7 @@ pub use extension_scope::GateInput;
 mod facts;
 mod finish;
 mod generalise;
+mod inside;
 mod lambdas;
 mod literals;
 mod members;
@@ -555,6 +563,7 @@ use decide::*;
 use emissions::{EmissionMark, Emissions, Receiver};
 use facts::*;
 use finish::*;
+use inside::*;
 use literals::*;
 use patterns::*;
 use project_types::*;
@@ -605,7 +614,8 @@ pub struct InferredFile {
     incompleteness: Vec<Vec<Incomplete>>,
     /// Each member access's **receiver** type at the access, keyed by the
     /// range of the dot after the receiver — recorded whether or not the
-    /// access resolves. See [`Self::receiver_type_at`].
+    /// access resolves, but not where FCS may not have come to it
+    /// ([`Gen::inside`]). See [`Self::receiver_type_at`].
     receiver_types: HashMap<TextRange, Ty>,
     /// The parameters whose published type is their annotation. See
     /// [`Self::parameter_annotation`].
@@ -921,6 +931,9 @@ pub enum Incomplete {
     /// its domain: FCS reports it and checks nothing further inside the
     /// lambda.
     LambdaParameterMismatch,
+    /// A form FCS checks the inside of only where the type expected of it
+    /// fits, met where inference cannot tell whether it does.
+    UndecidedInside,
     /// A `while` loop: its `unit` type is not modelled.
     While,
     /// An `if` without a final `else`, whose result is `unit`.
