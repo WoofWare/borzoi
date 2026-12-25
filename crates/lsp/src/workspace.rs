@@ -4778,6 +4778,22 @@ mod tests {
             Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded),
             "the verdict names the outer build standing in for an inner one"
         );
+        // And each capability it loses says so (#1180).
+        let deferrals = crate::project_deferral::deferrals(
+            evaluated.evaluation(),
+            crate::project_deferral::FoldOutcome::Unknown,
+        );
+        assert!(!deferrals.is_empty());
+        for deferral in &deferrals {
+            assert!(
+                deferral
+                    .causes()
+                    .recorded()
+                    .iter()
+                    .any(|cause| cause.contains("no inner build of this project could be served")),
+                "{deferral:?}"
+            );
+        }
         assert_eq!(ws.served_tfm_for_project(&proj), ServedTfm::Untrusted);
     }
 

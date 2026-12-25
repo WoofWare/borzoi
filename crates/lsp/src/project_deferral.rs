@@ -639,14 +639,12 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
         } => (parsed, defines),
     };
     // The evaluator's own define causes; the outer-build cause, which it does
-    // not record, is `outer_build_cause`'s.
+    // not record, is `outer_build_cause`'s, for a discard of any kind.
     //
-    // Not claimed: that a discarded inner build is explained. Where the pass
-    // is discarded without `not_an_inner_build` (the TFMs could not be read),
-    // `DefinesUnknown::InnerBuildDiscarded` and
-    // `ReferencesUnknown::InnerBuildDiscarded` carry the reason but nothing
-    // renders it, so both capabilities say no specific cause was recorded.
-    // Rendering it changes the message: #1180.
+    // Not claimed: that a discard is explained where the evaluator doubts the
+    // defines itself and holds the reference list `Uncertain`. Both served
+    // verdicts then carry the evaluator's doubt, not the discard, and the
+    // clauses state only the evaluator's causes.
     let define_causes: &[DefineConstantsUncertaintyCause] = match defines {
         Verdict::Unknown(DefinesUnknown::Evaluation(causes)) => causes,
         Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded) | Verdict::Certain(_) => &[],
@@ -995,28 +993,62 @@ pub fn deferral_message(project: &Path, deferrals: &[Deferral]) -> Option<String
     Some(format!("{name}: {body}"))
 }
 
-/// The reason an evaluation is not an inner build, when it is one.
+/// Why the evaluation served is pass 1 in place of an inner build, when it is
+/// and a served verdict says so.
 ///
 /// `workspace::discarded_inner_build` raises the uncertainty flags directly and
 /// records no evaluator cause — a document that opts `TargetFramework` out of
 /// the globals decides every `'$(TargetFramework)' == …` gate perfectly cleanly,
-/// so there is nothing to diagnose. The reason is nonetheless known exactly, and
-/// it explains *both* capabilities this evaluation loses.
+/// so there is nothing to diagnose. The reason is nonetheless known, and it
+/// explains *both* capabilities this evaluation loses.
 ///
-/// Phrased around the **unhonoured TFM selection**, not around multi-targeting:
-/// the trigger is `<Project TreatAsLocalProperty="TargetFramework">` overwriting
-/// the TFM we seed, which a *single*-target project can do just as well. Saying
-/// "this project multi-targets" there would be a confidently wrong explanation,
+/// Where `not_an_inner_build` is set it is known exactly, and phrased around
+/// the **unhonoured TFM selection**, not around multi-targeting: the trigger is
+/// `<Project TreatAsLocalProperty="TargetFramework">` overwriting the TFM we
+/// seed, which a *single*-target project can do just as well. Saying "this
+/// project multi-targets" there would be a confidently wrong explanation,
 /// which is worse than the stated absence it replaced.
+///
+/// Otherwise the pass was discarded because the project's target frameworks
+/// could not be read, or the seeded pass failed to parse, and the sentence
+/// names both, as nothing here says which; pass 1 then *may* be the outer
+/// build (where the TFMs could not be read, there may be one build only),
+/// so the sentence says no more. It is read from the served verdicts, so it
+/// is stated only where one of them is `InnerBuildDiscarded`: where the
+/// evaluator doubts the defines itself and holds the reference list
+/// `Uncertain`, its doubt is what they carry, and the discard is not stated.
 fn outer_build_cause(eval: ProjectEvaluation<'_>) -> Option<String> {
     match eval {
         ProjectEvaluation::Evaluated {
             not_an_inner_build: true,
             ..
         } => Some(
-            "this project opts `TargetFramework` out of the build globals              (`TreatAsLocalProperty`), so it overwrites the target framework I select and              no evaluation of it is the build that actually runs"
+            "this project opts `TargetFramework` out of the build globals \
+             (`TreatAsLocalProperty`), so it overwrites the target framework I select and \
+             no evaluation of it is the build that actually runs"
                 .to_string(),
         ),
+        ProjectEvaluation::Evaluated {
+            defines,
+            references,
+            ..
+        } if matches!(
+            defines,
+            Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded)
+        ) || matches!(
+            references,
+            Verdict::Unknown(ReferencesUnknown::InnerBuildDiscarded)
+        ) =>
+        {
+            Some(
+                "no inner build of this project could be served (I could not read which \
+                 target framework its build runs under from its `TargetFramework` and \
+                 `TargetFrameworks` properties, or its evaluation under the one I chose \
+                 failed), so the evaluation I have may be its outer build rather than the \
+                 build that compiles it"
+                    .to_string(),
+            )
+        }
         _ => None,
     }
 }
