@@ -116,7 +116,9 @@ list of uses of indexers that read their argument as a call does, and of slicers
 the check-level comparison and to the checker at every version.
 Which texts name an argument, in a get, a call, a `new` or an attribute, is held there too:
 a table of the spellings of an equality (`x = e`, `(=) x e`, `?x = e`, `(x) = e`),
-over members that differ by whether it is read as one.
+over members that differ by whether it is read as one. The tree holds no list that
+names an argument twice (`tree::NamedArgs`), which F# refuses of a method, a
+constructor or an attribute, and reads as comparisons of a function.
 An object made with `new` (`tree::Expr::New`) is of a name, applied to types or not,
 and its constructor is given what an attribute's is (`tree::ConstructorArgs`): one
 value, or an argument list, whose named arguments may be properties to set.

@@ -9,8 +9,9 @@ use borzoi_print::names::{
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AbstractSlot, Const, ExceptionDefn, ForDirection, InstanceMember, InterfaceImpl, Member,
-    MemberDefn, MemberParams, ModuleBody, NamedType, ParamGroup, ParamLabel, RecordField, SelfId,
-    SlotParam, SlotParams, Type, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField,
+    MemberDefn, MemberParams, ModuleBody, NamedArgs, NamedType, ParamGroup, ParamLabel,
+    RecordField, SelfId, SlotParam, SlotParams, Type, TypeExtension, TypeMember, TypeRepr,
+    UnionCase, UnionField,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{DefaultVersion, Version};
@@ -154,7 +155,7 @@ fn name_positions(id: &Ident) -> ImplFile {
                 name: path.clone(),
                 args: ConstructorArgs::List(Args::Named {
                     positional: vec![name(id)],
-                    named: Vec1::new((id.clone(), name(id)), Vec::new()),
+                    named: NamedArgs::one(id.clone(), name(id)),
                 }),
             }],
             false,
@@ -177,7 +178,7 @@ fn name_positions(id: &Ident) -> ImplFile {
                     }),
                     args: Args::Named {
                         positional: Vec::new(),
-                        named: Vec1::new((id.clone(), name(id)), Vec::new()),
+                        named: NamedArgs::one(id.clone(), name(id)),
                     },
                 }),
                 Box::new(Expr::Sequential(

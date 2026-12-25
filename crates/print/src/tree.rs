@@ -187,8 +187,35 @@ pub enum Args<V: Version> {
     /// `(a, …, x = c, …)`
     Named {
         positional: Vec<Expr<V>>,
-        named: Vec1<(Ident, Expr<V>)>,
+        named: NamedArgs<V>,
     },
+}
+
+/// The named arguments of an argument list, `x = c, y = d`, each of a name of
+/// its own: F# refuses a method, a constructor or an attribute given one name
+/// twice (FS0364). A function, or a union case with no field of the name, takes
+/// `x = c, x = d` as two comparisons. The tree does not know what takes a list,
+/// so it holds none for those either: a comparison is a positional argument.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedArgs<V: Version>(Vec1<(Ident, Expr<V>)>);
+
+impl<V: Version> NamedArgs<V> {
+    /// `args`, or `args` back if two are of one name.
+    pub fn new(args: Vec1<(Ident, Expr<V>)>) -> Result<Self, Vec1<(Ident, Expr<V>)>> {
+        if first_duplicate(args.as_slice().iter().map(|(name, _)| name)).is_some() {
+            return Err(args);
+        }
+        Ok(NamedArgs(args))
+    }
+
+    /// The one named argument `name = value`.
+    pub fn one(name: Ident, value: Expr<V>) -> Self {
+        NamedArgs(Vec1::new((name, value), Vec::new()))
+    }
+
+    pub fn as_slice(&self) -> &[(Ident, Expr<V>)] {
+        self.0.as_slice()
+    }
 }
 
 /// A declaration in a module or namespace.

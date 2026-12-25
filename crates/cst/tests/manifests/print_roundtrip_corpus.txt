@@ -969,7 +969,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionD
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/E_ExnConstructorBadFieldName.fs	kept=2 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/E_ExnFieldConflictingName.fs	kept=0 dropped=3
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/E_FieldMemberClash.fs	kept=0 dropped=1
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/E_FieldNameUsedMulti.fs	kept=2 dropped=1
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/E_FieldNameUsedMulti.fs	kept=1 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/E_GeneratedTypeName01.fsx	kept=1 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/E_GeneratedTypeNameClash02.fsx	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/E_IllegalCharacters01.fsx	kept=0 dropped=2
@@ -1131,7 +1131,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/E_MustBePrefix.fs	kept=2 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/E_NonNamedAfterNamed.fs	kept=0 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/E_NumParamMismatch01.fs	kept=3 dropped=2
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/E_ReusedParam.fs	kept=1 dropped=1
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/E_ReusedParam.fs	kept=0 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/E_SyntaxErrors01.fs	kept=2 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/NamedArguments.fs	kept=5 dropped=17
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/PropSetAfterConstrn01.fs	kept=9 dropped=1
@@ -2688,7 +2688,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_BeginWithUpp
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_BeginWithUppercaseNoPipe01.fsx	kept=0 dropped=5
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_DuplicateUnionCase01.fsx	kept=0 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_FieldMemberClash.fs	kept=2 dropped=0
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_FieldNameUsedMulti.fs	kept=3 dropped=2
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_FieldNameUsedMulti.fs	kept=2 dropped=3
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_GenericFunctionValuedStaticProp01.fs	kept=2 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_InheritUnion.fs	kept=2 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_Interface_IComparable.fsx	kept=3 dropped=0
@@ -2718,7 +2718,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/LowercaseWhenR
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/Member01.fsx	kept=5 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/NamedFields01.fsx	kept=11 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/NamedFields02.fsx	kept=3 dropped=3
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/NamedFields03.fsx	kept=25 dropped=1
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/NamedFields03.fsx	kept=24 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/Overload_Equals.fs	kept=0 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/Overload_GetHashCode.fs	kept=0 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/Overload_ToString.fs	kept=0 dropped=1
@@ -5164,7 +5164,7 @@ tests/fsharp/typecheck/sigs/neg01b.fs	kept=1 dropped=0
 tests/fsharp/typecheck/sigs/neg02.fs	parse errors
 tests/fsharp/typecheck/sigs/neg04.fs	kept=28 dropped=21
 tests/fsharp/typecheck/sigs/neg05.fs	kept=1 dropped=10
-tests/fsharp/typecheck/sigs/neg06.fs	kept=30 dropped=39
+tests/fsharp/typecheck/sigs/neg06.fs	kept=29 dropped=40
 tests/fsharp/typecheck/sigs/neg06_a.fs	kept=1 dropped=0
 tests/fsharp/typecheck/sigs/neg06_b.fs	kept=0 dropped=3
 tests/fsharp/typecheck/sigs/neg07.fs	kept=13 dropped=7

@@ -30,10 +30,10 @@ use borzoi_print::tree::{
     ExceptionDefn, Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile,
     InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat, ListBody, ListComp,
     LocalBindings, MatchClause, Member, MemberDefn, MemberParams, ModuleBindings, ModuleBody,
-    ModuleDecl, ModuleDecls, NamedModule, NamedType, Namespace, NamespaceName, NestedModule,
-    ParamGroup, ParamLabel, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections,
-    SelfId, SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension,
-    TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    ModuleDecl, ModuleDecls, NamedArgs, NamedModule, NamedType, Namespace, NamespaceName,
+    NestedModule, ParamGroup, ParamLabel, Params, Pat, PatRefusal, Range, RecDecls, RecordField,
+    Sections, SelfId, SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn,
+    TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -1756,7 +1756,10 @@ fn args<V: Version>(elements: &[NormalisedExpr]) -> L<Args<V>> {
         }
     }
     Ok(match Vec1::from_vec(named) {
-        Some(named) => Args::Named { positional, named },
+        Some(named) => Args::Named {
+            positional,
+            named: NamedArgs::new(named).map_err(|_| Decline("expr: an argument named twice"))?,
+        },
         None => Args::Positional(Vec2::from_vec(positional).ok_or(Decline("short list"))?),
     })
 }

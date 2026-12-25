@@ -28,8 +28,8 @@ use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     Args, AsAlias, Attribute, Binding, BindingHead, Const, ConstructorArgs, DeclRefusal,
     ExceptionDefn, Expr, ImplFile, LetBindings, ModuleBindings, ModuleBody, ModuleDecl,
-    ModuleDecls, Namespace, NamespaceName, NestedModule, Pat, RecDecls, Type, TypeDefn, TypeRepr,
-    UnionCase,
+    ModuleDecls, NamedArgs, Namespace, NamespaceName, NestedModule, Pat, RecDecls, Type, TypeDefn,
+    TypeRepr, UnionCase,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -725,7 +725,7 @@ pub(super) fn named_attribute<V: Version>(name: &str, param: &str, arg: Expr<V>)
         name: LongIdent::single(ident(name)),
         args: ConstructorArgs::List(Args::Named {
             positional: Vec::new(),
-            named: Vec1::new((ident(param), arg), Vec::new()),
+            named: NamedArgs::one(ident(param), arg),
         }),
     }
 }
@@ -1316,19 +1316,16 @@ fn an_attribute_names_nothing_where_it_cannot_rename() {
             name: obsolete(),
             args: ConstructorArgs::List(Args::Named {
                 positional: Vec::new(),
-                named: Vec1::new((ident("DiagnosticId"), x()), Vec::new()),
+                named: NamedArgs::one(ident("DiagnosticId"), x()),
             }),
         },
         Attribute {
             name: obsolete(),
             args: ConstructorArgs::List(Args::Named {
                 positional: vec![x()],
-                named: Vec1::new(
-                    (
-                        ident("DiagnosticId"),
-                        Expr::Const(Const::String("y".to_owned())),
-                    ),
-                    Vec::new(),
+                named: NamedArgs::one(
+                    ident("DiagnosticId"),
+                    Expr::Const(Const::String("y".to_owned())),
                 ),
             }),
         },

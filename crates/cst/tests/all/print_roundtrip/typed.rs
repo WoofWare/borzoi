@@ -47,9 +47,9 @@ use borzoi_print::tree::{
     BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, ExceptionDefn, Expr,
     ExprArg, ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings,
     LinearPat, ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody,
-    ModuleDecl, ModuleDecls, NamedType, NestedModule, ParamLabel, Params, Pat, Range, RecDecls,
-    RecordField, SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeRepr,
-    UnionCase, UnionField, UseBang, UseBinding, UseName,
+    ModuleDecl, ModuleDecls, NamedArgs, NamedType, NestedModule, ParamLabel, Params, Pat, Range,
+    RecDecls, RecordField, SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn,
+    TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, LanguageVersion, Version};
@@ -2359,7 +2359,8 @@ fn method_call<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
                     func: bx(name("Meth.F")),
                     args: Args::Named {
                         positional,
-                        named: Vec1::from_vec(named).expect("non-empty"),
+                        named: NamedArgs::new(Vec1::from_vec(named).expect("non-empty"))
+                            .expect("each parameter once"),
                     },
                 }
             }),
@@ -3125,7 +3126,7 @@ fn binding_attributes<V: Version>() -> BoxedStrategy<Vec<Attribute<V>>> {
                 args: if by_name {
                     ConstructorArgs::List(Args::Named {
                         positional: Vec::new(),
-                        named: Vec1::new((ident("compiledName"), arg), Vec::new()),
+                        named: NamedArgs::one(ident("compiledName"), arg),
                     })
                 } else {
                     ConstructorArgs::Value(arg)

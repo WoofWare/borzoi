@@ -18,11 +18,11 @@ use borzoi_print::tree::{
     BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, ExceptionDefn, Expr,
     ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, InstanceMember, InterfaceImpl,
     LetBang, LetBindings, LinearPat, ListBody, ListComp, LocalBindings, MatchClause, Member,
-    MemberDefn, MemberParams, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule,
-    NamedType, Namespace, NamespaceName, NestedModule, ParamGroup, ParamLabel, Params, Pat, Range,
-    RecDecls, RecordField, Sections, SelfId, SlotParam, SlotParams, Stmt, StmtExpr, Type,
-    TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang,
-    UseBinding, UseName,
+    MemberDefn, MemberParams, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedArgs,
+    NamedModule, NamedType, Namespace, NamespaceName, NestedModule, ParamGroup, ParamLabel, Params,
+    Pat, Range, RecDecls, RecordField, Sections, SelfId, SlotParam, SlotParams, Stmt, StmtExpr,
+    Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField,
+    UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -404,7 +404,13 @@ fn args<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Args<V>> {
         )
             .prop_map(|(positional, named)| Args::Named {
                 positional,
-                named: Vec1::from_vec(named).expect("non-empty"),
+                // Two drawn of one name, which the tree refuses, are the first.
+                named: NamedArgs::new(Vec1::from_vec(named).expect("non-empty")).unwrap_or_else(
+                    |twice| {
+                        let (name, value) = twice.as_slice()[0].clone();
+                        NamedArgs::one(name, value)
+                    },
+                ),
             }),
     ]
     .boxed()

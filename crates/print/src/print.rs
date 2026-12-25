@@ -1624,7 +1624,7 @@ mod tests {
     use crate::names::{Ident, LongIdent, Operator, ValueName};
     use crate::tree::{
         Const, ConstructorArgs, InBuilder, InCollection, InstanceMember, InterfaceImpl, ListBody,
-        MemberDefn, MemberParams, NamedType, SelfId,
+        MemberDefn, MemberParams, NamedArgs, NamedType, SelfId,
     };
     type ForSource = crate::tree::ForSource<DefaultVersion>;
     use crate::vec::{Vec1, Vec2};
@@ -1923,7 +1923,7 @@ mod tests {
             (
                 ConstructorArgs::List(Args::Named {
                     positional: vec![name("a")],
-                    named: Vec1::new((id("X"), name("b")), Vec::new()),
+                    named: NamedArgs::one(id("X"), name("b")),
                 }),
                 "((a), X = (b))",
             ),
@@ -2270,7 +2270,7 @@ mod tests {
             func: Box::new(name("M")),
             args: Args::Named {
                 positional: vec![name("a")],
-                named: Vec1::new((id("type"), name("b")), Vec::new()),
+                named: NamedArgs::one(id("type"), name("b")),
             },
         };
         assert_eq!(let_x(e), "let x = (M ((a), ``type`` = (b)))\n");
@@ -2278,7 +2278,13 @@ mod tests {
 
     #[test]
     fn each_named_argument_is_given_its_own_name() {
-        let named = || Vec1::new((id("type"), name("b")), vec![(id("c"), name("d"))]);
+        let named = || {
+            NamedArgs::new(Vec1::new(
+                (id("type"), name("b")),
+                vec![(id("c"), name("d"))],
+            ))
+            .expect("two names")
+        };
         let call = |positional| Expr::MethodApp {
             func: Box::new(name("M")),
             args: Args::Named {
@@ -2294,6 +2300,13 @@ mod tests {
             let_x(call(vec![name("a"), name("e")])),
             "let x = (M ((a), (e), ``type`` = (b), c = (d)))\n"
         );
+    }
+
+    #[test]
+    fn a_list_that_names_an_argument_twice_is_handed_back() {
+        let arg = |x: &str, value: &str| (id(x), name(value));
+        let twice = Vec1::new(arg("x", "a"), vec![arg("y", "b"), arg("x", "c")]);
+        assert_eq!(NamedArgs::<DefaultVersion>::new(twice.clone()), Err(twice));
     }
 
     fn ret(s: &str) -> Comp {

@@ -66,7 +66,8 @@ use borzoi_print::tree::{
     AliasPat, Args, AsAlias, Attribute, Binding, BindingHead, Comp, CompClause, CompItem, Const,
     ConstructorArgs, Context, Expr, ExprArg, ForDirection, ForSource, ImplFile, InBuilder,
     InstanceMember, LetBindings, ListBody, LocalBindings, MatchClause, ModuleBindings, ModuleBody,
-    ModuleDecl, NestedModule, Pat, Range, RecDecls, Stmt, StmtExpr, Type, TypeAppHead, TypeRepr,
+    ModuleDecl, NamedArgs, NestedModule, Pat, Range, RecDecls, Stmt, StmtExpr, Type, TypeAppHead,
+    TypeRepr,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -1239,7 +1240,7 @@ fn rows<V: Version>() -> Vec<Row<V>> {
             Counted(&[1]),
             meth_f(Args::Named {
                 positional: vec![name("a")],
-                named: Vec1::new((ident("b"), name("b")), Vec::new()),
+                named: NamedArgs::one(ident("b"), name("b")),
             }),
             "Meth.F",
             "(Meth.F)",
