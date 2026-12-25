@@ -263,6 +263,7 @@ fn probe_child() {
             })
         }
         _ => stack_probe::on_stack(STACK_BYTES, || {
+            alloc_limit::count_from_now();
             let mut worst = (held_for(&lying_lengths()), "lying lengths".to_owned());
             for step in lists() {
                 worst = worst.max((bytes_held_per_byte(step, 20_000), step.name()));
@@ -332,6 +333,14 @@ fn reading_holds_memory_in_proportion_to_the_wire() {
     );
     // The counting allocator is this binary's, or nothing was counted.
     assert!(held > 0, "nothing was counted");
+}
+
+/// The rest of this binary is not slowed by the memory probe: counting is every
+/// thread's writing one counter, so it is on in the probe's own process alone.
+#[test]
+fn only_the_memory_probe_counts_allocations() {
+    drop(std::hint::black_box(vec![0u8; 64]));
+    assert_eq!(alloc_limit::allocations(), 0);
 }
 
 /// The writer and the reader both take a tree of the most levels, and neither

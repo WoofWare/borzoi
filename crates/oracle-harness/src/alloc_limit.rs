@@ -20,10 +20,15 @@
 //! static ALLOC: borzoi_oracle_harness::alloc_limit::LimitedAlloc =
 //!     borzoi_oracle_harness::alloc_limit::LimitedAlloc;
 //! ```
+//!
+//! Counting is every thread's writing the same counters, which slows a binary
+//! whose tests allocate on many threads at once. One that measures in a child
+//! copy alone installs [`CountsOnRequest`], and the child calls
+//! [`count_from_now`].
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// The system allocator, counting what it hands out against
 /// [`limit_live_bytes`].
@@ -119,8 +124,82 @@ unsafe impl GlobalAlloc for LimitedAlloc {
     }
 }
 
+/// [`LimitedAlloc`] from [`count_from_now`] on, and until then the system
+/// allocator, counting nothing and holding no limit.
+pub struct CountsOnRequest;
+
+/// Whether [`CountsOnRequest`] counts.
+static COUNTING: AtomicBool = AtomicBool::new(false);
+
+/// What [`count_from_now`] calls the bytes already held, which nothing counted:
+/// more than they can be, so that freeing them leaves a count above zero.
+const HELD_BEFORE: usize = usize::MAX / 2;
+
+/// Start [`CountsOnRequest`] counting, in a process that is this case's alone.
+/// [`live_bytes`] then starts from a number that means nothing, so a
+/// measurement is a difference from it, as a limit is.
+///
+/// # Panics
+///
+/// If it was called before.
+pub fn count_from_now() {
+    assert!(
+        !COUNTING.load(Ordering::Relaxed),
+        "allocations are already counted"
+    );
+    LIVE.store(HELD_BEFORE, Ordering::Relaxed);
+    reset_peak();
+    COUNTING.store(true, Ordering::Relaxed);
+}
+
+// SAFETY: every method forwards the caller's arguments to `System`, or to
+// `LimitedAlloc`, which hands out and takes back `System`'s blocks too, so a
+// block of either is the other's to free.
+unsafe impl GlobalAlloc for CountsOnRequest {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if COUNTING.load(Ordering::Relaxed) {
+            // SAFETY: forwarded unchanged from our caller.
+            unsafe { LimitedAlloc.alloc(layout) }
+        } else {
+            // SAFETY: forwarded unchanged from our caller.
+            unsafe { System.alloc(layout) }
+        }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        if COUNTING.load(Ordering::Relaxed) {
+            // SAFETY: forwarded unchanged from our caller.
+            unsafe { LimitedAlloc.alloc_zeroed(layout) }
+        } else {
+            // SAFETY: forwarded unchanged from our caller.
+            unsafe { System.alloc_zeroed(layout) }
+        }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        if COUNTING.load(Ordering::Relaxed) {
+            // SAFETY: forwarded unchanged from our caller.
+            unsafe { LimitedAlloc.dealloc(ptr, layout) }
+        } else {
+            // SAFETY: forwarded unchanged from our caller.
+            unsafe { System.dealloc(ptr, layout) }
+        }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if COUNTING.load(Ordering::Relaxed) {
+            // SAFETY: forwarded unchanged from our caller.
+            unsafe { LimitedAlloc.realloc(ptr, layout, new_size) }
+        } else {
+            // SAFETY: forwarded unchanged from our caller.
+            unsafe { System.realloc(ptr, layout, new_size) }
+        }
+    }
+}
+
 /// Refuse any allocation that would take the bytes held past `bytes`. Takes
-/// effect only where [`LimitedAlloc`] is the global allocator.
+/// effect only where [`LimitedAlloc`] is the global allocator, or
+/// [`CountsOnRequest`] is and counts.
 pub fn limit_live_bytes(bytes: usize) {
     LIMIT.store(bytes, Ordering::Relaxed);
 }

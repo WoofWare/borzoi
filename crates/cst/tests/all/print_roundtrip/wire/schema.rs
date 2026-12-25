@@ -324,9 +324,19 @@ impl Value {
     }
 }
 
+/// Whether some `File` starts with `bytes`: they are one, or end inside one.
+pub fn begins_a_file(bytes: &[u8]) -> bool {
+    let mut decoder = Decoder::new(bytes);
+    let file = decoder.ty(&Ty::Name("File".to_owned()));
+    let digest = SCHEMA.digest.to_le_bytes();
+    let compared = digest.len().min(bytes.len());
+    let whole = file.is_some() && decoder.bytes.is_empty();
+    bytes[..compared] == digest[..compared] && (whole || decoder.ran_out)
+}
+
 /// `bytes` as one `File` and no more, or `None` if they are not.
 pub fn decode_file(bytes: &[u8]) -> Option<Value> {
-    let mut decoder = Decoder { bytes };
+    let mut decoder = Decoder::new(bytes);
     let file = decoder.ty(&Ty::Name("File".to_owned()))?;
     let Value::Record(fields) = &file else {
         unreachable!("`File` is a record")
@@ -337,18 +347,33 @@ pub fn decode_file(bytes: &[u8]) -> Option<Value> {
 
 struct Decoder<'a> {
     bytes: &'a [u8],
+    /// A value was not decoded because the bytes ended inside it.
+    ran_out: bool,
 }
 
-impl Decoder<'_> {
+impl<'a> Decoder<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Decoder {
+            bytes,
+            ran_out: false,
+        }
+    }
+
     fn take(&mut self, n: usize) -> Option<Vec<u8>> {
-        let (taken, rest) = self.bytes.split_at_checked(n)?;
+        let Some((taken, rest)) = self.bytes.split_at_checked(n) else {
+            self.ran_out = true;
+            return None;
+        };
         self.bytes = rest;
         Some(taken.to_vec())
     }
 
     /// A number, which must be spelled as [`encode_uint`] spells it.
     fn uint(&mut self) -> Option<u64> {
-        let end = self.bytes.iter().position(|b| *b < 128)?;
+        let Some(end) = self.bytes.iter().position(|b| *b < 128) else {
+            self.ran_out = true;
+            return None;
+        };
         let spelled = self.take(end + 1)?;
         let mut n: u128 = 0;
         for byte in spelled.iter().rev() {
@@ -373,8 +398,11 @@ impl Decoder<'_> {
             }
             Ty::List(inner, least) => {
                 let n = self.uint()?;
+                if n < *least as u64 {
+                    return None;
+                }
                 let items: Option<Vec<Value>> = (0..n).map(|_| self.ty(inner)).collect();
-                return items.filter(|i| i.len() >= *least).map(Value::List);
+                return items.map(Value::List);
             }
             Ty::Name(name) => name.as_str(),
         };

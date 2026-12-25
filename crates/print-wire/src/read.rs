@@ -108,7 +108,9 @@ pub struct ReadError {
 pub enum Why {
     /// The bytes are no value of the schema.
     Malformed(Malformed),
-    /// The bytes are a value of the schema, and the tree does not take it.
+    /// The tree does not take a value that the bytes hold or begin. The first
+    /// [`ReadError::offset`] of them begin a wire of the schema. The reader stops
+    /// there, so what follows may be malformed.
     Refused(Refusal),
 }
 
@@ -384,8 +386,21 @@ impl<'a, V> Reader<'a, V> {
 
     /// A list. It grows as its elements are read, and nothing is set aside for
     /// the length it claims.
-    fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> Read<T>) -> Read<Vec<T>> {
+    fn list<T>(&mut self, item: impl FnMut(&mut Self) -> Read<T>) -> Read<Vec<T>> {
+        self.list_of(0, item)
+    }
+
+    /// A list of `least` elements or more. One of fewer is malformed from its
+    /// length on, whatever its elements are.
+    fn list_of<T>(
+        &mut self,
+        least: usize,
+        mut item: impl FnMut(&mut Self) -> Read<T>,
+    ) -> Read<Vec<T>> {
         let n = self.length()?;
+        if n < least {
+            return Err(self.malformed(Malformed::TooFew));
+        }
         let mut items = Vec::new();
         for i in 0..n {
             items.push(item(self).map_err(|mut raised| {
@@ -397,12 +412,12 @@ impl<'a, V> Reader<'a, V> {
     }
 
     fn list1<T>(&mut self, item: impl FnMut(&mut Self) -> Read<T>) -> Read<Vec1<T>> {
-        let items = self.list(item)?;
+        let items = self.list_of(1, item)?;
         Vec1::from_vec(items).ok_or_else(|| self.malformed(Malformed::TooFew))
     }
 
     fn list2<T>(&mut self, item: impl FnMut(&mut Self) -> Read<T>) -> Read<Vec2<T>> {
-        let items = self.list(item)?;
+        let items = self.list_of(2, item)?;
         Vec2::from_vec(items).ok_or_else(|| self.malformed(Malformed::TooFew))
     }
 
