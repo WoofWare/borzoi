@@ -673,6 +673,32 @@ fn export_edit_recomputes_the_suffix() {
     assert_eq!(incr, resolve_project(&new_files, &env));
 }
 
+/// Parentheses make a capitalised name one that a pattern binds, which later
+/// files may not commit to. Writing or removing them changes no count, path or
+/// id of the file's exports, and still recomputes the files that read it.
+#[test]
+fn an_edit_that_makes_a_name_pattern_bound_recomputes_the_suffix() {
+    let env = AssemblyEnv::default();
+    let reader = impl_file("module B\nopen A\nlet b = Port\n");
+    let by_a_pattern = vec![impl_file("module A\nlet (Port) = 1\n"), reader.clone()];
+    let by_itself = vec![impl_file("module A\nlet Port = 1\n"), reader];
+    let answers = |project: &borzoi_sema::ResolvedProject| {
+        let uses = project.file(1).resolutions().values();
+        uses.filter(|r| project.item_def(**r).is_some_and(|(file, _)| file == 0))
+            .count()
+    };
+    for (before, after, answered) in [
+        (&by_a_pattern, &by_itself, 1),
+        (&by_itself, &by_a_pattern, 0),
+    ] {
+        let prev = resolve_project(before, &env);
+        let (incr, reused) = resolve_project_incremental_with_reuse(before, &prev, after, &env);
+        assert_eq!(reused, vec![false, false]);
+        assert_eq!(answers(&incr), answered);
+        assert_eq!(incr, resolve_project(after, &env));
+    }
+}
+
 /// The same tree, read with a *different* [`SyntaxRecovery`], is not the same
 /// input — so it must not be reused.
 ///

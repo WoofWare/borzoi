@@ -1419,7 +1419,8 @@ impl<'a> Resolver<'a> {
                             super::model::ExportDef::Sig { .. } if it.case_kind().is_none() => {
                                 Callee::Function
                             }
-                            super::model::ExportDef::Sig { .. } => Callee::MaybeNamed,
+                            super::model::ExportDef::Sig { .. }
+                            | super::model::ExportDef::Opaque(_) => Callee::MaybeNamed,
                         },
                         None => Callee::MaybeNamed,
                     },

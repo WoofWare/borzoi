@@ -40,6 +40,7 @@ use crate::common::{fixture_file, invoke_fcs_dump_project, parse_fcs_uses_projec
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
+use borzoi_oracle_harness::par_map::par_map;
 use borzoi_sema::{AssemblyEnv, Resolution, resolve_project};
 
 fn impl_file(src: &str) -> ImplFile {
@@ -82,6 +83,14 @@ enum Placement {
     PlainANest,
     /// `[<AutoOpen>] module B = <X>` — a second auto-open submodule.
     AoB,
+    /// `[<AutoOpen>] module A = let (X) = <value>` — a value, unless a case of the
+    /// name is in scope there: then the pattern names that.
+    AoAByAPattern,
+    /// `type W = X` in the namespace — a union with a case `X`, which the walk takes
+    /// for a possible one: `X` could be a type.
+    DirectPossibleCase,
+    /// [`Self::AoAByAPattern`] with a possible case below it, `type U = X`.
+    AoAByAPatternAndPossibleCase,
     /// `[<AutoOpen>] module A = exception Y of int` — a second `[<AutoOpen>]`
     /// fragment of `A` declaring a **different** name (`Y`, always a case). Used
     /// only in the explicit case corners to make `A` multi-fragment without a
@@ -113,6 +122,11 @@ impl Placement {
                 decl("        ")
             ),
             Placement::AoB => format!("[<AutoOpen>]\nmodule B =\n{}", decl("    ")),
+            Placement::AoAByAPattern => "[<AutoOpen>]\nmodule A =\n    let (X) = 0\n".to_string(),
+            Placement::DirectPossibleCase => "type W = X\n".to_string(),
+            Placement::AoAByAPatternAndPossibleCase => {
+                "[<AutoOpen>]\nmodule A =\n    let (X) = 0\n    type U = X\n".to_string()
+            }
             // Always declares `Y` (a case), regardless of `kind` — a filler that
             // makes `A` multi-fragment without redeclaring `X`.
             Placement::AoAFillerY => {
@@ -127,7 +141,11 @@ impl Placement {
     fn container(self) -> &'static str {
         match self {
             Placement::Direct => "N",
-            Placement::AoA | Placement::PlainA => "A",
+            Placement::DirectPossibleCase => "N.W",
+            Placement::AoA
+            | Placement::PlainA
+            | Placement::AoAByAPattern
+            | Placement::AoAByAPatternAndPossibleCase => "A",
             Placement::AoANest | Placement::PlainANest => "A.C",
             Placement::AoB => "B",
             // The filler owns `A.Y`, a different name than the probed `A.X`.
@@ -143,6 +161,9 @@ impl Placement {
             Placement::AoANest => "aoA.C",
             Placement::PlainANest => "plainA.C",
             Placement::AoB => "aoB",
+            Placement::AoAByAPattern => "aoA:let(X)",
+            Placement::DirectPossibleCase => "W=X",
+            Placement::AoAByAPatternAndPossibleCase => "aoA:let(X),U=X",
             Placement::AoAFillerY => "aoA:Y",
         }
     }
@@ -160,6 +181,10 @@ struct Scenario {
     /// to exercise the within-file fold — where the direct tier folds *before* the
     /// auto-open fragments regardless of block order, which used to defer.
     groups: Vec<usize>,
+    /// Whether the uses are in the last of those files, in a namespace of their own
+    /// below the declarations, and not in a file after it. The walk takes what a
+    /// file declares itself from other tables than what an earlier one exports.
+    uses_beside: bool,
     label: String,
 }
 
@@ -170,6 +195,7 @@ impl Scenario {
         Scenario {
             decls,
             groups,
+            uses_beside: false,
             label,
         }
     }
@@ -234,8 +260,17 @@ fn build(gi: usize, sc: &Scenario, kind: Kind) -> Built {
         let pat_off = before + user_src[before..].find('X').expect("pattern `X`");
         sites.push(("pat", one_char(pat_off)));
     }
-    let user_local = files.len();
-    files.push((format!("g{gi}_user"), user_src));
+    if sc.uses_beside {
+        let (_, last) = files.last_mut().expect("a scenario declares something");
+        last.push('\n');
+        for (_, range) in &mut sites {
+            *range = one_char(last.len() + usize::from(range.start()));
+        }
+        last.push_str(&user_src);
+    } else {
+        files.push((format!("g{gi}_user"), user_src));
+    }
+    let user_local = files.len() - 1;
     Built {
         files,
         user_local,
@@ -392,13 +427,14 @@ fn permutations<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
 /// point (an iterator-combinator would be less clear).
 #[allow(clippy::needless_range_loop)]
 fn enumerate() -> Vec<Scenario> {
-    const ALL: [Placement; 6] = [
+    const ALL: [Placement; 7] = [
         Placement::Direct,
         Placement::AoA,
         Placement::PlainA,
         Placement::AoANest,
         Placement::PlainANest,
         Placement::AoB,
+        Placement::AoAByAPattern,
     ];
     let mut scenarios = Vec::new();
     // Choose ordered index tuples of length 2 and 3; keep those whose containers
@@ -472,18 +508,27 @@ fn explicit_corners() -> Vec<Scenario> {
 /// probes A/B/D/E/F/G), so these must resolve, not defer: the expression binds
 /// the latest-folded value (an auto-open, since it folds after the direct case),
 /// while the pattern binds the direct case unless an auto-open also supplies a
-/// case. Also includes a *split* grouping (a same-file tie in file0 plus a later
-/// cross-file auto-open in file1) so the same-file and cross-file arms compose.
+/// case. Also includes *split* groupings (a same-file tie in file0 plus a later
+/// cross-file auto-open in file1, and the tie in file1 after an auto-open in file0)
+/// so the same-file and cross-file arms compose. Every one is there twice, with the
+/// uses in a later file and in the last of these.
 fn same_file_straddles() -> Vec<Scenario> {
     let tag_join =
         |order: &[Placement]| order.iter().map(|p| p.tag()).collect::<Vec<_>>().join(">");
     let mut out = Vec::new();
-    // Direct + one auto-open placement, both block orders, both in file0.
-    for ao in [Placement::AoA, Placement::AoANest, Placement::AoB] {
+    // Direct + one other placement, both block orders, both in file0.
+    for ao in [
+        Placement::AoA,
+        Placement::AoANest,
+        Placement::AoB,
+        Placement::AoAByAPattern,
+        Placement::AoAByAPatternAndPossibleCase,
+    ] {
         for order in permutations(&[Placement::Direct, ao]) {
             out.push(Scenario {
                 label: format!("sameFile:{}", tag_join(&order)),
                 groups: vec![0; order.len()],
+                uses_beside: false,
                 decls: order,
             });
         }
@@ -494,6 +539,7 @@ fn same_file_straddles() -> Vec<Scenario> {
         out.push(Scenario {
             label: format!("sameFile3:{}", tag_join(&order)),
             groups: vec![0; order.len()],
+            uses_beside: false,
             decls: order,
         });
     }
@@ -507,9 +553,33 @@ fn same_file_straddles() -> Vec<Scenario> {
         out.push(Scenario {
             decls,
             groups: vec![0, 0, 1],
+            uses_beside: false,
             label,
         });
     }
+    // The other split: AoB is in file0, and direct shares file1 with a name that a
+    // pattern binds. Direct out-files AoB, and must not be committed over that name.
+    for order in permutations(&[Placement::Direct, Placement::AoAByAPattern]) {
+        let label = format!("split:aoB@f0,{}@f1", tag_join(&order));
+        let mut decls = vec![Placement::AoB];
+        decls.extend(order);
+        out.push(Scenario {
+            decls,
+            groups: vec![0, 1, 1],
+            uses_beside: false,
+            label,
+        });
+    }
+    // Each of these again, with the uses in the last file.
+    let beside: Vec<Scenario> = out
+        .iter()
+        .map(|sc| Scenario {
+            uses_beside: true,
+            label: format!("{},uses beside", sc.label),
+            ..sc.clone()
+        })
+        .collect();
+    out.extend(beside);
     out
 }
 
@@ -537,6 +607,27 @@ fn case_corners() -> Vec<Scenario> {
     ]
 }
 
+/// A name that a pattern binds and the namespace's own `X`, beside a possible case
+/// of the name, in every order: the binding must not have the namespace's `X`
+/// committed over the possible case.
+fn beside_possible_cases() -> Vec<Scenario> {
+    [
+        vec![Placement::AoAByAPatternAndPossibleCase, Placement::Direct],
+        vec![
+            Placement::AoAByAPattern,
+            Placement::Direct,
+            Placement::DirectPossibleCase,
+        ],
+    ]
+    .iter()
+    .flat_map(|placements| permutations(placements))
+    .map(|order| {
+        let label = order.iter().map(|p| p.tag()).collect::<Vec<_>>().join(">");
+        Scenario::cross_file(order, label)
+    })
+    .collect()
+}
+
 /// The full straddle sweep, over both namespaces: the value sweep (enumerated
 /// distinct-container scenarios + explicit corners, expression probe — plus a
 /// pattern probe on the mixed value/case scenarios) and the case sweep
@@ -548,22 +639,22 @@ fn straddle_resolution_agrees_with_fcs() {
     let mut all_divergences: Vec<Divergence> = Vec::new();
     let mut resolved = Resolved::default();
 
-    // Chunk so each FCS invocation stays a modest Compile order; distinct
-    // per-scenario namespaces make the combination sound.
     let mut value_scenarios = enumerate();
     value_scenarios.extend(explicit_corners());
     value_scenarios.extend(same_file_straddles());
-    for chunk in value_scenarios.chunks(24) {
-        let (divs, r) = diff_chunk(chunk, Kind::Value);
-        all_divergences.extend(divs);
-        resolved.expr += r.expr;
-        resolved.pat += r.pat;
-    }
+    value_scenarios.extend(beside_possible_cases());
     let mut case_scenarios = enumerate();
     case_scenarios.extend(case_corners());
     case_scenarios.extend(same_file_straddles());
-    for chunk in case_scenarios.chunks(24) {
-        let (divs, r) = diff_chunk(chunk, Kind::Case);
+    case_scenarios.extend(beside_possible_cases());
+    // Chunk so each FCS invocation stays a modest Compile order; distinct
+    // per-scenario namespaces make the combination sound.
+    let chunks: Vec<(&[Scenario], Kind)> = value_scenarios
+        .chunks(24)
+        .map(|chunk| (chunk, Kind::Value))
+        .chain(case_scenarios.chunks(24).map(|chunk| (chunk, Kind::Case)))
+        .collect();
+    for (divs, r) in par_map(chunks.len(), |i| diff_chunk(chunks[i].0, chunks[i].1)) {
         all_divergences.extend(divs);
         resolved.expr += r.expr;
         resolved.pat += r.pat;
