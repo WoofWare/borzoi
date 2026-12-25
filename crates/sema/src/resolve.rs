@@ -47,8 +47,11 @@
 //! takes, and no unfolded implicit surface could supply as a case, is a
 //! variable to FCS, so it is entered as a declining scope entry that hides
 //! whatever the enclosing scope gives its name (`let X = 1` then `fun X -> X`)
-//! rather than letting the body bind that. The dropped non-case heads are a coverage
-//! gap, never a wrong answer.
+//! rather than letting the body bind that. One that a module-level `let` names
+//! (`let X, y = …`) is exported too, as a value no use may commit to
+//! ([`ExportDef::Opaque`](model::ExportDef::Opaque)), so whatever reaches the
+//! module by an `open` or a path finds the name taken there. The dropped non-case
+//! heads are a coverage gap, never a wrong answer.
 
 use crate::FcsRange as _;
 use crate::hash::{HashMap, HashSet};
@@ -2762,9 +2765,16 @@ impl<'a> Resolver<'a> {
     ///   `open` brings in and FCS binds instead. A name an `open` of the
     ///   file's own module brought in declines too: that `open` may name an
     ///   unread assembly's module of the same path.
+    /// - [`DeclineCause::OpaqueBinder`]: `res` is an export that only takes the
+    ///   name ([`model::ExportDef::Opaque`]).
     ///
     /// Every route that commits a use asks this.
     pub(super) fn withheld(&self, res: Resolution) -> Option<(DeclineCause, DeferredReason)> {
+        if let Resolution::Item(id) = res
+            && self.item_is_opaque(id)
+        {
+            return Some((DeclineCause::OpaqueBinder, DeferredReason::UnboundName));
+        }
         if self.behind_attributed_entity(res) {
             return Some((DeclineCause::EntityAttributed, DeferredReason::UnboundName));
         }

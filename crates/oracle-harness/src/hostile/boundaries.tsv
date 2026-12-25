@@ -461,6 +461,7 @@ crates/sema/tests/all/namespace_value_grid.rs	pending	3
 crates/sema/tests/all/open_shortening_matrix.rs	pending	3
 crates/sema/tests/all/open_trace_path.rs	not-applicable	a closed table of the four rootings of an open's target (the global marker, none, the escaped ``global``, the bare marker) crossed with the target's type shape, pinning the path the diagnostic trace records; the marker's spellings are the whole domain, and how the identifiers past it are spelled is id_text's, which the resolution harnesses grade
 crates/sema/tests/all/overload_corpus_diff.rs	pending	3
+crates/sema/tests/all/pattern_bound_capitals.rs	not-applicable	a closed table of the patterns that a module-level `let` can bind a capitalised name with, each reached by every route a later use can take to it and beside each thing that can hold the name too, every use held to FCS; the patterns, the routes and the rivals are the dimensions and every name is one of FSharp.Core's or the BCL's, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/project_half_matrix.rs	pending	3
 crates/sema/tests/all/record_label_gen_diff.rs	pending	3
 crates/sema/tests/all/referenced_oracle.rs	draws	referenced_change=change

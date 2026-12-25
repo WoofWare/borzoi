@@ -75,8 +75,9 @@ pub enum PrecedingGap {
     /// file's own top-level module included): FCS types such a use as its
     /// error type when the level is an error.
     RejectedUse,
-    /// An export that is not a `let`-bound value: a union, enum or exception
-    /// case, an active pattern.
+    /// An export that is not certainly a `let`-bound value: a union, enum or
+    /// exception case, an active pattern, a capitalised name in a pattern
+    /// ([`ExportedItem::is_opaque`](crate::ExportedItem::is_opaque)).
     NotAValue,
 }
 
@@ -342,6 +343,9 @@ impl<'a> FileContribution<'a> {
             .map(|export| {
                 let verdict = match (export.case_kind(), export.def()) {
                     (Some(_), _) => Cow::Owned(ModuleValue::Declined(PrecedingGap::NotAValue)),
+                    (None, None) if export.is_opaque() => {
+                        Cow::Owned(ModuleValue::Declined(PrecedingGap::NotAValue))
+                    }
                     // A signature-derived export: its def is the `.fsi`'s ident.
                     (None, None) => Cow::Owned(ModuleValue::Declined(PrecedingGap::Signature)),
                     (None, Some(_)) if screened => {

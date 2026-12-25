@@ -1,14 +1,16 @@
 //! `let`-binding processing: interning, scheduling, and RHS resolution.
 
 use crate::FcsRange as _;
-use borzoi_cst::syntax::{AstNode, Binding, Expr, LetDecl, LetOrUseExpr, SyntaxKind};
+use borzoi_cst::syntax::{AstNode, Binding, Expr, LetDecl, LetOrUseExpr, SyntaxKind, TextRange};
 
 use crate::binders::{BinderRole, PatternName, pattern_names};
 use crate::def::{DefId, DefKind};
 use crate::diagnostics::{SemaDiagnostic, SemaDiagnosticKind};
 use crate::hash::HashSet;
+use crate::names::Name;
 
-use super::model::{CaseAttributes, ExportedItem, ItemId, Resolution};
+use super::decl_path::ExportName;
+use super::model::{CaseAttributes, ExportDef, ExportedItem, ItemId, Resolution};
 use super::state::{AliasTargets, Frame, Resolver, ScopeEntry};
 use super::types::head_typar_decls;
 use super::{active_pat_name_of, active_pattern_param_arity};
@@ -189,15 +191,14 @@ impl<'a> Resolver<'a> {
                 }
                 // Under a qualified pattern head the walk could not resolve
                 // (`let f (Q.R x) = …`): declined, as in `pattern_locals`. Not a
-                // module value the deconstruction exports (`let (Q.R x) = …`),
-                // nor an alias of one: a declined export would have to decline
-                // through every `open` of its module too, which the export
-                // model cannot say, so the walk would commit an open's earlier
-                // binding of the name in its place. FCS binds it whenever the
-                // head resolves, so it is committed as before.
-                let kind = match &pat_name {
-                    PatternName::Binder(def) => Some(def.kind),
-                    PatternName::Alias { .. } => None,
+                // lower-case module value (`let (Q.R x) = …`), nor an alias of
+                // one: FCS binds it whenever the head resolves, so the walk
+                // commits to it.
+                let value = match &pat_name {
+                    PatternName::Binder(def) if matches!(def.kind, DefKind::Value { .. }) => {
+                        Some((def.name(), def.range))
+                    }
+                    _ => None,
                 };
                 let exported = match &pat_name {
                     PatternName::Binder(def) => {
@@ -212,7 +213,8 @@ impl<'a> Resolver<'a> {
                     .flatten()
                 {
                     if let Some(mask) = mask {
-                        if matches!(kind, Some(DefKind::Value { .. })) {
+                        if let Some((name, range)) = value {
+                            self.export_value(name, range, ExportDef::Opaque(range), binding);
                             item_entries.push(mask);
                         } else {
                             param_entries.push(mask);
@@ -234,12 +236,14 @@ impl<'a> Resolver<'a> {
                 // union case in scope is a case *reference*, so resolve it;
                 // otherwise decline (drop) — a genuine maybe-var head stays
                 // unrecorded. It still hides any enclosing value of its name,
-                // since FCS binds it as a variable. See the module-level
+                // since FCS binds it as a variable: here, and through its module
+                // for whatever reaches that. See the module-level
                 // "Provisional pattern heads" note.
                 if def.provisional {
                     let name = self.assemblies.names().text(def.name());
                     if let Some(mask) = self.resolve_provisional_case_head(name, def.range) {
-                        if matches!(def.kind, DefKind::Value { .. }) {
+                        if let Some((name, range)) = value {
+                            self.export_value(name, range, ExportDef::Opaque(range), binding);
                             item_entries.push(mask);
                         } else {
                             param_entries.push(mask);
@@ -247,48 +251,11 @@ impl<'a> Resolver<'a> {
                     }
                     continue;
                 }
-                let table = self.assemblies.names();
-                let (name_id, name) = (def.name(), table.text(def.name()));
+                let name_id = def.name();
                 let range = def.range;
-                let is_value = matches!(def.kind, DefKind::Value { .. });
                 let id = self.intern(def);
-                if is_value {
-                    // Project-global handle: this file's items occupy the
-                    // contiguous range starting at `item_base`.
-                    let item_idx = self.out.items.len();
-                    let item_id = ItemId::new(self.item_base as usize + item_idx);
-                    let decl_path = self.decl_path(&[name]);
-                    let qualified = self.value_export_path(&decl_path);
-                    self.out.items.push(ExportedItem {
-                        name: self.export_name(id),
-                        qualified,
-                        id: item_id,
-                        def: super::model::ExportDef::Own(id),
-                        case: None,
-                        // The name's own `private` narrows to the value's own
-                        // container; otherwise it inherits any `private` enclosing
-                        // module (see `export_access_root_len` / `access_floor`).
-                        // This keeps the collapse recovery from committing an
-                        // inaccessible value to an outside `open`.
-                        access_root_len: self.export_access_root_len(
-                            super::decls::bound_name_is_private(binding.syntax(), range),
-                        ),
-                        repr_access_root: None,
-                        attributed,
-                        case_attributes: CaseAttributes::default(),
-                        under_attributed_module: self.scope.attributed_module.is_some(),
-                    });
-                    // The export-decl-list twin of the `ExportedItem` push: an
-                    // ordinary `let` value (no case, no type-qualified path). Its
-                    // `value_exports` row derives from the referenced item.
-                    self.push_export_decl(
-                        decl_path,
-                        range.start(),
-                        super::model::ExportDeclKind::Item {
-                            item: Some(item_idx),
-                            type_qualified: None,
-                        },
-                    );
+                if value.is_some() {
+                    let item_id = self.export_value(name_id, range, ExportDef::Own(id), binding);
                     let res = Resolution::Item(item_id);
                     self.record(range, res);
                     aliases.interned(range, res);
@@ -326,6 +293,54 @@ impl<'a> Resolver<'a> {
             typar_frame,
             rhs: binding.expr(),
         }
+    }
+
+    /// Export the module-level value that `binding` names at `range`: what an
+    /// `open` of its module, a path through the module and a later file read.
+    fn export_value(
+        &mut self,
+        name: Name,
+        range: TextRange,
+        def: ExportDef,
+        binding: &Binding,
+    ) -> ItemId {
+        // Project-global handle: this file's items occupy the contiguous range
+        // starting at `item_base`.
+        let item_idx = self.out.items.len();
+        let id = ItemId::new(self.item_base as usize + item_idx);
+        let decl_path = self.decl_path(&[self.assemblies.names().text(name)]);
+        let qualified = self.value_export_path(&decl_path);
+        self.out.items.push(ExportedItem {
+            name: ExportName::new(name),
+            qualified,
+            id,
+            def,
+            case: None,
+            // The name's own `private` narrows to the value's own container;
+            // otherwise it inherits any `private` enclosing module (see
+            // `export_access_root_len` / `access_floor`). This keeps the collapse
+            // recovery from committing an inaccessible value to an outside `open`.
+            access_root_len: self.export_access_root_len(super::decls::bound_name_is_private(
+                binding.syntax(),
+                range,
+            )),
+            repr_access_root: None,
+            attributed: is_attributed(binding),
+            case_attributes: CaseAttributes::default(),
+            under_attributed_module: self.scope.attributed_module.is_some(),
+        });
+        // The export-decl-list twin of the `ExportedItem` push: an ordinary `let`
+        // value (no case, no type-qualified path). Its `value_exports` row derives
+        // from the referenced item.
+        self.push_export_decl(
+            decl_path,
+            range.start(),
+            super::model::ExportDeclKind::Item {
+                item: Some(item_idx),
+                type_qualified: None,
+            },
+        );
+        id
     }
 
     /// Resolve an expression-level (block) `let`/`use` group — the plain

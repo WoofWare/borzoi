@@ -2591,12 +2591,11 @@ impl<'a> Resolver<'a> {
                     open_pos,
                 );
                 entry.maybe_constant_pattern = item.attributed;
-                let block = match item.def {
-                    super::model::ExportDef::Own(id) => block_of(self.out.defs[id].range.start()),
-                    // A signature-paired binder lives in the `.fsi`'s arena;
-                    // the walk of an implementation file exports none.
-                    super::model::ExportDef::Sig { .. } => 0,
-                };
+                // A signature-paired binder lives in the `.fsi`'s arena; the
+                // walk of an implementation file exports none.
+                let block = self
+                    .own_item_range(item)
+                    .map_or(0, |range| block_of(range.start()));
                 same_file.push(((block, super::model::fold_rank(item.case)), entry));
             }
         }
@@ -3687,6 +3686,8 @@ impl<'a> Resolver<'a> {
         let def = match res {
             Resolution::Local(id) => id,
             Resolution::Item(id) => match id.index().checked_sub(self.item_base as usize) {
+                // A value, where it is anything.
+                Some(_) if self.item_is_opaque(id) => return Some(false),
                 // Same-file: classify via this file's def arena.
                 Some(local) => self.out.items.get(local)?.def()?,
                 // Cross-file: its def lives in an earlier file's arena, so consult
@@ -3717,6 +3718,27 @@ impl<'a> Resolver<'a> {
         match id.index().checked_sub(self.item_base as usize) {
             Some(local) => self.out.items.get(local).is_some_and(|it| it.is_case()),
             None => self.preceding.is_case_item(id),
+        }
+    }
+
+    /// Where this file names `item`, one of its own exports; `None` for one
+    /// that the paired signature names.
+    fn own_item_range(&self, item: &super::model::ExportedItem) -> Option<TextRange> {
+        match item.def {
+            super::model::ExportDef::Own(def) => Some(self.out.defs[def].range),
+            super::model::ExportDef::Opaque(range) => Some(range),
+            super::model::ExportDef::Sig { .. } => None,
+        }
+    }
+
+    /// Whether the export behind `id` is one that no use may commit to
+    /// ([`ExportDef::Opaque`](super::model::ExportDef::Opaque)): same-file via
+    /// this file's export arena, cross-file via
+    /// [`ProjectItems::is_opaque_item`](super::model::ProjectItems::is_opaque_item).
+    pub(super) fn item_is_opaque(&self, id: ItemId) -> bool {
+        match id.index().checked_sub(self.item_base as usize) {
+            Some(local) => self.out.items.get(local).is_some_and(|it| it.is_opaque()),
+            None => self.preceding.is_opaque_item(id),
         }
     }
 
@@ -6586,7 +6608,7 @@ impl<'a> Resolver<'a> {
             Resolution::Local(id) => Some(self.out.defs[id].range),
             Resolution::Item(id) => {
                 let local = id.index().checked_sub(self.item_base as usize)?;
-                Some(self.out.defs[self.out.items.get(local)?.def()?].range)
+                self.own_item_range(self.out.items.get(local)?)
             }
             // `lookup` only ever yields in-file `Local` / `Item` value-frame
             // entries; other kinds have no in-file value range to compare.
@@ -7351,7 +7373,7 @@ impl<'a> Resolver<'a> {
         match id.index().checked_sub(self.item_base as usize) {
             Some(local) => {
                 let item = self.out.items.get(local)?;
-                let pos = u32::from(self.out.defs[item.def()?].range.start());
+                let pos = u32::from(self.own_item_range(item)?.start());
                 let path = item.qualified.as_ref()?;
                 let names = self.assemblies.names();
                 let prefix_key = PathKey::of(names, prefix);

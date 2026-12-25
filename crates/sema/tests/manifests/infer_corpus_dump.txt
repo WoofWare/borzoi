@@ -282,7 +282,7 @@ src/FSharp.Compiler.LanguageServer/Utils.fs	alone 3386f857c7ed7ecb/7 dir 6fad26e
 src/FSharp.Core/Linq.fs	alone b57538c8cac42149/50 dir 5dcffb9a6942c4c4/50
 src/FSharp.Core/MutableTuple.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 src/FSharp.Core/Nullable.fs	alone 3155a15ff793ab12/18 dir 15afc2afba922519/18
-src/FSharp.Core/Query.fs	alone bedc7c5924f79cdc/0 dir 9467f2c47c9f5e82/0
+src/FSharp.Core/Query.fs	alone bedc7c5924f79cdc/0 dir e500a106ec1a7e95/0
 src/FSharp.Core/QueryExtensions.fs	alone b87d1fc3f521bd51/9 dir e7d45c5f019eb35f/6
 src/FSharp.Core/Random.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 src/FSharp.Core/SI.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
@@ -994,7 +994,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ApplicationExpressi
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/AmbigLetBinding.fs	alone 142851e1517ca714/3 dir d95a5eb3ac7bee5b/3
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/BindingExpressions.fs	alone df8efe7e8d7a8cf8/0 dir 3b4beb25c61aef8b/0
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/MutableLocals01.fs	alone ec3228eaf96acfea/88 dir b29741a876909ec6/88
-tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/UpperBindingPattern.fs	alone 4fbb025551c2fda0/2 dir 4fb3bc0f7f222d7a/2
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/UpperBindingPattern.fs	alone 4fbb025551c2fda0/2 dir 85c7fa3b2dca69df/2
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/W_TypeInferforGenericType.fs	alone 63aff5e332be75ef/0 dir 2038291f9adb030e/0
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/in01.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/in02.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
