@@ -299,8 +299,8 @@ fn args_nodes<'a, V: Version>(args: &'a Args<V>, f: Visit<'a, '_, V>) {
             for e in positional {
                 expr_nodes(e, f);
             }
-            for (_, e) in named.as_slice() {
-                expr_nodes(e, f);
+            for arg in named.as_slice() {
+                expr_nodes(&arg.value, f);
             }
         }
     }
@@ -658,7 +658,8 @@ fn annotates<V: Version>(e: &Expr<V>, name: &Ident, ty: &Type) -> bool {
                 || match args {
                     Args::Positional(items) => items.as_slice().iter().any(at),
                     Args::Named { positional, named } => {
-                        positional.iter().any(at) || named.as_slice().iter().any(|(_, e)| at(e))
+                        positional.iter().any(at)
+                            || named.as_slice().iter().any(|arg| at(&arg.value))
                     }
                 }
         }
@@ -666,7 +667,7 @@ fn annotates<V: Version>(e: &Expr<V>, name: &Ident, ty: &Type) -> bool {
             ConstructorArgs::Value(e) => at(e),
             ConstructorArgs::List(Args::Positional(items)) => items.as_slice().iter().any(at),
             ConstructorArgs::List(Args::Named { positional, named }) => {
-                positional.iter().any(at) || named.as_slice().iter().any(|(_, e)| at(e))
+                positional.iter().any(at) || named.as_slice().iter().any(|arg| at(&arg.value))
             }
         },
         Expr::Infix { lhs, rhs, .. } => at(lhs) || at(rhs),

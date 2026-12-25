@@ -18,11 +18,11 @@ use borzoi_print::tree::{
     BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, ExceptionDefn, Expr,
     ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, InstanceMember, InterfaceImpl,
     LetBang, LetBindings, LinearPat, ListBody, ListComp, LocalBindings, MatchClause, Member,
-    MemberDefn, MemberParams, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedArgs,
-    NamedModule, NamedType, Namespace, NamespaceName, NestedModule, ParamGroup, ParamLabel, Params,
-    Pat, Range, RecDecls, RecordField, Sections, SelfId, SlotParam, SlotParams, Stmt, StmtExpr,
-    Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField,
-    UseBang, UseBinding, UseName,
+    MemberDefn, MemberParams, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedArg,
+    NamedArgs, NamedModule, NamedType, Namespace, NamespaceName, NestedModule, ParamGroup,
+    ParamLabel, Params, Pat, Range, RecDecls, RecordField, Sections, SelfId, SlotParam, SlotParams,
+    Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase,
+    UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -394,21 +394,29 @@ pub fn pat<V: Version>() -> BoxedStrategy<Pat<V>> {
     .boxed()
 }
 
+fn named_arg<V: Version>(expr: BoxedStrategy<Expr<V>>) -> impl Strategy<Value = NamedArg<V>> {
+    (ident(), any::<bool>(), expr).prop_map(|(name, as_option, value)| NamedArg {
+        name,
+        as_option,
+        value,
+    })
+}
+
 fn args<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Args<V>> {
     prop_oneof![
         prop::collection::vec(expr.clone(), 2..=3)
             .prop_map(|es| Args::Positional(Vec2::from_vec(es).expect("two"))),
         (
             prop::collection::vec(expr.clone(), 0..=2),
-            prop::collection::vec((ident(), expr), 1..=2),
+            prop::collection::vec(named_arg(expr), 1..=2),
         )
             .prop_map(|(positional, named)| Args::Named {
                 positional,
                 // Two drawn of one name, which the tree refuses, are the first.
                 named: NamedArgs::new(Vec1::from_vec(named).expect("non-empty")).unwrap_or_else(
                     |twice| {
-                        let (name, value) = twice.as_slice()[0].clone();
-                        NamedArgs::one(name, value)
+                        let first = twice.as_slice()[0].clone();
+                        NamedArgs::new(Vec1::new(first, Vec::new())).expect("one name")
                     },
                 ),
             }),

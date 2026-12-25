@@ -936,13 +936,16 @@ impl Printer {
                     self.expr(e);
                     self.out.push_str(", ");
                 }
-                for (i, (name, value)) in named.as_slice().iter().enumerate() {
+                for (i, arg) in named.as_slice().iter().enumerate() {
                     if i > 0 {
                         self.out.push_str(", ");
                     }
-                    self.ident(name);
+                    if arg.as_option {
+                        self.out.push('?');
+                    }
+                    self.ident(&arg.name);
                     self.out.push_str(" = ");
-                    self.expr(value);
+                    self.expr(&arg.value);
                 }
             }
         }
@@ -1495,7 +1498,7 @@ fn arg_values<V: Version>(args: &Args<V>) -> impl Iterator<Item = &Expr<V>> {
         Args::Positional(items) => (items.as_slice(), &[][..]),
         Args::Named { positional, named } => (positional.as_slice(), named.as_slice()),
     };
-    positional.iter().chain(named.iter().map(|(_, e)| e))
+    positional.iter().chain(named.iter().map(|arg| &arg.value))
 }
 
 fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
@@ -1631,6 +1634,7 @@ mod tests {
     use crate::version::{Available, DefaultVersion};
 
     type Args = crate::tree::Args<DefaultVersion>;
+    type NamedArg = crate::tree::NamedArg<DefaultVersion>;
     type Binding = crate::tree::Binding<DefaultVersion>;
     type BindingHead = crate::tree::BindingHead<DefaultVersion>;
     type Pat = crate::tree::Pat<DefaultVersion>;
@@ -2264,6 +2268,38 @@ mod tests {
         assert_eq!(let_x(two_args), "let x = (M ((a), (b)))\n");
     }
 
+    /// `x = value`, the value a name.
+    fn named_arg(x: &str, value: &str) -> NamedArg {
+        NamedArg {
+            name: id(x),
+            as_option: false,
+            value: name(value),
+        }
+    }
+
+    #[test]
+    fn an_argument_given_as_an_option_is_marked_before_its_name() {
+        let option = |x: &str, value: &str| NamedArg {
+            as_option: true,
+            ..named_arg(x, value)
+        };
+        let e = Expr::MethodApp {
+            func: Box::new(name("M")),
+            args: Args::Named {
+                positional: vec![name("a")],
+                named: NamedArgs::new(Vec1::new(
+                    option("type", "b"),
+                    vec![named_arg("c", "d"), option("e", "f")],
+                ))
+                .expect("three names"),
+            },
+        };
+        assert_eq!(
+            let_x(e),
+            "let x = (M ((a), ?``type`` = (b), c = (d), ?e = (f)))\n"
+        );
+    }
+
     #[test]
     fn a_named_arguments_name_is_bare() {
         let e = Expr::MethodApp {
@@ -2279,11 +2315,8 @@ mod tests {
     #[test]
     fn each_named_argument_is_given_its_own_name() {
         let named = || {
-            NamedArgs::new(Vec1::new(
-                (id("type"), name("b")),
-                vec![(id("c"), name("d"))],
-            ))
-            .expect("two names")
+            NamedArgs::new(Vec1::new(named_arg("type", "b"), vec![named_arg("c", "d")]))
+                .expect("two names")
         };
         let call = |positional| Expr::MethodApp {
             func: Box::new(name("M")),
@@ -2304,9 +2337,14 @@ mod tests {
 
     #[test]
     fn a_list_that_names_an_argument_twice_is_handed_back() {
-        let arg = |x: &str, value: &str| (id(x), name(value));
-        let twice = Vec1::new(arg("x", "a"), vec![arg("y", "b"), arg("x", "c")]);
-        assert_eq!(NamedArgs::<DefaultVersion>::new(twice.clone()), Err(twice));
+        for as_option in [false, true] {
+            let x = NamedArg {
+                as_option,
+                ..named_arg("x", "c")
+            };
+            let twice = Vec1::new(named_arg("x", "a"), vec![named_arg("y", "b"), x]);
+            assert_eq!(NamedArgs::new(twice.clone()), Err(twice));
+        }
     }
 
     fn ret(s: &str) -> Comp {

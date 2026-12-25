@@ -373,7 +373,6 @@ let r = { x = 1 }
 /// argument named `x`, which the tree holds in a call and not in a get.
 const EQUALITIES: &[(&str, Reading, Reading)] = {
     const NAMED: Reading = Declined("expr: a named index");
-    const OPTIONAL: Reading = Declined("expr: an optional argument");
     const HEAD: Reading = Declined("expr: application of a parenthesised application");
     &[
         ("x = 1", Kept, NAMED),
@@ -384,8 +383,11 @@ const EQUALITIES: &[(&str, Reading, Reading)] = {
         ("( = ) x 1", Kept, NAMED),
         ("(=) x (x = 1)", Kept, NAMED),
         ("op_Equality x 1", Kept, NAMED),
-        ("?x = Some 1", OPTIONAL, NAMED),
-        ("?x = None", OPTIONAL, NAMED),
+        ("?x = Some 1", Kept, NAMED),
+        ("?x = None", Kept, NAMED),
+        ("? x = Some 1", Kept, NAMED),
+        ("?``x`` = Some 1", Kept, NAMED),
+        ("?x = (Some 1)", Kept, NAMED),
         ("(x = 1)", Kept, Kept),
         ("((=) x 1)", Kept, Kept),
         ("(x) = 1", Kept, Kept),
@@ -540,10 +542,11 @@ type AtAttribute (p : int) =
         ("let v = AtAttribute.M (", ")\n"),
         ("[<At (", ")>]\nlet v = 1\n"),
     ];
-    const NAMED: [(&str, &str); 5] = [
+    const NAMED: [(&str, &str); 6] = [
         ("p", "p = 1"),
         ("p", "``p`` = 1"),
         ("p", "(=) p 1"),
+        ("p", "?p = None"),
         ("q", "q = 1"),
         ("P", "P = 1"),
     ];
@@ -566,9 +569,13 @@ type AtAttribute (p : int) =
         let args: Vec<&str> = list.iter().map(|(_, text)| *text).collect();
         for positional in ["", "1, "] {
             for (before, after) in TAKERS {
+                // Given `p` by position too, F# may refuse the list for that, and
+                // it takes an option only for the method's `p`.
+                let is_taken = positional.is_empty()
+                    && (before.contains(".M") || args.iter().all(|arg| !arg.starts_with('?')));
                 cells.push((
                     names.len() < list.len(),
-                    positional.is_empty(),
+                    is_taken,
                     format!("{before}{positional}{}{after}", args.join(", ")),
                 ));
             }
@@ -580,15 +587,14 @@ type AtAttribute (p : int) =
         .collect();
     let errors = check_text_errors(&texts, DefaultVersion::LANGUAGE);
     let failures = par_map(cells.len(), |i| {
-        let (twice, only_named, text) = &cells[i];
+        let (twice, is_taken, text) = &cells[i];
         let refused = errors[i].iter().any(|(code, _)| *code == 364);
         let read = reading(text, DefaultVersion::LANGUAGE);
         let why = lower_file_strict::<DefaultVersion>(&read)
             .err()
             .map(|why| why.0);
         let expected = twice.then_some("expr: an argument named twice");
-        // Given `p` by position too, F# may refuse the list for that.
-        let accepted = errors[i].is_empty() || *twice || !only_named;
+        let accepted = errors[i].is_empty() || *twice || !is_taken;
         (refused != *twice || why != expected || !accepted)
             .then(|| format!("{text}declined: {why:?}; FCS: {:?}", errors[i]))
     });

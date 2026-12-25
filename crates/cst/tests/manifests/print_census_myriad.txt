@@ -2,4 +2,3 @@
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all print_roundtrip::corpus:: -- --ignored
 expr: a parenthesised unit argument	6
-expr: an optional argument	19

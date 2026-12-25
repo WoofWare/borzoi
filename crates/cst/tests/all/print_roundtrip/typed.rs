@@ -47,9 +47,9 @@ use borzoi_print::tree::{
     BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, ExceptionDefn, Expr,
     ExprArg, ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings,
     LinearPat, ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody,
-    ModuleDecl, ModuleDecls, NamedArgs, NamedType, NestedModule, ParamLabel, Params, Pat, Range,
-    RecDecls, RecordField, SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn,
-    TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedType, NestedModule, ParamLabel, Params, Pat,
+    Range, RecDecls, RecordField, SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead,
+    TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, LanguageVersion, Version};
@@ -2333,7 +2333,8 @@ fn exn_clauses<V: Version>(result: &Ty, sc: &Sc, d: u32) -> BoxedStrategy<Vec1<M
 }
 
 /// `Meth.F (…)`: a method with two parameters and an optional third, called
-/// with an argument list, some of it by name, in any order.
+/// with an argument list, some of it by name, in any order, and the third given
+/// as a value or as an option.
 fn method_call<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
     let int = || expr::<V>(&Ty::Int, sc, d);
     prop_oneof![
@@ -2341,20 +2342,29 @@ fn method_call<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
             func: bx(name("Meth.F")),
             args: Args::Positional(Vec2::new(x, y, z.into_iter().collect())),
         }),
-        (0..=2usize, any::<bool>(), prop::collection::vec(int(), 3),)
-            .prop_filter("no named argument", |(k, opt, _)| *k < 2 || *opt)
-            .prop_flat_map(|(k, opt, values)| {
-                let mut names: Vec<&str> = ["a", "b"][k..].to_vec();
-                if opt {
-                    names.push("c");
-                }
-                (Just(k), Just(values), Just(names).prop_shuffle())
+        (
+            0..=2usize,
+            prop::collection::vec(int(), 2),
+            prop::option::of(prop_oneof![
+                int().prop_map(|c| (false, c)),
+                expr::<V>(&Ty::Option(Box::new(Ty::Int)), sc, d).prop_map(|c| (true, c)),
+            ]),
+        )
+            .prop_filter("no named argument", |(k, _, c)| *k < 2 || c.is_some())
+            .prop_flat_map(|(k, mut positional, c)| {
+                let by_name = |name: &str, as_option, value| NamedArg {
+                    name: ident(name),
+                    as_option,
+                    value,
+                };
+                let required = ["a", "b"].into_iter().skip(k).zip(positional.split_off(k));
+                let named: Vec<NamedArg<V>> = required
+                    .map(|(name, value)| by_name(name, false, value))
+                    .chain(c.map(|(as_option, value)| by_name("c", as_option, value)))
+                    .collect();
+                (Just(positional), Just(named).prop_shuffle())
             })
-            .prop_map(|(k, values, names)| {
-                let mut values = values.into_iter();
-                let positional: Vec<Expr<V>> = values.by_ref().take(k).collect();
-                let named: Vec<(Ident, Expr<V>)> =
-                    names.into_iter().map(ident).zip(values).collect();
+            .prop_map(|(positional, named)| {
                 Expr::MethodApp {
                     func: bx(name("Meth.F")),
                     args: Args::Named {

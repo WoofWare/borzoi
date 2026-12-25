@@ -9,7 +9,7 @@ use borzoi_print::names::{
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AbstractSlot, Const, ExceptionDefn, ForDirection, InstanceMember, InterfaceImpl, Member,
-    MemberDefn, MemberParams, ModuleBody, NamedArgs, NamedType, ParamGroup, ParamLabel,
+    MemberDefn, MemberParams, ModuleBody, NamedArg, NamedArgs, NamedType, ParamGroup, ParamLabel,
     RecordField, SelfId, SlotParam, SlotParams, Type, TypeExtension, TypeMember, TypeRepr,
     UnionCase, UnionField,
 };
@@ -127,6 +127,11 @@ fn let_decl(head: BindingHead, body: Expr) -> ModuleDecl {
 fn name_positions(id: &Ident) -> ImplFile {
     let entity = EntityName::new(id.clone()).expect("an entity's name");
     let c = || Ident::new("C").expect("an identifier");
+    let option = NamedArg {
+        name: id.clone(),
+        as_option: true,
+        value: name(id),
+    };
     let case =
         UnionCaseName::new(id.clone()).unwrap_or_else(|_| UnionCaseName::new(c()).expect("a case"));
     let exn = ExceptionName::new(id.clone())
@@ -178,7 +183,7 @@ fn name_positions(id: &Ident) -> ImplFile {
                     }),
                     args: Args::Named {
                         positional: Vec::new(),
-                        named: NamedArgs::one(id.clone(), name(id)),
+                        named: NamedArgs::new(Vec1::new(option, Vec::new())).expect("one name"),
                     },
                 }),
                 Box::new(Expr::Sequential(

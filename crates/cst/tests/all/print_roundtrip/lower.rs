@@ -30,7 +30,7 @@ use borzoi_print::tree::{
     ExceptionDefn, Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile,
     InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat, ListBody, ListComp,
     LocalBindings, MatchClause, Member, MemberDefn, MemberParams, ModuleBindings, ModuleBody,
-    ModuleDecl, ModuleDecls, NamedArgs, NamedModule, NamedType, Namespace, NamespaceName,
+    ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule, NamedType, Namespace, NamespaceName,
     NestedModule, ParamGroup, ParamLabel, Params, Pat, PatRefusal, Range, RecDecls, RecordField,
     Sections, SelfId, SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn,
     TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
@@ -1746,11 +1746,18 @@ fn args<V: Version>(elements: &[NormalisedExpr]) -> L<Args<V>> {
     let mut named = Vec::new();
     for e in elements {
         match named_argument(e) {
-            Some((NormalisedExpr::Ident(name), value)) => named.push((ident(name)?, expr(value)?)),
-            Some((NormalisedExpr::OptionalLongIdent(_), _)) => {
-                return decline("expr: an optional argument");
+            Some((name, value)) => {
+                let (name, as_option) = match name {
+                    NormalisedExpr::Ident(name) => (name, false),
+                    NormalisedExpr::OptionalLongIdent(path) => (&path[0], true),
+                    _ => return decline("expr: an argument whose name is no identifier"),
+                };
+                named.push(NamedArg {
+                    name: ident(name)?,
+                    as_option,
+                    value: expr(value)?,
+                });
             }
-            Some(_) => return decline("expr: an argument whose name is no identifier"),
             None if named.is_empty() => positional.push(expr(e)?),
             None => return decline("expr: positional argument after a named one"),
         }

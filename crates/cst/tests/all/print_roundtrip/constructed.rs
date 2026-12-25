@@ -276,10 +276,6 @@ fn what_the_tree_does_not_hold_is_declined() {
             "let v () = new OfUnit (())\n",
             "expr: a parenthesised unit argument",
         ),
-        (
-            "let v () = new Optional (1, ?b = None)\n",
-            "expr: an optional argument",
-        ),
     ] {
         clean(&format!("{DECLARATIONS}{text}"));
         let lowered = lower_file_strict::<DefaultVersion>(&reading(text, DefaultVersion::LANGUAGE));
