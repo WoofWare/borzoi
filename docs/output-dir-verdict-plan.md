@@ -165,8 +165,10 @@ producer produces. Nobody is served a wrong answer, which is why a mechanism
 that can serve one is a bad trade for this much coverage.
 
 What the user is told in the meantime says so: the hover over a name this
-declines (`UnavailableReason::ReferencesNotBuilt`) and the server's log line
-naming the unbuilt references both say the output is looked for in
+declines (`UnavailableReason::ReferencesNotBuilt`), the note after another
+decline that building the references may answer (`UNBUILT_NOTE`, which shares
+that hover's wording), and the server's log line naming the unbuilt references
+all say the output is looked for in
 `bin/<configuration>/<target framework>/` beside the referenced project, and
 that a project writing it anywhere else (for example through `OutDir`,
 `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts

@@ -56,7 +56,9 @@
 //! `tests/manifests/unbuilt_reference_answers.txt` pins every place either
 //! state answers at, with both answers and the verdict, so a change to what
 //! either state answers anywhere in the fixture moves a row: the rows marked
-//! `declined` are what the unbuilt state gives up.
+//! `declined` are what the unbuilt state gives up. It also pins the unbuilt
+//! state's hover where it explains a decline ([`explanation_rows`]): what
+//! the user is told the decline waits for.
 //!
 //! Requires the .NET SDK on `PATH`: run under `nix develop`.
 
@@ -117,6 +119,7 @@ module App =
     let describe (m : MethodInfo<int>) : string = MethodInfo.name m
     let reflected (m : MethodInfo) : string = m.Name
     let length (s : String) : int = s.Length
+    let parenthesised (s : string) = (s).Length
     let limit = 2
     let twice (n : int) : int = n * limit
     let sqrt = 1
@@ -640,6 +643,39 @@ fn handler_rows<'a>(
     rows.into_iter()
 }
 
+/// The unbuilt state's explanations of why go-to-definition finds nothing:
+/// a row for each run of bytes over which it says the same, so the text a
+/// user reads where the unbuilt state declines is pinned. An explanation
+/// commits to nothing, so each row is declined.
+fn explanation_rows(unbuilt: &[HandlerAnswer]) -> Vec<String> {
+    let said: Vec<Option<&str>> = unbuilt
+        .iter()
+        .map(|answer| match &answer.hover {
+            HoverAnswer::Explains(_, text) => Some(text.as_str()),
+            HoverAnswer::Silent | HoverAnswer::Describes(..) => None,
+        })
+        .collect();
+    let mut rows = Vec::new();
+    let mut start = 0;
+    while start < said.len() {
+        let end = (start..said.len())
+            .find(|&byte| said[byte] != said[start])
+            .unwrap_or(said.len());
+        if let Some(text) = said[start] {
+            // A cursor at the end of the source is past its last byte.
+            let last = (end - 1).min(APP_SOURCE.len() - 1);
+            rows.push(format!(
+                "explanation at {}\t{}\tunbuilt: {}",
+                place((start.min(last), last + 1)),
+                Verdict::Declined.label(),
+                text.escape_debug()
+            ));
+        }
+        start = end;
+    }
+    rows
+}
+
 fn env_row(state: &str, reading: &Reading) -> String {
     format!(
         "env {state}\tholds namespace {NAMESPACE}: {}\tidentities incomplete: {}\tshort of: {:?}",
@@ -759,6 +795,7 @@ fn an_answer_committed_before_the_reference_is_built_is_the_built_answer() {
     let entries: Vec<String> = [env_row("unbuilt", &unbuilt), env_row("built", &built)]
         .into_iter()
         .chain(rows.iter().map(|(_, row)| row.clone()))
+        .chain(explanation_rows(&unbuilt.handlers))
         .collect();
     check(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -772,7 +809,9 @@ fn an_answer_committed_before_the_reference_is_built_is_the_built_answer() {
 /// A built reference whose project redirects its output (`<OutDir>`) is not
 /// found by the scan of `bin/<configuration>/<target framework>/`, so its
 /// consumer is told what an unbuilt one's is: that the output is looked for
-/// there, and that a project writing it elsewhere is not found.
+/// there, and that a project writing it elsewhere is not found. That holds
+/// both where the decline is the unbuilt reference's own and where a decline
+/// of another reason carries the note that building may answer.
 #[test]
 fn a_reference_built_to_a_redirected_output_is_explained_as_not_found_there() {
     let root = tempfile::Builder::new()
@@ -816,6 +855,26 @@ fn a_reference_built_to_a_redirected_output_is_explained_as_not_found_there() {
         matches!(&reading.handlers[head.0].hover, HoverAnswer::Explains(_, text) if *text == not_built),
         "the consumer is told where the output was looked for: {:?}",
         reading.handlers[head.0].hover
+    );
+    let member = APP_SOURCE
+        .find("m.Name")
+        .expect("the consumer reads a member")
+        + "m.".len();
+    let noted = DefinitionUnavailable {
+        reason: UnavailableReason::QualifiedAccess,
+        analysis: Analysis::Project,
+    }
+    .in_env(Some(ReferenceShortfall::NotBuilt))
+    .explain();
+    assert!(
+        noted.contains("`bin/<configuration>/<target framework>/`")
+            && noted.contains("is not found there even once it is built"),
+        "{noted}"
+    );
+    assert!(
+        matches!(&reading.handlers[member].hover, HoverAnswer::Explains(_, text) if *text == noted),
+        "a member access is told where the output was looked for: {:?}",
+        reading.handlers[member].hover
     );
 }
 

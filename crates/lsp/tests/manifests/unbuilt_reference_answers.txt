@@ -1,17 +1,21 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi --test all unbuilt_reference_answers::
-annotated type of parameter at 11:16-11:17 "n"	declined	unbuilt: no type	built: System.Int32
+annotated type of parameter at 10:24-10:25 "s"	declined	unbuilt: no type	built: System.String
+annotated type of parameter at 12:16-12:17 "n"	declined	unbuilt: no type	built: System.Int32
 annotated type of parameter at 7:19-7:20 "m"	declined	unbuilt: no type	built: Shared.MethodInfo<System.Int32>
 annotated type of parameter at 8:20-8:21 "m"	declined	unbuilt: no type	built: System.Reflection.MethodInfo
 annotated type of parameter at 9:17-9:18 "s"	declined	unbuilt: no type	built: System.String
-definition at 10:9-10:15 "limit "	same	unbuilt: a location	built: a location
-definition at 11:16-11:18 "n "	same	unbuilt: a location	built: a location
-definition at 11:33-11:35 "n "	same	unbuilt: a location	built: a location
-definition at 11:37-12:1 "limit\n"	same	unbuilt: a location	built: a location
-definition at 11:9-11:15 "twice "	same	unbuilt: a location	built: a location
-definition at 12:9-12:14 "sqrt "	same	unbuilt: a location	built: a location
-definition at 14:9-14:14 "root "	same	unbuilt: a location	built: a location
+definition at 10:24-10:26 "s "	same	unbuilt: a location	built: a location
+definition at 10:39-10:41 "s)"	same	unbuilt: a location	built: a location
+definition at 10:9-10:23 "parenthesised "	same	unbuilt: a location	built: a location
+definition at 11:9-11:15 "limit "	same	unbuilt: a location	built: a location
+definition at 12:16-12:18 "n "	same	unbuilt: a location	built: a location
+definition at 12:33-12:35 "n "	same	unbuilt: a location	built: a location
+definition at 12:37-13:1 "limit\n"	same	unbuilt: a location	built: a location
+definition at 12:9-12:15 "twice "	same	unbuilt: a location	built: a location
+definition at 13:9-13:14 "sqrt "	same	unbuilt: a location	built: a location
+definition at 15:9-15:14 "root "	same	unbuilt: a location	built: a location
 definition at 7:19-7:21 "m "	same	unbuilt: a location	built: a location
 definition at 7:67-8:1 "m\n"	same	unbuilt: a location	built: a location
 definition at 7:9-7:18 "describe "	same	unbuilt: a location	built: a location
@@ -23,15 +27,39 @@ definition at 9:37-9:39 "s."	same	unbuilt: a location	built: a location
 definition at 9:9-9:16 "length "	same	unbuilt: a location	built: a location
 env built	holds namespace Shared: true	identities incomplete: false	short of: None
 env unbuilt	holds namespace Shared: false	identities incomplete: true	short of: Some(NotBuilt)
-hover at 10:17-11:1 "2\n"	same	unbuilt: `2` — `int` literal	built: `2` — `int` literal
-hover at 10:9-10:15 "limit "	same	unbuilt: `limit : int` — value	built: `limit : int` — value
-hover at 11:16-11:18 "n "	same	unbuilt: `n` — parameter	built: `n : int` — parameter
-hover at 11:33-11:35 "n "	same	unbuilt: `n` — parameter	built: `n : int` — parameter
-hover at 11:37-12:1 "limit\n"	same	unbuilt: `limit : int` — value	built: `limit : int` — value
-hover at 11:9-11:15 "twice "	same	unbuilt: `twice` — function	built: `twice : int -> int` — function
-hover at 12:16-13:1 "1\n"	same	unbuilt: `1` — `int` literal	built: `1` — `int` literal
-hover at 12:9-12:14 "sqrt "	same	unbuilt: `sqrt : int` — value	built: `sqrt : int` — value
-hover at 14:9-14:14 "root "	same	unbuilt: `root` — value	built: `root` — value
+explanation at 10:28-10:35 "string)"	declined	unbuilt: **No definition available**\n\nThe analyzer can\'t tell which type this name refers to, if any, so it declines to guess. Another type of this name may be in scope here (one a referenced assembly declares, one an opened module or namespace brings into scope, or another declaration in this file or its project), or the name may be written in a way the analyzer doesn\'t model.\n\n_A project this one references has no built output where the analyzer looks for it, `bin/<configuration>/<target framework>/` beside that project, so the analyzer hasn\'t read what that project declares. Building the referenced projects may give this name an answer. A project that writes its output anywhere else (for example through `OutDir`, `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts layout) is not found there even once it is built._
+explanation at 10:42-11:1 "Length\n"	declined	unbuilt: **No definition available**\n\nThe analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code.
+explanation at 12:20-12:24 "int)"	declined	unbuilt: **No definition available**\n\nThe analyzer can\'t tell which type this name refers to, if any, so it declines to guess. Another type of this name may be in scope here (one a referenced assembly declares, one an opened module or namespace brings into scope, or another declaration in this file or its project), or the name may be written in a way the analyzer doesn\'t model.\n\n_A project this one references has no built output where the analyzer looks for it, `bin/<configuration>/<target framework>/` beside that project, so the analyzer hasn\'t read what that project declares. Building the referenced projects may give this name an answer. A project that writes its output anywhere else (for example through `OutDir`, `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts layout) is not found there even once it is built._
+explanation at 12:27-12:31 "int "	declined	unbuilt: **No definition available**\n\nThe analyzer can\'t tell which type this name refers to, if any, so it declines to guess. Another type of this name may be in scope here (one a referenced assembly declares, one an opened module or namespace brings into scope, or another declaration in this file or its project), or the name may be written in a way the analyzer doesn\'t model.\n\n_A project this one references has no built output where the analyzer looks for it, `bin/<configuration>/<target framework>/` beside that project, so the analyzer hasn\'t read what that project declares. Building the referenced projects may give this name an answer. A project that writes its output anywhere else (for example through `OutDir`, `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts layout) is not found there even once it is built._
+explanation at 12:35-12:37 "* "	declined	unbuilt: **No definition available**\n\nA project this one references has no built output where the analyzer looks for it, `bin/<configuration>/<target framework>/` beside that project (usually because it hasn\'t been built yet), so any name that resolves into a referenced assembly, or that an `open` after its declaration could bring in again, could be shadowed by something that project declares — the analyzer declines all of them rather than guess. Build the referenced projects. A project that writes its output anywhere else (for example through `OutDir`, `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts layout) is not found there even once it is built.
+explanation at 14:10-15:1 "Microsoft.FSharp.Core.Operators\n"	declined	unbuilt: **No definition available**\n\nThe analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code.
+explanation at 15:16-15:21 "sqrt "	declined	unbuilt: **No definition available**\n\nA project this one references has no built output where the analyzer looks for it, `bin/<configuration>/<target framework>/` beside that project (usually because it hasn\'t been built yet), so any name that resolves into a referenced assembly, or that an `open` after its declaration could bring in again, could be shadowed by something that project declares — the analyzer declines all of them rather than guess. Build the referenced projects. A project that writes its output anywhere else (for example through `OutDir`, `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts layout) is not found there even once it is built.
+explanation at 1:11-2:1 "Shared\n"	declined	unbuilt: **No definition available**\n\nThe analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code.
+explanation at 3:6-4:1 "System\n"	declined	unbuilt: **No definition available**\n\nThe analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code.
+explanation at 4:6-5:1 "System.Reflection\n"	declined	unbuilt: **No definition available**\n\nThe analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code.
+explanation at 6:8-6:12 "App "	declined	unbuilt: **No definition available**\n\nThe analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code.
+explanation at 7:23-7:38 "MethodInfo<int>"	declined	unbuilt: **No definition available**\n\nThe analyzer can\'t tell which type this name refers to, if any, so it declines to guess. Another type of this name may be in scope here (one a referenced assembly declares, one an opened module or namespace brings into scope, or another declaration in this file or its project), or the name may be written in a way the analyzer doesn\'t model.\n\n_A project this one references has no built output where the analyzer looks for it, `bin/<configuration>/<target framework>/` beside that project, so the analyzer hasn\'t read what that project declares. Building the referenced projects may give this name an answer. A project that writes its output anywhere else (for example through `OutDir`, `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts layout) is not found there even once it is built._
+explanation at 7:42-7:49 "string "	declined	unbuilt: **No definition available**\n\nThe analyzer can\'t tell which type this name refers to, if any, so it declines to guess. Another type of this name may be in scope here (one a referenced assembly declares, one an opened module or namespace brings into scope, or another declaration in this file or its project), or the name may be written in a way the analyzer doesn\'t model.\n\n_A project this one references has no built output where the analyzer looks for it, `bin/<configuration>/<target framework>/` beside that project, so the analyzer hasn\'t read what that project declares. Building the referenced projects may give this name an answer. A project that writes its output anywhere else (for example through `OutDir`, `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts layout) is not found there even once it is built._
+explanation at 7:51-7:62 "MethodInfo."	declined	unbuilt: **No definition available**\n\nA project this one references has no built output where the analyzer looks for it, `bin/<configuration>/<target framework>/` beside that project (usually because it hasn\'t been built yet), so any name that resolves into a referenced assembly, or that an `open` after its declaration could bring in again, could be shadowed by something that project declares — the analyzer declines all of them rather than guess. Build the referenced projects. A project that writes its output anywhere else (for example through `OutDir`, `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts layout) is not found there even once it is built.
+explanation at 7:62-7:67 "name "	declined	unbuilt: **No definition available**\n\nThis is a qualified or member access (`a.B`) whose target needs the receiver\'s inferred type, or a module / assembly environment the analyzer hasn\'t resolved yet.\n\n_A project this one references has no built output where the analyzer looks for it, `bin/<configuration>/<target framework>/` beside that project, so the analyzer hasn\'t read what that project declares. Building the referenced projects may give this name an answer. A project that writes its output anywhere else (for example through `OutDir`, `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts layout) is not found there even once it is built._
+explanation at 8:24-8:35 "MethodInfo)"	declined	unbuilt: **No definition available**\n\nA project this one references has no built output where the analyzer looks for it, `bin/<configuration>/<target framework>/` beside that project (usually because it hasn\'t been built yet), so any name that resolves into a referenced assembly, or that an `open` after its declaration could bring in again, could be shadowed by something that project declares — the analyzer declines all of them rather than guess. Build the referenced projects. A project that writes its output anywhere else (for example through `OutDir`, `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts layout) is not found there even once it is built.
+explanation at 8:38-8:45 "string "	declined	unbuilt: **No definition available**\n\nThe analyzer can\'t tell which type this name refers to, if any, so it declines to guess. Another type of this name may be in scope here (one a referenced assembly declares, one an opened module or namespace brings into scope, or another declaration in this file or its project), or the name may be written in a way the analyzer doesn\'t model.\n\n_A project this one references has no built output where the analyzer looks for it, `bin/<configuration>/<target framework>/` beside that project, so the analyzer hasn\'t read what that project declares. Building the referenced projects may give this name an answer. A project that writes its output anywhere else (for example through `OutDir`, `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts layout) is not found there even once it is built._
+explanation at 8:49-9:1 "Name\n"	declined	unbuilt: **No definition available**\n\nThis is a qualified or member access (`a.B`) whose target needs the receiver\'s inferred type, or a module / assembly environment the analyzer hasn\'t resolved yet.\n\n_A project this one references has no built output where the analyzer looks for it, `bin/<configuration>/<target framework>/` beside that project, so the analyzer hasn\'t read what that project declares. Building the referenced projects may give this name an answer. A project that writes its output anywhere else (for example through `OutDir`, `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts layout) is not found there even once it is built._
+explanation at 9:21-9:28 "String)"	declined	unbuilt: **No definition available**\n\nA project this one references has no built output where the analyzer looks for it, `bin/<configuration>/<target framework>/` beside that project (usually because it hasn\'t been built yet), so any name that resolves into a referenced assembly, or that an `open` after its declaration could bring in again, could be shadowed by something that project declares — the analyzer declines all of them rather than guess. Build the referenced projects. A project that writes its output anywhere else (for example through `OutDir`, `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts layout) is not found there even once it is built.
+explanation at 9:31-9:35 "int "	declined	unbuilt: **No definition available**\n\nThe analyzer can\'t tell which type this name refers to, if any, so it declines to guess. Another type of this name may be in scope here (one a referenced assembly declares, one an opened module or namespace brings into scope, or another declaration in this file or its project), or the name may be written in a way the analyzer doesn\'t model.\n\n_A project this one references has no built output where the analyzer looks for it, `bin/<configuration>/<target framework>/` beside that project, so the analyzer hasn\'t read what that project declares. Building the referenced projects may give this name an answer. A project that writes its output anywhere else (for example through `OutDir`, `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts layout) is not found there even once it is built._
+explanation at 9:39-10:1 "Length\n"	declined	unbuilt: **No definition available**\n\nThis is a qualified or member access (`a.B`) whose target needs the receiver\'s inferred type, or a module / assembly environment the analyzer hasn\'t resolved yet.\n\n_A project this one references has no built output where the analyzer looks for it, `bin/<configuration>/<target framework>/` beside that project, so the analyzer hasn\'t read what that project declares. Building the referenced projects may give this name an answer. A project that writes its output anywhere else (for example through `OutDir`, `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts layout) is not found there even once it is built._
+hover at 10:24-10:26 "s "	same	unbuilt: `s` — parameter	built: `s : string` — parameter
+hover at 10:39-10:41 "s)"	same	unbuilt: `s` — parameter	built: `s : string` — parameter
+hover at 10:9-10:23 "parenthesised "	same	unbuilt: `parenthesised` — function	built: `parenthesised : string -> int` — function
+hover at 11:17-12:1 "2\n"	same	unbuilt: `2` — `int` literal	built: `2` — `int` literal
+hover at 11:9-11:15 "limit "	same	unbuilt: `limit : int` — value	built: `limit : int` — value
+hover at 12:16-12:18 "n "	same	unbuilt: `n` — parameter	built: `n : int` — parameter
+hover at 12:33-12:35 "n "	same	unbuilt: `n` — parameter	built: `n : int` — parameter
+hover at 12:37-13:1 "limit\n"	same	unbuilt: `limit : int` — value	built: `limit : int` — value
+hover at 12:9-12:15 "twice "	same	unbuilt: `twice` — function	built: `twice : int -> int` — function
+hover at 13:16-14:1 "1\n"	same	unbuilt: `1` — `int` literal	built: `1` — `int` literal
+hover at 13:9-13:14 "sqrt "	same	unbuilt: `sqrt : int` — value	built: `sqrt : int` — value
+hover at 15:9-15:14 "root "	same	unbuilt: `root` — value	built: `root` — value
 hover at 7:19-7:21 "m "	same	unbuilt: `m` — parameter	built: `m : Shared.MethodInfo<int>` — parameter
 hover at 7:67-8:1 "m\n"	same	unbuilt: `m` — parameter	built: `m : Shared.MethodInfo<int>` — parameter
 hover at 7:9-7:18 "describe "	same	unbuilt: `describe` — function	built: `describe : Shared.MethodInfo<int> -> string` — function
@@ -41,17 +69,22 @@ hover at 8:9-8:19 "reflected "	same	unbuilt: `reflected` — function	built: `re
 hover at 9:17-9:19 "s "	same	unbuilt: `s` — parameter	built: `s : string` — parameter
 hover at 9:37-9:39 "s."	same	unbuilt: `s` — parameter	built: `s : string` — parameter
 hover at 9:9-9:16 "length "	same	unbuilt: `length` — function	built: `length : string -> int` — function
-name at 10:9-10:14 "limit"	same	unbuilt: Value { is_function: false } `limit` declared in file 0 at 10:9-10:14 "limit"	built: Value { is_function: false } `limit` declared in file 0 at 10:9-10:14 "limit"
-name at 11:16-11:17 "n"	same	unbuilt: Parameter `n` declared in file 0 at 11:16-11:17 "n"	built: Parameter `n` declared in file 0 at 11:16-11:17 "n"
-name at 11:20-11:23 "int"	declined	unbuilt: deferred: ShadowableType	built: entity Microsoft.FSharp.Core.int of FSharp.Core (Abbreviation `int`/0)
-name at 11:27-11:30 "int"	declined	unbuilt: deferred: ShadowableType	built: entity Microsoft.FSharp.Core.int of FSharp.Core (Abbreviation `int`/0)
-name at 11:33-11:34 "n"	same	unbuilt: Parameter `n` declared in file 0 at 11:16-11:17 "n"	built: Parameter `n` declared in file 0 at 11:16-11:17 "n"
-name at 11:35-11:36 "*"	declined	unbuilt: deferred: IncompleteAssemblies	built: member Microsoft.FSharp.Core.Operators.op_Multiply of FSharp.Core (#3 in Module `Operators`/0)
-name at 11:37-11:42 "limit"	same	unbuilt: Value { is_function: false } `limit` declared in file 0 at 10:9-10:14 "limit"	built: Value { is_function: false } `limit` declared in file 0 at 10:9-10:14 "limit"
-name at 11:9-11:14 "twice"	same	unbuilt: Value { is_function: true } `twice` declared in file 0 at 11:9-11:14 "twice"	built: Value { is_function: true } `twice` declared in file 0 at 11:9-11:14 "twice"
-name at 12:9-12:13 "sqrt"	same	unbuilt: Value { is_function: false } `sqrt` declared in file 0 at 12:9-12:13 "sqrt"	built: Value { is_function: false } `sqrt` declared in file 0 at 12:9-12:13 "sqrt"
-name at 14:16-14:20 "sqrt"	declined	unbuilt: deferred: IncompleteAssemblies	built: member Microsoft.FSharp.Core.Operators.sqrt of FSharp.Core (#103 in Module `Operators`/0)
-name at 14:9-14:13 "root"	same	unbuilt: Value { is_function: false } `root` declared in file 0 at 14:9-14:13 "root"	built: Value { is_function: false } `root` declared in file 0 at 14:9-14:13 "root"
+name at 10:24-10:25 "s"	same	unbuilt: Parameter `s` declared in file 0 at 10:24-10:25 "s"	built: Parameter `s` declared in file 0 at 10:24-10:25 "s"
+name at 10:28-10:34 "string"	declined	unbuilt: deferred: ShadowableType	built: entity Microsoft.FSharp.Core.string of FSharp.Core (Abbreviation `string`/0)
+name at 10:39-10:40 "s"	same	unbuilt: Parameter `s` declared in file 0 at 10:24-10:25 "s"	built: Parameter `s` declared in file 0 at 10:24-10:25 "s"
+name at 10:42-10:48 "Length"	declined	unbuilt: no record	built: member System.String.Length of System.Runtime (#203 in Class `String`/0)
+name at 10:9-10:22 "parenthesised"	same	unbuilt: Value { is_function: true } `parenthesised` declared in file 0 at 10:9-10:22 "parenthesised"	built: Value { is_function: true } `parenthesised` declared in file 0 at 10:9-10:22 "parenthesised"
+name at 11:9-11:14 "limit"	same	unbuilt: Value { is_function: false } `limit` declared in file 0 at 11:9-11:14 "limit"	built: Value { is_function: false } `limit` declared in file 0 at 11:9-11:14 "limit"
+name at 12:16-12:17 "n"	same	unbuilt: Parameter `n` declared in file 0 at 12:16-12:17 "n"	built: Parameter `n` declared in file 0 at 12:16-12:17 "n"
+name at 12:20-12:23 "int"	declined	unbuilt: deferred: ShadowableType	built: entity Microsoft.FSharp.Core.int of FSharp.Core (Abbreviation `int`/0)
+name at 12:27-12:30 "int"	declined	unbuilt: deferred: ShadowableType	built: entity Microsoft.FSharp.Core.int of FSharp.Core (Abbreviation `int`/0)
+name at 12:33-12:34 "n"	same	unbuilt: Parameter `n` declared in file 0 at 12:16-12:17 "n"	built: Parameter `n` declared in file 0 at 12:16-12:17 "n"
+name at 12:35-12:36 "*"	declined	unbuilt: deferred: IncompleteAssemblies	built: member Microsoft.FSharp.Core.Operators.op_Multiply of FSharp.Core (#3 in Module `Operators`/0)
+name at 12:37-12:42 "limit"	same	unbuilt: Value { is_function: false } `limit` declared in file 0 at 11:9-11:14 "limit"	built: Value { is_function: false } `limit` declared in file 0 at 11:9-11:14 "limit"
+name at 12:9-12:14 "twice"	same	unbuilt: Value { is_function: true } `twice` declared in file 0 at 12:9-12:14 "twice"	built: Value { is_function: true } `twice` declared in file 0 at 12:9-12:14 "twice"
+name at 13:9-13:13 "sqrt"	same	unbuilt: Value { is_function: false } `sqrt` declared in file 0 at 13:9-13:13 "sqrt"	built: Value { is_function: false } `sqrt` declared in file 0 at 13:9-13:13 "sqrt"
+name at 15:16-15:20 "sqrt"	declined	unbuilt: deferred: IncompleteAssemblies	built: member Microsoft.FSharp.Core.Operators.sqrt of FSharp.Core (#103 in Module `Operators`/0)
+name at 15:9-15:13 "root"	same	unbuilt: Value { is_function: false } `root` declared in file 0 at 15:9-15:13 "root"	built: Value { is_function: false } `root` declared in file 0 at 15:9-15:13 "root"
 name at 7:19-7:20 "m"	same	unbuilt: Parameter `m` declared in file 0 at 7:19-7:20 "m"	built: Parameter `m` declared in file 0 at 7:19-7:20 "m"
 name at 7:23-7:33 "MethodInfo"	declined	unbuilt: deferred: ShadowableType	built: entity Shared.MethodInfo of Lib (Record `MethodInfo`/1)
 name at 7:34-7:37 "int"	declined	unbuilt: deferred: ShadowableType	built: entity Microsoft.FSharp.Core.int of FSharp.Core (Abbreviation `int`/0)
@@ -73,17 +106,22 @@ name at 9:31-9:34 "int"	declined	unbuilt: deferred: ShadowableType	built: entity
 name at 9:37-9:38 "s"	same	unbuilt: Parameter `s` declared in file 0 at 9:17-9:18 "s"	built: Parameter `s` declared in file 0 at 9:17-9:18 "s"
 name at 9:39-9:45 "Length"	declined	unbuilt: deferred: QualifiedAccess	built: member System.String.Length of System.Runtime (#203 in Class `String`/0)
 name at 9:9-9:15 "length"	same	unbuilt: Value { is_function: true } `length` declared in file 0 at 9:9-9:15 "length"	built: Value { is_function: true } `length` declared in file 0 at 9:9-9:15 "length"
-type of binder at 10:9-10:14 "limit"	same	unbuilt: System.Int32	built: System.Int32
-type of binder at 11:16-11:17 "n"	declined	unbuilt: no type	built: System.Int32
-type of binder at 11:9-11:14 "twice"	declined	unbuilt: no type	built: System.Int32 -> System.Int32
-type of binder at 12:9-12:13 "sqrt"	same	unbuilt: System.Int32	built: System.Int32
+type of binder at 10:24-10:25 "s"	declined	unbuilt: no type	built: System.String
+type of binder at 10:9-10:22 "parenthesised"	declined	unbuilt: no type	built: System.String -> System.Int32
+type of binder at 11:9-11:14 "limit"	same	unbuilt: System.Int32	built: System.Int32
+type of binder at 12:16-12:17 "n"	declined	unbuilt: no type	built: System.Int32
+type of binder at 12:9-12:14 "twice"	declined	unbuilt: no type	built: System.Int32 -> System.Int32
+type of binder at 13:9-13:13 "sqrt"	same	unbuilt: System.Int32	built: System.Int32
 type of binder at 7:19-7:20 "m"	declined	unbuilt: no type	built: Shared.MethodInfo<System.Int32>
 type of binder at 7:9-7:17 "describe"	declined	unbuilt: no type	built: Shared.MethodInfo<System.Int32> -> System.String
 type of binder at 8:20-8:21 "m"	declined	unbuilt: no type	built: System.Reflection.MethodInfo
 type of binder at 8:9-8:18 "reflected"	declined	unbuilt: no type	built: System.Reflection.MethodInfo -> System.String
 type of binder at 9:17-9:18 "s"	declined	unbuilt: no type	built: System.String
 type of binder at 9:9-9:15 "length"	declined	unbuilt: no type	built: System.String -> System.Int32
-type of expression at 10:17-10:18 "2"	same	unbuilt: System.Int32	built: System.Int32
-type of expression at 12:16-12:17 "1"	same	unbuilt: System.Int32	built: System.Int32
+type of expression at 10:38-10:48 "(s).Length"	declined	unbuilt: no type	built: System.Int32
+type of expression at 10:39-10:40 "s"	declined	unbuilt: no type	built: System.String
+type of expression at 11:17-11:18 "2"	same	unbuilt: System.Int32	built: System.Int32
+type of expression at 13:16-13:17 "1"	same	unbuilt: System.Int32	built: System.Int32
+type of receiver before at 10:41-10:42 "."	declined	unbuilt: no type	built: System.String
 type of receiver before at 8:48-8:49 "."	declined	unbuilt: no type	built: System.Reflection.MethodInfo
 type of receiver before at 9:38-9:39 "."	declined	unbuilt: no type	built: System.String
