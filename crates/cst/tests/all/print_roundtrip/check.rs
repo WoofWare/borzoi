@@ -128,19 +128,27 @@ pub fn check_errors<V: Version>(
 /// its own first. The errors of one FCS's parser rejects are the parser's, and
 /// it is checked with no other: FCS may recover from an unclosed bracket by
 /// dropping what follows it, and may read the texts between two unclosed quotes
-/// as one string, and would report nothing of the texts there.
+/// as one string, and would report nothing of the texts there. The texts FCS's
+/// checker reports nothing of are checked again without the others, until it
+/// reports nothing at all: it looks for some errors only in a file with no
+/// other, as it does for an optional parameter among curried ones (FS0440).
 pub fn check_text_errors(texts: &[String], lang: LanguageVersion) -> Vec<Vec<(i64, String)>> {
     let chunks: Vec<&[String]> = texts.chunks(CHECK_CHUNK).collect();
     par_map(chunks.len(), |n| {
         let all: Vec<&String> = chunks[n].iter().collect();
         let mut errors: Vec<Vec<(i64, String)>> =
             all.iter().map(|text| parse_errors(text, lang)).collect();
-        let parsed: Vec<usize> = (0..all.len()).filter(|&i| errors[i].is_empty()).collect();
-        let texts: Vec<&String> = parsed.iter().map(|&i| all[i]).collect();
-        for (i, of_check) in parsed.into_iter().zip(errors_of_parsed(&texts, lang)) {
-            errors[i] = of_check;
+        loop {
+            let unreported: Vec<usize> = (0..all.len()).filter(|&i| errors[i].is_empty()).collect();
+            let texts: Vec<&String> = unreported.iter().map(|&i| all[i]).collect();
+            let of_check = errors_of_parsed(&texts, lang);
+            if of_check.iter().all(Vec::is_empty) {
+                return errors;
+            }
+            for (i, of_check) in unreported.into_iter().zip(of_check) {
+                errors[i] = of_check;
+            }
         }
-        errors
     })
     .into_iter()
     .flatten()
@@ -321,4 +329,33 @@ pub fn check_standalone_errors(source: &str, lang: LanguageVersion) -> Vec<(u64,
             )
         })
         .collect()
+}
+
+/// An error FCS looks for only in a file with no other, as an optional
+/// parameter among curried ones is (FS0440), is reported of a text whatever
+/// its neighbours.
+#[test]
+fn an_ill_typed_text_hides_no_other_texts_errors() {
+    let texts = [
+        "let v () = 1\n",
+        "type I =\n    abstract M : ?a: int -> int -> int\n",
+        "let v () = (1 + \"a\")\n",
+        "type I =\n    abstract M : int -> ?a: int -> int\n",
+    ]
+    .map(str::to_owned);
+    let codes = |errors: Vec<(i64, String)>| -> Vec<i64> {
+        errors.into_iter().map(|(code, _)| code).collect()
+    };
+    let lang = LanguageVersion::V11_0;
+    let together: Vec<Vec<i64>> = check_text_errors(&texts, lang)
+        .into_iter()
+        .map(codes)
+        .collect();
+    let alone: Vec<Vec<i64>> = texts
+        .iter()
+        .flat_map(|text| check_text_errors(std::slice::from_ref(text), lang))
+        .map(codes)
+        .collect();
+    assert_eq!(together, alone);
+    assert_eq!(alone[1], [440]);
 }
