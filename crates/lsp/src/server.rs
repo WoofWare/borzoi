@@ -3877,6 +3877,47 @@ mod tests {
 
     // ----- workspace/didChangeWatchedFiles -----
 
+    /// A watched-files notification reaches the server's source texts: one
+    /// naming a file, or a directory above it, has the next generation read
+    /// the file, though its stamp has settled, and one naming another file
+    /// does not.
+    #[test]
+    fn a_watched_files_notification_reads_the_sources_it_can_have_moved() {
+        let tmp = TempDir::new().unwrap();
+        let source = tmp.path().join("src/A.fs");
+        let other = tmp.path().join("src/B.fs");
+        fs::create_dir(tmp.path().join("src")).unwrap();
+        fs::write(&source, "let a = 1\n").unwrap();
+        fs::write(&other, "let b = 1\n").unwrap();
+        let (server, _client) = Connection::memory();
+        let mut state = State::default();
+        // Every generation long after the files were written, so that their
+        // stamps are not racy.
+        let mut at = i128::MAX / 2;
+        let mut read = |state: &mut State| {
+            at += 1;
+            state.docs.begin_generation(crate::vfs::Nanos(at));
+            let text = state.docs.disk_text(&source);
+            assert_eq!(text.as_deref(), Some("let a = 1\n"));
+            state.docs.end_generation().counts.opens
+        };
+        assert_eq!((read(&mut state), read(&mut state)), (1, 0));
+        for (named, opens) in [(&*source, 1), (&*other, 0), (source.parent().unwrap(), 1)] {
+            handle_notification(
+                &mut state,
+                &server,
+                Notification {
+                    method: DidChangeWatchedFiles::METHOD.to_string(),
+                    params: serde_json::json!({
+                        "changes": [{ "uri": Uri::from_file_path(named).unwrap(), "type": 2 }]
+                    }),
+                },
+            );
+            assert_eq!(read(&mut state), opens, "{named:?}");
+            assert_eq!(read(&mut state), 0, "{named:?}: read once");
+        }
+    }
+
     /// Whatever a `workspace/didChangeWatchedFiles` notification carries
     /// (no change, a URI that names no file, params that do not deserialise),
     /// it is an event: the next confirmation of a whole-file read's stamp

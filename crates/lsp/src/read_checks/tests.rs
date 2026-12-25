@@ -330,7 +330,7 @@ impl Model {
             }
             Op::Unreadable(on) => self.unreadable_entry = *on,
             Op::Generation => {}
-            Op::Stealth(op) => self.keeping_stamps(|model| model.apply(op)),
+            Op::Stealth(op, _) => self.keeping_stamps(|model| model.apply(op)),
         }
     }
 
@@ -395,6 +395,18 @@ impl Model {
             }
         }
         Ok(current)
+    }
+
+    /// `path`, spelt by no symlink, through one that leads to a directory
+    /// above it, if the model holds one.
+    fn through_a_link(&self, path: &Path) -> Option<PathBuf> {
+        let above = path.parent()?;
+        self.entries.iter().find_map(|(link, entry)| {
+            matches!(entry.node, Node::Link(_)).then_some(())?;
+            let to = self.resolve(link, true).ok()?;
+            let below = above.strip_prefix(&to).ok()?;
+            Some(link.join(below).join(path.file_name()?))
+        })
     }
 
     fn kind_of(node: &Node) -> EntryKind {
@@ -646,7 +658,34 @@ enum Op {
     /// "not covered"): every entry that was there keeps its stamps. Then
     /// hint the checker with the paths it changed, as a watch event naming
     /// them does ([`ReadChecks::hint`]).
-    Stealth(Box<Op>),
+    Stealth(Box<Op>, Spelling),
+}
+
+/// How a watch event spells the paths it names.
+#[derive(Clone, Copy, Debug)]
+enum Spelling {
+    /// By no symlink.
+    Real,
+    /// Through a symlink the model holds, where one leads to a directory
+    /// above the path, as a watcher whose root is reached through a link
+    /// does. The entry named is the same: only what is above it is respelt.
+    Linked,
+}
+
+impl Spelling {
+    fn spell(self, model: &Model, paths: Vec<PathBuf>) -> Vec<PathBuf> {
+        paths
+            .into_iter()
+            .map(|path| match self {
+                Spelling::Real => path,
+                Spelling::Linked => model.through_a_link(&path).unwrap_or(path),
+            })
+            .collect()
+    }
+}
+
+fn spelling() -> impl Strategy<Value = Spelling> {
+    prop_oneof![Just(Spelling::Real), Just(Spelling::Linked)]
 }
 
 impl Op {
@@ -690,6 +729,7 @@ fn change() -> impl Strategy<Value = Op> {
         1 => (p.clone(), p.clone()).prop_map(|(a, b)| Op::Relink(a, b)),
         1 => (0..CHURNED.len(), any::<bool>()).prop_map(|(dir, on)| Op::Protect(dir, on)),
         1 => (p.clone(), p).prop_map(|(a, b)| Op::Replace(a, b)),
+        2 => prop::sample::select(below()).prop_map(|(a, b)| Op::Replace(a, b)),
         2 => prop::sample::select(below()).prop_map(|(a, b)| Op::ReplaceRewritten(a, b)),
     ]
 }
@@ -721,8 +761,8 @@ fn op() -> impl Strategy<Value = Op> {
         6 => change(),
         1 => (after(), change()).prop_map(|(after, op)| Op::Interleave(after, Box::new(op))),
         1 => (after(), change()).prop_map(|(after, op)| Op::InterleaveAtStat(after, Box::new(op))),
-        2 => change().prop_map(|op| Op::Stealth(Box::new(op))),
-        2 => rewrite().prop_map(|op| Op::Stealth(Box::new(op))),
+        2 => (change(), spelling()).prop_map(|(op, spelt)| Op::Stealth(Box::new(op), spelt)),
+        2 => (rewrite(), spelling()).prop_map(|(op, spelt)| Op::Stealth(Box::new(op), spelt)),
         4 => Just(Op::Generation),
     ]
 }
@@ -819,17 +859,22 @@ fn checks(model: &Model) -> Vec<Check> {
 /// `checker`'s look at the paths of an event for `change`, and whether a
 /// change no event names landed while it looked ([`Op::InterleaveAtStat`]).
 /// Such a change can take the file an event reports away from its path
-/// before the look and put it back after. A witness holds the walk to its
-/// answer, and is owed the truth all the same; a text holds only the file it
-/// read, and is outside the guarantee (`crate::named`'s module docs), so a
-/// run asserts nothing more of its texts.
+/// before the look and put it back after, which is outside the guarantee
+/// (`crate::named`'s module docs). A witness holds the walk to its answer,
+/// and knows a path spelt by no symlink by its spelling, whatever the look
+/// finds there, so it is owed the truth all the same. A text holds only the
+/// file it read, so a run asserts nothing more of its texts; and nothing but
+/// the look says what a path spelt through a symlink named, so a run whose
+/// event was spelt so ends there.
 fn look_at(
     model: &RefCell<Model>,
     checker: &ReadChecks<Rc<RefCell<Model>>>,
     change: &Op,
+    spelt: Spelling,
 ) -> (Named, bool) {
     let pending = model.borrow().interleaved.is_some();
-    let named = checker.look(change.named().iter().map(PathBuf::as_path));
+    let named = spelt.spell(&model.borrow(), change.named());
+    let named = checker.look(named.iter().map(PathBuf::as_path));
     (named, pending && model.borrow().interleaved.is_none())
 }
 
@@ -854,9 +899,12 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
     // See `look_at`.
     let mut moved_under_look = false;
     for op in ops {
-        if let Op::Stealth(change) = op {
+        if let Op::Stealth(change, spelt) = op {
             model.borrow_mut().apply(op);
-            let (named, moved) = look_at(&model, &checker, change);
+            let (named, moved) = look_at(&model, &checker, change, *spelt);
+            if moved && matches!(spelt, Spelling::Linked) {
+                return Ok(());
+            }
             moved_under_look |= moved;
             checker.hint(&checker.event(), &named);
             sources.hint(&named);
@@ -1141,11 +1189,14 @@ fn run_recording_again(
     let mut moved_under_look = false;
     for step in steps {
         match step {
-            Step::Op(Op::Stealth(change)) => {
-                model.borrow_mut().apply(&Op::Stealth(change.clone()));
+            Step::Op(op @ Op::Stealth(change, spelt)) => {
+                model.borrow_mut().apply(op);
                 // One look, by which every checker is hinted, as the
                 // workspace hints its two.
-                let (named, moved) = look_at(&model, &checker, change);
+                let (named, moved) = look_at(&model, &checker, change, *spelt);
+                if moved && matches!(spelt, Spelling::Linked) {
+                    return Ok(());
+                }
                 moved_under_look |= moved;
                 checker.hint(&checker.event(), &named);
                 other.hint(&other.event(), &named);
@@ -1294,7 +1345,7 @@ fn the_record_generator_reaches_shared_and_moved_witnesses() {
 fn the_generator_reaches_witnessed_and_moved_checks() {
     let mut runner = proptest::test_runner::TestRunner::deterministic();
     let mut seen = Seen::default();
-    for _ in 0..256 {
+    for _ in 0..512 {
         let granularity = granularity().new_tree(&mut runner).unwrap().current();
         let setup = setup().new_tree(&mut runner).unwrap().current();
         let ops = prop::collection::vec(op(), 1..40)
@@ -1335,9 +1386,33 @@ fn a_text_moved_behind_its_stamp_is_read_again_after_its_event() {
         let ops: Vec<Op> = std::iter::once(Op::Generation)
             .chain(
                 ops.into_iter()
-                    .flat_map(|op| [Op::Stealth(Box::new(op)), Op::Generation]),
+                    .flat_map(|op| [Op::Stealth(Box::new(op), Spelling::Real), Op::Generation]),
             )
             .collect();
+        run(1, &setup, &ops, &mut Seen::default()).unwrap();
+    }
+}
+
+/// A witness knows a path an event spells by no symlink by its spelling: the
+/// directory changed is taken away from its path before the event's look,
+/// and put back after, so the look finds neither it nor what it holds.
+#[test]
+fn a_witness_is_distrusted_by_a_path_the_look_finds_nothing_at() {
+    let [dir, file, aside] =
+        ["/w/a/b", "/w/a/b/x", "/w/a/y"].map(|p| PATHS.iter().position(|path| *path == p).unwrap());
+    let setup: Vec<Op> = std::iter::once(Op::ReuseInodes)
+        .chain(base_tree())
+        .collect();
+    // An entry of the directory named, and the directory itself.
+    for change in [Op::Remove(file), Op::Replace(dir, file)] {
+        let ops = [
+            Op::Generation,
+            Op::Generation,
+            Op::InterleaveAtStat(0, Box::new(Op::Rename(dir, aside))),
+            Op::Stealth(Box::new(change), Spelling::Real),
+            Op::Rename(aside, dir),
+            Op::Generation,
+        ];
         run(1, &setup, &ops, &mut Seen::default()).unwrap();
     }
 }
@@ -1802,7 +1877,9 @@ const SIBLINGS: [&str; 2] = ["s", "t"];
 struct Churn {
     dir: usize,
     change: Sibling,
-    stealthy: bool,
+    /// Made on a file system whose stamps do not move, then named by an event
+    /// that spells its paths so.
+    stealthy: Option<Spelling>,
 }
 
 #[derive(Clone, Debug)]
@@ -1850,10 +1927,10 @@ impl Churn {
                 vec![self.at(from), self.at(to)]
             }
         };
-        if self.stealthy {
+        if let Some(spelt) = self.stealthy {
             let mut named = Vec::new();
             model.keeping_stamps(|model| named = change(model));
-            named
+            spelt.spell(model, named)
         } else {
             change(model)
         }
@@ -1870,10 +1947,12 @@ fn churn() -> impl Strategy<Value = Churn> {
         n.clone().prop_map(Sibling::Write),
         (n.clone(), n).prop_map(|(a, b)| Sibling::Rename(a, b)),
     ];
-    (0..CHURNED.len(), sibling, any::<bool>()).prop_map(|(dir, change, stealthy)| Churn {
-        dir,
-        change,
-        stealthy,
+    (0..CHURNED.len(), sibling, prop::option::of(spelling())).prop_map(|(dir, change, stealthy)| {
+        Churn {
+            dir,
+            change,
+            stealthy,
+        }
     })
 }
 
@@ -1960,11 +2039,12 @@ impl Component {
 enum Change {
     Sibling(Churn),
     /// A [`Component`] change, as these model operations, made on a file
-    /// system whose stamps move or (`stealthy`) do not, then hinted.
+    /// system whose stamps move or (`stealthy`) do not, then hinted
+    /// under an event that spells its paths so.
     Component {
         kind: Component,
         ops: Vec<Op>,
-        stealthy: bool,
+        stealthy: Option<Spelling>,
     },
 }
 
@@ -1980,7 +2060,7 @@ fn component() -> impl Strategy<Value = Change> {
         dir.prop_map(|p| (Component::Recreated, vec![Op::Rename(p, 12), Op::Dir(p)])),
         (0..CHURNED.len()).prop_map(|dir| (Component::Protected, vec![Op::Protect(dir, true)])),
     ];
-    (ops, any::<bool>()).prop_map(|((kind, ops), stealthy)| Change::Component {
+    (ops, prop::option::of(spelling())).prop_map(|((kind, ops), stealthy)| Change::Component {
         kind,
         ops,
         stealthy,
@@ -2058,7 +2138,7 @@ fn run_ancestor_changes(
         match change {
             Change::Sibling(churn) => {
                 let named = churn.apply(&mut model.borrow_mut());
-                if churn.stealthy {
+                if churn.stealthy.is_some() {
                     checker.hint(
                         &checker.event(),
                         &checker.look(named.iter().map(PathBuf::as_path)),
@@ -2073,12 +2153,13 @@ fn run_ancestor_changes(
             } => {
                 kinds.push(*kind);
                 let named: Vec<PathBuf> = ops.iter().flat_map(Op::named).collect();
-                if *stealthy {
+                if let Some(spelt) = stealthy {
                     model.borrow_mut().keeping_stamps(|model| {
                         for op in ops {
                             model.apply(op);
                         }
                     });
+                    let named = spelt.spell(&model.borrow(), named);
                     checker.hint(
                         &checker.event(),
                         &checker.look(named.iter().map(PathBuf::as_path)),

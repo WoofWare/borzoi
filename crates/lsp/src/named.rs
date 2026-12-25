@@ -16,9 +16,10 @@
 //! it asks:
 //!
 //! - A [`crate::read_checks::ReadChecks`] witness holds every step of the
-//!   walk to its answer, so it asks of each step whether it is named
-//!   ([`Named::names`]), or is a directory an entry of which is
-//!   ([`Named::names_entry_of`]).
+//!   walk to its answer, each directory the walk enters among them, so it
+//!   asks of each step whether it is named ([`Named::names`]), or is a
+//!   directory an entry of which is ([`Named::names_entry_of`]). An answer
+//!   below a named directory has that directory for a step.
 //! - A [`crate::vfs::DiskCache`] entry holds the path asked and the file it
 //!   led to, and nothing between: a symlink on the way is not in it. It asks
 //!   whether the event can have moved what the path leads to
@@ -38,8 +39,9 @@
 //!
 //! The looks are taken once for an event, whichever caches are then judged
 //! by them, and after the change, which the event follows. A change no event
-//! names, or a named path moved again before the look by a change no event
-//! names, is outside the guarantee, as D1 says.
+//! names is outside the guarantee, as D1 says, and so is one that comes
+//! between the change an event reports and the look, and moves what the named
+//! path leads to: the look then finds something else there, or nothing.
 
 use std::collections::HashSet;
 use std::io;
@@ -150,9 +152,8 @@ impl Look {
 /// cached answer is judged by (see the module docs).
 #[derive(Debug, Default)]
 pub struct Named {
-    /// The [`PathKey`]s of the paths named, lexically normalised, as paths:
-    /// what a cached path's ancestors are looked up in.
-    paths: HashSet<PathBuf>,
+    /// The paths named, lexically normalised.
+    paths: HashSet<PathKey>,
     /// The entries at them.
     entries: HashSet<EntryId>,
     /// The files they lead to.
@@ -183,9 +184,7 @@ impl Named {
     pub fn of(looks: impl IntoIterator<Item = (PathBuf, Look)>) -> Named {
         let mut named = Named::default();
         for (path, look) in looks {
-            named
-                .paths
-                .insert(path_dedup_key(&path).as_path().to_path_buf());
+            named.paths.insert(path_dedup_key(&path));
             named.entries.extend(look.entry);
             match look.leads_to {
                 LeadsTo::Nothing => {}
@@ -207,14 +206,10 @@ impl Named {
         self.paths.is_empty()
     }
 
-    /// Whether the event names the entry `path` reaches, one of `entries`,
-    /// or one above it by spelling. A batch of events costs `path` a lookup
-    /// for each of its ancestors, not one for each path named.
+    /// Whether the event names the entry at `path`, which is one of
+    /// `entries`.
     pub fn names(&self, path: &PathKey, entries: impl IntoIterator<Item = EntryId>) -> bool {
-        path.as_path()
-            .ancestors()
-            .any(|ancestor| self.paths.contains(ancestor))
-            || entries.into_iter().any(|id| self.entries.contains(&id))
+        self.paths.contains(path) || entries.into_iter().any(|id| self.entries.contains(&id))
     }
 
     /// Whether the event names an entry of the directory `path` spells, or
