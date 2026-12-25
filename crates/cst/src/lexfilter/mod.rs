@@ -38,6 +38,8 @@ mod typars_close_op;
 #[cfg(test)]
 mod position_tests;
 #[cfg(test)]
+mod swallowed_tests;
+#[cfg(test)]
 mod undentation_tests;
 
 use continuators::kind_is_infix;
@@ -817,8 +819,36 @@ pub fn filter_collect<'src>(tokens: &RawTokens<'src>, lang: LanguageVersion) -> 
     while let Some((kind, span)) = f.next_filtered() {
         table.push_kind(kind, span);
     }
+    let swallowed = f
+        .swallowed
+        .iter()
+        .map(|&(kind, span, filtered_index)| {
+            let start = span.start as usize;
+            // The first raw token that does not start before the span.
+            let (mut lo, mut hi) = (0, tokens.len());
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if tokens.span(mid).start < start {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            let raw_index = lo;
+            assert!(
+                raw_index < tokens.len() && tokens.span(raw_index) == span.range(),
+                "a swallowed token is one raw token"
+            );
+            Swallowed {
+                kind,
+                raw_index,
+                filtered_index,
+            }
+        })
+        .collect();
     FilterRun {
         tokens: table,
+        swallowed,
         diagnostics: f.diagnostics,
         gates: f.gates,
         shape_depends_on_language_version: f.shape_depends_on_language_version,
@@ -887,6 +917,12 @@ impl PushedContext {
 pub struct FilterRun<'a> {
     /// The filtered token stream, in emission order.
     pub tokens: FilteredTokens<'a>,
+    /// Each `)`, `}`, `type` and `module` the filter drops from
+    /// [`Self::tokens`], in the order it dropped them. FCS's parser reads
+    /// six `*_COMING_SOON` copies and an `*_IS_HERE` in each one's place
+    /// (LexFilter.fs's outer `GetToken` for `)` and `}`, and
+    /// `insertComingSoonTokens` for `type` and `module`).
+    pub swallowed: Vec<Swallowed>,
     /// The offside / indentation diagnostics (FS0058 family) accumulated
     /// during the run.
     pub diagnostics: Vec<OffsideDiagnostic>,
@@ -933,6 +969,33 @@ pub struct FilterRun<'a> {
     pub shape_depends_on_language_version: bool,
 }
 
+/// The kinds of token [`FilterRun::swallowed`] records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwallowedKind {
+    /// `)`: FCS's parser reads `RPAREN_COMING_SOON` ×6, `RPAREN_IS_HERE`.
+    RParen,
+    /// `}`: `RBRACE_COMING_SOON` ×6, `RBRACE_IS_HERE`.
+    RBrace,
+    /// `type`: `TYPE_COMING_SOON` ×6, `TYPE_IS_HERE`.
+    Type,
+    /// `module` (with a context open): `MODULE_COMING_SOON` ×6,
+    /// `MODULE_IS_HERE`.
+    Module,
+}
+
+/// A token the lex filter drops from its stream, and where FCS's parser
+/// reads the token's copies instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Swallowed {
+    pub kind: SwallowedKind,
+    /// The token's index in the raw token table the filter read.
+    pub raw_index: usize,
+    /// The index in [`FilterRun::tokens`] before which FCS's parser reads the
+    /// token's copies: how many filtered tokens the filter had emitted when
+    /// it dropped the token.
+    pub filtered_index: usize,
+}
+
 /// Severity of a lex-filter offside/indentation diagnostic. FCS reports every
 /// one of these as **FS0058** (they funnel through its `IndentationProblem`),
 /// but with either warning or (recoverable) error severity depending on the
@@ -970,6 +1033,12 @@ struct Filter<'a> {
     /// LIFO stack of tokens to consume before pulling from `raw`. FCS's
     /// `delayedStack`.
     delayed: Vec<TokenTup>,
+    /// How many tokens [`Self::next_filtered`] has returned.
+    emitted: usize,
+    /// Each token dropped where FCS's parser reads its `*_COMING_SOON`
+    /// copies, with its span and [`Self::emitted`] when it was dropped
+    /// ([`FilterRun::swallowed`]).
+    swallowed: Vec<(SwallowedKind, TokSpan, usize)>,
     offside_stack: Vec<Context>,
     /// Parallel to `offside_stack`: `undentation_skip[i]` is the index of the
     /// nearest context at-or-below `i` that is *not* "pure-skip" — i.e. the one
@@ -1195,6 +1264,8 @@ impl<'a> Filter<'a> {
             next_raw: 0,
             source,
             delayed: Vec::new(),
+            emitted: 0,
+            swallowed: Vec::new(),
             offside_stack: Vec::new(),
             undentation_skip: Vec::new(),
             nesting_marks: pushes::NestingMarks::default(),
@@ -1328,6 +1399,13 @@ impl<'a> Filter<'a> {
         let fresh = self.pull_raw()?;
         self.delayed.push(fresh);
         Some(fresh)
+    }
+
+    /// Drop `tt`, a `)`, `}`, `type` or `module`, from the stream, recording
+    /// it in [`Self::swallowed`].
+    fn swallow(&mut self, kind: SwallowedKind, tt: &TokenTup) {
+        self.swallowed.push((kind, tt.span, self.emitted));
+        self.last_real_end = tt.span.end;
     }
 
     fn delay_token(&mut self, tt: TokenTup) {
@@ -3120,6 +3198,9 @@ impl Filter<'_> {
             self.peek_initial();
         }
         let tt = self.hw_token_fetch(true)?;
+        if !matches!(tt.token, TokenContent::Eof) {
+            self.emitted += 1;
+        }
         let span = tt.span.range();
         // FCS's `returnToken`: the lexbuf now holds the token handed over.
         self.lexbuf_range = span.clone();
