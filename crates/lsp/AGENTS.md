@@ -67,6 +67,11 @@ what the evaluator cannot see (pass 1 kept in place of an inner build the LSP
 did not serve); every reader takes them from the `ProjectEvaluation` it forms. `crates/lsp/clippy.toml` bans the
 evaluator's own verdicts and `ParsedProject::best_guess` elsewhere, so a reader
 of the walk's raw values carries an `#[expect]` saying why (#1112, #1176).
+One such thing is whether the evaluation has a restore's packages
+(`restore_record`), without which its defines are unknown. What is served is of the
+project as last restored, its assemblies too: whether that restore is out of date is not
+asked, and a finding that it may be is out of the claim (the maintainer's choice,
+2026-12-26). `restore_record_diff` (`crates/corpus-diff`) holds it to real builds.
 `borzoi-assembly` is runtime-live too: referenced assemblies are
 read into each project's `AssemblyEnv` (`crates/lsp/src/semantic.rs`).
 The crate observes the file system only through `crates/lsp/src/observed.rs`

@@ -46,6 +46,7 @@ use borzoi_oracle_harness::msbuild_oracle::{
     BUILD_ENVIRONMENT_NAMES, BuildEnvironment, BuildInputs, FscArgsDecline, FscArgsRequest,
     INPUT_NAMES, InputError, fsc_args, msbuild_command, msbuild_user_extensions_path,
 };
+use borzoi_oracle_harness::nupkg::stored_zip;
 #[cfg(unix)]
 use borzoi_oracle_harness::sdk_layout::ENTRY_ASSEMBLIES;
 use common::SplitMix64;
@@ -1171,64 +1172,6 @@ fn library_dll() -> &'static [u8] {
         drop(tmp);
         bytes
     })
-}
-
-/// A zip archive of `entries`, stored without compression: what a `.nupkg`
-/// is, made without a zip library.
-fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    fn crc32(bytes: &[u8]) -> u32 {
-        let mut crc = !0u32;
-        for byte in bytes {
-            crc ^= u32::from(*byte);
-            for _ in 0..8 {
-                crc = if crc & 1 == 1 {
-                    (crc >> 1) ^ 0xedb8_8320
-                } else {
-                    crc >> 1
-                };
-            }
-        }
-        !crc
-    }
-    let (mut out, mut central) = (Vec::new(), Vec::new());
-    for (name, data) in entries {
-        let (crc, size, offset) = (crc32(data), data.len() as u32, out.len() as u32);
-        let name_len = name.len() as u16;
-        // Version 2.0, UTF-8 names, stored, 1980-01-01.
-        let common = |buf: &mut Vec<u8>| {
-            for field in [20u16, 0x0800, 0, 0, 0x21] {
-                buf.extend(field.to_le_bytes());
-            }
-            for field in [crc, size, size] {
-                buf.extend(field.to_le_bytes());
-            }
-            buf.extend(name_len.to_le_bytes());
-            buf.extend(0u16.to_le_bytes());
-        };
-        out.extend(0x0403_4b50u32.to_le_bytes());
-        common(&mut out);
-        out.extend(name.as_bytes());
-        out.extend(*data);
-        central.extend(0x0201_4b50u32.to_le_bytes());
-        central.extend(20u16.to_le_bytes());
-        common(&mut central);
-        for field in [0u16, 0, 0] {
-            central.extend(field.to_le_bytes());
-        }
-        central.extend(0u32.to_le_bytes());
-        central.extend(offset.to_le_bytes());
-        central.extend(name.as_bytes());
-    }
-    let (count, start, size) = (entries.len() as u16, out.len() as u32, central.len() as u32);
-    out.extend(central);
-    out.extend(0x0605_4b50u32.to_le_bytes());
-    for field in [0u16, 0, count, count] {
-        out.extend(field.to_le_bytes());
-    }
-    out.extend(size.to_le_bytes());
-    out.extend(start.to_le_bytes());
-    out.extend(0u16.to_le_bytes());
-    out
 }
 
 /// Whether every variable of `case` reaches the evaluation alone
