@@ -9206,7 +9206,9 @@ let private currencyEntity (e: FSharpEntity) : objnull =
            Fields = fields e.FSharpFields
            Cases = e.UnionCases |> Seq.map (fun c -> {| Name = c.Name; Fields = fields c.Fields |}) |> Seq.toArray |}
 
-/// The `Definitions` record of a value, function, member or abstract slot.
+/// The `Definitions` record of a value, function, member or abstract slot,
+/// which says whether it is a slot: a slot and its default implementation are
+/// otherwise alike.
 let private currencyValue (v: FSharpMemberOrFunctionOrValue) : objnull =
     let parameter (p: FSharpParameter) =
         {| Name = Option.defaultValue "" p.Name
@@ -9214,6 +9216,7 @@ let private currencyValue (v: FSharpMemberOrFunctionOrValue) : objnull =
            Attributes = attributeTypes p.Attributes |}
     box
         {| Signature = signatureOf v
+           IsSlot = v.IsDispatchSlot
            Type = renderTypeCanonical v.FullType
            Parameters =
             v.CurriedParameterGroups
@@ -9408,8 +9411,8 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 ///     signature (which holds the compiled parameter list), its type, and
 ///     its curried parameter groups by name, type and the types of their
 ///     attributes, `OptionalArgument` for a `?` among them. An abstract slot, which
-///     has no body, and a delegate's `Invoke` have a member's record, a
-///     property's slot one for each accessor.
+///     has no body, and a delegate's `Invoke` have a member's record, which
+///     says that it is a slot's, a property's slot one for each accessor.
 ///   * `Binders`: each value the typed tree binds, by name and type, the
 ///     kinds of constraint `typarConstraints` reads of that type's
 ///     parameters, and whether it is mutable and whether compiler-generated:

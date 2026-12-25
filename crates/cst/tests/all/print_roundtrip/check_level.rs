@@ -972,6 +972,23 @@ type C() =
         ),
         verdict: "differ definitions",
     },
+    // A slot's record says it is one, as its default's is otherwise the same.
+    Pair {
+        name: "the names of a slot's parameters exchanged with its default's",
+        original: "[<AbstractClass>]\ntype C() =\n    abstract M : a: string * b: string -> unit\n    default this.M (b, a) = ()\n",
+        printing: Printing::Text(
+            "[<AbstractClass>]\ntype C() =\n    abstract M : b: string * a: string -> unit\n    default this.M (a, b) = ()\n",
+        ),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "an attribute moved from a slot's parameter to its default's",
+        original: "[<AbstractClass>]\ntype C() =\n    abstract M : [<System.Diagnostics.CodeAnalysis.NotNull>] a: string -> unit\n    default this.M (a: string) = ()\n",
+        printing: Printing::Text(
+            "[<AbstractClass>]\ntype C() =\n    abstract M : a: string -> unit\n    default this.M ([<System.Diagnostics.CodeAnalysis.NotNull>] a: string) = ()\n",
+        ),
+        verdict: "differ uses definitions",
+    },
     // A list of type parameters that declares none is not the absence of one.
     Pair {
         name: "a function's empty list of type parameters removed",
