@@ -428,6 +428,42 @@ mod properties {
             );
         }
 
+        /// **A discard says why** (#1180). Pass 1 kept in place of an inner
+        /// build leads each clause it costs with its reason: the
+        /// `TreatAsLocalProperty` wording where the document may overwrite
+        /// its `TargetFramework`, otherwise the sentence that no inner build
+        /// could be served, unless the evaluator's own doubt of both the
+        /// defines and the references hides the discard. An inner build
+        /// states neither.
+        #[test]
+        fn a_discard_leads_with_its_reason(arb in arb_project()) {
+            const SENTENCE: &str = "no inner build of this project could be served";
+            let ds = deferrals(evaluated_as(&arb.0, served(&arb)), FoldOutcome::Unknown);
+            let hidden = arb.1.is_some() && arb.2 == UNCERTAIN;
+            for d in &ds {
+                let causes = d.causes().recorded();
+                let head = causes.first().map(String::as_str).unwrap_or("");
+                let mentions = |needle: &str| causes.iter().any(|c| c.contains(needle));
+                match arb.3 {
+                    ArbBuild::NotAnInnerBuild => {
+                        prop_assert!(head.contains("TreatAsLocalProperty"), "{:?}", d);
+                        prop_assert!(!mentions(SENTENCE), "{:?}", d);
+                    }
+                    ArbBuild::Discarded if !hidden => {
+                        prop_assert!(head.contains(SENTENCE), "{:?}", d);
+                        prop_assert_eq!(causes.iter().filter(|c| c.contains(SENTENCE)).count(), 1);
+                    }
+                    ArbBuild::Discarded | ArbBuild::Inner => {
+                        prop_assert!(!mentions(SENTENCE), "{:?}", d);
+                        prop_assert!(!mentions("TreatAsLocalProperty"), "{:?}", d);
+                    }
+                }
+            }
+            if arb.3 != ArbBuild::Inner {
+                prop_assert!(!ds.is_empty());
+            }
+        }
+
         /// **No false alarm.** A project with none of the flags set says
         /// nothing, however many causes the evaluator recorded — SDK-tolerated
         /// causes are recorded without declining anything, and toasting them
@@ -1229,6 +1265,54 @@ fn a_discarded_inner_build_explains_its_fold_decline_too() {
             deferral.capability()
         );
         assert!(causes[0].contains("TreatAsLocalProperty"), "{}", causes[0]);
+    }
+}
+
+/// A pass discarded for any reason but `TreatAsLocalProperty` (TFMs that
+/// cannot be read, a seeded pass that failed to parse) states that no inner
+/// build could be served, for each capability it loses, names the properties
+/// to look at, and does not blame `TreatAsLocalProperty` (#1180).
+#[test]
+fn a_discarded_inner_build_says_why_without_treat_as_local_property() {
+    let mut parsed = certain_project();
+    parsed.items_uncertain = true;
+    let served = Served {
+        inner_build_discarded: true,
+        ..Served::default()
+    };
+    let ds = deferrals(evaluated_as(&parsed, served), FoldOutcome::Unknown);
+    assert_eq!(ds.len(), 2, "{ds:?}");
+    for deferral in &ds {
+        let causes = deferral.causes().recorded();
+        assert_eq!(
+            causes.len(),
+            1,
+            "{:?} should state the one known reason: {causes:?}",
+            deferral.capability()
+        );
+        assert!(!causes[0].contains("TreatAsLocalProperty"), "{}", causes[0]);
+        assert!(causes[0].contains("inner build"), "{}", causes[0]);
+        assert!(causes[0].contains("`TargetFrameworks`"), "{}", causes[0]);
+    }
+}
+
+/// Where the evaluator doubts both the defines and the references itself, the
+/// served verdicts carry its doubt, not the discard's, and the discard is not
+/// stated.
+#[test]
+fn a_discard_hidden_by_the_evaluator_s_own_doubt_is_not_stated() {
+    let mut parsed = certain_project();
+    parsed.items_uncertain = true;
+    let served = Served {
+        defines: Some(&[]),
+        references: UNCERTAIN,
+        inner_build_discarded: true,
+        ..Served::default()
+    };
+    let ds = deferrals(evaluated_as(&parsed, served), FoldOutcome::Unknown);
+    assert_eq!(ds.len(), 2, "{ds:?}");
+    for deferral in &ds {
+        assert!(deferral.causes().recorded().is_empty(), "{deferral:?}");
     }
 }
 
