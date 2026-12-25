@@ -776,10 +776,9 @@ impl<D: Probe> ReadChecks<D> {
     /// The watch event `event` named `named`: read again each text it can
     /// have moved ([`DiskCache::hint`]), whatever its file's stamp says, and
     /// stop trusting every witness taken before now that holds anything of
-    /// one of the paths, or the stamp of a directory holding one, so the next
-    /// check of each such read asks its query again. (A directory moved into
-    /// place moves everything below it, and a witness of anything below it
-    /// holds the directory's identity.) The
+    /// one of the paths or a path below one (a directory moved into place
+    /// moves everything below it), or the stamp of a directory holding one,
+    /// so the next check of each such read asks its query again. The
     /// identity of a directory, or the stamp of a symlink, is not distrusted
     /// by an event that names a sibling: the directory holding them does not
     /// decide what they say.

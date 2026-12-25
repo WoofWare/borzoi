@@ -16,10 +16,14 @@
 //! it asks:
 //!
 //! - A [`crate::read_checks::ReadChecks`] witness holds every step of the
-//!   walk to its answer, each directory the walk enters among them, so it
-//!   asks of each step whether it is named ([`Named::names`]), or is a
-//!   directory an entry of which is ([`Named::names_entry_of`]). An answer
-//!   below a named directory has that directory for a step.
+//!   walk to its answer, so it asks of each step whether it, or a directory
+//!   above it, is named ([`Named::names`]), or is a directory an entry of
+//!   which is ([`Named::names_entry_of`]). A directory above a step is a step
+//!   itself, but by the path the walk reached it by, and what is known of
+//!   which directory it is comes from the last look at it, which may have
+//!   failed. A listing keeps the spelling its reader used too, and an event
+//!   that spells a directory above it that way is matched by spelling
+//!   whatever was known of the directory.
 //! - A [`crate::vfs::DiskCache`] entry holds the path asked and the file it
 //!   led to, and nothing between: a symlink on the way is not in it. It asks
 //!   whether the event can have moved what the path leads to
@@ -35,7 +39,9 @@
 //! or a directory above it. The look at the named path found the file, whose
 //! device and inode are the entry's, or found a directory; both put the text
 //! in doubt. A path at which the look finds nothing leads nowhere, and what
-//! is put there later has an event of its own.
+//! is put there later has an event of its own. The argument rests on a stamp
+//! looked at since the event, so an event also ends what a generation has
+//! confirmed: a text not in doubt is confirmed by its stamp again.
 //!
 //! A call of the look that fails, but not for want of an entry there, says
 //! nothing of what the event names. An event may spell its path through a
@@ -184,8 +190,9 @@ impl Look {
 /// cached answer is judged by (see the module docs).
 #[derive(Debug, Default)]
 pub struct Named {
-    /// The paths named, lexically normalised.
-    paths: HashSet<PathKey>,
+    /// The [`PathKey`]s of the paths named, lexically normalised, as paths:
+    /// what a cached path's ancestors are looked up in.
+    paths: HashSet<PathBuf>,
     /// The entries at them.
     entries: HashSet<EntryId>,
     /// The files they lead to.
@@ -219,7 +226,9 @@ impl Named {
     pub fn of(looks: impl IntoIterator<Item = (PathBuf, Look)>) -> Named {
         let mut named = Named::default();
         for (path, look) in looks {
-            named.paths.insert(path_dedup_key(&path));
+            named
+                .paths
+                .insert(path_dedup_key(&path).as_path().to_path_buf());
             for (found, known) in [
                 (look.entry, &mut named.entries),
                 (look.holding, &mut named.holding),
@@ -252,10 +261,15 @@ impl Named {
     }
 
     /// Whether the event may name the entry at `path`, which is one of
-    /// `entries`: it does, or what it names is unknown.
+    /// `entries`, or one above it by spelling: it does, or what it names is
+    /// unknown. A batch of events costs `path` a lookup for each of its
+    /// ancestors, not one for each path named.
     pub fn names(&self, path: &PathKey, entries: impl IntoIterator<Item = EntryId>) -> bool {
         self.unknown
-            || self.paths.contains(path)
+            || path
+                .as_path()
+                .ancestors()
+                .any(|ancestor| self.paths.contains(ancestor))
             || entries.into_iter().any(|id| self.entries.contains(&id))
     }
 

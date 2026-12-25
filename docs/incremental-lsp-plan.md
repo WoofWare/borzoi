@@ -5432,12 +5432,12 @@ over changed bytes in two cases (#1667):
 **The relation.** `crate::named::Named` is an event's paths as one look at each
 found them: their spellings, the entries at them, and what they lead to. It is
 looked at once per event, and every cache is judged by that look. A cache asks
-the question its record allows. A witness asks of each step whether it is named
-(`names`, `names_entry_of`), as before. A cached text holds only the path asked
+the question its record allows. A witness asks of each step whether it, or a
+path above it by spelling, is named (`names`, `names_entry_of`), as before. A cached text holds only the path asked
 and the file it led to, so it asks whether the event can have moved what the
 path leads to (`may_move`):
 
-- its path is named, by spelling;
+- its path, or one above it, is named, by spelling;
 - its file is at a named path, or a named symlink leads to it, by device and
   inode;
 - or a named path is now a directory, or a symlink to one. Any path may lead
@@ -5448,6 +5448,8 @@ names is unknown, and every witness and every text is in doubt.
 
 A text in doubt is read again by its next read, in the same generation or a
 later one. It is no longer dropped, so unchanged bytes keep their allocation.
+Every other text is confirmed by its stamp again, even in a generation that had
+confirmed it: its file may have been taken away, or another put there.
 
 **The guarantee.** If a text is served with no read since an event, the change
 that event reports did not move it. The module docs of `crate::named` have the
@@ -5456,12 +5458,14 @@ place above it, by any path that leads there. A change no event names that
 comes between the reported one and the look, and moves what the named path
 leads to, is outside the guarantee. `Prefix` reads need no hint: nothing about
 them is cached. Nor do whole-file reads' stamps, which any event puts in doubt.
+It is a guarantee about texts. A witness's entry is matched by the identity its
+last look found, so where that look failed, or found another directory there,
+an event that spells its path through a symlink can miss it (#2100).
 
 **Cost.** An event looks once at each path it names, an `lstat` and a `stat`
 of its directory (and up to two more calls for a symlink), where the
 evaluations' checker and the ownership walks' each looked. A cached path costs
-one lookup by spelling, where a witness's cost one for each of its ancestors,
-and no file-system call. An event naming files opens only the texts of those
+a lookup for each of its ancestors, and no file-system call. An event naming files opens only the texts of those
 files. One naming a directory opens every cached text once, at its next read.
 The watchers the server registers name files by extension, so only a client
 with watchers of its own sends one.
@@ -5488,6 +5492,9 @@ Oracle:
   cases above. Events are spelt through symlinks too, and a call of the look
   may fail. The non-vacuity check counts the changes that a checker and a
   `Vfs` no event reaches do not see: those only the hint can show.
+- `a_text_read_again_after_an_event_is_the_disks`: every path read, a change
+  reported and every path read again, several times over in one generation or
+  with none open, serves what the disk holds.
 - `an_event_opens_the_texts_it_can_have_moved`: the opens an event costs, by
   what it names.
 - `server::tests::a_watched_files_notification_reads_the_sources_it_can_have_moved`:

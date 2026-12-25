@@ -188,6 +188,10 @@ struct Cached {
 enum Confirmed {
     /// In this generation: a later one confirms it by its stamp.
     In(u64),
+    /// Not since a watch event that cannot have moved it but by taking its
+    /// file away or putting another in its place ([`DiskCache::hint`]), which
+    /// its stamp shows: the next read confirms it by that, in any generation.
+    ByStamp,
     /// Not since a watch event that can have moved it ([`DiskCache::hint`]):
     /// its stamp does not speak for it, and the file is read again.
     InDoubt,
@@ -300,7 +304,9 @@ impl<D: Disk> DiskCache<D> {
             Some(cached) => {
                 let fresh = match cached.confirmed {
                     Confirmed::In(generation) if generation == self.generation => None,
-                    Confirmed::In(_) => self.revalidate(path, now, &cached.entry),
+                    Confirmed::In(_) | Confirmed::ByStamp => {
+                        self.revalidate(path, now, &cached.entry)
+                    }
                     Confirmed::InDoubt => Some(self.read(path, now, cached.entry.held())),
                 };
                 if let Some(fresh) = fresh {
@@ -393,17 +399,19 @@ impl<D: Disk> DiskCache<D> {
     /// A watch event named `named`: put in doubt what the disk held at every
     /// path whose file the event can have moved ([`Named::may_move`]), so
     /// the next read of each reads the file, even in the same generation and
-    /// whatever its stamp says.
+    /// whatever its stamp says. The next read of every other confirms it by
+    /// its stamp, in the same generation too: its file may be gone, or
+    /// another there.
     pub fn hint(&self, named: &Named) {
         if named.is_empty() {
             return;
         }
         for (path, cached) in self.entries.borrow_mut().iter_mut() {
-            if named.may_move(
-                &path_dedup_key(&lexically_normalize(path)),
-                cached.entry.file(),
-            ) {
+            let key = path_dedup_key(&lexically_normalize(path));
+            if named.may_move(&key, cached.entry.file()) {
                 cached.confirmed = Confirmed::InDoubt;
+            } else if let Confirmed::In(_) = cached.confirmed {
+                cached.confirmed = Confirmed::ByStamp;
             }
         }
     }
