@@ -1563,6 +1563,15 @@ impl Workspace {
         build_properties(&self.extra_build_properties)
     }
 
+    /// The parsed import documents every evaluation of the workspace's
+    /// reuses, for an evaluation the workspace does not cache: a `.fsproj`
+    /// buffer's ([`crate::fsproj_diagnostics::buffer_diagnostics`]). Sharing
+    /// it changes no answer, only what is parsed again: an evaluation still
+    /// reads each file and compares its bytes.
+    pub fn import_documents(&self) -> &RefCell<ImportDocuments> {
+        &self.documents
+    }
+
     /// Drop every cached project evaluation and every remembered owner, so
     /// that each is evaluated (or walked) afresh on its next lookup, and end
     /// the [`Self::projects_generation`]: for a caller that evaluates again
@@ -10170,6 +10179,274 @@ mod tests {
             ws.drop_every_evaluation();
             assert!(ws.symbols_for_project(&project).contains("MOVED"));
             assert_eq!(parses(&ws), (first + 1, 7), "only the rewritten import");
+        }
+
+        /// A `.fsproj` buffer's diagnostics reuse the import documents the
+        /// workspace's own evaluations parsed, and change nothing they
+        /// answer or read by it: each is compared with the same buffer
+        /// evaluated over an empty store, before and after the import is
+        /// rewritten. The buffer differs from disk by a comment, so no graph
+        /// walk runs, and the project is single-target, so each diagnosis
+        /// is one evaluation.
+        #[test]
+        fn a_buffer_evaluation_reuses_the_workspace_s_imports() {
+            use crate::uri::UriExt as _;
+            let tmp = TempDir::new().unwrap();
+            let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+            let (_, env) = world(&root, false);
+            let project = root.join("solo/app/App.fsproj");
+            let common = root.join("solo/common.props");
+            write_file(
+                &common,
+                "<Project><PropertyGroup><Common>1</Common></PropertyGroup></Project>",
+            );
+            let disk = r#"<Project><Import Project="../common.props" /></Project>"#;
+            write_file(&project, disk);
+            let buffer =
+                r#"<Project><!-- unsaved --><Import Project="../common.props" /></Project>"#;
+            let uri = lsp_types::Uri::from_file_path(&project).unwrap();
+            let mut ws = Workspace::with_env(env);
+            let parses = |ws: &Workspace| {
+                let documents = ws.documents.borrow();
+                (documents.parsed(), documents.reused())
+            };
+            let diagnose = |ws: &mut Workspace| {
+                crate::server::grouped_for_uri(
+                    &uri,
+                    &std::sync::Arc::from(buffer),
+                    ws,
+                    &mut crate::parses::ParseMemo::default(),
+                )
+                .expect("an .fsproj is diagnosed")
+                .groups
+            };
+            // The buffer's diagnostics and reads with the workspace's store,
+            // and over an empty one.
+            let compared = |ws: &Workspace| {
+                let shared = crate::fsproj_diagnostics::buffer_diagnostics(
+                    buffer,
+                    &project,
+                    ws.env(),
+                    &ws.build_properties(),
+                    ws.import_documents(),
+                );
+                let fresh = crate::fsproj_diagnostics::buffer_diagnostics(
+                    buffer,
+                    &project,
+                    ws.env(),
+                    &ws.build_properties(),
+                    &RefCell::default(),
+                );
+                assert_eq!(shared.diagnostics, fresh.diagnostics);
+                assert_eq!(shared.reads, fresh.reads);
+            };
+            assert!(ws.project(&project).is_some());
+            assert_eq!(parses(&ws), (1, 0), "`common.props`");
+            let first = diagnose(&mut ws);
+            assert_eq!(diagnose(&mut ws), first);
+            assert_eq!(parses(&ws), (1, 2), "each diagnosis reuses `common.props`");
+            compared(&ws);
+            assert_eq!(parses(&ws), (1, 3));
+            write_file(
+                &common,
+                "<Project><PropertyGroup><Common>2</Common></PropertyGroup></Project>",
+            );
+            compared(&ws);
+            assert_eq!(parses(&ws), (2, 3), "only the rewritten import");
+        }
+
+        /// The seeded second pass of a multi-targeted buffer reuses the
+        /// documents its first pass parsed, and a second diagnosis reuses
+        /// them for both.
+        #[test]
+        fn a_buffer_s_seeded_pass_reuses_its_first_pass_s_imports() {
+            let tmp = TempDir::new().unwrap();
+            let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+            let (_, env) = world(&root, false);
+            let project = root.join("multi/app/App.fsproj");
+            write_file(
+                &root.join("multi/common.props"),
+                "<Project><PropertyGroup><Common>1</Common></PropertyGroup></Project>",
+            );
+            let text = r#"<Project><Import Project="../common.props" /><PropertyGroup><TargetFrameworks>net8.0;net10.0</TargetFrameworks></PropertyGroup></Project>"#;
+            write_file(&project, text);
+            let ws = Workspace::with_env(env);
+            let documents = RefCell::default();
+            let diagnose = || {
+                crate::fsproj_diagnostics::buffer_diagnostics(
+                    text,
+                    &project,
+                    ws.env(),
+                    &ws.build_properties(),
+                    &documents,
+                )
+            };
+            let parses = |documents: &RefCell<ImportDocuments>| {
+                let documents = documents.borrow();
+                (documents.parsed(), documents.reused())
+            };
+            let first = diagnose();
+            assert_eq!(parses(&documents), (1, 1), "pass 2 reuses pass 1's");
+            assert_eq!(diagnose().diagnostics, first.diagnostics);
+            assert_eq!(parses(&documents), (1, 3));
+        }
+
+        /// An import an open `.fsproj` buffer's diagnostics reused, moved in
+        /// each way a file can be and then put back as it was: the buffer is
+        /// owed fresh diagnostics after both, and they are the ones a
+        /// workspace that has parsed nothing gives, with the same reads. The
+        /// buffer differs from disk by a comment, so only its own evaluation
+        /// reads the import. The import is replaced rather than written in
+        /// place, so that its inode moves however coarse the clock.
+        #[cfg(unix)]
+        #[test]
+        fn a_moved_import_a_buffer_reused_owes_its_diagnostics() {
+            use crate::uri::UriExt as _;
+            use std::os::unix::fs::symlink;
+            let common = |target: &str| {
+                format!(
+                    "<Project><PropertyGroup><Referenced>{target}</Referenced></PropertyGroup></Project>"
+                )
+            };
+            let replace = |path: &Path, text: &str| {
+                let staged = path.with_extension("staged");
+                write_file(&staged, text);
+                fs::rename(&staged, path).unwrap();
+            };
+            type Move<'a> = Box<dyn Fn(&Path) + 'a>;
+            // Each row: the move, and whether it changes the diagnostics.
+            let moves: [(&str, Move, bool); 7] = [
+                (
+                    "replaced by a text of the same length",
+                    Box::new(|path| replace(path, &common("Two"))),
+                    true,
+                ),
+                (
+                    "replaced by malformed XML",
+                    Box::new(|path| replace(path, "<Project>")),
+                    true,
+                ),
+                (
+                    "deleted",
+                    Box::new(|path| fs::remove_file(path).unwrap()),
+                    true,
+                ),
+                (
+                    "replaced by a directory",
+                    Box::new(|path| {
+                        fs::remove_file(path).unwrap();
+                        fs::create_dir(path).unwrap();
+                    }),
+                    true,
+                ),
+                (
+                    "replaced by a link to another text",
+                    Box::new(|path| {
+                        let target = path.with_file_name("other.props");
+                        write_file(&target, &common("Two"));
+                        fs::remove_file(path).unwrap();
+                        symlink(target, path).unwrap();
+                    }),
+                    true,
+                ),
+                (
+                    "replaced by a link to the same text",
+                    Box::new(|path| {
+                        let target = path.with_file_name("same.props");
+                        write_file(&target, &common("One"));
+                        fs::remove_file(path).unwrap();
+                        symlink(target, path).unwrap();
+                    }),
+                    false,
+                ),
+                (
+                    "replaced by a dangling link",
+                    Box::new(|path| {
+                        fs::remove_file(path).unwrap();
+                        symlink("absent.props", path).unwrap();
+                    }),
+                    true,
+                ),
+            ];
+            for (name, make, changes) in moves {
+                let tmp = TempDir::new().unwrap();
+                let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+                let (_, env) = world(&root, false);
+                let project = root.join("solo/app/App.fsproj");
+                let import = root.join("solo/common.props");
+                write_file(&import, &common("One"));
+                let text = r#"<Project><Import Project="../common.props" /><ItemGroup><ProjectReference Include="../$(Referenced)/Lib.fsproj" /></ItemGroup></Project>"#;
+                write_file(&project, text);
+                let buffer = format!("{text}<!-- unsaved -->");
+                let uri = lsp_types::Uri::from_file_path(&project).unwrap();
+                let open = HashSet::from([uri.clone()]);
+                let diagnose = |ws: &mut Workspace| {
+                    let diagnosed = crate::server::grouped_for_uri(
+                        &uri,
+                        &std::sync::Arc::from(buffer.as_str()),
+                        ws,
+                        &mut crate::parses::ParseMemo::default(),
+                    )
+                    .expect("an .fsproj is diagnosed");
+                    ws.show_buffer_diagnostics(diagnosed.shown);
+                    diagnosed.groups
+                };
+                let mut ws = Workspace::with_env(env.clone());
+                let mut at = i128::MAX / 2;
+                let mut begin = |ws: &mut Workspace| {
+                    at += 1;
+                    ws.begin_generation(Nanos(at));
+                };
+                begin(&mut ws);
+                assert!(ws.project(&project).is_some());
+                let first = diagnose(&mut ws);
+                ws.end_generation();
+                {
+                    let documents = ws.documents.borrow();
+                    assert_eq!((documents.parsed(), documents.reused()), (1, 1), "{name}");
+                }
+                begin(&mut ws);
+                assert!(ws.moved_buffer_diagnostics(&open).is_empty(), "{name}");
+                ws.end_generation();
+                // The buffer is owed fresh diagnostics, and gets those of a
+                // workspace that has parsed nothing.
+                let mut refreshed = |step: &str| {
+                    begin(&mut ws);
+                    assert_eq!(
+                        ws.moved_buffer_diagnostics(&open),
+                        vec![uri.clone()],
+                        "{name}, {step}: the buffer was not owed fresh diagnostics"
+                    );
+                    let refreshed = diagnose(&mut ws);
+                    ws.end_generation();
+                    let mut fresh = Workspace::with_env(env.clone());
+                    fresh.begin_generation(Nanos(i128::MAX / 2));
+                    assert_eq!(refreshed, diagnose(&mut fresh), "{name}, {step}");
+                    fresh.end_generation();
+                    let reads = |documents: &RefCell<ImportDocuments>| {
+                        crate::fsproj_diagnostics::buffer_diagnostics(
+                            &buffer,
+                            &project,
+                            ws.env(),
+                            &ws.build_properties(),
+                            documents,
+                        )
+                        .reads
+                    };
+                    assert_eq!(
+                        reads(ws.import_documents()),
+                        reads(&RefCell::default()),
+                        "{name}, {step}"
+                    );
+                    refreshed
+                };
+                make(&import);
+                assert_eq!(refreshed("moved") != first, changes, "{name}");
+                // A rename replaces a file or a link, but no directory.
+                let _ = fs::remove_dir(&import);
+                replace(&import, &common("One"));
+                assert_eq!(refreshed("put back"), first, "{name}");
+            }
         }
 
         /// [`ImmutableRoots::version_of`] as it was first written: `path`

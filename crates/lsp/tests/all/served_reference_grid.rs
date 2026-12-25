@@ -166,6 +166,7 @@ fn a_missing_project_is_reported_only_where_the_verdict_holds_it() {
             &world.path("A/A.fsproj"),
             ws.env(),
             &ws.build_properties(),
+            ws.import_documents(),
         )
         .diagnostics
         .iter()
