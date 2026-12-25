@@ -67,12 +67,36 @@ const LONG_FORM_CORNERS: &[&str] = &[
     ",",
     " ",
     "",
+    // The long forms an assets file's `framework` can carry, as the LSP
+    // converts them (#1740).
+    ".NETFramework,Version=v4.10.2",
+    ".NETFramework,Version=v4.7.0",
+    ".NETFramework,Version=v4",
+    ".NETCoreApp,Version=v5",
+    ".NETCoreApp,Version=v+5.0",
+    ".NETStandard,Version=v0.0",
+    ".NETCoreApp,Version=v0.0",
+    ".NETFramework,Version=v0.0",
+    ".NETFramework,Version=v4x5",
+    ".NETStandard,Version=v",
+    ".NETFramework,Version=v4.0,Profile=Client",
 ];
 
 #[test]
 fn framework_parse_agrees_with_oracle() {
     let mut inputs: Vec<String> = CORNERS.iter().map(|s| s.to_string()).collect();
     inputs.extend(LONG_FORM_CORNERS.iter().map(|s| s.to_string()));
+    // What may stand around a version's number: .NET's integer parser skips
+    // ASCII white space there, and no other.
+    for space in [
+        ' ', '\t', '\n', '\u{b}', '\u{c}', '\r', '\u{1c}', '\u{1f}', '\u{85}', '\u{a0}',
+        '\u{1680}', '\u{2003}', '\u{2028}', '\u{202f}', '\u{3000}', '\u{200b}', '\u{feff}',
+    ] {
+        inputs.push(format!(".NETCoreApp,Version=v8.{space}0"));
+        inputs.push(format!(".NETCoreApp,Version=v8{space}.0"));
+        inputs.push(format!(".NETCoreApp,Version=v{space}8.0"));
+        inputs.push(format!(".NETCoreApp,Version=v8.0{space}"));
+    }
     let mut rng = SplitMix64(0x5eed_0004);
     for _ in 0..3000 {
         inputs.push(gen_framework_string(&mut rng));
