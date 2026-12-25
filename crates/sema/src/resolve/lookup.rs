@@ -2276,11 +2276,12 @@ impl<'a> Resolver<'a> {
             })
     }
 
-    /// Whether an **ordinary value** is exported at any proper prefix of the
-    /// type-qualified case `full` (`[container.., Type, Case]`), in **either** this
-    /// file or an earlier one. When so, F# may bind that value and read the rest as
-    /// member access on it, so we **defer** rather than resolve the case — sound
-    /// (never a wrong target). A same-named union *case constructor* does not count
+    /// Why to decline the type-qualified case `full` (`[container.., Type, Case]`):
+    /// an **ordinary value** is exported at a proper prefix of it, in **either** this
+    /// file or an earlier one. F# may bind that value and read the rest as member
+    /// access on it, so we **defer** rather than resolve the case, and rather than
+    /// resolve whatever a lower tier reads the written path as — sound (never a
+    /// wrong target). A same-named union *case constructor* does not count
     /// ([`ordinary_value_at`](Self::ordinary_value_at) skips case ids), so `type
     /// Color = Color | Red; Color.Red` still resolves.
     ///
@@ -2308,8 +2309,13 @@ impl<'a> Resolver<'a> {
     /// [`prepare_binding`](Self::prepare_binding) push would otherwise expose, so the
     /// self-reference reaches the earlier case (Gap B of
     /// `docs/type-qualified-case-prefix-plan.md`).
-    pub(super) fn value_shadows_case(&self, full: &[String]) -> bool {
-        (1..full.len()).any(|k| self.ordinary_value_at(&full[..k]).is_some())
+    pub(super) fn value_shadows_case(&self, full: &[String]) -> Option<DeclineCause> {
+        let value = (1..full.len()).find_map(|k| self.ordinary_value_at(&full[..k]))?;
+        Some(if self.item_is_opaque(value) {
+            DeclineCause::OpaqueBinder
+        } else {
+            DeclineCause::ProjectPathShadow
+        })
     }
 
     /// Resolve a cross-file **type-qualified case** reference `written` (the whole
@@ -2331,8 +2337,9 @@ impl<'a> Resolver<'a> {
     /// [`classify_same_file_module_qualified_case`](Self::classify_same_file_module_qualified_case)
     /// (Gap A); this consults only `preceding`.
     ///
-    /// A candidate whose resolved path is shadowed by an **ordinary value** is
-    /// rejected ([`value_shadows_case`](Self::value_shadows_case), checking both this
+    /// A candidate whose resolved path is shadowed by an **ordinary value** ends
+    /// the search as [`CrossFileCase::Declined`]
+    /// ([`value_shadows_case`](Self::value_shadows_case), checking both this
     /// file and earlier ones): F# may bind the value first and read the rest as
     /// member access on it, so we defer. A union **case constructor** of the same
     /// name (`type Color = Color | Red`) is not a value and does not shadow.
@@ -2393,19 +2400,16 @@ impl<'a> Resolver<'a> {
             return None;
         }
         let hit = |full: Vec<String>, tier: CaseTier| -> Option<(CrossFileCase, Vec<String>)> {
-            match self
-                .preceding
-                .type_qualified_case(self.assemblies.names(), &full, &self.lexical.container_path)
-                .filter(|_| !self.value_shadows_case(&full))
-            {
-                None => None,
-                Some(id) => {
-                    match self.cross_file_case_reading_declined(&full, id, written.len() > 2) {
-                        Some(cause) => Some((CrossFileCase::Declined(cause), full)),
-                        None => Some((CrossFileCase::Hit(tier, id), full)),
-                    }
-                }
-            }
+            let id = self.preceding.type_qualified_case(
+                self.assemblies.names(),
+                &full,
+                &self.lexical.container_path,
+            )?;
+            let declined = self
+                .value_shadows_case(&full)
+                .or_else(|| self.cross_file_case_reading_declined(&full, id, written.len() > 2));
+            let found = declined.map_or(CrossFileCase::Hit(tier, id), CrossFileCase::Declined);
+            Some((found, full))
         };
         if !rooted {
             // Tier 0 — a lexically in-scope **module alias** as the bare head:
@@ -2591,12 +2595,11 @@ impl<'a> Resolver<'a> {
                     open_pos,
                 );
                 entry.maybe_constant_pattern = item.attributed;
-                let block = match item.def {
-                    super::model::ExportDef::Own(id) => block_of(self.out.defs[id].range.start()),
-                    // A signature-paired binder lives in the `.fsi`'s arena;
-                    // the walk of an implementation file exports none.
-                    super::model::ExportDef::Sig { .. } => 0,
-                };
+                // A signature-paired binder lives in the `.fsi`'s arena; the
+                // walk of an implementation file exports none.
+                let block = self
+                    .own_item_range(item)
+                    .map_or(0, |range| block_of(range.start()));
                 same_file.push(((block, super::model::fold_rank(item.case)), entry));
             }
         }
@@ -2693,9 +2696,25 @@ impl<'a> Resolver<'a> {
                 ));
             }
         }
-        // A possible union case the walk does not intern (`type T = X`)
-        // declines its name, and no other: in pattern position always, and in
-        // expression position unless a value of the name outranks it.
+        let count = entries.len();
+        self.lexical.module_frame().extend(entries);
+        self.scope.pattern_suppressed_case_ids.extend(suppressed);
+        count + self.push_possible_cases(module_path, open_pos, |_| true)
+    }
+
+    /// Decline the names of the possible union cases that project container
+    /// `module_path` itself declares (`type T = X`, which the walk does not
+    /// intern), of those that `asked` accepts: in pattern position always, and in
+    /// expression position unless a value of the name outranks the case. Returns
+    /// how many there are.
+    fn push_possible_cases(
+        &mut self,
+        module_path: &[String],
+        open_pos: u32,
+        asked: impl Fn(&str) -> bool,
+    ) -> usize {
+        let generation = self.scope.open_generation;
+        let mut entries: Vec<ScopeEntry> = Vec::new();
         // Whether a value supersedes a case is asked only of the cases this
         // open reaches: the answer scans the file's declarations.
         let names = self.assemblies.names();
@@ -2727,6 +2746,7 @@ impl<'a> Resolver<'a> {
         for (path, superseded) in own_cases.chain(earlier_cases) {
             if let Some((name, container)) = path.split_last()
                 && container == module_path
+                && asked(name)
             {
                 let mut entry = ScopeEntry::opened_declined(
                     self.assemblies.names(),
@@ -2742,7 +2762,6 @@ impl<'a> Resolver<'a> {
         }
         let count = entries.len();
         self.lexical.module_frame().extend(entries);
-        self.scope.pattern_suppressed_case_ids.extend(suppressed);
         count
     }
 
@@ -3121,19 +3140,16 @@ impl<'a> Resolver<'a> {
             );
             self.lexical.module_frame().push(entry);
         }
-        // What each fragment adds that this fold does not model
-        // ([`Self::module_open_contributions`]). These are marks, so they go
-        // after every fragment: a sibling a fragment records may stand after
-        // an `[<AutoOpen>]` child folded later, and a decline that lands too
-        // late costs only availability.
-        for (frag_path, _) in &fragments {
-            self.module_open_contributions(frag_path, open_pos);
-        }
-        // The straddle winners, re-pushed last so they out-position the submodule
+        // The straddle winners, re-pushed here so they out-position the submodule
         // pushes. `value_winners` / `ctor_winners` are non-empty only when
         // `fold_hidden` was false, so no barrier was raised in the loop and this
         // carries the same generation as the direct push — never stale.
         let generation = self.scope.open_generation;
+        let won: HashSet<String> = value_winners
+            .iter()
+            .chain(&ctor_winners)
+            .map(|(name, _)| name.clone())
+            .collect();
         for (name, id) in value_winners {
             // Ordinary entry: a case serves the value AND constructor namespaces.
             // A maybe-literal winner keeps its constant-pattern flag; a case
@@ -3200,6 +3216,21 @@ impl<'a> Resolver<'a> {
             entry.opened_case = true;
             self.lexical.module_frame().push(entry);
             count += 1;
+        }
+        // What the fold adds that the walk has no identity for: what each fragment
+        // adds that this fold does not model ([`Self::module_open_contributions`]),
+        // and possible cases. Nothing above weighs a name against these: a
+        // winner may stand in the place of one of a later file, and so may a
+        // fragment's value in that of the namespace's own possible case. So these
+        // go last, where nothing commits over them, and a decline that lands too
+        // late costs only availability. A fragment's possible cases have declined
+        // at their own place, which only a winner's push covers.
+        for (frag_path, _) in &fragments {
+            self.push_possible_cases(frag_path, open_pos, |name| won.contains(name));
+            self.module_open_contributions(frag_path, open_pos);
+        }
+        if is_namespace {
+            self.push_possible_cases(namespace, open_pos, |_| true);
         }
         // A signatured fragment's bare names with no exported identity
         // ([`ProjectItems::namespace_shadow_names`](super::model::ProjectItems)):
@@ -3687,6 +3718,8 @@ impl<'a> Resolver<'a> {
         let def = match res {
             Resolution::Local(id) => id,
             Resolution::Item(id) => match id.index().checked_sub(self.item_base as usize) {
+                // A value, where it is anything.
+                Some(_) if self.item_is_opaque(id) => return Some(false),
                 // Same-file: classify via this file's def arena.
                 Some(local) => self.out.items.get(local)?.def()?,
                 // Cross-file: its def lives in an earlier file's arena, so consult
@@ -3717,6 +3750,27 @@ impl<'a> Resolver<'a> {
         match id.index().checked_sub(self.item_base as usize) {
             Some(local) => self.out.items.get(local).is_some_and(|it| it.is_case()),
             None => self.preceding.is_case_item(id),
+        }
+    }
+
+    /// Where this file names `item`, one of its own exports; `None` for one
+    /// that the paired signature names.
+    fn own_item_range(&self, item: &super::model::ExportedItem) -> Option<TextRange> {
+        match item.def {
+            super::model::ExportDef::Own(def) => Some(self.out.defs[def].range),
+            super::model::ExportDef::Opaque(range) => Some(range),
+            super::model::ExportDef::Sig { .. } => None,
+        }
+    }
+
+    /// Whether the export behind `id` is one that no use may commit to
+    /// ([`ExportDef::Opaque`](super::model::ExportDef::Opaque)): same-file via
+    /// this file's export arena, cross-file via
+    /// [`ProjectItems::is_opaque_item`](super::model::ProjectItems::is_opaque_item).
+    pub(super) fn item_is_opaque(&self, id: ItemId) -> bool {
+        match id.index().checked_sub(self.item_base as usize) {
+            Some(local) => self.out.items.get(local).is_some_and(|it| it.is_opaque()),
+            None => self.preceding.is_opaque_item(id),
         }
     }
 
@@ -6586,7 +6640,7 @@ impl<'a> Resolver<'a> {
             Resolution::Local(id) => Some(self.out.defs[id].range),
             Resolution::Item(id) => {
                 let local = id.index().checked_sub(self.item_base as usize)?;
-                Some(self.out.defs[self.out.items.get(local)?.def()?].range)
+                self.own_item_range(self.out.items.get(local)?)
             }
             // `lookup` only ever yields in-file `Local` / `Item` value-frame
             // entries; other kinds have no in-file value range to compare.
@@ -7351,7 +7405,7 @@ impl<'a> Resolver<'a> {
         match id.index().checked_sub(self.item_base as usize) {
             Some(local) => {
                 let item = self.out.items.get(local)?;
-                let pos = u32::from(self.out.defs[item.def()?].range.start());
+                let pos = u32::from(self.own_item_range(item)?.start());
                 let path = item.qualified.as_ref()?;
                 let names = self.assemblies.names();
                 let prefix_key = PathKey::of(names, prefix);

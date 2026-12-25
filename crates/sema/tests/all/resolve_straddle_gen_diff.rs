@@ -40,6 +40,7 @@ use crate::common::{fixture_file, invoke_fcs_dump_project, parse_fcs_uses_projec
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
+use borzoi_oracle_harness::par_map::par_map;
 use borzoi_sema::{AssemblyEnv, Resolution, resolve_project};
 
 fn impl_file(src: &str) -> ImplFile {
@@ -82,6 +83,23 @@ enum Placement {
     PlainANest,
     /// `[<AutoOpen>] module B = <X>` — a second auto-open submodule.
     AoB,
+    /// `[<AutoOpen>] module A = let (X) = <value>` — a value, unless a case of the
+    /// name is in scope there: then the pattern names that.
+    AoAByAPattern,
+    /// `type W = X` in the namespace — a union with a case `X`, which the walk takes
+    /// for a possible one: `X` could be a type.
+    DirectPossibleCase,
+    /// `[<AutoOpen>] module A = type U = X` — the same in a module.
+    AoAPossibleCase,
+    /// The same with a `let X` before it, which leaves the case to patterns.
+    AoAValueAndPossibleCase,
+    /// [`Self::AoANest`] with the inner attribute spelled through an abbreviation,
+    /// which the fold does not follow.
+    AoAAliasedNest,
+    /// `[<AutoOpen>] module A` with an abbreviation of a type that has a static `X`,
+    /// opened through an attribute spelled so: nothing in the abbreviation says that
+    /// it adds an `X`.
+    AoAAliasedStatics,
     /// `[<AutoOpen>] module A = exception Y of int` — a second `[<AutoOpen>]`
     /// fragment of `A` declaring a **different** name (`Y`, always a case). Used
     /// only in the explicit case corners to make `A` multi-fragment without a
@@ -113,6 +131,17 @@ impl Placement {
                 decl("        ")
             ),
             Placement::AoB => format!("[<AutoOpen>]\nmodule B =\n{}", decl("    ")),
+            Placement::AoAByAPattern => "[<AutoOpen>]\nmodule A =\n    let (X) = 0\n".to_string(),
+            Placement::DirectPossibleCase => "type W = X\n".to_string(),
+            Placement::AoAPossibleCase => "[<AutoOpen>]\nmodule A =\n    type U = X\n".to_string(),
+            Placement::AoAValueAndPossibleCase => {
+                "[<AutoOpen>]\nmodule A =\n    let X = 0\n    type U = X\n".to_string()
+            }
+            Placement::AoAAliasedNest => format!(
+                "[<AutoOpen>]\nmodule A =\n    type Auto = AutoOpenAttribute\n    [<Auto>]\n    module C =\n{}",
+                decl("        ")
+            ),
+            Placement::AoAAliasedStatics => "[<AutoOpen>]\nmodule A =\n    type Auto = AutoOpenAttribute\n    type Holder =\n        static member X = 0\n    [<Auto>]\n    type Statics = Holder\n".to_string(),
             // Always declares `Y` (a case), regardless of `kind` — a filler that
             // makes `A` multi-fragment without redeclaring `X`.
             Placement::AoAFillerY => {
@@ -127,8 +156,14 @@ impl Placement {
     fn container(self) -> &'static str {
         match self {
             Placement::Direct => "N",
-            Placement::AoA | Placement::PlainA => "A",
-            Placement::AoANest | Placement::PlainANest => "A.C",
+            Placement::DirectPossibleCase => "N.W",
+            Placement::AoA
+            | Placement::PlainA
+            | Placement::AoAByAPattern
+            | Placement::AoAPossibleCase
+            | Placement::AoAValueAndPossibleCase => "A",
+            Placement::AoANest | Placement::PlainANest | Placement::AoAAliasedNest => "A.C",
+            Placement::AoAAliasedStatics => "A.Holder",
             Placement::AoB => "B",
             // The filler owns `A.Y`, a different name than the probed `A.X`.
             Placement::AoAFillerY => "A.Y",
@@ -143,6 +178,12 @@ impl Placement {
             Placement::AoANest => "aoA.C",
             Placement::PlainANest => "plainA.C",
             Placement::AoB => "aoB",
+            Placement::AoAByAPattern => "aoA:let(X)",
+            Placement::DirectPossibleCase => "W=X",
+            Placement::AoAPossibleCase => "aoA:U=X",
+            Placement::AoAValueAndPossibleCase => "aoA:let,U=X",
+            Placement::AoAAliasedNest => "aoA.C:aliased",
+            Placement::AoAAliasedStatics => "aoA:statics",
             Placement::AoAFillerY => "aoA:Y",
         }
     }
@@ -392,13 +433,17 @@ fn permutations<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
 /// point (an iterator-combinator would be less clear).
 #[allow(clippy::needless_range_loop)]
 fn enumerate() -> Vec<Scenario> {
-    const ALL: [Placement; 6] = [
+    const ALL: [Placement; 10] = [
         Placement::Direct,
         Placement::AoA,
         Placement::PlainA,
         Placement::AoANest,
         Placement::PlainANest,
         Placement::AoB,
+        Placement::AoAByAPattern,
+        Placement::DirectPossibleCase,
+        Placement::AoAPossibleCase,
+        Placement::AoAValueAndPossibleCase,
     ];
     let mut scenarios = Vec::new();
     // Choose ordered index tuples of length 2 and 3; keep those whose containers
@@ -429,7 +474,7 @@ fn enumerate() -> Vec<Scenario> {
     scenarios
 }
 
-/// The three FCS-grounded corners that motivated the fragment restructure (Stage
+/// The four FCS-grounded corners that motivated the fragment restructure (Stage
 /// 5) — same-container `[<AutoOpen>]`+plain duplicates and multi-fragment modules
 /// the enumerator excludes for validity, so they are pinned explicitly. Each was
 /// a wrong target under the first (per-module-path) fragment attempt. Value-only:
@@ -462,6 +507,17 @@ fn explicit_corners() -> Vec<Scenario> {
             vec![Placement::Direct, Placement::PlainANest],
             "corner3:direct>plainA.C".to_string(),
         ),
+        // Corner 4: auto-open A.X@f0 with a possible case beside it, direct N.X@f1,
+        // auto-open A(only Y)@f2 → FCS binds N.X@f1: the later fragment of A adds
+        // neither.
+        Scenario::cross_file(
+            vec![
+                Placement::AoAValueAndPossibleCase,
+                Placement::Direct,
+                Placement::AoAFillerY,
+            ],
+            "corner4:aoA(let,U=X)>direct>aoA(Y)".to_string(),
+        ),
     ]
 }
 
@@ -478,8 +534,16 @@ fn same_file_straddles() -> Vec<Scenario> {
     let tag_join =
         |order: &[Placement]| order.iter().map(|p| p.tag()).collect::<Vec<_>>().join(">");
     let mut out = Vec::new();
-    // Direct + one auto-open placement, both block orders, both in file0.
-    for ao in [Placement::AoA, Placement::AoANest, Placement::AoB] {
+    // Direct + one other placement, both block orders, both in file0.
+    for ao in [
+        Placement::AoA,
+        Placement::AoANest,
+        Placement::AoB,
+        Placement::AoAByAPattern,
+        Placement::DirectPossibleCase,
+        Placement::AoAPossibleCase,
+        Placement::AoAValueAndPossibleCase,
+    ] {
         for order in permutations(&[Placement::Direct, ao]) {
             out.push(Scenario {
                 label: format!("sameFile:{}", tag_join(&order)),
@@ -537,6 +601,19 @@ fn case_corners() -> Vec<Scenario> {
     ]
 }
 
+/// The placements whose attribute is spelled through an abbreviation, in every
+/// order beside a module's `X` and the namespace's own.
+fn aliased_attributes() -> Vec<Scenario> {
+    [Placement::AoAAliasedNest, Placement::AoAAliasedStatics]
+        .into_iter()
+        .flat_map(|aliased| permutations(&[Placement::AoB, Placement::Direct, aliased]))
+        .map(|order| {
+            let label = order.iter().map(|p| p.tag()).collect::<Vec<_>>().join(">");
+            Scenario::cross_file(order, label)
+        })
+        .collect()
+}
+
 /// The full straddle sweep, over both namespaces: the value sweep (enumerated
 /// distinct-container scenarios + explicit corners, expression probe — plus a
 /// pattern probe on the mixed value/case scenarios) and the case sweep
@@ -548,22 +625,25 @@ fn straddle_resolution_agrees_with_fcs() {
     let mut all_divergences: Vec<Divergence> = Vec::new();
     let mut resolved = Resolved::default();
 
-    // Chunk so each FCS invocation stays a modest Compile order; distinct
-    // per-scenario namespaces make the combination sound.
     let mut value_scenarios = enumerate();
     value_scenarios.extend(explicit_corners());
     value_scenarios.extend(same_file_straddles());
-    for chunk in value_scenarios.chunks(24) {
-        let (divs, r) = diff_chunk(chunk, Kind::Value);
-        all_divergences.extend(divs);
-        resolved.expr += r.expr;
-        resolved.pat += r.pat;
-    }
     let mut case_scenarios = enumerate();
     case_scenarios.extend(case_corners());
     case_scenarios.extend(same_file_straddles());
-    for chunk in case_scenarios.chunks(24) {
-        let (divs, r) = diff_chunk(chunk, Kind::Case);
+    let aliased = aliased_attributes();
+    // Chunk so each FCS invocation stays a modest Compile order; distinct
+    // per-scenario namespaces make the combination sound. An abbreviation of the
+    // attribute is a fact of the whole project, so each of those is alone.
+    let alone = |kind| aliased.chunks(1).map(move |chunk| (chunk, kind));
+    let chunks: Vec<(&[Scenario], Kind)> = value_scenarios
+        .chunks(24)
+        .map(|chunk| (chunk, Kind::Value))
+        .chain(case_scenarios.chunks(24).map(|chunk| (chunk, Kind::Case)))
+        .chain(alone(Kind::Value))
+        .chain(alone(Kind::Case))
+        .collect();
+    for (divs, r) in par_map(chunks.len(), |i| diff_chunk(chunks[i].0, chunks[i].1)) {
         all_divergences.extend(divs);
         resolved.expr += r.expr;
         resolved.pat += r.pat;

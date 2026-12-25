@@ -372,19 +372,16 @@ impl Resolver<'_> {
             return None;
         }
         let hit = |full: Vec<String>, tier: CaseTier| -> Option<(CrossFileCase, Vec<String>)> {
-            match self
-                .preceding
-                .type_qualified_case(self.assemblies.names(), &full, &self.lexical.container_path)
-                .filter(|_| !self.value_shadows_case(&full))
-            {
-                None => None,
-                Some(id) => {
-                    match self.cross_file_case_reading_declined(&full, id, written.len() > 2) {
-                        Some(cause) => Some((CrossFileCase::Declined(cause), full)),
-                        None => Some((CrossFileCase::Hit(tier, id), full)),
-                    }
-                }
-            }
+            let id = self.preceding.type_qualified_case(
+                self.assemblies.names(),
+                &full,
+                &self.lexical.container_path,
+            )?;
+            let declined = self
+                .value_shadows_case(&full)
+                .or_else(|| self.cross_file_case_reading_declined(&full, id, written.len() > 2));
+            let found = declined.map_or(CrossFileCase::Hit(tier, id), CrossFileCase::Declined);
+            Some((found, full))
         };
         if !rooted {
             if let Some((head, rest)) = written.split_first()

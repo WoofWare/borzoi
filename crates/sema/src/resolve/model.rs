@@ -684,6 +684,9 @@ pub struct ProjectItems {
     /// suppress a case an opened module's own maybe-literal would out-fold
     /// (FCS folds a module's vals *after* its tycons).
     pub(super) attributed_value_ids: HashSet<ItemId>,
+    /// The project-global [`ItemId`]s of earlier files' exports that no use
+    /// may commit to ([`ExportDef::Opaque`]).
+    pub(super) opaque_item_ids: HashSet<ItemId>,
     /// Each earlier-file case of a union whose representation is `private`, by
     /// handle, to the union's container (see
     /// [`ExportedItem::repr_access_root`]). Read by
@@ -1834,6 +1837,7 @@ impl ProjectItems {
         self.attributed_case_ids.extend(idx.attributed_case_ids);
         self.attributed_module_item_ids
             .extend(idx.attributed_module_item_ids);
+        self.opaque_item_ids.extend(idx.opaque_item_ids);
         self.rejecting_case_names.extend(idx.rejecting_case_names);
         for id in idx.attributed_value_ids {
             self.attributed_value_ids.insert(id);
@@ -2016,6 +2020,12 @@ impl ProjectItems {
         self.attributed_module_item_ids.contains(&id)
     }
 
+    /// Whether `id` is an earlier file's export that no use may commit to
+    /// (see [`Self::opaque_item_ids`]).
+    pub(super) fn is_opaque_item(&self, id: ItemId) -> bool {
+        self.opaque_item_ids.contains(&id)
+    }
+
     /// Whether `id` is an earlier file's **attributed** module-level value
     /// (see [`Self::attributed_value_ids`]) — a maybe-literal, which contests
     /// the pattern namespace as a constant pattern.
@@ -2176,6 +2186,7 @@ struct FileExportIndices {
     plain_union_case_ids: Vec<ItemId>,
     attributed_case_ids: Vec<(ItemId, CaseAttributes)>,
     attributed_module_item_ids: Vec<ItemId>,
+    opaque_item_ids: Vec<ItemId>,
     rejecting_case_names: Vec<String>,
     auto_open_module_paths: Vec<DeclPath>,
     namespace_shadow_names: Vec<(Vec<String>, String)>,
@@ -2320,6 +2331,13 @@ impl FileExportIndices {
                 .filter(|it| it.under_attributed_module)
                 .map(|it| it.id)
                 .collect(),
+            opaque_item_ids: file
+                .exports
+                .items
+                .iter()
+                .filter(|it| it.is_opaque())
+                .map(|it| it.id)
+                .collect(),
             rejecting_case_names: file
                 .exports
                 .items
@@ -2352,7 +2370,7 @@ impl FileExportIndices {
                     // export arm below.
                     Some(item_idx)
                         if let Some(screen) = screen
-                            && matches!(file.exports.items[*item_idx].def, ExportDef::Own(_)) =>
+                            && file.exports.items[*item_idx].def.is_the_implementations() =>
                     {
                         // Directly under a namespace the signature names
                         // every bare value it exposes there, so the screen's
@@ -2569,7 +2587,7 @@ impl FileExportIndices {
                     // Stage 2, but the guard stays symmetric).
                     Some(item_idx)
                         if screen.is_some()
-                            && matches!(file.exports.items[*item_idx].def, ExportDef::Own(_)) =>
+                            && file.exports.items[*item_idx].def.is_the_implementations() =>
                     {
                         push_container_hidden(&mut fi, names, &decl.path, HiddenNames::SigDeclared);
                     }
@@ -2956,8 +2974,9 @@ impl ExportDecl {
             }
             | ExportDeclKind::ActivePatternCase {
                 item: Some(idx), ..
-            } => (!screened || !matches!(items[*idx].def, ExportDef::Own(_)))
-                .then(|| self.path.clone()),
+            } => {
+                (!screened || !items[*idx].def.is_the_implementations()).then(|| self.path.clone())
+            }
             ExportDeclKind::OpaqueCase => Some(self.path.clone()),
             ExportDeclKind::Extern { shadow } => shadow.clone(),
             ExportDeclKind::Item { item: None, .. }
@@ -3469,8 +3488,9 @@ pub enum DeclineCause {
     /// does not hold.
     AssemblyCaseUnordered,
     /// A binder the walk knows is in scope but does not intern may capture
-    /// the name: a custom operation's variable (`join x in …`, `… into g`).
-    /// See [`ResolvedFile::opaque_binders`].
+    /// the name: a custom operation's variable (`join x in …`, `… into g`),
+    /// or a capitalised name in a pattern (`let Version, Name = …`), which may
+    /// be a constructor's instead. See [`ResolvedFile::opaque_binders`].
     OpaqueBinder,
     /// A single-segment name an earlier file declares a type of, where the
     /// project declares another type of the name (any path, any arity, this
@@ -3916,13 +3936,13 @@ pub enum CaseKind {
 }
 
 /// Where an [`ExportedItem`]'s defining binder lives. Almost always the
-/// declaring file's own arena ([`Self::Own`]); the one exception is a
-/// signature-derived export (`docs/fsi-signature-restriction-plan.md`
-/// Stage 2), whose [`ItemId`] range, provenance, and Compile slot belong to
-/// the paired **implementation** while its def — the go-to-definition target
-/// — is an ident in the **`.fsi`** ([`Self::Sig`]). [`ResolvedProject::item_def`]
-/// follows the redirect; the same-file readers ([`ResolvedFile::resolved_def`]
-/// et al.) treat a redirected def as cross-file and decline.
+/// declaring file's own arena ([`Self::Own`]). A signature-derived export
+/// (`docs/fsi-signature-restriction-plan.md` Stage 2) has its [`ItemId`]
+/// range, provenance, and Compile slot in the paired **implementation** while
+/// its def — the go-to-definition target — is an ident in the **`.fsi`**
+/// ([`Self::Sig`]). [`ResolvedProject::item_def`] follows the redirect; the
+/// same-file readers ([`ResolvedFile::resolved_def`] et al.) treat a
+/// redirected def as cross-file and decline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportDef {
     /// A binder in the declaring file's own arena.
@@ -3930,6 +3950,24 @@ pub enum ExportDef {
     /// The paired signature's ident: `file` is the `.fsi`'s Compile-order
     /// index, `def` a binder in that slot's arena.
     Sig { file: usize, def: DefId },
+    /// An [opaque binder](ResolvedFile::opaque_binders) of the declaring file,
+    /// the capitalised name at this range of a module-level pattern
+    /// (`let Version, Name = …`). F# binds it as a value unless a constructor
+    /// of the name is in scope, and the walk has not settled which. The export
+    /// takes the name wherever that value would, and no use may commit to it
+    /// ([`Resolver::withheld`](super::state::Resolver::withheld)).
+    Opaque(TextRange),
+}
+
+impl ExportDef {
+    /// Whether the export is a declaration of the implementation file itself,
+    /// which a paired signature replaces.
+    fn is_the_implementations(self) -> bool {
+        match self {
+            ExportDef::Own(_) | ExportDef::Opaque(_) => true,
+            ExportDef::Sig { .. } => false,
+        }
+    }
 }
 
 /// A top-level binding a file contributes to files later in Compile order.
@@ -4075,12 +4113,20 @@ impl ExportedItem {
     /// The defining binder in the declaring file's **own** arena, or `None`
     /// for a signature-derived export whose def lives in the paired `.fsi`
     /// (reach it through [`ResolvedProject::item_def`], which follows the
-    /// cross-file redirect).
+    /// cross-file redirect), and for one that no use may commit to
+    /// ([`Self::is_opaque`]).
     pub fn def(&self) -> Option<DefId> {
         match self.def {
             ExportDef::Own(d) => Some(d),
-            ExportDef::Sig { .. } => None,
+            ExportDef::Sig { .. } | ExportDef::Opaque(_) => None,
         }
+    }
+
+    /// Whether the export takes a name without naming anything a use may
+    /// commit to: a capitalised name in a module-level pattern, which may be a
+    /// constructor's (one of the file's [`ResolvedFile::opaque_binders`]).
+    pub fn is_opaque(&self) -> bool {
+        matches!(self.def, ExportDef::Opaque(_))
     }
 
     /// Whether this export is a **constructor case** (a union / `enum` /
@@ -5661,5 +5707,6 @@ pub(super) fn item_def_in<T: super::FoldOutput>(
     match item.def {
         ExportDef::Own(def) => Some((idx, files[idx].surface().def(def)?)),
         ExportDef::Sig { file, def } => Some((file, files.get(file)?.surface().def(def)?)),
+        ExportDef::Opaque(_) => None,
     }
 }
