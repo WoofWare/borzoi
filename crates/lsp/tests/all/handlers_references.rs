@@ -46,7 +46,7 @@ fn run(
     include_declaration: bool,
 ) -> Vec<Location> {
     references::handle(state, params(uri, line, character, include_declaration))
-        .expect("handler returns Some, never an error envelope")
+        .expect("the handler identifies the cursor's symbol")
 }
 
 fn orphan_state(text: &str) -> (State, Uri) {
@@ -80,9 +80,10 @@ fn assert_argument_label_is_deferred_in(
         "the named-argument label is not a lexical value reference: {locs:#?}"
     );
 
-    let from_label = run(&mut state, &uri, label.line, label.character, true);
+    let from_label =
+        references::handle(&mut state, params(&uri, label.line, label.character, true));
     assert!(
-        from_label.is_empty(),
+        from_label.is_err(),
         "a cursor whose meaning depends on the callee's type is deferred: {from_label:#?}"
     );
 }
@@ -208,9 +209,9 @@ fn ambiguous_argument_label_is_deferred_from_same_named_value_references() {
         "the named-argument label is not a lexical value reference: {locs:#?}"
     );
 
-    let from_ambiguous_label = run(&mut state, &uri, 1, 2, true);
+    let from_ambiguous_label = references::handle(&mut state, params(&uri, 1, 2, true));
     assert!(
-        from_ambiguous_label.is_empty(),
+        from_ambiguous_label.is_err(),
         "a cursor whose meaning depends on the callee's type is deferred: {from_ambiguous_label:#?}"
     );
 }
@@ -411,23 +412,30 @@ fn qualified_equality_operand_is_not_an_argument_label() {
 }
 
 #[test]
-fn unresolved_cursor_returns_empty_list_not_none() {
-    // `Deferred(UnboundName)` cursor → empty list (the spec answer that
-    // clears a stale reference panel cleanly). Critically not `None`.
-    let src = "let _ = nowhere\n";
-    let (mut state, uri) = orphan_state(src);
-    let locs = run(&mut state, &uri, 0, 9, true);
-    assert!(locs.is_empty());
-}
-
-#[test]
 fn missing_buffer_returns_none() {
-    // No buffer for the URI → `None`; the JSON-RPC layer serialises this as
-    // null, never an error envelope.
+    // No buffer for the URI: the handler says so, and the JSON-RPC layer
+    // serialises this as null.
     let mut state = crate::common::state();
     let uri = Uri::parse("inmemory:///Missing.fs").unwrap();
     let resp = references::handle(&mut state, params(&uri, 0, 0, true));
-    assert!(resp.is_none());
+    assert_eq!(resp, Err(references::UsesUnknown::NoText));
+}
+
+/// A cursor on a name the analyzer did not identify has no list: the
+/// handler says why, with the reason hover explains there.
+#[test]
+fn an_unbound_name_has_a_symbol_reason() {
+    let (mut state, uri) = orphan_state("let _ = nowhere\n");
+    let resp = references::handle(&mut state, params(&uri, 0, 9, true));
+    assert_eq!(
+        resp,
+        Err(references::UsesUnknown::Symbol(
+            borzoi::handlers::definition_availability::DefinitionUnavailable {
+                reason: borzoi::handlers::definition_availability::UnavailableReason::UnboundName,
+                analysis: borzoi::handlers::definition_availability::Analysis::SingleFile,
+            }
+        ))
+    );
 }
 
 #[test]
@@ -806,12 +814,22 @@ fn an_unopened_files_byte_order_mark_moves_no_line_zero_reference() {
 
 /// A buffer analysed alone reads no reference, so a use of the file's own
 /// `sqrt` after an `open` that could rebind it is no reference to the
-/// file's `sqrt`: FCS binds FSharp.Core's there (#1600).
+/// file's `sqrt`: FCS binds FSharp.Core's there (#1600). The handler says
+/// why it has no list, as hover explains it.
 #[test]
 fn an_orphans_own_name_after_an_open_has_no_references() {
     let src = "let sqrt = 1\nopen Microsoft.FSharp.Core.Operators\nlet root = sqrt 4.0\n";
     let (mut state, uri) = orphan_state(src);
-    assert_eq!(run(&mut state, &uri, 2, 12, true), Vec::new());
+    assert_eq!(
+        references::handle(&mut state, params(&uri, 2, 12, true)),
+        Err(references::UsesUnknown::Symbol(
+            borzoi::handlers::definition_availability::DefinitionUnavailable {
+                reason:
+                    borzoi::handlers::definition_availability::UnavailableReason::OpenedOverUnread,
+                analysis: borzoi::handlers::definition_availability::Analysis::SingleFile,
+            }
+        ))
+    );
 }
 
 /// The near miss: with the `open` before the declaration, the use and the
