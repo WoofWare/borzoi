@@ -171,7 +171,16 @@ fn check_answer(
             include_declaration,
         ),
     )
-    .expect("the queried buffer is open");
+    // The server sends `[]` where the handler has no list (the buffer is open,
+    // so the reason is never that its text is missing).
+    .unwrap_or_else(|why| {
+        assert_ne!(
+            why,
+            references::UsesUnknown::NoText,
+            "the queried buffer is open"
+        );
+        Vec::new()
+    });
 
     let mut answered = BTreeSet::new();
     for location in &locations {

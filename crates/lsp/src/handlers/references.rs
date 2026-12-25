@@ -25,10 +25,11 @@
 //! (for `Item`); `Entity`/`Member` have no source-side declaration, so
 //! `include_declaration` is a no-op there.
 //!
-//! A cursor served [`Resolution::Deferred`] / [`Resolution::Unresolved`], or
-//! nothing, yields `Some(vec![])` (the spec says return the empty list, never
-//! an error), so a stale "Find Usages" panel clears cleanly rather than
-//! sticking with the previous answer.
+//! A cursor at which no symbol is identified has no list: the handler returns
+//! why ([`UsesUnknown`]). Where hover explains the cursor, the reason is the
+//! one it explains ([`UsesUnknown::Symbol`]), read off the fold the answer
+//! read, or off the single-file analysis where the folds do not serve the
+//! cursor.
 
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
@@ -44,6 +45,8 @@ use borzoi_sema::{
 };
 use lsp_types::{Location, ReferenceParams, Uri};
 
+use crate::handlers::definition_availability::{Analysis, DefinitionUnavailable, classify};
+use crate::handlers::hover::single_file_unavailable_reason;
 use crate::handlers::{
     ResolverVerdict, indexed_range_to_lsp, preferred_uri, resolver_verdict, served_records,
     served_resolution_with_range,
@@ -52,14 +55,37 @@ use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::position::LineIndex;
 use crate::position::position_to_offset;
-use crate::semantic::{PrefixInference, ProjectParses};
+use crate::semantic::{PrefixInference, ProjectParses, ReferenceShortfall};
 use crate::server::State;
 use crate::vfs::Vfs;
 
-/// Run the find-references handler. Always returns `Some` when the cursor
-/// has a buffer; an empty vec means "no references found", which clears the
-/// client's reference panel rather than leaving it stale.
-pub fn handle(state: &mut State, params: ReferenceParams) -> Option<Vec<Location>> {
+/// Why find-references has no list of a cursor's uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UsesUnknown {
+    /// The cursor is on a name the analyzer did not identify, for the reason
+    /// hover explains there.
+    Symbol(DefinitionUnavailable),
+    /// There is no identifier at the cursor, and no symbol was recorded there.
+    NoName,
+    /// No buffer is open under the URI, or one opened earlier names the same
+    /// file with different text ([`crate::vfs::Vfs::request_text`]).
+    NoText,
+    /// The file's `#if` directives read a symbol the build may or may not
+    /// define, so which code is compiled is unknown (#1246).
+    UndecidedDefines,
+    /// The analyzer could not analyse the file.
+    NotAnalysed,
+    /// The cursor is on the left of an argument shaped `name = value` whose
+    /// application the analyzer cannot prove a function's: `name` is a use of
+    /// the value it names where the argument is an equality, and a named
+    /// argument's label, naming a parameter, where the callee is a method,
+    /// a constructor or a union case.
+    PossibleLabel,
+}
+
+/// Run the find-references handler: every use of the cursor's symbol, or why
+/// there is no list.
+pub fn handle(state: &mut State, params: ReferenceParams) -> Result<Vec<Location>, UsesUnknown> {
     never_superseded(handle_watched(state, params, &Watch::unwatched()))
 }
 
@@ -69,7 +95,7 @@ pub fn handle_watched(
     state: &mut State,
     params: ReferenceParams,
     watch: &Watch,
-) -> Result<Option<Vec<Location>>, Superseded> {
+) -> Result<Result<Vec<Location>, UsesUnknown>, Superseded> {
     let span = tracing::info_span!(
         "find_references",
         include_declaration = params.context.include_declaration,
@@ -95,57 +121,75 @@ pub fn handle_watched(
         span.record("files_scanned", 0_i64);
         span.record("resolutions_scanned", 0_i64);
         span.record("result_count", 0_i64);
-        return Ok(None);
+        return Ok(Err(UsesUnknown::NoText));
     };
     let byte = position_to_offset(&text, pos);
 
     let answer = match project_references(state, &uri, byte, include_declaration, watch)? {
-        Some(answer) => answer,
+        ProjectAnswer::Answer(answer) => answer,
         // Fallback: orphan / partial-project buffer — single-file references
         // only. `Local` is the only resolution kind that survives without a
         // project context anyway.
-        None => single_file_references(state, &uri, &text, byte, include_declaration),
+        ProjectAnswer::NotServed {
+            analysis,
+            project_reason,
+        } => {
+            let mut answer =
+                single_file_references(state, &uri, &text, byte, include_declaration, analysis);
+            // Where the folds serve the file, a cursor the single-file
+            // analysis cannot identify either has the project's reason, as
+            // hover gives it.
+            if let (Err(_), Some(reason)) = (&answer.scan, project_reason) {
+                answer.scan = Err(reason);
+            }
+            answer
+        }
     };
+    let scan = answer.scan.as_ref().ok();
     span.record("mode", answer.mode);
     span.record("target_kind", answer.target_kind);
     span.record("project_files", answer.project_files as i64);
-    span.record("files_scanned", answer.scan.files_scanned as i64);
+    span.record("files_scanned", scan.map_or(0, |s| s.files_scanned) as i64);
     span.record(
         "resolutions_scanned",
-        answer.scan.resolutions_scanned as i64,
+        scan.map_or(0, |s| s.resolutions_scanned) as i64,
     );
-    span.record("result_count", answer.scan.locations.len() as i64);
+    span.record("result_count", scan.map_or(0, |s| s.locations.len()) as i64);
     span.record("label_head_steps", answer.label_cost.head_steps as i64);
     span.record(
         "label_export_entries",
         answer.label_cost.export_entries as i64,
     );
-    Ok(Some(answer.scan.locations))
+    Ok(answer.scan.map(|scan| scan.locations))
 }
 
 struct ReferencesAnswer {
     mode: &'static str,
     target_kind: &'static str,
     project_files: usize,
-    scan: ReferenceScan,
+    scan: Result<ReferenceScan, UsesUnknown>,
     /// What the project's label filter cost; nothing where it did not run.
     label_cost: LabelCost,
+}
+
+/// What [`project_references`] found.
+enum ProjectAnswer {
+    /// The folds serve the cursor: its uses, or why there are none to list.
+    Answer(ReferencesAnswer),
+    /// The folds do not serve the cursor: the single-file analysis answers,
+    /// under `analysis`, the analysis hover reads there. `project_reason` is
+    /// the reason where the folds serve the file but recorded nothing at the
+    /// cursor, given where the single-file analysis identifies nothing either.
+    NotServed {
+        analysis: Analysis,
+        project_reason: Option<UsesUnknown>,
+    },
 }
 
 struct ReferenceScan {
     locations: Vec<Location>,
     files_scanned: usize,
     resolutions_scanned: usize,
-}
-
-impl ReferenceScan {
-    fn empty() -> Self {
-        Self {
-            locations: Vec::new(),
-            files_scanned: 0,
-            resolutions_scanned: 0,
-        }
-    }
 }
 
 fn resolution_kind(resolution: Resolution) -> &'static str {
@@ -171,6 +215,8 @@ struct ProjectFold {
     /// [`crate::semantic::SemanticState::inferred_prefix_watched`] fold).
     inferred: Option<PrefixInference>,
     parses: ProjectParses,
+    /// Why the env the fold ran against is incomplete, where it is.
+    shortfall: Option<ReferenceShortfall>,
 }
 
 impl ProjectFold {
@@ -192,13 +238,12 @@ fn inference_can_name(res: Resolution) -> bool {
     matches!(res, Resolution::Member { .. })
 }
 
-/// Project-level lookup. Returns `None` when the URI isn't in any project,
-/// the project failed to evaluate, the URI isn't a Compile item, or nothing
-/// is served at the cursor — letting the handler fall through to the
-/// single-file fallback. Returns
-/// `Some(vec![])` for a cursor whose served resolution is
-/// [`Resolution::Deferred`] / [`Resolution::Unresolved`] (we know the project
-/// layout; we just have nothing meaningful to report).
+/// Project-level lookup. Not served ([`ProjectAnswer::NotServed`]) when the
+/// URI isn't in any project, the project failed to evaluate, the URI isn't a
+/// Compile item, or nothing is served at the cursor — letting the handler fall
+/// through to the single-file fallback. A cursor whose served resolution is
+/// [`Resolution::Deferred`] / [`Resolution::Unresolved`] has the reason
+/// [`classify`] gives over the fold the answer read.
 ///
 /// The target is the cursor's served resolution
 /// ([`served_resolution_with_range`]): the resolver's answer, else
@@ -213,12 +258,16 @@ fn project_references(
     byte: usize,
     include_declaration: bool,
     watch: &Watch,
-) -> Result<Option<ReferencesAnswer>, Superseded> {
+) -> Result<ProjectAnswer, Superseded> {
+    let alone = ProjectAnswer::NotServed {
+        analysis: Analysis::SingleFile,
+        project_reason: None,
+    };
     let Ok(path) = uri.to_file_path() else {
-        return Ok(None);
+        return Ok(alone);
     };
     let Some(project) = state.workspace.owning_project_watched(&path, watch)? else {
-        return Ok(None);
+        return Ok(alone);
     };
     watch.check()?;
     let State {
@@ -230,12 +279,12 @@ fn project_references(
     let Some(prefix) =
         semantic.resolved_prefix_and_env_watched(&project, usize::MAX, workspace, docs, watch)?
     else {
-        return Ok(None);
+        return Ok(alone);
     };
     // The cursor's item is found in the parses the fold ran over, so the
     // index names the item the fold resolved there.
     let Some(idx) = prefix.parses().index_of(&path) else {
-        return Ok(None);
+        return Ok(alone);
     };
     // Step 1 of the precedence decides whether inference is read at all: a
     // resolver answer of a kind inference never records is served as it is,
@@ -256,44 +305,71 @@ fn project_references(
         let Some(inferred) =
             semantic.inferred_prefix_watched(&project, usize::MAX, workspace, docs, watch)?
         else {
-            return Ok(None);
+            return Ok(alone);
         };
         ProjectFold {
             resolved: Arc::clone(inferred.prefix().resolved()),
             inferred: Some(inferred.inference().clone()),
             parses: inferred.prefix().parses().clone(),
+            shortfall: inferred.prefix().reference_shortfall(),
         }
     } else {
         ProjectFold {
             resolved: Arc::clone(prefix.resolved()),
             inferred: None,
             parses: prefix.parses().clone(),
+            shortfall: prefix.reference_shortfall(),
         }
     };
     let Some(idx) = fold.parses.index_of(&path) else {
-        return Ok(None);
+        return Ok(alone);
+    };
+    // A signature item is inert in the folds, and hover reads it on its own.
+    let Some(impl_file) = fold.parses.files()[idx].file.as_impl() else {
+        return Ok(ProjectAnswer::NotServed {
+            analysis: Analysis::Signature,
+            project_reason: None,
+        });
+    };
+    // What hover explains at the cursor, over the fold this answer reads.
+    let project_reason = || {
+        classify(
+            fold.resolved.file(idx),
+            fold.inferred_file(idx),
+            impl_file.syntax(),
+            byte,
+            Analysis::Project,
+        )
+        .map_or(UsesUnknown::NoName, |unavailable| {
+            UsesUnknown::Symbol(unavailable.in_env(fold.shortfall))
+        })
     };
     let Some((target_range, target_res)) =
         served_resolution_with_range(fold.resolved.file(idx), fold.inferred_file(idx), byte)
     else {
-        return Ok(None);
+        return Ok(ProjectAnswer::NotServed {
+            analysis: Analysis::SingleFile,
+            project_reason: Some(project_reason()),
+        });
     };
     let project_files = fold.resolved.len();
-    let declined = ReferencesAnswer {
-        mode: "project",
-        target_kind: resolution_kind(target_res),
-        project_files,
-        scan: ReferenceScan::empty(),
-        label_cost: LabelCost::default(),
-    };
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
-        return Ok(Some(declined));
+        return Ok(ProjectAnswer::Answer(ReferencesAnswer {
+            mode: "project",
+            target_kind: resolution_kind(target_res),
+            project_files,
+            scan: Err(project_reason()),
+            label_cost: LabelCost::default(),
+        }));
     }
     let mut labels = ProjectLabels::new(&fold);
     if labels.of(idx).contains(&target_range) {
-        return Ok(Some(ReferencesAnswer {
+        return Ok(ProjectAnswer::Answer(ReferencesAnswer {
+            mode: "project",
+            target_kind: resolution_kind(target_res),
+            project_files,
+            scan: Err(UsesUnknown::PossibleLabel),
             label_cost: labels.cost,
-            ..declined
         }));
     }
     let decl_anchor = declaration_anchor(&fold.resolved, target_res, idx);
@@ -306,11 +382,11 @@ fn project_references(
         docs,
         watch,
     )?;
-    Ok(Some(ReferencesAnswer {
+    Ok(ProjectAnswer::Answer(ReferencesAnswer {
         mode: "project",
         target_kind: resolution_kind(target_res),
         project_files,
-        scan,
+        scan: Ok(scan),
         label_cost: labels.cost,
     }))
 }
@@ -548,26 +624,27 @@ fn single_file_references(
     text: &Arc<str>,
     byte: usize,
     include_declaration: bool,
+    analysis: Analysis,
 ) -> ReferencesAnswer {
     let span = tracing::info_span!("find_references.single_file");
     let _guard = span.enter();
-    let empty = |target_kind| ReferencesAnswer {
+    let unknown = |target_kind, why| ReferencesAnswer {
         mode: "single_file",
         target_kind,
         project_files: 1,
-        scan: ReferenceScan::empty(),
+        scan: Err(why),
         label_cost: LabelCost::default(),
     };
     // A parse the defines verdict does not decide declines (#1246).
     let Some(source) = state.parse_buffer(uri, text, FileKind::Impl) else {
-        return empty("undecided_defines");
+        return unknown("undecided_defines", UsesUnknown::UndecidedDefines);
     };
     let Some(parse) = source.parse() else {
-        return empty("parse_error");
+        return unknown("parse_error", UsesUnknown::NotAnalysed);
     };
     let recovery = SyntaxRecovery::without_inference();
     let Some(file) = ImplFile::cast(parse.root.clone()) else {
-        return empty("unsupported_file");
+        return unknown("unsupported_file", UsesUnknown::NotAnalysed);
     };
     let resolved = resolve_file(
         &file,
@@ -575,18 +652,25 @@ fn single_file_references(
         &super::single_file_env(),
         &recovery,
     );
+    // What hover explains at the cursor, read on its own as hover reads it.
+    let mut reason = || {
+        single_file_unavailable_reason(state, uri, text, byte, analysis)
+            .map_or(UsesUnknown::NoName, |(unavailable, _)| {
+                UsesUnknown::Symbol(unavailable)
+            })
+    };
     // The serving precedence with no inference to consult: the resolver's
     // answer, else its deferral.
     let Some((target_range, target_res)) = served_resolution_with_range(&resolved, None, byte)
     else {
-        return empty("none");
+        return unknown("none", reason());
     };
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
-        return empty(resolution_kind(target_res));
+        return unknown(resolution_kind(target_res), reason());
     }
     let ambiguous_labels = ambiguous_argument_label_ranges(file.syntax(), &mut 0, |_| false);
     if ambiguous_labels.contains(&target_range) {
-        return empty(resolution_kind(target_res));
+        return unknown(resolution_kind(target_res), UsesUnknown::PossibleLabel);
     }
     // The declaration anchor in the single-file case: a `Local` has its
     // binder in this file; an `Item` defined in this same file is also
@@ -626,11 +710,11 @@ fn single_file_references(
         mode: "single_file",
         target_kind: resolution_kind(target_res),
         project_files: 1,
-        scan: ReferenceScan {
+        scan: Ok(ReferenceScan {
             locations: out,
             files_scanned,
             resolutions_scanned,
-        },
+        }),
         label_cost: LabelCost::default(),
     }
 }
@@ -1002,7 +1086,7 @@ mod tests {
         let mut state = State::default();
 
         let (locations, trace) = capture(|| handle(&mut state, params(uri, true)));
-        assert!(locations.is_none());
+        assert_eq!(locations, Err(UsesUnknown::NoText));
 
         let request = trace.only_span("find_references");
         assert_eq!(request.field("mode"), Some("no_request_text"));
@@ -1029,7 +1113,7 @@ mod tests {
         state.docs.insert(later.clone(), "let y = 2\n".to_string());
 
         let (locations, trace) = capture(|| handle(&mut state, params(later, true)));
-        assert!(locations.is_none());
+        assert_eq!(locations, Err(UsesUnknown::NoText));
         let request = trace.only_span("find_references");
         assert_eq!(request.field("mode"), Some("no_request_text"));
     }
@@ -1077,7 +1161,7 @@ mod tests {
         let mut params = params(uris[cursor].clone(), true);
         params.text_document_position.position = position;
         let (locations, trace) = capture(|| handle(&mut state, params));
-        assert!(locations.is_some_and(|l| !l.is_empty()), "a list");
+        assert!(locations.is_ok_and(|l| !l.is_empty()), "a list");
         let request = trace.only_span("find_references");
         assert_eq!(request.field("mode"), Some("project"));
         let field = |name| request.i64_field(name).unwrap_or_else(|| panic!("{name}"));

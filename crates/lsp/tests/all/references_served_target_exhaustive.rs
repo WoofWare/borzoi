@@ -8,8 +8,13 @@
 //! fixture projects, against a real `System.Runtime.dll`, in both
 //! declaration modes, and holds it to that answer:
 //!
-//! - **A decline is empty.** Where the served answer is a deferral or
-//!   `Unresolved`, references answers `[]` in both declaration modes.
+//! - **A decline says why.** Where the served answer is a deferral or
+//!   `Unresolved`, or nothing, references answers no list in either
+//!   declaration mode, and its reason is the one hover's classifier gives
+//!   over the same fold ([`classify`], under the env's shortfall), or
+//!   [`UsesUnknown::NoName`] where it gives none. Where the fold serves
+//!   nothing, the cursor's file resolved alone may still give a list; those
+//!   cursors are counted, not graded.
 //! - **The target is the served answer.** Where the served answer is a target
 //!   (`(range, resolution)`, any other resolution), a location holds the
 //!   cursor's own `range` — none of the fixtures holds a named-argument
@@ -34,9 +39,9 @@
 //! byte inside a multi-byte character, which no `Position` names, serves no
 //! request.
 //!
-//! A byte the project serves nothing at is not graded: there every handler
-//! falls back to the cursor's file resolved alone, which this claim does not
-//! cover. The served answer graded against is the precedence over the whole
+//! A byte the project serves nothing at is graded only where the cursor's
+//! file resolved alone finds nothing either: that fallback's list is not
+//! this claim's. The served answer graded against is the precedence over the whole
 //! fold find-references reads. Hover and go-to-definition read it over the
 //! prefix fold up to the cursor's item, which serves the same there by the
 //! fold's own independence of later items, which `borzoi-sema` holds itself
@@ -50,12 +55,14 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use borzoi::handlers::definition_availability::{Analysis, classify};
+use borzoi::handlers::references::UsesUnknown;
 use borzoi::handlers::{references, served_records, served_resolution_with_range};
 use borzoi::position::{is_cursor_offset, offset_to_position, position_to_offset};
-use borzoi::semantic::PrefixInference;
+use borzoi::semantic::{PrefixInference, ProjectParses, ReferenceShortfall};
 use borzoi::server::State;
 use borzoi::uri::UriExt as _;
-use borzoi_cst::syntax::TextRange;
+use borzoi_cst::syntax::{AstNode as _, TextRange};
 use borzoi_sema::{Resolution, ResolvedProject};
 use lsp_types::{
     Location, PartialResultParams, ReferenceContext, ReferenceParams, TextDocumentIdentifier,
@@ -313,38 +320,51 @@ fn references_at(
     file: usize,
     byte: usize,
     include_declaration: bool,
-) -> Vec<Occurrence> {
+) -> Result<Vec<Occurrence>, UsesUnknown> {
     let text = fixture.files[file].1;
-    let locations = references::handle(state, params(&uris[file], text, byte, include_declaration))
-        .expect("the buffer is open, so the handler answers");
+    let locations =
+        references::handle(state, params(&uris[file], text, byte, include_declaration))?;
     let mut occurrences: Vec<Occurrence> = locations
         .iter()
         .map(|location| occurrence(fixture, uris, location))
         .collect();
     occurrences.sort_unstable();
-    occurrences
+    Ok(occurrences)
 }
 
 /// The project's whole fold, resolved and inferred, which find-references
-/// reads.
+/// reads: with the parses it ran over and why its env is incomplete, where
+/// it is.
 fn whole_fold(
     state: &mut State,
     project: &Path,
     files: usize,
-) -> (Arc<ResolvedProject>, PrefixInference) {
+) -> (
+    Arc<ResolvedProject>,
+    PrefixInference,
+    ProjectParses,
+    Option<ReferenceShortfall>,
+) {
     let inferred = state
         .semantic
         .inferred_prefix_for(project, usize::MAX, &mut state.workspace, &state.docs)
         .expect("the fixture project resolves");
     let resolved = Arc::clone(inferred.prefix().resolved());
     assert_eq!(resolved.len(), files);
-    (resolved, inferred.inference().clone())
+    (
+        resolved,
+        inferred.inference().clone(),
+        inferred.prefix().parses().clone(),
+        inferred.prefix().reference_shortfall(),
+    )
 }
 
 #[test]
 fn references_serve_the_served_target_at_every_cursor() {
     let mut failures = Vec::new();
     let mut declines = 0;
+    let mut symbol_reasons = 0;
+    let mut single_file_lists = 0;
     for fixture in FIXTURES {
         let root = tempfile::TempDir::new().expect("a temporary directory");
         let (mut state, uris) = runtime_project_state_in(root.path(), fixture.files);
@@ -354,9 +374,30 @@ fn references_serve_the_served_target_at_every_cursor() {
             .parent()
             .expect("in the project's directory")
             .join("P.fsproj");
-        let (resolved, inferred) = whole_fold(&mut state, &project, fixture.files.len());
+        let (resolved, inferred, parses, shortfall) =
+            whole_fold(&mut state, &project, fixture.files.len());
         let served = |file: usize, byte: usize| {
             served_resolution_with_range(resolved.file(file), inferred.file(file), byte)
+        };
+        // Why there is no list at a cursor, as hover's classifier says over
+        // the fold.
+        let reason = |file: usize, byte: usize| {
+            let root = parses.files()[file]
+                .file
+                .as_impl()
+                .expect("the fixtures are implementation files")
+                .syntax()
+                .clone();
+            classify(
+                resolved.file(file),
+                inferred.file(file),
+                &root,
+                byte,
+                Analysis::Project,
+            )
+            .map_or(UsesUnknown::NoName, |unavailable| {
+                UsesUnknown::Symbol(unavailable.in_env(shortfall))
+            })
         };
         // Each target's answers in the two declaration modes, from the first
         // cursor served it.
@@ -370,20 +411,31 @@ fn references_serve_the_served_target_at_every_cursor() {
                     fixture.files[file].0,
                     context(text, byte)
                 );
-                let Some((range, res)) = served(file, byte) else {
-                    continue;
-                };
-                let with = references_at(&mut state, fixture, &uris, file, byte, true);
-                if matches!(res, Resolution::Deferred(_) | Resolution::Unresolved) {
-                    declines += 1;
+                let served_here = served(file, byte);
+                if served_here.is_none_or(|(_, res)| {
+                    matches!(res, Resolution::Deferred(_) | Resolution::Unresolved)
+                }) {
+                    let with = references_at(&mut state, fixture, &uris, file, byte, true);
                     let without = references_at(&mut state, fixture, &uris, file, byte, false);
-                    if !with.is_empty() || !without.is_empty() {
-                        failures.push(format!(
-                            "{at}: served {res:?}, yet referenced {with:?} with the declaration and {without:?} without"
-                        ));
+                    let expected = reason(file, byte);
+                    match (&with, &without) {
+                        (Err(a), Err(b)) if *a == expected && *b == expected => {
+                            declines += 1;
+                            symbol_reasons += usize::from(matches!(a, UsesUnknown::Symbol(_)));
+                        }
+                        (Ok(_), Ok(_)) if served_here.is_none() => single_file_lists += 1,
+                        _ => failures.push(format!(
+                            "{at}: served {served_here:?}, yet answered {with:?} with the \
+                             declaration and {without:?} without, not {expected:?}"
+                        )),
                     }
                     continue;
                 }
+                let Some((range, res)) = served_here else {
+                    unreachable!("a cursor served nothing is graded above");
+                };
+                let with = references_at(&mut state, fixture, &uris, file, byte, true)
+                    .unwrap_or_else(|why| panic!("{at}: served {res:?}, yet no list: {why:?}"));
                 let (start, end) = (usize::from(range.start()), usize::from(range.end()));
                 if !with
                     .iter()
@@ -425,7 +477,8 @@ fn references_serve_the_served_target_at_every_cursor() {
                         ));
                     }
                 }
-                let without = references_at(&mut state, fixture, &uris, file, byte, false);
+                let without = references_at(&mut state, fixture, &uris, file, byte, false)
+                    .unwrap_or_else(|why| panic!("{at}: served {res:?}, yet no list: {why:?}"));
                 let declared = declaration(&resolved, file, res);
                 if let Some(declared) = declared
                     && !with.contains(&declared)
@@ -473,6 +526,13 @@ fn references_serve_the_served_target_at_every_cursor() {
         }
     }
     assert!(declines > 0, "no cursor was served a decline");
+    assert!(symbol_reasons > 0, "no decline had hover's reason");
+    // The single-file fallback lists at no cursor of the fixtures the fold
+    // serves nothing at; a change that makes it list at one moves this count.
+    assert_eq!(
+        single_file_lists, 0,
+        "cursors the fold serves nothing at that the file alone lists"
+    );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -491,7 +551,7 @@ fn served_answers_are_one_per_range_and_never_nest_within_a_resolution() {
             .parent()
             .expect("in the project's directory")
             .join("P.fsproj");
-        let (resolved, inferred) = whole_fold(&mut state, &project, fixture.files.len());
+        let (resolved, inferred, _, _) = whole_fold(&mut state, &project, fixture.files.len());
         for (file, (name, text)) in fixture.files.iter().enumerate() {
             let served = served_records(resolved.file(file), inferred.file(file), text);
             let clashes = crate::served_precedence_table::clashing_answers(&served);
@@ -543,7 +603,7 @@ fn references_infer_only_where_the_target_may_be_inferences() {
             .parent()
             .expect("in the project's directory")
             .join("P.fsproj");
-        references_at(&mut state, fixture, &uris, file, byte, true);
+        let _ = references_at(&mut state, fixture, &uris, file, byte, true);
         assert_eq!(
             state.semantic.cached_resolved_len(&project),
             Some(2),
@@ -555,4 +615,116 @@ fn references_infer_only_where_the_target_may_be_inferences() {
             "{what}: the items inferred"
         );
     }
+}
+
+/// The record of what the server sent at every cursor of every fixture, in
+/// both declaration modes, before find-references said why it had no list.
+const RESPONSES: &str = "tests/manifests/references_served_target_responses.txt";
+
+/// Set to write [`RESPONSES`] from this run. Only meaningful on the commit
+/// whose responses the file records (1474r's, `b6d1d2b`): rewritten from
+/// any later one, it records that commit's instead.
+const RECORD_RESPONSES: &str = "BORZOI_RECORD_REFERENCES_RESPONSES";
+
+/// The result the server sends for find-references at `byte` of file `file`
+/// ([`borzoi::server::references_result`]), as `null`, or the sorted
+/// occurrences of its list.
+fn response(
+    state: &mut State,
+    fixture: &Fixture,
+    uris: &[Uri],
+    file: usize,
+    byte: usize,
+    include_declaration: bool,
+) -> String {
+    let text = fixture.files[file].1;
+    let answer = references::handle(state, params(&uris[file], text, byte, include_declaration));
+    match borzoi::server::references_result(&answer) {
+        None => "null".to_string(),
+        Some(locations) => {
+            let mut occurrences: Vec<Occurrence> = locations
+                .iter()
+                .map(|location| occurrence(fixture, uris, location))
+                .collect();
+            occurrences.sort_unstable();
+            let listed: Vec<String> = occurrences
+                .iter()
+                .map(|(file, (start, end))| format!("{file}:{start}..{end}"))
+                .collect();
+            format!("[{}]", listed.join(","))
+        }
+    }
+}
+
+/// Every fixture's responses: one line per run of consecutive cursors of one
+/// file answered alike in one declaration mode, `fixture file from..to
+/// with|without response`, `to` the run's last cursor.
+fn responses() -> Vec<String> {
+    let mut lines = Vec::new();
+    for fixture in FIXTURES {
+        let root = tempfile::TempDir::new().expect("a temporary directory");
+        let (mut state, uris) = runtime_project_state_in(root.path(), fixture.files);
+        for (file, (name, text)) in fixture.files.iter().enumerate() {
+            for include_declaration in [true, false] {
+                let mode = if include_declaration {
+                    "with"
+                } else {
+                    "without"
+                };
+                let mut run: Option<(usize, usize, String)> = None;
+                for byte in (0..=text.len()).filter(|&byte| is_cursor_offset(text, byte)) {
+                    let here =
+                        response(&mut state, fixture, &uris, file, byte, include_declaration);
+                    match &mut run {
+                        Some((_, to, answered)) if *answered == here => *to = byte,
+                        _ => {
+                            if let Some((from, to, answered)) = run.take() {
+                                lines.push(format!(
+                                    "{} {name} {from}..{to} {mode} {answered}",
+                                    fixture.name
+                                ));
+                            }
+                            run = Some((byte, byte, here));
+                        }
+                    }
+                }
+                if let Some((from, to, answered)) = run {
+                    lines.push(format!(
+                        "{} {name} {from}..{to} {mode} {answered}",
+                        fixture.name
+                    ));
+                }
+            }
+        }
+    }
+    lines
+}
+
+/// What the server sends is what it sent before find-references said why it
+/// had no list, at every cursor of every fixture in both declaration modes:
+/// the reasons change no response.
+#[test]
+fn the_server_sends_what_it_sent_before_at_every_cursor() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(RESPONSES);
+    let now = responses();
+    if std::env::var_os(RECORD_RESPONSES).is_some() {
+        std::fs::write(&path, now.join("\n") + "\n").expect("the record is written");
+        return;
+    }
+    let before = crate::common::host_fs::read_to_string(&path).expect("the record");
+    let before: Vec<&str> = before.lines().collect();
+    let changed: Vec<String> = before
+        .iter()
+        .zip(&now)
+        .filter(|(b, n)| **b != n.as_str())
+        .map(|(b, n)| format!("before: {b}\nnow:    {n}"))
+        .take(20)
+        .collect();
+    assert!(
+        changed.is_empty() && before.len() == now.len(),
+        "{} lines before, {} now; first changes:\n{}",
+        before.len(),
+        now.len(),
+        changed.join("\n")
+    );
 }
