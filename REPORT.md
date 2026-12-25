@@ -1,4 +1,101 @@
-# #2094: a `let` whose bracket is left open stays a declaration
+# #2094: round 2, STOPPED: not ready to merge
+
+Branch `claude/unclosed-bracket-keeps-the-let-2094`, one commit, `c2129aa`, on
+`a143e35`: your `248a5d538` reworked. **Four tests fail on it**, because it
+still loses 253 things `main` gets right. I stopped because the losses kept
+coming one after another, which you asked me to report rather than chase.
+Your round-1 copy is untouched in `refs/reviews`.
+
+## The four findings
+
+All three parser examples now give exactly FCS's declarations.
+
+1. `use y = 1` then `open System`: fixed.
+2. `(a +⏎do ()⏎let z = 2⏎f z`: fixed. **What tells FCS's parser the cases
+   apart is whose `ODECLEND` it is.** `do` is a `declExpr`, so after `+`, `::`,
+   `,` or `(` it is a legal operand and takes its own `ODECLEND`; the `let` then
+   has none (`hardwhiteDefnBindingsTerminator: recover`) and what follows is its
+   body. After a complete `a`, or a prefix `-` (which takes a `minusExpr`), the
+   `do` is the error, FCS discards through the `ODECLEND`, and that ends the
+   `let`. Nine forms probed; all agree with this. In our parser only the infix
+   operand wrongly refuses a `do`, which is #1394's gap, so that is recorded at
+   that one place (`operand_do_refused`) and can go when #1394 lands.
+3. `open X⏎ let y = a⏎ let z = 1 in z`: rejected again, both `let`s kept.
+4. The grid: grades every declaration FCS keeps in the broken part, wherever
+   FCS starts it (byte 6 for `begin a`). It also pins any source FCS rejects
+   that we accept, held to `main`: declarations alone could not see finding 3.
+
+## Does one state fit the grammar? Yes
+
+`ModulePlace` replaces `needs_sep`, `last_definition`, `after_definition` and
+`olet_after_definition`:
+
+- `Separated`: anything may follow;
+- `AfterDefinition(end)`: only a definition, once this one has ended, until a
+  separator (`moduleDefns: moduleDefnOrDirective moduleDefns`);
+- `AfterExpression`: nothing.
+
+It needs one more thing than your sketch: *when a definition has ended*
+(`DefinitionEnd`). A light `let` ends at its `ODECLEND`, not when its block
+closes; a type or exception with a `with` at that's `declEnd`; a raw `let` when
+its block closes. `definition_only` is just "the state is `AfterDefinition`".
+
+`main` rejects 919 sources of the new no-separator grid that FCS accepts. An
+earlier version of this state got that to 1.
+
+## Why it is not ready: the lex filter
+
+Taking definitions back to back is what FCS's *parser* does. For many of these
+FCS still reports FS0058 from its *lex filter*, and ours does not. `main`
+rejects them by accident, through the separator error this change removes. The
+version that followed the grammar fully accepted 458 sources FCS rejects; I
+sampled 77, and every one was rejected only for FS0058 (one also for FS0523).
+
+`decl_sequence_grid_streams.txt` already pins 177 such cells as `fs0058`. One
+cause: `offside_pops.rs` pops a `let` that is not light on any offside token,
+where FCS's rule matches only `CtxtLetDecl (true, _)`. Correcting just that
+made 322 more cells of the stream grid match FCS exactly, none worse, **but
+broke valid code** (`[<A>] let x = 1` in a class; 17 tests), so something else
+in our filter depends on the pop. I backed it out and did not look further. I
+found no open issue for it; I think it wants one, and that it comes first.
+
+Without it I kept `main`'s separator rule for a `let` that is not light at a
+body's top level. That is a compromise, and it is where the seesaw is: keeping
+the second of three definitions exposes the third.
+
+## Where it stands against `main`
+
+| grid | lines gone | lines added | worse than `main` |
+|---|---|---|---|
+| `open_bracket_recovery` (44,440 sources) | 3,189 | 15 | 15, all `(-⏎do ()⏎do (1)`: we keep a `let` where FCS has an expression |
+| `unseparated_definitions` (10,976, new) | 2,684 | 260 | 205, of which 15 wrong accepts |
+| `decl_sequence_grid` | 1,224 | 11 | 11, a `type` after `[<Literal>] let L = 1` in a nested module |
+| `rhs_error_grid` | 375 | 30 | 22, `let x = 1` after a `type` or `module` in a nested module |
+
+`bracket_leftovers`, `module_recover`, `nested_module_scope`, `debris`,
+`unfinished` and `directive_run` have nothing worse. (The gone/added counts for
+existing grids are against round 1's manifests.)
+
+## Options
+
+1. **Fix the lex filter's `let` contexts first**, as its own issue, then this.
+   I recommend it: the state then needs no compromise.
+2. Land round 1 with only findings 1 to 3 patched. It fixes the issue as filed,
+   but keeps the flags, and the wider grid will show more cells.
+3. The owner-depth design from your earlier message. The evidence here is that
+   ownership *is* the question (whose `ODECLEND`), but that would not add the
+   missing FS0058.
+
+## Not done
+
+The full `borzoi-cst` suite, the sweeps and sema on this commit: it is known to
+fail. Clippy for `borzoi-cst` and fmt are clean. The #6 merge was not repeated.
+The two grids' manifests are about 48,000 lines, much too many; most is the
+known swallowing of `type` and `module`. I would cut that before a merge.
+
+---
+
+# Round 1 (superseded): a `let` whose bracket is left open stays a declaration
 
 Branch `claude/unclosed-bracket-keeps-the-let-2094`, one commit,
 `6354c06`, on `origin/main` at `c20054f`. `main` has since moved by four
@@ -46,7 +143,9 @@ finishing it rather than stopping, and it is the thing to challenge.
 `claude/bang-binders-with-in-6` (`8d510a4c4`) in a throwaway worktree, not
 pushed, and ran `recover_bang_binder_grid_keeps_declarations` with its
 manifest regenerated. It passes and reports 62,280 cells, 88 worse than
-`main`, all #2095. #6's manifest loses 4180 lines and gains 268. The
+`main`, all #2095. #6's manifest loses 4180 lines and gains 268
+(all three-binder groups before `do ()`: we keep `r` as a `let` and `after`
+too, where FCS makes `r` an expression; `main` differs from FCS there as well). The
 only conflict was the list of tests in `tools/cst-grid-base.sh`.
 
 ## What gets better
