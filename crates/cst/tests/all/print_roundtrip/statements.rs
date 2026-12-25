@@ -24,11 +24,11 @@
 use borzoi_print::names::{Ident, InfixOperator, LongIdent, Operator, PrefixOperator, ValueName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AndBang, Args, Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, Expr, Float64,
-    ForDirection, ForSource, ImplFile, InBuilder, InCollection, InstanceMember, InterfaceImpl,
-    LetBang, LetBindings, ListBody, ListComp, LocalBindings, MatchClause, MemberDefn, MemberParams,
-    ModuleBindings, ModuleDecl, NamedType, Pat, Range, SelfId, Stmt, StmtExpr, Type, TypeAppHead,
-    UseBang, UseBinding, UseName,
+    AndBang, Args, Binding, BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs,
+    Context, Expr, Float64, ForDirection, ForSource, ImplFile, InBuilder, InCollection,
+    InstanceMember, InterfaceImpl, LetBang, LetBindings, ListBody, ListComp, LocalBindings,
+    MatchClause, MemberDefn, MemberParams, ModuleBindings, ModuleDecl, NamedType, Pat, Range,
+    SelfId, Stmt, StmtExpr, Type, TypeAppHead, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -666,6 +666,7 @@ forms![
     FieldGet,
     Index,
     Slice,
+    New,
     Object,
     TypeApp,
     Set,
@@ -783,6 +784,13 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
             expr: n(),
             from: None,
             to: None,
+        },
+        Expr::New {
+            ty: NamedType {
+                name: LongIdent::single(ident("T")),
+                args: Vec::new(),
+            },
+            args: Box::new(ConstructorArgs::Value(Expr::Const(Const::Unit))),
         },
         object(&[]),
         object(&["M", "N"]),

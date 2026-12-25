@@ -162,14 +162,15 @@ pub struct Attribute<V: Version> {
     pub args: ConstructorArgs<V>,
 }
 
-/// What a type's constructor is given, by an attribute.
+/// What a type's constructor is given, by an attribute or by `new`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConstructorArgs<V: Version> {
-    /// `[<A(e)>]`: one argument, passed whole, so a tuple is one argument.
-    /// [`Const::Unit`] is an attribute written without one, which is how F#
-    /// reads `[<A>]` and `[<A()>]` alike.
+    /// `[<A(e)>]`, `new T (e)`: one argument, passed whole, so a tuple is one
+    /// argument. [`Const::Unit`] is no argument, `new T ()`, and an attribute
+    /// written without one, as F# reads `[<A>]` and `[<A()>]` alike.
     Value(Expr<V>),
-    /// `[<A(a, b, X = c)>]`: an argument list.
+    /// `[<A(a, b, X = c)>]`, `new T (a, b, X = c)`: an argument list, whose
+    /// named arguments may be the type's properties to set.
     List(Args<V>),
 }
 
@@ -2085,6 +2086,13 @@ pub enum Expr<V: Version> {
         func: Box<Expr<V>>,
         args: Args<V>,
     },
+    /// `new T<int> (a, b)`: an object of the type `T`. A constructor is called
+    /// without the `new` too, as [`Expr::App`] and [`Expr::MethodApp`] of the
+    /// type's name, of which F# warns where the type is disposable (FS0760).
+    New {
+        ty: NamedType,
+        args: Box<ConstructorArgs<V>>,
+    },
     /// `-x`: an operator applied before its operand. It applies
     /// [`PrefixOperator::applies`], `~-` for `-`, so it is not
     /// `App { func: OpValue(-), arg }`, which subtracts from `arg`. The
@@ -2599,6 +2607,7 @@ pub fn needs_parentheses<V: Version, K: Context>(e: &Expr<V>) -> bool {
         | Expr::FieldGet { .. }
         | Expr::Index { .. }
         | Expr::Slice { .. }
+        | Expr::New { .. }
         | Expr::Object(_)
         | Expr::TypeApp { .. }
         | Expr::Set { .. }

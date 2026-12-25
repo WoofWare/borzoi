@@ -637,23 +637,28 @@ fn interface_impl<'a, V: Version>(
     members: impl Iterator<Item = &'a NormalisedMember>,
 ) -> L<InterfaceImpl<V>> {
     Ok(InterfaceImpl {
-        interface: match ty(of)? {
-            Type::Name(name) => NamedType {
-                name,
-                args: Vec::new(),
-            },
-            Type::App { head, args } => NamedType {
-                name: head,
-                args: args.into_vec(),
-            },
-            _ => return decline("interface implementation: of no named type"),
-        },
+        interface: named_type(of)?.ok_or(Decline("interface implementation: of no named type"))?,
         members: members
             .map(|m| match member(m)? {
                 Member::Instance(member) => Ok(member),
                 Member::Static(_) => decline("interface implementation: static member"),
             })
             .collect::<L<_>>()?,
+    })
+}
+
+/// `t`, if it is a name, applied to types or not.
+fn named_type(t: &NormalisedType) -> L<Option<NamedType>> {
+    Ok(match ty(t)? {
+        Type::Name(name) => Some(NamedType {
+            name,
+            args: Vec::new(),
+        }),
+        Type::App { head, args } => Some(NamedType {
+            name: head,
+            args: args.into_vec(),
+        }),
+        _ => None,
     })
 }
 
@@ -1305,6 +1310,11 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
         } => members_of(receiver(e)?, long_dot_id)?,
         N::TypeApp { expr: e, type_args } => type_application(e, type_args)?,
         N::DotIndexedGet { object, index } => index_get(object, index)?,
+        N::New {
+            is_protected: false,
+            ty: of,
+            arg,
+        } => new(of, arg)?,
         N::ObjExpr {
             ty: of,
             arg,
@@ -1620,9 +1630,7 @@ fn application<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Exp
         return Err(why);
     }
     if is_parenthesised_unit(arg) {
-        // `f ()` and `f (())` call a method with no argument and with `()`;
-        // the tree's unit argument is the first.
-        return decline("expr: a parenthesised unit argument");
+        return Err(PARENTHESISED_UNIT);
     }
     let func = Box::new(head);
     Ok(match argument_list(arg) {
@@ -1634,6 +1642,24 @@ fn application<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Exp
             func,
             arg: Box::new(expr(arg)?),
         },
+    })
+}
+
+/// What the lowering declines of `f (())` and `new T (())`: they pass `()`, where
+/// `f ()` and `new T ()`, the tree's unit argument, pass nothing.
+const PARENTHESISED_UNIT: Decline = Decline("expr: a parenthesised unit argument");
+
+/// `new of arg`, its argument read as an [`application`]'s is.
+fn new<V: Version>(of: &NormalisedType, arg: &NormalisedExpr) -> L<Expr<V>> {
+    if is_parenthesised_unit(arg) {
+        return Err(PARENTHESISED_UNIT);
+    }
+    Ok(Expr::New {
+        ty: named_type(of)?.ok_or(Decline("expr: new of no named type"))?,
+        args: Box::new(match argument_list(arg) {
+            Some(elements) => ConstructorArgs::List(args(elements)?),
+            None => ConstructorArgs::Value(expr(arg)?),
+        }),
     })
 }
 
@@ -2147,7 +2173,6 @@ fn expr_kind(e: &NormalisedExpr) -> &'static str {
         N::IndexRange { .. } => "expr: index range",
         N::IndexFromEnd { .. } => "expr: index from end",
         N::AddressOf { .. } => "expr: address of",
-        N::New { .. } => "expr: new",
         N::InferredUpcast { .. } => "expr: upcast",
         N::InferredDowncast { .. } => "expr: downcast",
         N::Fixed { .. } => "expr: fixed",
