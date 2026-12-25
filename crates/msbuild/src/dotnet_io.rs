@@ -49,7 +49,7 @@ pub(crate) fn names_the_root(path: &Path) -> bool {
 
 /// `File.Exists(path)` for a rooted `path`: something is there that is no
 /// directory, a dangling symlink included.
-pub(crate) fn file_exists(observer: &Observer, path: &Path) -> bool {
+pub fn file_exists(observer: &Observer, path: &Path) -> bool {
     let Some((full, trailing)) = full_path(path) else {
         return false;
     };
