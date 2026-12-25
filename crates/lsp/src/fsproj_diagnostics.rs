@@ -362,7 +362,7 @@ fn serve_chosen_tfm(
     });
     let seeded = match &pass2 {
         None => SeededPass::NotRun,
-        Some(Ok(pass2)) => SeededPass::Parsed(tfm_policy::reseed_outcome(pass2)),
+        Some(Ok(pass2)) => SeededPass::parsed(&pass1, pass2),
         Some(Err(_)) => SeededPass::Failed,
     };
     // The document can overwrite the seed mid-evaluation, so the seeded pass

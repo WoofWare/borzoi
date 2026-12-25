@@ -61,6 +61,8 @@ struct Served<'a> {
     not_an_inner_build: bool,
     /// Pass 1 is served in place of an inner build.
     inner_build_discarded: bool,
+    /// Why the build that starts the one served is not known to be the SDK's.
+    outer_build: Option<&'a OuterBuildUnknown>,
 }
 
 /// The evaluator's verdict on a reference list it doubts.
@@ -90,9 +92,18 @@ fn evaluated_as<'a>(parsed: &'a ParsedProject, served: Served<'a>) -> ProjectEva
             tfm_unknown: false,
         }
     } else {
-        ServedBuild::Inner { chosen_tfm: None }
+        ServedBuild::Inner {
+            chosen_tfm: None,
+            outer_build: None,
+        }
     };
-    crate::workspace::served_evaluation_for_tests(parsed, served.defines, served.references, &build)
+    crate::workspace::served_evaluation_for_tests(
+        parsed,
+        served.defines,
+        served.references,
+        &build,
+        served.outer_build,
+    )
 }
 
 fn compile_cause(kind: CompileItemUncertaintyCauseKind) -> CompileItemUncertaintyCause {
@@ -258,13 +269,20 @@ mod properties {
     );
 
     /// The served-build states `workspace::ServedBuild` can represent: an
-    /// inner build, pass 1 kept in place of one, and pass 1 of a document that
+    /// inner build, one that a doubted build starts, pass 1 kept in place of one, and pass 1 of a document that
     /// may overwrite its `TargetFramework` (only ever a discarded pass).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum ArbBuild {
         Inner,
+        OuterDoubted,
         Discarded,
         NotAnInnerBuild,
+    }
+
+    impl ArbBuild {
+        fn is_discarded(self) -> bool {
+            matches!(self, ArbBuild::Discarded | ArbBuild::NotAnInnerBuild)
+        }
     }
 
     fn served(arb: &Arb) -> Served<'_> {
@@ -273,6 +291,7 @@ mod properties {
             references: arb.2,
             not_an_inner_build: arb.3 == ArbBuild::NotAnInnerBuild,
             inner_build_discarded: arb.3 == ArbBuild::Discarded,
+            outer_build: (arb.3 == ArbBuild::OuterDoubted).then_some(&OuterBuildUnknown::Targets),
         }
     }
 
@@ -289,6 +308,7 @@ mod properties {
             prop_oneof![Just(None), Just(UNCERTAIN), Just(INCOMPLETE)],
             prop_oneof![
                 Just(ArbBuild::Inner),
+                Just(ArbBuild::OuterDoubted),
                 Just(ArbBuild::Discarded),
                 Just(ArbBuild::NotAnInnerBuild),
             ],
@@ -312,7 +332,7 @@ mod properties {
                     };
                     // A discarded pass's Compile items are doubted where it is
                     // discarded (`workspace::discarded_inner_build`).
-                    parsed.items_uncertain = items || build != ArbBuild::Inner;
+                    parsed.items_uncertain = items || build.is_discarded();
                     parsed.compile_item_uncertainties = compile_idx
                         .into_iter()
                         .map(|i| CompileItemUncertaintyCause {
@@ -424,7 +444,7 @@ mod properties {
             // any file: the Compile items and a discarded pass.
             prop_assert_eq!(
                 evaluation_declines_project_fold(eval),
-                arb.0.items_uncertain || arb.3 != ArbBuild::Inner
+                arb.0.items_uncertain || arb.3.is_discarded()
             );
         }
 
@@ -453,13 +473,13 @@ mod properties {
                         prop_assert!(head.contains(SENTENCE), "{:?}", d);
                         prop_assert_eq!(causes.iter().filter(|c| c.contains(SENTENCE)).count(), 1);
                     }
-                    ArbBuild::Discarded | ArbBuild::Inner => {
+                    ArbBuild::Discarded | ArbBuild::Inner | ArbBuild::OuterDoubted => {
                         prop_assert!(!mentions(SENTENCE), "{:?}", d);
                         prop_assert!(!mentions("TreatAsLocalProperty"), "{:?}", d);
                     }
                 }
             }
-            if arb.3 != ArbBuild::Inner {
+            if arb.3.is_discarded() {
                 prop_assert!(!ds.is_empty());
             }
         }
@@ -1626,7 +1646,12 @@ fn served_verdicts_decide_as_the_flags_did() {
     let mut points = 0;
     for defines_doubted in [false, true] {
         for refs in [Refs::Certain, Refs::Incomplete, Refs::Uncertain] {
-            for (discarded, not_an_inner_build) in [(false, false), (true, false), (true, true)] {
+            for (discarded, not_an_inner_build, outer) in [
+                (false, false, None),
+                (false, false, Some(&OuterBuildUnknown::Targets)),
+                (true, false, None),
+                (true, true, None),
+            ] {
                 points += 1;
                 let parsed = if discarded {
                     &discarded_parsed
@@ -1649,15 +1674,17 @@ fn served_verdicts_decide_as_the_flags_did() {
                         references,
                         not_an_inner_build,
                         inner_build_discarded: discarded,
+                        outer_build: outer,
                     },
                 );
                 let case = format!(
                     "defines doubted {defines_doubted}, references {refs:?}, discarded \
-                     {discarded}, not an inner build {not_an_inner_build}"
+                     {discarded}, not an inner build {not_an_inner_build}, outer {outer:?}"
                 );
-                // The flags as they stood: a discarded pass raised both.
+                // The flags as they stood: a discarded pass raised both. A doubt of
+                // the build that starts this one is of its defines alone.
                 let references_uncertain = refs == Refs::Uncertain || discarded;
-                let defines_uncertain = defines_doubted || discarded;
+                let defines_uncertain = defines_doubted || discarded || outer.is_some();
                 let drops = references_uncertain || not_an_inner_build;
                 let list_may_lack = !drops && refs == Refs::Incomplete;
                 assert_eq!(eval.drops_reference_edges(), drops, "{case}");
@@ -1683,5 +1710,59 @@ fn served_verdicts_decide_as_the_flags_did() {
             }
         }
     }
-    assert_eq!(points, 2 * 3 * 3, "every point of the closed input");
+    assert_eq!(points, 2 * 3 * 4, "every point of the closed input");
+}
+
+/// A doubt of the build that starts this one, of one of several frameworks, costs
+/// the project a file that asks about an undecided symbol, and the message names
+/// what the doubt rests on.
+#[test]
+fn a_doubted_outer_build_is_named_where_a_file_asks_about_a_symbol() {
+    let parsed = certain_project();
+    let file = PathBuf::from("/r/Directory.Build.props");
+    let refusal = FoldRefusal::UndecidedSymbols {
+        file: PathBuf::from("/r/A.fs"),
+        names: vec!["NET8_0_OR_GREATER".to_string()],
+    };
+    for (why, named) in [
+        (
+            OuterBuildUnknown::Input {
+                name: "InnerTargets".to_string(),
+                file: Some(file.clone()),
+            },
+            &["`InnerTargets`", "Directory.Build.props"][..],
+        ),
+        (
+            OuterBuildUnknown::Input {
+                name: "InnerTargets".to_string(),
+                file: None,
+            },
+            &["`InnerTargets`", "value"],
+        ),
+        (
+            OuterBuildUnknown::CompilerRunOutsideSdk { file },
+            &["F# compiler", "Directory.Build.props"],
+        ),
+        (OuterBuildUnknown::Targets, &["build steps"]),
+    ] {
+        let served = Served {
+            outer_build: Some(&why),
+            ..Served::default()
+        };
+        let eval = evaluated_as(&parsed, served);
+        assert!(
+            deferrals(eval, FoldOutcome::Succeeded).is_empty(),
+            "{why:?}"
+        );
+        let ds = deferrals(eval, FoldOutcome::Refused(&refusal));
+        let [deferral] = &ds[..] else {
+            panic!("{why:?}: {ds:?}");
+        };
+        let causes = deferral.causes().recorded();
+        let cause = causes.last().expect("a cause");
+        assert!(cause.contains("several frameworks"), "{cause}");
+        for name in named {
+            assert!(cause.contains(name), "{cause}");
+        }
+    }
 }
