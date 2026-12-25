@@ -96,6 +96,7 @@ mod taint_closure_metamorphic;
 mod toolset_predefined_names_diff;
 mod toolset_seed_provenance;
 mod toolset_visual_studio_version_diff;
+mod treat_as_local_diff;
 mod untrusted_cause_memory;
 mod value_or_default_diff;
 mod version_compare_to_diff;

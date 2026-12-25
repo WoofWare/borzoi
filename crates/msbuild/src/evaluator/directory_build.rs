@@ -76,8 +76,10 @@
 //!   replayed in the item pass, and every facet they reach is withdrawn:
 //!   Compile and packages always, `<ProjectReference>` when the file declares
 //!   or defines one.
-//! - `protected`, `depth`, `import_site_span`, `current_file`,
-//!   `in_sdk_subtree`, `enclosing_condition_stale`: restored per frame.
+//! - `depth`, `import_site_span`, `current_file`, `in_sdk_subtree`,
+//!   `enclosing_condition_stale`: restored per frame.
+//! - `protected`: a root reached in doubt takes no name out of it, and hides
+//!   what follows where it names one ([`super::opt_out_globals`]).
 //! - `diagnostics`, `diagnostic_roots`, the `*_uncertain` flags and their
 //!   causes, `walk_opaque`: only add doubt.
 //! - `walked_files`, `walked_directory_packages_props_import`: read only by the

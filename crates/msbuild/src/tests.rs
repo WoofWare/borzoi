@@ -7257,14 +7257,14 @@ fn reserved_names_in_environment_are_ignored() {
 
 #[test]
 fn changewave_env_lookup_follows_the_host_casing_rules() {
-    use super::evaluator::changewave_env_value;
+    use super::evaluator::{DISABLE_FEATURES, msbuild_env_value};
 
     const EXACT: &str = "MSBUILDDISABLEFEATURESFROMVERSION";
     let exact = HashMap::from([(EXACT.to_string(), "17.4".to_string())]);
     // The exact spelling is found on either host.
     for case_insensitive in [false, true] {
         assert_eq!(
-            changewave_env_value(&exact, case_insensitive),
+            msbuild_env_value(&exact, DISABLE_FEATURES, case_insensitive),
             Some("17.4"),
             "exact spelling must be found (case_insensitive={case_insensitive})"
         );
@@ -7282,12 +7282,12 @@ fn changewave_env_lookup_follows_the_host_casing_rules() {
     ] {
         let env = HashMap::from([(spelling.to_string(), "17.4".to_string())]);
         assert_eq!(
-            changewave_env_value(&env, false),
+            msbuild_env_value(&env, DISABLE_FEATURES, false),
             None,
             "{spelling}: Unix lookup is case-sensitive"
         );
         assert_eq!(
-            changewave_env_value(&env, true),
+            msbuild_env_value(&env, DISABLE_FEATURES, true),
             Some("17.4"),
             "{spelling}: Windows lookup is case-insensitive"
         );

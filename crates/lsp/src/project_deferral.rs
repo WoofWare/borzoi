@@ -1165,6 +1165,10 @@ pub(crate) fn render_structural(structural: &StructuralCompileItemUncertainty) -
         StructuralCompileItemUncertainty::DirectoryBuildImportUndecided { project, .. } => {
             format!("an import of `{project}` I couldn't decide, so I can't tell what it adds")
         }
+        StructuralCompileItemUncertainty::GlobalOptOutUndecided { attribute } => format!(
+            "a `TreatAsLocalProperty=\"{attribute}\"` I couldn't decide, which may let the \
+             project change a property I evaluate it under"
+        ),
     }
 }
 
