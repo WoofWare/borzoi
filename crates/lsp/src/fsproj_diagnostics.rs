@@ -55,6 +55,7 @@ use crate::project_graph::{ProjectGraph, ProjectKind, classify};
 use crate::sdk_discovery::{DiscoveryError, SdkDiscovery, SdkDiscoveryEnv};
 use crate::tfm_policy;
 use crate::uri::UriExt as _;
+use crate::workspace::{SeededPass, ServedBuild, served_build};
 
 /// One `.fsproj` buffer's diagnostics, with everything computing them read
 /// and the SDK discovery they evaluated through: an open buffer's
@@ -134,7 +135,7 @@ fn buffer_diagnostics_observed(
         discovery.as_ref().ok(),
         observer,
     ) {
-        Ok(parsed) => {
+        Ok((parsed, build)) => {
             let lang_version_refusal =
                 lang_version_refusal_diagnostic(&parsed, &env.build_environment, build_properties);
             let shown: Vec<_> = parsed
@@ -179,8 +180,9 @@ fn buffer_diagnostics_observed(
                 .collect();
             diags.extend(missed_in_an_import(text, &parsed, &shown));
             // Only a reference the verdict holds as the build's: MSBuild warns
-            // for an item its build has (#1176).
-            let references = crate::workspace::buffer_evaluation(&parsed)
+            // for an item its build has (#1176), and pass 1 kept in place of an
+            // inner build holds none (#1233).
+            let references = crate::workspace::buffer_evaluation(&parsed, &build)
                 .kept_references()
                 .unwrap_or_default();
             diags.extend(reference_diagnostics(text, references, observer.observer()));
@@ -265,7 +267,7 @@ fn evaluate_buffer(
     build_properties: &HashMap<String, String>,
     disc: Option<&SdkDiscovery>,
     observer: &DatedObserver,
-) -> Result<borzoi_msbuild::ParsedProject, BufferError> {
+) -> Result<(borzoi_msbuild::ParsedProject, ServedBuild), BufferError> {
     let project = ProjectFile::buffer(project_path, text).map_err(BufferError::Project)?;
     // The environment the *caller* declared, not the ambient process: a
     // workspace constructed with an explicit `SdkDiscoveryEnv` has asked not to
@@ -328,9 +330,13 @@ fn parse_buffer(
 /// `served_region_follows_the_served_tfm` in this module's tests pins both
 /// directions.
 ///
-/// A pass-2 parse failure degrades to pass 1: same text and resolver, so it
-/// should be unreachable, and reporting a parse error the user cannot see in
-/// their buffer would be worse than a stale-but-valid diagnostic set.
+/// Returns the evaluation served and which build it is served as, decided by
+/// [`served_build`], as the workspace decides it: pass 1 kept in place of an
+/// inner build is [`ServedBuild::Discarded`], whose reference list the
+/// buffer's diagnostics do not read as the build's. A pass-2 parse failure
+/// degrades to pass 1 so discarded: same text and resolver, so it should be
+/// unreachable, and reporting a parse error the user cannot see in their
+/// buffer would be worse than a stale-but-valid diagnostic set.
 ///
 /// Cost, measured release-profile on a real SDK-resolved two-TFM project: 7.5 ms
 /// one pass, 36.4 ms two. Nearly all of the difference is the *inner* build's
@@ -344,24 +350,30 @@ fn serve_chosen_tfm(
     environment: &HashMap<String, String>,
     disc: Option<&SdkDiscovery>,
     observer: &DatedObserver,
-) -> borzoi_msbuild::ParsedProject {
+) -> (borzoi_msbuild::ParsedProject, ServedBuild) {
     let choice = tfm_policy::tfm_choice(&pass1, extras);
-    let Some(seed) = choice.reseed() else {
-        return pass1;
+    let caller_supplied_global =
+        tfm_policy::lookup_property_ci(extras, "TargetFramework").is_some();
+    let pass1_outcome = tfm_policy::reseed_outcome(&pass1);
+    let pass2 = choice.reseed().map(|seed| {
+        let mut seeded = extras.clone();
+        tfm_policy::seed_target_framework_global(&mut seeded, seed);
+        parse_buffer(project, &seeded, environment, disc, observer)
+    });
+    let seeded = match &pass2 {
+        None => SeededPass::NotRun,
+        Some(Ok(pass2)) => SeededPass::Parsed(tfm_policy::reseed_outcome(pass2)),
+        Some(Err(_)) => SeededPass::Failed,
     };
-    let mut seeded = extras.clone();
-    tfm_policy::seed_target_framework_global(&mut seeded, seed);
-    match parse_buffer(project, &seeded, environment, disc, observer) {
-        // The document can overwrite the seed mid-evaluation, so the seeded
-        // pass is not one inner build, and the workspace discards it too
-        // (`ReseedOutcome::Overridable`). Diagnosing it would describe a build
-        // that does not exist — and would diverge from the served evaluation,
-        // which is the coherence this whole path exists to restore.
-        Ok(pass2) => match tfm_policy::reseed_outcome(&pass2) {
-            tfm_policy::ReseedOutcome::AsSeeded => pass2,
-            tfm_policy::ReseedOutcome::Overridable => pass1,
-        },
-        Err(_) => pass1,
+    // The document can overwrite the seed mid-evaluation, so the seeded pass
+    // is not one inner build, and is discarded as the workspace discards it
+    // (`ReseedOutcome::Overridable`). Diagnosing it would describe a build
+    // that does not exist — and would diverge from the served evaluation,
+    // which is the coherence this whole path exists to restore.
+    let build = served_build(&choice, caller_supplied_global, &pass1_outcome, &seeded);
+    match (&build, pass2) {
+        (ServedBuild::Inner { .. }, Some(Ok(pass2))) => (pass2, build),
+        _ => (pass1, build),
     }
 }
 
@@ -1507,16 +1519,12 @@ mod tests {
 
     /// The exact shape review flagged twice: a caller-supplied
     /// `TargetFramework` global *and* an opt-out we cannot read
-    /// (`TreatAsLocalProperty="$([System.Text.RegularExpressions.Regex]::Replace('TargetFramework', 'q', ''))"`). The concern was that `tfm_choice` returns `CallerOwned` there, so
-    /// the buffer's early return never consults `reseed_outcome` while the
-    /// workspace does.
+    /// (`TreatAsLocalProperty="$([System.Text.RegularExpressions.Regex]::Replace('TargetFramework', 'q', ''))"`).
     ///
-    /// Measured, the surfaces agree: both serve the outer pass, so they
-    /// diagnose the same document. What the workspace does additionally is
-    /// withhold *TFM-derived* outputs, which the buffer has none of. Pinned
-    /// deterministically because the coherence proptest reaches this
-    /// combination only by sampling — and it is the combination most argued
-    /// about.
+    /// Both surfaces serve pass 1 as discarded, so they describe one
+    /// evaluation. Pinned deterministically because the coherence proptest
+    /// reaches this combination only by sampling — and it is the combination
+    /// most argued about.
     #[test]
     fn a_caller_seeded_unreadable_opt_out_keeps_both_surfaces_together() {
         let (_tmp, project, env) = multi_tfm_scaffold();

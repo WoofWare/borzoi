@@ -413,19 +413,15 @@ fn form_evaluation<'a>(
 }
 
 /// Everything the `.fsproj` buffer's diagnostics read of its evaluation,
-/// formed as [`served_evaluation`] forms a workspace project's. The buffer
-/// path picks its evaluation through its own TFM selection
-/// (`fsproj_diagnostics::serve_chosen_tfm`), which records no served-build
-/// fact, so it is served with none: pass 1 kept in place of an inner build is
-/// read as the evaluator's verdict on it (#1233).
-pub(crate) fn buffer_evaluation(parsed: &ParsedProject) -> ProjectEvaluation<'_> {
-    served_evaluation(
-        parsed,
-        ServedFacts {
-            not_an_inner_build: false,
-            inner_build_discarded: false,
-        },
-    )
+/// served as `build` ([`served_build`], which the buffer's TFM selection,
+/// `fsproj_diagnostics::serve_chosen_tfm`, shares with the workspace), formed
+/// as [`served_evaluation`] forms a workspace project's: pass 1 kept in place
+/// of an inner build serves its verdicts as the discarded build's.
+pub(crate) fn buffer_evaluation<'a>(
+    parsed: &'a ParsedProject,
+    build: &ServedBuild,
+) -> ProjectEvaluation<'a> {
+    served_evaluation(parsed, build.facts())
 }
 
 /// Everything the decline decisions read of `parsed`, served with these
@@ -4124,13 +4120,110 @@ impl ServedEvaluation {
     }
 }
 
+/// The seeded second pass [`served_build`] decides on: absent where the
+/// choice asks for none, else whether it parsed and, if so, whether the
+/// document may overwrite its seed ([`tfm_policy::reseed_outcome`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SeededPass {
+    /// The choice asked for no second pass.
+    NotRun,
+    /// The seeded pass parsed, with this outcome.
+    Parsed(tfm_policy::ReseedOutcome),
+    /// The seeded pass failed to parse. Same source and resolver as pass 1,
+    /// and the seed key cannot collide (a caller-owned global never yields
+    /// [`tfm_policy::TfmChoice::Reseed`]), so this should be unreachable.
+    Failed,
+}
+
+/// Which build an evaluation is served as, given the TFM `choice` made on
+/// pass 1, whether the caller supplied a `TargetFramework` global (presence,
+/// not ownership: an empty global is still one the document may overwrite),
+/// pass 1's own [`tfm_policy::reseed_outcome`], and the seeded pass. The one
+/// decision both the workspace ([`select_target_framework`]) and the
+/// `.fsproj` buffer's diagnostics (`fsproj_diagnostics::serve_chosen_tfm`)
+/// make; each runs its own passes.
+///
+/// `seeded` is [`SeededPass::NotRun`] exactly where `choice` asks for no
+/// reseed: anything else is a caller's error, and panics.
+pub(crate) fn served_build(
+    choice: &tfm_policy::TfmChoice,
+    caller_supplied_global: bool,
+    pass1: &tfm_policy::ReseedOutcome,
+    seeded: &SeededPass,
+) -> ServedBuild {
+    match (choice.reseed(), seeded) {
+        (None, SeededPass::NotRun) => {
+            // A *caller-supplied* global carries the name too, and the same
+            // opt-out lets the document overwrite it — so pass 1 already is
+            // the mixture, with no second pass involved. The caller's
+            // ownership of the choice is a reason to skip provenance checks
+            // on its value, not a reason to believe an evaluation that did
+            // not honour it.
+            if caller_supplied_global && *pass1 == tfm_policy::ReseedOutcome::Overridable {
+                return ServedBuild::Discarded {
+                    not_an_inner_build: true,
+                    tfm_unknown: false,
+                };
+            }
+            // Pass 1 may be the outer dispatch build: exact for itself, and
+            // for no inner build.
+            if !choice.pass1_is_the_build() {
+                return ServedBuild::Discarded {
+                    not_an_inner_build: false,
+                    tfm_unknown: true,
+                };
+            }
+            ServedBuild::Inner {
+                chosen_tfm: choice.served().map(str::to_string),
+            }
+        }
+        (Some(seed), SeededPass::Parsed(tfm_policy::ReseedOutcome::AsSeeded)) => {
+            ServedBuild::Inner {
+                chosen_tfm: Some(seed.to_string()),
+            }
+        }
+        // The document opts `TargetFramework` out of global protection, so
+        // the seeded pass may be a chimera: values above an override came
+        // from the seed, values below from the override. Serving it would
+        // publish a mixture as though it were one build. Keep **pass 1** —
+        // the outer dispatch build, which is at least internally consistent
+        // — and withhold every TFM-derived conclusion
+        // (`EvaluatedProject::not_an_inner_build`).
+        //
+        // Discarded rather than flagged, deliberately: a flagged chimera
+        // stays reachable, so every surface that reads the evaluation has to
+        // decide independently whether it may trust a mixture — the TFM, the
+        // output name, the node label, the reference list. A discarded one
+        // is unreachable and no such decision exists.
+        (Some(_), SeededPass::Parsed(tfm_policy::ReseedOutcome::Overridable)) => {
+            ServedBuild::Discarded {
+                not_an_inner_build: true,
+                tfm_unknown: false,
+            }
+        }
+        // Degrade to the unseeded view rather than failing the whole
+        // project, withholding what it says about a compile: pass 1 of a
+        // multi-targeted project is the outer dispatch build, exact for
+        // itself and for no inner build.
+        (Some(_), SeededPass::Failed) => ServedBuild::Discarded {
+            not_an_inner_build: false,
+            tfm_unknown: false,
+        },
+        (reseed, seeded) => {
+            panic!("a seeded pass {seeded:?} does not answer the reseed {reseed:?}")
+        }
+    }
+}
+
 /// Apply [`tfm_policy::tfm_choice`]'s decision: re-evaluate `pass1`'s project
 /// with the chosen TFM seeded when the decision asks for it, and return the
-/// evaluation to serve alongside what is known about its TFM.
+/// evaluation to serve alongside which build it is served as
+/// ([`served_build`]).
 ///
 /// The policy itself — which TFM, and when a second pass is needed — lives in
-/// [`tfm_policy`], shared with the `.fsproj`-buffer diagnostics path so the two
-/// surfaces cannot drift (plan E5/E7). This function is only the effect.
+/// [`tfm_policy`] and [`served_build`], shared with the `.fsproj`-buffer
+/// diagnostics path so the two surfaces cannot drift (plan E5/E7). This
+/// function is only the effect.
 #[allow(clippy::too_many_arguments)]
 fn select_target_framework(
     pass1: ParsedProject,
@@ -4143,82 +4236,51 @@ fn select_target_framework(
     began: ReadsBegan,
 ) -> ServedEvaluation {
     let choice = tfm_policy::tfm_choice(&pass1, extras);
-    let Some(seed) = choice.reseed() else {
-        // A *caller-supplied* global carries the name too, and the same opt-out
-        // lets the document overwrite it — so pass 1 already is the mixture,
-        // with no second pass involved. The caller's ownership of the choice is
-        // a reason to skip provenance checks on its value, not a reason to
-        // believe an evaluation that did not honour it.
-        let overridable = matches!(
-            tfm_policy::reseed_outcome(&pass1),
-            tfm_policy::ReseedOutcome::Overridable
-        );
-        // Presence, not ownership: `caller_owns_target_framework` asks whether
-        // the caller made a TFM *choice*, and an empty global deliberately is
-        // not one — but it is still a global of that name for the opt-out to
-        // unprotect, and the document can overwrite it just the same.
-        let caller_supplied_global =
-            tfm_policy::lookup_property_ci(extras, "TargetFramework").is_some();
-        if overridable && caller_supplied_global {
-            return ServedEvaluation::discarded(pass1, true, false, None);
-        }
-        // Pass 1 may be the outer dispatch build: exact for itself, and for no
-        // inner build.
-        if !choice.pass1_is_the_build() {
-            return ServedEvaluation::discarded(pass1, false, true, None);
-        }
-        let chosen_tfm = choice.served().map(str::to_string);
-        return ServedEvaluation {
-            parsed: pass1,
-            build: ServedBuild::Inner { chosen_tfm },
-            pass2_reads: None,
-        };
+    let caller_supplied_global =
+        tfm_policy::lookup_property_ci(extras, "TargetFramework").is_some();
+    let pass1_outcome = tfm_policy::reseed_outcome(&pass1);
+    let pass2 = choice.reseed().map(|seed| {
+        let mut seeded = extras.clone();
+        tfm_policy::seed_target_framework_global(&mut seeded, seed);
+        parse_with_optional_sdk(
+            project,
+            &seeded,
+            environment,
+            disc,
+            evaluated,
+            documents,
+            began,
+        )
+    });
+    let seeded = match &pass2 {
+        None => SeededPass::NotRun,
+        Some(Some((pass2, _))) => SeededPass::Parsed(tfm_policy::reseed_outcome(pass2)),
+        Some(None) => SeededPass::Failed,
     };
-    let mut seeded = extras.clone();
-    tfm_policy::seed_target_framework_global(&mut seeded, seed);
-    let seed = seed.to_string();
-    let pass2 = parse_with_optional_sdk(
-        project,
-        &seeded,
-        environment,
-        disc,
-        evaluated,
-        documents,
-        began,
-    );
-    match pass2 {
-        Some((pass2, pass2_reads)) => match tfm_policy::reseed_outcome(&pass2) {
-            tfm_policy::ReseedOutcome::AsSeeded => ServedEvaluation {
+    let build = served_build(&choice, caller_supplied_global, &pass1_outcome, &seeded);
+    let pass2 = pass2.flatten();
+    match build {
+        ServedBuild::Inner { .. } => match pass2 {
+            Some((pass2, pass2_reads)) => ServedEvaluation {
                 pass2_reads: Some(pass2_reads),
                 parsed: pass2,
-                build: ServedBuild::Inner {
-                    chosen_tfm: Some(seed),
-                },
+                build,
             },
-            // The document opts `TargetFramework` out of global protection,
-            // so the seeded pass may be a chimera: values above an override
-            // came from the seed, values below from the override. Serving it
-            // would publish a mixture as though it were one build. Keep
-            // **pass 1** — the outer dispatch build, which is at least
-            // internally consistent — and withhold every TFM-derived
-            // conclusion (`EvaluatedProject::not_an_inner_build`).
-            //
-            // Discarded rather than flagged, deliberately: a flagged chimera
-            // stays reachable, so every surface that reads the evaluation has
-            // to decide independently whether it may trust a mixture — the
-            // TFM, the output name, the node label, the reference list. A
-            // discarded one is unreachable and no such decision exists.
-            tfm_policy::ReseedOutcome::Overridable => {
-                ServedEvaluation::discarded(pass1, true, false, Some(pass2_reads))
-            }
+            None => ServedEvaluation {
+                parsed: pass1,
+                build,
+                pass2_reads: None,
+            },
         },
-        // Same source, same resolver, and the seed key can't collide (a
-        // caller-owned global never yields `Reseed`) — so this arm shouldn't
-        // be reachable. Degrade to the unseeded view rather than failing the
-        // whole project, withholding what it says about a compile: pass 1 of
-        // a multi-targeted project is the outer dispatch build, exact for
-        // itself and for no inner build.
-        None => ServedEvaluation::discarded(pass1, false, false, None),
+        ServedBuild::Discarded {
+            not_an_inner_build,
+            tfm_unknown,
+        } => ServedEvaluation::discarded(
+            pass1,
+            not_an_inner_build,
+            tfm_unknown,
+            pass2.map(|(_, pass2_reads)| pass2_reads),
+        ),
     }
 }
 
@@ -4362,6 +4424,106 @@ mod tests {
     use proptest::prelude::*;
     use std::fs;
     use tempfile::TempDir;
+
+    /// Every point of [`served_build`]'s domain the callers can reach: each
+    /// TFM choice, with and without a caller-supplied `TargetFramework`
+    /// global, under both of pass 1's reseed outcomes, and every seeded pass
+    /// the choice admits. A seeded pass that fails to parse is reachable only
+    /// here.
+    #[test]
+    fn served_build_decides_every_reachable_point() {
+        use tfm_policy::{ReseedOutcome, TfmChoice};
+        let inner = |tfm: Option<&str>| ServedBuild::Inner {
+            chosen_tfm: tfm.map(str::to_string),
+        };
+        let discarded = |not_an_inner_build, tfm_unknown| ServedBuild::Discarded {
+            not_an_inner_build,
+            tfm_unknown,
+        };
+        let choices = [
+            TfmChoice::CallerOwned(None),
+            TfmChoice::CallerOwned(Some("net8.0".to_string())),
+            TfmChoice::BodyPinned("net8.0".to_string()),
+            TfmChoice::Reseed("net8.0".to_string()),
+            TfmChoice::Untrusted { may_dispatch: true },
+            TfmChoice::Untrusted {
+                may_dispatch: false,
+            },
+            TfmChoice::NoneDeclared,
+            TfmChoice::PluralUnknown,
+        ];
+        for choice in &choices {
+            for global in [false, true] {
+                for pass1 in [ReseedOutcome::AsSeeded, ReseedOutcome::Overridable] {
+                    let seeds: &[SeededPass] = if choice.reseed().is_some() {
+                        &[
+                            SeededPass::Parsed(ReseedOutcome::AsSeeded),
+                            SeededPass::Parsed(ReseedOutcome::Overridable),
+                            SeededPass::Failed,
+                        ]
+                    } else {
+                        &[SeededPass::NotRun]
+                    };
+                    for seeded in seeds {
+                        let expected = match (choice, seeded) {
+                            // The seeded pass decides; pass 1 and the global
+                            // do not.
+                            (TfmChoice::Reseed(_), SeededPass::Parsed(ReseedOutcome::AsSeeded)) => {
+                                inner(Some("net8.0"))
+                            }
+                            (
+                                TfmChoice::Reseed(_),
+                                SeededPass::Parsed(ReseedOutcome::Overridable),
+                            ) => discarded(true, false),
+                            (TfmChoice::Reseed(_), _) => discarded(false, false),
+                            // A global the document may overwrite.
+                            _ if global && pass1 == ReseedOutcome::Overridable => {
+                                discarded(true, false)
+                            }
+                            // Pass 1 may be the outer dispatch build.
+                            (
+                                TfmChoice::Untrusted { may_dispatch: true }
+                                | TfmChoice::PluralUnknown,
+                                _,
+                            ) => discarded(false, true),
+                            (TfmChoice::CallerOwned(tfm), _) => inner(tfm.as_deref()),
+                            (TfmChoice::BodyPinned(_), _) => inner(Some("net8.0")),
+                            (TfmChoice::Untrusted { .. } | TfmChoice::NoneDeclared, _) => {
+                                inner(None)
+                            }
+                        };
+                        assert_eq!(
+                            served_build(choice, global, &pass1, seeded),
+                            expected,
+                            "{choice:?}, global {global}, pass 1 {pass1:?}, seeded {seeded:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "does not answer the reseed")]
+    fn served_build_refuses_a_seeded_pass_no_reseed_asked_for() {
+        served_build(
+            &tfm_policy::TfmChoice::NoneDeclared,
+            false,
+            &tfm_policy::ReseedOutcome::AsSeeded,
+            &SeededPass::Failed,
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "does not answer the reseed")]
+    fn served_build_refuses_a_reseed_with_no_seeded_pass() {
+        served_build(
+            &tfm_policy::TfmChoice::Reseed("net8.0".to_string()),
+            false,
+            &tfm_policy::ReseedOutcome::AsSeeded,
+            &SeededPass::NotRun,
+        );
+    }
 
     /// [`find_owning_project`] climbing no higher than `ceiling`, listing
     /// through listings nobody keeps.
