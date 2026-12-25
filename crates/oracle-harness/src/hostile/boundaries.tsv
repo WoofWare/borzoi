@@ -175,7 +175,7 @@ crates/lsp/src/semantic/file_folds.rs	not-applicable	the race it drives is a pro
 crates/lsp/src/semantic/package_swap_tests.rs	not-applicable	crosses a closed table of ways one package directory takes another's place (a rename or a link, at the version, its id or the package folder, or a folder spelt through a link and ..; or its DLLs rewritten in place under racy stamps) with every set of up to three points of an environment build (each opening of a version's directory among them) and its next two generations, whether the other directory has a commit marker, and how the DLLs are found (one way naming each twice), each environment served held to a fresh server's; the races are that table and the packages, names and spellings the fixture's own, so hostile names and other file-system states reach only the host's stat, listing and read, which observed's host tests and the msbuild crate's read-set sweeps grade
 crates/lsp/src/semantic/project_id_tests.rs	draws	project_id_spellings=spelling
 crates/lsp/src/server.rs	draws	uri_classifier_names=name
-crates/lsp/src/uri.rs	pending	3
+crates/lsp/src/uri.rs	draws	client_file_uri_names=name
 crates/lsp/src/uri/reread_tests.rs	not-applicable	its inputs are URL strings, a grammar no hostile kind describes; the file names a file: URI carries are the inputs of crates/lsp/src/uri.rs's own generators
 crates/lsp/src/vfs/tests.rs	pending	3
 crates/lsp/src/workspace.rs	pending	3
