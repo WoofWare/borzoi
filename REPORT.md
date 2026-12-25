@@ -45,7 +45,8 @@ from right or from no answer.**
 | The review's programs and neighbours | 3 | 4 | 2 | 1 |
 | Programs written for #2081 and routes to it | 26 | 5 | 2 | 2 |
 | Random programs (2300 files) | 0 | 5 | 2 | 0 |
-| Grids of statements and `let` patterns, and 24 other forms | 0 | 0 | 0 | 0 |
+| 24 other forms, each in 4 positions | 5 | 1 | 1 | 0 |
+| Grids of statements and `let` patterns | 0 | 0 | 0 | 0 |
 
 **Every function that loses an answer because of a tuple is one FCS rejects.** The
 test checks this too: FCS must report an error inside each function that holds
