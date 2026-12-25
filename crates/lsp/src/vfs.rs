@@ -406,9 +406,8 @@ impl<D: Disk> DiskCache<D> {
         if named.is_empty() {
             return;
         }
-        for (path, cached) in self.entries.borrow_mut().iter_mut() {
-            let key = path_dedup_key(&lexically_normalize(path));
-            if named.may_move(&key, cached.entry.file()) {
+        for cached in self.entries.borrow_mut().values_mut() {
+            if named.may_move(cached.entry.file()) {
                 cached.confirmed = Confirmed::InDoubt;
             } else if let Confirmed::In(_) = cached.confirmed {
                 cached.confirmed = Confirmed::ByStamp;

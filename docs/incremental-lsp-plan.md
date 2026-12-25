@@ -5433,11 +5433,10 @@ over changed bytes in two cases (#1667):
 found them: their spellings, the entries at them, and what they lead to. It is
 looked at once per event, and every cache is judged by that look. A cache asks
 the question its record allows. A witness asks of each step whether it, or a
-path above it by spelling, is named (`names`, `names_entry_of`), as before. A cached text holds only the path asked
-and the file it led to, so it asks whether the event can have moved what the
-path leads to (`may_move`):
+path above it by spelling, is named (`names`, `names_entry_of`), as before. A
+cached text holds only the path asked and the file it led to, so it asks
+whether the event can have moved its text behind its stamp (`may_move`):
 
-- its path, or one above it, is named, by spelling;
 - its file is at a named path, or a named symlink leads to it, by device and
   inode;
 - or a named path is now a directory, or a symlink to one. Any path may lead
@@ -5465,22 +5464,24 @@ an event that spells its path through a symlink can miss it (#2100).
 **Cost.** An event looks once at each path it names, an `lstat` and a `stat`
 of its directory (and up to two more calls for a symlink), where the
 evaluations' checker and the ownership walks' each looked. A cached path costs
-a lookup for each of its ancestors, and no file-system call. An event naming files opens only the texts of those
-files. One naming a directory opens every cached text once, at its next read.
-The watchers the server registers name files by extension, so only a client
-with watchers of its own sends one.
+no file-system call: a text one lookup, of its device and inode, and a
+witness's entry one for each of its path's ancestors, as before. An event
+naming files opens only the texts of those files. One naming a directory opens
+every cached text once, at its next read. The watchers the server registers
+name files by extension, so only a client with watchers of its own sends one.
 
-`edit_counts` on WoofWare.Incremental (82 Compile items), before and after,
-20 rounds, the minimum of a round's total:
+`edit_counts` on WoofWare.Incremental (82 Compile items), before and after: the
+minimum of a round over 20 rounds, the median of three runs.
 
-| script | instructions | `stat`s for ownership |
-|---|---:|---:|
-| `keystroke` | 41.6 M to 41.6 M | 58 to 58 |
-| a save of an open source | 60.6 M to 52.9 M | 60 to 58 |
-| a save of a closed source | 60.6 M to 52.9 M | 60 to 58 |
-| `unrelated-save` (a `.fsproj`) | 75.2 M to 67.4 M | 72 to 70 |
+| script | the event | the round | `stat`s for ownership |
+|---|---:|---:|---:|
+| `keystroke` | | 42.6 M to 43.0 M | 58 to 58 |
+| a save of an open source | 4.6 M to 4.0 M | 63.6 M to 61.8 M | 60 to 58 |
+| a save of a closed source | 4.5 M to 3.9 M | 64.2 M to 62.2 M | 60 to 58 |
+| `unrelated-save` (a `.fsproj`) | 29.3 M to 27.7 M | 76.0 M to 75.7 M | 72 to 70 |
 
-Every other count is the same.
+Every other file-system count is the same. A keystroke sends no event and does
+the same work; its runs vary by 1.5 M.
 
 Oracle:
 

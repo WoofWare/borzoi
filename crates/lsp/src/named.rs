@@ -26,10 +26,11 @@
 //!   whatever was known of the directory.
 //! - A [`crate::vfs::DiskCache`] entry holds the path asked and the file it
 //!   led to, and nothing between: a symlink on the way is not in it. It asks
-//!   whether the event can have moved what the path leads to
-//!   ([`Named::may_move`]): whether the path or the file is named, or a named
+//!   whether the event can have moved its text behind its stamp
+//!   ([`Named::may_move`]): whether that file is at a named path, or a named
 //!   path is one others may lead on through, a directory or a symlink to one,
-//!   in which case nothing the entry holds rules it out.
+//!   in which case nothing the entry holds rules it out. Any other text is
+//!   confirmed by its stamp again, which shows a file gone or another there.
 //!
 //! Why the second question is enough. Suppose a cached text is served though
 //! the file its path leads to holds other bytes. Its stamp was found
@@ -195,7 +196,7 @@ pub struct Named {
     paths: HashSet<PathBuf>,
     /// The entries at them.
     entries: HashSet<EntryId>,
-    /// The files they lead to.
+    /// The files they lead to, themselves among them.
     files: HashSet<EntryId>,
     /// Whether a path may lead on through one of them.
     further: bool,
@@ -280,12 +281,12 @@ impl Named {
         self.holding_paths.contains(path) || directory.is_some_and(|id| self.holding.contains(&id))
     }
 
-    /// Whether the change the event reports can have moved what `path` leads
-    /// to, `file` when it was read (`None` if it led to no file), by a
-    /// resolution whose steps are not known.
-    pub fn may_move(&self, path: &PathKey, file: Option<EntryId>) -> bool {
-        self.further
-            || self.names(path, file)
-            || file.is_some_and(|file| self.files.contains(&file))
+    /// Whether the change the event reports can have moved a text read by a
+    /// resolution whose steps are not known, from `file` (`None` if the path
+    /// led to no file), in a way its file's stamp may not show. The path it
+    /// was read by does not enter into it: where another file is there now, or
+    /// none, the stamp shows it.
+    pub fn may_move(&self, file: Option<EntryId>) -> bool {
+        self.further || self.unknown || file.is_some_and(|file| self.files.contains(&file))
     }
 }
