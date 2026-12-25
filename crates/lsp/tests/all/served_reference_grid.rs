@@ -144,14 +144,15 @@ impl World {
 
 /// The missing-project diagnostic follows the buffer evaluation's verdict: it
 /// warns on a missing project the verdict holds, and on none it does not.
-/// `InnerBuildDiscarded` is a served-build fact the buffer path does not
-/// carry (#1233), so it has no row here. Each witness is a single-target
-/// project, which both paths serve as the evaluation they ran, so the
-/// workspace's served verdict on it is the buffer evaluation's.
+/// The buffer and the workspace decide which build an evaluation is served as
+/// through one function (`workspace::served_build`), so the workspace's
+/// served verdict on each witness is the buffer evaluation's, the
+/// `InnerBuildDiscarded` witness's included: its reference is reached only
+/// where `TargetFramework` is empty, which no inner build is.
 #[test]
 fn a_missing_project_is_reported_only_where_the_verdict_holds_it() {
     let mut failures = Vec::new();
-    for state in [State::Certain, State::Incomplete, State::Uncertain] {
+    for state in STATES {
         let text = state.project("../Missing/Missing.fsproj");
         let world = World::new(&[("A/A.fsproj", &text)]);
         if let Err(why) = world.verdict_is("A/A.fsproj", state) {
@@ -192,6 +193,122 @@ fn a_missing_project_is_reported_only_where_the_verdict_holds_it() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The other ways pass 1 is served in place of an inner build, each with a
+/// reference to a missing project that pass 1 holds as certain: the buffer
+/// names none, as the workspace serves the reference list as
+/// `InnerBuildDiscarded`. The unreadable plural is a property function the
+/// evaluator refuses, so it holds no list; to MSBuild it is `net8.0;net10.0`,
+/// and its reference is gated on an empty `TargetFramework`, which only the
+/// outer dispatch build reads, so no build has it. The other two references
+/// are unconditional, since an item gated on an untrusted singular is doubted
+/// by the evaluator itself; MSBuild may well build them, and not naming them
+/// is a decline.
+#[test]
+fn a_discarded_inner_build_reports_no_missing_project() {
+    let reference = "<ProjectReference Include=\"../Missing/Missing.fsproj\" />";
+    let gated = format!(
+        "<ItemGroup Condition=\"'$(TargetFramework)' == ''\">\n    {reference}\n  </ItemGroup>"
+    );
+    // Each row: what discards the build, the project, and the caller's globals.
+    type Globals = &'static [(&'static str, &'static str)];
+    let rows: [(&str, String, Globals); 3] = [
+        (
+            "a TargetFrameworks the evaluator cannot read",
+            format!(
+                "<Project>\n  <PropertyGroup>\n    <TargetFrameworks>$([System.String]::Copy('net8.0;net10.0'))</TargetFrameworks>\n  </PropertyGroup>\n  {gated}\n</Project>"
+            ),
+            &[],
+        ),
+        (
+            "an untrusted singular beside a plural",
+            format!(
+                "<Project>\n  <ItemGroup>\n    {reference}\n  </ItemGroup>\n  <PropertyGroup>\n    <Refused>$([System.String]::Copy('x'))</Refused>\n    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>\n    <TargetFramework Condition=\"'$(Refused)' == 'x'\">net8.0</TargetFramework>\n  </PropertyGroup>\n</Project>"
+            ),
+            &[],
+        ),
+        (
+            "a caller-supplied TargetFramework the document may overwrite",
+            format!(
+                "<Project TreatAsLocalProperty=\"TargetFramework\">\n  <ItemGroup>\n    {reference}\n  </ItemGroup>\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n</Project>"
+            ),
+            &[("TargetFramework", "net8.0")],
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, text, globals) in rows {
+        let world = World::new(&[("A/A.fsproj", &text)]);
+        let globals: std::collections::HashMap<String, String> = globals
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let mut ws = crate::common::workspace::workspace_with_build_properties(
+            SdkDiscoveryEnv::default(),
+            globals,
+        );
+        match ws.project_evaluation(&world.path("A/A.fsproj")) {
+            ProjectEvaluation::Evaluated { references, .. }
+                if State::InnerBuildDiscarded.reached_by(&references) => {}
+            ProjectEvaluation::Evaluated { references, .. } => {
+                failures.push(format!(
+                    "{name}: the witness's verdict is {references:?}, not InnerBuildDiscarded\n{text}"
+                ));
+                continue;
+            }
+            ProjectEvaluation::Failed => {
+                failures.push(format!("{name}: the witness does not evaluate\n{text}"));
+                continue;
+            }
+        }
+        let reported: Vec<String> = buffer_diagnostics(
+            &text,
+            &world.path("A/A.fsproj"),
+            ws.env(),
+            &ws.build_properties(),
+            ws.reads_begin().began(),
+        )
+        .diagnostics
+        .iter()
+        .filter(|d| d.message.contains("referenced project does not exist"))
+        .map(|d| d.message.clone())
+        .collect();
+        if !reported.is_empty() {
+            failures.push(format!("{name}: reported {reported:?}\n{text}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The control for the discards: a multi-targeted project served as the
+/// first-declared inner build (`ServedBuild::Inner`, after a reseed) reports
+/// the missing project that build references, and not one only another TFM
+/// references. The served build is `net8.0`, MSBuild's first entry of
+/// `TargetFrameworks`, so `Missing` is in it and `Other` is not.
+#[test]
+fn a_reseeded_inner_build_reports_its_own_missing_project() {
+    let text = "<Project>\n  <PropertyGroup>\n    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>\n  </PropertyGroup>\n  <ItemGroup>\n    <ProjectReference Include=\"../Missing/Missing.fsproj\" Condition=\"'$(TargetFramework)' == 'net8.0'\" />\n    <ProjectReference Include=\"../Other/Other.fsproj\" Condition=\"'$(TargetFramework)' == 'net10.0'\" />\n  </ItemGroup>\n</Project>";
+    let world = World::new(&[("A/A.fsproj", text)]);
+    world
+        .verdict_is("A/A.fsproj", State::Certain)
+        .unwrap_or_else(|why| panic!("the witness no longer reaches it: {why}"));
+    let ws = World::workspace();
+    let reported: Vec<String> = buffer_diagnostics(
+        text,
+        &world.path("A/A.fsproj"),
+        ws.env(),
+        &ws.build_properties(),
+        ws.reads_begin().began(),
+    )
+    .diagnostics
+    .iter()
+    .filter(|d| d.message.contains("referenced project does not exist"))
+    .map(|d| d.message.clone())
+    .collect();
+    assert!(
+        reported.len() == 1 && reported[0].ends_with("Missing.fsproj"),
+        "reported {reported:?}"
+    );
 }
 
 /// Where the state sits in the cycle `A → B → A`.
