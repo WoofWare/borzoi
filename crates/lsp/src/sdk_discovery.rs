@@ -40,8 +40,10 @@
 //! library name, `<v>` the highest canonical version name among
 //! `R/host/fxr`'s entries ([`crate::sdk_host::choose_hostfxr`]). Asked
 //! `hostfxr_resolve_sdk2(R, W, 0)` in the environment's helper
-//! ([`HostfxrHelper`]), L must return success naming
-//! `realpath(<root>/sdk)/<picked entry>`, once. Anything else declines
+//! ([`HostfxrHelper`]), L must return success naming the picked entry once,
+//! spelt `realpath(<root>/sdk)/<picked entry>` (as hostfxr 10 and later
+//! spell it) or, where the pick lies in R, `R/sdk/<picked entry>` (as
+//! hostfxr 8 and 9 do): both then name its directory. Anything else declines
 //! (`UnsupportedLayout`, logged with the reason): another directory, a
 //! failure, no answer (L no regular file among them), no host root named,
 //! or no canonical version in `R/host/fxr`.
@@ -958,8 +960,10 @@ impl SdkDiscovery {
     /// keeps the name hostfxr selects it by), for the project's directory:
     /// `Ok` where the host root's launcher runs from it
     /// ([`launcher_runs_from`]), hostfxr's answer is a success naming exactly
-    /// `realpath(root/sdk)/<picked's name>`, once, and, where `root` is
-    /// another install than the host's, it holds the runtime the SDK runs on
+    /// `realpath(root/sdk)/<picked's name>` or, where `root` is the host's
+    /// install, `R/sdk/<picked's name>`, R the host root as discovery names
+    /// it, once, and, where `root` is another install than the host's, it
+    /// holds the runtime the SDK runs on
     /// ([`starts_on_a_runtime_of`]) and the build environment sets none of
     /// [`RUNTIME_VARIABLES`]; otherwise `UnsupportedLayout`, logged with
     /// the reason. The answer is asked through `observer`, which records it
@@ -1032,20 +1036,34 @@ impl SdkDiscovery {
             Err(why) => return decline(why),
         };
         let sdks = borzoi_msbuild::observed::canonicalize(observer, &root.join("sdk"));
-        let Some((expected, install)) = sdks
+        let Some((resolved, name, install)) = sdks
             .as_ref()
             .ok()
             .zip(picked.file_name())
-            .and_then(|(sdks, name)| Some((sdks.join(name), sdks.parent()?)))
+            .and_then(|(sdks, name)| Some((sdks.join(name), name, sdks.parent()?)))
         else {
             return decline(format!("{}/sdk does not resolve", root.display()));
         };
-        // hostfxr 10 spells the directory through `realpath(root/sdk)`; an
-        // older one that spells a linked `sdk` unresolved names the same
-        // entry, and declines here (#1447).
-        if answer.returned != 0
-            || answer.resolved_sdk_dirs != [expected.as_os_str().as_encoded_bytes()]
-        {
+        // `install` is `root`'s real path (`running_sdk_dir` declines a root
+        // whose `sdk` leads out of it), so where it is R's too, `R/sdk` and
+        // `root/sdk` are one directory.
+        let in_host_install = host_install.as_deref() == Some(install);
+        // The pick's directory, under the two spellings hostfxr gives it:
+        // through `realpath(root/sdk)` (hostfxr 10 and later), and as
+        // `R/sdk/<entry>`, R spelt as hostfxr was handed it (hostfxr 8 and 9).
+        // The second names the pick only where the pick lies in R: hostfxr 8
+        // and 9 ignore `sdk.paths`, so where discovery picks an SDK in another
+        // root they can answer R's own of the same version. Any other spelling
+        // declines.
+        let mut spellings = vec![resolved];
+        if in_host_install && let Some(host) = self.host_root.as_deref() {
+            spellings.push(host.join("sdk").join(name));
+        }
+        let names_the_pick = answer.returned == 0
+            && matches!(answer.resolved_sdk_dirs.as_slice(), [only] if spellings
+                .iter()
+                .any(|spelling| spelling.as_os_str().as_encoded_bytes() == only.as_slice()));
+        if !names_the_pick {
             return decline(format!(
                 "it resolves {:?} with return code {:#x}, not {}",
                 answer
@@ -1054,12 +1072,16 @@ impl SdkDiscovery {
                     .map(|value| String::from_utf8_lossy(value))
                     .collect::<Vec<_>>(),
                 answer.returned,
-                expected.display()
+                spellings
+                    .iter()
+                    .map(|spelling| spelling.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" or ")
             ));
         }
         // The host runs the SDK on a runtime of the directory two levels above
         // it, which is another install than R's where `sdk.paths` lists one.
-        if host_install.as_deref() == Some(install) {
+        if in_host_install {
             return Ok(());
         }
         let starts = match &self.runtime_variable {
