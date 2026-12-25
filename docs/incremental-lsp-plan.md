@@ -5243,18 +5243,20 @@ own `stat`, recording no read, and is out of this rule's scope.
 
 **The epoch is taken before the reads.** `Workspace::reads_begin` returns an
 observer that carries its date: the generation's time and the count of
-events, as of when it was made. What it read is a `DatedReads`
-(`crates/lsp/src/dated_reads.rs`), the one thing `env_checks`,
-`contents_checks`, `cache_checks` and `buffer_reads` take, so a date taken
-after the reads does not compile. An event after the date puts the read's
-check in doubt at once, whether it arrived during the read or after.
-Sets joined take the earlier date, and three kinds of read get theirs
-otherwise than from `reads_begin`: a worker thread's observer is made from
-its caller's date; an MSBuild evaluation, whose own read set has none, is
+events, as of when it was made. What it records is a `DatedReads`
+(`crates/lsp/src/dated_reads.rs`), and `env_checks`, `contents_checks`,
+`cache_checks` and `buffer_reads` take one, and no date beside it, so pairing
+a set with a date taken after its reads does not compile. An event after the
+date puts the read's check in doubt at once, whether it arrived during the
+read or after. Sets joined take the earlier date, and three kinds of read get
+theirs otherwise than from `reads_begin`: a worker thread's observer is made
+from its caller's date; an MSBuild evaluation, whose own read set has none, is
 run by the function that dates it (`ReadsBegan::evaluate`); and a cached
 evaluation's reads, which an env's graph walk joins to its own, are dated by
-when they were last confirmed (`CheckedReads`, which keeps them with their
-own checks). A reader nothing
+when they were last confirmed (`CheckedReads`). The date also rests on
+callers the module's docs name: the one that hands an opened file's
+metadata to `read_opened_digest`, the one that makes a cached set's checks,
+and the one that says whether an event has arrived since. A reader nothing
 confirms observes through `Unobserved::msbuild_observer`, whose read set is
 undated and makes no check.
 

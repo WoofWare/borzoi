@@ -83,9 +83,10 @@ everywhere else; test code reaches them through `host_fs` (the lib's
 `observed::host_fs`, `tests/all/common/host_fs.rs`), never through a
 wholesale allow, which would also lift the spawn ban.
 A read set the server makes checks of is a `DatedReads`
-(`crates/lsp/src/dated_reads.rs`), dated by the observer
-`Workspace::reads_begin` returns, so code that dates one after its reads does
-not compile. The same `clippy.toml` bans a bare `Observer::new`: a reader
+(`crates/lsp/src/dated_reads.rs`), which carries the date of the observer
+`Workspace::reads_begin` returned: the functions that make the checks take no
+date beside it, so pairing a set with a date taken after its reads does not
+compile. The module's docs name callers the date still rests on. The same `clippy.toml` bans a bare `Observer::new`: a reader
 nothing confirms, a test among them, uses `Unobserved::msbuild_observer`.
 A handler reads its request's text through `Vfs::request_text`, which answers
 only when the buffer under the request's URI is the text every fold reads for

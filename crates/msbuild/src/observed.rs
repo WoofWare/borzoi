@@ -283,9 +283,8 @@ impl Observer {
     /// Another observer's reads and counts, as if this one had made them:
     /// what a caller that observes on several threads, each through an
     /// observer of its own, joins them with. It takes the observer
-    /// exclusively, so a reader lent one can add to it only by reading: every
-    /// function that records through a shared observer asks the file system
-    /// (or, for [`hostfxr`], its library) then.
+    /// exclusively, so a reader lent a shared one cannot join a read set to
+    /// it.
     pub fn absorb(&mut self, (reads, counts): (ReadSet, ReadCounts)) {
         self.reads.get_mut().extend(reads.reads);
         self.counts.set(self.counts.get() + counts);
@@ -1392,6 +1391,11 @@ pub fn read_stamped_whole(observer: &Observer, path: &Path) -> Result<WholeRead,
 /// that opened that file would, from its start wherever `file` stands. The
 /// metadata is from before the read, so a write landing after it moves the
 /// stamp.
+///
+/// The stamp recorded is from when the file was opened, which `observer` did
+/// not see: a caller that dates its read set by when `observer` was made must
+/// have opened the file since.
+///
 /// `None`, recording nothing, where `file` is no regular file or cannot be
 /// read whole.
 pub fn read_opened_digest(

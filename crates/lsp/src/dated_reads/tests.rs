@@ -97,9 +97,10 @@ fn checked(reads: DatedReads, checker: &ReadChecks<HostDisk>, exempt: usize) -> 
 }
 
 proptest! {
-    /// Whatever a program does with observers and read sets, no set is dated
-    /// later than any read in it; and none is dated earlier than the
-    /// earliest of the dates its reads began by.
+    /// Over programs of these steps, where each read is asked through its
+    /// observer when the step runs and each set's checks are made as of its
+    /// date, no set is dated later than any read in it; and none is dated
+    /// earlier than the earliest of the dates its reads began by.
     #[test]
     fn no_read_set_is_dated_after_its_reads(steps in prop::collection::vec(step(), 1..60)) {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -236,8 +237,8 @@ fn an_exempt_read_is_confirmed_after_an_event() {
     assert_eq!(checked.reads().began(), ReadsBegan::now(&checker));
 }
 
-/// A set is not kept with fewer checks than it has reads, or with another
-/// read's.
+/// A set is not kept with a read that has no check, or with another read's
+/// check in its place.
 #[test]
 fn a_set_is_kept_only_with_its_own_checks() {
     let tmp = tempfile::TempDir::new().unwrap();

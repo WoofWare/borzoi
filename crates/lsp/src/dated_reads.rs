@@ -4,37 +4,50 @@
 //! reached the workspace's checker when the read was taken: an event since
 //! puts the read's stamp in doubt ([`crate::read_checks`]). A package a read
 //! lies in is trusted only if it was complete before then. A date later than
-//! a read would hide an event between the two, so the date is not passed
-//! beside a read set but is part of it, and every way to make one here dates
-//! it no later than its reads:
+//! a read would hide an event between the two, so the date is part of the read
+//! set: the functions of [`crate::workspace::Workspace`] that make checks of
+//! one (`env_checks`, `contents_checks`, `cache_checks`, `buffer_reads`) take a
+//! [`DatedReads`], and no date beside it. Pairing a set with a date taken after
+//! its reads does not compile (below).
+//!
+//! Where a set's date comes from:
 //!
 //! - [`ReadsBegan`] is a date, taken from a checker as of now
 //!   ([`ReadsBegan::now`]). Nothing makes one of another time but the earlier
 //!   of two.
 //! - [`DatedObserver`] is made from a date already taken
-//!   ([`ReadsBegan::observer`]), so what it reads, it reads since. A
-//!   computation that reads on several threads makes one per thread from one
-//!   date, and joins them ([`DatedObserver::absorb`]).
-//! - [`DatedReads`] is what a dated observer read, or what an evaluation run
-//!   here read ([`ReadsBegan::evaluate`]): `borzoi-msbuild` knows no dates, so
-//!   an evaluation's own read set ([`ParsedProject::read_set`]) has none, and
-//!   gets one only from the function that runs it. Two sets joined take the
+//!   ([`ReadsBegan::observer`]), so what it asks the file system, it asks
+//!   since. A computation that reads on several threads makes one per thread
+//!   from one date, and joins them ([`DatedObserver::absorb`]).
+//! - [`DatedReads`] is what a dated observer recorded, or what an evaluation
+//!   run here read ([`ReadsBegan::evaluate`]): `borzoi-msbuild` knows no dates,
+//!   so an evaluation's own read set ([`ParsedProject::read_set`]) has none,
+//!   and gets one from the function that runs it. Two sets joined take the
 //!   earlier date.
-//! - A cached set is kept with its own checks (`CheckedReads`), and dated
-//!   again by confirming them: a read that gets its recorded answer again is
-//!   a read made again.
+//! - A cached set is kept with checks of its reads (`CheckedReads`), and dated
+//!   again when they hold: a read that gets its recorded answer again is a read
+//!   made again.
 //!
-//! The functions of [`crate::workspace::Workspace`] that make checks take a
-//! [`DatedReads`] alone. A reader is lent the observer itself
-//! ([`DatedObserver::observer`]), through which it can record only what it
-//! reads then: [`Observer::absorb`] takes an observer exclusively, and a read
-//! served from a cache is recorded with a stamp the observer took
-//! ([`borzoi_msbuild::observed::CacheStat`]). A reader nothing confirms names
-//! itself through [`crate::observed::Unobserved::msbuild_observer`], and its
-//! read set, being undated, can be made into no check; the crate's
-//! `clippy.toml` bans a bare [`Observer::new`], which would name no reader.
+//! A reader nothing confirms names itself through
+//! [`crate::observed::Unobserved::msbuild_observer`], and its read set, being
+//! undated, can be made into no check; the crate's `clippy.toml` bans a bare
+//! [`Observer::new`], which would name no reader.
 //!
-//! A set whose date was taken after its reads does not compile:
+//! That the date is right for the reads in the set also rests on these
+//! callers, which nothing here checks:
+//!
+//! - [`borzoi_msbuild::observed::read_opened_digest`] records the metadata its
+//!   caller took when it opened the file, which must be since the observer was
+//!   made. `PackageReader::read_below` opens the file itself, handed the
+//!   observer.
+//! - `CheckedReads::new` asserts that every read has a check, not what date the
+//!   checks were made as of, which must be the set's. `cached_or_evaluated`
+//!   makes them by `Evaluation::checks_and_exempt`, which uses it.
+//! - `CheckedReads::confirm` is told whether a watch event has arrived since
+//!   the exempt reads were last confirmed. `Workspace::validate` tells it what
+//!   `Workspace::note_structural_event` recorded.
+//!
+//! A read set does not pair with a date taken after its reads:
 //!
 //! ```compile_fail,E0308
 //! use borzoi::{observed::Unobserved, workspace::Workspace};
@@ -45,7 +58,7 @@
 //! workspace.cache_checks(&observer.finish().0);
 //! ```
 //!
-//! nor does joining older reads to the observer a date came with:
+//! nor is an undated set joined to the observer a date came with:
 //!
 //! ```compile_fail,E0596
 //! use borzoi::{observed::Unobserved, workspace::Workspace};
@@ -57,7 +70,7 @@
 //! workspace.cache_checks(&too_late.finish().0);
 //! ```
 //!
-//! while reading through that observer does:
+//! Reading through that observer compiles:
 //!
 //! ```
 //! use borzoi::workspace::Workspace;
@@ -124,7 +137,7 @@ impl ReadsBegan {
         self.epoch
     }
 
-    /// An observer whose reads this date is no later than.
+    /// A new observer, dated by this date, which was taken before it.
     pub fn observer(self) -> DatedObserver {
         #[expect(
             clippy::disallowed_methods,
@@ -189,8 +202,8 @@ impl ReadsBegan {
 /// An observer with the date its reads began by ([`ReadsBegan::observer`]).
 #[derive(Debug)]
 pub struct DatedObserver {
-    /// No later than any read in `observer`: when it was made, or earlier
-    /// where it has joined earlier reads ([`Self::absorb`]).
+    /// A date taken before `observer` was made, or an earlier one where it
+    /// has joined a set of that date ([`Self::absorb`]).
     began: Cell<ReadsBegan>,
     observer: Observer,
     /// The sets joined, which `observer` absorbs once nothing else holds it.
@@ -198,13 +211,13 @@ pub struct DatedObserver {
 }
 
 impl DatedObserver {
-    /// The observer, for a reader to read through. What a reader adds to it,
-    /// it reads then, after the date.
+    /// The observer, for a reader to read through. It is lent shared, so the
+    /// reader cannot join another's read set to it ([`Observer::absorb`]).
     pub fn observer(&self) -> &Observer {
         &self.observer
     }
 
-    /// A date no later than any read made so far, for observers and
+    /// The date the set would have if finished now, for observers and
     /// evaluations whose reads join these.
     pub fn began(&self) -> ReadsBegan {
         self.began.get()
@@ -236,7 +249,7 @@ impl DatedObserver {
     }
 }
 
-/// A read set, and a date no later than any of its reads.
+/// A read set, and the date checks of it are made as of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatedReads {
     reads: ReadSet,
@@ -273,8 +286,8 @@ impl DatedReads {
     }
 }
 
-/// A read set kept with the checks made of it, so that confirming it, which
-/// dates it again, confirms its own reads.
+/// A read set kept with checks of its reads, so that confirming it, which
+/// dates it again, asks after each read not trusted without asking.
 #[derive(Debug)]
 pub(crate) struct CheckedReads {
     reads: DatedReads,
@@ -287,9 +300,10 @@ pub(crate) struct CheckedReads {
 }
 
 impl CheckedReads {
-    /// `reads`, dated by `checker`, with `confirmed` and `exempt`, the checks
-    /// made of them: every read has its check in one of the two, each in the
-    /// reads' order.
+    /// `reads`, dated by `checker`, with `confirmed` and `exempt`, checks of
+    /// them. Asserts that every read has its check in one of the two, each in
+    /// the reads' order. That the checks were made as of the reads' date, and
+    /// not a later one, is the caller's to see to.
     pub(crate) fn new<D: Probe>(
         reads: DatedReads,
         checker: &ReadChecks<D>,
@@ -317,10 +331,11 @@ impl CheckedReads {
         &self.reads
     }
 
-    /// Whether the reads get their answers again, as `checker`, which dated
-    /// them, confirms them: the exempt ones too `after_event`, a watch event
-    /// having arrived since they were last confirmed. If so they are as good
-    /// as made again, and are dated by when the confirmation began.
+    /// Whether the checks hold, as `checker`, which dated the reads, confirms
+    /// them: the exempt ones too `after_event`, which says that a watch event
+    /// has arrived since they were last confirmed, and is the caller's to
+    /// know. If they hold, the reads are as good as made again, and are dated
+    /// by when the confirmation began.
     pub(crate) fn confirm<D: Probe>(&mut self, checker: &ReadChecks<D>, after_event: bool) -> bool {
         self.reads.began.epoch_in(checker);
         let began = ReadsBegan::now(checker);
