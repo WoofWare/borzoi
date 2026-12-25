@@ -39,7 +39,7 @@ pub use write::{TooDeep, write};
 /// The schema this crate reads and writes: a digest of the format in
 /// `docs/print-wire.md` (how each kind of value is written, and the grammar),
 /// which the tests compute, so that a changed format is another schema.
-pub const SCHEMA: u64 = 0xa445_b913_6ffc_ed7e;
+pub const SCHEMA: u64 = 0xdb95_c3c7_6062_269b;
 
 /// How many levels a wire may nest. A level is a value of a type the schema
 /// marks `*`: a declaration, an expression, a computation expression's body, a
