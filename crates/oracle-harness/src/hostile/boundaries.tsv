@@ -292,8 +292,8 @@ crates/msbuild/tests/all/fsproj_glob_case_generative_diff.rs	pending	2
 crates/msbuild/tests/all/fsproj_global_perturbation_diff.rs	pending	2
 crates/msbuild/tests/all/fsproj_hostile_text_generative_diff.rs	draws	hostile_texts=value+name
 crates/msbuild/tests/all/fsproj_item_escape_generative_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_item_update_generative_diff.rs	not-applicable	a closed alphabet of package ids, their ASCII case variants and the spellings MSBuild may match where a raw comparison does not (a path, a trailing space or dot, a backslash, a non-ASCII id), crossed with runs of Updates, gates, metadata forms, item definitions, copies and an ASCII or non-ASCII project directory; the alphabet is the dimension, so no value is drawn from a hostile alphabet
 crates/msbuild/tests/all/fsproj_packageref_generative_diff.rs	pending	2
-crates/msbuild/tests/all/fsproj_packageref_identity_generative_diff.rs	pending	2
 crates/msbuild/tests/all/fsproj_project_reference_read_diff.rs	draws	reference_reads=value+name
 crates/msbuild/tests/all/fsproj_project_reference_remove_diff.rs	pending	2
 crates/msbuild/tests/all/fsproj_property_table_diff.rs	pending	2
