@@ -1,0 +1,355 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi --test all stale_reference_answers::
+App built definition at 2:17-3:1 "answer\n"	same	state: Answers.fs 1:4 "let answer = 41"	reference: Answers.fs 1:4 "let answer = 41"
+App built definition at 2:5-2:7 "a "	same	state: App.fs 1:4 "let a = Answers.answer"	reference: App.fs 1:4 "let a = Answers.answer"
+App built definition at 2:9-2:17 "Answers."	same	state: Answers.fs 2:19 "let getAnswer () = 42"	reference: Answers.fs 2:19 "let getAnswer () = 42"
+App built definition at 3:5-3:7 "b "	same	state: App.fs 2:4 "let b = Answers.getAnswer ()"	reference: App.fs 2:4 "let b = Answers.getAnswer ()"
+App built definition at 3:9-3:27 "Answers.getAnswer "	same	state: Answers.fs 2:19 "let getAnswer () = 42"	reference: Answers.fs 2:19 "let getAnswer () = 42"
+App built definition at 4:21-5:1 "answer\n"	same	state: DeepAnswers.fs 1:4 "let answer = 41"	reference: DeepAnswers.fs 1:4 "let answer = 41"
+App built definition at 4:5-4:7 "c "	same	state: App.fs 3:4 "let c = DeepAnswers.answer"	reference: App.fs 3:4 "let c = DeepAnswers.answer"
+App built definition at 4:9-4:21 "DeepAnswers."	same	state: DeepAnswers.fs 2:19 "let getAnswer () = 42"	reference: DeepAnswers.fs 2:19 "let getAnswer () = 42"
+App built definition at 5:5-5:7 "d "	same	state: App.fs 4:4 "let d = DeepAnswers.getAnswer ()"	reference: App.fs 4:4 "let d = DeepAnswers.getAnswer ()"
+App built definition at 5:9-5:31 "DeepAnswers.getAnswer "	same	state: DeepAnswers.fs 2:19 "let getAnswer () = 42"	reference: DeepAnswers.fs 2:19 "let getAnswer () = 42"
+App built definition at 6:25-7:1 "answer\n"	same	state: ScreenedAnswers.fs 1:4 "let answer = 41"	reference: ScreenedAnswers.fs 1:4 "let answer = 41"
+App built definition at 6:5-6:7 "e "	same	state: App.fs 5:4 "let e = ScreenedAnswers.answer"	reference: App.fs 5:4 "let e = ScreenedAnswers.answer"
+App built definition at 6:9-6:25 "ScreenedAnswers."	same	state: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"	reference: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"
+App built definition at 7:5-7:7 "f "	same	state: App.fs 6:4 "let f = ScreenedAnswers.getAnswer ()"	reference: App.fs 6:4 "let f = ScreenedAnswers.getAnswer ()"
+App built definition at 7:9-7:35 "ScreenedAnswers.getAnswer "	same	state: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"	reference: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"
+App built hover at 2:17-3:1 "answer\n"	same	state: `val answer: int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 2	reference: `val answer: int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 2
+App built hover at 2:5-2:7 "a "	same	state: `a : int` — value	reference: `a : int` — value
+App built hover at 2:9-2:17 "Answers."	same	state: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App built hover at 3:17-3:27 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App built hover at 3:5-3:7 "b "	same	state: `b : int` — value	reference: `b : int` — value
+App built hover at 3:9-3:17 "Answers."	same	state: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App built hover at 4:21-5:1 "answer\n"	same	state: `val answer: int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 2	reference: `val answer: int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 2
+App built hover at 4:5-4:7 "c "	same	state: `c : int` — value	reference: `c : int` — value
+App built hover at 4:9-4:21 "DeepAnswers."	same	state: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App built hover at 5:21-5:31 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App built hover at 5:5-5:7 "d "	same	state: `d : int` — value	reference: `d : int` — value
+App built hover at 5:9-5:21 "DeepAnswers."	same	state: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App built hover at 6:25-7:1 "answer\n"	same	state: `val answer: int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 2	reference: `val answer: int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 2
+App built hover at 6:5-6:7 "e "	same	state: `e : int` — value	reference: `e : int` — value
+App built hover at 6:9-6:25 "ScreenedAnswers."	same	state: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App built hover at 7:25-7:35 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App built hover at 7:5-7:7 "f "	same	state: `f : int` — value	reference: `f : int` — value
+App built hover at 7:9-7:25 "ScreenedAnswers."	same	state: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App edit undone definition at 2:17-3:1 "answer\n"	same	state: Answers.fs 1:4 "let answer = 41"	reference: Answers.fs 1:4 "let answer = 41"
+App edit undone definition at 2:5-2:7 "a "	same	state: App.fs 1:4 "let a = Answers.answer"	reference: App.fs 1:4 "let a = Answers.answer"
+App edit undone definition at 2:9-2:17 "Answers."	same	state: Answers.fs 2:19 "let getAnswer () = 42"	reference: Answers.fs 2:19 "let getAnswer () = 42"
+App edit undone definition at 3:5-3:7 "b "	same	state: App.fs 2:4 "let b = Answers.getAnswer ()"	reference: App.fs 2:4 "let b = Answers.getAnswer ()"
+App edit undone definition at 3:9-3:27 "Answers.getAnswer "	same	state: Answers.fs 2:19 "let getAnswer () = 42"	reference: Answers.fs 2:19 "let getAnswer () = 42"
+App edit undone definition at 4:21-5:1 "answer\n"	same	state: DeepAnswers.fs 1:4 "let answer = 41"	reference: DeepAnswers.fs 1:4 "let answer = 41"
+App edit undone definition at 4:5-4:7 "c "	same	state: App.fs 3:4 "let c = DeepAnswers.answer"	reference: App.fs 3:4 "let c = DeepAnswers.answer"
+App edit undone definition at 4:9-4:21 "DeepAnswers."	same	state: DeepAnswers.fs 2:19 "let getAnswer () = 42"	reference: DeepAnswers.fs 2:19 "let getAnswer () = 42"
+App edit undone definition at 5:5-5:7 "d "	same	state: App.fs 4:4 "let d = DeepAnswers.getAnswer ()"	reference: App.fs 4:4 "let d = DeepAnswers.getAnswer ()"
+App edit undone definition at 5:9-5:31 "DeepAnswers.getAnswer "	same	state: DeepAnswers.fs 2:19 "let getAnswer () = 42"	reference: DeepAnswers.fs 2:19 "let getAnswer () = 42"
+App edit undone definition at 6:25-7:1 "answer\n"	same	state: ScreenedAnswers.fs 1:4 "let answer = 41"	reference: ScreenedAnswers.fs 1:4 "let answer = 41"
+App edit undone definition at 6:5-6:7 "e "	same	state: App.fs 5:4 "let e = ScreenedAnswers.answer"	reference: App.fs 5:4 "let e = ScreenedAnswers.answer"
+App edit undone definition at 6:9-6:25 "ScreenedAnswers."	same	state: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"	reference: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"
+App edit undone definition at 7:5-7:7 "f "	same	state: App.fs 6:4 "let f = ScreenedAnswers.getAnswer ()"	reference: App.fs 6:4 "let f = ScreenedAnswers.getAnswer ()"
+App edit undone definition at 7:9-7:35 "ScreenedAnswers.getAnswer "	same	state: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"	reference: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"
+App edit undone hover at 2:17-3:1 "answer\n"	same	state: `val answer: int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 2	reference: `val answer: int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 2
+App edit undone hover at 2:5-2:7 "a "	same	state: `a : int` — value	reference: `a : int` — value
+App edit undone hover at 2:9-2:17 "Answers."	same	state: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App edit undone hover at 3:17-3:27 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App edit undone hover at 3:5-3:7 "b "	same	state: `b : int` — value	reference: `b : int` — value
+App edit undone hover at 3:9-3:17 "Answers."	same	state: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App edit undone hover at 4:21-5:1 "answer\n"	same	state: `val answer: int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 2	reference: `val answer: int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 2
+App edit undone hover at 4:5-4:7 "c "	same	state: `c : int` — value	reference: `c : int` — value
+App edit undone hover at 4:9-4:21 "DeepAnswers."	same	state: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App edit undone hover at 5:21-5:31 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App edit undone hover at 5:5-5:7 "d "	same	state: `d : int` — value	reference: `d : int` — value
+App edit undone hover at 5:9-5:21 "DeepAnswers."	same	state: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App edit undone hover at 6:25-7:1 "answer\n"	same	state: `val answer: int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 2	reference: `val answer: int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 2
+App edit undone hover at 6:5-6:7 "e "	same	state: `e : int` — value	reference: `e : int` — value
+App edit undone hover at 6:9-6:25 "ScreenedAnswers."	same	state: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App edit undone hover at 7:25-7:35 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App edit undone hover at 7:5-7:7 "f "	same	state: `f : int` — value	reference: `f : int` — value
+App edit undone hover at 7:9-7:25 "ScreenedAnswers."	same	state: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App new commit definition at 2:17-3:1 "answer\n"	same	state: Answers.fs 1:4 "let answer = 41"	reference: Answers.fs 1:4 "let answer = 41"
+App new commit definition at 2:5-2:7 "a "	same	state: App.fs 1:4 "let a = Answers.answer"	reference: App.fs 1:4 "let a = Answers.answer"
+App new commit definition at 2:9-2:17 "Answers."	same	state: Answers.fs 2:19 "let getAnswer () = 42"	reference: Answers.fs 2:19 "let getAnswer () = 42"
+App new commit definition at 3:5-3:7 "b "	same	state: App.fs 2:4 "let b = Answers.getAnswer ()"	reference: App.fs 2:4 "let b = Answers.getAnswer ()"
+App new commit definition at 3:9-3:27 "Answers.getAnswer "	same	state: Answers.fs 2:19 "let getAnswer () = 42"	reference: Answers.fs 2:19 "let getAnswer () = 42"
+App new commit definition at 4:21-5:1 "answer\n"	same	state: DeepAnswers.fs 1:4 "let answer = 41"	reference: DeepAnswers.fs 1:4 "let answer = 41"
+App new commit definition at 4:5-4:7 "c "	same	state: App.fs 3:4 "let c = DeepAnswers.answer"	reference: App.fs 3:4 "let c = DeepAnswers.answer"
+App new commit definition at 4:9-4:21 "DeepAnswers."	same	state: DeepAnswers.fs 2:19 "let getAnswer () = 42"	reference: DeepAnswers.fs 2:19 "let getAnswer () = 42"
+App new commit definition at 5:5-5:7 "d "	same	state: App.fs 4:4 "let d = DeepAnswers.getAnswer ()"	reference: App.fs 4:4 "let d = DeepAnswers.getAnswer ()"
+App new commit definition at 5:9-5:31 "DeepAnswers.getAnswer "	same	state: DeepAnswers.fs 2:19 "let getAnswer () = 42"	reference: DeepAnswers.fs 2:19 "let getAnswer () = 42"
+App new commit definition at 6:25-7:1 "answer\n"	same	state: ScreenedAnswers.fs 1:4 "let answer = 41"	reference: ScreenedAnswers.fs 1:4 "let answer = 41"
+App new commit definition at 6:5-6:7 "e "	same	state: App.fs 5:4 "let e = ScreenedAnswers.answer"	reference: App.fs 5:4 "let e = ScreenedAnswers.answer"
+App new commit definition at 6:9-6:25 "ScreenedAnswers."	same	state: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"	reference: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"
+App new commit definition at 7:5-7:7 "f "	same	state: App.fs 6:4 "let f = ScreenedAnswers.getAnswer ()"	reference: App.fs 6:4 "let f = ScreenedAnswers.getAnswer ()"
+App new commit definition at 7:9-7:35 "ScreenedAnswers.getAnswer "	same	state: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"	reference: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"
+App new commit hover at 2:17-3:1 "answer\n"	same	state: `val answer: int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 2	reference: `val answer: int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 2
+App new commit hover at 2:5-2:7 "a "	same	state: `a : int` — value	reference: `a : int` — value
+App new commit hover at 2:9-2:17 "Answers."	same	state: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App new commit hover at 3:17-3:27 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App new commit hover at 3:5-3:7 "b "	same	state: `b : int` — value	reference: `b : int` — value
+App new commit hover at 3:9-3:17 "Answers."	same	state: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App new commit hover at 4:21-5:1 "answer\n"	same	state: `val answer: int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 2	reference: `val answer: int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 2
+App new commit hover at 4:5-4:7 "c "	same	state: `c : int` — value	reference: `c : int` — value
+App new commit hover at 4:9-4:21 "DeepAnswers."	same	state: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App new commit hover at 5:21-5:31 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App new commit hover at 5:5-5:7 "d "	same	state: `d : int` — value	reference: `d : int` — value
+App new commit hover at 5:9-5:21 "DeepAnswers."	same	state: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App new commit hover at 6:25-7:1 "answer\n"	same	state: `val answer: int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 2	reference: `val answer: int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 2
+App new commit hover at 6:5-6:7 "e "	same	state: `e : int` — value	reference: `e : int` — value
+App new commit hover at 6:9-6:25 "ScreenedAnswers."	same	state: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App new commit hover at 7:25-7:35 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App new commit hover at 7:5-7:7 "f "	same	state: `f : int` — value	reference: `f : int` — value
+App new commit hover at 7:9-7:25 "ScreenedAnswers."	same	state: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App rebuilt definition at 2:17-3:1 "answer\n"	same	state: Answers.fs 1:4 "let answer = \"41\""	reference: Answers.fs 1:4 "let answer = \"41\""
+App rebuilt definition at 2:5-2:7 "a "	same	state: App.fs 1:4 "let a = Answers.answer"	reference: App.fs 1:4 "let a = Answers.answer"
+App rebuilt definition at 2:9-2:17 "Answers."	same	state: Answers.fs 2:19 "let getAnswer () = \"42\""	reference: Answers.fs 2:19 "let getAnswer () = \"42\""
+App rebuilt definition at 3:5-3:7 "b "	same	state: App.fs 2:4 "let b = Answers.getAnswer ()"	reference: App.fs 2:4 "let b = Answers.getAnswer ()"
+App rebuilt definition at 3:9-3:27 "Answers.getAnswer "	same	state: Answers.fs 2:19 "let getAnswer () = \"42\""	reference: Answers.fs 2:19 "let getAnswer () = \"42\""
+App rebuilt definition at 4:21-5:1 "answer\n"	same	state: DeepAnswers.fs 1:4 "let answer = \"41\""	reference: DeepAnswers.fs 1:4 "let answer = \"41\""
+App rebuilt definition at 4:5-4:7 "c "	same	state: App.fs 3:4 "let c = DeepAnswers.answer"	reference: App.fs 3:4 "let c = DeepAnswers.answer"
+App rebuilt definition at 4:9-4:21 "DeepAnswers."	same	state: DeepAnswers.fs 2:19 "let getAnswer () = \"42\""	reference: DeepAnswers.fs 2:19 "let getAnswer () = \"42\""
+App rebuilt definition at 5:5-5:7 "d "	same	state: App.fs 4:4 "let d = DeepAnswers.getAnswer ()"	reference: App.fs 4:4 "let d = DeepAnswers.getAnswer ()"
+App rebuilt definition at 5:9-5:31 "DeepAnswers.getAnswer "	same	state: DeepAnswers.fs 2:19 "let getAnswer () = \"42\""	reference: DeepAnswers.fs 2:19 "let getAnswer () = \"42\""
+App rebuilt definition at 6:25-7:1 "answer\n"	same	state: ScreenedAnswers.fs 1:4 "let answer = \"41\""	reference: ScreenedAnswers.fs 1:4 "let answer = \"41\""
+App rebuilt definition at 6:5-6:7 "e "	same	state: App.fs 5:4 "let e = ScreenedAnswers.answer"	reference: App.fs 5:4 "let e = ScreenedAnswers.answer"
+App rebuilt definition at 6:9-6:25 "ScreenedAnswers."	same	state: ScreenedAnswers.fs 2:19 "let getAnswer () = \"42\""	reference: ScreenedAnswers.fs 2:19 "let getAnswer () = \"42\""
+App rebuilt definition at 7:5-7:7 "f "	same	state: App.fs 6:4 "let f = ScreenedAnswers.getAnswer ()"	reference: App.fs 6:4 "let f = ScreenedAnswers.getAnswer ()"
+App rebuilt definition at 7:9-7:35 "ScreenedAnswers.getAnswer "	same	state: ScreenedAnswers.fs 2:19 "let getAnswer () = \"42\""	reference: ScreenedAnswers.fs 2:19 "let getAnswer () = \"42\""
+App rebuilt hover at 2:17-3:1 "answer\n"	same	state: `val answer: string`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 2	reference: `val answer: string`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 2
+App rebuilt hover at 2:5-2:7 "a "	same	state: `a : string` — value	reference: `a : string` — value
+App rebuilt hover at 2:9-2:17 "Answers."	same	state: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App rebuilt hover at 3:17-3:27 "getAnswer "	same	state: `val getAnswer: unit -> string`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `val getAnswer: unit -> string`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App rebuilt hover at 3:5-3:7 "b "	same	state: `b : string` — value	reference: `b : string` — value
+App rebuilt hover at 3:9-3:17 "Answers."	same	state: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App rebuilt hover at 4:21-5:1 "answer\n"	same	state: `val answer: string`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 2	reference: `val answer: string`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 2
+App rebuilt hover at 4:5-4:7 "c "	same	state: `c : string` — value	reference: `c : string` — value
+App rebuilt hover at 4:9-4:21 "DeepAnswers."	same	state: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App rebuilt hover at 5:21-5:31 "getAnswer "	same	state: `val getAnswer: unit -> string`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `val getAnswer: unit -> string`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App rebuilt hover at 5:5-5:7 "d "	same	state: `d : string` — value	reference: `d : string` — value
+App rebuilt hover at 5:9-5:21 "DeepAnswers."	same	state: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App rebuilt hover at 6:25-7:1 "answer\n"	same	state: `val answer: string`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 2	reference: `val answer: string`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 2
+App rebuilt hover at 6:5-6:7 "e "	same	state: `e : string` — value	reference: `e : string` — value
+App rebuilt hover at 6:9-6:25 "ScreenedAnswers."	same	state: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App rebuilt hover at 7:25-7:35 "getAnswer "	same	state: `val getAnswer: unit -> string`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `val getAnswer: unit -> string`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App rebuilt hover at 7:5-7:7 "f "	same	state: `f : string` — value	reference: `f : string` — value
+App rebuilt hover at 7:9-7:25 "ScreenedAnswers."	same	state: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App renamed edit definition at 2:17-3:1 "answer\n"	WRONG	state: Answers.fs 1:4 "let answer = 41"	reference: Answers.fs 1:4 "let answer = \"41\""
+App renamed edit definition at 2:5-2:7 "a "	same	state: App.fs 1:4 "let a = Answers.answer"	reference: App.fs 1:4 "let a = Answers.answer"
+App renamed edit definition at 2:9-2:17 "Answers."	WRONG	state: Answers.fs 2:19 "let getAnswer () = 42"	reference: Answers.fs 2:19 "let getAnswer () = \"42\""
+App renamed edit definition at 3:5-3:7 "b "	same	state: App.fs 2:4 "let b = Answers.getAnswer ()"	reference: App.fs 2:4 "let b = Answers.getAnswer ()"
+App renamed edit definition at 3:9-3:27 "Answers.getAnswer "	WRONG	state: Answers.fs 2:19 "let getAnswer () = 42"	reference: Answers.fs 2:19 "let getAnswer () = \"42\""
+App renamed edit definition at 4:21-5:1 "answer\n"	WRONG	state: DeepAnswers.fs 1:4 "let answer = 41"	reference: DeepAnswers.fs 1:4 "let answer = \"41\""
+App renamed edit definition at 4:5-4:7 "c "	same	state: App.fs 3:4 "let c = DeepAnswers.answer"	reference: App.fs 3:4 "let c = DeepAnswers.answer"
+App renamed edit definition at 4:9-4:21 "DeepAnswers."	WRONG	state: DeepAnswers.fs 2:19 "let getAnswer () = 42"	reference: DeepAnswers.fs 2:19 "let getAnswer () = \"42\""
+App renamed edit definition at 5:5-5:7 "d "	same	state: App.fs 4:4 "let d = DeepAnswers.getAnswer ()"	reference: App.fs 4:4 "let d = DeepAnswers.getAnswer ()"
+App renamed edit definition at 5:9-5:31 "DeepAnswers.getAnswer "	WRONG	state: DeepAnswers.fs 2:19 "let getAnswer () = 42"	reference: DeepAnswers.fs 2:19 "let getAnswer () = \"42\""
+App renamed edit definition at 6:25-7:1 "answer\n"	WRONG	state: ScreenedAnswers.fs 1:4 "let answer = 41"	reference: ScreenedAnswers.fs 1:4 "let answer = \"41\""
+App renamed edit definition at 6:5-6:7 "e "	same	state: App.fs 5:4 "let e = ScreenedAnswers.answer"	reference: App.fs 5:4 "let e = ScreenedAnswers.answer"
+App renamed edit definition at 6:9-6:25 "ScreenedAnswers."	WRONG	state: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"	reference: ScreenedAnswers.fs 2:19 "let getAnswer () = \"42\""
+App renamed edit definition at 7:5-7:7 "f "	same	state: App.fs 6:4 "let f = ScreenedAnswers.getAnswer ()"	reference: App.fs 6:4 "let f = ScreenedAnswers.getAnswer ()"
+App renamed edit definition at 7:9-7:35 "ScreenedAnswers.getAnswer "	WRONG	state: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"	reference: ScreenedAnswers.fs 2:19 "let getAnswer () = \"42\""
+App renamed edit hover at 2:17-3:1 "answer\n"	WRONG	state: `val answer: int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 2	reference: `val answer: string`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 2
+App renamed edit hover at 2:5-2:7 "a "	WRONG	state: `a : int` — value	reference: `a : string` — value
+App renamed edit hover at 2:9-2:17 "Answers."	same	state: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App renamed edit hover at 3:17-3:27 "getAnswer "	WRONG	state: `val getAnswer: unit -> int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `val getAnswer: unit -> string`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App renamed edit hover at 3:5-3:7 "b "	WRONG	state: `b : int` — value	reference: `b : string` — value
+App renamed edit hover at 3:9-3:17 "Answers."	same	state: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App renamed edit hover at 4:21-5:1 "answer\n"	WRONG	state: `val answer: int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 2	reference: `val answer: string`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 2
+App renamed edit hover at 4:5-4:7 "c "	WRONG	state: `c : int` — value	reference: `c : string` — value
+App renamed edit hover at 4:9-4:21 "DeepAnswers."	same	state: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App renamed edit hover at 5:21-5:31 "getAnswer "	WRONG	state: `val getAnswer: unit -> int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `val getAnswer: unit -> string`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App renamed edit hover at 5:5-5:7 "d "	WRONG	state: `d : int` — value	reference: `d : string` — value
+App renamed edit hover at 5:9-5:21 "DeepAnswers."	same	state: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App renamed edit hover at 6:25-7:1 "answer\n"	WRONG	state: `val answer: int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 2	reference: `val answer: string`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 2
+App renamed edit hover at 6:5-6:7 "e "	WRONG	state: `e : int` — value	reference: `e : string` — value
+App renamed edit hover at 6:9-6:25 "ScreenedAnswers."	same	state: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App renamed edit hover at 7:25-7:35 "getAnswer "	WRONG	state: `val getAnswer: unit -> int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `val getAnswer: unit -> string`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App renamed edit hover at 7:5-7:7 "f "	WRONG	state: `f : int` — value	reference: `f : string` — value
+App renamed edit hover at 7:9-7:25 "ScreenedAnswers."	same	state: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App saved edit definition at 2:17-3:1 "answer\n"	WRONG	state: Answers.fs 1:4 "let answer = 41"	reference: Answers.fs 1:4 "let answer = \"41\""
+App saved edit definition at 2:5-2:7 "a "	same	state: App.fs 1:4 "let a = Answers.answer"	reference: App.fs 1:4 "let a = Answers.answer"
+App saved edit definition at 2:9-2:17 "Answers."	WRONG	state: Answers.fs 2:19 "let getAnswer () = 42"	reference: Answers.fs 2:19 "let getAnswer () = \"42\""
+App saved edit definition at 3:5-3:7 "b "	same	state: App.fs 2:4 "let b = Answers.getAnswer ()"	reference: App.fs 2:4 "let b = Answers.getAnswer ()"
+App saved edit definition at 3:9-3:27 "Answers.getAnswer "	WRONG	state: Answers.fs 2:19 "let getAnswer () = 42"	reference: Answers.fs 2:19 "let getAnswer () = \"42\""
+App saved edit definition at 4:21-5:1 "answer\n"	WRONG	state: DeepAnswers.fs 1:4 "let answer = 41"	reference: DeepAnswers.fs 1:4 "let answer = \"41\""
+App saved edit definition at 4:5-4:7 "c "	same	state: App.fs 3:4 "let c = DeepAnswers.answer"	reference: App.fs 3:4 "let c = DeepAnswers.answer"
+App saved edit definition at 4:9-4:21 "DeepAnswers."	WRONG	state: DeepAnswers.fs 2:19 "let getAnswer () = 42"	reference: DeepAnswers.fs 2:19 "let getAnswer () = \"42\""
+App saved edit definition at 5:5-5:7 "d "	same	state: App.fs 4:4 "let d = DeepAnswers.getAnswer ()"	reference: App.fs 4:4 "let d = DeepAnswers.getAnswer ()"
+App saved edit definition at 5:9-5:31 "DeepAnswers.getAnswer "	WRONG	state: DeepAnswers.fs 2:19 "let getAnswer () = 42"	reference: DeepAnswers.fs 2:19 "let getAnswer () = \"42\""
+App saved edit definition at 6:25-7:1 "answer\n"	WRONG	state: ScreenedAnswers.fs 1:4 "let answer = 41"	reference: ScreenedAnswers.fs 1:4 "let answer = \"41\""
+App saved edit definition at 6:5-6:7 "e "	same	state: App.fs 5:4 "let e = ScreenedAnswers.answer"	reference: App.fs 5:4 "let e = ScreenedAnswers.answer"
+App saved edit definition at 6:9-6:25 "ScreenedAnswers."	WRONG	state: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"	reference: ScreenedAnswers.fs 2:19 "let getAnswer () = \"42\""
+App saved edit definition at 7:5-7:7 "f "	same	state: App.fs 6:4 "let f = ScreenedAnswers.getAnswer ()"	reference: App.fs 6:4 "let f = ScreenedAnswers.getAnswer ()"
+App saved edit definition at 7:9-7:35 "ScreenedAnswers.getAnswer "	WRONG	state: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"	reference: ScreenedAnswers.fs 2:19 "let getAnswer () = \"42\""
+App saved edit hover at 2:17-3:1 "answer\n"	WRONG	state: `val answer: int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 2	reference: `val answer: string`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 2
+App saved edit hover at 2:5-2:7 "a "	WRONG	state: `a : int` — value	reference: `a : string` — value
+App saved edit hover at 2:9-2:17 "Answers."	same	state: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App saved edit hover at 3:17-3:27 "getAnswer "	WRONG	state: `val getAnswer: unit -> int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `val getAnswer: unit -> string`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App saved edit hover at 3:5-3:7 "b "	WRONG	state: `b : int` — value	reference: `b : string` — value
+App saved edit hover at 3:9-3:17 "Answers."	same	state: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App saved edit hover at 4:21-5:1 "answer\n"	WRONG	state: `val answer: int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 2	reference: `val answer: string`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 2
+App saved edit hover at 4:5-4:7 "c "	WRONG	state: `c : int` — value	reference: `c : string` — value
+App saved edit hover at 4:9-4:21 "DeepAnswers."	same	state: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App saved edit hover at 5:21-5:31 "getAnswer "	WRONG	state: `val getAnswer: unit -> int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `val getAnswer: unit -> string`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App saved edit hover at 5:5-5:7 "d "	WRONG	state: `d : int` — value	reference: `d : string` — value
+App saved edit hover at 5:9-5:21 "DeepAnswers."	same	state: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App saved edit hover at 6:25-7:1 "answer\n"	WRONG	state: `val answer: int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 2	reference: `val answer: string`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 2
+App saved edit hover at 6:5-6:7 "e "	WRONG	state: `e : int` — value	reference: `e : string` — value
+App saved edit hover at 6:9-6:25 "ScreenedAnswers."	same	state: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App saved edit hover at 7:25-7:35 "getAnswer "	WRONG	state: `val getAnswer: unit -> int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `val getAnswer: unit -> string`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App saved edit hover at 7:5-7:7 "f "	WRONG	state: `f : int` — value	reference: `f : string` — value
+App saved edit hover at 7:9-7:25 "ScreenedAnswers."	same	state: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App saved edit, new server definition at 2:17-3:1 "answer\n"	WRONG	state: Answers.fs 1:4 "let answer = 41"	reference: Answers.fs 1:4 "let answer = \"41\""
+App saved edit, new server definition at 2:5-2:7 "a "	same	state: App.fs 1:4 "let a = Answers.answer"	reference: App.fs 1:4 "let a = Answers.answer"
+App saved edit, new server definition at 2:9-2:17 "Answers."	WRONG	state: Answers.fs 2:19 "let getAnswer () = 42"	reference: Answers.fs 2:19 "let getAnswer () = \"42\""
+App saved edit, new server definition at 3:5-3:7 "b "	same	state: App.fs 2:4 "let b = Answers.getAnswer ()"	reference: App.fs 2:4 "let b = Answers.getAnswer ()"
+App saved edit, new server definition at 3:9-3:27 "Answers.getAnswer "	WRONG	state: Answers.fs 2:19 "let getAnswer () = 42"	reference: Answers.fs 2:19 "let getAnswer () = \"42\""
+App saved edit, new server definition at 4:21-5:1 "answer\n"	WRONG	state: DeepAnswers.fs 1:4 "let answer = 41"	reference: DeepAnswers.fs 1:4 "let answer = \"41\""
+App saved edit, new server definition at 4:5-4:7 "c "	same	state: App.fs 3:4 "let c = DeepAnswers.answer"	reference: App.fs 3:4 "let c = DeepAnswers.answer"
+App saved edit, new server definition at 4:9-4:21 "DeepAnswers."	WRONG	state: DeepAnswers.fs 2:19 "let getAnswer () = 42"	reference: DeepAnswers.fs 2:19 "let getAnswer () = \"42\""
+App saved edit, new server definition at 5:5-5:7 "d "	same	state: App.fs 4:4 "let d = DeepAnswers.getAnswer ()"	reference: App.fs 4:4 "let d = DeepAnswers.getAnswer ()"
+App saved edit, new server definition at 5:9-5:31 "DeepAnswers.getAnswer "	WRONG	state: DeepAnswers.fs 2:19 "let getAnswer () = 42"	reference: DeepAnswers.fs 2:19 "let getAnswer () = \"42\""
+App saved edit, new server definition at 6:25-7:1 "answer\n"	WRONG	state: ScreenedAnswers.fs 1:4 "let answer = 41"	reference: ScreenedAnswers.fs 1:4 "let answer = \"41\""
+App saved edit, new server definition at 6:5-6:7 "e "	same	state: App.fs 5:4 "let e = ScreenedAnswers.answer"	reference: App.fs 5:4 "let e = ScreenedAnswers.answer"
+App saved edit, new server definition at 6:9-6:25 "ScreenedAnswers."	WRONG	state: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"	reference: ScreenedAnswers.fs 2:19 "let getAnswer () = \"42\""
+App saved edit, new server definition at 7:5-7:7 "f "	same	state: App.fs 6:4 "let f = ScreenedAnswers.getAnswer ()"	reference: App.fs 6:4 "let f = ScreenedAnswers.getAnswer ()"
+App saved edit, new server definition at 7:9-7:35 "ScreenedAnswers.getAnswer "	WRONG	state: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"	reference: ScreenedAnswers.fs 2:19 "let getAnswer () = \"42\""
+App saved edit, new server hover at 2:17-3:1 "answer\n"	WRONG	state: `val answer: int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 2	reference: `val answer: string`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 2
+App saved edit, new server hover at 2:5-2:7 "a "	WRONG	state: `a : int` — value	reference: `a : string` — value
+App saved edit, new server hover at 2:9-2:17 "Answers."	same	state: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App saved edit, new server hover at 3:17-3:27 "getAnswer "	WRONG	state: `val getAnswer: unit -> int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `val getAnswer: unit -> string`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App saved edit, new server hover at 3:5-3:7 "b "	WRONG	state: `b : int` — value	reference: `b : string` — value
+App saved edit, new server hover at 3:9-3:17 "Answers."	same	state: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App saved edit, new server hover at 4:21-5:1 "answer\n"	WRONG	state: `val answer: int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 2	reference: `val answer: string`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 2
+App saved edit, new server hover at 4:5-4:7 "c "	WRONG	state: `c : int` — value	reference: `c : string` — value
+App saved edit, new server hover at 4:9-4:21 "DeepAnswers."	same	state: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App saved edit, new server hover at 5:21-5:31 "getAnswer "	WRONG	state: `val getAnswer: unit -> int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `val getAnswer: unit -> string`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App saved edit, new server hover at 5:5-5:7 "d "	WRONG	state: `d : int` — value	reference: `d : string` — value
+App saved edit, new server hover at 5:9-5:21 "DeepAnswers."	same	state: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App saved edit, new server hover at 6:25-7:1 "answer\n"	WRONG	state: `val answer: int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 2	reference: `val answer: string`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 2
+App saved edit, new server hover at 6:5-6:7 "e "	WRONG	state: `e : int` — value	reference: `e : string` — value
+App saved edit, new server hover at 6:9-6:25 "ScreenedAnswers."	same	state: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App saved edit, new server hover at 7:25-7:35 "getAnswer "	WRONG	state: `val getAnswer: unit -> int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `val getAnswer: unit -> string`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App saved edit, new server hover at 7:5-7:7 "f "	WRONG	state: `f : int` — value	reference: `f : string` — value
+App saved edit, new server hover at 7:9-7:25 "ScreenedAnswers."	same	state: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App unsaved edit definition at 2:17-3:1 "answer\n"	WRONG	state: Answers.fs 1:4 "let answer = 41"	reference: Answers.fs 1:4 "let answer = \"41\""
+App unsaved edit definition at 2:5-2:7 "a "	same	state: App.fs 1:4 "let a = Answers.answer"	reference: App.fs 1:4 "let a = Answers.answer"
+App unsaved edit definition at 2:9-2:17 "Answers."	WRONG	state: Answers.fs 2:19 "let getAnswer () = 42"	reference: Answers.fs 2:19 "let getAnswer () = \"42\""
+App unsaved edit definition at 3:5-3:7 "b "	same	state: App.fs 2:4 "let b = Answers.getAnswer ()"	reference: App.fs 2:4 "let b = Answers.getAnswer ()"
+App unsaved edit definition at 3:9-3:27 "Answers.getAnswer "	WRONG	state: Answers.fs 2:19 "let getAnswer () = 42"	reference: Answers.fs 2:19 "let getAnswer () = \"42\""
+App unsaved edit definition at 4:21-5:1 "answer\n"	WRONG	state: DeepAnswers.fs 1:4 "let answer = 41"	reference: DeepAnswers.fs 1:4 "let answer = \"41\""
+App unsaved edit definition at 4:5-4:7 "c "	same	state: App.fs 3:4 "let c = DeepAnswers.answer"	reference: App.fs 3:4 "let c = DeepAnswers.answer"
+App unsaved edit definition at 4:9-4:21 "DeepAnswers."	WRONG	state: DeepAnswers.fs 2:19 "let getAnswer () = 42"	reference: DeepAnswers.fs 2:19 "let getAnswer () = \"42\""
+App unsaved edit definition at 5:5-5:7 "d "	same	state: App.fs 4:4 "let d = DeepAnswers.getAnswer ()"	reference: App.fs 4:4 "let d = DeepAnswers.getAnswer ()"
+App unsaved edit definition at 5:9-5:31 "DeepAnswers.getAnswer "	WRONG	state: DeepAnswers.fs 2:19 "let getAnswer () = 42"	reference: DeepAnswers.fs 2:19 "let getAnswer () = \"42\""
+App unsaved edit definition at 6:25-7:1 "answer\n"	WRONG	state: ScreenedAnswers.fs 1:4 "let answer = 41"	reference: ScreenedAnswers.fs 1:4 "let answer = \"41\""
+App unsaved edit definition at 6:5-6:7 "e "	same	state: App.fs 5:4 "let e = ScreenedAnswers.answer"	reference: App.fs 5:4 "let e = ScreenedAnswers.answer"
+App unsaved edit definition at 6:9-6:25 "ScreenedAnswers."	WRONG	state: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"	reference: ScreenedAnswers.fs 2:19 "let getAnswer () = \"42\""
+App unsaved edit definition at 7:5-7:7 "f "	same	state: App.fs 6:4 "let f = ScreenedAnswers.getAnswer ()"	reference: App.fs 6:4 "let f = ScreenedAnswers.getAnswer ()"
+App unsaved edit definition at 7:9-7:35 "ScreenedAnswers.getAnswer "	WRONG	state: ScreenedAnswers.fs 2:19 "let getAnswer () = 42"	reference: ScreenedAnswers.fs 2:19 "let getAnswer () = \"42\""
+App unsaved edit hover at 2:17-3:1 "answer\n"	WRONG	state: `val answer: int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 2	reference: `val answer: string`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 2
+App unsaved edit hover at 2:5-2:7 "a "	WRONG	state: `a : int` — value	reference: `a : string` — value
+App unsaved edit hover at 2:9-2:17 "Answers."	same	state: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App unsaved edit hover at 3:17-3:27 "getAnswer "	WRONG	state: `val getAnswer: unit -> int`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `val getAnswer: unit -> string`\n\nin `Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App unsaved edit hover at 3:5-3:7 "b "	WRONG	state: `b : int` — value	reference: `b : string` — value
+App unsaved edit hover at 3:9-3:17 "Answers."	same	state: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3	reference: `module Answers`\n\nfrom Lib v1.0.0.0\n\nDefined in `Answers.fs`, line 3
+App unsaved edit hover at 4:21-5:1 "answer\n"	WRONG	state: `val answer: int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 2	reference: `val answer: string`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 2
+App unsaved edit hover at 4:5-4:7 "c "	WRONG	state: `c : int` — value	reference: `c : string` — value
+App unsaved edit hover at 4:9-4:21 "DeepAnswers."	same	state: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App unsaved edit hover at 5:21-5:31 "getAnswer "	WRONG	state: `val getAnswer: unit -> int`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `val getAnswer: unit -> string`\n\nin `DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App unsaved edit hover at 5:5-5:7 "d "	WRONG	state: `d : int` — value	reference: `d : string` — value
+App unsaved edit hover at 5:9-5:21 "DeepAnswers."	same	state: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3	reference: `module DeepAnswers`\n\nfrom Deep v1.0.0.0\n\nDefined in `DeepAnswers.fs`, line 3
+App unsaved edit hover at 6:25-7:1 "answer\n"	WRONG	state: `val answer: int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 2	reference: `val answer: string`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 2
+App unsaved edit hover at 6:5-6:7 "e "	WRONG	state: `e : int` — value	reference: `e : string` — value
+App unsaved edit hover at 6:9-6:25 "ScreenedAnswers."	same	state: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App unsaved edit hover at 7:25-7:35 "getAnswer "	WRONG	state: `val getAnswer: unit -> int`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `val getAnswer: unit -> string`\n\nin `ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App unsaved edit hover at 7:5-7:7 "f "	WRONG	state: `f : int` — value	reference: `f : string` — value
+App unsaved edit hover at 7:9-7:25 "ScreenedAnswers."	same	state: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3	reference: `module ScreenedAnswers`\n\nfrom Screened v1.0.0.0\n\nDefined in `ScreenedAnswers.fs`, line 3
+App2 built definition at 2:22-3:1 "answer\n"	same	state: OtherAnswers.fs 1:4 "let answer = 41"	reference: OtherAnswers.fs 1:4 "let answer = 41"
+App2 built definition at 2:5-2:7 "a "	same	state: App2.fs 1:4 "let a = OtherAnswers.answer"	reference: App2.fs 1:4 "let a = OtherAnswers.answer"
+App2 built definition at 2:9-2:22 "OtherAnswers."	same	state: OtherAnswers.fs 2:19 "let getAnswer () = 42"	reference: OtherAnswers.fs 2:19 "let getAnswer () = 42"
+App2 built definition at 3:5-3:7 "b "	same	state: App2.fs 2:4 "let b = OtherAnswers.getAnswer ()"	reference: App2.fs 2:4 "let b = OtherAnswers.getAnswer ()"
+App2 built definition at 3:9-3:32 "OtherAnswers.getAnswer "	same	state: OtherAnswers.fs 2:19 "let getAnswer () = 42"	reference: OtherAnswers.fs 2:19 "let getAnswer () = 42"
+App2 built hover at 2:22-3:1 "answer\n"	same	state: `val answer: int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 2	reference: `val answer: int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 2
+App2 built hover at 2:5-2:7 "a "	same	state: `a : int` — value	reference: `a : int` — value
+App2 built hover at 2:9-2:22 "OtherAnswers."	same	state: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 built hover at 3:22-3:32 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 built hover at 3:5-3:7 "b "	same	state: `b : int` — value	reference: `b : int` — value
+App2 built hover at 3:9-3:22 "OtherAnswers."	same	state: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 edit undone definition at 2:22-3:1 "answer\n"	same	state: OtherAnswers.fs 1:4 "let answer = 41"	reference: OtherAnswers.fs 1:4 "let answer = 41"
+App2 edit undone definition at 2:5-2:7 "a "	same	state: App2.fs 1:4 "let a = OtherAnswers.answer"	reference: App2.fs 1:4 "let a = OtherAnswers.answer"
+App2 edit undone definition at 2:9-2:22 "OtherAnswers."	same	state: OtherAnswers.fs 2:19 "let getAnswer () = 42"	reference: OtherAnswers.fs 2:19 "let getAnswer () = 42"
+App2 edit undone definition at 3:5-3:7 "b "	same	state: App2.fs 2:4 "let b = OtherAnswers.getAnswer ()"	reference: App2.fs 2:4 "let b = OtherAnswers.getAnswer ()"
+App2 edit undone definition at 3:9-3:32 "OtherAnswers.getAnswer "	same	state: OtherAnswers.fs 2:19 "let getAnswer () = 42"	reference: OtherAnswers.fs 2:19 "let getAnswer () = 42"
+App2 edit undone hover at 2:22-3:1 "answer\n"	same	state: `val answer: int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 2	reference: `val answer: int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 2
+App2 edit undone hover at 2:5-2:7 "a "	same	state: `a : int` — value	reference: `a : int` — value
+App2 edit undone hover at 2:9-2:22 "OtherAnswers."	same	state: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 edit undone hover at 3:22-3:32 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 edit undone hover at 3:5-3:7 "b "	same	state: `b : int` — value	reference: `b : int` — value
+App2 edit undone hover at 3:9-3:22 "OtherAnswers."	same	state: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 new commit definition at 2:22-3:1 "answer\n"	same	state: OtherAnswers.fs 1:4 "let answer = 41"	reference: OtherAnswers.fs 1:4 "let answer = 41"
+App2 new commit definition at 2:5-2:7 "a "	same	state: App2.fs 1:4 "let a = OtherAnswers.answer"	reference: App2.fs 1:4 "let a = OtherAnswers.answer"
+App2 new commit definition at 2:9-2:22 "OtherAnswers."	same	state: OtherAnswers.fs 2:19 "let getAnswer () = 42"	reference: OtherAnswers.fs 2:19 "let getAnswer () = 42"
+App2 new commit definition at 3:5-3:7 "b "	same	state: App2.fs 2:4 "let b = OtherAnswers.getAnswer ()"	reference: App2.fs 2:4 "let b = OtherAnswers.getAnswer ()"
+App2 new commit definition at 3:9-3:32 "OtherAnswers.getAnswer "	same	state: OtherAnswers.fs 2:19 "let getAnswer () = 42"	reference: OtherAnswers.fs 2:19 "let getAnswer () = 42"
+App2 new commit hover at 2:22-3:1 "answer\n"	same	state: `val answer: int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 2	reference: `val answer: int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 2
+App2 new commit hover at 2:5-2:7 "a "	same	state: `a : int` — value	reference: `a : int` — value
+App2 new commit hover at 2:9-2:22 "OtherAnswers."	same	state: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 new commit hover at 3:22-3:32 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 new commit hover at 3:5-3:7 "b "	same	state: `b : int` — value	reference: `b : int` — value
+App2 new commit hover at 3:9-3:22 "OtherAnswers."	same	state: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 rebuilt definition at 2:22-3:1 "answer\n"	same	state: OtherAnswers.fs 1:4 "let answer = 41"	reference: OtherAnswers.fs 1:4 "let answer = 41"
+App2 rebuilt definition at 2:5-2:7 "a "	same	state: App2.fs 1:4 "let a = OtherAnswers.answer"	reference: App2.fs 1:4 "let a = OtherAnswers.answer"
+App2 rebuilt definition at 2:9-2:22 "OtherAnswers."	same	state: OtherAnswers.fs 2:19 "let getAnswer () = 42"	reference: OtherAnswers.fs 2:19 "let getAnswer () = 42"
+App2 rebuilt definition at 3:5-3:7 "b "	same	state: App2.fs 2:4 "let b = OtherAnswers.getAnswer ()"	reference: App2.fs 2:4 "let b = OtherAnswers.getAnswer ()"
+App2 rebuilt definition at 3:9-3:32 "OtherAnswers.getAnswer "	same	state: OtherAnswers.fs 2:19 "let getAnswer () = 42"	reference: OtherAnswers.fs 2:19 "let getAnswer () = 42"
+App2 rebuilt hover at 2:22-3:1 "answer\n"	same	state: `val answer: int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 2	reference: `val answer: int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 2
+App2 rebuilt hover at 2:5-2:7 "a "	same	state: `a : int` — value	reference: `a : int` — value
+App2 rebuilt hover at 2:9-2:22 "OtherAnswers."	same	state: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 rebuilt hover at 3:22-3:32 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 rebuilt hover at 3:5-3:7 "b "	same	state: `b : int` — value	reference: `b : int` — value
+App2 rebuilt hover at 3:9-3:22 "OtherAnswers."	same	state: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 renamed edit definition at 2:22-3:1 "answer\n"	same	state: OtherAnswers.fs 1:4 "let answer = 41"	reference: OtherAnswers.fs 1:4 "let answer = 41"
+App2 renamed edit definition at 2:5-2:7 "a "	same	state: App2.fs 1:4 "let a = OtherAnswers.answer"	reference: App2.fs 1:4 "let a = OtherAnswers.answer"
+App2 renamed edit definition at 2:9-2:22 "OtherAnswers."	same	state: OtherAnswers.fs 2:19 "let getAnswer () = 42"	reference: OtherAnswers.fs 2:19 "let getAnswer () = 42"
+App2 renamed edit definition at 3:5-3:7 "b "	same	state: App2.fs 2:4 "let b = OtherAnswers.getAnswer ()"	reference: App2.fs 2:4 "let b = OtherAnswers.getAnswer ()"
+App2 renamed edit definition at 3:9-3:32 "OtherAnswers.getAnswer "	same	state: OtherAnswers.fs 2:19 "let getAnswer () = 42"	reference: OtherAnswers.fs 2:19 "let getAnswer () = 42"
+App2 renamed edit hover at 2:22-3:1 "answer\n"	same	state: `val answer: int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 2	reference: `val answer: int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 2
+App2 renamed edit hover at 2:5-2:7 "a "	same	state: `a : int` — value	reference: `a : int` — value
+App2 renamed edit hover at 2:9-2:22 "OtherAnswers."	same	state: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 renamed edit hover at 3:22-3:32 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 renamed edit hover at 3:5-3:7 "b "	same	state: `b : int` — value	reference: `b : int` — value
+App2 renamed edit hover at 3:9-3:22 "OtherAnswers."	same	state: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 saved edit definition at 2:22-3:1 "answer\n"	same	state: OtherAnswers.fs 1:4 "let answer = 41"	reference: OtherAnswers.fs 1:4 "let answer = 41"
+App2 saved edit definition at 2:5-2:7 "a "	same	state: App2.fs 1:4 "let a = OtherAnswers.answer"	reference: App2.fs 1:4 "let a = OtherAnswers.answer"
+App2 saved edit definition at 2:9-2:22 "OtherAnswers."	same	state: OtherAnswers.fs 2:19 "let getAnswer () = 42"	reference: OtherAnswers.fs 2:19 "let getAnswer () = 42"
+App2 saved edit definition at 3:5-3:7 "b "	same	state: App2.fs 2:4 "let b = OtherAnswers.getAnswer ()"	reference: App2.fs 2:4 "let b = OtherAnswers.getAnswer ()"
+App2 saved edit definition at 3:9-3:32 "OtherAnswers.getAnswer "	same	state: OtherAnswers.fs 2:19 "let getAnswer () = 42"	reference: OtherAnswers.fs 2:19 "let getAnswer () = 42"
+App2 saved edit hover at 2:22-3:1 "answer\n"	same	state: `val answer: int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 2	reference: `val answer: int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 2
+App2 saved edit hover at 2:5-2:7 "a "	same	state: `a : int` — value	reference: `a : int` — value
+App2 saved edit hover at 2:9-2:22 "OtherAnswers."	same	state: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 saved edit hover at 3:22-3:32 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 saved edit hover at 3:5-3:7 "b "	same	state: `b : int` — value	reference: `b : int` — value
+App2 saved edit hover at 3:9-3:22 "OtherAnswers."	same	state: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 saved edit, new server definition at 2:22-3:1 "answer\n"	same	state: OtherAnswers.fs 1:4 "let answer = 41"	reference: OtherAnswers.fs 1:4 "let answer = 41"
+App2 saved edit, new server definition at 2:5-2:7 "a "	same	state: App2.fs 1:4 "let a = OtherAnswers.answer"	reference: App2.fs 1:4 "let a = OtherAnswers.answer"
+App2 saved edit, new server definition at 2:9-2:22 "OtherAnswers."	same	state: OtherAnswers.fs 2:19 "let getAnswer () = 42"	reference: OtherAnswers.fs 2:19 "let getAnswer () = 42"
+App2 saved edit, new server definition at 3:5-3:7 "b "	same	state: App2.fs 2:4 "let b = OtherAnswers.getAnswer ()"	reference: App2.fs 2:4 "let b = OtherAnswers.getAnswer ()"
+App2 saved edit, new server definition at 3:9-3:32 "OtherAnswers.getAnswer "	same	state: OtherAnswers.fs 2:19 "let getAnswer () = 42"	reference: OtherAnswers.fs 2:19 "let getAnswer () = 42"
+App2 saved edit, new server hover at 2:22-3:1 "answer\n"	same	state: `val answer: int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 2	reference: `val answer: int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 2
+App2 saved edit, new server hover at 2:5-2:7 "a "	same	state: `a : int` — value	reference: `a : int` — value
+App2 saved edit, new server hover at 2:9-2:22 "OtherAnswers."	same	state: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 saved edit, new server hover at 3:22-3:32 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 saved edit, new server hover at 3:5-3:7 "b "	same	state: `b : int` — value	reference: `b : int` — value
+App2 saved edit, new server hover at 3:9-3:22 "OtherAnswers."	same	state: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 unsaved edit definition at 2:22-3:1 "answer\n"	same	state: OtherAnswers.fs 1:4 "let answer = 41"	reference: OtherAnswers.fs 1:4 "let answer = 41"
+App2 unsaved edit definition at 2:5-2:7 "a "	same	state: App2.fs 1:4 "let a = OtherAnswers.answer"	reference: App2.fs 1:4 "let a = OtherAnswers.answer"
+App2 unsaved edit definition at 2:9-2:22 "OtherAnswers."	same	state: OtherAnswers.fs 2:19 "let getAnswer () = 42"	reference: OtherAnswers.fs 2:19 "let getAnswer () = 42"
+App2 unsaved edit definition at 3:5-3:7 "b "	same	state: App2.fs 2:4 "let b = OtherAnswers.getAnswer ()"	reference: App2.fs 2:4 "let b = OtherAnswers.getAnswer ()"
+App2 unsaved edit definition at 3:9-3:32 "OtherAnswers.getAnswer "	same	state: OtherAnswers.fs 2:19 "let getAnswer () = 42"	reference: OtherAnswers.fs 2:19 "let getAnswer () = 42"
+App2 unsaved edit hover at 2:22-3:1 "answer\n"	same	state: `val answer: int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 2	reference: `val answer: int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 2
+App2 unsaved edit hover at 2:5-2:7 "a "	same	state: `a : int` — value	reference: `a : int` — value
+App2 unsaved edit hover at 2:9-2:22 "OtherAnswers."	same	state: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 unsaved edit hover at 3:22-3:32 "getAnswer "	same	state: `val getAnswer: unit -> int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `val getAnswer: unit -> int`\n\nin `OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
+App2 unsaved edit hover at 3:5-3:7 "b "	same	state: `b : int` — value	reference: `b : int` — value
+App2 unsaved edit hover at 3:9-3:22 "OtherAnswers."	same	state: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3	reference: `module OtherAnswers`\n\nfrom Other v1.0.0.0\n\nDefined in `OtherAnswers.fs`, line 3
