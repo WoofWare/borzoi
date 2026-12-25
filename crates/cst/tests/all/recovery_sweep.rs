@@ -649,7 +649,9 @@ fn recovered_trees_match_fcs_under_deletion() {
 #[test]
 #[ignore = "triage tool; set BORZOI_RECOVERY_EXPLAIN=<path>"]
 fn explain_recovered_file() {
-    use crate::common::recovery::{fcs_error_spans, fcs_units, our_units};
+    use crate::common::recovery::{
+        fcs_error_spans, fcs_units, key_unclosed_begins_at_the_begin, our_units,
+    };
     let Some(path) = std::env::var_os("BORZOI_RECOVERY_EXPLAIN").map(PathBuf::from) else {
         return;
     };
@@ -673,7 +675,9 @@ fn explain_recovered_file() {
             .map(|e| e.span.clone())
             .chain(fcs_errors),
     );
-    let fcs = fcs_units(&json, &src);
+    let mut fcs = fcs_units(&json, &src);
+    // Under the keys `grade` compares.
+    key_unclosed_begins_at_the_begin(&mut fcs, &json, &src, &parse);
     for (side, units) in [("fcs ", fcs), ("ours", our_units(&parse))] {
         for u in units {
             let s = u.range.start.min(src.len());
