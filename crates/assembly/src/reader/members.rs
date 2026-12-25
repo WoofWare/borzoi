@@ -64,6 +64,7 @@ const FIELD_ACCESS_MASK: u32 = 0x0007;
 const FIELD_STATIC: u32 = 0x0010;
 const FIELD_INIT_ONLY: u32 = 0x0020;
 const FIELD_LITERAL: u32 = 0x0040;
+const FIELD_SPECIAL_NAME: u32 = 0x0200;
 
 /// ParamAttributes (§II.23.1.13).
 const PARAM_IN: u32 = 0x0001;
@@ -1798,6 +1799,7 @@ fn build_field(
         is_static: flags & FIELD_STATIC != 0,
         is_literal: flags & FIELD_LITERAL != 0,
         is_init_only: flags & FIELD_INIT_ONLY != 0,
+        is_special_name: flags & FIELD_SPECIAL_NAME != 0,
         signature,
         attributes: attrs.take(table::FIELD, rid),
     })

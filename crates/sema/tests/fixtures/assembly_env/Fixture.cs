@@ -64,6 +64,54 @@ namespace Demo
         public void Go() { }
     }
 
+    // `get_P` is named like the accessor of an inherited property, which F#'s
+    // completion list leaves out (tests/all/completion_names_diff.rs).
+    public class AccessorNamedBase
+    {
+        public int P => 1;
+    }
+
+    public class AccessorNamed : AccessorNamedBase
+    {
+        public int get_P() => 2;
+        public int Plain() => 3;
+    }
+
+    // Members F#'s completion list leaves out or writes in backquotes
+    // (tests/all/completion_names_diff.rs): fields named by every word F# quotes
+    // and by words it reserves or once did, an operator method, and members whose
+    // rows are `SpecialName`.
+    public class OddlyNamed
+    {
+        public int @abstract, @and, @as, @assert, @base, @begin, @class, @const;
+        public int @default, @delegate, @do, @done, @downcast, @downto, @elif, @else;
+        public int @end, @exception, @extern, @false, @finally, @for, @fun, @function;
+        public int @global, @if, @in, @inherit, @inline, @interface, @internal, @lazy;
+        public int @let, @match, @member, @module, @mutable, @namespace, @new, @not;
+        public int @null, @of, @open, @or, @override, @private, @public, @rec;
+        public int @return, @sig, @static, @struct, @then, @to, @true, @try;
+        public int @type, @upcast, @use, @val, @void, @when, @while, @with;
+        public int @yield, @mod, @land, @lor, @lxor, @lsl, @lsr, @asr;
+        public int @fixed, @select, @atomic, @break, @checked, @component, @constraint, @continue;
+        public int @constructor, @eager, @event, @external, @fori, @functor, @include, @method;
+        public int @mixin, @object, @parallel, @params, @process, @protected, @pure, @sealed;
+        public int @tailcall, @trait, @virtual, @volatile;
+        public int Été;
+        public int Fo\u200Drmat;
+        public int E\u0301;
+
+        public void operator +=(int x) { }
+
+        [System.Runtime.CompilerServices.SpecialName]
+        public int SpecialField;
+
+        [System.Runtime.CompilerServices.SpecialName]
+        public int SpecialProperty => 1;
+
+        [System.Runtime.CompilerServices.SpecialName]
+        public int SpecialMethod() => 1;
+    }
+
     // Instance-*method* shapes for the Stage-3.3d method-call filter
     // (`AssemblyEnv::instance_method`, tests/all/assembly_env.rs). Each pins one arm of
     // "a *single non-overloaded, non-generic public instance method* resolves to

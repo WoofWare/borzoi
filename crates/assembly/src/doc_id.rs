@@ -1101,6 +1101,7 @@ mod tests {
             is_init_only: false,
             is_volatile: false,
             is_literal: false,
+            is_special_name: false,
             is_required: false,
             compiler_feature_required: Vec::new(),
             obsolete: None,
