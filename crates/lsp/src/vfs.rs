@@ -41,8 +41,8 @@
 //! ext4, xfs, btrfs and tmpfs; APFS and HFS+; NTFS). It does not hold where
 //! timestamps come from another machine's clock (NFS or SMB with skew past the
 //! window), or where `ctime` is not maintained; there a watch event, which
-//! puts in doubt every text it can have moved ([`Vfs::hint`]), still covers a
-//! write.
+//! puts in doubt the texts it may have changed ([`Vfs::hint`]), still covers a
+//! write it names.
 //!
 //! Every disk call is counted per generation ([`ReadCounts`]), and
 //! [`Vfs::end_generation`] sends the ended [`Generation`] to the log a caller
@@ -179,6 +179,9 @@ enum DiskEntry {
 /// it.
 #[derive(Debug)]
 struct Cached {
+    /// The key of the path read, lexically normalised: what a watch event's
+    /// paths are matched against ([`DiskCache::hint`]).
+    key: PathKey,
     entry: DiskEntry,
     confirmed: Confirmed,
 }
@@ -188,11 +191,11 @@ struct Cached {
 enum Confirmed {
     /// In this generation: a later one confirms it by its stamp.
     In(u64),
-    /// Not since a watch event that cannot have moved it but by taking its
-    /// file away or putting another in its place ([`DiskCache::hint`]), which
-    /// its stamp shows: the next read confirms it by that, in any generation.
+    /// Not since a watch event that did not put it in doubt
+    /// ([`DiskCache::hint`]): the next read confirms it by its stamp, in any
+    /// generation.
     ByStamp,
-    /// Not since a watch event that can have moved it ([`DiskCache::hint`]):
+    /// Not since a watch event that may have changed it ([`DiskCache::hint`]):
     /// its stamp does not speak for it, and the file is read again.
     InDoubt,
 }
@@ -321,6 +324,7 @@ impl<D: Disk> DiskCache<D> {
                 entries.insert(
                     path.to_path_buf(),
                     Cached {
+                        key: path_dedup_key(&lexically_normalize(path)),
                         entry,
                         confirmed: Confirmed::In(self.generation),
                     },
@@ -397,7 +401,7 @@ impl<D: Disk> DiskCache<D> {
     }
 
     /// A watch event named `named`: put in doubt what the disk held at every
-    /// path whose file the event can have moved ([`Named::may_move`]), so
+    /// path the event may have changed the text of ([`Named::may_move`]), so
     /// the next read of each reads the file, even in the same generation and
     /// whatever its stamp says. The next read of every other confirms it by
     /// its stamp, in the same generation too: its file may be gone, or
@@ -407,7 +411,7 @@ impl<D: Disk> DiskCache<D> {
             return;
         }
         for cached in self.entries.borrow_mut().values_mut() {
-            if named.may_move(cached.entry.file()) {
+            if named.may_move(&cached.key, cached.entry.file()) {
                 cached.confirmed = Confirmed::InDoubt;
             } else if let Confirmed::In(_) = cached.confirmed {
                 cached.confirmed = Confirmed::ByStamp;
@@ -646,7 +650,7 @@ impl<D: Disk> Vfs<D> {
     }
 
     /// A watch event named `named`: put in doubt what the disk held at every
-    /// path whose file the event can have moved, so the next read re-reads it
+    /// path the event may have changed the text of, so the next read re-reads it
     /// whatever its stamp says ([`DiskCache::hint`]). That covers a write the
     /// stamp cannot see (see the module docs).
     pub fn hint(&self, named: &Named) {

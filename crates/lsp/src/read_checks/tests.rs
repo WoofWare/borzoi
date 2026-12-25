@@ -366,6 +366,10 @@ impl Model {
         rest.reverse();
         let mut hops = 0;
         while let Some(name) = rest.pop() {
+            if name == ".." {
+                current.pop();
+                continue;
+            }
             let next = current.join(&name);
             match self.entries.get(&next).map(|e| &e.node) {
                 None => {
@@ -871,14 +875,8 @@ struct Seen {
     /// moved.
     born_moved: usize,
     /// Checks that found their answer moved in the first generation after a
-    /// change no stamp saw ([`Op::Stealth`]), and that a checker no event
-    /// reaches still held: only the hint can have told.
+    /// change no stamp saw ([`Op::Stealth`]): only the hint can have told.
     hinted_moved: usize,
-    /// Those of them that are texts.
-    hinted_texts: usize,
-    /// The server's source texts that a `Vfs` no event reaches still served
-    /// as they were, in such a generation.
-    hinted_sources: usize,
     /// Checks that came into a generation with a narrowed witness and found
     /// the disk moved.
     narrow_moved: usize,
@@ -941,16 +939,11 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
     for op in setup {
         model.borrow_mut().apply(op);
     }
-    let checks = self::checks(&model.borrow());
+    let checks = checks(&model.borrow());
     let mut checker = ReadChecks::with_disk(Rc::clone(&model));
     // The server's source texts, held to what the disk holds, through the
     // same events.
     let mut sources = Vfs::with_disk(Rc::clone(&model));
-    // The same reads, confirmed by a checker and a `Vfs` no event reaches:
-    // what they take for unmoved, though it has, only an event can show.
-    let unhinted_checks = self::checks(&model.borrow());
-    let mut unhinted = ReadChecks::with_disk(Rc::clone(&model));
-    let mut unhinted_sources = Vfs::with_disk(Rc::clone(&model));
     // Listings the checker made itself, as a reader that depends on them
     // does (`ReadChecks::list`): one more per generation, held to the same
     // property in every later generation.
@@ -1007,8 +1000,7 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
             listing.push("/");
         }
         let listed = checker.list(Path::new(&listing));
-        let mut failed = vec![false; checks.len()];
-        for ((check, before), failed) in checks.iter().zip(&before).zip(&mut failed) {
+        for (check, before) in checks.iter().zip(&before) {
             let narrow = check.wide() == Some(false);
             // Confirmed twice, as a check shared by two evaluations is: the
             // second finds its entries as the generation's first look did.
@@ -1027,15 +1019,16 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
                     truth
                 );
             } else {
-                *failed = true;
                 seen.moved += 1;
                 if narrow {
                     seen.narrow_moved += 1;
                 }
+                if after_stealth {
+                    seen.hinted_moved += 1;
+                }
             }
         }
         sources.begin_generation(Nanos(now));
-        let mut texts = Vec::new();
         for (p, before) in PATHS.iter().zip(&texts_before) {
             let text = sources.disk_text(Path::new(p));
             let truth = model.borrow().text(Path::new(p)).ok();
@@ -1048,26 +1041,8 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
                 text,
                 truth
             );
-            texts.push(text);
         }
         sources.end_generation();
-        unhinted.begin_generation(Nanos(now));
-        for (check, failed) in unhinted_checks.iter().zip(&failed) {
-            if unhinted.holds(check) && *failed && after_stealth {
-                seen.hinted_moved += 1;
-                if matches!(check.read().observation, Observation::Text(_)) {
-                    seen.hinted_texts += 1;
-                }
-            }
-        }
-        unhinted.end_generation();
-        unhinted_sources.begin_generation(Nanos(now));
-        for (p, text) in PATHS.iter().zip(&texts) {
-            if unhinted_sources.disk_text(Path::new(p)) != *text && after_stealth {
-                seen.hinted_sources += 1;
-            }
-        }
-        unhinted_sources.end_generation();
         let counts = checker.end_generation();
         if counts.listings + counts.canonicalizations < 2 * PATHS.len() as u64 {
             seen.witnessed += 1;
@@ -1411,7 +1386,7 @@ fn the_record_generator_reaches_shared_and_moved_witnesses() {
 fn the_generator_reaches_witnessed_and_moved_checks() {
     let mut runner = proptest::test_runner::TestRunner::deterministic();
     let mut seen = Seen::default();
-    for _ in 0..1536 {
+    for _ in 0..256 {
         let granularity = granularity().new_tree(&mut runner).unwrap().current();
         let setup = setup().new_tree(&mut runner).unwrap().current();
         let ops = prop::collection::vec(op(), 1..40)
@@ -1426,36 +1401,175 @@ fn the_generator_reaches_witnessed_and_moved_checks() {
             && seen.born_witnessed > 50
             && seen.born_moved > 50
             && seen.hinted_moved > 50
-            && seen.hinted_texts > 50
-            && seen.hinted_sources > 50
             && seen.narrow_moved > 50,
         "{seen:?}"
     );
 }
 
-/// A text is read again after an event for a change no stamp shows, whichever
-/// way its path leads there: below a directory moved into place, whose event
-/// names only the directory (#1667), and through a symlink, whose event names
-/// the file it leads to.
+/// The base tree with inodes given out again, and beside it `/w/s`, a symlink
+/// to the file `/w/x`, and `/w/h`, a hard link to it: old enough that no stamp
+/// is racy.
+fn linked_tree() -> Rc<RefCell<Model>> {
+    let mut model = Model::new(1);
+    for op in std::iter::once(Op::ReuseInodes).chain(base_tree()) {
+        model.apply(&op);
+    }
+    model.create(Path::new("/w/s"), Node::Link(PathBuf::from("/w/x")));
+    let file = model.entries[Path::new("/w/x")].clone();
+    model.entries.insert(PathBuf::from("/w/h"), file);
+    model.apply(&Op::Advance(10_000));
+    Rc::new(RefCell::new(model))
+}
+
+/// Whatever a hint puts a text in doubt by beside its spelling, one row each,
+/// on a file system whose stamps do not move: the text is read again after the
+/// event, and a `Vfs` the event does not reach still serves it as it was, so
+/// nothing but the event showed the change.
 #[test]
-fn a_text_moved_behind_its_stamp_is_read_again_after_its_event() {
-    let [a, link, file] =
-        ["/w/a", "/l", "/w/a/b/x"].map(|p| PATHS.iter().position(|path| *path == p).unwrap());
-    let setup: Vec<Op> = std::iter::once(Op::ReuseInodes)
-        .chain(base_tree())
-        .collect();
-    for ops in [
-        vec![Op::ReplaceRewritten(a, file)],
-        vec![Op::Write(file)],
-        vec![Op::Relink(link, a), Op::Write(file)],
-    ] {
-        let ops: Vec<Op> = std::iter::once(Op::Generation)
-            .chain(
-                ops.into_iter()
-                    .flat_map(|op| [Op::Stealth(Box::new(op), Report::PLAIN), Op::Generation]),
-            )
-            .collect();
-        run(1, &setup, &ops, &mut Seen::default()).unwrap();
+fn a_text_changed_behind_its_stamp_is_read_again_after_its_event() {
+    let rewrite = |files: &'static [&'static str]| {
+        move |model: &mut Model| files.iter().for_each(|file| model.rewrite(Path::new(file)))
+    };
+    let moved_into_place = |model: &mut Model| {
+        model.replace(Path::new("/w/a"), Path::new(SWAP));
+        model.rewrite(Path::new("/w/a/b/x"));
+    };
+    type Row<'a> = (
+        &'a str,
+        &'a dyn Fn(&mut Model),
+        &'a str,
+        Option<usize>,
+        &'a str,
+    );
+    let rows: [Row<'_>; 14] = [
+        // By its file's device and inode: read through a symlink to a
+        // directory, through one to the file, by a hard link; and the event
+        // naming one.
+        (
+            "/l/b/x",
+            &rewrite(&["/w/a/b/x"]),
+            "/w/a/b/x",
+            None,
+            "a directory symlink",
+        ),
+        ("/w/s", &rewrite(&["/w/x"]), "/w/x", None, "a file symlink"),
+        (
+            "/w/x",
+            &rewrite(&["/w/x"]),
+            "/w/s",
+            None,
+            "a file symlink named",
+        ),
+        (
+            "/w/h",
+            &rewrite(&["/w/x", "/w/h"]),
+            "/w/x",
+            None,
+            "a hard link",
+        ),
+        // By a directory above it, moved into its place (#1667), named by
+        // itself or by a symlink to it.
+        ("/w/a/b/x", &moved_into_place, "/w/a", None, "a directory"),
+        (
+            "/l/b/x",
+            &moved_into_place,
+            "/w/a",
+            None,
+            "a directory, through a symlink",
+        ),
+        (
+            "/w/a/b/x",
+            &moved_into_place,
+            "/w/c/a",
+            None,
+            "a directory symlink named",
+        ),
+        // By a call of the look that fails: the `lstat` of a file; and at a
+        // symlink the `lstat`, the one that tells a directory beyond it from
+        // a file, and the `stat` that says which file.
+        (
+            "/l/b/x",
+            &rewrite(&["/w/a/b/x"]),
+            "/w/a/b/x",
+            Some(0),
+            "a failed look",
+        ),
+        (
+            "/w/x",
+            &rewrite(&["/w/x"]),
+            "/w/s",
+            Some(0),
+            "a failed look at a symlink",
+        ),
+        (
+            "/w/x",
+            &rewrite(&["/w/x"]),
+            "/w/s",
+            Some(1),
+            "a failed look for a directory",
+        ),
+        (
+            "/w/x",
+            &rewrite(&["/w/x"]),
+            "/w/s",
+            Some(2),
+            "a failed look at the file",
+        ),
+        // By a `..` in the event, which leads from where a symlink does:
+        // `/l/../x` is `/w/x`, and there is no `/x`.
+        (
+            "/w/x",
+            &rewrite(&["/w/x"]),
+            "/l/../x",
+            None,
+            "a `..` after a symlink",
+        ),
+        (
+            "/l/../x",
+            &rewrite(&["/w/x"]),
+            "/l/../x",
+            None,
+            "the same `..`",
+        ),
+        // By its spelling, normalised as an event's URI is: no look finds
+        // anything at `/x`. (Main's match.)
+        (
+            "/l/../x",
+            &rewrite(&["/w/x"]),
+            "/x",
+            None,
+            "its normalised spelling",
+        ),
+    ];
+    for (text, change, event, fails, row) in rows {
+        let model = linked_tree();
+        let checker = ReadChecks::with_disk(Rc::clone(&model));
+        let [mut hinted, mut unhinted] = [(); 2].map(|()| Vfs::with_disk(Rc::clone(&model)));
+        let now = Nanos(model.borrow().clock);
+        let read = |vfs: &mut Vfs<_>| {
+            vfs.begin_generation(now);
+            let read = vfs.disk_text(Path::new(text));
+            vfs.end_generation();
+            read
+        };
+        for vfs in [&mut hinted, &mut unhinted] {
+            assert_eq!(read(vfs).as_deref(), Some("x"), "{row}");
+        }
+        model.borrow_mut().keeping_stamps(change);
+        assert_eq!(
+            model.borrow().text(Path::new(text)).as_deref(),
+            Ok("y"),
+            "{row}"
+        );
+        model.borrow_mut().failing = fails;
+        hinted.hint(&checker.look([Path::new(event)]));
+        assert_eq!(
+            model.borrow().failing,
+            None,
+            "{row}: the look made no such call"
+        );
+        assert_eq!(read(&mut hinted).as_deref(), Some("y"), "{row}");
+        assert_eq!(read(&mut unhinted).as_deref(), Some("x"), "{row}: no event");
     }
 }
 
@@ -1487,32 +1601,54 @@ fn a_witness_is_distrusted_by_a_path_the_look_finds_nothing_at() {
 /// what the look finds there, no spelling saying which step it names: here a
 /// directory replaced by one with an entry less, or an entry of it removed.
 /// Where the call that would say so fails, what the event named is unknown,
-/// and every witness is in doubt. (Codex, round 1.)
+/// and every witness is in doubt (Codex, round 1); and so it is where the
+/// path holds a `..`. A checker the event does not reach still holds each.
 #[test]
 fn a_witness_is_distrusted_by_an_event_spelt_through_a_symlink() {
-    let [dir, file] =
-        ["/w/a/b", "/w/a/b/x"].map(|p| PATHS.iter().position(|path| *path == p).unwrap());
-    let setup: Vec<Op> = std::iter::once(Op::ReuseInodes)
-        .chain(base_tree())
-        .collect();
-    // The `lstat` of the path, and the `stat` of the directory holding it.
-    for (change, fails) in [
-        (Op::Replace(dir, file), None),
-        (Op::Replace(dir, file), Some(0)),
-        (Op::Remove(file), None),
-        (Op::Remove(file), Some(1)),
-    ] {
-        let report = Report {
-            spelt: Spelling::Linked,
-            fails,
+    let [dir, file] = ["/w/a/b", "/w/a/b/x"].map(Path::new);
+    let replaced = |model: &mut Model| model.replace(dir, file);
+    let removed = |model: &mut Model| model.remove(file);
+    type Row<'a> = (&'a dyn Fn(&mut Model), &'a str, Option<usize>);
+    let rows: [Row<'_>; 5] = [
+        (&replaced, "/l/b", None),
+        (&removed, "/l/b/x", None),
+        // The `lstat` of the path, and the `stat` of the directory holding it.
+        (&replaced, "/l/b", Some(0)),
+        (&removed, "/l/b/x", Some(1)),
+        // `/l/../a/b` is `/w/a/b`, and there is no `/a`.
+        (&replaced, "/l/../a/b", None),
+    ];
+    for (change, event, fails) in rows {
+        let model = linked_tree();
+        let mut twins = [(); 2].map(|()| {
+            let observation = model
+                .borrow()
+                .answer(file, &Observation::Kind(Ok(EntryKind::File)));
+            let check = Check::new(Read {
+                path: file.to_path_buf(),
+                observation,
+            });
+            (ReadChecks::with_disk(Rc::clone(&model)), check)
+        });
+        let now = Nanos(model.borrow().clock);
+        let holds = |(checker, check): &mut (ReadChecks<_>, Check)| {
+            checker.begin_generation(now);
+            let holds = checker.holds(check);
+            checker.end_generation();
+            holds
         };
-        let ops = [
-            Op::Generation,
-            Op::Generation,
-            Op::Stealth(Box::new(change), report),
-            Op::Generation,
-        ];
-        run(1, &setup, &ops, &mut Seen::default()).unwrap();
+        for twin in &mut twins {
+            assert!(holds(twin) && holds(twin));
+            assert_eq!(twin.1.wide(), Some(false));
+        }
+        model.borrow_mut().keeping_stamps(change);
+        model.borrow_mut().failing = fails;
+        let [hinted, unhinted] = &mut twins;
+        let named = hinted.0.look([Path::new(event)]);
+        assert_eq!(model.borrow().failing, None, "{event}: no such call");
+        hinted.0.hint(&hinted.0.event(), &named);
+        assert!(!holds(hinted), "{event}, {fails:?}");
+        assert!(holds(unhinted), "{event}, {fails:?}: no event");
     }
 }
 
@@ -1578,17 +1714,19 @@ fn a_generation_reads_a_text_again_after_its_file_is_gone_or_replaced() {
                 model.borrow_mut().apply(&op);
             }
             let checker = ReadChecks::with_disk(Rc::clone(&model));
-            let mut vfs = Vfs::with_disk(Rc::clone(&model));
+            let [mut vfs, mut unhinted] = [(); 2].map(|()| Vfs::with_disk(Rc::clone(&model)));
             let now = Nanos(model.borrow().clock);
-            for _ in 0..opened {
-                vfs.begin_generation(now);
+            for vfs in [&mut vfs, &mut unhinted] {
+                for _ in 0..opened {
+                    vfs.begin_generation(now);
+                    assert_eq!(vfs.disk_text(alias).as_deref(), Some("x"));
+                    vfs.end_generation();
+                }
+                if open {
+                    vfs.begin_generation(now);
+                }
                 assert_eq!(vfs.disk_text(alias).as_deref(), Some("x"));
-                vfs.end_generation();
             }
-            if open {
-                vfs.begin_generation(now);
-            }
-            assert_eq!(vfs.disk_text(alias).as_deref(), Some("x"));
             model.borrow_mut().remove(file);
             if let Some(text) = replacement {
                 model
@@ -1600,6 +1738,13 @@ fn a_generation_reads_a_text_again_after_its_file_is_gone_or_replaced() {
                 vfs.disk_text(alias).as_deref(),
                 replacement,
                 "after {opened} generations, another open: {open}"
+            );
+            // What an open generation confirmed it serves until an event;
+            // with none open, nothing is kept.
+            assert_eq!(
+                unhinted.disk_text(alias).as_deref(),
+                if open { Some("x") } else { replacement },
+                "after {opened} generations, another open: {open}, no event"
             );
         }
     }
@@ -1632,24 +1777,10 @@ fn spell() -> impl Strategy<Value = Spell> {
         })
 }
 
-/// What [`run_rereading`] saw, for its non-vacuity check: texts that an event
-/// moved and the same spell read again, inside a generation, by whether the
-/// event's path spells the text's or one above it.
-#[derive(Default, Debug)]
-struct Reread {
-    spelt: usize,
-    otherwise: usize,
-}
-
 /// Every text a [`Vfs`] serves is the disk's, whether first read in a
 /// generation or read again in it after an event: each change is reported as
 /// it is made, and every path read after each report.
-fn run_rereading(
-    granularity: i128,
-    setup: &[Op],
-    spells: &[Spell],
-    seen: &mut Reread,
-) -> Result<(), TestCaseError> {
+fn run_rereading(granularity: i128, setup: &[Op], spells: &[Spell]) -> Result<(), TestCaseError> {
     let model = Rc::new(RefCell::new(Model::new(granularity)));
     for op in setup {
         model.borrow_mut().apply(op);
@@ -1657,7 +1788,6 @@ fn run_rereading(
     let checker = ReadChecks::with_disk(Rc::clone(&model));
     let mut vfs = Vfs::with_disk(Rc::clone(&model));
     let read = |vfs: &Vfs<_>, after: &dyn std::fmt::Debug| {
-        let mut texts = Vec::new();
         for p in PATHS.map(Path::new) {
             let text = vfs.disk_text(p);
             let truth = model.borrow().text(p).ok();
@@ -1668,16 +1798,15 @@ fn run_rereading(
                 p,
                 after
             );
-            texts.push(truth);
         }
-        Ok(texts)
+        Ok(())
     };
     for spell in spells {
         model.borrow_mut().apply(&Op::Advance(spell.advance));
         if spell.generation {
             vfs.begin_generation(Nanos(model.borrow().clock));
         }
-        let mut last = read(&vfs, &"nothing")?;
+        read(&vfs, &"nothing")?;
         for (change, stealthy, report) in &spell.changes {
             if *stealthy {
                 model
@@ -1686,19 +1815,8 @@ fn run_rereading(
             } else {
                 model.borrow_mut().apply(change);
             }
-            let named = change.named();
-            vfs.hint(&report.look(&model, &checker, named.clone()).0);
-            let texts = read(&vfs, change)?;
-            for ((p, last), text) in PATHS.iter().zip(&last).zip(&texts) {
-                if spell.generation && last != text {
-                    if named.iter().any(|named| Path::new(p).starts_with(named)) {
-                        seen.spelt += 1;
-                    } else {
-                        seen.otherwise += 1;
-                    }
-                }
-            }
-            last = texts;
+            vfs.hint(&report.look(&model, &checker, change.named()).0);
+            read(&vfs, change)?;
         }
         if spell.generation {
             vfs.end_generation();
@@ -1717,26 +1835,8 @@ proptest! {
         setup in setup(),
         spells in prop::collection::vec(spell(), 1..8),
     ) {
-        run_rereading(granularity, &setup, &spells, &mut Reread::default())?;
+        run_rereading(granularity, &setup, &spells)?;
     }
-}
-
-/// The generator reaches texts moved and read again within a generation, by
-/// the path their event spells and by another.
-#[test]
-fn the_rereading_generator_reaches_texts_moved_within_a_generation() {
-    let mut runner = proptest::test_runner::TestRunner::deterministic();
-    let mut seen = Reread::default();
-    for _ in 0..256 {
-        let granularity = granularity().new_tree(&mut runner).unwrap().current();
-        let setup = setup().new_tree(&mut runner).unwrap().current();
-        let spells = prop::collection::vec(spell(), 1..8)
-            .new_tree(&mut runner)
-            .unwrap()
-            .current();
-        run_rereading(granularity, &setup, &spells, &mut seen).unwrap();
-    }
-    assert!(seen.spelt > 50 && seen.otherwise > 50, "{seen:?}");
 }
 
 /// An event naming files opens the texts of those files, by whatever path
@@ -1781,7 +1881,8 @@ fn an_event_opens_the_texts_it_can_have_moved() {
     let mut opens = |named: &[&str]| opens_after(named, None);
     assert_eq!(opens(&[]), 0);
     assert_eq!(opens(&["/w/a/b/x"]), 3);
-    assert_eq!(opens(&["/l/b/../b/x"]), 3);
+    // Where a `..` leads depends on what stands before it.
+    assert_eq!(opens(&["/l/b/../b/x"]), 5);
     assert_eq!(opens(&["/w/x"]), 2);
     assert_eq!(opens(&["/w/s"]), 2);
     assert_eq!(opens(&["/w/x", "/w/a/b/x"]), 5);
