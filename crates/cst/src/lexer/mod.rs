@@ -26,6 +26,7 @@ pub(crate) mod ident;
 pub mod interp;
 mod kind;
 mod numeric;
+pub(crate) use numeric::is_decimal_digit;
 pub use numeric::is_malformed_numeric;
 #[cfg(test)]
 mod tests;
@@ -424,8 +425,8 @@ pub enum Token<'a> {
 
     // ---- numeric literals ---------------------------------------------------
     // Logos finds where a numeric literal starts, as an `Int` over a run of
-    // ASCII digits; the driver ([`interp::InterpDriver`]) then reads the whole
-    // lexeme from there with `numeric::scan_numeric`, FCS's longest match
+    // `lex.fsl` `digit`s (`\Nd`, BMP only); the driver
+    // ([`interp::InterpDriver`]) then reads the whole lexeme from there with `numeric::scan_numeric`, FCS's longest match
     // over `lex.fsl`'s numeric rules, and emits the variant below it lexes to.
     // So no other numeric variant has a regex.
     /// `0xCAFEBABE`, `0b1010`, `0o755` (`xint`).
@@ -460,7 +461,7 @@ pub enum Token<'a> {
 
     /// Bare decimal integer (`int`). Logos's match is where every numeric
     /// literal starts (see above); the driver replaces it with the lexeme.
-    #[regex(r"[0-9]+")]
+    #[regex(r"[\p{Nd}&&\x{0}-\x{FFFF}]+")]
     Int(&'a str),
 
     /// FCS's malformed numeric literal: a numeric literal glued to identifier

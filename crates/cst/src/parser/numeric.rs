@@ -3,6 +3,7 @@
 //! numeric token to its `*_LIT` [`SyntaxKind`]. Split out of `parser/mod.rs`;
 //! every entry is a pure function over the literal's source text.
 
+use crate::lexer::is_decimal_digit;
 use crate::syntax::SyntaxKind;
 
 /// `true` if every `_` in `text` is flanked on both sides by a character
@@ -55,7 +56,7 @@ pub(super) fn separators_well_placed(text: &str, is_digit: impl Fn(char) -> bool
 /// never rescues.
 pub(super) fn validate_decimal_int(text: &str) -> Result<(), DecimalIntError> {
     let (minus, body) = split_fold_sign(text);
-    if !separators_well_placed(body, |c| c.is_ascii_digit()) {
+    if !separators_well_placed(body, is_decimal_digit) {
         return Err(DecimalIntError::Malformed);
     }
     let cleaned: String = body.chars().filter(|c| *c != '_').collect();
@@ -112,7 +113,7 @@ pub(super) fn float32_body_parses(text: &str) -> bool {
         return false;
     }
     let body = &text[..text.len() - 1];
-    if !separators_well_placed(body, |c| c.is_ascii_digit()) {
+    if !separators_well_placed(body, is_decimal_digit) {
         return false;
     }
     let cleaned: String = body.chars().filter(|c| *c != '_').collect();
@@ -302,7 +303,7 @@ pub(super) fn classify_int_suffixed(text: &str) -> Result<SyntaxKind, IntSuffixe
     // The magnitude is non-negative; a `u64` body is enough for every typed
     // width — including `UInt64`'s `u64::MAX`. Numbers above that overflow
     // u64 parsing and surface as `OutOfRange`.
-    if !separators_well_placed(body, |c| c.is_ascii_digit()) {
+    if !separators_well_placed(body, is_decimal_digit) {
         return Err(IntSuffixedError::OutOfRange);
     }
     let cleaned: String = body.chars().filter(|c| *c != '_').collect();

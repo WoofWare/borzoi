@@ -3028,7 +3028,7 @@ impl<'src> Parser<'src> {
                 // parser checks separator placement and then defers to
                 // `f64::from_str` on the cleaned text for the value-range
                 // verdict.
-                if !separators_well_placed(text, |c| c.is_ascii_digit())
+                if !separators_well_placed(text, is_decimal_digit)
                     || text
                         .chars()
                         .filter(|c| *c != '_')
@@ -3194,7 +3194,7 @@ impl<'src> Parser<'src> {
                 // separators to sit between digits; check that, since our
                 // lexer is more permissive.
                 let body = &text[..text.len() - 1];
-                if !separators_well_placed(body, |c| c.is_ascii_digit()) {
+                if !separators_well_placed(body, is_decimal_digit) {
                     self.errors.push(ParseError {
                         message: format!("invalid bignum literal {text:?}"),
                         span,
@@ -3205,13 +3205,15 @@ impl<'src> Parser<'src> {
             Some((Ok(FilteredToken::Raw(Token::Decimal(text))), span)) => {
                 // `SynConst.Decimal` — lex.fsl:489-497 strips the trailing
                 // `m`/`M`, removes `_`, then `System.Decimal.Parse(...)` with
-                // `AllowExponent | Number` under `InvariantCulture`. FCS's
-                // float regex requires `_` between digits only; check that
-                // here (our lexer regex over-accepts `1_.5m` and similar).
-                // Out-of-range values (FS1154 `lexOutsideDecimal`) belong
-                // to the diagnostic phase.
+                // `AllowExponent | Number` under `InvariantCulture`, which
+                // reads ASCII digits only: a non-ASCII `\Nd` digit, which the
+                // lexer's `digit` takes, fails it (FS1154 `lexOutsideDecimal`).
+                // FCS's float regex requires `_` between digits only; check
+                // that here too (our lexer regex over-accepts `1_.5m` and
+                // similar). Out-of-range ASCII values (also FS1154) belong to
+                // the diagnostic phase.
                 let body = &text[..text.len() - 1];
-                if !separators_well_placed(body, |c| c.is_ascii_digit()) {
+                if !text.is_ascii() || !separators_well_placed(body, is_decimal_digit) {
                     self.errors.push(ParseError {
                         message: format!("invalid decimal literal {text:?}"),
                         span,

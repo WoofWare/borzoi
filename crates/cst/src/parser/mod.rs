@@ -42,7 +42,7 @@ use std::ops::{Range, RangeInclusive};
 
 use crate::directives::{PreprocError, Preprocessed, TriviaToken};
 use crate::language_version::{FcsEffect, LanguageFeature, LanguageVersion};
-use crate::lexer::{LexError, Token, TokenKind};
+use crate::lexer::{LexError, Token, TokenKind, is_decimal_digit};
 use crate::lexfilter::{
     ContextPush, FilteredToken, OffsideDiagnostic, OffsideSeverity, Virtual, filter_collect,
 };
