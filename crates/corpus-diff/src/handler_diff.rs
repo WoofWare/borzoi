@@ -47,7 +47,9 @@
 //!   FCS — ending where FCS's use ends and within it, since FCS spans `A.b`
 //!   from `A` where the handler marks `b` — and no location twice. A refusal
 //!   with `RequestFailed` is a decline (`grade_error`); every other protocol
-//!   error, and any error to definition or hover, is a divergence.
+//!   error, and any error to definition or hover, is a divergence. Asked with
+//!   the declaration, a list holds the target's own range, so `null` or an
+//!   empty list is a divergence too: the server refuses where it has none.
 //! - **the comparator's word**: where the comparator matched a record in the
 //!   project, go-to-definition at its last character serves that match. If it
 //!   did not, the comparator would be grading an answer no user is shown.
@@ -240,8 +242,8 @@ impl Expectation {
 /// What a probe's answer came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Outcome {
-    /// Nothing: `null`, an empty list, or a references request refused with
-    /// `RequestFailed` (`grade_error`).
+    /// Nothing: definition's `null` or empty list, hover's `null`, or a
+    /// references request refused with `RequestFailed` (`grade_error`).
     Declined,
     /// definition: FCS's declaration.
     Located,
@@ -733,12 +735,7 @@ fn run_copy(
                             ),
                             Handler::References => {
                                 grade_references(copy, u, &value).map(|(outcome, locations)| {
-                                    if locations.is_empty()
-                                        || same_as_first_answer(
-                                            &mut references_by_symbol,
-                                            u,
-                                            locations,
-                                        )
+                                    if same_as_first_answer(&mut references_by_symbol, u, locations)
                                     {
                                         outcome
                                     } else {
@@ -1299,8 +1296,14 @@ fn grade_references(
     value: &Value,
 ) -> Result<(Outcome, BTreeSet<Located>), String> {
     let locations = read_locations(copy, value)?;
+    // The server refuses where it has no list; `null`, or an empty list asked
+    // for with the declaration, which holds the target's own range, reads as
+    // "no uses" and is wrong.
     if locations.is_empty() {
-        return Ok((Outcome::Declined, BTreeSet::new()));
+        return Err(format!(
+            "references answered {value} with the declaration, where it refuses when it \
+             has no list"
+        ));
     }
     let id = symbol_id(u);
     let mut seen = BTreeSet::new();
@@ -2057,6 +2060,45 @@ mod tests {
         assert!(same_as_first_answer(&mut first_answers, one, only(one)));
         assert!(same_as_first_answer(&mut first_answers, two, only(two)));
         assert_eq!(first_answers.len(), 2);
+    }
+
+    /// A references answer of `null` or `[]`, asked with the declaration, is
+    /// wrong: the server refuses where it has no list.
+    #[test]
+    fn an_empty_references_answer_is_wrong() {
+        let path = PathBuf::from("/p/A.fs");
+        let text = "let x = 1\n";
+        let u = ProjectUse {
+            name: "x".to_string(),
+            logical_name: None,
+            xml_doc_sig: None,
+            value: None,
+            start: 4,
+            end: 5,
+            is_from_definition: false,
+            is_compiler_generated: false,
+            decl: UseDecl::Unlocated,
+            symbol_kind: None,
+            assembly: None,
+            full_name: None,
+            declaring: None,
+            generic_arity: None,
+            is_constructor: false,
+        };
+        let fcs = [FileUses {
+            in_no_file: std::sync::Arc::default(),
+            path: path.clone(),
+            diagnostics: Vec::new(),
+            uses: vec![u.clone()],
+        }];
+        let paths = [path];
+        let copy = Copy::new(Variant::Plain, &paths, vec![Arc::from(text)], &fcs);
+        for empty in [json!([]), Value::Null] {
+            assert!(
+                grade_references(&copy, &u, &empty).is_err(),
+                "{empty} is graded as a decline"
+            );
+        }
     }
 
     /// Grade `body` as the hover over all of `text`'s one-line source, for a

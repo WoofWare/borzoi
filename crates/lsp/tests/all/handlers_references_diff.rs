@@ -159,7 +159,7 @@ fn check_answer(
     target: &Target,
     include_declaration: bool,
     coverage: &mut Coverage,
-) -> BTreeSet<Span> {
+) -> Result<BTreeSet<Span>, String> {
     let cursor_source = source_for(sources, &target.cursor_file);
     let cursor_uri = Uri::from_file_path(&target.cursor_file).unwrap();
     let locations = references::handle(
@@ -170,17 +170,20 @@ fn check_answer(
             target.cursor_start,
             include_declaration,
         ),
-    )
-    // The server sends `[]` where the handler has no list (the buffer is open,
-    // so the reason is never that its text is missing).
-    .unwrap_or_else(|why| {
-        assert_ne!(
-            why,
-            references::UsesUnknown::NoText,
-            "the queried buffer is open"
-        );
-        Vec::new()
-    });
+    );
+    // The server refuses the request wherever the handler has no list (the
+    // buffer is open, so the reason is never that its text is missing).
+    let locations = match locations {
+        Ok(locations) => locations,
+        Err(why) => {
+            assert_ne!(
+                why,
+                references::UsesUnknown::NoText,
+                "the queried buffer is open"
+            );
+            return Err(why.refusal());
+        }
+    };
 
     let mut answered = BTreeSet::new();
     for location in &locations {
@@ -232,7 +235,7 @@ fn check_answer(
             target.key
         );
     }
-    answered
+    Ok(answered)
 }
 
 /// A location: file and byte range.
@@ -300,8 +303,6 @@ const EXPECTED_DECLINED: &[&str] = &[
 /// `<name> <file>:<line>:<col>` of the declaration, sorted. Each is an answer
 /// that reads as "unused" and is false.
 const FALSE_EMPTY: &[&str] = &[
-    // A module: the resolver records no use of one.
-    "Library Library.fs:1:8",
     // Its only use is the qualified path `Library.add`, which the resolver
     // defers.
     "add Library.fs:5:5",
@@ -409,8 +410,10 @@ let b = not (viaCallee = 2)
     // reports a use of them.
     let mut false_empty: Vec<String> = Vec::new();
     for target in &targets {
+        // A refusal lists nothing.
         let with_declaration =
-            check_answer(&mut state, &sources, &fcs, target, true, &mut coverage);
+            check_answer(&mut state, &sources, &fcs, target, true, &mut coverage)
+                .unwrap_or_default();
         let oracle = fcs_uses_of(&fcs, &target.key);
         for span in oracle.difference(&with_declaration) {
             declined.push(format!(
@@ -419,8 +422,8 @@ let b = not (viaCallee = 2)
                 target.key.name
             ));
         }
-        let without_declaration =
-            check_answer(&mut state, &sources, &fcs, target, false, &mut coverage);
+        let without_answer = check_answer(&mut state, &sources, &fcs, target, false, &mut coverage);
+        let without_declaration = without_answer.clone().unwrap_or_default();
         if !with_declaration.is_empty() {
             coverage.answered_targets += 1;
             assert!(
@@ -436,7 +439,8 @@ let b = not (viaCallee = 2)
                     && !u.is_from_definition
             })
         });
-        if without_declaration.is_empty() && used {
+        // A refusal is not an empty list: it does not read as "no uses".
+        if matches!(&without_answer, Ok(spans) if spans.is_empty()) && used {
             false_empty.push(format!(
                 "{} {}",
                 target.key.name,
@@ -480,7 +484,9 @@ let b = not (viaCallee = 2)
                 true,
                 // The floors below are about the definition-site queries.
                 &mut Coverage::default(),
-            );
+            )
+            // A refusal lists nothing.
+            .unwrap_or_default();
             if from_use.is_empty() {
                 declined.push(format!(
                     "{} {} (from this use)",

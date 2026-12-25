@@ -411,16 +411,6 @@ fn qualified_equality_operand_is_not_an_argument_label() {
     );
 }
 
-#[test]
-fn missing_buffer_returns_none() {
-    // No buffer for the URI: the handler says so, and the JSON-RPC layer
-    // serialises this as null.
-    let mut state = crate::common::state();
-    let uri = Uri::parse("inmemory:///Missing.fs").unwrap();
-    let resp = references::handle(&mut state, params(&uri, 0, 0, true));
-    assert_eq!(resp, Err(references::UsesUnknown::NoText));
-}
-
 /// A cursor on a name the analyzer did not identify has no list: the
 /// handler says why, with the reason hover explains there.
 #[test]

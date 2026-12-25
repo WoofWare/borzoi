@@ -7,7 +7,8 @@
 //! references with the declaration and without it. Each answer is put in a
 //! class: hover describes a symbol, shows only an expression's type,
 //! explains why there is no definition, or is silent; references is `null`,
-//! `[]`, a list, refused with hover's reason, or refused otherwise. Runs of
+//! `[]`, a list, refused with hover's reason, refused with one of the
+//! handler's own reasons (named, never quoted), or refused otherwise. Runs of
 //! bytes with the same three classes are one line of
 //! `tests/manifests/references_refusals.txt`, which pins them exactly.
 //!
@@ -317,8 +318,21 @@ enum ReferencesClass {
     List,
     /// `RequestFailed`, its message ending with what hover explains there.
     RefusedWithHoversReason,
+    /// `RequestFailed` with the message of one of the handler's own reasons.
+    Refused(&'static str),
     /// `RequestFailed` otherwise.
     RefusedOtherwise,
+}
+
+/// The handler's own reasons, beside hover's, by the name a manifest line
+/// gives them.
+fn own_reasons() -> Vec<(&'static str, UsesUnknown)> {
+    vec![
+        ("no name", UsesUnknown::NoName),
+        ("no text", UsesUnknown::NoText),
+        ("undecided defines", UsesUnknown::UndecidedDefines),
+        ("not analysed", UsesUnknown::NotAnalysed),
+    ]
 }
 
 impl ReferencesClass {
@@ -335,22 +349,40 @@ impl ReferencesClass {
                     "references refused with another code: {message}"
                 );
                 match hover {
-                    HoverClass::Explains(reason) if message.ends_with(reason.as_str()) => {
+                    HoverClass::Explains(reason)
+                        if message == format!("{}\n\n{reason}", references::UNIDENTIFIED) =>
+                    {
                         ReferencesClass::RefusedWithHoversReason
                     }
-                    _ => ReferencesClass::RefusedOtherwise,
+                    _ => {
+                        // A name hover does not explain is refused as one the
+                        // analyzer could not identify only where hover shows
+                        // an expression's type over a served deferral.
+                        assert!(
+                            !message.starts_with(references::UNIDENTIFIED)
+                                || matches!(hover, HoverClass::TypeOnly),
+                            "refused as an unidentified name beside {hover:?}: {message}"
+                        );
+                        own_reasons()
+                            .into_iter()
+                            .find(|(_, why)| why.refusal() == message)
+                            .map_or(ReferencesClass::RefusedOtherwise, |(name, _)| {
+                                ReferencesClass::Refused(name)
+                            })
+                    }
                 }
             }
         }
     }
 
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            ReferencesClass::Null => "null",
-            ReferencesClass::Empty => "[]",
-            ReferencesClass::List => "list",
-            ReferencesClass::RefusedWithHoversReason => "refused with hover's reason",
-            ReferencesClass::RefusedOtherwise => "refused otherwise",
+            ReferencesClass::Null => "null".to_string(),
+            ReferencesClass::Empty => "[]".to_string(),
+            ReferencesClass::List => "list".to_string(),
+            ReferencesClass::RefusedWithHoversReason => "refused with hover's reason".to_string(),
+            ReferencesClass::Refused(name) => format!("refused: {name}"),
+            ReferencesClass::RefusedOtherwise => "refused otherwise".to_string(),
         }
     }
 }
@@ -431,7 +463,7 @@ impl Answers {
 
     /// The classes, as a manifest line shows them: hover's class, without
     /// its explanation's text.
-    fn labels(&self) -> (&'static str, &'static str, &'static str) {
+    fn labels(&self) -> (&'static str, String, String) {
         (
             self.hover.label(),
             self.with_declaration.label(),
@@ -496,6 +528,37 @@ fn at(needle: &str, offset: usize) -> usize {
         + offset
 }
 
+/// Where there is no identifier and nothing recorded, or no document, the
+/// server refuses with a sentence of its own; a cursor at the end of a name
+/// is served the name.
+#[test]
+fn a_blank_and_an_unopened_document_are_refused() {
+    let mut state = crate::common::state();
+    let uri: Uri = "inmemory:///Blank.fs".parse().unwrap();
+    state.docs.insert(uri.clone(), "let x = 1\n".to_string());
+    let ask = |state: &mut State, uri: &Uri, character: u32| {
+        respond(
+            state,
+            References::METHOD,
+            json!({
+                "textDocument": { "uri": uri.as_str() },
+                "position": { "line": 0, "character": character },
+                "context": { "includeDeclaration": true },
+            }),
+        )
+    };
+    let refused =
+        |why: UsesUnknown| Err((lsp_server::ErrorCode::RequestFailed as i32, why.refusal()));
+    // The space after `let`.
+    assert_eq!(ask(&mut state, &uri, 3), refused(UsesUnknown::NoName));
+    // The space before `=`: a name's range includes its end.
+    assert!(
+        matches!(ask(&mut state, &uri, 5), Ok(Value::Array(locations)) if !locations.is_empty())
+    );
+    let unopened: Uri = "inmemory:///Unopened.fs".parse().unwrap();
+    assert_eq!(ask(&mut state, &unopened, 0), refused(UsesUnknown::NoText));
+}
+
 #[test]
 fn references_beside_hover_at_every_cursor_of_every_situation() {
     let mut lines = Vec::new();
@@ -554,24 +617,61 @@ fn references_beside_hover_at_every_cursor_of_every_situation() {
         };
         (class, answers.hover.clone())
     };
-    // `Length` in no project: hover explains, references answers `[]`
-    // (FCS binds `String.Length` there and has a use under the cursor).
+    // Wherever hover explains, references refuses with hover's reason, in
+    // both declaration modes.
+    let unrefused: Vec<String> = by_situation
+        .iter()
+        .flat_map(|(situation, cursors)| cursors.iter().map(move |c| (situation, c)))
+        .filter(|(_, (_, _, a))| matches!(a.hover, HoverClass::Explains(_)))
+        .filter(|(_, (_, _, a))| {
+            [a.with_declaration, a.without_declaration]
+                != [ReferencesClass::RefusedWithHoversReason; 2]
+        })
+        .map(|(situation, (file, byte, a))| format!("{situation:?}, {file} at {byte}: {a:?}"))
+        .collect();
+    assert!(unrefused.is_empty(), "{}", unrefused.join("\n"));
+    // `Length` in no project: hover explains, and references refuses with
+    // its reason (FCS binds `String.Length` there and has a use under the
+    // cursor, so `[]` would be false).
     let length = empty_beside(Situation::NoProject, at("Length", 0), true);
     assert!(
-        matches!(length, (ReferencesClass::Empty, HoverClass::Explains(_))),
+        matches!(
+            length,
+            (
+                ReferencesClass::RefusedWithHoversReason,
+                HoverClass::Explains(_)
+            )
+        ),
         "{length:?}"
     );
-    // A deferral (`nowhere`), whitespace, a byte where hover shows only a
-    // type (the literal `1` of `unusedPublic`), and an unrecorded identifier
-    // (the named argument `used` of `C.M`).
-    for (what, byte) in [
-        ("an unbound name", at("nowhere", 0)),
-        ("whitespace", at("let e", 3)),
-        ("a byte where hover shows only a type", at("= 1\n", 2)),
-        ("an unrecorded identifier", at("C.M(used", 4)),
+    // A deferral (`nowhere`) and an unrecorded identifier (the named
+    // argument `used` of `C.M`) are refused with hover's reason; whitespace,
+    // and a byte where hover shows only a type (the literal `1` of
+    // `unusedPublic`), are refused with their own.
+    for (what, byte, expected) in [
+        (
+            "an unbound name",
+            at("nowhere", 0),
+            ReferencesClass::RefusedWithHoversReason,
+        ),
+        (
+            "an unrecorded identifier",
+            at("C.M(used", 4),
+            ReferencesClass::RefusedWithHoversReason,
+        ),
+        (
+            "whitespace",
+            at("let e", 3),
+            ReferencesClass::Refused("no name"),
+        ),
+        (
+            "a byte where hover shows only a type",
+            at("= 1\n", 2),
+            ReferencesClass::Refused("no name"),
+        ),
     ] {
         let (class, _) = empty_beside(Situation::NoProject, byte, true);
-        assert_eq!(class, ReferencesClass::Empty, "{what}");
+        assert_eq!(class, expected, "{what}");
     }
     assert!(
         matches!(
@@ -584,7 +684,11 @@ fn references_beside_hover_at_every_cursor_of_every_situation() {
     // does not evaluate, and `Inner` in the signature file, the last two
     // with the declaration left out.
     let (undecided, _) = empty_beside(Situation::UndecidedDefines, at("let used", 4), true);
-    assert_eq!(undecided, ReferencesClass::Empty, "undecided #if symbols");
+    assert_eq!(
+        undecided,
+        ReferencesClass::Refused("undecided defines"),
+        "undecided #if symbols"
+    );
     let (unused, _) = empty_beside(Situation::NotEvaluating, at("unusedPublic", 0), false);
     assert_eq!(unused, ReferencesClass::Empty, "unusedPublic");
     let inner = answers(
@@ -593,7 +697,28 @@ fn references_beside_hover_at_every_cursor_of_every_situation() {
         SIGNATURE.find("Inner").unwrap(),
     );
     assert_eq!(inner.without_declaration, ReferencesClass::Empty, "Inner");
-    // The unopened and shadowed documents answer `null`.
+    // Every refusal is hover's reason or one of the handler's own.
+    for (situation, cursors) in &by_situation {
+        for (file, byte, a) in cursors {
+            assert!(
+                a.with_declaration != ReferencesClass::RefusedOtherwise
+                    && a.without_declaration != ReferencesClass::RefusedOtherwise,
+                "{situation:?}, {file} at {byte}: {a:?}"
+            );
+        }
+    }
+    // No answer is `null`, and none asked for with the declaration is `[]`.
+    for (situation, cursors) in &by_situation {
+        for (file, byte, a) in cursors {
+            assert!(
+                a.with_declaration != ReferencesClass::Null
+                    && a.with_declaration != ReferencesClass::Empty
+                    && a.without_declaration != ReferencesClass::Null,
+                "{situation:?}, {file} at {byte}: {a:?}"
+            );
+        }
+    }
+    // The unopened and shadowed documents are refused.
     for situation in [Situation::NotOpen, Situation::Shadowed] {
         let classes: BTreeSet<_> = by_situation
             .iter()
@@ -602,7 +727,11 @@ fn references_beside_hover_at_every_cursor_of_every_situation() {
             .flat_map(|(_, _, a)| [a.with_declaration, a.without_declaration])
             .map(ReferencesClass::label)
             .collect();
-        assert_eq!(classes, BTreeSet::from(["null"]), "{situation:?}");
+        assert_eq!(
+            classes,
+            BTreeSet::from(["refused: no text".to_string()]),
+            "{situation:?}"
+        );
     }
     // And a list somewhere: a used value.
     assert_eq!(

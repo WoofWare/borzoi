@@ -26,7 +26,10 @@
 //! why ([`UsesUnknown`]). Where hover explains the cursor, the reason is the
 //! one it explains ([`UsesUnknown::Symbol`]), read off the fold the answer
 //! read, or off the single-file analysis where the folds do not serve the
-//! cursor.
+//! cursor. The server answers every reason with the error `RequestFailed`
+//! ([`UsesUnknown::refusal`]), never with `null` or an empty list, which would
+//! read as "no uses": so a list asked for with the declaration is never empty,
+//! as it holds the target's own range.
 
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
@@ -70,6 +73,39 @@ pub enum UsesUnknown {
     UndecidedDefines,
     /// The analyzer could not analyse the file.
     NotAnalysed,
+}
+
+/// What the server says where the cursor's name is one the analyzer did not
+/// identify, before the reason hover explains there.
+pub const UNIDENTIFIED: &str = "Find-references can't tell which symbol this is, so it \
+                                doesn't know its uses. This doesn't mean it has none.";
+
+impl UsesUnknown {
+    /// The message the server refuses the request with: for
+    /// [`UsesUnknown::Symbol`], [`UNIDENTIFIED`], a blank line, then the reason
+    /// and note hover explains
+    /// ([`DefinitionUnavailable::explain_without_heading`]); for every other
+    /// reason, one sentence of its own. An operator is a name to FCS, so the
+    /// sentence for [`UsesUnknown::NoName`] does not say there is no name.
+    pub fn refusal(&self) -> String {
+        match self {
+            UsesUnknown::Symbol(unavailable) => format!(
+                "{UNIDENTIFIED}\n\n{}",
+                unavailable.explain_without_heading()
+            ),
+            UsesUnknown::NoName => "There is no identifier at this position, and the analyzer \
+                                    recorded no symbol here."
+                .to_string(),
+            UsesUnknown::NoText => "The document isn't open, or a document opened earlier \
+                                    names the same file with different text."
+                .to_string(),
+            UsesUnknown::UndecidedDefines => "This file's `#if` directives read a symbol the \
+                                              build may or may not define, so the analyzer \
+                                              doesn't know which code is compiled."
+                .to_string(),
+            UsesUnknown::NotAnalysed => "The analyzer couldn't analyse this file.".to_string(),
+        }
+    }
 }
 
 /// Run the find-references handler: every use of the cursor's symbol, or why
