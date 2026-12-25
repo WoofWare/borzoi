@@ -4,9 +4,9 @@ Paths that start `docs/`, `tools/`, `crates/` or `nix/` are from the repository 
 
 An owned F# syntax tree a program builds
 (`tree`, with validated names in `names`), and a *reference* printer that
-writes it as source: every expression, pattern and type parenthesised, every
-expression on one line, verbose forms throughout. It is the output half of
-source generation; `borzoi-cst`'s lossless tree comes only from parsing.
+writes it as source: every expression, pattern and type parenthesised, each
+expression that breaks lines on a line of its own, verbose forms throughout. It
+is the output half of source generation; `borzoi-cst`'s lossless tree comes only from parsing.
 The tree's types take the F# version they target (`version`: `Expr<V8_0>`
 and so on), and a construct a version lacks carries that version's
 uninhabited gate, so a tree cannot hold it. Each gate is named after FCS's
@@ -15,7 +15,11 @@ dependency. Its correctness oracle is in `borzoi-cst`'s tests
 (`tests/all/print_roundtrip/`), beside the FCS harness it needs: for a tree
 `t` at version `V`, FCS at `V` must parse `print(t)` with no diagnostic at
 all and its parse must lower back to `t` exactly (and our parser must agree
-with FCS); generated trees are checked at `preview` too, and each gated
+with FCS); generated trees and the corpus are checked in a second layout too,
+which breaks the line before every expression
+(`print::print_impl_file_with_every_break`), as F# reads some breaks as syntax and
+an ordinary tree breaks few of the lines it could; generated trees are checked at
+`preview` too, and each gated
 construct must type-check at its version and be rejected one version below
 it, by FCS's parser's FS3350 or, for a gate only the checker enforces, by
 its checker (`print_roundtrip::gates`). The checker cannot grade a tree with

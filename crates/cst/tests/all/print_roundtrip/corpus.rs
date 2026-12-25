@@ -49,9 +49,9 @@ use std::path::{Path, PathBuf};
 use borzoi_cst::parser::{Parse, parse};
 use borzoi_cst::syntax::SyntaxKind;
 use borzoi_oracle_harness::manifest::Manifest;
-use borzoi_print::print_impl_file;
 use borzoi_print::tree::ImplFile;
 use borzoi_print::version::DefaultVersion;
+use borzoi_print::{print_impl_file, print_impl_file_with_every_break};
 
 use super::check_level::{Check, SourceKind, Verdict, check, compare};
 use super::lower::{Decline, Tally, lower_file_lossy};
@@ -131,19 +131,29 @@ fn sweep_file(path: &std::path::Path) -> Outcome {
         Ok(lowered) => lowered,
         Err(why) => return Outcome::Skipped(why),
     };
-    let printed = print_impl_file(&tree);
-    match catch_unwind_silent(|| check_printed(&printed, &tree)) {
-        Ok(Ok(())) => Outcome::RoundTripped {
-            kept: tally.kept,
-            dropped: tally.dropped,
-        },
-        // fcs-dump could not grade the text; `parser_corpus_diff` buckets the
-        // same files' sources the same way.
-        Ok(Err(CheckFailure::FcsError(_))) => Outcome::Skipped("fcs-error"),
-        Ok(Err(why)) => Outcome::Failed(format!("{why}\n--- printed ---\n{printed}--- end ---")),
-        Err(payload) => {
-            Outcome::Failed(format!("the check panicked: {}", panic_message(&*payload)))
+    for printed in [
+        print_impl_file(&tree),
+        print_impl_file_with_every_break(&tree),
+    ] {
+        match catch_unwind_silent(|| check_printed(&printed, &tree)) {
+            Ok(Ok(())) => {}
+            // fcs-dump could not grade the text; `parser_corpus_diff` buckets the
+            // same files' sources the same way.
+            Ok(Err(CheckFailure::FcsError(_))) => return Outcome::Skipped("fcs-error"),
+            Ok(Err(why)) => {
+                return Outcome::Failed(format!("{why}\n--- printed ---\n{printed}--- end ---"));
+            }
+            Err(payload) => {
+                return Outcome::Failed(format!(
+                    "the check panicked: {}",
+                    panic_message(&*payload)
+                ));
+            }
         }
+    }
+    Outcome::RoundTripped {
+        kept: tally.kept,
+        dropped: tally.dropped,
     }
 }
 
