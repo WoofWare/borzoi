@@ -2266,6 +2266,9 @@ pub struct Field {
     /// [`Entity::compiler_feature_required`]; see
     /// [`CompilerFeatureRequired`] for the per-instance shape.
     pub compiler_feature_required: Vec<CompilerFeatureRequired>,
+    /// `Some` when the field carries `[System.ObsoleteAttribute]`; same shape
+    /// and decoding rules as [`Entity::obsolete`].
+    pub obsolete: Option<Obsolete>,
     /// Nullable-reference-type state of the field type (phase 4m.2).
     /// Decoded from `[NullableAttribute(byte)]` on the field row when
     /// present, falling back to the enclosing type's
@@ -2350,6 +2353,9 @@ pub struct Property {
     /// [`Entity::compiler_feature_required`]; see
     /// [`CompilerFeatureRequired`] for the per-instance shape.
     pub compiler_feature_required: Vec<CompilerFeatureRequired>,
+    /// `Some` when the property carries `[System.ObsoleteAttribute]`; same shape
+    /// and decoding rules as [`Entity::obsolete`].
+    pub obsolete: Option<Obsolete>,
     /// Nullable-reference-type state of the property type (phase 4m.2).
     /// Decoded from `[NullableAttribute(byte)]` on the property row when
     /// present, falling back to the enclosing type's

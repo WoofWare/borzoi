@@ -1103,6 +1103,7 @@ mod tests {
             is_literal: false,
             is_required: false,
             compiler_feature_required: Vec::new(),
+            obsolete: None,
             nullability: Nullability::Oblivious,
             custom_attrs: Vec::new(),
         })
@@ -1127,6 +1128,7 @@ mod tests {
             getter_access: Some(Access::Public),
             is_required: false,
             compiler_feature_required: Vec::new(),
+            obsolete: None,
             nullability: Nullability::Oblivious,
             custom_attrs: Vec::new(),
             implements: Vec::new(),
