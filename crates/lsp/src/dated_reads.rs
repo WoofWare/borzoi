@@ -25,12 +25,14 @@
 //!   a read made again.
 //!
 //! The functions of [`crate::workspace::Workspace`] that make checks take a
-//! [`DatedReads`] alone. The crate's `clippy.toml` bans the calls that would
-//! let a read of unknown date into a dated observer
-//! ([`Observer::absorb`], [`borzoi_msbuild::observed::record_cached_read`]), and a
-//! bare [`Observer::new`]: a reader nothing confirms names itself through
-//! [`crate::observed::Unobserved::msbuild_observer`], and its read set, being
-//! undated, can be made into no check.
+//! [`DatedReads`] alone. A reader is lent the observer itself
+//! ([`DatedObserver::observer`]), through which it can record only what it
+//! reads then: [`Observer::absorb`] takes an observer exclusively, and a read
+//! served from a cache is recorded with a stamp the observer took
+//! ([`borzoi_msbuild::observed::CacheStat`]). A reader nothing confirms names
+//! itself through [`crate::observed::Unobserved::msbuild_observer`], and its
+//! read set, being undated, can be made into no check; the crate's
+//! `clippy.toml` bans a bare [`Observer::new`], which would name no reader.
 //!
 //! A set whose date was taken after its reads does not compile:
 //!
@@ -43,7 +45,19 @@
 //! workspace.cache_checks(&observer.finish().0);
 //! ```
 //!
-//! and one read through the observer the date came with does:
+//! nor does joining older reads to the observer a date came with:
+//!
+//! ```compile_fail,E0596
+//! use borzoi::{observed::Unobserved, workspace::Workspace};
+//! let workspace = Workspace::default();
+//! let observer = Unobserved::Harness.msbuild_observer();
+//! borzoi_msbuild::observed::exists(&observer, "/a".as_ref());
+//! let too_late = workspace.reads_begin();
+//! too_late.observer().absorb(observer.finish());
+//! workspace.cache_checks(&too_late.finish().0);
+//! ```
+//!
+//! while reading through that observer does:
 //!
 //! ```
 //! use borzoi::workspace::Workspace;
@@ -53,7 +67,7 @@
 //! workspace.cache_checks(&reads.finish().0);
 //! ```
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use borzoi_msbuild::observed::{ImportDocuments, Observer, ReadCounts, ReadSet};
@@ -120,6 +134,7 @@ impl ReadsBegan {
         DatedObserver {
             began: Cell::new(self),
             observer,
+            joined: RefCell::default(),
         }
     }
 
@@ -178,10 +193,13 @@ pub struct DatedObserver {
     /// where it has joined earlier reads ([`Self::absorb`]).
     began: Cell<ReadsBegan>,
     observer: Observer,
+    /// The sets joined, which `observer` absorbs once nothing else holds it.
+    joined: RefCell<Vec<(ReadSet, ReadCounts)>>,
 }
 
 impl DatedObserver {
-    /// The observer, for a reader to read through.
+    /// The observer, for a reader to read through. What a reader adds to it,
+    /// it reads then, after the date.
     pub fn observer(&self) -> &Observer {
         &self.observer
     }
@@ -196,19 +214,23 @@ impl DatedObserver {
     /// earlier date stands for them all.
     pub fn absorb(&self, (reads, counts): (DatedReads, ReadCounts)) {
         self.began.set(self.began.get().earlier(reads.began));
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the reads are dated, and the date is joined with them"
-        )]
-        self.observer.absorb((reads.reads, counts));
+        self.joined.borrow_mut().push((reads.reads, counts));
     }
 
     /// The read set, dated, and the counts.
     pub fn finish(self) -> (DatedReads, ReadCounts) {
-        let (reads, counts) = self.observer.finish();
+        let Self {
+            began,
+            mut observer,
+            joined,
+        } = self;
+        for reads in joined.into_inner() {
+            observer.absorb(reads);
+        }
+        let (reads, counts) = observer.finish();
         let reads = DatedReads {
             reads,
-            began: self.began.get(),
+            began: began.get(),
         };
         (reads, counts)
     }
