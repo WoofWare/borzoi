@@ -556,10 +556,44 @@ fn is_script_path(path: &Path) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case("fsx"))
 }
 
+/// Where each corpus file's terminal stream, rebuilt from ours, first
+/// differs from the one FCS's parser reads (`crate::fsyacc_terminals`), both
+/// under the symbols the `ast-batch` oracle parses that kind of file with
+/// ([`crate::common::fcs_parse_symbols`]), so a verdict or tree of that
+/// oracle's graded on the stream is of the same program: each differing
+/// file's corpus key, with its path and where its streams part. Computed once
+/// per test process and shared by every grading that needs the set, so none
+/// reads it back from `fsyacc_terminals_corpus.txt`, which this run may be
+/// rewriting.
+#[cfg(feature = "fsyacc-terminals")]
+fn corpus_terminal_divergences() -> &'static std::collections::BTreeMap<String, (PathBuf, String)> {
+    use crate::common::{fcs_parse_symbols, terminal_divergence};
+    static DIVERGENCES: std::sync::OnceLock<std::collections::BTreeMap<String, (PathBuf, String)>> =
+        std::sync::OnceLock::new();
+    DIVERGENCES.get_or_init(|| {
+        let root = corpus_root();
+        let mut files = collect_fsharp_corpus_files(&root)
+            .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
+        assert!(!files.is_empty(), "no .fs/.fsi/.fsx files under {root:?}");
+        sort_by_corpus_key(&root, &mut files);
+        par_map(files.len(), |i| {
+            let path = &files[i];
+            let src = match read_corpus_source(path) {
+                Ok(src) => src,
+                Err(err) if err.is_non_utf8() => return None,
+                Err(err) => panic!("{err}"),
+            };
+            let how = terminal_divergence(&src, &fcs_parse_symbols(path))?;
+            Some((corpus_relative(&root, path), (path.clone(), how)))
+        })
+        .into_iter()
+        .flatten()
+        .collect()
+    })
+}
+
 /// Every corpus file's terminal stream, rebuilt from ours, against the one
-/// FCS's parser reads (`crate::fsyacc_terminals`), both under the symbols the
-/// `ast-batch` oracle parses that kind of file with, so the verdict pinned
-/// with a stream is FCS's on the same program. A file whose streams
+/// FCS's parser reads ([`corpus_terminal_divergences`]). A file whose streams
 /// differ is pinned in `tests/manifests/fsyacc_terminals_corpus.txt` with its
 /// first differing terminal and FCS's verdict on it (`fcs-error` where
 /// `ast-batch` gives none).
@@ -567,36 +601,82 @@ fn is_script_path(path: &Path) -> bool {
 #[test]
 #[ignore = "full-corpus terminal streams (us + FCS); run with --ignored under nix develop"]
 fn fsyacc_terminals_over_the_corpus() {
-    use crate::common::{fcs_parse_symbols, fcs_parse_verdict, terminal_divergence};
+    use crate::common::fcs_parse_verdict;
+    let pinned: Vec<(String, String)> = corpus_terminal_divergences()
+        .iter()
+        .map(|(key, (path, how))| {
+            // `ast-batch` answers a file it cannot parse at all (a few of the
+            // corpus's) with an `Error` record and no verdict.
+            let verdict = match fcs_parse_verdict(&fcs_ast_batch(path)) {
+                None => "fcs-error",
+                Some(true) => "fcs-rejects",
+                Some(false) => "fcs-accepts",
+            };
+            (key.clone(), format!("{how} {verdict}"))
+        })
+        .collect();
+    let actual = Manifest::from_keyed(pinned).expect("one entry per file");
+    check_manifest(
+        "fsyacc_terminals_corpus",
+        &actual,
+        &regenerate_ignored("parser_corpus_diff"),
+    );
+}
+
+/// FsYacc's engine over every implementation file whose terminal stream
+/// is FCS's (those [`corpus_terminal_divergences`] does not hold), under the
+/// file's symbols, graded against FCS's verdict
+/// (`crate::fsyacc_engine::grade`): the engine
+/// rejects no file FCS accepts, and each file FCS rejects that it does not
+/// is pinned in `tests/manifests/fsyacc_corpus.txt` with the value-dependent
+/// actions it reduced and FCS's errors.
+#[cfg(feature = "fsyacc-engine")]
+#[test]
+#[ignore = "full-corpus FsYacc engine (us + FCS); run with --ignored under nix develop"]
+fn fsyacc_engine_over_the_corpus() {
+    use crate::fsyacc_engine::{Graded, grade};
     let root = corpus_root();
     let mut files = collect_fsharp_corpus_files(&root)
         .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
-    assert!(!files.is_empty(), "no .fs/.fsi/.fsx files under {root:?}");
     sort_by_corpus_key(&root, &mut files);
-    let pinned: Vec<(String, String)> = par_map(files.len(), |i| {
+    let divergent = corpus_terminal_divergences();
+    files.retain(|p| !is_signature_path(p) && !divergent.contains_key(&corpus_relative(&root, p)));
+    let graded: Vec<Option<(String, Graded)>> = par_map(files.len(), |i| {
         let path = &files[i];
         let src = match read_corpus_source(path) {
             Ok(src) => src,
             Err(err) if err.is_non_utf8() => return None,
             Err(err) => panic!("{err}"),
         };
-        let how = terminal_divergence(&src, &fcs_parse_symbols(path))?;
-        // `ast-batch` answers a file it cannot parse at all (a few of the
-        // corpus's) with an `Error` record and no verdict.
-        let verdict = match fcs_parse_verdict(&fcs_ast_batch(path)) {
-            None => "fcs-error",
-            Some(true) => "fcs-rejects",
-            Some(false) => "fcs-accepts",
-        };
-        Some((corpus_relative(&root, path), format!("{how} {verdict}")))
-    })
-    .into_iter()
-    .flatten()
-    .collect();
+        Some((
+            corpus_relative(&root, path),
+            grade(
+                &src,
+                &crate::common::fcs_parse_symbols(path),
+                &fcs_ast_batch(path),
+            ),
+        ))
+    });
+    let mut pinned = Vec::new();
+    let mut false_rejections = Vec::new();
+    for (key, g) in graded.into_iter().flatten() {
+        match g {
+            Graded::Agree => {}
+            Graded::NoFcsVerdict => pinned.push((key, "no-fcs-verdict".to_string())),
+            Graded::Unrejected(why) => pinned.push((key, why)),
+            Graded::FalseRejection(why) => false_rejections.push(format!("{key}: {why}")),
+        }
+    }
     let actual = Manifest::from_keyed(pinned).expect("one entry per file");
     check_manifest(
-        "fsyacc_terminals_corpus",
+        "fsyacc_corpus",
         &actual,
         &regenerate_ignored("parser_corpus_diff"),
+    );
+    assert!(
+        false_rejections.is_empty(),
+        "the engine rejects {} files FCS accepts:\n{}",
+        false_rejections.len(),
+        false_rejections.join("\n")
     );
 }

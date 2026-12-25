@@ -36,6 +36,12 @@ fsyacc-reference = []
 # predates the adaptor has no such feature, so `tools/cst-grid-base.sh`, which
 # compiles these tests against an older parser, compiles them out there.
 fsyacc-terminals = ["fsyacc-reference"]
+# FsYacc's engine over that stream (`parser::fsyacc::engine`) and which of
+# pars.fsy's actions report (`parser::fsyacc::verdict`), and the tests that use
+# them. Test-only, on for this crate's own tests through the self-reference
+# below; a revision without the engine has no such feature, so
+# `tools/cst-grid-base.sh` compiles those tests out there.
+fsyacc-engine = ["fsyacc-terminals"]
 # Asserts on every lex that the raw token table rebuilds exactly the stream of
 # the full-trivia driver iterator, which runs the same preprocessor through a
 # queue (`docs/token-pipeline-soa-plan.md`, D7).
@@ -92,6 +98,7 @@ borzoi-cst = { path = ".", features = [
     "accessor-trace",
     "fsyacc-reference",
     "fsyacc-terminals",
+    "fsyacc-engine",
     "rowan-reference",
     "token-reference",
     "walk-reference",

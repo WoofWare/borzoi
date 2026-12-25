@@ -1,0 +1,131 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all fsyacc_engine::
+"module M\nmodule A =\n    let a = ( 0 else 1 @>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = ( 0 else 1 @>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = ( 0 else 1 @@>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 61..67 fcs OBLOCKEND_COMING_SOON 61..67
+"module M\nmodule A =\n    let a = ( 0 else 1 @@>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57
+"module M\nmodule A =\n    let a = ( 0 else 1 \n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 58..64 fcs OBLOCKEND_COMING_SOON 58..64
+"module M\nmodule A =\n    let a = ( 0 else 1 \n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@35 ours MODULE_COMING_SOON 48..54 fcs OBLOCKEND_COMING_SOON 48..54
+"module M\nmodule A =\n    let a = ( 0 else 1 ]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 59..65 fcs OBLOCKEND_COMING_SOON 59..65
+"module M\nmodule A =\n    let a = ( 0 else 1 ]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 49..55 fcs OBLOCKEND_COMING_SOON 49..55
+"module M\nmodule A =\n    let a = ( 0 else 1 end\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 61..67 fcs OBLOCKEND_COMING_SOON 61..67
+"module M\nmodule A =\n    let a = ( 0 else 1 end\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57
+"module M\nmodule A =\n    let a = ( 0 else 1 |]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = ( 0 else 1 |]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = ( 0 else 1 |}\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = ( 0 else 1 |}\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = ( 0 else 1 }\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@43 ours MODULE_COMING_SOON 59..65 fcs OBLOCKEND_COMING_SOON 59..65
+"module M\nmodule A =\n    let a = ( 0 else 1 }\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@42 ours MODULE_COMING_SOON 49..55 fcs OBLOCKEND_COMING_SOON 49..55
+"module M\nmodule A =\n    let a = <@ 0 else 1 )\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@43 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = <@ 0 else 1 )\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@42 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = <@ 0 else 1 @@>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 62..68 fcs OBLOCKEND_COMING_SOON 62..68
+"module M\nmodule A =\n    let a = <@ 0 else 1 @@>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 52..58 fcs OBLOCKEND_COMING_SOON 52..58
+"module M\nmodule A =\n    let a = <@ 0 else 1 \n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 59..65 fcs OBLOCKEND_COMING_SOON 59..65
+"module M\nmodule A =\n    let a = <@ 0 else 1 \n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@35 ours MODULE_COMING_SOON 49..55 fcs OBLOCKEND_COMING_SOON 49..55
+"module M\nmodule A =\n    let a = <@ 0 else 1 ]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = <@ 0 else 1 ]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = <@ 0 else 1 end\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 62..68 fcs OBLOCKEND_COMING_SOON 62..68
+"module M\nmodule A =\n    let a = <@ 0 else 1 end\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 52..58 fcs OBLOCKEND_COMING_SOON 52..58
+"module M\nmodule A =\n    let a = <@ 0 else 1 |]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 61..67 fcs OBLOCKEND_COMING_SOON 61..67
+"module M\nmodule A =\n    let a = <@ 0 else 1 |]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57
+"module M\nmodule A =\n    let a = <@ 0 else 1 |}\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 61..67 fcs OBLOCKEND_COMING_SOON 61..67
+"module M\nmodule A =\n    let a = <@ 0 else 1 |}\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57
+"module M\nmodule A =\n    let a = <@ 0 else 1 }\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@43 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = <@ 0 else 1 }\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@42 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = <@@ 0 else 1 )\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@43 ours MODULE_COMING_SOON 61..67 fcs OBLOCKEND_COMING_SOON 61..67
+"module M\nmodule A =\n    let a = <@@ 0 else 1 )\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@42 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57
+"module M\nmodule A =\n    let a = <@@ 0 else 1 @>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 62..68 fcs OBLOCKEND_COMING_SOON 62..68
+"module M\nmodule A =\n    let a = <@@ 0 else 1 @>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 52..58 fcs OBLOCKEND_COMING_SOON 52..58
+"module M\nmodule A =\n    let a = <@@ 0 else 1 \n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = <@@ 0 else 1 \n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@35 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = <@@ 0 else 1 ]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 61..67 fcs OBLOCKEND_COMING_SOON 61..67
+"module M\nmodule A =\n    let a = <@@ 0 else 1 ]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57
+"module M\nmodule A =\n    let a = <@@ 0 else 1 end\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 63..69 fcs OBLOCKEND_COMING_SOON 63..69
+"module M\nmodule A =\n    let a = <@@ 0 else 1 end\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 53..59 fcs OBLOCKEND_COMING_SOON 53..59
+"module M\nmodule A =\n    let a = <@@ 0 else 1 |]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 62..68 fcs OBLOCKEND_COMING_SOON 62..68
+"module M\nmodule A =\n    let a = <@@ 0 else 1 |]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 52..58 fcs OBLOCKEND_COMING_SOON 52..58
+"module M\nmodule A =\n    let a = <@@ 0 else 1 |}\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 62..68 fcs OBLOCKEND_COMING_SOON 62..68
+"module M\nmodule A =\n    let a = <@@ 0 else 1 |}\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 52..58 fcs OBLOCKEND_COMING_SOON 52..58
+"module M\nmodule A =\n    let a = <@@ 0 else 1 }\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@43 ours MODULE_COMING_SOON 61..67 fcs OBLOCKEND_COMING_SOON 61..67
+"module M\nmodule A =\n    let a = <@@ 0 else 1 }\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@42 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57
+"module M\nmodule A =\n    let a = [ 0 else 1 )\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@43 ours MODULE_COMING_SOON 59..65 fcs OBLOCKEND_COMING_SOON 59..65
+"module M\nmodule A =\n    let a = [ 0 else 1 )\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@42 ours MODULE_COMING_SOON 49..55 fcs OBLOCKEND_COMING_SOON 49..55
+"module M\nmodule A =\n    let a = [ 0 else 1 @>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = [ 0 else 1 @>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = [ 0 else 1 @@>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 61..67 fcs OBLOCKEND_COMING_SOON 61..67
+"module M\nmodule A =\n    let a = [ 0 else 1 @@>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57
+"module M\nmodule A =\n    let a = [ 0 else 1 \n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 58..64 fcs OBLOCKEND_COMING_SOON 58..64
+"module M\nmodule A =\n    let a = [ 0 else 1 \n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@35 ours MODULE_COMING_SOON 48..54 fcs OBLOCKEND_COMING_SOON 48..54
+"module M\nmodule A =\n    let a = [ 0 else 1 end\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 61..67 fcs OBLOCKEND_COMING_SOON 61..67
+"module M\nmodule A =\n    let a = [ 0 else 1 end\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57
+"module M\nmodule A =\n    let a = [ 0 else 1 |]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = [ 0 else 1 |]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = [ 0 else 1 |}\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = [ 0 else 1 |}\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = [ 0 else 1 }\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@43 ours MODULE_COMING_SOON 59..65 fcs OBLOCKEND_COMING_SOON 59..65
+"module M\nmodule A =\n    let a = [ 0 else 1 }\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@42 ours MODULE_COMING_SOON 49..55 fcs OBLOCKEND_COMING_SOON 49..55
+"module M\nmodule A =\n    let a = [| 0 else 1 )\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@43 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = [| 0 else 1 )\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@42 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = [| 0 else 1 @>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 61..67 fcs OBLOCKEND_COMING_SOON 61..67
+"module M\nmodule A =\n    let a = [| 0 else 1 @>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57
+"module M\nmodule A =\n    let a = [| 0 else 1 @@>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 62..68 fcs OBLOCKEND_COMING_SOON 62..68
+"module M\nmodule A =\n    let a = [| 0 else 1 @@>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 52..58 fcs OBLOCKEND_COMING_SOON 52..58
+"module M\nmodule A =\n    let a = [| 0 else 1 \n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 59..65 fcs OBLOCKEND_COMING_SOON 59..65
+"module M\nmodule A =\n    let a = [| 0 else 1 \n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@35 ours MODULE_COMING_SOON 49..55 fcs OBLOCKEND_COMING_SOON 49..55
+"module M\nmodule A =\n    let a = [| 0 else 1 ]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = [| 0 else 1 ]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = [| 0 else 1 end\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 62..68 fcs OBLOCKEND_COMING_SOON 62..68
+"module M\nmodule A =\n    let a = [| 0 else 1 end\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 52..58 fcs OBLOCKEND_COMING_SOON 52..58
+"module M\nmodule A =\n    let a = [| 0 else 1 |}\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 61..67 fcs OBLOCKEND_COMING_SOON 61..67
+"module M\nmodule A =\n    let a = [| 0 else 1 |}\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57
+"module M\nmodule A =\n    let a = [| 0 else 1 }\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@43 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = [| 0 else 1 }\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@42 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = begin 0 else 1 )\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@43 ours MODULE_COMING_SOON 63..69 fcs OBLOCKEND_COMING_SOON 63..69
+"module M\nmodule A =\n    let a = begin 0 else 1 )\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@42 ours MODULE_COMING_SOON 53..59 fcs OBLOCKEND_COMING_SOON 53..59
+"module M\nmodule A =\n    let a = begin 0 else 1 @>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 64..70 fcs OBLOCKEND_COMING_SOON 64..70
+"module M\nmodule A =\n    let a = begin 0 else 1 @>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 54..60 fcs OBLOCKEND_COMING_SOON 54..60
+"module M\nmodule A =\n    let a = begin 0 else 1 @@>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 65..71 fcs OBLOCKEND_COMING_SOON 65..71
+"module M\nmodule A =\n    let a = begin 0 else 1 @@>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 55..61 fcs OBLOCKEND_COMING_SOON 55..61
+"module M\nmodule A =\n    let a = begin 0 else 1 \n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 62..68 fcs OBLOCKEND_COMING_SOON 62..68
+"module M\nmodule A =\n    let a = begin 0 else 1 \n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@35 ours MODULE_COMING_SOON 52..58 fcs OBLOCKEND_COMING_SOON 52..58
+"module M\nmodule A =\n    let a = begin 0 else 1 ]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 63..69 fcs OBLOCKEND_COMING_SOON 63..69
+"module M\nmodule A =\n    let a = begin 0 else 1 ]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 53..59 fcs OBLOCKEND_COMING_SOON 53..59
+"module M\nmodule A =\n    let a = begin 0 else 1 |]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 64..70 fcs OBLOCKEND_COMING_SOON 64..70
+"module M\nmodule A =\n    let a = begin 0 else 1 |]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 54..60 fcs OBLOCKEND_COMING_SOON 54..60
+"module M\nmodule A =\n    let a = begin 0 else 1 |}\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 64..70 fcs OBLOCKEND_COMING_SOON 64..70
+"module M\nmodule A =\n    let a = begin 0 else 1 |}\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 54..60 fcs OBLOCKEND_COMING_SOON 54..60
+"module M\nmodule A =\n    let a = begin 0 else 1 }\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@43 ours MODULE_COMING_SOON 63..69 fcs OBLOCKEND_COMING_SOON 63..69
+"module M\nmodule A =\n    let a = begin 0 else 1 }\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@42 ours MODULE_COMING_SOON 53..59 fcs OBLOCKEND_COMING_SOON 53..59
+"module M\nmodule A =\n    let a = { 0 else 1 )\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@43 ours MODULE_COMING_SOON 59..65 fcs OBLOCKEND_COMING_SOON 59..65
+"module M\nmodule A =\n    let a = { 0 else 1 )\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@42 ours MODULE_COMING_SOON 49..55 fcs OBLOCKEND_COMING_SOON 49..55
+"module M\nmodule A =\n    let a = { 0 else 1 @>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = { 0 else 1 @>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = { 0 else 1 @@>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 61..67 fcs OBLOCKEND_COMING_SOON 61..67
+"module M\nmodule A =\n    let a = { 0 else 1 @@>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57
+"module M\nmodule A =\n    let a = { 0 else 1 \n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 58..64 fcs OBLOCKEND_COMING_SOON 58..64
+"module M\nmodule A =\n    let a = { 0 else 1 \n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@35 ours MODULE_COMING_SOON 48..54 fcs OBLOCKEND_COMING_SOON 48..54
+"module M\nmodule A =\n    let a = { 0 else 1 ]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 59..65 fcs OBLOCKEND_COMING_SOON 59..65
+"module M\nmodule A =\n    let a = { 0 else 1 ]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 49..55 fcs OBLOCKEND_COMING_SOON 49..55
+"module M\nmodule A =\n    let a = { 0 else 1 end\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 61..67 fcs OBLOCKEND_COMING_SOON 61..67
+"module M\nmodule A =\n    let a = { 0 else 1 end\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57
+"module M\nmodule A =\n    let a = { 0 else 1 |]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = { 0 else 1 |]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = { 0 else 1 |}\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = { 0 else 1 |}\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = {| 0 else 1 )\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@43 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = {| 0 else 1 )\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@42 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = {| 0 else 1 @>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 61..67 fcs OBLOCKEND_COMING_SOON 61..67
+"module M\nmodule A =\n    let a = {| 0 else 1 @>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57
+"module M\nmodule A =\n    let a = {| 0 else 1 @@>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 62..68 fcs OBLOCKEND_COMING_SOON 62..68
+"module M\nmodule A =\n    let a = {| 0 else 1 @@>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 52..58 fcs OBLOCKEND_COMING_SOON 52..58
+"module M\nmodule A =\n    let a = {| 0 else 1 \n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 59..65 fcs OBLOCKEND_COMING_SOON 59..65
+"module M\nmodule A =\n    let a = {| 0 else 1 \n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@35 ours MODULE_COMING_SOON 49..55 fcs OBLOCKEND_COMING_SOON 49..55
+"module M\nmodule A =\n    let a = {| 0 else 1 ]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = {| 0 else 1 ]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
+"module M\nmodule A =\n    let a = {| 0 else 1 end\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 62..68 fcs OBLOCKEND_COMING_SOON 62..68
+"module M\nmodule A =\n    let a = {| 0 else 1 end\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 52..58 fcs OBLOCKEND_COMING_SOON 52..58
+"module M\nmodule A =\n    let a = {| 0 else 1 |]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@37 ours MODULE_COMING_SOON 61..67 fcs OBLOCKEND_COMING_SOON 61..67
+"module M\nmodule A =\n    let a = {| 0 else 1 |]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@36 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57
+"module M\nmodule A =\n    let a = {| 0 else 1 }\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	terminal@43 ours MODULE_COMING_SOON 60..66 fcs OBLOCKEND_COMING_SOON 60..66
+"module M\nmodule A =\n    let a = {| 0 else 1 }\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	terminal@42 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56
