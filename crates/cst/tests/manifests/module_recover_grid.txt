@@ -19,8 +19,6 @@ anon d1 | after-def same-line prior0 +deeper | exception E | `let x`: FCS in Let
 anon d1 | after-def same-line prior0 +deeper | module B = List | `let x`: FCS in Let A, ours in Let file
 anon d1 | after-def same-line prior0 +deeper | open System | `let x`: FCS in Let A, ours in Let file
 anon d1 | after-def same-line prior0 +deeper | type T = int | `let x`: FCS in Let A, ours in Let file
-anon d1 | after-def same-line prior0 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | after-def same-line prior0 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | after-def same-line prior0 | module B = List | `let x`: FCS in Let A, ours in Let file
 anon d1 | after-def same-line prior0 | type T = int | `let x`: FCS in Let A, ours in Let file
 anon d1 | after-def same-line prior1 +deeper | ) | `let x`: FCS in Let A, ours in Let file
@@ -31,8 +29,6 @@ anon d1 | after-def same-line prior1 +deeper | exception E | `let x`: FCS in Let
 anon d1 | after-def same-line prior1 +deeper | module B = List | `let x`: FCS in Let A, ours in Let file
 anon d1 | after-def same-line prior1 +deeper | open System | `let x`: FCS in Let A, ours in Let file
 anon d1 | after-def same-line prior1 +deeper | type T = int | `let x`: FCS in Let A, ours in Let file
-anon d1 | after-def same-line prior1 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | after-def same-line prior1 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | after-def same-line prior1 | module B = List | `let x`: FCS in Let A, ours in Let file
 anon d1 | after-def same-line prior1 | type T = int | `let x`: FCS in Let A, ours in Let file
 anon d1 | after-def same-line prior2 +deeper | ) | `let x`: FCS in Let A, ours in Let file
@@ -43,8 +39,6 @@ anon d1 | after-def same-line prior2 +deeper | exception E | `let x`: FCS in Let
 anon d1 | after-def same-line prior2 +deeper | module B = List | `let x`: FCS in Let A, ours in Let file
 anon d1 | after-def same-line prior2 +deeper | open System | `let x`: FCS in Let A, ours in Let file
 anon d1 | after-def same-line prior2 +deeper | type T = int | `let x`: FCS in Let A, ours in Let file
-anon d1 | after-def same-line prior2 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | after-def same-line prior2 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | after-def same-line prior2 | module B = List | `let x`: FCS in Let A, ours in Let file
 anon d1 | after-def same-line prior2 | type T = int | `let x`: FCS in Let A, ours in Let file
 anon d1 | after-def same-line prior3 +deeper | ) | `let x`: FCS in Let A, ours in Let file
@@ -55,24 +49,16 @@ anon d1 | after-def same-line prior3 +deeper | exception E | `let x`: FCS in Let
 anon d1 | after-def same-line prior3 +deeper | module B = List | `let x`: FCS in Let A, ours in Let file
 anon d1 | after-def same-line prior3 +deeper | open System | `let x`: FCS in Let A, ours in Let file
 anon d1 | after-def same-line prior3 +deeper | type T = int | `let x`: FCS in Let A, ours in Let file
-anon d1 | after-def same-line prior3 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | after-def same-line prior3 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | after-def same-line prior3 | module B = List | `let x`: FCS in Let A, ours in Let file
 anon d1 | after-def same-line prior3 | type T = int | `let x`: FCS in Let A, ours in Let file
-anon d1 | after-def same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | after-def same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | after-def same-line | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | after-def same-line | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d1 | after-def | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | after-def | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | after-expr +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
 anon d1 | after-expr same-line +deeper | exception E | `exception E`: FCS in Exception file, ours in nowhere
 anon d1 | after-expr same-line +deeper | let b = 1 | `let b`: FCS in Let file, ours in nowhere
 anon d1 | after-expr same-line +deeper | module B = List | `module B`: FCS in ModuleAbbrev file, ours in nowhere
 anon d1 | after-expr same-line +deeper | open System | `open System`: FCS in Open file, ours in nowhere
 anon d1 | after-expr same-line +deeper | type T = int | `type T`: FCS in Types file, ours in nowhere
-anon d1 | after-expr same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | after-expr same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | after-expr same-line | exception E | `exception E`: FCS in Exception file, ours in nowhere
 anon d1 | after-expr same-line | exception E | `let x`: FCS in Let file, ours in Let A
 anon d1 | after-expr same-line | let b = 1 | `let b`: FCS in Let file, ours in nowhere
@@ -80,15 +66,9 @@ anon d1 | after-expr same-line | module B = List | `module B`: FCS in ModuleAbbr
 anon d1 | after-expr same-line | open System | `let x`: FCS in Let file, ours in Let A
 anon d1 | after-expr same-line | open System | `open System`: FCS in Open file, ours in nowhere
 anon d1 | after-expr same-line | type T = int | `type T`: FCS in Types file, ours in nowhere
-anon d1 | after-expr | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | after-expr | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | after-sep +deeper | let b = 1 | `let b`: FCS in Expr file, ours in Let file
-anon d1 | after-sep same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | after-sep same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | after-sep same-line | exception E | `let x`: FCS in Let file, ours in nowhere
 anon d1 | after-sep same-line | exception E | `let z`: FCS in Let file, ours in nowhere
-anon d1 | after-sep same-line | let b = 1 | `let b`: FCS in Let file, ours in Expr file
-anon d1 | after-sep same-line | let b = 1 | `let x`: FCS in Let file, ours in nowhere
 anon d1 | after-sep same-line | let b = 1 | `let z`: FCS in Let file, ours in nowhere
 anon d1 | after-sep same-line | module B = List | `let x`: FCS in Let file, ours in nowhere
 anon d1 | after-sep same-line | module B = List | `let z`: FCS in Let file, ours in nowhere
@@ -96,20 +76,6 @@ anon d1 | after-sep same-line | open System | `let x`: FCS in Let file, ours in 
 anon d1 | after-sep same-line | open System | `let z`: FCS in Let file, ours in nowhere
 anon d1 | after-sep same-line | type T = int | `let x`: FCS in Let file, ours in nowhere
 anon d1 | after-sep same-line | type T = int | `let z`: FCS in Let file, ours in nowhere
-anon d1 | after-sep | -> | `let x`: FCS in Let file, ours in Expr file
-anon d1 | after-sep | -> | `let z`: FCS in Let file, ours in nowhere
-anon d1 | after-sep | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | after-sep | ;; | `let z`: FCS in Let file, ours in nowhere
-anon d1 | after-sep | exception E | `let x`: FCS in Let file, ours in Expr file
-anon d1 | after-sep | exception E | `let z`: FCS in Let file, ours in nowhere
-anon d1 | after-sep | let b = 1 | `let x`: FCS in Let file, ours in Expr file
-anon d1 | after-sep | let b = 1 | `let z`: FCS in Let file, ours in nowhere
-anon d1 | after-sep | module B = List | `let x`: FCS in Let file, ours in Expr file
-anon d1 | after-sep | module B = List | `let z`: FCS in Let file, ours in nowhere
-anon d1 | after-sep | open System | `let x`: FCS in Let file, ours in Expr file
-anon d1 | after-sep | open System | `let z`: FCS in Let file, ours in nowhere
-anon d1 | after-sep | type T = int | `let x`: FCS in Let file, ours in Expr file
-anon d1 | after-sep | type T = int | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-match-clause +deeper | exception E | `exception E`: FCS in Exception A, ours in Exception file
 anon d1 | in-match-clause +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let file
 anon d1 | in-match-clause +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in ModuleAbbrev file
@@ -133,8 +99,6 @@ anon d1 | in-match-clause same-line prior0 +deeper | open System | `let a`: FCS 
 anon d1 | in-match-clause same-line prior0 +deeper | type T = int | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-match-clause same-line prior0 | ) | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line prior0 | -> | `let x`: FCS in Let A, ours in Let file
-anon d1 | in-match-clause same-line prior0 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-match-clause same-line prior0 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-match-clause same-line prior0 | ] | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line prior0 | end | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line prior0 | exception E | `let x`: FCS in Let A, ours in Let file
@@ -152,8 +116,6 @@ anon d1 | in-match-clause same-line prior1 +deeper | open System | `let a`: FCS 
 anon d1 | in-match-clause same-line prior1 +deeper | type T = int | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-match-clause same-line prior1 | ) | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line prior1 | -> | `let x`: FCS in Let A, ours in Let file
-anon d1 | in-match-clause same-line prior1 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-match-clause same-line prior1 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-match-clause same-line prior1 | ] | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line prior1 | end | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line prior1 | exception E | `let x`: FCS in Let A, ours in Let file
@@ -171,8 +133,6 @@ anon d1 | in-match-clause same-line prior2 +deeper | open System | `let a`: FCS 
 anon d1 | in-match-clause same-line prior2 +deeper | type T = int | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-match-clause same-line prior2 | ) | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line prior2 | -> | `let x`: FCS in Let A, ours in Let file
-anon d1 | in-match-clause same-line prior2 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-match-clause same-line prior2 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-match-clause same-line prior2 | ] | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line prior2 | end | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line prior2 | exception E | `let x`: FCS in Let A, ours in Let file
@@ -190,8 +150,6 @@ anon d1 | in-match-clause same-line prior3 +deeper | open System | `let a`: FCS 
 anon d1 | in-match-clause same-line prior3 +deeper | type T = int | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-match-clause same-line prior3 | ) | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line prior3 | -> | `let x`: FCS in Let A, ours in Let file
-anon d1 | in-match-clause same-line prior3 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-match-clause same-line prior3 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-match-clause same-line prior3 | ] | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line prior3 | end | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line prior3 | exception E | `let x`: FCS in Let A, ours in Let file
@@ -201,8 +159,6 @@ anon d1 | in-match-clause same-line prior3 | type T = int | `let x`: FCS in Let 
 anon d1 | in-match-clause same-line prior3 | with | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line | ) | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line | -> | `let x`: FCS in Let A, ours in Let file
-anon d1 | in-match-clause same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-match-clause same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-match-clause same-line | ] | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line | end | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line | exception E | `let x`: FCS in Let A, ours in Let file
@@ -211,8 +167,6 @@ anon d1 | in-match-clause same-line | open System | `let x`: FCS in Let A, ours 
 anon d1 | in-match-clause same-line | type T = int | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause same-line | with | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause | -> | `let x`: FCS in Let A, ours in Let file
-anon d1 | in-match-clause | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-match-clause | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-match-clause | exception E | `exception E`: FCS in Exception A, ours in Exception file
 anon d1 | in-match-clause | exception E | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-match-clause | let b = 1 | `let b`: FCS in Let A, ours in Let file
@@ -233,8 +187,6 @@ anon d1 | in-mismatched-paren +deeper | let b = 1 | `let z`: FCS in Let file, ou
 anon d1 | in-mismatched-paren +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-mismatched-paren +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-mismatched-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d1 | in-mismatched-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-anon d1 | in-mismatched-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 anon d1 | in-mismatched-paren +deeper | with | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-mismatched-paren prior0 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-mismatched-paren prior0 +deeper | exception E | `exception E`: FCS in Exception A, ours in nowhere
@@ -243,8 +195,6 @@ anon d1 | in-mismatched-paren prior0 +deeper | module B = List | `module B`: FCS
 anon d1 | in-mismatched-paren prior0 +deeper | open System | `open System`: FCS in Open A, ours in nowhere
 anon d1 | in-mismatched-paren prior0 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
 anon d1 | in-mismatched-paren prior0 | -> | `let a`: FCS in Expr A, ours in Let A
-anon d1 | in-mismatched-paren prior0 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-mismatched-paren prior0 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-mismatched-paren prior0 | exception E | `exception E`: FCS in Exception A, ours in nowhere
 anon d1 | in-mismatched-paren prior0 | let b = 1 | `let b`: FCS in Let A, ours in nowhere
 anon d1 | in-mismatched-paren prior0 | let b = 1 | `let x`: FCS in Let A, ours in Let file
@@ -266,8 +216,6 @@ anon d1 | in-mismatched-paren prior1 +deeper | with | `let a`: FCS in Expr A, ou
 anon d1 | in-mismatched-paren prior1 | ) | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-mismatched-paren prior1 | -> | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-mismatched-paren prior1 | ;; | `let a`: FCS in Expr A, ours in Let A
-anon d1 | in-mismatched-paren prior1 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-mismatched-paren prior1 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-mismatched-paren prior1 | ] | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-mismatched-paren prior1 | end | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-mismatched-paren prior1 | exception E | `let a`: FCS in Expr A, ours in Let A
@@ -290,8 +238,6 @@ anon d1 | in-mismatched-paren prior2 +deeper | with | `let a`: FCS in Expr A, ou
 anon d1 | in-mismatched-paren prior2 | ) | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-mismatched-paren prior2 | -> | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-mismatched-paren prior2 | ;; | `let a`: FCS in Expr A, ours in Let A
-anon d1 | in-mismatched-paren prior2 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-mismatched-paren prior2 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-mismatched-paren prior2 | ] | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-mismatched-paren prior2 | end | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-mismatched-paren prior2 | exception E | `let a`: FCS in Expr A, ours in Let A
@@ -342,8 +288,6 @@ anon d1 | in-mismatched-paren same-line +deeper | let b = 1 | `let z`: FCS in Le
 anon d1 | in-mismatched-paren same-line +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-mismatched-paren same-line +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-mismatched-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d1 | in-mismatched-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-anon d1 | in-mismatched-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 anon d1 | in-mismatched-paren same-line +deeper | with | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-mismatched-paren same-line prior0 +deeper | ) | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-mismatched-paren same-line prior0 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
@@ -353,8 +297,6 @@ anon d1 | in-mismatched-paren same-line prior0 +deeper | exception E | `let a`: 
 anon d1 | in-mismatched-paren same-line prior0 +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-mismatched-paren same-line prior0 +deeper | open System | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-mismatched-paren same-line prior0 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d1 | in-mismatched-paren same-line prior0 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-mismatched-paren same-line prior0 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-mismatched-paren same-line prior0 | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-mismatched-paren same-line prior0 | type T = int | `type T`: FCS in Types A, ours in nowhere
 anon d1 | in-mismatched-paren same-line prior1 +deeper | ) | `let a`: FCS in Expr A, ours in Let A
@@ -366,8 +308,6 @@ anon d1 | in-mismatched-paren same-line prior1 +deeper | let b = 1 | `let a`: FC
 anon d1 | in-mismatched-paren same-line prior1 +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-mismatched-paren same-line prior1 +deeper | open System | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-mismatched-paren same-line prior1 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d1 | in-mismatched-paren same-line prior1 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-mismatched-paren same-line prior1 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-mismatched-paren same-line prior1 | let b = 1 | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-mismatched-paren same-line prior1 | let b = 1 | `let z`: FCS in Let A, ours in Let file
 anon d1 | in-mismatched-paren same-line prior1 | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
@@ -381,8 +321,6 @@ anon d1 | in-mismatched-paren same-line prior2 +deeper | let b = 1 | `let a`: FC
 anon d1 | in-mismatched-paren same-line prior2 +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-mismatched-paren same-line prior2 +deeper | open System | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-mismatched-paren same-line prior2 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d1 | in-mismatched-paren same-line prior2 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-mismatched-paren same-line prior2 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-mismatched-paren same-line prior2 | let b = 1 | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-mismatched-paren same-line prior2 | let b = 1 | `let z`: FCS in Let A, ours in Let file
 anon d1 | in-mismatched-paren same-line prior2 | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
@@ -396,15 +334,11 @@ anon d1 | in-mismatched-paren same-line prior3 +deeper | let b = 1 | `let a`: FC
 anon d1 | in-mismatched-paren same-line prior3 +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-mismatched-paren same-line prior3 +deeper | open System | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-mismatched-paren same-line prior3 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d1 | in-mismatched-paren same-line prior3 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-mismatched-paren same-line prior3 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-mismatched-paren same-line prior3 | let b = 1 | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-mismatched-paren same-line prior3 | let b = 1 | `let z`: FCS in Let A, ours in Let file
 anon d1 | in-mismatched-paren same-line prior3 | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-mismatched-paren same-line prior3 | type T = int | `type T`: FCS in Types A, ours in nowhere
 anon d1 | in-mismatched-paren same-line | -> | `let z`: FCS in Let A, ours in nowhere
-anon d1 | in-mismatched-paren same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-mismatched-paren same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-mismatched-paren same-line | ] | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-mismatched-paren same-line | end | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-mismatched-paren same-line | exception E | `let z`: FCS in Let A, ours in nowhere
@@ -415,8 +349,6 @@ anon d1 | in-mismatched-paren same-line | open System | `let z`: FCS in Let A, o
 anon d1 | in-mismatched-paren same-line | type T = int | `type T`: FCS in Types A, ours in nowhere
 anon d1 | in-mismatched-paren same-line | with | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-mismatched-paren | -> | `let z`: FCS in Let A, ours in nowhere
-anon d1 | in-mismatched-paren | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-mismatched-paren | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-mismatched-paren | ] | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-mismatched-paren | end | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-mismatched-paren | exception E | `let z`: FCS in Let A, ours in nowhere
@@ -436,13 +368,9 @@ anon d1 | in-open-paren +deeper | let b = 1 | `let z`: FCS in Let file, ours in 
 anon d1 | in-open-paren +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-open-paren +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-open-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d1 | in-open-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-anon d1 | in-open-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 anon d1 | in-open-paren +deeper | with | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-open-paren prior0 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-open-paren prior0 | -> | `let a`: FCS in Expr A, ours in Let A
-anon d1 | in-open-paren prior0 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-open-paren prior0 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-open-paren prior0 | let b = 1 | `let z`: FCS in Let A, ours in Let file
 anon d1 | in-open-paren prior1 +deeper | ) | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-open-paren prior1 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
@@ -458,8 +386,6 @@ anon d1 | in-open-paren prior1 +deeper | with | `let a`: FCS in Expr A, ours in 
 anon d1 | in-open-paren prior1 | ) | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-open-paren prior1 | -> | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-open-paren prior1 | ;; | `let a`: FCS in Expr A, ours in Let A
-anon d1 | in-open-paren prior1 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-open-paren prior1 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-open-paren prior1 | ] | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-open-paren prior1 | end | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-open-paren prior1 | exception E | `let a`: FCS in Expr A, ours in Let A
@@ -483,8 +409,6 @@ anon d1 | in-open-paren prior2 +deeper | with | `let a`: FCS in Expr A, ours in 
 anon d1 | in-open-paren prior2 | ) | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-open-paren prior2 | -> | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-open-paren prior2 | ;; | `let a`: FCS in Expr A, ours in Let A
-anon d1 | in-open-paren prior2 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-open-paren prior2 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-open-paren prior2 | ] | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-open-paren prior2 | end | `let a`: FCS in Expr A, ours in Let A
 anon d1 | in-open-paren prior2 | exception E | `let a`: FCS in Expr A, ours in Let A
@@ -537,8 +461,6 @@ anon d1 | in-open-paren same-line +deeper | let b = 1 | `let z`: FCS in Let file
 anon d1 | in-open-paren same-line +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-open-paren same-line +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-open-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d1 | in-open-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-anon d1 | in-open-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 anon d1 | in-open-paren same-line +deeper | with | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-open-paren same-line prior0 +deeper | ) | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-open-paren same-line prior0 +deeper | -> | `let x`: FCS in Let A, ours in Let file
@@ -548,8 +470,6 @@ anon d1 | in-open-paren same-line prior0 +deeper | exception E | `let x`: FCS in
 anon d1 | in-open-paren same-line prior0 +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-open-paren same-line prior0 +deeper | open System | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-open-paren same-line prior0 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d1 | in-open-paren same-line prior0 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-open-paren same-line prior0 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-open-paren same-line prior0 | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-open-paren same-line prior0 | type T = int | `type T`: FCS in Types A, ours in nowhere
 anon d1 | in-open-paren same-line prior1 +deeper | ) | `let x`: FCS in Let A, ours in Let file
@@ -560,8 +480,6 @@ anon d1 | in-open-paren same-line prior1 +deeper | exception E | `let x`: FCS in
 anon d1 | in-open-paren same-line prior1 +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-open-paren same-line prior1 +deeper | open System | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-open-paren same-line prior1 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d1 | in-open-paren same-line prior1 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-open-paren same-line prior1 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-open-paren same-line prior1 | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-open-paren same-line prior1 | type T = int | `type T`: FCS in Types A, ours in nowhere
 anon d1 | in-open-paren same-line prior2 +deeper | ) | `let x`: FCS in Let A, ours in Let file
@@ -572,8 +490,6 @@ anon d1 | in-open-paren same-line prior2 +deeper | exception E | `let x`: FCS in
 anon d1 | in-open-paren same-line prior2 +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-open-paren same-line prior2 +deeper | open System | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-open-paren same-line prior2 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d1 | in-open-paren same-line prior2 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-open-paren same-line prior2 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-open-paren same-line prior2 | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-open-paren same-line prior2 | type T = int | `type T`: FCS in Types A, ours in nowhere
 anon d1 | in-open-paren same-line prior3 +deeper | ) | `let x`: FCS in Let A, ours in Let file
@@ -584,13 +500,9 @@ anon d1 | in-open-paren same-line prior3 +deeper | exception E | `let x`: FCS in
 anon d1 | in-open-paren same-line prior3 +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-open-paren same-line prior3 +deeper | open System | `let x`: FCS in Let A, ours in Let file
 anon d1 | in-open-paren same-line prior3 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d1 | in-open-paren same-line prior3 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-open-paren same-line prior3 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-open-paren same-line prior3 | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d1 | in-open-paren same-line prior3 | type T = int | `type T`: FCS in Types A, ours in nowhere
 anon d1 | in-open-paren same-line | -> | `let z`: FCS in Let A, ours in nowhere
-anon d1 | in-open-paren same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-open-paren same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-open-paren same-line | ] | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-open-paren same-line | end | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-open-paren same-line | exception E | `let z`: FCS in Let A, ours in nowhere
@@ -601,8 +513,6 @@ anon d1 | in-open-paren same-line | open System | `let z`: FCS in Let A, ours in
 anon d1 | in-open-paren same-line | type T = int | `type T`: FCS in Types A, ours in nowhere
 anon d1 | in-open-paren same-line | with | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-open-paren | -> | `let z`: FCS in Let A, ours in nowhere
-anon d1 | in-open-paren | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | in-open-paren | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d1 | in-open-paren | ] | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-open-paren | end | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-open-paren | exception E | `let z`: FCS in Let A, ours in nowhere
@@ -613,8 +523,6 @@ anon d1 | in-open-paren | open System | `let z`: FCS in Let A, ours in nowhere
 anon d1 | in-open-paren | type T = int | `type T`: FCS in Types A, ours in nowhere
 anon d1 | in-open-paren | with | `let z`: FCS in Let A, ours in nowhere
 anon d1 | start +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
-anon d1 | start | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d1 | start | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | after-def +deeper | ) | `let a`: FCS in Let A, ours in Expr A
 anon d2 | after-def +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
 anon d2 | after-def prior0 | let b = 1 | `let x`: FCS in Let file, ours in Let O
@@ -645,8 +553,6 @@ anon d2 | after-def same-line prior0 +deeper | exception E | `let x`: FCS in Let
 anon d2 | after-def same-line prior0 +deeper | module B = List | `let x`: FCS in Let A, ours in Let file
 anon d2 | after-def same-line prior0 +deeper | open System | `let x`: FCS in Let A, ours in Let O
 anon d2 | after-def same-line prior0 +deeper | type T = int | `let x`: FCS in Let A, ours in Let file
-anon d2 | after-def same-line prior0 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | after-def same-line prior0 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-def same-line prior0 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | after-def same-line prior0 | module B = List | `let x`: FCS in Let A, ours in Let O
 anon d2 | after-def same-line prior0 | type T = int | `let x`: FCS in Let A, ours in Let O
@@ -658,8 +564,6 @@ anon d2 | after-def same-line prior1 +deeper | exception E | `let x`: FCS in Let
 anon d2 | after-def same-line prior1 +deeper | module B = List | `let x`: FCS in Let A, ours in Let file
 anon d2 | after-def same-line prior1 +deeper | open System | `let x`: FCS in Let A, ours in Let O
 anon d2 | after-def same-line prior1 +deeper | type T = int | `let x`: FCS in Let A, ours in Let file
-anon d2 | after-def same-line prior1 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | after-def same-line prior1 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-def same-line prior1 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | after-def same-line prior1 | module B = List | `let x`: FCS in Let A, ours in Let O
 anon d2 | after-def same-line prior1 | type T = int | `let x`: FCS in Let A, ours in Let O
@@ -671,8 +575,6 @@ anon d2 | after-def same-line prior2 +deeper | exception E | `let x`: FCS in Let
 anon d2 | after-def same-line prior2 +deeper | module B = List | `let x`: FCS in Let A, ours in Let file
 anon d2 | after-def same-line prior2 +deeper | open System | `let x`: FCS in Let A, ours in Let O
 anon d2 | after-def same-line prior2 +deeper | type T = int | `let x`: FCS in Let A, ours in Let file
-anon d2 | after-def same-line prior2 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | after-def same-line prior2 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-def same-line prior2 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | after-def same-line prior2 | module B = List | `let x`: FCS in Let A, ours in Let O
 anon d2 | after-def same-line prior2 | type T = int | `let x`: FCS in Let A, ours in Let O
@@ -684,18 +586,12 @@ anon d2 | after-def same-line prior3 +deeper | exception E | `let x`: FCS in Let
 anon d2 | after-def same-line prior3 +deeper | module B = List | `let x`: FCS in Let A, ours in Let file
 anon d2 | after-def same-line prior3 +deeper | open System | `let x`: FCS in Let A, ours in Let O
 anon d2 | after-def same-line prior3 +deeper | type T = int | `let x`: FCS in Let A, ours in Let file
-anon d2 | after-def same-line prior3 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | after-def same-line prior3 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-def same-line prior3 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | after-def same-line prior3 | module B = List | `let x`: FCS in Let A, ours in Let O
 anon d2 | after-def same-line prior3 | type T = int | `let x`: FCS in Let A, ours in Let O
-anon d2 | after-def same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | after-def same-line | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-def same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | after-def same-line | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d2 | after-def same-line | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d2 | after-def | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | after-def | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-def | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | after-expr +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
 anon d2 | after-expr prior0 | let b = 1 | `let x`: FCS in Let file, ours in Let O
@@ -727,8 +623,6 @@ anon d2 | after-expr same-line prior2 | type T = int | `let x`: FCS in Let file,
 anon d2 | after-expr same-line prior3 | let b = 1 | `let x`: FCS in Let file, ours in Let O
 anon d2 | after-expr same-line prior3 | module B = List | `let x`: FCS in Let file, ours in Let O
 anon d2 | after-expr same-line prior3 | type T = int | `let x`: FCS in Let file, ours in Let O
-anon d2 | after-expr same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | after-expr same-line | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-expr same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | after-expr same-line | exception E | `exception E`: FCS in Exception O, ours in nowhere
 anon d2 | after-expr same-line | exception E | `let x`: FCS in Let O, ours in Let A
@@ -739,18 +633,12 @@ anon d2 | after-expr same-line | module B = List | `module B`: FCS in ModuleAbbr
 anon d2 | after-expr same-line | open System | `let x`: FCS in Let O, ours in Let A
 anon d2 | after-expr same-line | open System | `open System`: FCS in Open O, ours in nowhere
 anon d2 | after-expr same-line | type T = int | `type T`: FCS in Types O, ours in nowhere
-anon d2 | after-expr | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | after-expr | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-expr | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | after-sep +deeper | let b = 1 | `let b`: FCS in Expr file, ours in Let file
-anon d2 | after-sep same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | after-sep same-line | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-sep same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | after-sep same-line | exception E | `let x`: FCS in Let file, ours in nowhere
 anon d2 | after-sep same-line | exception E | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-sep same-line | exception E | `let z`: FCS in Let file, ours in nowhere
-anon d2 | after-sep same-line | let b = 1 | `let b`: FCS in Let file, ours in Expr file
-anon d2 | after-sep same-line | let b = 1 | `let x`: FCS in Let file, ours in nowhere
 anon d2 | after-sep same-line | let b = 1 | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-sep same-line | let b = 1 | `let z`: FCS in Let file, ours in nowhere
 anon d2 | after-sep same-line | module B = List | `let x`: FCS in Let file, ours in nowhere
@@ -762,26 +650,12 @@ anon d2 | after-sep same-line | open System | `let z`: FCS in Let file, ours in 
 anon d2 | after-sep same-line | type T = int | `let x`: FCS in Let file, ours in nowhere
 anon d2 | after-sep same-line | type T = int | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-sep same-line | type T = int | `let z`: FCS in Let file, ours in nowhere
-anon d2 | after-sep | -> | `let x`: FCS in Let file, ours in Expr file
-anon d2 | after-sep | -> | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-sep | -> | `let z`: FCS in Let file, ours in nowhere
-anon d2 | after-sep | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | after-sep | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-sep | ;; | `let z`: FCS in Let file, ours in nowhere
-anon d2 | after-sep | exception E | `let x`: FCS in Let file, ours in Expr file
-anon d2 | after-sep | exception E | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-sep | exception E | `let z`: FCS in Let file, ours in nowhere
-anon d2 | after-sep | let b = 1 | `let x`: FCS in Let file, ours in Expr file
-anon d2 | after-sep | let b = 1 | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-sep | let b = 1 | `let z`: FCS in Let file, ours in nowhere
-anon d2 | after-sep | module B = List | `let x`: FCS in Let file, ours in Expr file
-anon d2 | after-sep | module B = List | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-sep | module B = List | `let z`: FCS in Let file, ours in nowhere
-anon d2 | after-sep | open System | `let x`: FCS in Let file, ours in Expr file
-anon d2 | after-sep | open System | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-sep | open System | `let z`: FCS in Let file, ours in nowhere
-anon d2 | after-sep | type T = int | `let x`: FCS in Let file, ours in Expr file
-anon d2 | after-sep | type T = int | `let y`: FCS in Let file, ours in nowhere
 anon d2 | after-sep | type T = int | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-match-clause +deeper | exception E | `exception E`: FCS in Exception A, ours in Exception O
 anon d2 | in-match-clause +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let O
@@ -812,8 +686,6 @@ anon d2 | in-match-clause same-line prior0 +deeper | open System | `let a`: FCS 
 anon d2 | in-match-clause same-line prior0 +deeper | type T = int | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-match-clause same-line prior0 | ) | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-match-clause same-line prior0 | -> | `let x`: FCS in Let A, ours in Let O
-anon d2 | in-match-clause same-line prior0 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-match-clause same-line prior0 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-match-clause same-line prior0 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-match-clause same-line prior0 | ] | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-match-clause same-line prior0 | end | `let x`: FCS in Let A, ours in Let O
@@ -832,8 +704,6 @@ anon d2 | in-match-clause same-line prior1 +deeper | open System | `let a`: FCS 
 anon d2 | in-match-clause same-line prior1 +deeper | type T = int | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-match-clause same-line prior1 | ) | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-match-clause same-line prior1 | -> | `let x`: FCS in Let A, ours in Let O
-anon d2 | in-match-clause same-line prior1 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-match-clause same-line prior1 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-match-clause same-line prior1 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-match-clause same-line prior1 | ] | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-match-clause same-line prior1 | end | `let x`: FCS in Let A, ours in Let O
@@ -852,8 +722,6 @@ anon d2 | in-match-clause same-line prior2 +deeper | open System | `let a`: FCS 
 anon d2 | in-match-clause same-line prior2 +deeper | type T = int | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-match-clause same-line prior2 | ) | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-match-clause same-line prior2 | -> | `let x`: FCS in Let A, ours in Let O
-anon d2 | in-match-clause same-line prior2 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-match-clause same-line prior2 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-match-clause same-line prior2 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-match-clause same-line prior2 | ] | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-match-clause same-line prior2 | end | `let x`: FCS in Let A, ours in Let O
@@ -872,8 +740,6 @@ anon d2 | in-match-clause same-line prior3 +deeper | open System | `let a`: FCS 
 anon d2 | in-match-clause same-line prior3 +deeper | type T = int | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-match-clause same-line prior3 | ) | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-match-clause same-line prior3 | -> | `let x`: FCS in Let A, ours in Let O
-anon d2 | in-match-clause same-line prior3 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-match-clause same-line prior3 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-match-clause same-line prior3 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-match-clause same-line prior3 | ] | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-match-clause same-line prior3 | end | `let x`: FCS in Let A, ours in Let O
@@ -884,8 +750,6 @@ anon d2 | in-match-clause same-line prior3 | type T = int | `let x`: FCS in Let 
 anon d2 | in-match-clause same-line prior3 | with | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-match-clause same-line | ) | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-match-clause same-line | -> | `let x`: FCS in Let A, ours in Let O
-anon d2 | in-match-clause same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-match-clause same-line | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-match-clause same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-match-clause same-line | ] | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-match-clause same-line | end | `let x`: FCS in Let A, ours in Let O
@@ -895,8 +759,6 @@ anon d2 | in-match-clause same-line | open System | `let x`: FCS in Let A, ours 
 anon d2 | in-match-clause same-line | type T = int | `let x`: FCS in Let A, ours in Let file
 anon d2 | in-match-clause same-line | with | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-match-clause | -> | `let x`: FCS in Let A, ours in Let O
-anon d2 | in-match-clause | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-match-clause | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-match-clause | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-match-clause | exception E | `exception E`: FCS in Exception A, ours in Exception O
 anon d2 | in-match-clause | exception E | `let x`: FCS in Let A, ours in Let O
@@ -924,8 +786,6 @@ anon d2 | in-mismatched-paren +deeper | module B = List | `module B`: FCS in Mod
 anon d2 | in-mismatched-paren +deeper | open System | `let y`: FCS in Let A, ours in nowhere
 anon d2 | in-mismatched-paren +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 anon d2 | in-mismatched-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d2 | in-mismatched-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-anon d2 | in-mismatched-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 anon d2 | in-mismatched-paren +deeper | with | `let y`: FCS in Let A, ours in nowhere
 anon d2 | in-mismatched-paren +deeper | with | `let z`: FCS in Let A, ours in nowhere
 anon d2 | in-mismatched-paren prior0 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
@@ -935,8 +795,6 @@ anon d2 | in-mismatched-paren prior0 +deeper | module B = List | `module B`: FCS
 anon d2 | in-mismatched-paren prior0 +deeper | open System | `open System`: FCS in Open A, ours in nowhere
 anon d2 | in-mismatched-paren prior0 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
 anon d2 | in-mismatched-paren prior0 | -> | `let a`: FCS in Expr A, ours in Let A
-anon d2 | in-mismatched-paren prior0 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-mismatched-paren prior0 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren prior0 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren prior0 | exception E | `exception E`: FCS in Exception A, ours in nowhere
 anon d2 | in-mismatched-paren prior0 | let b = 1 | `let b`: FCS in Let A, ours in nowhere
@@ -960,8 +818,6 @@ anon d2 | in-mismatched-paren prior1 +deeper | with | `let a`: FCS in Expr A, ou
 anon d2 | in-mismatched-paren prior1 | ) | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-mismatched-paren prior1 | -> | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-mismatched-paren prior1 | ;; | `let a`: FCS in Expr A, ours in Let A
-anon d2 | in-mismatched-paren prior1 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-mismatched-paren prior1 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren prior1 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren prior1 | ] | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-mismatched-paren prior1 | end | `let a`: FCS in Expr A, ours in Let A
@@ -987,8 +843,6 @@ anon d2 | in-mismatched-paren prior2 +deeper | with | `let a`: FCS in Expr A, ou
 anon d2 | in-mismatched-paren prior2 | ) | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-mismatched-paren prior2 | -> | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-mismatched-paren prior2 | ;; | `let a`: FCS in Expr A, ours in Let A
-anon d2 | in-mismatched-paren prior2 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-mismatched-paren prior2 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren prior2 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren prior2 | ] | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-mismatched-paren prior2 | end | `let a`: FCS in Expr A, ours in Let A
@@ -1050,8 +904,6 @@ anon d2 | in-mismatched-paren same-line +deeper | module B = List | `module B`: 
 anon d2 | in-mismatched-paren same-line +deeper | open System | `let y`: FCS in Let A, ours in nowhere
 anon d2 | in-mismatched-paren same-line +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 anon d2 | in-mismatched-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d2 | in-mismatched-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-anon d2 | in-mismatched-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 anon d2 | in-mismatched-paren same-line +deeper | with | `let y`: FCS in Let A, ours in nowhere
 anon d2 | in-mismatched-paren same-line +deeper | with | `let z`: FCS in Let A, ours in nowhere
 anon d2 | in-mismatched-paren same-line prior0 +deeper | ) | `let a`: FCS in Expr A, ours in Let A
@@ -1062,8 +914,6 @@ anon d2 | in-mismatched-paren same-line prior0 +deeper | exception E | `let a`: 
 anon d2 | in-mismatched-paren same-line prior0 +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d2 | in-mismatched-paren same-line prior0 +deeper | open System | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-mismatched-paren same-line prior0 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d2 | in-mismatched-paren same-line prior0 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-mismatched-paren same-line prior0 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren same-line prior0 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren same-line prior0 | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d2 | in-mismatched-paren same-line prior0 | type T = int | `type T`: FCS in Types A, ours in nowhere
@@ -1078,8 +928,6 @@ anon d2 | in-mismatched-paren same-line prior1 +deeper | let b = 1 | `let z`: FC
 anon d2 | in-mismatched-paren same-line prior1 +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d2 | in-mismatched-paren same-line prior1 +deeper | open System | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-mismatched-paren same-line prior1 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d2 | in-mismatched-paren same-line prior1 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-mismatched-paren same-line prior1 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren same-line prior1 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren same-line prior1 | let b = 1 | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-mismatched-paren same-line prior1 | let b = 1 | `let y`: FCS in Let A, ours in Let file
@@ -1097,8 +945,6 @@ anon d2 | in-mismatched-paren same-line prior2 +deeper | let b = 1 | `let z`: FC
 anon d2 | in-mismatched-paren same-line prior2 +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d2 | in-mismatched-paren same-line prior2 +deeper | open System | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-mismatched-paren same-line prior2 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d2 | in-mismatched-paren same-line prior2 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-mismatched-paren same-line prior2 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren same-line prior2 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren same-line prior2 | let b = 1 | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-mismatched-paren same-line prior2 | let b = 1 | `let y`: FCS in Let A, ours in Let file
@@ -1116,8 +962,6 @@ anon d2 | in-mismatched-paren same-line prior3 +deeper | let b = 1 | `let z`: FC
 anon d2 | in-mismatched-paren same-line prior3 +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d2 | in-mismatched-paren same-line prior3 +deeper | open System | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-mismatched-paren same-line prior3 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d2 | in-mismatched-paren same-line prior3 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-mismatched-paren same-line prior3 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren same-line prior3 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren same-line prior3 | let b = 1 | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-mismatched-paren same-line prior3 | let b = 1 | `let y`: FCS in Let A, ours in Let file
@@ -1126,8 +970,6 @@ anon d2 | in-mismatched-paren same-line prior3 | module B = List | `module B`: F
 anon d2 | in-mismatched-paren same-line prior3 | type T = int | `type T`: FCS in Types A, ours in nowhere
 anon d2 | in-mismatched-paren same-line | -> | `let y`: FCS in Let A, ours in nowhere
 anon d2 | in-mismatched-paren same-line | -> | `let z`: FCS in Let A, ours in nowhere
-anon d2 | in-mismatched-paren same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-mismatched-paren same-line | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren same-line | ] | `let y`: FCS in Let A, ours in nowhere
 anon d2 | in-mismatched-paren same-line | ] | `let z`: FCS in Let A, ours in nowhere
@@ -1146,8 +988,6 @@ anon d2 | in-mismatched-paren same-line | with | `let y`: FCS in Let A, ours in 
 anon d2 | in-mismatched-paren same-line | with | `let z`: FCS in Let A, ours in nowhere
 anon d2 | in-mismatched-paren | -> | `let y`: FCS in Let A, ours in nowhere
 anon d2 | in-mismatched-paren | -> | `let z`: FCS in Let A, ours in nowhere
-anon d2 | in-mismatched-paren | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-mismatched-paren | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-mismatched-paren | ] | `let y`: FCS in Let A, ours in nowhere
 anon d2 | in-mismatched-paren | ] | `let z`: FCS in Let A, ours in nowhere
@@ -1180,14 +1020,10 @@ anon d2 | in-open-paren +deeper | module B = List | `module B`: FCS in ModuleAbb
 anon d2 | in-open-paren +deeper | open System | `let y`: FCS in Let A, ours in nowhere
 anon d2 | in-open-paren +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 anon d2 | in-open-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d2 | in-open-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-anon d2 | in-open-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 anon d2 | in-open-paren +deeper | with | `let y`: FCS in Let A, ours in nowhere
 anon d2 | in-open-paren +deeper | with | `let z`: FCS in Let A, ours in nowhere
 anon d2 | in-open-paren prior0 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-open-paren prior0 | -> | `let a`: FCS in Expr A, ours in Let A
-anon d2 | in-open-paren prior0 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-open-paren prior0 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren prior0 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren prior0 | let b = 1 | `let y`: FCS in Let A, ours in Let file
 anon d2 | in-open-paren prior0 | let b = 1 | `let z`: FCS in Let A, ours in Let file
@@ -1205,8 +1041,6 @@ anon d2 | in-open-paren prior1 +deeper | with | `let a`: FCS in Expr A, ours in 
 anon d2 | in-open-paren prior1 | ) | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-open-paren prior1 | -> | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-open-paren prior1 | ;; | `let a`: FCS in Expr A, ours in Let A
-anon d2 | in-open-paren prior1 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-open-paren prior1 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren prior1 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren prior1 | ] | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-open-paren prior1 | end | `let a`: FCS in Expr A, ours in Let A
@@ -1233,8 +1067,6 @@ anon d2 | in-open-paren prior2 +deeper | with | `let a`: FCS in Expr A, ours in 
 anon d2 | in-open-paren prior2 | ) | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-open-paren prior2 | -> | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-open-paren prior2 | ;; | `let a`: FCS in Expr A, ours in Let A
-anon d2 | in-open-paren prior2 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-open-paren prior2 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren prior2 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren prior2 | ] | `let a`: FCS in Expr A, ours in Let A
 anon d2 | in-open-paren prior2 | end | `let a`: FCS in Expr A, ours in Let A
@@ -1298,8 +1130,6 @@ anon d2 | in-open-paren same-line +deeper | module B = List | `module B`: FCS in
 anon d2 | in-open-paren same-line +deeper | open System | `let y`: FCS in Let A, ours in nowhere
 anon d2 | in-open-paren same-line +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 anon d2 | in-open-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d2 | in-open-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-anon d2 | in-open-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 anon d2 | in-open-paren same-line +deeper | with | `let y`: FCS in Let A, ours in nowhere
 anon d2 | in-open-paren same-line +deeper | with | `let z`: FCS in Let A, ours in nowhere
 anon d2 | in-open-paren same-line prior0 +deeper | ) | `let x`: FCS in Let A, ours in Let O
@@ -1310,8 +1140,6 @@ anon d2 | in-open-paren same-line prior0 +deeper | exception E | `let x`: FCS in
 anon d2 | in-open-paren same-line prior0 +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d2 | in-open-paren same-line prior0 +deeper | open System | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-open-paren same-line prior0 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d2 | in-open-paren same-line prior0 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-open-paren same-line prior0 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren same-line prior0 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren same-line prior0 | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d2 | in-open-paren same-line prior0 | type T = int | `type T`: FCS in Types A, ours in nowhere
@@ -1323,8 +1151,6 @@ anon d2 | in-open-paren same-line prior1 +deeper | exception E | `let x`: FCS in
 anon d2 | in-open-paren same-line prior1 +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d2 | in-open-paren same-line prior1 +deeper | open System | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-open-paren same-line prior1 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d2 | in-open-paren same-line prior1 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-open-paren same-line prior1 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren same-line prior1 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren same-line prior1 | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d2 | in-open-paren same-line prior1 | type T = int | `type T`: FCS in Types A, ours in nowhere
@@ -1336,8 +1162,6 @@ anon d2 | in-open-paren same-line prior2 +deeper | exception E | `let x`: FCS in
 anon d2 | in-open-paren same-line prior2 +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d2 | in-open-paren same-line prior2 +deeper | open System | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-open-paren same-line prior2 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d2 | in-open-paren same-line prior2 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-open-paren same-line prior2 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren same-line prior2 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren same-line prior2 | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d2 | in-open-paren same-line prior2 | type T = int | `type T`: FCS in Types A, ours in nowhere
@@ -1349,15 +1173,11 @@ anon d2 | in-open-paren same-line prior3 +deeper | exception E | `let x`: FCS in
 anon d2 | in-open-paren same-line prior3 +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d2 | in-open-paren same-line prior3 +deeper | open System | `let x`: FCS in Let A, ours in Let O
 anon d2 | in-open-paren same-line prior3 +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d2 | in-open-paren same-line prior3 | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-open-paren same-line prior3 | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren same-line prior3 | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren same-line prior3 | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d2 | in-open-paren same-line prior3 | type T = int | `type T`: FCS in Types A, ours in nowhere
 anon d2 | in-open-paren same-line | -> | `let y`: FCS in Let A, ours in nowhere
 anon d2 | in-open-paren same-line | -> | `let z`: FCS in Let A, ours in nowhere
-anon d2 | in-open-paren same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-open-paren same-line | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren same-line | ] | `let y`: FCS in Let A, ours in nowhere
 anon d2 | in-open-paren same-line | ] | `let z`: FCS in Let A, ours in nowhere
@@ -1376,8 +1196,6 @@ anon d2 | in-open-paren same-line | with | `let y`: FCS in Let A, ours in nowher
 anon d2 | in-open-paren same-line | with | `let z`: FCS in Let A, ours in nowhere
 anon d2 | in-open-paren | -> | `let y`: FCS in Let A, ours in nowhere
 anon d2 | in-open-paren | -> | `let z`: FCS in Let A, ours in nowhere
-anon d2 | in-open-paren | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | in-open-paren | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d2 | in-open-paren | ] | `let y`: FCS in Let A, ours in nowhere
 anon d2 | in-open-paren | ] | `let z`: FCS in Let A, ours in nowhere
@@ -1407,8 +1225,6 @@ anon d2 | start prior2 | type T = int | `let x`: FCS in Let file, ours in Let O
 anon d2 | start prior3 | let b = 1 | `let x`: FCS in Let file, ours in Let O
 anon d2 | start prior3 | module B = List | `let x`: FCS in Let file, ours in Let O
 anon d2 | start prior3 | type T = int | `let x`: FCS in Let file, ours in Let O
-anon d2 | start | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d2 | start | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | start | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d3 | after-def +deeper | ) | `let a`: FCS in Let A, ours in Expr A
 anon d3 | after-def +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
@@ -1426,13 +1242,9 @@ anon d3 | after-def same-line +deeper | module B = List | `module B`: FCS in Mod
 anon d3 | after-def same-line +deeper | open System | `let x`: FCS in Let A, ours in Let P
 anon d3 | after-def same-line +deeper | open System | `let y`: FCS in Let O, ours in Let file
 anon d3 | after-def same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d3 | after-def same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d3 | after-def same-line | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d3 | after-def same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d3 | after-def same-line | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 anon d3 | after-def same-line | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d3 | after-def | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d3 | after-def | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d3 | after-def | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d3 | after-expr +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
 anon d3 | after-expr same-line +deeper | exception E | `exception E`: FCS in Exception P, ours in nowhere
@@ -1441,8 +1253,6 @@ anon d3 | after-expr same-line +deeper | let b = 1 | `let y`: FCS in Let file, o
 anon d3 | after-expr same-line +deeper | module B = List | `module B`: FCS in ModuleAbbrev P, ours in nowhere
 anon d3 | after-expr same-line +deeper | open System | `open System`: FCS in Open P, ours in nowhere
 anon d3 | after-expr same-line +deeper | type T = int | `type T`: FCS in Types P, ours in nowhere
-anon d3 | after-expr same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d3 | after-expr same-line | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d3 | after-expr same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d3 | after-expr same-line | exception E | `exception E`: FCS in Exception P, ours in nowhere
 anon d3 | after-expr same-line | exception E | `let x`: FCS in Let P, ours in Let A
@@ -1455,18 +1265,12 @@ anon d3 | after-expr same-line | open System | `let x`: FCS in Let P, ours in Le
 anon d3 | after-expr same-line | open System | `let y`: FCS in Let file, ours in Let O
 anon d3 | after-expr same-line | open System | `open System`: FCS in Open P, ours in nowhere
 anon d3 | after-expr same-line | type T = int | `type T`: FCS in Types P, ours in nowhere
-anon d3 | after-expr | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d3 | after-expr | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d3 | after-expr | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d3 | after-sep +deeper | let b = 1 | `let b`: FCS in Expr file, ours in Let file
-anon d3 | after-sep same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d3 | after-sep same-line | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d3 | after-sep same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d3 | after-sep same-line | exception E | `let x`: FCS in Let file, ours in nowhere
 anon d3 | after-sep same-line | exception E | `let y`: FCS in Let file, ours in nowhere
 anon d3 | after-sep same-line | exception E | `let z`: FCS in Let file, ours in nowhere
-anon d3 | after-sep same-line | let b = 1 | `let b`: FCS in Let file, ours in Expr file
-anon d3 | after-sep same-line | let b = 1 | `let x`: FCS in Let file, ours in nowhere
 anon d3 | after-sep same-line | let b = 1 | `let y`: FCS in Let file, ours in nowhere
 anon d3 | after-sep same-line | let b = 1 | `let z`: FCS in Let file, ours in nowhere
 anon d3 | after-sep same-line | module B = List | `let x`: FCS in Let file, ours in nowhere
@@ -1478,26 +1282,12 @@ anon d3 | after-sep same-line | open System | `let z`: FCS in Let file, ours in 
 anon d3 | after-sep same-line | type T = int | `let x`: FCS in Let file, ours in nowhere
 anon d3 | after-sep same-line | type T = int | `let y`: FCS in Let file, ours in nowhere
 anon d3 | after-sep same-line | type T = int | `let z`: FCS in Let file, ours in nowhere
-anon d3 | after-sep | -> | `let x`: FCS in Let file, ours in Expr file
-anon d3 | after-sep | -> | `let y`: FCS in Let file, ours in nowhere
 anon d3 | after-sep | -> | `let z`: FCS in Let file, ours in nowhere
-anon d3 | after-sep | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d3 | after-sep | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d3 | after-sep | ;; | `let z`: FCS in Let file, ours in nowhere
-anon d3 | after-sep | exception E | `let x`: FCS in Let file, ours in Expr file
-anon d3 | after-sep | exception E | `let y`: FCS in Let file, ours in nowhere
 anon d3 | after-sep | exception E | `let z`: FCS in Let file, ours in nowhere
-anon d3 | after-sep | let b = 1 | `let x`: FCS in Let file, ours in Expr file
-anon d3 | after-sep | let b = 1 | `let y`: FCS in Let file, ours in nowhere
 anon d3 | after-sep | let b = 1 | `let z`: FCS in Let file, ours in nowhere
-anon d3 | after-sep | module B = List | `let x`: FCS in Let file, ours in Expr file
-anon d3 | after-sep | module B = List | `let y`: FCS in Let file, ours in nowhere
 anon d3 | after-sep | module B = List | `let z`: FCS in Let file, ours in nowhere
-anon d3 | after-sep | open System | `let x`: FCS in Let file, ours in Expr file
-anon d3 | after-sep | open System | `let y`: FCS in Let file, ours in nowhere
 anon d3 | after-sep | open System | `let z`: FCS in Let file, ours in nowhere
-anon d3 | after-sep | type T = int | `let x`: FCS in Let file, ours in Expr file
-anon d3 | after-sep | type T = int | `let y`: FCS in Let file, ours in nowhere
 anon d3 | after-sep | type T = int | `let z`: FCS in Let file, ours in nowhere
 anon d3 | in-match-clause +deeper | -> | `let y`: FCS in Let O, ours in Let file
 anon d3 | in-match-clause +deeper | exception E | `exception E`: FCS in Exception A, ours in Exception P
@@ -1517,8 +1307,6 @@ anon d3 | in-match-clause same-line | ) | `let x`: FCS in Let A, ours in Let P
 anon d3 | in-match-clause same-line | ) | `let y`: FCS in Let O, ours in Let file
 anon d3 | in-match-clause same-line | -> | `let x`: FCS in Let A, ours in Let P
 anon d3 | in-match-clause same-line | -> | `let y`: FCS in Let O, ours in Let file
-anon d3 | in-match-clause same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d3 | in-match-clause same-line | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d3 | in-match-clause same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d3 | in-match-clause same-line | ] | `let x`: FCS in Let A, ours in Let P
 anon d3 | in-match-clause same-line | ] | `let y`: FCS in Let O, ours in Let file
@@ -1536,8 +1324,6 @@ anon d3 | in-match-clause same-line | with | `let x`: FCS in Let A, ours in Let 
 anon d3 | in-match-clause same-line | with | `let y`: FCS in Let O, ours in Let file
 anon d3 | in-match-clause | -> | `let x`: FCS in Let A, ours in Let P
 anon d3 | in-match-clause | -> | `let y`: FCS in Let O, ours in Let file
-anon d3 | in-match-clause | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d3 | in-match-clause | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d3 | in-match-clause | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d3 | in-match-clause | exception E | `exception E`: FCS in Exception A, ours in Exception P
 anon d3 | in-match-clause | exception E | `let x`: FCS in Let A, ours in Let P
@@ -1570,8 +1356,6 @@ anon d3 | in-mismatched-paren +deeper | module B = List | `module B`: FCS in Mod
 anon d3 | in-mismatched-paren +deeper | open System | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-mismatched-paren +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 anon d3 | in-mismatched-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d3 | in-mismatched-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-anon d3 | in-mismatched-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 anon d3 | in-mismatched-paren +deeper | with | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-mismatched-paren +deeper | with | `let z`: FCS in Let A, ours in nowhere
 anon d3 | in-mismatched-paren same-line +deeper | ) | `let a`: FCS in Expr A, ours in Let A
@@ -1590,14 +1374,10 @@ anon d3 | in-mismatched-paren same-line +deeper | module B = List | `module B`: 
 anon d3 | in-mismatched-paren same-line +deeper | open System | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-mismatched-paren same-line +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 anon d3 | in-mismatched-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d3 | in-mismatched-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-anon d3 | in-mismatched-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 anon d3 | in-mismatched-paren same-line +deeper | with | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-mismatched-paren same-line +deeper | with | `let z`: FCS in Let A, ours in nowhere
 anon d3 | in-mismatched-paren same-line | -> | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-mismatched-paren same-line | -> | `let z`: FCS in Let A, ours in nowhere
-anon d3 | in-mismatched-paren same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d3 | in-mismatched-paren same-line | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d3 | in-mismatched-paren same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d3 | in-mismatched-paren same-line | ] | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-mismatched-paren same-line | ] | `let z`: FCS in Let A, ours in nowhere
@@ -1616,8 +1396,6 @@ anon d3 | in-mismatched-paren same-line | with | `let y`: FCS in Let A, ours in 
 anon d3 | in-mismatched-paren same-line | with | `let z`: FCS in Let A, ours in nowhere
 anon d3 | in-mismatched-paren | -> | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-mismatched-paren | -> | `let z`: FCS in Let A, ours in nowhere
-anon d3 | in-mismatched-paren | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d3 | in-mismatched-paren | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d3 | in-mismatched-paren | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d3 | in-mismatched-paren | ] | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-mismatched-paren | ] | `let z`: FCS in Let A, ours in nowhere
@@ -1650,8 +1428,6 @@ anon d3 | in-open-paren +deeper | module B = List | `module B`: FCS in ModuleAbb
 anon d3 | in-open-paren +deeper | open System | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-open-paren +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 anon d3 | in-open-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d3 | in-open-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-anon d3 | in-open-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 anon d3 | in-open-paren +deeper | with | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-open-paren +deeper | with | `let z`: FCS in Let A, ours in nowhere
 anon d3 | in-open-paren same-line +deeper | ) | `let a`: FCS in Expr A, ours in Let A
@@ -1670,14 +1446,10 @@ anon d3 | in-open-paren same-line +deeper | module B = List | `module B`: FCS in
 anon d3 | in-open-paren same-line +deeper | open System | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-open-paren same-line +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 anon d3 | in-open-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-anon d3 | in-open-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-anon d3 | in-open-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 anon d3 | in-open-paren same-line +deeper | with | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-open-paren same-line +deeper | with | `let z`: FCS in Let A, ours in nowhere
 anon d3 | in-open-paren same-line | -> | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-open-paren same-line | -> | `let z`: FCS in Let A, ours in nowhere
-anon d3 | in-open-paren same-line | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d3 | in-open-paren same-line | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d3 | in-open-paren same-line | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d3 | in-open-paren same-line | ] | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-open-paren same-line | ] | `let z`: FCS in Let A, ours in nowhere
@@ -1696,8 +1468,6 @@ anon d3 | in-open-paren same-line | with | `let y`: FCS in Let A, ours in nowher
 anon d3 | in-open-paren same-line | with | `let z`: FCS in Let A, ours in nowhere
 anon d3 | in-open-paren | -> | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-open-paren | -> | `let z`: FCS in Let A, ours in nowhere
-anon d3 | in-open-paren | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d3 | in-open-paren | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d3 | in-open-paren | ;; | `let z`: FCS in Let file, ours in nowhere
 anon d3 | in-open-paren | ] | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-open-paren | ] | `let z`: FCS in Let A, ours in nowhere
@@ -1715,8 +1485,6 @@ anon d3 | in-open-paren | type T = int | `type T`: FCS in Types A, ours in nowhe
 anon d3 | in-open-paren | with | `let y`: FCS in Let A, ours in nowhere
 anon d3 | in-open-paren | with | `let z`: FCS in Let A, ours in nowhere
 anon d3 | start +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
-anon d3 | start | ;; | `let x`: FCS in Let file, ours in Expr file
-anon d3 | start | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d3 | start | ;; | `let z`: FCS in Let file, ours in nowhere
 begin d1 | after-def +deeper | ) | `let a`: FCS in Let A, ours in Expr A
 begin d1 | after-def +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
@@ -1787,16 +1555,7 @@ begin d1 | after-expr same-line prior3 | end | `let x`: FCS in Let M, ours in no
 begin d1 | after-expr same-line | end | `let x`: FCS in Let M, ours in nowhere
 begin d1 | after-expr | end | `let x`: FCS in Let M, ours in nowhere
 begin d1 | after-sep +deeper | let b = 1 | `let b`: FCS in Expr M, ours in Let M
-begin d1 | after-sep same-line | exception E | `let x`: FCS in Let M, ours in nowhere
-begin d1 | after-sep same-line | let b = 1 | `let x`: FCS in Let M, ours in nowhere
-begin d1 | after-sep same-line | module B = List | `let x`: FCS in Let M, ours in nowhere
-begin d1 | after-sep same-line | open System | `let x`: FCS in Let M, ours in nowhere
-begin d1 | after-sep same-line | type T = int | `let x`: FCS in Let M, ours in nowhere
-begin d1 | after-sep | exception E | `let x`: FCS in Let M, ours in nowhere
 begin d1 | after-sep | let b = 1 | `let b`: FCS in Expr M, ours in Let M
-begin d1 | after-sep | module B = List | `let x`: FCS in Let M, ours in nowhere
-begin d1 | after-sep | open System | `let x`: FCS in Let M, ours in nowhere
-begin d1 | after-sep | type T = int | `let x`: FCS in Let M, ours in nowhere
 begin d1 | in-match-clause +deeper | exception E | `exception E`: FCS in Exception A, ours in Exception M
 begin d1 | in-match-clause +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let M
 begin d1 | in-match-clause +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in ModuleAbbrev M
@@ -1892,8 +1651,6 @@ begin d1 | in-mismatched-paren +deeper | ) | `let a`: FCS in Expr A, ours in Let
 begin d1 | in-mismatched-paren +deeper | let b = 1 | `let a`: FCS in Expr A, ours in Let A
 begin d1 | in-mismatched-paren +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 begin d1 | in-mismatched-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-begin d1 | in-mismatched-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-begin d1 | in-mismatched-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 begin d1 | in-mismatched-paren prior0 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
 begin d1 | in-mismatched-paren prior0 +deeper | exception E | `exception E`: FCS in Exception A, ours in nowhere
 begin d1 | in-mismatched-paren prior0 +deeper | let b = 1 | `let b`: FCS in Let A, ours in nowhere
@@ -1978,8 +1735,6 @@ begin d1 | in-mismatched-paren same-line +deeper | ) | `let a`: FCS in Expr A, o
 begin d1 | in-mismatched-paren same-line +deeper | let b = 1 | `let a`: FCS in Expr A, ours in Let A
 begin d1 | in-mismatched-paren same-line +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 begin d1 | in-mismatched-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-begin d1 | in-mismatched-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-begin d1 | in-mismatched-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 begin d1 | in-mismatched-paren same-line prior0 +deeper | ) | `let a`: FCS in Expr A, ours in Let A
 begin d1 | in-mismatched-paren same-line prior0 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
 begin d1 | in-mismatched-paren same-line prior0 +deeper | ] | `let a`: FCS in Expr A, ours in Let A
@@ -2038,8 +1793,6 @@ begin d1 | in-open-paren +deeper | ) | `let a`: FCS in Expr A, ours in Let A
 begin d1 | in-open-paren +deeper | let b = 1 | `let a`: FCS in Expr A, ours in Let A
 begin d1 | in-open-paren +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 begin d1 | in-open-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-begin d1 | in-open-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-begin d1 | in-open-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 begin d1 | in-open-paren prior0 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
 begin d1 | in-open-paren prior0 | -> | `let a`: FCS in Expr A, ours in Let A
 begin d1 | in-open-paren prior0 | end | `let x`: FCS in Let M, ours in nowhere
@@ -2117,8 +1870,6 @@ begin d1 | in-open-paren same-line +deeper | ) | `let a`: FCS in Expr A, ours in
 begin d1 | in-open-paren same-line +deeper | let b = 1 | `let a`: FCS in Expr A, ours in Let A
 begin d1 | in-open-paren same-line +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 begin d1 | in-open-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-begin d1 | in-open-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-begin d1 | in-open-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 begin d1 | in-open-paren same-line prior0 +deeper | ) | `let x`: FCS in Let A, ours in Let M
 begin d1 | in-open-paren same-line prior0 +deeper | -> | `let x`: FCS in Let A, ours in Let M
 begin d1 | in-open-paren same-line prior0 +deeper | ] | `let x`: FCS in Let A, ours in Let M
@@ -2242,16 +1993,7 @@ begin d2 | after-expr same-line prior3 | end | `let x`: FCS in Let O, ours in no
 begin d2 | after-expr same-line | end | `let x`: FCS in Let O, ours in nowhere
 begin d2 | after-expr | end | `let x`: FCS in Let O, ours in nowhere
 begin d2 | after-sep +deeper | let b = 1 | `let b`: FCS in Expr M, ours in Let M
-begin d2 | after-sep same-line | exception E | `let x`: FCS in Let M, ours in nowhere
-begin d2 | after-sep same-line | let b = 1 | `let x`: FCS in Let M, ours in nowhere
-begin d2 | after-sep same-line | module B = List | `let x`: FCS in Let M, ours in nowhere
-begin d2 | after-sep same-line | open System | `let x`: FCS in Let M, ours in nowhere
-begin d2 | after-sep same-line | type T = int | `let x`: FCS in Let M, ours in nowhere
-begin d2 | after-sep | exception E | `let x`: FCS in Let M, ours in nowhere
 begin d2 | after-sep | let b = 1 | `let b`: FCS in Expr M, ours in Let M
-begin d2 | after-sep | module B = List | `let x`: FCS in Let M, ours in nowhere
-begin d2 | after-sep | open System | `let x`: FCS in Let M, ours in nowhere
-begin d2 | after-sep | type T = int | `let x`: FCS in Let M, ours in nowhere
 begin d2 | in-match-clause +deeper | exception E | `exception E`: FCS in Exception A, ours in Exception O
 begin d2 | in-match-clause +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let O
 begin d2 | in-match-clause +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in ModuleAbbrev O
@@ -2363,8 +2105,6 @@ begin d2 | in-mismatched-paren +deeper | ) | `let a`: FCS in Expr A, ours in Let
 begin d2 | in-mismatched-paren +deeper | let b = 1 | `let a`: FCS in Expr A, ours in Let A
 begin d2 | in-mismatched-paren +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 begin d2 | in-mismatched-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-begin d2 | in-mismatched-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-begin d2 | in-mismatched-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 begin d2 | in-mismatched-paren prior0 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
 begin d2 | in-mismatched-paren prior0 +deeper | exception E | `exception E`: FCS in Exception A, ours in nowhere
 begin d2 | in-mismatched-paren prior0 +deeper | let b = 1 | `let b`: FCS in Let A, ours in nowhere
@@ -2452,8 +2192,6 @@ begin d2 | in-mismatched-paren same-line +deeper | ) | `let a`: FCS in Expr A, o
 begin d2 | in-mismatched-paren same-line +deeper | let b = 1 | `let a`: FCS in Expr A, ours in Let A
 begin d2 | in-mismatched-paren same-line +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 begin d2 | in-mismatched-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-begin d2 | in-mismatched-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-begin d2 | in-mismatched-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 begin d2 | in-mismatched-paren same-line prior0 +deeper | ) | `let a`: FCS in Expr A, ours in Let A
 begin d2 | in-mismatched-paren same-line prior0 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
 begin d2 | in-mismatched-paren same-line prior0 +deeper | ] | `let a`: FCS in Expr A, ours in Let A
@@ -2512,8 +2250,6 @@ begin d2 | in-open-paren +deeper | ) | `let a`: FCS in Expr A, ours in Let A
 begin d2 | in-open-paren +deeper | let b = 1 | `let a`: FCS in Expr A, ours in Let A
 begin d2 | in-open-paren +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 begin d2 | in-open-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-begin d2 | in-open-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-begin d2 | in-open-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 begin d2 | in-open-paren prior0 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
 begin d2 | in-open-paren prior0 | -> | `let a`: FCS in Expr A, ours in Let A
 begin d2 | in-open-paren prior0 | end | `let x`: FCS in Let O, ours in nowhere
@@ -2591,8 +2327,6 @@ begin d2 | in-open-paren same-line +deeper | ) | `let a`: FCS in Expr A, ours in
 begin d2 | in-open-paren same-line +deeper | let b = 1 | `let a`: FCS in Expr A, ours in Let A
 begin d2 | in-open-paren same-line +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 begin d2 | in-open-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-begin d2 | in-open-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-begin d2 | in-open-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 begin d2 | in-open-paren same-line prior0 +deeper | ) | `let x`: FCS in Let A, ours in Let O
 begin d2 | in-open-paren same-line prior0 +deeper | -> | `let x`: FCS in Let A, ours in Let O
 begin d2 | in-open-paren same-line prior0 +deeper | ] | `let x`: FCS in Let A, ours in Let O
@@ -2671,16 +2405,7 @@ begin d3 | after-expr +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let 
 begin d3 | after-expr same-line | end | `let x`: FCS in Let P, ours in nowhere
 begin d3 | after-expr | end | `let x`: FCS in Let P, ours in nowhere
 begin d3 | after-sep +deeper | let b = 1 | `let b`: FCS in Expr M, ours in Let M
-begin d3 | after-sep same-line | exception E | `let x`: FCS in Let M, ours in nowhere
-begin d3 | after-sep same-line | let b = 1 | `let x`: FCS in Let M, ours in nowhere
-begin d3 | after-sep same-line | module B = List | `let x`: FCS in Let M, ours in nowhere
-begin d3 | after-sep same-line | open System | `let x`: FCS in Let M, ours in nowhere
-begin d3 | after-sep same-line | type T = int | `let x`: FCS in Let M, ours in nowhere
-begin d3 | after-sep | exception E | `let x`: FCS in Let M, ours in nowhere
 begin d3 | after-sep | let b = 1 | `let b`: FCS in Expr M, ours in Let M
-begin d3 | after-sep | module B = List | `let x`: FCS in Let M, ours in nowhere
-begin d3 | after-sep | open System | `let x`: FCS in Let M, ours in nowhere
-begin d3 | after-sep | type T = int | `let x`: FCS in Let M, ours in nowhere
 begin d3 | in-match-clause +deeper | -> | `let y`: FCS in Let O, ours in Let M
 begin d3 | in-match-clause +deeper | exception E | `exception E`: FCS in Exception A, ours in Exception P
 begin d3 | in-match-clause +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let P
@@ -2749,8 +2474,6 @@ begin d3 | in-mismatched-paren +deeper | let b = 1 | `let y`: FCS in Let O, ours
 begin d3 | in-mismatched-paren +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 begin d3 | in-mismatched-paren +deeper | open System | `let y`: FCS in Let O, ours in Let M
 begin d3 | in-mismatched-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-begin d3 | in-mismatched-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-begin d3 | in-mismatched-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 begin d3 | in-mismatched-paren same-line +deeper | ) | `let a`: FCS in Expr A, ours in Let A
 begin d3 | in-mismatched-paren same-line +deeper | ) | `let y`: FCS in Let O, ours in Let M
 begin d3 | in-mismatched-paren same-line +deeper | -> | `let y`: FCS in Let O, ours in Let M
@@ -2761,8 +2484,6 @@ begin d3 | in-mismatched-paren same-line +deeper | let b = 1 | `let y`: FCS in L
 begin d3 | in-mismatched-paren same-line +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 begin d3 | in-mismatched-paren same-line +deeper | open System | `let y`: FCS in Let O, ours in Let M
 begin d3 | in-mismatched-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-begin d3 | in-mismatched-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-begin d3 | in-mismatched-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 begin d3 | in-mismatched-paren same-line | -> | `let y`: FCS in Let O, ours in Let M
 begin d3 | in-mismatched-paren same-line | ] | `let y`: FCS in Let O, ours in Let M
 begin d3 | in-mismatched-paren same-line | end | `let x`: FCS in Let P, ours in nowhere
@@ -2790,8 +2511,6 @@ begin d3 | in-open-paren +deeper | let b = 1 | `let y`: FCS in Let O, ours in Le
 begin d3 | in-open-paren +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 begin d3 | in-open-paren +deeper | open System | `let y`: FCS in Let O, ours in Let M
 begin d3 | in-open-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-begin d3 | in-open-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-begin d3 | in-open-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 begin d3 | in-open-paren same-line +deeper | ) | `let a`: FCS in Expr A, ours in Let A
 begin d3 | in-open-paren same-line +deeper | -> | `let y`: FCS in Let O, ours in Let M
 begin d3 | in-open-paren same-line +deeper | ] | `let y`: FCS in Let O, ours in Let M
@@ -2801,8 +2520,6 @@ begin d3 | in-open-paren same-line +deeper | let b = 1 | `let y`: FCS in Let O, 
 begin d3 | in-open-paren same-line +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 begin d3 | in-open-paren same-line +deeper | open System | `let y`: FCS in Let O, ours in Let M
 begin d3 | in-open-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-begin d3 | in-open-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-begin d3 | in-open-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 begin d3 | in-open-paren same-line | -> | `let y`: FCS in Let O, ours in Let M
 begin d3 | in-open-paren same-line | ] | `let y`: FCS in Let O, ours in Let M
 begin d3 | in-open-paren same-line | end | `let x`: FCS in Let P, ours in nowhere
@@ -2889,16 +2606,7 @@ named d1 | after-expr same-line | open System | `let x`: FCS in Let M, ours in L
 named d1 | after-expr same-line | open System | `open System`: FCS in Open M, ours in nowhere
 named d1 | after-expr same-line | type T = int | `type T`: FCS in Types M, ours in nowhere
 named d1 | after-sep +deeper | let b = 1 | `let b`: FCS in Expr M, ours in Let M
-named d1 | after-sep same-line | exception E | `let x`: FCS in Let M, ours in nowhere
-named d1 | after-sep same-line | let b = 1 | `let x`: FCS in Let M, ours in nowhere
-named d1 | after-sep same-line | module B = List | `let x`: FCS in Let M, ours in nowhere
-named d1 | after-sep same-line | open System | `let x`: FCS in Let M, ours in nowhere
-named d1 | after-sep same-line | type T = int | `let x`: FCS in Let M, ours in nowhere
-named d1 | after-sep | exception E | `let x`: FCS in Let M, ours in nowhere
 named d1 | after-sep | let b = 1 | `let b`: FCS in Expr M, ours in Let M
-named d1 | after-sep | module B = List | `let x`: FCS in Let M, ours in nowhere
-named d1 | after-sep | open System | `let x`: FCS in Let M, ours in nowhere
-named d1 | after-sep | type T = int | `let x`: FCS in Let M, ours in nowhere
 named d1 | in-match-clause +deeper | exception E | `exception E`: FCS in Exception A, ours in Exception M
 named d1 | in-match-clause +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let M
 named d1 | in-match-clause +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in ModuleAbbrev M
@@ -3010,8 +2718,6 @@ named d1 | in-mismatched-paren +deeper | let b = 1 | `let z`: FCS in Let M, ours
 named d1 | in-mismatched-paren +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 named d1 | in-mismatched-paren +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 named d1 | in-mismatched-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-named d1 | in-mismatched-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-named d1 | in-mismatched-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 named d1 | in-mismatched-paren +deeper | with | `let z`: FCS in Let A, ours in nowhere
 named d1 | in-mismatched-paren prior0 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
 named d1 | in-mismatched-paren prior0 +deeper | exception E | `exception E`: FCS in Exception A, ours in nowhere
@@ -3113,8 +2819,6 @@ named d1 | in-mismatched-paren same-line +deeper | let b = 1 | `let z`: FCS in L
 named d1 | in-mismatched-paren same-line +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 named d1 | in-mismatched-paren same-line +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 named d1 | in-mismatched-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-named d1 | in-mismatched-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-named d1 | in-mismatched-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 named d1 | in-mismatched-paren same-line +deeper | with | `let z`: FCS in Let A, ours in nowhere
 named d1 | in-mismatched-paren same-line prior0 +deeper | ) | `let a`: FCS in Expr A, ours in Let A
 named d1 | in-mismatched-paren same-line prior0 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
@@ -3195,8 +2899,6 @@ named d1 | in-open-paren +deeper | let b = 1 | `let z`: FCS in Let M, ours in no
 named d1 | in-open-paren +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 named d1 | in-open-paren +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 named d1 | in-open-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-named d1 | in-open-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-named d1 | in-open-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 named d1 | in-open-paren +deeper | with | `let z`: FCS in Let A, ours in nowhere
 named d1 | in-open-paren prior0 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
 named d1 | in-open-paren prior0 | -> | `let a`: FCS in Expr A, ours in Let A
@@ -3290,8 +2992,6 @@ named d1 | in-open-paren same-line +deeper | let b = 1 | `let z`: FCS in Let M, 
 named d1 | in-open-paren same-line +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in nowhere
 named d1 | in-open-paren same-line +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 named d1 | in-open-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-named d1 | in-open-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-named d1 | in-open-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 named d1 | in-open-paren same-line +deeper | with | `let z`: FCS in Let A, ours in nowhere
 named d1 | in-open-paren same-line prior0 +deeper | ) | `let x`: FCS in Let A, ours in Let M
 named d1 | in-open-paren same-line prior0 +deeper | -> | `let x`: FCS in Let A, ours in Let M
@@ -3458,16 +3158,7 @@ named d2 | after-expr same-line | open System | `let x`: FCS in Let O, ours in L
 named d2 | after-expr same-line | open System | `open System`: FCS in Open O, ours in nowhere
 named d2 | after-expr same-line | type T = int | `type T`: FCS in Types O, ours in nowhere
 named d2 | after-sep +deeper | let b = 1 | `let b`: FCS in Expr M, ours in Let M
-named d2 | after-sep same-line | exception E | `let x`: FCS in Let M, ours in nowhere
-named d2 | after-sep same-line | let b = 1 | `let x`: FCS in Let M, ours in nowhere
-named d2 | after-sep same-line | module B = List | `let x`: FCS in Let M, ours in nowhere
-named d2 | after-sep same-line | open System | `let x`: FCS in Let M, ours in nowhere
-named d2 | after-sep same-line | type T = int | `let x`: FCS in Let M, ours in nowhere
-named d2 | after-sep | exception E | `let x`: FCS in Let M, ours in nowhere
 named d2 | after-sep | let b = 1 | `let b`: FCS in Expr M, ours in Let M
-named d2 | after-sep | module B = List | `let x`: FCS in Let M, ours in nowhere
-named d2 | after-sep | open System | `let x`: FCS in Let M, ours in nowhere
-named d2 | after-sep | type T = int | `let x`: FCS in Let M, ours in nowhere
 named d2 | in-match-clause +deeper | exception E | `exception E`: FCS in Exception A, ours in Exception O
 named d2 | in-match-clause +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let O
 named d2 | in-match-clause +deeper | module B = List | `module B`: FCS in ModuleAbbrev A, ours in ModuleAbbrev O
@@ -3591,8 +3282,6 @@ named d2 | in-mismatched-paren +deeper | module B = List | `module B`: FCS in Mo
 named d2 | in-mismatched-paren +deeper | open System | `let y`: FCS in Let A, ours in nowhere
 named d2 | in-mismatched-paren +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 named d2 | in-mismatched-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-named d2 | in-mismatched-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-named d2 | in-mismatched-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 named d2 | in-mismatched-paren +deeper | with | `let y`: FCS in Let A, ours in nowhere
 named d2 | in-mismatched-paren +deeper | with | `let z`: FCS in Let A, ours in nowhere
 named d2 | in-mismatched-paren prior0 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
@@ -3708,8 +3397,6 @@ named d2 | in-mismatched-paren same-line +deeper | module B = List | `module B`:
 named d2 | in-mismatched-paren same-line +deeper | open System | `let y`: FCS in Let A, ours in nowhere
 named d2 | in-mismatched-paren same-line +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 named d2 | in-mismatched-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-named d2 | in-mismatched-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-named d2 | in-mismatched-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 named d2 | in-mismatched-paren same-line +deeper | with | `let y`: FCS in Let A, ours in nowhere
 named d2 | in-mismatched-paren same-line +deeper | with | `let z`: FCS in Let A, ours in nowhere
 named d2 | in-mismatched-paren same-line prior0 +deeper | ) | `let a`: FCS in Expr A, ours in Let A
@@ -3820,8 +3507,6 @@ named d2 | in-open-paren +deeper | module B = List | `module B`: FCS in ModuleAb
 named d2 | in-open-paren +deeper | open System | `let y`: FCS in Let A, ours in nowhere
 named d2 | in-open-paren +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 named d2 | in-open-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-named d2 | in-open-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-named d2 | in-open-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 named d2 | in-open-paren +deeper | with | `let y`: FCS in Let A, ours in nowhere
 named d2 | in-open-paren +deeper | with | `let z`: FCS in Let A, ours in nowhere
 named d2 | in-open-paren prior0 +deeper | -> | `let a`: FCS in Expr A, ours in Let A
@@ -3929,8 +3614,6 @@ named d2 | in-open-paren same-line +deeper | module B = List | `module B`: FCS i
 named d2 | in-open-paren same-line +deeper | open System | `let y`: FCS in Let A, ours in nowhere
 named d2 | in-open-paren same-line +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 named d2 | in-open-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-named d2 | in-open-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-named d2 | in-open-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 named d2 | in-open-paren same-line +deeper | with | `let y`: FCS in Let A, ours in nowhere
 named d2 | in-open-paren same-line +deeper | with | `let z`: FCS in Let A, ours in nowhere
 named d2 | in-open-paren same-line prior0 +deeper | ) | `let x`: FCS in Let A, ours in Let O
@@ -4062,17 +3745,8 @@ named d3 | after-expr same-line | type T = int | `type T`: FCS in Types P, ours 
 named d3 | after-expr | ;; | `let x`: FCS in Expr M, ours in Let M
 named d3 | after-sep +deeper | let b = 1 | `let b`: FCS in Expr M, ours in Let M
 named d3 | after-sep same-line | ;; | `let x`: FCS in Expr M, ours in Let M
-named d3 | after-sep same-line | exception E | `let x`: FCS in Let M, ours in nowhere
-named d3 | after-sep same-line | let b = 1 | `let x`: FCS in Let M, ours in nowhere
-named d3 | after-sep same-line | module B = List | `let x`: FCS in Let M, ours in nowhere
-named d3 | after-sep same-line | open System | `let x`: FCS in Let M, ours in nowhere
-named d3 | after-sep same-line | type T = int | `let x`: FCS in Let M, ours in nowhere
 named d3 | after-sep | ;; | `let x`: FCS in Expr M, ours in Let M
-named d3 | after-sep | exception E | `let x`: FCS in Let M, ours in nowhere
 named d3 | after-sep | let b = 1 | `let b`: FCS in Expr M, ours in Let M
-named d3 | after-sep | module B = List | `let x`: FCS in Let M, ours in nowhere
-named d3 | after-sep | open System | `let x`: FCS in Let M, ours in nowhere
-named d3 | after-sep | type T = int | `let x`: FCS in Let M, ours in nowhere
 named d3 | in-match-clause +deeper | -> | `let y`: FCS in Let O, ours in Let M
 named d3 | in-match-clause +deeper | exception E | `exception E`: FCS in Exception A, ours in Exception P
 named d3 | in-match-clause +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let P
@@ -4140,8 +3814,6 @@ named d3 | in-mismatched-paren +deeper | module B = List | `module B`: FCS in Mo
 named d3 | in-mismatched-paren +deeper | open System | `let y`: FCS in Let A, ours in nowhere
 named d3 | in-mismatched-paren +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 named d3 | in-mismatched-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-named d3 | in-mismatched-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-named d3 | in-mismatched-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 named d3 | in-mismatched-paren +deeper | with | `let y`: FCS in Let A, ours in nowhere
 named d3 | in-mismatched-paren +deeper | with | `let z`: FCS in Let A, ours in nowhere
 named d3 | in-mismatched-paren same-line +deeper | ) | `let a`: FCS in Expr A, ours in Let A
@@ -4160,8 +3832,6 @@ named d3 | in-mismatched-paren same-line +deeper | module B = List | `module B`:
 named d3 | in-mismatched-paren same-line +deeper | open System | `let y`: FCS in Let A, ours in nowhere
 named d3 | in-mismatched-paren same-line +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 named d3 | in-mismatched-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-named d3 | in-mismatched-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-named d3 | in-mismatched-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 named d3 | in-mismatched-paren same-line +deeper | with | `let y`: FCS in Let A, ours in nowhere
 named d3 | in-mismatched-paren same-line +deeper | with | `let z`: FCS in Let A, ours in nowhere
 named d3 | in-mismatched-paren same-line | -> | `let y`: FCS in Let A, ours in nowhere
@@ -4216,8 +3886,6 @@ named d3 | in-open-paren +deeper | module B = List | `module B`: FCS in ModuleAb
 named d3 | in-open-paren +deeper | open System | `let y`: FCS in Let A, ours in nowhere
 named d3 | in-open-paren +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 named d3 | in-open-paren +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-named d3 | in-open-paren +deeper | with | `let a`: FCS in Let A, ours in Expr A
-named d3 | in-open-paren +deeper | with | `let x`: FCS in Let A, ours in nowhere
 named d3 | in-open-paren +deeper | with | `let y`: FCS in Let A, ours in nowhere
 named d3 | in-open-paren +deeper | with | `let z`: FCS in Let A, ours in nowhere
 named d3 | in-open-paren same-line +deeper | ) | `let a`: FCS in Expr A, ours in Let A
@@ -4236,8 +3904,6 @@ named d3 | in-open-paren same-line +deeper | module B = List | `module B`: FCS i
 named d3 | in-open-paren same-line +deeper | open System | `let y`: FCS in Let A, ours in nowhere
 named d3 | in-open-paren same-line +deeper | open System | `let z`: FCS in Let A, ours in nowhere
 named d3 | in-open-paren same-line +deeper | type T = int | `type T`: FCS in Types A, ours in nowhere
-named d3 | in-open-paren same-line +deeper | with | `let a`: FCS in Let A, ours in Expr A
-named d3 | in-open-paren same-line +deeper | with | `let x`: FCS in Let A, ours in nowhere
 named d3 | in-open-paren same-line +deeper | with | `let y`: FCS in Let A, ours in nowhere
 named d3 | in-open-paren same-line +deeper | with | `let z`: FCS in Let A, ours in nowhere
 named d3 | in-open-paren same-line | -> | `let y`: FCS in Let A, ours in nowhere

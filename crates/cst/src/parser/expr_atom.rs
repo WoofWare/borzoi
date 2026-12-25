@@ -1009,10 +1009,18 @@ impl<'src> Parser<'src> {
     /// `parse_seq_block_body`), wrapped in `EXPR_DECL > LET_OR_USE_EXPR`.
     ///
     /// Caller must have verified `peek()` is `Virtual::Let` or (at body top
-    /// level) a raw `Token::Let`/`Token::Use`. Returns whether the next
-    /// declaration may follow with no separator (see
-    /// [`Self::close_module_let_block`]).
-    pub(super) fn parse_module_let(&mut self) -> bool {
+    /// level) a raw `Token::Let`/`Token::Use`.
+    ///
+    /// With `definition_only`, the `let` follows a definition with no separator
+    /// between them, where FCS's `moduleDefns` takes only a definition
+    /// (`moduleDefnOrDirective moduleDefns`): a `let … in` expression is not
+    /// one, so neither body form is taken, and a body after an `in` is left to
+    /// the loop, which reports it, as FCS does.
+    ///
+    /// Returns whether the next declaration may follow with no separator (see
+    /// [`Self::close_module_let_block`]), and whether the declaration built is
+    /// a definition (`LET_DECL`) rather than an expression (`EXPR_DECL`).
+    pub(super) fn parse_module_let(&mut self, definition_only: bool) -> (bool, bool) {
         let let_span = self
             .peek()
             .map(|(_, s)| s.clone())
@@ -1078,14 +1086,26 @@ impl<'src> Parser<'src> {
         // the grammar as `hardwhiteLetBindings` followed by an expression, which
         // `declExpr` parses as the `let`'s body — `SynModuleDecl.Expr(LetOrUse(…,
         // +b))`, with the operator in prefix position.
+        //
+        // FCS's parser decides there on its own lookahead, the raw token after
+        // the `ODECLEND`: on a token that begins a module declaration it
+        // reduces `hardwhiteLetBindings` to a definition (the rule's `%prec
+        // decl_let`), and the keyword opens the next one, so that token is not
+        // the body. The lex filter emits that shape where a bracket is left
+        // open: `let v = (a⏎do ()⏎let after = 2` keeps everything in the
+        // bracket's context, the `do` line still gets its `ODECLEND`, and the
+        // `let` after it arrives raw; FCS keeps `v` and `after` as `Let`s. The
+        // raw stream holds the `type` and `module` the filter swallows.
         let layout_body_idx = self.binding_terminator_index().filter(|&term_idx| {
-            explicit_in_terminator.is_none()
+            !definition_only
+                && explicit_in_terminator.is_none()
                 && (self.filtered.tokens().kind_at(term_idx)
                     == Some(FilteredKind::Virtual(Virtual::DeclEnd)))
                 && matches!(
                     self.filtered.tokens().get(term_idx + 1),
                     Some((Ok(FilteredToken::Raw(_)), _))
                 )
+                && !self.declaration_follows_decl_end(term_idx)
                 && self.expr_start_at(term_idx + 1)
         });
         if layout_body_idx.is_some() {
@@ -1095,7 +1115,7 @@ impl<'src> Parser<'src> {
             self.builder.start_node_at(cp, SyntaxKind::LET_OR_USE_EXPR);
             self.builder.finish_node(); // LET_OR_USE_EXPR
             self.builder.finish_node(); // EXPR_DECL
-            return false;
+            return (false, false);
         }
         if let Some(term_idx) = explicit_in_terminator {
             // The expression form (`let x = e in body`) is the only shape where
@@ -1113,7 +1133,7 @@ impl<'src> Parser<'src> {
             // like `let a = 0 in do ()` or `let a = 0 in ..3`. (Both terminator
             // shapes are a single filtered token, so the body — if any — is at
             // `term_idx + 1` either way.)
-            let body_follows = self.expr_start_at(term_idx + 1);
+            let body_follows = !definition_only && self.expr_start_at(term_idx + 1);
             if body_follows {
                 // `let x = e in body` → SynModuleDecl.Expr(SynExpr.LetOrUse).
                 // Consume the RHS close + `in` (+ `DeclEnd`), parse the body, then
@@ -1125,7 +1145,7 @@ impl<'src> Parser<'src> {
                 self.builder.start_node_at(cp, SyntaxKind::LET_OR_USE_EXPR);
                 self.builder.finish_node(); // LET_OR_USE_EXPR
                 self.builder.finish_node(); // EXPR_DECL
-                return false;
+                return (false, false);
             }
             // Decl-flat `let x = e in⏎ <sibling>`: a flat `SynModuleDecl.Let`.
             // Claim the swallowed `in` as a clean `IN_TOK` (+ the RHS-close
@@ -1140,7 +1160,7 @@ impl<'src> Parser<'src> {
             // An `extern`, or attribute lists before anything but a `let`,
             // `type` or `module` (`in [<assembly: A>] ()`), is not one, so the
             // loop decides.
-            return match self.peek() {
+            let unseparated_next = match self.peek() {
                 Some((Ok(FilteredToken::Raw(Token::Extern)), _)) => false,
                 Some((Ok(FilteredToken::Raw(Token::LBrackLess)), _)) => {
                     let mut sig = self.significant_raw_from_cursor().peekable();
@@ -1150,7 +1170,7 @@ impl<'src> Parser<'src> {
                         // of its own, which the loop decides on.
                         let head: Vec<_> = sig.by_ref().take(2).collect();
                         if matches!(head.as_slice(), [Token::Ident(_), Token::Colon]) {
-                            return false;
+                            return (false, true);
                         }
                         if !matches!(head.as_slice(), [.., Token::GreaterRBrack]) {
                             sig.by_ref().find(|t| matches!(t, Token::GreaterRBrack));
@@ -1163,12 +1183,28 @@ impl<'src> Parser<'src> {
                 }
                 _ => self.at_module_decl_keyword(),
             };
+            return (unseparated_next, true);
         }
         // Plain `let x = e` (no explicit `in`) or a recovered RHS: a flat
         // `SynModuleDecl.Let`.
         self.builder.start_node_at(cp, SyntaxKind::LET_DECL);
         self.builder.finish_node();
-        clean && owns_block && self.close_module_let_block(block_let)
+        (
+            clean && owns_block && self.close_module_let_block(block_let),
+            true,
+        )
+    }
+
+    /// Whether the raw token after the `ODECLEND` at filtered index `decl_end`
+    /// begins a module declaration ([`super::decls::begins_module_decl`]):
+    /// FCS's parser looks at that token, which may be a `type` or `module` the
+    /// lex filter swallows.
+    fn declaration_follows_decl_end(&self, decl_end: usize) -> bool {
+        self.filtered
+            .tokens()
+            .get(decl_end)
+            .and_then(|(_, span)| self.next_non_trivia_raw_after(span.start))
+            .is_some_and(|t| super::decls::begins_module_decl(&t))
     }
 
     /// Whether the cursor is at a module-level declaration's keyword: one on

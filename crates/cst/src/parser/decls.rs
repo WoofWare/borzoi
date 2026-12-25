@@ -878,9 +878,36 @@ impl<'src> Parser<'src> {
         // scaffolding so the body top level still reads as depth 0.
         let mut depth = 0i32;
         let mut depth_pos = self.filtered.pos();
+        // The definition the last declaration was, with nothing but layout
+        // virtuals since: `Some(true)` for a module `let`, `Some(false)` for
+        // any other definition, `None` otherwise (`after_definition` below).
+        let mut last_definition: Option<bool> = None;
         let mut line_ends = LineEnd::default();
         while let Some((res, span)) = self.peek().cloned() {
             self.advance_block_depth(&mut depth, &mut depth_pos);
+            // Whether a module `let` was the last declaration, with only layout
+            // after it, ending in an `ODECLEND`: the `let` ended there
+            // (`hardwhiteDefnBindingsTerminator`), so FCS has reduced it, and a
+            // `let` keyword next begins the next definition whatever blocks the
+            // lex filter still holds open around it.
+            let after_definition = last_definition == Some(true) && {
+                let pos = self.filtered.pos();
+                pos > 0
+                    && self.filtered.tokens().kind_at(pos - 1)
+                        == Some(FilteredKind::Virtual(Virtual::DeclEnd))
+            };
+            // FCS's `moduleDefns` takes one definition straight after another
+            // (`moduleDefnOrDirective moduleDefns`), and an `OLET` always opens
+            // one, so after a definition it needs no separator, at the body's
+            // top level. Deeper, the definition's own block is still open, and
+            // FCS's grammar wants its `OBLOCKEND` first (`module N = begin … end
+            // let x = 1`).
+            let olet_after_definition = last_definition.is_some()
+                && depth == 0
+                && matches!(&res, Ok(FilteredToken::Virtual(Virtual::Let)));
+            if !matches!(&res, Ok(FilteredToken::Virtual(_))) {
+                last_definition = None;
+            }
             // A verbose-syntax `module X = begin … end` body ends at the real
             // `end` token (the body decls sit *inside* both the OBLOCKBEGIN block
             // and the `begin`/`end` pair, so `end` arrives before the body-closing
@@ -926,10 +953,15 @@ impl<'src> Parser<'src> {
             // `OBLOCKSEP` cleared `needs_sep`); promoting it to a module `LET_DECL`
             // there would leak it out of the malformed body. `Virtual::Let` is the
             // offside module binding, which only surfaces here at depth 0 anyway.
+            // The exception is a raw keyword straight after a module `let` that
+            // ended at its `ODECLEND` (`after_definition`): that definition is
+            // reduced, so the block still open around it is the lex filter's,
+            // not a declaration's (`let v = (a⏎do ()⏎let after = 2`).
             if matches!(&res, Ok(FilteredToken::Virtual(Virtual::Let)))
-                || (depth == 0 && matches!(&res, Ok(FilteredToken::Raw(Token::Let | Token::Use))))
+                || ((depth == 0 || after_definition)
+                    && matches!(&res, Ok(FilteredToken::Raw(Token::Let | Token::Use))))
             {
-                if needs_sep {
+                if needs_sep && !after_definition && !olet_after_definition {
                     self.errors.push(ParseError {
                         message: "unexpected token".to_string(),
                         span,
@@ -937,7 +969,12 @@ impl<'src> Parser<'src> {
                     self.bump_into(SyntaxKind::ERROR);
                     continue;
                 }
-                let unseparated_next = self.parse_module_let();
+                // Past the separator check without a separator: the `let`
+                // follows a definition directly, or (raw, inside a block the lex
+                // filter holds open) a `let` that ended at its `ODECLEND`.
+                let definition_only =
+                    needs_sep || (depth != 0 && !matches!(&res, Ok(FilteredToken::Virtual(_))));
+                let (unseparated_next, is_definition) = self.parse_module_let(definition_only);
                 // A trailing `;` inside the binding's `typedSequentialExpr` RHS
                 // (`let x = a;`) is absorbed by the RHS block, so it never reaches
                 // the loop's `Semi` arm. The following decl is still separated the
@@ -954,6 +991,7 @@ impl<'src> Parser<'src> {
                 // while an `in` followed by a dedented sibling stays a flat
                 // `SynModuleDecl.Let` with the `in` claimed as a bare terminator.
                 needs_sep = !unseparated_next;
+                last_definition = is_definition.then_some(true);
                 seen_decl = true;
                 seen_non_hash_decl = true;
                 continue;
@@ -973,6 +1011,7 @@ impl<'src> Parser<'src> {
                 }
                 self.parse_open_decl();
                 needs_sep = true;
+                last_definition = Some(false);
                 seen_decl = true;
                 seen_non_hash_decl = true;
                 continue;
@@ -1009,6 +1048,7 @@ impl<'src> Parser<'src> {
                 }
                 self.parse_nested_module_decl();
                 needs_sep = true;
+                last_definition = Some(false);
                 seen_decl = true;
                 seen_non_hash_decl = true;
                 continue;
@@ -1039,6 +1079,7 @@ impl<'src> Parser<'src> {
                 }
                 self.parse_type_defn();
                 needs_sep = true;
+                last_definition = Some(false);
                 seen_decl = true;
                 seen_non_hash_decl = true;
                 continue;
@@ -1059,6 +1100,7 @@ impl<'src> Parser<'src> {
                 }
                 self.parse_exception_defn();
                 needs_sep = true;
+                last_definition = Some(false);
                 seen_decl = true;
                 seen_non_hash_decl = true;
                 continue;
@@ -1078,6 +1120,7 @@ impl<'src> Parser<'src> {
                 }
                 self.parse_extern_decl_at(None);
                 needs_sep = true;
+                last_definition = Some(false);
                 seen_decl = true;
                 seen_non_hash_decl = true;
                 continue;

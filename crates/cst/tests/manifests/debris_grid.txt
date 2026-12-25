@@ -137,9 +137,6 @@ in A: -> foo ; ⏎module N | divergent
 in A: -> foo ; ⏎module N | loses `let x = 1`
 in A: -> foo ; ⏎module N | loses `module N =`
 in A: -> foo ;;⏎    let inner = 1 | divergent
-in A: -> foo ;;⏎    let inner = 1 ⏎module N | divergent
-in A: -> foo ;;⏎    let inner = 1 ⏎module N | loses `let x = 1`
-in A: -> foo ;;⏎    let inner = 1 ⏎module N | loses `module N =`
 in A: -> foo ;;⏎    x ⏎module N | divergent
 in A: -> foo ;⏎    x ⏎module N | divergent
 in A: -> foo ;⏎    x ⏎module N | loses `let x = 1`
@@ -210,9 +207,6 @@ in A: _ foo (⏎    x | loses `let z = 2`
 in A: _ foo (⏎    x ⏎module N | loses `let x = 1`
 in A: _ foo (⏎    x ⏎module N | loses `module N =`
 in A: _ foo ;;⏎    let inner = 1 | divergent
-in A: _ foo ;;⏎    let inner = 1 ⏎module N | divergent
-in A: _ foo ;;⏎    let inner = 1 ⏎module N | loses `let x = 1`
-in A: _ foo ;;⏎    let inner = 1 ⏎module N | loses `module N =`
 in A: _ foo ;;⏎    x ⏎module N | divergent
 in A: _ foo ;⏎    let inner = 1 | loses `let z = 2`
 in A: _ foo begin⏎    x | loses `let z = 2`
@@ -244,9 +238,6 @@ in A: private foo (⏎    x | loses `let z = 2`
 in A: private foo (⏎    x ⏎module N | loses `let x = 1`
 in A: private foo (⏎    x ⏎module N | loses `module N =`
 in A: private foo ;;⏎    let inner = 1 | divergent
-in A: private foo ;;⏎    let inner = 1 ⏎module N | divergent
-in A: private foo ;;⏎    let inner = 1 ⏎module N | loses `let x = 1`
-in A: private foo ;;⏎    let inner = 1 ⏎module N | loses `module N =`
 in A: private foo ;;⏎    x ⏎module N | divergent
 in A: private foo ;⏎    let inner = 1 | loses `let z = 2`
 in A: private foo [<A>] | divergent
@@ -338,9 +329,6 @@ in O.A: -> foo ; ⏎module N | loses `module N =`
 in O.A: -> foo ;; | divergent
 in O.A: -> foo ;; | loses `let after = a`
 in O.A: -> foo ;;⏎    let inner = 1 | divergent
-in O.A: -> foo ;;⏎    let inner = 1 ⏎module N | divergent
-in O.A: -> foo ;;⏎    let inner = 1 ⏎module N | loses `let x = 1`
-in O.A: -> foo ;;⏎    let inner = 1 ⏎module N | loses `module N =`
 in O.A: -> foo ;;⏎    x | divergent
 in O.A: -> foo ;;⏎    x ⏎module N | divergent
 in O.A: -> foo ;⏎    let inner = 1 | loses `let z = 3`
@@ -464,9 +452,6 @@ in O.A: _ foo 1⏎    let inner = 1 | loses `let z = 3`
 in O.A: _ foo ;; | divergent
 in O.A: _ foo ;; | loses `let after = a`
 in O.A: _ foo ;;⏎    let inner = 1 | divergent
-in O.A: _ foo ;;⏎    let inner = 1 ⏎module N | divergent
-in O.A: _ foo ;;⏎    let inner = 1 ⏎module N | loses `let x = 1`
-in O.A: _ foo ;;⏎    let inner = 1 ⏎module N | loses `module N =`
 in O.A: _ foo ;;⏎    x | divergent
 in O.A: _ foo ;;⏎    x ⏎module N | divergent
 in O.A: _ foo ;⏎    let inner = 1 | loses `let y = 2`
@@ -597,9 +582,6 @@ in O.A: private foo 1⏎    let inner = 1 | loses `let z = 3`
 in O.A: private foo ;; | divergent
 in O.A: private foo ;; | loses `let after = a`
 in O.A: private foo ;;⏎    let inner = 1 | divergent
-in O.A: private foo ;;⏎    let inner = 1 ⏎module N | divergent
-in O.A: private foo ;;⏎    let inner = 1 ⏎module N | loses `let x = 1`
-in O.A: private foo ;;⏎    let inner = 1 ⏎module N | loses `module N =`
 in O.A: private foo ;;⏎    x | divergent
 in O.A: private foo ;;⏎    x ⏎module N | divergent
 in O.A: private foo ;⏎    let inner = 1 | loses `let y = 2`
