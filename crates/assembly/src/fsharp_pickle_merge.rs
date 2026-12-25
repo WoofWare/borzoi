@@ -6312,6 +6312,7 @@ mod tests {
             is_volatile: false,
             is_required: false,
             compiler_feature_required: Vec::new(),
+            obsolete: None,
             nullability: crate::model::Nullability::Oblivious,
             custom_attrs: Vec::new(),
         })

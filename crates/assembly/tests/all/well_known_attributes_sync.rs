@@ -225,7 +225,8 @@ const CATALOGUE: &[(&str, CatalogueStatus)] = &[
         "ObsoleteAttribute",
         CatalogueStatus::Decoded {
             phase: "4e",
-            surface: "Entity::obsolete, MethodLike::obsolete \
+            surface: "Entity::obsolete, MethodLike::obsolete, Field::obsolete, \
+                      Property::obsolete \
                       (the message/error payload is decoded faithfully \
                        at any string length)",
         },
