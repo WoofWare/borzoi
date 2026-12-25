@@ -1839,12 +1839,11 @@ impl<'src> Parser<'src> {
             //
             // The *trivia* after a nameless namespace inherits our documented
             // leniencies over *invalid* trailing content that FCS's lexer /
-            // directive layer rejects but ours does not: a mid-file `U+FEFF` (our
-            // `Whitespace` regex folds a BOM in anywhere), an out-of-first-line
+            // directive layer rejects but ours does not: an out-of-first-line
             // `#!` shebang (we accept `#!` anywhere), and a malformed `#nowarn`/
             // `#warnon` argument (we parse but don't validate the warning number —
             // see `docs/fcs-divergences.md`, Lexer / Directives). So a pathological
-            // `namespace`⏎`<BOM>` / `#!x` / `#nowarn FS` reads as clean here where
+            // `namespace`⏎`#!x` / `#nowarn FS` reads as clean here where
             // FCS errors on the invalid input. These are all "purely FCS erroring
             // on invalid F# code" — left as-is (per the maintainer) rather than
             // reimplementing FCS's lexer/directive validation in this recovery:
