@@ -47,16 +47,22 @@
 //! or no canonical version in `R/host/fxr`.
 //!
 //! hostfxr is asked as the launcher `R/dotnet` asks it, and that is the
-//! launcher a build is started with. But the muxer finds its install from its
-//! own real path, not from R: a `R/dotnet` that links to another install's
-//! launcher runs that install's hostfxr and SDKs (#1620). So before asking, the
-//! cross-check declines unless `R/dotnet`'s real path is a regular file named
-//! `dotnet` whose directory is R's real path (a copy or a hard link placed in
-//! R runs from R, and so does R itself reached through a link); a launcher
-//! whose real path cannot be read declines too. These are reads like any
-//! other, so a launcher replaced by a link moves an evaluation as a changed
-//! file does. Where the launcher runs from another install, discovery does
-//! not ask that install: it declines.
+//! launcher a build is started with. So it is asked about R's real path, from
+//! which the launcher starts, however the environment names R: a link in that
+//! name can hide an SDK from hostfxr, which the kernel's limit on the links one
+//! path goes through then keeps it from reading (#1447). Discovery reads R by
+//! the name it was given, so what it picks because a link hides a newer SDK
+//! from it is not what hostfxr resolves, and declines.
+//!
+//! The muxer finds its install from its own real path, not from R: a `R/dotnet`
+//! that links to another install's launcher runs that install's hostfxr and
+//! SDKs (#1620). So before asking, the cross-check declines unless `R/dotnet`'s
+//! real path is a regular file named `dotnet` whose directory is R's real path
+//! (a copy or a hard link placed in R runs from R, and so does R itself reached
+//! through a link); a launcher whose real path cannot be read declines too.
+//! These are reads like any other, so a launcher replaced by a link moves an
+//! evaluation as a changed file does. Where the launcher runs from another
+//! install, discovery does not ask that install: it declines.
 //!
 //! The LSP starts every build it runs (the on-demand restore, the C# sidecar)
 //! with that launcher, under the same condition ([`HostLauncher`]), and with
@@ -1026,7 +1032,7 @@ impl SdkDiscovery {
                 ),
             })
         };
-        let answer = match self.ask_hostfxr(asker, observer) {
+        let answer = match self.ask_hostfxr(asker, host_install.as_deref(), observer) {
             Ok(Some(answer)) => answer,
             Ok(None) => return decline("hostfxr gave no answer".to_owned()),
             Err(why) => return decline(why),
@@ -1040,9 +1046,10 @@ impl SdkDiscovery {
         else {
             return decline(format!("{}/sdk does not resolve", root.display()));
         };
-        // hostfxr 10 spells the directory through `realpath(root/sdk)`; an
-        // older one that spells a linked `sdk` unresolved names the same
-        // entry, and declines here (#1447).
+        // hostfxr 10 and later spell the directory through
+        // `realpath(root/sdk)`. hostfxr 8 and 9 append `sdk/<entry>` to the host
+        // root they were asked about, its real path: the same, unless `sdk` is
+        // itself a link, where their answer declines here.
         if answer.returned != 0
             || answer.resolved_sdk_dirs != [expected.as_os_str().as_encoded_bytes()]
         {
@@ -1086,8 +1093,9 @@ impl SdkDiscovery {
         })
     }
 
-    /// What the host root's hostfxr answers for it and the project
-    /// directory's real path, asked through `observer` in `asker`
+    /// What the host root's hostfxr answers for the host root's real path,
+    /// `host_install` (which its launcher starts from, [`launcher_runs_from`]),
+    /// and the project directory's, asked through `observer` in `asker`
     /// ([`borzoi_msbuild::observed::hostfxr`]; `None` where it gave no
     /// answer); or why it is not asked: no host root, no hostfxr chosen
     /// among `host/fxr`'s entries, a project directory that does not resolve,
@@ -1095,15 +1103,13 @@ impl SdkDiscovery {
     fn ask_hostfxr(
         &self,
         asker: &HostfxrAsker,
+        host_install: Option<&Path>,
         observer: &Observer,
     ) -> Result<Option<borzoi_msbuild::observed::HostfxrResolved>, String> {
         use borzoi_msbuild::observed;
         // A `global.json` whose `sdk.paths` does not list `$host$` leaves the
         // host root unnamed, and its pick declines here (#1509).
-        let root = self
-            .host_root
-            .as_deref()
-            .ok_or("discovery named no install root whose hostfxr to ask")?;
+        let root = host_install.ok_or("discovery named no install root whose hostfxr to ask")?;
         let fxr = root.join("host").join("fxr");
         let entries = observed::read_dir(observer, &fxr)
             .map_err(|failure| format!("{} cannot be listed: {failure}", fxr.display()))?
