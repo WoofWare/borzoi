@@ -375,6 +375,54 @@ pub fn fcs_tokens_parser_stream_batch_at(source: &Path, lang_text: &str) -> Stri
         .request_line(&format!("{}\t{lang_text}", source.display()))
 }
 
+/// The terminals FCS's parser reads for the file at `path`, whose text is
+/// `source`, at `<LangVersion>` `lang_text`, by FsYacc's names
+/// (`token_to_string`), `*_COMING_SOON` copies included: the shared
+/// parser-stream pool's terminals request.
+pub fn fcs_terminals_at(path: &Path, source: &str, lang_text: &str) -> Vec<NormalisedToken> {
+    let json = parser_stream_pool(Oracle::Current)
+        .request_line(&format!("{}\t{lang_text}\tterminals", path.display()));
+    if json.contains("\"Error\"") && !json.contains("\"Tokens\"") {
+        panic!(
+            "fcs-dump has no terminal stream for {}: {json}",
+            path.display()
+        );
+    }
+    parse_fcs_dump(&json, source)
+}
+
+/// Where the terminal stream FCS's parser reads for `source` at the default
+/// language version first differs from the one
+/// [`borzoi_cst::parser::fsyacc::terminals::terminals`] rebuilds from ours:
+/// `terminal@<i> ours <ours> fcs <FCS's>`, or `None` when the two are equal.
+pub fn terminal_divergence(source: &str) -> Option<String> {
+    terminal_divergence_at(source).map(|(how, _)| how)
+}
+
+/// [`terminal_divergence`], with the byte offset our terminal there starts
+/// at (the end of the source past our last one).
+pub fn terminal_divergence_at(source: &str) -> Option<(String, usize)> {
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create temp .fs file");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let lang = LanguageVersion::DEFAULT;
+    let fcs = fcs_terminals_at(tmp.path(), source, &lang.to_string());
+    let ours = borzoi_cst::parser::fsyacc::terminals::terminals(source, lang);
+    let at = ours.iter().zip(&fcs).position(|(o, f)| o.name != f.kind);
+    let at = match at {
+        Some(at) => at,
+        None if ours.len() == fcs.len() => return None,
+        None => ours.len().min(fcs.len()),
+    };
+    let (ours_name, ours_start) = ours
+        .get(at)
+        .map_or(("<end>", source.len()), |t| (t.name, t.span.start));
+    let fcs_name = fcs.get(at).map_or("<end>", |t| t.kind.as_str());
+    Some((
+        format!("terminal@{at} ours {ours_name} fcs {fcs_name}"),
+        ours_start,
+    ))
+}
+
 /// [`fcs_ast_batch`] at the `<LangVersion>` `lang_text`, which the request
 /// line carries after a tab. The oracle is the one that grades `lang_text`
 /// ([`Oracle::for_lang_text`]); a legacy record is returned in the current
@@ -2044,6 +2092,29 @@ fn filtered_streams_at(
             .map(|(s, msg, sev)| (s.start, s.end, sev, msg))
             .collect();
     ((rust_tokens, rust_offside), (fcs_tokens, fcs_offside))
+}
+
+/// The byte offset of our token where our lex-filter stream for `source`
+/// first differs from FCS's at the default language version (the end of the
+/// source past our last token), or `None` when the streams agree.
+pub fn filtered_stream_divergence_start(source: &str) -> Option<usize> {
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create temp .fs file");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let ((rust_tokens, _), (fcs_tokens, _)) = filtered_streams_at(
+        tmp.path(),
+        source,
+        LanguageVersion::DEFAULT,
+        &LanguageVersion::DEFAULT.to_string(),
+    );
+    if rust_tokens == fcs_tokens {
+        return None;
+    }
+    let at = rust_tokens
+        .iter()
+        .zip(&fcs_tokens)
+        .position(|(r, f)| r != f)
+        .unwrap_or(rust_tokens.len().min(fcs_tokens.len()));
+    Some(rust_tokens.get(at).map_or(source.len(), |t| t.start))
 }
 
 /// How our lex-filter's output at [`LanguageVersion::DEFAULT`] first differs

@@ -1402,10 +1402,28 @@ let private internalLex =
         let caseName token = caseNames.[tagOf token]
         lex, callbackType, langVersionType, pathMap, tokenCtor, caseName)
 
-/// Lex `text` through FCS's internal lexer and LexFilter at `langVersionText`
-/// (a `<LangVersion>` token such as `latestmajor` or `4.6`), which decides every
-/// `SupportsFeature` gate the lexer and lex-filter consult.
-let private lexInternal (langVersionText: string) (text: string) =
+/// FsYacc's `token_to_string` for FCS's parser (the internal module
+/// `FSharp.Compiler.Parser`): a token's terminal name, as pars.fsy writes it.
+let private tokenToString =
+    lazy (
+        let asm = typeof<FSharpChecker>.Assembly
+        let flags = BindingFlags.Static ||| BindingFlags.Public ||| BindingFlags.NonPublic
+        match asm.GetType("FSharp.Compiler.Parser") with
+        | null -> failwith "fcs-dump: FSharp.Compiler.Parser not found"
+        | parser ->
+            match parser.GetMethod("token_to_string", flags) with
+            | null -> failwith "fcs-dump: FSharp.Compiler.Parser.token_to_string not found"
+            | m ->
+                fun (tok: obj | null) ->
+                    match m.Invoke(null, [| tok |]) with
+                    | :? string as s -> s
+                    | _ -> failwith "fcs-dump: token_to_string returned no string")
+
+/// The stream `lexInternal` reads, named for the parser: with `terminals`,
+/// each token by its terminal name ([`tokenToString`]) and with its
+/// `*_COMING_SOON` copies, which the parser reads too; without, as
+/// [`lexInternal`]'s docs say.
+let private lexInternalAs (terminals: bool) (langVersionText: string) (text: string) =
     let lex, callbackType, langVersionType, pathMap, tokenCtor, caseName = internalLex.Force()
     let langVersion = Activator.CreateInstance(langVersionType, [| box langVersionText; null |])
     let innerType = callbackType.GetGenericArguments().[1]
@@ -1418,11 +1436,14 @@ let private lexInternal (langVersionText: string) (text: string) =
                     innerType,
                     fun r ->
                         let m = unbox<range> r
-                        let kind = (tokenCtor.Invoke([| tok; r |]) :?> FSharpToken).Kind
                         let name =
-                            if kind = FSharpTokenKind.None then caseName tok
-                            else tokenKindName kind
-                        if not (name.EndsWith("_COMING_SOON", StringComparison.Ordinal)) then
+                            if terminals then
+                                tokenToString.Force() tok
+                            else
+                                let kind = (tokenCtor.Invoke([| tok; r |]) :?> FSharpToken).Kind
+                                if kind = FSharpTokenKind.None then caseName tok
+                                else tokenKindName kind
+                        if terminals || not (name.EndsWith("_COMING_SOON", StringComparison.Ordinal)) then
                             tokens.Add(
                                 {| Kind = name
                                    Range =
@@ -1452,12 +1473,24 @@ let private lexInternal (langVersionText: string) (text: string) =
     lex.Invoke(null, args) |> ignore
     tokens
 
+/// Lex `text` through FCS's internal lexer and LexFilter at `langVersionText`
+/// (a `<LangVersion>` token such as `latestmajor` or `4.6`), which decides every
+/// `SupportsFeature` gate the lexer and lex-filter consult.
+let private lexInternal langVersionText text = lexInternalAs false langVersionText text
+
 /// Batch form of [`lexInternal`], in `tokens-filtered-batch`'s JSONL shape.
+/// A request `<path>\t<langversion>\tterminals` asks for
+/// [`lexInternalAs`]'s terminal stream instead.
 let private dumpTokensInternalBatch () =
     let options = buildOptionsCompact ()
     let mutable line = Console.In.ReadLine()
     while not (isNull line) do
         let request = (Option.ofObj line |> Option.defaultValue "").Trim()
+        let request, terminals =
+            if request.EndsWith("\tterminals", StringComparison.Ordinal) then
+                request.Substring(0, request.Length - "\tterminals".Length), true
+            else
+                request, false
         // `<path>` or `<path>\t<langversion>`: the version rides on the request
         // rather than the environment, so one resident child serves every version.
         let path, langVersionText =
@@ -1470,7 +1503,7 @@ let private dumpTokensInternalBatch () =
                     let absolute = Path.GetFullPath path
                     box {| Path = path
                            WithLexFilter = true
-                           Tokens = (lexInternal langVersionText (readRegularText absolute)).ToArray() |}
+                           Tokens = (lexInternalAs terminals langVersionText (readRegularText absolute)).ToArray() |}
                 with ex ->
                     box {| Path = path
                            WithLexFilter = true
@@ -11101,6 +11134,8 @@ let private usage () =
     eprintfn "  tokens-lexfilter-internal-batch  as tokens-filtered-batch, with the"
     eprintfn "                           tokens the public tokenizer drops (block ends);"
     eprintfn "                           a line may be <path><TAB><langversion>"
+    eprintfn "                           (<path><TAB><langversion><TAB>terminals: each token"
+    eprintfn "                           by its terminal name, COMING_SOON copies kept)"
     eprintfn "  tokens-raw-batch         read paths from stdin, emit JSONL"
     eprintfn "  entities <dll-path>      dump entity skeletons of a managed DLL"
     eprintfn "  uses <source-path>       dump symbol uses (name-resolution oracle)"
