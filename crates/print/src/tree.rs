@@ -2122,6 +2122,14 @@ pub enum Expr<V: Version> {
         expr: Box<Expr<V>>,
         index: Box<Expr<V>>,
     },
+    /// `(e).[(a) .. (b)]`: a slice of a value, from its start or to its end
+    /// where a bound is left out, and all of it, `(e).[*]`, where both are. A
+    /// range is no expression, so a slice is no [`Expr::Index`].
+    Slice {
+        expr: Box<Expr<V>>,
+        from: Option<Box<Expr<V>>>,
+        to: Option<Box<Expr<V>>>,
+    },
     /// `{ new I with <members> }`: a value of the interface `I`. As it is no
     /// type of the program's, the interface may be at a `_` or at a type
     /// variable nothing declares.
@@ -2590,6 +2598,7 @@ pub fn needs_parentheses<V: Version, K: Context>(e: &Expr<V>) -> bool {
         | Expr::Record { .. }
         | Expr::FieldGet { .. }
         | Expr::Index { .. }
+        | Expr::Slice { .. }
         | Expr::Object(_)
         | Expr::TypeApp { .. }
         | Expr::Set { .. }

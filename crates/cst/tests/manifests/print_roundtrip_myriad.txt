@@ -3,8 +3,8 @@
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all print_roundtrip::corpus:: -- --ignored
 ConsumePlugin/Generated.fs	kept=2 dropped=0
 ConsumePlugin/Generated2SwaggerGitea.fs	kept=496 dropped=1
-ConsumePlugin/GeneratedArgParserNegationTests.fs	kept=8 dropped=4
-ConsumePlugin/GeneratedArgs.fs	kept=95 dropped=22
+ConsumePlugin/GeneratedArgParserNegationTests.fs	kept=12 dropped=0
+ConsumePlugin/GeneratedArgs.fs	kept=117 dropped=0
 ConsumePlugin/GeneratedCapturingMock.fs	kept=48 dropped=2
 ConsumePlugin/GeneratedCapturingMockNoAttributes.fs	kept=29 dropped=1
 ConsumePlugin/GeneratedCatamorphism.fs	kept=8 dropped=0

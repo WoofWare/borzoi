@@ -807,6 +807,12 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
                 }),
             (b.clone(), ident()).prop_map(|(expr, field)| Expr::FieldGet { expr, field }),
             (b.clone(), b.clone()).prop_map(|(expr, index)| Expr::Index { expr, index }),
+            (
+                b.clone(),
+                prop::option::of(b.clone()),
+                prop::option::of(b.clone())
+            )
+                .prop_map(|(expr, from, to)| Expr::Slice { expr, from, to }),
             interface_impl(inner.clone()).prop_map(|object| Expr::Object(Box::new(object))),
             (
                 prop_oneof![

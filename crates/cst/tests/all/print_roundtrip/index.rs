@@ -1,9 +1,11 @@
-//! An indexed get, `e.[i]`: how one is written, and what the index is given.
+//! An indexed get, `e.[i]`, and a slice, `e.[a .. b]`: how one is written, and
+//! what the index or the bounds are given.
 //!
 //! The printer writes `(e).[(i)]`, and its parentheses decide what F# reads.
 //! Bare, `e.[i, j]` is two indices and `e.[x = i]` names an argument, and
 //! neither is what the text in parentheses is; no diagnostic need tell them
-//! apart. Three things are held.
+//! apart. A range is the other way about: `(e).[(a) .. (b)]`, as F# takes none in
+//! parentheses. Three things are held.
 //!
 //! * **How it is spelled** ([`GET`]). Every expression one or two spellings
 //!   away from a plain get, over what may be indexed, what may stand in the
@@ -63,7 +65,6 @@ let nv = System.Collections.Specialized.NameValueCollection ()
 const GET: [Part; 5] = {
     const SEVERAL: Reading = Declined("expr: several indices");
     const NAMED: Reading = Declined("expr: a named index");
-    const RANGE: Reading = Declined("expr: index range");
     const UNDOTTED: Reading = Declined("expr: indexer application");
     const ADJACENT: Reading = Declined("expr: application to an adjacent list");
     [
@@ -74,6 +75,7 @@ const GET: [Part; 5] = {
             ("- ", Kept),
             ("1 + ", Kept),
             ("ignore ", Kept),
+            ("Seq.length ", Kept),
             ("box ", Kept),
             ("id <| fun () -> ", Kept),
             ("let j = 0 in ", Kept),
@@ -144,11 +146,29 @@ const GET: [Part; 5] = {
             ("[key = (0, 1)]", NAMED),
             ("[name = \"x\"]", NAMED),
             ("[(=) key 0]", NAMED),
-            ("[0 .. 1]", RANGE),
-            ("[0 ..]", RANGE),
-            ("[.. 1]", RANGE),
-            ("[*]", RANGE),
+            ("[0 .. 1]", Kept),
+            ("[0..1]", Kept),
+            ("[(0) .. (1)]", Kept),
+            ("[0 ..]", Kept),
+            ("[0..]", Kept),
+            ("[(0) ..]", Kept),
+            ("[.. 1]", Kept),
+            ("[..1]", Kept),
+            ("[.. (1)]", Kept),
+            ("[*]", Kept),
+            ("[ * ]", Kept),
+            ("[i..i]", Kept),
+            ("[-1 .. 1]", Kept),
+            ("[0 .. -1]", Kept),
+            ("[0 .. i + 1]", Kept),
+            ("[i + 1 .. r.Y]", Kept),
+            ("[g 0 .. g(1)]", Kept),
+            ("[a.[0] .. a.[1]]", Kept),
+            ("[0 .. if true then 0 else 1]", Kept),
+            ("[(if true then 0 else 1) ..]", Kept),
             ("[0, *]", SEVERAL),
+            ("[0 .. 1, 0]", SEVERAL),
+            ("[*, 0]", SEVERAL),
         ],
         &[
             ("", Kept),
@@ -161,6 +181,10 @@ const GET: [Part; 5] = {
             (".Y", Kept),
             (".X.[0]", Kept),
             (".[0]", Kept),
+            (".[0 .. 0]", Kept),
+            (".[.. 0].[0]", Kept),
+            (".Length", Kept),
+            (" |> Seq.length", Kept),
             (".ToString()", Kept),
             (".ToString ()", Kept),
             (".Equals(1)", Kept),
@@ -224,6 +248,20 @@ type Extended () =
     member this.Z = 1
 type Extended with
     member this.Item with get (i : int) = i
+type Sliced () =
+    member this.GetSlice (a : int option, b : int option) = a
+    member this.GetSlice (a : string option, b : string option) = \"\"
+    member this.Item with get (i : int) = 1.0
+type OfPairs () =
+    member this.GetSlice (a : (int * int) option, b : (int * int) option) = a
+type OfTruth () =
+    member this.GetSlice (a : bool option, b : bool option) = a
+type OfFunctions () =
+    member this.GetSlice (a : (int -> int) option, b : (int -> int) option) = a
+type ExtendedSlice () =
+    member this.Z = 1
+type ExtendedSlice with
+    member this.GetSlice (a : int option, b : int option) = a
 ";
 
 /// Each a file's declarations after [`DECLARATIONS`].
@@ -271,6 +309,24 @@ const USES: &[&str] = &[
     "let v (xs : int[]) = match xs.[0] with 0 -> xs.[1] | n -> xs.[n]\n",
     "let v (xs : string[]) = System.String.Concat (xs.[0], xs.[1])\n",
     "let v (xs : string[]) = System.String.Join (\",\", values = xs.[0 + 1])\n",
+    // Slices, whose bounds are each one value.
+    "let v (o : Sliced) = o.[1 .. 2], o.[1 ..], o.[.. 2]\n",
+    "let v (o : Sliced) = o.[\"a\" .. \"b\"], o.[\"a\" ..], o.[.. \"b\"], o.[1]\n",
+    "let v (o : Sliced) a b = o.[a + 1 .. b], o.[(a : int) ..]\n",
+    "let v (o : OfPairs) = o.[(1, 2) .. (3, 4)], o.[((1, 2)) ..], o.[*]\n",
+    "let v (o : OfPairs) (p : int * int) = o.[p ..], o.[.. p]\n",
+    "let v (o : OfTruth) a b = o.[a = 1 ..], o.[.. b = 1], o.[(a = 1) .. (b = 1)]\n",
+    "let v (o : OfFunctions) = o.[(fun x -> x) .. (fun x -> x + 1)], o.[.. fun x -> x]\n",
+    "let v (o : ExtendedSlice) = o.[1 ..]\n",
+    "let v (s : string) equals = s.[0 .. equals - 1], s.[equals + 1 ..]\n",
+    "let v (s : string) = s.[1 ..].[0], (s.[.. 1]).Length, s.[*].Trim ()\n",
+    "let v (xs : 'a[]) = xs.[1 ..]\n",
+    "let v (xs : 'a list) n = xs.[n .. n + 1] @ xs.[.. n]\n",
+    "let v (xs : (int -> int)[]) = xs.[0 ..].[0] 1\n",
+    "let v (xs : int[]) = [ xs.[0 ..]; xs.[*] ]\n",
+    "let v (xs : int[]) = [ for x in xs.[1 ..] -> x ]\n",
+    "let v (xs : int[]) = seq { yield! xs.[1 ..] }\n",
+    "let v (xs : int[]) = Array.append xs.[0 .. 1] xs.[2 ..]\n",
 ];
 
 fn declared(uses: &str) -> String {
@@ -477,6 +533,15 @@ fn what_is_not_one_index_is_declined() {
             "let v (xs : int[]) = xs.[0] <- 1\n",
             "expr: dot indexed set",
         ),
+        (
+            "let v (xs : int[]) = xs.[0 .. 1] <- [| 1; 2 |]\n",
+            "expr: dot indexed set",
+        ),
+        (
+            "let v (xs : int[,]) = xs.[0 .., 1]\n",
+            "expr: several indices",
+        ),
+        ("let v (xs : int[,]) = xs.[*, *]\n", "expr: several indices"),
     ];
     for (text, why) in texts {
         clean(&declared(text));

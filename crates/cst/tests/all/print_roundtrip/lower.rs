@@ -1558,10 +1558,22 @@ fn type_application<V: Version>(head: &NormalisedExpr, args: &[NormalisedType]) 
     })
 }
 
-/// `object.[index]`, where F#'s checker reads `index` as one index. Bare, it
-/// reads a tuple's elements as an index each, and `x = e` as an argument named
-/// `x` where the index is a member's; in parentheses, either is one index.
+/// `object.[index]`, where F#'s checker reads `index` as one index, or a range
+/// of them. Bare, it reads a tuple's elements as an index each, and `x = e` as
+/// an argument named `x` where the index is a member's; in parentheses, either
+/// is one index. A range's bound is one value however it is written, as it is
+/// passed in an option.
 fn index_get<V: Version>(object: &NormalisedExpr, index: &NormalisedExpr) -> L<Expr<V>> {
+    if let NormalisedExpr::IndexRange { lower, upper } = index {
+        let bound = |bound: &Option<Box<NormalisedExpr>>| -> L<Option<Box<Expr<V>>>> {
+            bound.as_deref().map(|e| expr(e).map(Box::new)).transpose()
+        };
+        return Ok(Expr::Slice {
+            expr: Box::new(expr(object)?),
+            from: bound(lower)?,
+            to: bound(upper)?,
+        });
+    }
     if matches!(
         index,
         NormalisedExpr::Tuple {
