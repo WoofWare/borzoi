@@ -1144,31 +1144,7 @@ fn tree_file(name: &str) -> Option<&Path> {
 /// untracked.
 fn commit_ignoring_untracked(dir: &Path) {
     std::fs::write(dir.join(".gitignore"), format!("/{UNTRACKED}/\n")).unwrap();
-    let git = |args: &[&str]| {
-        let mut cmd = std::process::Command::new("git");
-        cmd.current_dir(dir)
-            .args(["-c", "user.name=borzoi", "-c", "user.email=borzoi@invalid"])
-            .args([
-                "-c",
-                "commit.gpgsign=false",
-                "-c",
-                "init.defaultBranch=main",
-            ])
-            .args(args);
-        let output = BoundedCommand::new(cmd)
-            .timeout(std::time::Duration::from_secs(60))
-            .run()
-            .unwrap_or_else(|e| panic!("git {args:?} in {}: {e}", dir.display()));
-        assert!(
-            output.status.success(),
-            "git {args:?} in {}: {}",
-            dir.display(),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    };
-    git(&["init", "-q"]);
-    git(&["add", "Demo.fsproj", "A.fs", ".gitignore"]);
-    git(&["commit", "-q", "-m", "fixture"]);
+    borzoi_oracle_harness::git::commit_fixture(dir, &["Demo.fsproj", "A.fs", ".gitignore"]);
 }
 
 /// The bytes of a small library assembly, built once per run, which the
