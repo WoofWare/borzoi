@@ -356,7 +356,7 @@ pub enum Unobserved {
     /// The on-disk assembly cache: its entries, the stamps it keys and
     /// brackets them with, and the running binary's. No stage routes it: an
     /// entry answers for the DLL stamp the env's resolution records
-    /// (`semantic::enumerate_dll_type_defs_cached`), so it is never an input
+    /// (`semantic::DllCache::serve`), so it is never an input
     /// of its own.
     AssemblyCache,
     /// The C# sidecar's own binaries: where borzoi's install keeps the

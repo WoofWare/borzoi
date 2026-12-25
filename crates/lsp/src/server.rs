@@ -521,6 +521,10 @@ impl State {
             .iter()
             .filter_map(|change| change.uri.to_file_path().ok())
             .collect();
+        if hinted.len() < changes.len() {
+            // One names no path of this machine that is known.
+            self.semantic.doubt_every_dll();
+        }
         let named = self
             .workspace
             .hint(&event, hinted.iter().map(PathBuf::as_path));
@@ -1971,7 +1975,9 @@ fn handle_other_notification(state: &mut State, conn: &Connection, not: Notifica
             }
         }
         Err(error) => {
-            // The paths it named are unread: no hint, no class.
+            // The paths it named are unread: no hint, no class, and any DLL may
+            // be among them.
+            state.semantic.doubt_every_dll();
             tracing::warn!(
                 %error,
                 "a watched-files notification's params did not deserialise; \

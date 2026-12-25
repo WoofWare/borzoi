@@ -300,6 +300,14 @@ pub enum Basis {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Epoch(u64);
 
+impl Epoch {
+    /// Before any event has reached a checker: the date of a read whose bytes
+    /// may have been read before this process began. A check made as of it takes
+    /// no check held already to be later than it was, and is in doubt once there
+    /// has been any event.
+    pub const FIRST: Epoch = Epoch(0);
+}
+
 /// A watch event that has reached one checker ([`ReadChecks::event`]): what
 /// the paths it names are hinted under ([`ReadChecks::hint`]). Only
 /// [`ReadChecks::event`] makes one, so a path is never hinted under an
