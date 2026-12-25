@@ -25,15 +25,15 @@ use borzoi_print::names::{
     PrefixOperator, TyparName, UnionCaseName, ValueName, VarName, is_active_pattern_spelling,
 };
 use borzoi_print::tree::{
-    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
-    Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn,
-    Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, InstanceMember,
-    InterfaceImpl, InterfaceType, LetBang, LetBindings, LinearPat, ListBody, ListComp,
+    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, Binding,
+    BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, DeclRefusal,
+    ExceptionDefn, Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile,
+    InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat, ListBody, ListComp,
     LocalBindings, MatchClause, Member, MemberDefn, MemberParams, ModuleBindings, ModuleBody,
-    ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup,
-    ParamLabel, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections, SelfId, SlotParam,
-    SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr,
-    UnionCase, UnionField, UseBang, UseBinding, UseName,
+    ModuleDecl, ModuleDecls, NamedModule, NamedType, Namespace, NamespaceName, NestedModule,
+    ParamGroup, ParamLabel, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections,
+    SelfId, SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension,
+    TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -638,11 +638,11 @@ fn interface_impl<'a, V: Version>(
 ) -> L<InterfaceImpl<V>> {
     Ok(InterfaceImpl {
         interface: match ty(of)? {
-            Type::Name(name) => InterfaceType {
+            Type::Name(name) => NamedType {
                 name,
                 args: Vec::new(),
             },
-            Type::App { head, args } => InterfaceType {
+            Type::App { head, args } => NamedType {
                 name: head,
                 args: args.into_vec(),
             },
@@ -1174,8 +1174,8 @@ fn attributes_of<V: Version>(lists: &[Vec<NormalisedAttribute>]) -> L<Vec<Attrib
             Ok(Attribute {
                 name: long_ident(&a.type_name)?,
                 args: match argument_list(&a.arg) {
-                    Some(elements) => AttributeArgs::List(args(elements)?),
-                    None => AttributeArgs::Value(expr(&a.arg)?),
+                    Some(elements) => ConstructorArgs::List(args(elements)?),
+                    None => ConstructorArgs::Value(expr(&a.arg)?),
                 },
             })
         })

@@ -63,8 +63,8 @@ use std::sync::LazyLock;
 use borzoi_print::names::{EntityName, Ident, InfixOperator, LongIdent, Operator, VarName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AliasPat, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp, CompClause,
-    CompItem, Const, Context, Expr, ExprArg, ForDirection, ForSource, ImplFile, InBuilder,
+    AliasPat, Args, AsAlias, Attribute, Binding, BindingHead, Comp, CompClause, CompItem, Const,
+    ConstructorArgs, Context, Expr, ExprArg, ForDirection, ForSource, ImplFile, InBuilder,
     InstanceMember, LetBindings, ListBody, LocalBindings, MatchClause, ModuleBindings, ModuleBody,
     ModuleDecl, NestedModule, Pat, Range, RecDecls, Stmt, StmtExpr, Type, TypeAppHead, TypeRepr,
 };
@@ -217,8 +217,8 @@ fn each_node<'a, V: Version>(file: &'a ImplFile<V>, f: Visit<'a, '_, V>) {
 fn attributes_nodes<'a, V: Version>(attributes: &'a [Attribute<V>], f: Visit<'a, '_, V>) {
     for a in attributes {
         match &a.args {
-            AttributeArgs::Value(e) => expr_nodes(e, f),
-            AttributeArgs::List(args) => args_nodes(args, f),
+            ConstructorArgs::Value(e) => expr_nodes(e, f),
+            ConstructorArgs::List(args) => args_nodes(args, f),
         }
     }
 }
