@@ -26,10 +26,10 @@ use borzoi_print::names::{
 };
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Const, DeclRefusal,
+    Args, AsAlias, Attribute, Binding, BindingHead, Const, ConstructorArgs, DeclRefusal,
     ExceptionDefn, Expr, ImplFile, LetBindings, ModuleBindings, ModuleBody, ModuleDecl,
-    ModuleDecls, Namespace, NamespaceName, NestedModule, Pat, RecDecls, Type, TypeDefn, TypeRepr,
-    UnionCase,
+    ModuleDecls, NamedArgs, Namespace, NamespaceName, NestedModule, Pat, RecDecls, Type, TypeDefn,
+    TypeRepr, UnionCase,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -333,7 +333,7 @@ pub(super) fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> 
             group(LetBindings::NonRec(Box::new(bind(
                 vec![Attribute {
                     name: LongIdent::single(ident("Literal")),
-                    args: AttributeArgs::Value(Expr::Const(Const::Unit)),
+                    args: ConstructorArgs::Value(Expr::Const(Const::Unit)),
                 }],
                 BindingHead::Name {
                     is_mutable: false,
@@ -723,9 +723,9 @@ fn attribute_target() -> impl Strategy<Value = &'static str> {
 pub(super) fn named_attribute<V: Version>(name: &str, param: &str, arg: Expr<V>) -> Attribute<V> {
     Attribute {
         name: LongIdent::single(ident(name)),
-        args: AttributeArgs::List(Args::Named {
+        args: ConstructorArgs::List(Args::Named {
             positional: Vec::new(),
-            named: Vec1::new((ident(param), arg), Vec::new()),
+            named: NamedArgs::one(ident(param), arg),
         }),
     }
 }
@@ -734,7 +734,7 @@ pub(super) fn string_attribute<V: Version>(name: &[&str], arg: &str) -> Attribut
     let segments: Vec<Ident> = name.iter().map(|s| ident(s)).collect();
     Attribute {
         name: LongIdent(Vec1::from_vec(segments).expect("a name")),
-        args: AttributeArgs::Value(Expr::Const(Const::String(arg.to_owned()))),
+        args: ConstructorArgs::Value(Expr::Const(Const::String(arg.to_owned()))),
     }
 }
 
@@ -761,7 +761,7 @@ pub(super) fn module_suffix_flags<V: Version>() -> Expr<V> {
 pub(super) fn module_suffix<V: Version>() -> Attribute<V> {
     Attribute {
         name: LongIdent::single(ident("CompilationRepresentation")),
-        args: AttributeArgs::Value(module_suffix_flags()),
+        args: ConstructorArgs::Value(module_suffix_flags()),
     }
 }
 
@@ -1112,7 +1112,7 @@ fn a_recursive_group_binds_each_name_once() {
 fn an_unreadable_attribute_refuses_what_it_marks() {
     let flags = Attribute::<DefaultVersion> {
         name: LongIdent::single(ident("MethodImpl")),
-        args: AttributeArgs::Value(Expr::Name(LongIdent(Vec1::new(
+        args: ConstructorArgs::Value(Expr::Name(LongIdent(Vec1::new(
             ident("MethodImplOptions"),
             vec![ident("NoInlining")],
         )))),
@@ -1314,27 +1314,24 @@ fn an_attribute_names_nothing_where_it_cannot_rename() {
     for attribute in [
         Attribute::<V> {
             name: obsolete(),
-            args: AttributeArgs::List(Args::Named {
+            args: ConstructorArgs::List(Args::Named {
                 positional: Vec::new(),
-                named: Vec1::new((ident("DiagnosticId"), x()), Vec::new()),
+                named: NamedArgs::one(ident("DiagnosticId"), x()),
             }),
         },
         Attribute {
             name: obsolete(),
-            args: AttributeArgs::List(Args::Named {
+            args: ConstructorArgs::List(Args::Named {
                 positional: vec![x()],
-                named: Vec1::new(
-                    (
-                        ident("DiagnosticId"),
-                        Expr::Const(Const::String("y".to_owned())),
-                    ),
-                    Vec::new(),
+                named: NamedArgs::one(
+                    ident("DiagnosticId"),
+                    Expr::Const(Const::String("y".to_owned())),
                 ),
             }),
         },
         Attribute {
             name: obsolete(),
-            args: AttributeArgs::List(Args::Positional(Vec2::new(
+            args: ConstructorArgs::List(Args::Positional(Vec2::new(
                 x(),
                 Expr::Const(Const::Bool(false)),
                 Vec::new(),

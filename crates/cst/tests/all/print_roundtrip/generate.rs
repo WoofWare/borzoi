@@ -14,15 +14,15 @@ use borzoi_print::names::{
     PrefixOperator, TyparName, UnionCaseName, ValueName, VarName,
 };
 use borzoi_print::tree::{
-    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
-    Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ExprArg,
-    Float32, Float64, ForDirection, ForSource, ImplFile, InstanceMember, InterfaceImpl,
-    InterfaceType, LetBang, LetBindings, LinearPat, ListBody, ListComp, LocalBindings, MatchClause,
-    Member, MemberDefn, MemberParams, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls,
-    NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup, ParamLabel, Params, Pat,
-    Range, RecDecls, RecordField, Sections, SelfId, SlotParam, SlotParams, Stmt, StmtExpr, Type,
-    TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang,
-    UseBinding, UseName,
+    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, Binding,
+    BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, ExceptionDefn, Expr,
+    ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, InstanceMember, InterfaceImpl,
+    LetBang, LetBindings, LinearPat, ListBody, ListComp, LocalBindings, MatchClause, Member,
+    MemberDefn, MemberParams, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedArgs,
+    NamedModule, NamedType, Namespace, NamespaceName, NestedModule, ParamGroup, ParamLabel, Params,
+    Pat, Range, RecDecls, RecordField, Sections, SelfId, SlotParam, SlotParams, Stmt, StmtExpr,
+    Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField,
+    UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -404,18 +404,29 @@ fn args<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Args<V>> {
         )
             .prop_map(|(positional, named)| Args::Named {
                 positional,
-                named: Vec1::from_vec(named).expect("non-empty"),
+                // Two drawn of one name, which the tree refuses, are the first.
+                named: NamedArgs::new(Vec1::from_vec(named).expect("non-empty")).unwrap_or_else(
+                    |twice| {
+                        let (name, value) = twice.as_slice()[0].clone();
+                        NamedArgs::one(name, value)
+                    },
+                ),
             }),
     ]
     .boxed()
 }
 
+fn constructor_args<V: Version>(arg: BoxedStrategy<Expr<V>>) -> BoxedStrategy<ConstructorArgs<V>> {
+    prop_oneof![
+        2 => Just(ConstructorArgs::Value(Expr::Const(Const::Unit))),
+        1 => arg.clone().prop_map(ConstructorArgs::Value),
+        1 => args(arg).prop_map(ConstructorArgs::List),
+    ]
+    .boxed()
+}
+
 fn attributes<V: Version>(arg: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Vec<Attribute<V>>> {
-    let args = prop_oneof![
-        2 => Just(AttributeArgs::Value(Expr::Const(Const::Unit))),
-        1 => arg.clone().prop_map(AttributeArgs::Value),
-        1 => args(arg).prop_map(AttributeArgs::List),
-    ];
+    let args = constructor_args(arg);
     prop_oneof![
         3 => Just(Vec::new()),
         1 => prop::collection::vec(
@@ -815,6 +826,18 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
                 .prop_map(|(expr, from, to)| Expr::Slice { expr, from, to }),
             interface_impl(inner.clone()).prop_map(|object| Expr::Object(Box::new(object))),
             (
+                long_ident(),
+                prop::collection::vec(ty(), 0..=2),
+                constructor_args(inner.clone())
+            )
+                .prop_map(|(name, args_of, args)| Expr::New {
+                    ty: NamedType {
+                        name,
+                        args: args_of
+                    },
+                    args: Box::new(args)
+                }),
+            (
                 prop_oneof![
                     long_ident().prop_map(TypeAppHead::Name),
                     (b.clone(), ident())
@@ -969,7 +992,7 @@ fn interface_impl<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Int
         prop::collection::vec(instance_member(expr), 0..=2),
     )
         .prop_map(|(name, args, members)| InterfaceImpl {
-            interface: InterfaceType { name, args },
+            interface: NamedType { name, args },
             members,
         })
         .boxed()

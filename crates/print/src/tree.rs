@@ -159,17 +159,18 @@ pub enum Access {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attribute<V: Version> {
     pub name: LongIdent,
-    pub args: AttributeArgs<V>,
+    pub args: ConstructorArgs<V>,
 }
 
-/// What an attribute is applied to.
+/// What a type's constructor is given, by an attribute or by `new`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AttributeArgs<V: Version> {
-    /// `[<A(e)>]`: one argument, passed whole, so a tuple is one argument.
-    /// [`Const::Unit`] is an attribute written without one, which is how F#
-    /// reads `[<A>]` and `[<A()>]` alike.
+pub enum ConstructorArgs<V: Version> {
+    /// `[<A(e)>]`, `new T (e)`: one argument, passed whole, so a tuple is one
+    /// argument. [`Const::Unit`] is no argument, `new T ()`, and an attribute
+    /// written without one, as F# reads `[<A>]` and `[<A()>]` alike.
     Value(Expr<V>),
-    /// `[<A(a, b, X = c)>]`: an argument list.
+    /// `[<A(a, b, X = c)>]`, `new T (a, b, X = c)`: an argument list, whose
+    /// named arguments may be the type's properties to set.
     List(Args<V>),
 }
 
@@ -186,8 +187,35 @@ pub enum Args<V: Version> {
     /// `(a, …, x = c, …)`
     Named {
         positional: Vec<Expr<V>>,
-        named: Vec1<(Ident, Expr<V>)>,
+        named: NamedArgs<V>,
     },
+}
+
+/// The named arguments of an argument list, `x = c, y = d`, each of a name of
+/// its own: F# refuses a method, a constructor or an attribute given one name
+/// twice (FS0364). A function, or a union case with no field of the name, takes
+/// `x = c, x = d` as two comparisons. The tree does not know what takes a list,
+/// so it holds none for those either: a comparison is a positional argument.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedArgs<V: Version>(Vec1<(Ident, Expr<V>)>);
+
+impl<V: Version> NamedArgs<V> {
+    /// `args`, or `args` back if two are of one name.
+    pub fn new(args: Vec1<(Ident, Expr<V>)>) -> Result<Self, Vec1<(Ident, Expr<V>)>> {
+        if first_duplicate(args.as_slice().iter().map(|(name, _)| name)).is_some() {
+            return Err(args);
+        }
+        Ok(NamedArgs(args))
+    }
+
+    /// The one named argument `name = value`.
+    pub fn one(name: Ident, value: Expr<V>) -> Self {
+        NamedArgs(Vec1::new((name, value), Vec::new()))
+    }
+
+    pub fn as_slice(&self) -> &[(Ident, Expr<V>)] {
+        self.0.as_slice()
+    }
 }
 
 /// A declaration in a module or namespace.
@@ -816,15 +844,15 @@ impl FileScope {
 fn renaming_args<V: Version>(a: &Attribute<V>) -> Vec<&Expr<V>> {
     let renaming = |name: &Ident| ["compiledName", "flags"].contains(&name.as_str());
     match &a.args {
-        AttributeArgs::Value(e) => vec![e],
-        AttributeArgs::List(Args::Positional(_)) => Vec::new(),
-        AttributeArgs::List(Args::Named { positional, named }) if positional.is_empty() => named
+        ConstructorArgs::Value(e) => vec![e],
+        ConstructorArgs::List(Args::Positional(_)) => Vec::new(),
+        ConstructorArgs::List(Args::Named { positional, named }) if positional.is_empty() => named
             .as_slice()
             .iter()
             .filter(|(n, _)| renaming(n))
             .map(|(_, e)| e)
             .collect(),
-        AttributeArgs::List(Args::Named { .. }) => Vec::new(),
+        ConstructorArgs::List(Args::Named { .. }) => Vec::new(),
     }
 }
 
@@ -1337,7 +1365,7 @@ pub enum DeclRefusal {
     /// A union case is declared twice.
     DuplicateCase(Ident),
     /// A type implements an interface twice (FS0888).
-    DuplicateInterface(InterfaceType),
+    DuplicateInterface(NamedType),
     /// A type implements this generic interface at two types, which F# takes
     /// from 5.0 (FS3350).
     InterfaceAtTwoTypes(LongIdent),
@@ -1438,7 +1466,7 @@ impl<V: Version> TypeDefn<V> {
         if !V::LANGUAGE.supports(LanguageFeature::InterfacesWithMultipleGenericInstantiation) {
             // Two of one name and as many arguments differ in the arguments.
             let mut generic = HashSet::new();
-            for InterfaceType { name, args } in repr.interfaces() {
+            for NamedType { name, args } in repr.interfaces() {
                 if !generic.insert((name, args.len())) {
                     return Err(DeclRefusal::InterfaceAtTwoTypes(name.clone()));
                 }
@@ -1553,7 +1581,7 @@ impl<V: Version> TypeRepr<V> {
     }
 
     /// The interfaces the definition implements, in order.
-    fn interfaces(&self) -> impl Iterator<Item = &InterfaceType> {
+    fn interfaces(&self) -> impl Iterator<Item = &NamedType> {
         self.members().iter().filter_map(|m| match m {
             TypeMember::Interface(i) => Some(&i.interface),
             TypeMember::Member(_) => None,
@@ -1607,7 +1635,7 @@ pub enum TypeMember<V: Version> {
 /// implements, are not in the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceImpl<V: Version> {
-    pub interface: InterfaceType,
+    pub interface: NamedType,
     /// With none, `interface I` or `{ new I }`, for an interface that needs
     /// nothing implemented. The tree does not hold `interface I with` and no
     /// members, which F# checks against the slots of `I` where it skips
@@ -1615,10 +1643,10 @@ pub struct InterfaceImpl<V: Version> {
     pub members: Vec<InstanceMember<V>>,
 }
 
-/// The interface an implementation is of, `I` or `G<int>`: a name, applied to
-/// arguments or not, as F# takes no other type there (FS0887).
+/// A type that is a name, applied to arguments or not, `I` or `G<int>`. An
+/// implementation is of one, as F# takes no other type there (FS0887).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct InterfaceType {
+pub struct NamedType {
     pub name: LongIdent,
     pub args: Vec<Type>,
 }
@@ -2084,6 +2112,13 @@ pub enum Expr<V: Version> {
     MethodApp {
         func: Box<Expr<V>>,
         args: Args<V>,
+    },
+    /// `new T<int> (a, b)`: an object of the type `T`. A constructor is called
+    /// without the `new` too, as [`Expr::App`] and [`Expr::MethodApp`] of the
+    /// type's name, of which F# warns where the type is disposable (FS0760).
+    New {
+        ty: NamedType,
+        args: Box<ConstructorArgs<V>>,
     },
     /// `-x`: an operator applied before its operand. It applies
     /// [`PrefixOperator::applies`], `~-` for `-`, so it is not
@@ -2599,6 +2634,7 @@ pub fn needs_parentheses<V: Version, K: Context>(e: &Expr<V>) -> bool {
         | Expr::FieldGet { .. }
         | Expr::Index { .. }
         | Expr::Slice { .. }
+        | Expr::New { .. }
         | Expr::Object(_)
         | Expr::TypeApp { .. }
         | Expr::Set { .. }

@@ -67,7 +67,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use borzoi_print::names::{EntityPath, LongIdent};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    Args, Attribute, AttributeArgs, Const, DeclRefusal, Expr, ImplFile, ModuleBody, ModuleDecl,
+    Args, Attribute, Const, ConstructorArgs, DeclRefusal, Expr, ImplFile, ModuleBody, ModuleDecl,
     ModuleDecls, Namespace, NamespaceName, RecDecls, Sections, TypeDefn, TypeRepr,
 };
 use borzoi_print::vec::Vec1;
@@ -322,7 +322,7 @@ impl Contents {
             Contents::UnsuffixedModuleX => {
                 let unsuffixed = Attribute {
                     name: LongIdent::single(ident("CompilationRepresentation")),
-                    args: AttributeArgs::Value(no_flags()),
+                    args: ConstructorArgs::Value(no_flags()),
                 };
                 vec![module(x, vec![unsuffixed], &n.v)]
             }
@@ -973,14 +973,14 @@ fn read_attributes<V: Version>(
         let name: Vec<&str> = a.name.segments().iter().map(|s| s.as_str()).collect();
         // The one argument, and the name it is passed by.
         let (by_name, arg) = match &a.args {
-            AttributeArgs::Value(arg) => (None, arg),
-            AttributeArgs::List(Args::Named { positional, named }) if positional.is_empty() => {
+            ConstructorArgs::Value(arg) => (None, arg),
+            ConstructorArgs::List(Args::Named { positional, named }) if positional.is_empty() => {
                 let [(by_name, arg)] = named.as_slice() else {
                     panic!("no cell marks a declaration with {a:?}");
                 };
                 (Some(by_name.as_str()), arg)
             }
-            AttributeArgs::List(_) => panic!("no cell marks a declaration with {a:?}"),
+            ConstructorArgs::List(_) => panic!("no cell marks a declaration with {a:?}"),
         };
         match (name.as_slice(), by_name) {
             (["CompiledName"], None) => compiled = Some(string(arg)),

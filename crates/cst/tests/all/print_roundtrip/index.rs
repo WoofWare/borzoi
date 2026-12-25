@@ -15,13 +15,16 @@
 //! * **What names an argument** ([`EQUALITIES`]). Each spelling of `x = e`, in a
 //!   get and in the calls and attributes the lowering reads by the same rule,
 //!   over members that differ by whether it is an argument's name or a
-//!   comparison.
+//!   comparison. A list that names an argument twice, which F# refuses, is
+//!   declined.
 //! * **What a member is given** ([`USES`]). Indexers that tell a pair from two
 //!   arguments, convert a function, take no argument or change the value they
 //!   are called on: each use and its printing check alike.
 //!
 //! FCS's checker accepts every text the tree keeps, and its printing, at every
 //! version.
+
+use std::collections::HashSet;
 
 use borzoi_print::print_impl_file;
 use borzoi_print::version::{
@@ -443,18 +446,21 @@ let r = { x = 1 }
     report(failures);
 }
 
-/// Each of [`EQUALITIES`] that F# accepts in a call, an attribute or a get is
+/// Each of [`EQUALITIES`] that F# accepts in a call, an attribute, a `new` or a
+/// get is
 /// kept, and its printing checks as it does, or is declined for the reason the
 /// table gives; and F# accepts each in a call and in a get.
 #[test]
 fn an_equality_is_an_argument_where_fsharp_reads_one() {
-    const CALLS: usize = 5;
-    const PLACES: [(&str, &str); 7] = [
+    const CALLS: usize = 7;
+    const PLACES: [(&str, &str); 9] = [
         ("let v (o : T) = o.M(", ")\n"),
         ("let v (o : T) = o.M (0, ", ")\n"),
         ("let v (o : T) = o.O (", ")\n"),
         ("[<At(", ")>]\nlet v = 1\n"),
         ("[<At (0, ", ")>]\nlet v = 1\n"),
+        ("let v = new AtAttribute (", ")\n"),
+        ("let v = new AtAttribute (0, ", ")\n"),
         ("let v (o : T) = o.[", "]\n"),
         ("let v (o : O) = o.[", "]\n"),
     ];
@@ -511,6 +517,101 @@ fn an_equality_is_an_argument_where_fsharp_reads_one() {
     }
     failures.extend(graded.into_iter().flatten().filter(|f| !f.is_empty()));
     report(failures);
+}
+
+/// F# refuses to give a constructor, a method or an attribute a list that names an
+/// argument twice (FS0364), and the tree holds every other: over lists of one to three named
+/// arguments, each spelled several ways, given to a constructor, with `new` and
+/// without, to a method and to an attribute, after an argument by position or
+/// not.
+#[test]
+fn a_list_names_an_argument_once() {
+    const DECLARED: &str = "\
+type AtAttribute (p : int) =
+    inherit System.Attribute ()
+    new () = AtAttribute 0
+    member val q = 0 with get, set
+    member val P = 0 with get, set
+    static member M (?p : int) = AtAttribute (defaultArg p 0)
+";
+    const TAKERS: [(&str, &str); 4] = [
+        ("let v = new AtAttribute (", ")\n"),
+        ("let v = AtAttribute (", ")\n"),
+        ("let v = AtAttribute.M (", ")\n"),
+        ("[<At (", ")>]\nlet v = 1\n"),
+    ];
+    const NAMED: [(&str, &str); 5] = [
+        ("p", "p = 1"),
+        ("p", "``p`` = 1"),
+        ("p", "(=) p 1"),
+        ("q", "q = 1"),
+        ("P", "P = 1"),
+    ];
+    let mut lists: Vec<Vec<(&str, &str)>> = vec![Vec::new()];
+    let mut from = 0;
+    for _ in 0..3 {
+        let to = lists.len();
+        for i in from..to {
+            for named in NAMED {
+                let mut list = lists[i].clone();
+                list.push(named);
+                lists.push(list);
+            }
+        }
+        from = to;
+    }
+    let mut cells: Vec<(bool, bool, String)> = Vec::new();
+    for list in &lists[1..] {
+        let names: HashSet<&str> = list.iter().map(|(name, _)| *name).collect();
+        let args: Vec<&str> = list.iter().map(|(_, text)| *text).collect();
+        for positional in ["", "1, "] {
+            for (before, after) in TAKERS {
+                cells.push((
+                    names.len() < list.len(),
+                    positional.is_empty(),
+                    format!("{before}{positional}{}{after}", args.join(", ")),
+                ));
+            }
+        }
+    }
+    let texts: Vec<String> = cells
+        .iter()
+        .map(|(.., text)| format!("{DECLARED}{text}"))
+        .collect();
+    let errors = check_text_errors(&texts, DefaultVersion::LANGUAGE);
+    let failures = par_map(cells.len(), |i| {
+        let (twice, only_named, text) = &cells[i];
+        let refused = errors[i].iter().any(|(code, _)| *code == 364);
+        let read = reading(text, DefaultVersion::LANGUAGE);
+        let why = lower_file_strict::<DefaultVersion>(&read)
+            .err()
+            .map(|why| why.0);
+        let expected = twice.then_some("expr: an argument named twice");
+        // Given `p` by position too, F# may refuse the list for that.
+        let accepted = errors[i].is_empty() || *twice || !only_named;
+        (refused != *twice || why != expected || !accepted)
+            .then(|| format!("{text}declined: {why:?}; FCS: {:?}", errors[i]))
+    });
+    report(failures.into_iter().flatten().collect());
+}
+
+/// Given to a function, or to a union case with no field of the name, a list that
+/// would name an argument twice is of comparisons. The tree cannot tell what it is
+/// given to, so declines it, and holds the comparisons in parentheses.
+#[test]
+fn comparisons_that_would_name_an_argument_twice_are_declined() {
+    const DECLARED: &str = "type U = Case of a : bool * b : bool\n";
+    let lowered = |text: &str| {
+        clean(&format!("{DECLARED}{text}"));
+        lower_file_strict::<DefaultVersion>(&reading(text, DefaultVersion::LANGUAGE))
+    };
+    for before in ["let v (f : bool * bool -> int) x = f", "let v x = Case"] {
+        let bare = format!("{before} (x = 1, x = 2)\n");
+        let why = lowered(&bare).expect_err(&bare).0;
+        assert_eq!(why, "expr: an argument named twice", "{bare}");
+        let apart = format!("{before} ((x = 1), (x = 2))\n");
+        assert!(lowered(&apart).is_ok(), "{apart}");
+    }
 }
 
 /// Several indices, a named one and a set are no get of one index, and the tree

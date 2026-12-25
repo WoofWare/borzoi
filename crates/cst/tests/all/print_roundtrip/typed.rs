@@ -43,13 +43,13 @@ use borzoi_print::names::{
     UnionCaseName, ValueName, VarName,
 };
 use borzoi_print::tree::{
-    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
-    Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ExprArg,
-    ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings, LinearPat,
-    ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
-    ModuleDecls, NestedModule, ParamLabel, Params, Pat, Range, RecDecls, RecordField, SlotParam,
-    SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField,
-    UseBang, UseBinding, UseName,
+    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, Binding,
+    BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, ExceptionDefn, Expr,
+    ExprArg, ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings,
+    LinearPat, ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody,
+    ModuleDecl, ModuleDecls, NamedArgs, NamedType, NestedModule, ParamLabel, Params, Pat, Range,
+    RecDecls, RecordField, SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn,
+    TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, LanguageVersion, Version};
@@ -1764,6 +1764,38 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
             })
             .boxed()
     }));
+    if let Ty::Obj | Ty::Str = ty {
+        // `new BAttribute (n)`, an object of the prelude's class, and `new
+        // System.String (c, n)`, whose constructors overload its two arguments.
+        alts.push(rule(1, ty, sc, d, |ty, sc, d| {
+            let is_obj = *ty == Ty::Obj;
+            let new = move |n| {
+                let (name, args) = if is_obj {
+                    ("BAttribute", ConstructorArgs::Value(n))
+                } else {
+                    let c = Expr::Const(Const::Char('c' as u16));
+                    let args = Args::Positional(Vec2::new(c, n, Vec::new()));
+                    ("System.String", ConstructorArgs::List(args))
+                };
+                let new = Expr::New {
+                    ty: NamedType {
+                        name: path(name),
+                        args: Vec::new(),
+                    },
+                    args: Box::new(args),
+                };
+                if is_obj {
+                    Expr::Upcast {
+                        expr: bx(new),
+                        ty: named("obj"),
+                    }
+                } else {
+                    new
+                }
+            };
+            expr::<V>(&Ty::Int, sc, d).prop_map(new).boxed()
+        }));
+    }
     if matches!(ty, Ty::List(_) | Ty::Array(_)) {
         alts.push(rule(1, ty, sc, d, |ty, sc, d| {
             let t = type_of(ty);
@@ -2009,7 +2041,7 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                     .boxed()
             }));
             if V::LANGUAGE >= LanguageVersion::V5_0 {
-                alts.push(rule(6, ty, sc, d, |_, sc, _| nameof::<V>(sc)));
+                alts.push(rule(10, ty, sc, d, |_, sc, _| nameof::<V>(sc)));
             }
         }
         Ty::Obj => {
@@ -2327,7 +2359,8 @@ fn method_call<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
                     func: bx(name("Meth.F")),
                     args: Args::Named {
                         positional,
-                        named: Vec1::from_vec(named).expect("non-empty"),
+                        named: NamedArgs::new(Vec1::from_vec(named).expect("non-empty"))
+                            .expect("each parameter once"),
                     },
                 }
             }),
@@ -3050,15 +3083,15 @@ fn attributes<V: Version>() -> BoxedStrategy<Vec<Attribute<V>>> {
     let attribute = prop_oneof![
         Just(Attribute {
             name: path("A"),
-            args: AttributeArgs::Value(Expr::Const(Const::Unit)),
+            args: ConstructorArgs::Value(Expr::Const(Const::Unit)),
         }),
         Just(Attribute {
             name: path("AAttribute"),
-            args: AttributeArgs::Value(Expr::Const(Const::Unit)),
+            args: ConstructorArgs::Value(Expr::Const(Const::Unit)),
         }),
         int_const::<V>().prop_map(|n| Attribute {
             name: path("B"),
-            args: AttributeArgs::Value(n),
+            args: ConstructorArgs::Value(n),
         }),
     ];
     prop_oneof![
@@ -3091,12 +3124,12 @@ fn binding_attributes<V: Version>() -> BoxedStrategy<Vec<Attribute<V>>> {
             Attribute {
                 name: path(spelling),
                 args: if by_name {
-                    AttributeArgs::List(Args::Named {
+                    ConstructorArgs::List(Args::Named {
                         positional: Vec::new(),
-                        named: Vec1::new((ident("compiledName"), arg), Vec::new()),
+                        named: NamedArgs::one(ident("compiledName"), arg),
                     })
                 } else {
-                    AttributeArgs::Value(arg)
+                    ConstructorArgs::Value(arg)
                 },
             }
         });

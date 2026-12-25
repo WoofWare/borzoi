@@ -25,15 +25,15 @@ use borzoi_print::names::{
     PrefixOperator, TyparName, UnionCaseName, ValueName, VarName, is_active_pattern_spelling,
 };
 use borzoi_print::tree::{
-    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
-    Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn,
-    Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, InstanceMember,
-    InterfaceImpl, InterfaceType, LetBang, LetBindings, LinearPat, ListBody, ListComp,
+    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, Binding,
+    BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, DeclRefusal,
+    ExceptionDefn, Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile,
+    InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat, ListBody, ListComp,
     LocalBindings, MatchClause, Member, MemberDefn, MemberParams, ModuleBindings, ModuleBody,
-    ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup,
-    ParamLabel, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections, SelfId, SlotParam,
-    SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr,
-    UnionCase, UnionField, UseBang, UseBinding, UseName,
+    ModuleDecl, ModuleDecls, NamedArgs, NamedModule, NamedType, Namespace, NamespaceName,
+    NestedModule, ParamGroup, ParamLabel, Params, Pat, PatRefusal, Range, RecDecls, RecordField,
+    Sections, SelfId, SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn,
+    TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -637,23 +637,28 @@ fn interface_impl<'a, V: Version>(
     members: impl Iterator<Item = &'a NormalisedMember>,
 ) -> L<InterfaceImpl<V>> {
     Ok(InterfaceImpl {
-        interface: match ty(of)? {
-            Type::Name(name) => InterfaceType {
-                name,
-                args: Vec::new(),
-            },
-            Type::App { head, args } => InterfaceType {
-                name: head,
-                args: args.into_vec(),
-            },
-            _ => return decline("interface implementation: of no named type"),
-        },
+        interface: named_type(of)?.ok_or(Decline("interface implementation: of no named type"))?,
         members: members
             .map(|m| match member(m)? {
                 Member::Instance(member) => Ok(member),
                 Member::Static(_) => decline("interface implementation: static member"),
             })
             .collect::<L<_>>()?,
+    })
+}
+
+/// `t`, if it is a name, applied to types or not.
+fn named_type(t: &NormalisedType) -> L<Option<NamedType>> {
+    Ok(match ty(t)? {
+        Type::Name(name) => Some(NamedType {
+            name,
+            args: Vec::new(),
+        }),
+        Type::App { head, args } => Some(NamedType {
+            name: head,
+            args: args.into_vec(),
+        }),
+        _ => None,
     })
 }
 
@@ -1174,8 +1179,8 @@ fn attributes_of<V: Version>(lists: &[Vec<NormalisedAttribute>]) -> L<Vec<Attrib
             Ok(Attribute {
                 name: long_ident(&a.type_name)?,
                 args: match argument_list(&a.arg) {
-                    Some(elements) => AttributeArgs::List(args(elements)?),
-                    None => AttributeArgs::Value(expr(&a.arg)?),
+                    Some(elements) => ConstructorArgs::List(args(elements)?),
+                    None => ConstructorArgs::Value(expr(&a.arg)?),
                 },
             })
         })
@@ -1305,6 +1310,11 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
         } => members_of(receiver(e)?, long_dot_id)?,
         N::TypeApp { expr: e, type_args } => type_application(e, type_args)?,
         N::DotIndexedGet { object, index } => index_get(object, index)?,
+        N::New {
+            is_protected: false,
+            ty: of,
+            arg,
+        } => new(of, arg)?,
         N::ObjExpr {
             ty: of,
             arg,
@@ -1620,9 +1630,7 @@ fn application<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Exp
         return Err(why);
     }
     if is_parenthesised_unit(arg) {
-        // `f ()` and `f (())` call a method with no argument and with `()`;
-        // the tree's unit argument is the first.
-        return decline("expr: a parenthesised unit argument");
+        return Err(PARENTHESISED_UNIT);
     }
     let func = Box::new(head);
     Ok(match argument_list(arg) {
@@ -1634,6 +1642,24 @@ fn application<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Exp
             func,
             arg: Box::new(expr(arg)?),
         },
+    })
+}
+
+/// What the lowering declines of `f (())` and `new T (())`: they pass `()`, where
+/// `f ()` and `new T ()`, the tree's unit argument, pass nothing.
+const PARENTHESISED_UNIT: Decline = Decline("expr: a parenthesised unit argument");
+
+/// `new of arg`, its argument read as an [`application`]'s is.
+fn new<V: Version>(of: &NormalisedType, arg: &NormalisedExpr) -> L<Expr<V>> {
+    if is_parenthesised_unit(arg) {
+        return Err(PARENTHESISED_UNIT);
+    }
+    Ok(Expr::New {
+        ty: named_type(of)?.ok_or(Decline("expr: new of no named type"))?,
+        args: Box::new(match argument_list(arg) {
+            Some(elements) => ConstructorArgs::List(args(elements)?),
+            None => ConstructorArgs::Value(expr(arg)?),
+        }),
     })
 }
 
@@ -1730,7 +1756,10 @@ fn args<V: Version>(elements: &[NormalisedExpr]) -> L<Args<V>> {
         }
     }
     Ok(match Vec1::from_vec(named) {
-        Some(named) => Args::Named { positional, named },
+        Some(named) => Args::Named {
+            positional,
+            named: NamedArgs::new(named).map_err(|_| Decline("expr: an argument named twice"))?,
+        },
         None => Args::Positional(Vec2::from_vec(positional).ok_or(Decline("short list"))?),
     })
 }
@@ -2147,7 +2176,6 @@ fn expr_kind(e: &NormalisedExpr) -> &'static str {
         N::IndexRange { .. } => "expr: index range",
         N::IndexFromEnd { .. } => "expr: index from end",
         N::AddressOf { .. } => "expr: address of",
-        N::New { .. } => "expr: new",
         N::InferredUpcast { .. } => "expr: upcast",
         N::InferredDowncast { .. } => "expr: downcast",
         N::Fixed { .. } => "expr: fixed",

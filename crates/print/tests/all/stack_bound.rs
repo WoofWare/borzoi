@@ -36,9 +36,9 @@ use borzoi_oracle_harness::stack_probe::{self, Outcome};
 use borzoi_print::names::{Ident, LongIdent, VarName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AliasPat, AndBang, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Const, DeclRefusal,
-    Expr, ExprArg, ImplFile, InBuilder, LetBindings, ModuleBindings, ModuleDecl, ModuleDecls,
-    ParamGroup, PatRefusal, Type,
+    AliasPat, AndBang, AsAlias, Attribute, Binding, BindingHead, Const, ConstructorArgs,
+    DeclRefusal, Expr, ExprArg, ImplFile, InBuilder, LetBindings, ModuleBindings, ModuleDecl,
+    ModuleDecls, ParamGroup, PatRefusal, Type,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Available, DefaultVersion};
@@ -407,7 +407,7 @@ fn two_args(pat: Pat) -> ParamGroup<DefaultVersion> {
 fn compiled_name() -> Attribute<DefaultVersion> {
     Attribute {
         name: LongIdent::single(id("CompiledName")),
-        args: AttributeArgs::Value(Expr::Const(Const::String("f".to_owned()))),
+        args: ConstructorArgs::Value(Expr::Const(Const::String("f".to_owned()))),
     }
 }
 

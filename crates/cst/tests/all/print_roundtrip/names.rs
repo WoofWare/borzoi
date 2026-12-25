@@ -8,9 +8,10 @@ use borzoi_print::names::{
 };
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AbstractSlot, Const, ExceptionDefn, ForDirection, InstanceMember, InterfaceImpl, InterfaceType,
-    Member, MemberDefn, MemberParams, ModuleBody, ParamGroup, ParamLabel, RecordField, SelfId,
-    SlotParam, SlotParams, Type, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField,
+    AbstractSlot, Const, ExceptionDefn, ForDirection, InstanceMember, InterfaceImpl, Member,
+    MemberDefn, MemberParams, ModuleBody, NamedArgs, NamedType, ParamGroup, ParamLabel,
+    RecordField, SelfId, SlotParam, SlotParams, Type, TypeExtension, TypeMember, TypeRepr,
+    UnionCase, UnionField,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{DefaultVersion, Version};
@@ -23,7 +24,7 @@ type NestedModule = borzoi_print::tree::NestedModule<DefaultVersion>;
 type NamedModule = borzoi_print::tree::NamedModule<DefaultVersion>;
 type Args = borzoi_print::tree::Args<DefaultVersion>;
 type Attribute = borzoi_print::tree::Attribute<DefaultVersion>;
-type AttributeArgs = borzoi_print::tree::AttributeArgs<DefaultVersion>;
+type ConstructorArgs = borzoi_print::tree::ConstructorArgs<DefaultVersion>;
 type TypeDefn = borzoi_print::tree::TypeDefn<DefaultVersion>;
 type Pat = borzoi_print::tree::Pat<DefaultVersion>;
 type BindingHead = borzoi_print::tree::BindingHead<DefaultVersion>;
@@ -152,9 +153,9 @@ fn name_positions(id: &Ident) -> ImplFile {
         module_let(LetBindings::NonRec(Box::new(super::binding(
             vec![Attribute {
                 name: path.clone(),
-                args: AttributeArgs::List(Args::Named {
+                args: ConstructorArgs::List(Args::Named {
                     positional: vec![name(id)],
-                    named: Vec1::new((id.clone(), name(id)), Vec::new()),
+                    named: NamedArgs::one(id.clone(), name(id)),
                 }),
             }],
             false,
@@ -177,7 +178,7 @@ fn name_positions(id: &Ident) -> ImplFile {
                     }),
                     args: Args::Named {
                         positional: Vec::new(),
-                        named: Vec1::new((id.clone(), name(id)), Vec::new()),
+                        named: NamedArgs::one(id.clone(), name(id)),
                     },
                 }),
                 Box::new(Expr::Sequential(
@@ -334,7 +335,7 @@ fn member_positions(id: &Ident) -> ImplFile {
     let type_members = |params: MemberParams<_>| {
         let (of_type, of_instance) = members(params);
         let interface = TypeMember::Interface(InterfaceImpl {
-            interface: InterfaceType {
+            interface: NamedType {
                 name: single(id),
                 args: vec![Type::Name(single(id))],
             },

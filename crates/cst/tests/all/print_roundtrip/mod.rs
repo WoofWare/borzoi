@@ -35,6 +35,7 @@ mod check_level;
 mod check_refusal;
 mod compiled_name;
 mod compiled_name_wildcard;
+mod constructed;
 mod corpus;
 mod duplicates;
 mod expr_args;

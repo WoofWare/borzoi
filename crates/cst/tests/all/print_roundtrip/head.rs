@@ -12,7 +12,7 @@ use borzoi_print::version::{DefaultVersion, Version};
 use super::check::{check_standalone_errors, check_text_errors};
 use super::check_level::{SourceKind, check, compare};
 use super::lower::lower_file_strict;
-use super::members::{clean, printing_checks_as, reading, report, tree_of};
+use super::members::{clean, reading, report, tree_of};
 use crate::common::par_map;
 
 /// What the lowering makes of a spelling of a part.
@@ -56,6 +56,12 @@ fn choices(parts: &[Part]) -> Vec<Vec<usize>> {
 /// does, and each spelling is in one FCS accepts. `file` is a file of the
 /// members it is given.
 pub fn hold(parts: &[Part], file: impl Fn(&[&String]) -> String + Sync) {
+    hold_after("", parts, file);
+}
+
+/// [`hold`], of files that FCS checks after `declarations`, which the tree need
+/// not hold.
+pub fn hold_after(declarations: &str, parts: &[Part], file: impl Fn(&[&String]) -> String + Sync) {
     let lang = DefaultVersion::LANGUAGE;
     let heads = choices(parts);
     let spellings = |i: usize| parts.iter().zip(&heads[i]).map(|(part, &k)| part[k]);
@@ -63,7 +69,8 @@ pub fn hold(parts: &[Part], file: impl Fn(&[&String]) -> String + Sync) {
         .map(|i| spellings(i).map(|(text, _)| text).collect())
         .collect();
     let texts: Vec<String> = members.iter().map(|member| file(&[member])).collect();
-    let errors = check_text_errors(&texts, lang);
+    let after = |text: &String| format!("{declarations}{text}");
+    let errors = check_text_errors(&texts.iter().map(after).collect::<Vec<_>>(), lang);
     let accepted: Vec<usize> = (0..heads.len()).filter(|&i| errors[i].is_empty()).collect();
     let lowered = par_map(accepted.len(), |i| {
         lower_file_strict::<DefaultVersion>(&reading(&texts[accepted[i]], lang)).map(|_| ())
@@ -92,7 +99,7 @@ pub fn hold(parts: &[Part], file: impl Fn(&[&String]) -> String + Sync) {
             }
         }
     }
-    failures.extend(printings_check(&kept, file));
+    failures.extend(printings_check_after(declarations, &kept, file));
     report(failures);
 }
 
@@ -103,12 +110,19 @@ pub fn printings_check(
     members: &[&String],
     file: impl Fn(&[&String]) -> String + Sync,
 ) -> Vec<String> {
+    printings_check_after("", members, file)
+}
+
+/// [`printings_check`], of files after `declarations`.
+fn printings_check_after(
+    declarations: &str,
+    members: &[&String],
+    file: impl Fn(&[&String]) -> String + Sync,
+) -> Vec<String> {
     let files: Vec<&[&String]> = members.chunks(40).collect();
     let differ = par_map(files.len(), |i| {
-        let checks_as = |members: &[&String]| {
-            let text = file(members);
-            printing_checks_as(&text, &clean(&text))
-        };
+        let checks_as =
+            |members: &[&String]| use_checks_as_its_printing(declarations, &file(members));
         let Err(of_file) = checks_as(files[i]) else {
             return Vec::new();
         };
@@ -147,16 +161,24 @@ pub fn plain_with(parts: &[Part]) -> Vec<String> {
 /// hold what a use is of.
 pub fn uses_check_as_their_printings(declarations: &str, uses: &[&str]) {
     let failures = par_map(uses.len(), |i| {
-        let printed = print_impl_file(&tree_of::<DefaultVersion>(uses[i]));
-        let after = |text: &str| format!("{declarations}{text}");
-        let verdict = compare(
-            &clean(&after(uses[i])),
-            &check(&after(&printed), SourceKind::File),
-        )
-        .to_string();
-        (verdict != "same").then(|| format!("{verdict}:\n{}--- printed ---\n{printed}", uses[i]))
+        use_checks_as_its_printing(declarations, uses[i]).err()
     });
     report(failures.into_iter().flatten().collect());
+}
+
+/// Fails unless `text` checks as its printing does, each after `declarations`.
+fn use_checks_as_its_printing(declarations: &str, text: &str) -> Result<(), String> {
+    let printed = print_impl_file(&tree_of::<DefaultVersion>(text));
+    let after = |text: &str| format!("{declarations}{text}");
+    let verdict = compare(
+        &clean(&after(text)),
+        &check(&after(&printed), SourceKind::File),
+    )
+    .to_string();
+    if verdict == "same" {
+        return Ok(());
+    }
+    Err(format!("{verdict}:\n{text}--- printed ---\n{printed}"))
 }
 
 /// Fails unless FCS's checker accepts at `V` each of `files`, declarations and
