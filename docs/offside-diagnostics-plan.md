@@ -1,8 +1,8 @@
 # Offside / indentation diagnostics (FS0058) plan
 
-> **Status:** Stage 1 (infra), Stage 2 (nested-construct §B–D), and Stage 5 (the
-> general offside §A) are landed. Stages 3 (§H `|`-misalignment), 4 (§G
-> `in`-misindentation), and 6 (RecordTypes-class parser recovery) remain — full
+> **Status:** Stage 1 (infra), Stage 2 (nested-construct §B–D), Stage 3 (§H
+> `|`-misalignment) and Stage 5 (the general offside §A) are landed. Stages 4
+> (§G `in`-misindentation) and 6 (RecordTypes-class parser recovery) remain — full
 > detail under "Still to do". Everything above that section is a compact record
 > plus the FCS reference table the §-labels in the code point at.
 
@@ -37,6 +37,12 @@ the project's standing goal.
   trigger token; message position printed in UTF-16 units (`utf16_col`).
   Dropped `we_accept_fcs_rejects` 44→30 with no `we_reject_fcs_accepts`
   regressions and no token-stream change.
+- **Stage 3 / §H** — `SeparatorTokensOfPatternMatchMisaligned`: the
+  `MatchClauses` arm of `clause_offside_pops` (`lexfilter/offside_pops.rs`)
+  reports the FS0058 error over a `|` exactly one column left of leading-bar
+  clauses, the only input on which FCS's two slack-differing conditions
+  disagree. Graded by `parser_diff_offside.rs` (a tree differential and a
+  stream grid over the bar's offset, with and without a leading bar).
 
 ## Reference: how FCS produces these (all FS0058)
 
@@ -57,7 +63,7 @@ Code comments refer to these constructs by the letters in this table (`§A`,
 | E | `InvalidNestedOpenDeclaration` | error | 10.0 | **landed** (parser-side, PR #462) |
 | F | `InvalidNestedConstruct` (fallback) | error | 10.0 (currently unreachable) | n/a |
 | G | `IncorrentIndentationOfIn` | warning (always) | none | **Stage 4** |
-| H | `SeparatorTokensOfPatternMatchMisaligned` | error (always) | none | **Stage 3** |
+| H | `SeparatorTokensOfPatternMatchMisaligned` | error (always) | none | **landed** (Stage 3) |
 
 Our parse default is **F# 11.0** (`LanguageVersion::DEFAULT`). The offside
 gates above all sit at or below 10.0, so `tools/fcs-dump` sees all of these as
@@ -78,26 +84,6 @@ work, not lex-filter one-liners.
 ---
 
 ## Still to do
-
-### Stage 3 — Pattern-match `|` misalignment (§H / D3-H)
-
-**Dependencies**: Stage 1 (done). Orthogonal to the rest. Always an error, ungated.
-
-FCS `SeparatorTokensOfPatternMatchMisaligned` (`LexFilter.fs:2099-2110`): when the
-top of stack is `CtxtMatchClauses(leadingBar, offsidePos)` and the incoming `BAR`
-is off by exactly one column vs the clause alignment (the two slack-differing
-offside conditions disagree).
-
-The `MatchClauses` pop arm already computes the shifted column comparison
-(`lexfilter/offside_pops.rs:647`, the `shift` table for BAR/END with
-`leading_bar`) and closes the context — but emits **no** diagnostic. Add the
-error push there: compute the two slack-differing conditions and push an
-`OffsideDiagnostic { severity: Error }` when they disagree.
-
-**Correctness oracle**:
-- `assert_asts_match_with_diagnostic(<one-column-misaligned match>, 58)`.
-- Property: over generated `match` clause lists, our error fires iff the `|` is
-  off by exactly one column vs the clause alignment (matches FCS).
 
 ### Stage 4 — `in` misindentation (§G / D3-G) + the warning oracle
 
