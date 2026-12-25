@@ -175,8 +175,8 @@ pub enum ConstructorArgs<V: Version> {
 }
 
 /// A parenthesised argument list, `(a, b, x = c)`, as F#'s checker reads one:
-/// each comma-separated element is an argument, and an element `x = c` whose
-/// left side is a bare name is the argument named `x`. One positional argument
+/// each comma-separated element is an argument, and an element `x = c` or `?x =
+/// c` whose left side is a bare name is the argument named `x`. One positional argument
 /// is no list (it is [`Expr::App`]'s argument), and F# requires the named
 /// arguments to come last, so the two cases are a list of at least two
 /// positional arguments, and positional arguments followed by named ones.
@@ -197,25 +197,41 @@ pub enum Args<V: Version> {
 /// `x = c, x = d` as two comparisons. The tree does not know what takes a list,
 /// so it holds none for those either: a comparison is a positional argument.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NamedArgs<V: Version>(Vec1<(Ident, Expr<V>)>);
+pub struct NamedArgs<V: Version>(Vec1<NamedArg<V>>);
 
 impl<V: Version> NamedArgs<V> {
     /// `args`, or `args` back if two are of one name.
-    pub fn new(args: Vec1<(Ident, Expr<V>)>) -> Result<Self, Vec1<(Ident, Expr<V>)>> {
-        if first_duplicate(args.as_slice().iter().map(|(name, _)| name)).is_some() {
+    pub fn new(args: Vec1<NamedArg<V>>) -> Result<Self, Vec1<NamedArg<V>>> {
+        if first_duplicate(args.as_slice().iter().map(|arg| &arg.name)).is_some() {
             return Err(args);
         }
         Ok(NamedArgs(args))
     }
 
-    /// The one named argument `name = value`.
+    /// The one argument `name = value`.
     pub fn one(name: Ident, value: Expr<V>) -> Self {
-        NamedArgs(Vec1::new((name, value), Vec::new()))
+        let arg = NamedArg {
+            name,
+            as_option: false,
+            value,
+        };
+        NamedArgs(Vec1::new(arg, Vec::new()))
     }
 
-    pub fn as_slice(&self) -> &[(Ident, Expr<V>)] {
+    pub fn as_slice(&self) -> &[NamedArg<V>] {
         self.0.as_slice()
     }
+}
+
+/// `x = e` or `?x = e` in an argument list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedArg<V: Version> {
+    pub name: Ident,
+    /// `?x = e`: an optional parameter is given as the option `e`, which may be
+    /// `None`, rather than as a value. F# accepts one in no attribute, whose
+    /// arguments are constants.
+    pub as_option: bool,
+    pub value: Expr<V>,
 }
 
 /// A declaration in a module or namespace.
@@ -849,8 +865,8 @@ fn renaming_args<V: Version>(a: &Attribute<V>) -> Vec<&Expr<V>> {
         ConstructorArgs::List(Args::Named { positional, named }) if positional.is_empty() => named
             .as_slice()
             .iter()
-            .filter(|(n, _)| renaming(n))
-            .map(|(_, e)| e)
+            .filter(|arg| renaming(&arg.name))
+            .map(|arg| &arg.value)
             .collect(),
         ConstructorArgs::List(Args::Named { .. }) => Vec::new(),
     }

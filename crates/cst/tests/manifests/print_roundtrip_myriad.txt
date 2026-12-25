@@ -2,7 +2,7 @@
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all print_roundtrip::corpus:: -- --ignored
 ConsumePlugin/Generated.fs	kept=2 dropped=0
-ConsumePlugin/Generated2SwaggerGitea.fs	kept=496 dropped=1
+ConsumePlugin/Generated2SwaggerGitea.fs	kept=497 dropped=0
 ConsumePlugin/GeneratedArgParserNegationTests.fs	kept=12 dropped=0
 ConsumePlugin/GeneratedArgs.fs	kept=117 dropped=0
 ConsumePlugin/GeneratedCapturingMock.fs	kept=48 dropped=2
@@ -15,8 +15,8 @@ ConsumePlugin/GeneratedMock.fs	kept=31 dropped=2
 ConsumePlugin/GeneratedMockNoAttributes.fs	kept=15 dropped=1
 ConsumePlugin/GeneratedPureGymDto.fs	kept=17 dropped=0
 ConsumePlugin/GeneratedRecord.fs	kept=2 dropped=0
-ConsumePlugin/GeneratedRestClient.fs	kept=105 dropped=15
+ConsumePlugin/GeneratedRestClient.fs	kept=120 dropped=0
 ConsumePlugin/GeneratedSerde.fs	kept=40 dropped=0
 ConsumePlugin/GeneratedSwaggerGitea.fs	kept=167 dropped=0
-ConsumePlugin/GeneratedVault.fs	kept=21 dropped=3
+ConsumePlugin/GeneratedVault.fs	kept=24 dropped=0
 ConsumePlugin/ListCata.fs	kept=12 dropped=0

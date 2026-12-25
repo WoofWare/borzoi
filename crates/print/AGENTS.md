@@ -119,6 +119,14 @@ a table of the spellings of an equality (`x = e`, `(=) x e`, `?x = e`, `(x) = e`
 over members that differ by whether it is read as one. The tree holds no list that
 names an argument twice (`tree::NamedArgs`), which F# refuses of a method, a
 constructor or an attribute, and reads as comparisons of a function.
+An argument by name may be given as an option, `?x = e` (`tree::NamedArg`), which
+passes an optional parameter what `x = e` would pass inside `Some`, or nothing.
+`print_roundtrip::optional_argument` holds it to FCS in a method's call and a
+constructor's: every call one or two spellings away from a plain one, as a member's
+head is held; and a list of uses of parameters that tell an option from the value in
+it, .NET's with a default among them, to the check-level comparison and to the
+checker at every version. F# accepts one in no attribute and in no function's
+argument, and reports it.
 An object made with `new` (`tree::Expr::New`) is of a name, applied to types or not,
 and its constructor is given what an attribute's is (`tree::ConstructorArgs`): one
 value, or an argument list, whose named arguments may be properties to set.

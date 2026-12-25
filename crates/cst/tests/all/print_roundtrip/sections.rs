@@ -68,7 +68,7 @@ use borzoi_print::names::{EntityPath, LongIdent};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     Args, Attribute, Const, ConstructorArgs, DeclRefusal, Expr, ImplFile, ModuleBody, ModuleDecl,
-    ModuleDecls, Namespace, NamespaceName, RecDecls, Sections, TypeDefn, TypeRepr,
+    ModuleDecls, NamedArg, Namespace, NamespaceName, RecDecls, Sections, TypeDefn, TypeRepr,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{
@@ -975,10 +975,17 @@ fn read_attributes<V: Version>(
         let (by_name, arg) = match &a.args {
             ConstructorArgs::Value(arg) => (None, arg),
             ConstructorArgs::List(Args::Named { positional, named }) if positional.is_empty() => {
-                let [(by_name, arg)] = named.as_slice() else {
+                let [
+                    NamedArg {
+                        name,
+                        as_option: false,
+                        value,
+                    },
+                ] = named.as_slice()
+                else {
                     panic!("no cell marks a declaration with {a:?}");
                 };
-                (Some(by_name.as_str()), arg)
+                (Some(name.as_str()), value)
             }
             ConstructorArgs::List(_) => panic!("no cell marks a declaration with {a:?}"),
         };
