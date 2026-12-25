@@ -1,7 +1,8 @@
 # Report for #2076
 
-Commit: `5112b80f6f22e304e4e5004fdbde99b887dd18c1` on `claude/strict-tuple-expectation-2076`, one commit on
-`main` at `2d899f0e`.
+Commit: `6b1912e5` on `claude/strict-tuple-expectation-2076`, one commit on
+`main` at `15a59e82`. This replaces `5112b80f`: the review found three wrong
+types in it, and the change is narrower.
 
 ## What it does
 
@@ -10,40 +11,102 @@ Commit: `5112b80f6f22e304e4e5004fdbde99b887dd18c1` on `claude/strict-tuple-expec
 pattern with no annotation) has one meaning and needs none. `if`, `match`,
 `let`, sequences and parentheses pass on the one they were given.
 
-The cause was wider than the issue says, in three ways:
+- **A tuple that must equal a type that is not a tuple** has no element checked,
+  and inference goes on after it. This covers statements, a `match`'s scrutinee
+  and a receiver. Where inference does not know the type it must equal, it stops.
+- **A union case that fails the equality where it may convert** now declines,
+  whatever it might convert to. No field is checked after a failed equality.
+  On `main` this gives a wrong type on valid programs: with
+  `type D = A of int | B`, `let f p : obj = A (mono p)` is published as
+  `'a -> obj`, where FCS gives `bool -> obj`.
 
-1. **It also gives wrong types on valid programs.** With `type D = A of int | B`,
-   `main` publishes `let f p : obj = A (mono p)` as `'a -> obj`; FCS gives
-   `bool -> obj`, with no error. For an applied union case the code assumed "must
-   equal" everywhere, so it skipped the fields of a case that converts. Same
-   cause, a few lines, so it is fixed here.
-2. **Not only statements.** A `match`'s scrutinee and a member's or method's
-   receiver are strict too:
-   `match (if b then 1 else (1, mono p)) with ...` and
-   `(if b then "s" else (1, mono p)).Length` were wrong.
-3. **A strict type inference does not know.** With `let u = List.head [ 1 ]`,
-   `(if b then u else (1, mono p))` as a statement was wrong. FCS checks the
-   elements only if that type is a tuple or open, so inference now stops there.
+## The review's three programs
 
-## Another bug, not fixed: please file
+| Program | FCS | `main` | `5112b80f` | now |
+|---|---|---|---|---|
+| `A (if true then (p, 1) else ("s", 1))` under `obj` (valid) | `obj -> obj` | right | `string -> obj` | declined |
+| `A (mono p, 1, 2)`, `A` of two fields | `'a -> obj` | right | `bool -> obj` | declined |
+| `C (if true then undecided else A p)` | `'a -> obj` | right | `int -> obj` | declined |
 
-With `let u = List.head [ 1 ]` and `both: 'a -> 'a -> 'a`:
+All three are pinned in `a_union_case_that_may_convert_declines`, and the shapes
+around them are in the grid.
+
+## Against `main`, program by program
+
+I compared every binder and expression with `main` at `15a59e82` on the
+grid itself (339 files) and on my other sets (about 1900 files, random programs
+included). **Nothing goes from right to wrong.** There is no new wrong type in any
+of these sets.
+
+| Set | wrong to right | wrong to declined | declined to right | right to declined |
+|---|---|---|---|---|
+| The grid | 1017 | 2601 | 0 | 2736 |
+| Positions under `unit` | 60 | 60 | 36 | 0 |
+| The review's programs and neighbours | 0 | 3 | 0 | 4 |
+| Statements, patterns and random programs | 0 | 0 | 3 | 0 |
+
+What goes from right to declined is always a union case where it may convert:
+
+- a case that does not convert to the expected type (`mono (A (mono p))`,
+  `both "s" (A (mono p))`): 702 functions;
+- a case with the wrong number of fields: 1017;
+- a case holding another whose relation is undecided: 1017.
+
+FCS rejects all of those. `main` was right because it skipped the fields, and here
+FCS does too. Valid programs are lost as well, where the fields fix nothing or
+fix it to what `main` happened to have: `let f p : obj = if true then A 1 else p`,
+`let v = (if b then box 1 else A 1)`, and the review's first program.
+
+The whole corpus dump is byte for byte `main`'s.
+
+## #2081: is any route to it new?
+
+**Yes, one, and only in programs FCS rejects.** After a strict tuple with an open
+element, `main` stops; this change rightly goes on. So it can now reach the
+existing bugs further down the same function:
 
 ```fsharp
-let f p =
+let f p q (b: bool) =
+    (if b then 1 else (1, q))
     let v = both u (fun z -> mono p)
     p
 ```
 
-FCS: `'a -> 'a`. `main` and this branch: `bool -> bool`. The same with
-`A (mono p)` in place of the lambda, and with `(if b then u else ...)`.
+FCS leaves `p` open. `main` says nothing; this change says `bool`. #2081's change
+closes this for lambdas and cases. The same route reaches the two bugs below,
+which it does not close. If you would rather have no such route, ending the prefix
+at every such tuple does it; the cost is the "wrong to right" column.
 
-FCS abandons a lambda whose expected type is not a function, and a case whose
-type does not fit. Where inference did not decide the expected type, it cannot
-know whether FCS did, but goes on into the body or the fields. This happens under
-both relations, so it is not #2076's cause. The fix looks small: end the prefix
-where that decision is declined, in `function_split` and in `apply`.
-**#704 widens it**; see `claude/cloud-report/704`.
+## Two more bugs on `main`, not fixed: please file
+
+**1. A valid program gets a wrong type.** With `type D = A of obj * int | B`:
+
+```fsharp
+let f p = A (if true then (p, 1) else ("s", 1))
+```
+
+FCS: `obj -> D`. `main`: `string -> D`. FCS treats a case of several fields as a
+function when its argument is not written as a tuple
+(`TcUnionCaseOrExnCaseOrActivePatternResultItemThen`, the `FittedArgs` pattern),
+and then checks against the exact field types. For the same reason it checks the
+argument whatever the expected type, so as a statement
+`(if b then 1 else A (if c then (mono p, 1) else ("s", 1)))` fixes `p`, where
+`main` leaves it open.
+
+**2. The wrong number of fields.** With `type E = P of int * int | Q`:
+
+```fsharp
+let f p : E = P (mono p, 1, 2)
+```
+
+FCS: `'a -> E`. `main`: `bool -> E`. FCS reports the count before it checks any
+field (`UnionCaseOrExnCheck`).
+
+I found no open issue for either. The grid leaves those cells out, and says so.
+
+**#704 widens both**, the first on valid programs: with
+`let (v: D) = A (if b then (p, 1) else ("s", 1))` it publishes `p : string`, where
+FCS gives `obj` and `main` says nothing. I suggest fixing them before it.
 
 ## The FCS sites
 
@@ -93,56 +156,51 @@ them. An `if` without `else`, `lazy`, `function` and lambdas do not differ.
 
 ## The test
 
-`infer_expected_relation_diff` generates 9306 functions: 17 places an expected
-type comes from, 9 branches that fix it, 8 routes to the tuple or case, 5
-holders, 3 expressions inside. It includes the issue's two examples. It
-checks three things: every type published is FCS's; FCS checks the inside exactly
-where the table says; and the function is published except where the table says
-it is declined. `infer_receiver_at` has one more test, for module level, where no
-parameter shows the difference.
+`infer_expected_relation_diff` generates 13527 functions: 17 places an expected
+type comes from, 9 branches that fix it, 8 routes to the tuple or case, 8 holders,
+3 expressions inside. The holders include a case applied to something not written
+as a tuple, one with the wrong number of fields, and one holding a case under
+an undecided type. It checks three things: every type published is FCS's; FCS
+checks the inside exactly where the table says; and the function is published
+except where the table says it is declined. `infer_receiver_at` has one more
+test, for module level, where no parameter shows the difference.
 
 ## Mutations
 
-The first two counts are from earlier, smaller versions of the grid.
-
 | Mutation | Result |
 |---|---|
-| Every relation read as `MayConvert` | caught, 3705 failures |
-| Every relation read as `MustEqual` | caught, 2172 failures |
-| A strict tuple of the wrong type also ends the prefix | caught, 891 |
-| A strict tuple of an undecided type does not end it | caught, 441 |
-| A case converting to `obj` treated as failing | caught, 210 |
-| A strict case has its fields checked | caught, 1020 |
-| A case that may convert elsewhere: fields checked | caught, 2772 |
-| The same: fields skipped, prefix kept | caught, 126 |
+| Every relation read as `MayConvert` | caught, 4959 failures |
+| Every relation read as `MustEqual` | caught, 5274 failures |
+| A strict tuple of the wrong type also ends the prefix | caught, 1017 failures |
+| A strict tuple of an undecided type does not end it | caught, 441 failures |
+| A case that may convert keeps the prefix, fields skipped (`main`) | caught, 1332 failures |
+| A case that may convert has its fields checked | caught, 10752 failures |
+| A strict case has its fields checked | caught, 3501 failures |
 
-I also flipped each of the 35 places that name a relation, one at a time.
-Twenty are caught. The other fifteen:
+Before the narrowing I also flipped each of the 35 places that name a relation, one
+at a time, and that part of the code has not changed. Twenty were caught. The other
+fifteen:
 
 - No program can show it, since the expression is not a tuple, a case or a branch,
-  or the prefix has already ended there: `application.rs` 336 and 362, `expr.rs`
-  522, 730 and 751, `lambdas.rs` 136, `members.rs` 736, 855, 871, 882 and 990.
+  or the prefix has already ended there (11: a function in head position, a bare
+  value, `while` bodies, a lambda whose parameter is not modelled, a call that is
+  already declined).
 - Flipping it could only lose types, never publish a wrong one, and no test
-  covers it: `builtins.rs` 69, `decide.rs` 488 and 539, `members.rs` 655.
+  covers it (4: an operator's operand, a method parameter whose type is not read,
+  a lambda under an unknown or undecided type).
 
-## Manifests and losses
+## Manifests
 
-No manifest line moves. The whole corpus dump is byte for byte `main`'s: 25426
-commits alone, 20283 in directories.
-
-One loss, in code FCS rejects: `let v = mono (A (mono p))` and
-`both 1L (A (mono p))` were typed correctly and now decline, because inference
-does not model whether `A` converts to `bool` or `int64`. A case converting to an
-interface it implements also declines; there `main` was wrong.
+No manifest line moves.
 
 ## Commands
 
-All through `nix develop`.
+All on `6b1912e5`, through `nix develop`.
 
 | Command | Result |
 |---|---|
-| `cargo test -p borzoi-sema --test all -- infer_` | 431 passed, 6 ignored |
 | `cargo test -p borzoi-sema --lib` | 370 passed |
+| `cargo test -p borzoi-sema --test all -- infer_` | 432 passed, 6 ignored |
 | `cargo test -p borzoi-oracle-harness` | passed (the boundaries table gained a row) |
 | `corpus-sweeps.sh` `infer-corpus-diff`, `infer-corpus-dump` | passed |
 | `corpus-sweeps.sh` `infer-extension-damage`, `infer-incremental` | passed |
@@ -150,12 +208,6 @@ All through `nix develop`.
 | `cargo fmt --check` | clean |
 | `cargo clippy`, workspace, and `borzoi-sema --lib` without features | clean |
 | `cargo doc -D warnings`, `borzoi-sema` with and without features, and `borzoi-oracle-harness` | clean |
-
-After those runs I amended the commit with test rows only; the product code is
-the same. On the final commit I reran the grid, `infer_receiver_at`, the format check
-and `borzoi-sema`'s clippy: all pass.
-
-The random programs from #704's search give no wrong type (791 files).
 
 ## Not checked
 
