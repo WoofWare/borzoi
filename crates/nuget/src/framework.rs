@@ -187,7 +187,8 @@ fn parse_long_version(text: &str) -> Option<[u32; 4]> {
     }
     let mut out = [0u32; 4];
     for (slot, part) in out.iter_mut().zip(&parts) {
-        let t = part.trim_matches(char::is_whitespace);
+        // The white space int.TryParse skips, which is ASCII's alone.
+        let t = part.trim_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
         // int.TryParse leniency: an optional leading '+' per component
         // ("Version=v+4.5" parses) — oracle-pinned.
         let t = t.strip_prefix('+').unwrap_or(t);
