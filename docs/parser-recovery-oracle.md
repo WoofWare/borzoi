@@ -19,7 +19,16 @@ grading has not yet closed.
 
 A unit is keyed by where it sits: the chain of enclosing modules, its start
 offset, and its FCS case name. Both sides use the FCS-faithful ranges that the
-range audit already proves on clean files.
+range audit already proves on clean files, with one exception. FCS ranges a
+declaration that opens with an unclosed `begin` from the `begin`'s body, and
+we start it at the `begin`. The range audit reconciles the two for the bodies
+whose start it claims (a name, `yield`, `return`, `lazy`) by keying ours at
+the body. For every body, the comparison keys both sides at the `begin` where
+FCS's own record says the declaration is the `begin`'s: FCS reports
+"Unmatched 'begin'" (FS0553) at a `begin` token, the next significant token
+starts an expression declaration of FCS's, and that declaration holds a single
+`FromParseError`. Nested unclosed `begin`s, and a `begin` sharing its
+declaration with another recovery, are graded without that key.
 
 **Damage** is the union of both parsers' error spans. Each span is widened back
 to the end of the last significant token before it, and spans are closed
