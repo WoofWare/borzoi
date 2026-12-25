@@ -63,8 +63,10 @@ impl<'a> Gen<'a> {
             // the result and the other operand, which inference does not
             // model: an unknown one.
             let operand_expected = match builtin {
-                Builtin::Convert { .. } => Expected::Known(self.solver.table.fresh()),
-                _ => Expected::Unknown,
+                Builtin::Convert { .. } => {
+                    Expected::Known(self.solver.table.fresh(), Relation::MayConvert)
+                }
+                _ => Expected::Unknown(Relation::MayConvert),
             };
             match self.infer_expr(scope, operand, operand_expected).var() {
                 Some(v) => vars.push(v),

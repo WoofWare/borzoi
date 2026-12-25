@@ -652,7 +652,9 @@ impl<'a> Gen<'a> {
             }
         };
         for (el, param) in args.elements.iter().zip(params) {
-            let expected = param.map_or(Expected::Unknown, Expected::Known);
+            let expected = param.map_or(Expected::Unknown(Relation::MayConvert), |p| {
+                Expected::Known(p, Relation::MayConvert)
+            });
             let _ = self.walk_method_arg(scope, el, expected);
         }
         entry
@@ -680,7 +682,7 @@ impl<'a> Gen<'a> {
             .iter()
             .map(|el| {
                 let fresh = self.solver.table.fresh();
-                self.walk_method_arg(scope, el, Expected::Known(fresh))
+                self.walk_method_arg(scope, el, Expected::Known(fresh, Relation::MayConvert))
             })
             .collect();
         let tys = self.solver.tys;
@@ -731,7 +733,7 @@ impl<'a> Gen<'a> {
         scope.mark_incomplete(why);
         let entry = self.taint_expected(scope, expected);
         for el in &args.elements {
-            let _ = self.walk_method_arg(scope, el, Expected::Unknown);
+            let _ = self.walk_method_arg(scope, el, Expected::Unknown(Relation::MayConvert));
         }
         self.taint(scope, self.solver.tys.var(result));
         let (_, exit) = self.relate(scope, result, expected);
@@ -849,7 +851,9 @@ impl<'a> Gen<'a> {
             Expr::LongIdent(li) => {
                 let long_ident = li.long_ident()?;
                 if has_trailing_dot(&long_ident) {
-                    let _ = self.infer_expr(scope, callee, Expected::Synth).var();
+                    let _ = self
+                        .infer_expr(scope, callee, Expected::Synth(Relation::MustEqual))
+                        .var();
                     return None;
                 }
                 if long_ident.active_pat_names().next().is_some() {
@@ -861,7 +865,11 @@ impl<'a> Gen<'a> {
                 let (method, prefix) = rest.split_last()?;
                 let head_var = self.receiver_var(scope, head)?;
                 // Emit the receiver's own value node (coercion-free — synth).
-                self.emit(head.fcs_range(), head_var, Expected::Synth);
+                self.emit(
+                    head.fcs_range(),
+                    head_var,
+                    Expected::Synth(Relation::MustEqual),
+                );
                 let mut receivers = vec![head_var];
                 receivers.extend(self.gen_member_access(scope, head_var, prefix).0);
                 Some((receivers, method.clone(), long_ident))
@@ -870,7 +878,9 @@ impl<'a> Gen<'a> {
                 let recv_expr = dg.expr()?;
                 let long_ident = dg.long_ident()?;
                 if has_trailing_dot(&long_ident) {
-                    let _ = self.infer_expr(scope, callee, Expected::Synth).var();
+                    let _ = self
+                        .infer_expr(scope, callee, Expected::Synth(Relation::MustEqual))
+                        .var();
                     return None;
                 }
                 if long_ident.active_pat_names().next().is_some() {
@@ -881,7 +891,9 @@ impl<'a> Gen<'a> {
                 // The receiver is a coercion-free (synth) sub-position — a member
                 // access never coerces its receiver — so synthesize it (emitting its
                 // own node).
-                let head_var = self.infer_expr(scope, &recv_expr, Expected::Synth).var()?;
+                let head_var = self
+                    .infer_expr(scope, &recv_expr, Expected::Synth(Relation::MustEqual))
+                    .var()?;
                 let mut receivers = vec![head_var];
                 receivers.extend(self.gen_member_access(scope, head_var, prefix).0);
                 Some((receivers, method.clone(), long_ident))
@@ -975,7 +987,7 @@ impl<'a> Gen<'a> {
         // stands only where the access resolves: FCS keeps no receiver node for
         // a rejected one.
         let mark = self.out.mark();
-        self.emit(head.fcs_range(), recv, Expected::Synth);
+        self.emit(head.fcs_range(), recv, Expected::Synth(Relation::MustEqual));
         let (results, stands) = self.gen_member_access(scope, recv, segments);
         if !stands {
             self.out.discard_since(mark);
@@ -1028,7 +1040,9 @@ impl<'a> Gen<'a> {
         // which stands only where every segment resolves: FCS keeps nothing
         // inside the receiver of a rejected one.
         let mark = self.out.mark();
-        let recv = self.infer_expr(scope, &recv_expr, Expected::Synth).var();
+        let recv = self
+            .infer_expr(scope, &recv_expr, Expected::Synth(Relation::MustEqual))
+            .var();
         let Some(recv) = recv else {
             // The receiver's walk recorded why it is not typed.
             if !segments.is_empty() {

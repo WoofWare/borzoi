@@ -85,11 +85,11 @@ impl<'a> Gen<'a> {
             }
         };
         args.reverse();
-        // A union case applied to its one argument relates its result by an
-        // equality FCS does not recover from (`UnifyOverallType` in
+        // A union case applied to its one argument relates its result by a
+        // relation FCS does not recover from (`UnifyOverallType` in
         // `TcUnionCaseOrExnCaseOrActivePatternResultItemThen`): when it fails,
-        // the fields are never checked. A parenthesized case is an expression
-        // applied as any other is.
+        // the fields are never checked ([`Self::apply`]). A parenthesized case
+        // is an expression applied as any other is.
         let case = matches!(&head, SpineHead::Callee(c) if args.len() == 1 && self.names_case(c));
         // What the head records — a lambda's node and its body's — FCS keeps
         // only where the head is applicable to every argument: it rejects an
@@ -151,6 +151,9 @@ impl<'a> Gen<'a> {
     /// type over every argument, relate the result to `expected`, then check
     /// each argument against its domain — unless `tf` is a union `case`
     /// whose result failed that relation, whose fields FCS then never checks.
+    /// A failed equality is a failed relation where the two must be equal.
+    /// Where the case may convert, whether it does, and how FCS then checks
+    /// the fields, are not modelled, so the prefix ends there.
     /// Returns the result variable, the proof that `expected` was related to
     /// it, and whether `tf` is shown to split over every argument: each split
     /// unified, where FCS's `UnifyFunctionType` succeeds too.
@@ -194,6 +197,9 @@ impl<'a> Gen<'a> {
         }
         let (decision, discharged) = self.relate(scope, f, expected);
         if decision == Some(Decision::Failed) && case {
+            if scope.complete && expected.relation() == Relation::MayConvert {
+                scope.mark_incomplete(Incomplete::CaseConversion);
+            }
             return (f, discharged, shaped);
         }
         for (arg, d) in args.iter().zip(domains) {
@@ -202,11 +208,12 @@ impl<'a> Gen<'a> {
         (f, discharged, shaped)
     }
 
-    /// Check an application's argument against its domain `d`
-    /// ([`Expected::Known`]): the relation is taken where FCS takes it inside
+    /// Check an application's argument against its domain `d`, to which it may
+    /// convert ([`Expected::Known`]): the relation is taken where FCS takes it inside
     /// the argument ([`Self::infer_expr`]).
     pub(super) fn infer_arg(&mut self, scope: &mut Scope, arg: &Expr, d: TyVid) -> Option<TyVid> {
-        self.infer_expr(scope, arg, Expected::Known(d)).var()
+        self.infer_expr(scope, arg, Expected::Known(d, Relation::MayConvert))
+            .var()
     }
 
     /// The type variable of an infix operator's value, as [`Self::infer_callee`]
@@ -314,9 +321,9 @@ impl<'a> Gen<'a> {
             // `Eq(tf, Fun(d, r))` and checks its argument. A bracket-indexer
             // `App` in the callee spine is unmodelled (⇒ the catch-all below
             // marks incomplete and the whole application defers).
-            Expr::App(inner) if !inner.is_infix() && !inner.is_bracket_indexer() => {
-                self.infer_app(scope, inner, Expected::Synth).var()
-            }
+            Expr::App(inner) if !inner.is_infix() && !inner.is_bracket_indexer() => self
+                .infer_app(scope, inner, Expected::Synth(Relation::MustEqual))
+                .var(),
             // A value/function reference: mirror the ident arm's resolution, but
             // *do not* emit a node.
             Expr::Ident(ident) => {
@@ -340,7 +347,9 @@ impl<'a> Gen<'a> {
             // checks it against a fresh type before the arguments, keeping
             // its node and its body's, as for any expression in function
             // position that is not a name.
-            Expr::Fun(_) => self.infer_expr(scope, e, Expected::Synth).var(),
+            Expr::Fun(_) => self
+                .infer_expr(scope, e, Expected::Synth(Relation::MustEqual))
+                .var(),
             // A module-qualified value (`List.map f`).
             Expr::LongIdent(li) => match self.module_value_path(li) {
                 Some(whole) => self.nonlocal_value_or_incomplete(scope, whole, Use::Applied),

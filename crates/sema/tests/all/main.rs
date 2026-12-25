@@ -72,6 +72,7 @@ mod infer_declared_prefix;
 mod infer_dropped_namespace_perturbation;
 mod infer_entry_order_diff;
 mod infer_equality_constraints_diff;
+mod infer_expected_relation_diff;
 mod infer_extension_damage_sweep;
 mod infer_extension_scope_grid;
 mod infer_fsharp_core_abbreviation_diff;

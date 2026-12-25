@@ -216,7 +216,9 @@ impl<'a> Gen<'a> {
             // links and solves.
             Some(Pat::Named(named)) => {
                 self.fold_binding_lambdas(rhs);
-                let rhs_var = self.infer_expr(scope, rhs, Expected::Synth).var();
+                let rhs_var = self
+                    .infer_expr(scope, rhs, Expected::Synth(Relation::MayConvert))
+                    .var();
                 if let Some(tok) = named.ident()
                     && let Some(def) = self.facts.def_at(tok.fcs_range())
                 {
@@ -268,7 +270,9 @@ impl<'a> Gen<'a> {
                 // nothing it records is kept.
                 self.fold_binding_lambdas(rhs);
                 let body_mark = self.out.mark();
-                let ret = self.infer_expr(scope, rhs, Expected::Synth).var();
+                let ret = self
+                    .infer_expr(scope, rhs, Expected::Synth(Relation::MayConvert))
+                    .var();
                 if !head.args().all(|arg| is_simple_param(&arg)) {
                     self.out.discard_since(body_mark);
                 }
@@ -467,7 +471,9 @@ impl<'a> Gen<'a> {
                         .is_none(),
                     "a LET_DECL nested inside a walked binding's RHS breaks sequential solve"
                 );
-                let _ = self.infer_expr(scope, &rhs, Expected::Known(dv)).var();
+                let _ = self
+                    .infer_expr(scope, &rhs, Expected::Known(dv, Relation::MayConvert))
+                    .var();
             }
             Census::Record
         } else {

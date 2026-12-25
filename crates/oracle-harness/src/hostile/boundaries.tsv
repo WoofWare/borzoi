@@ -436,6 +436,7 @@ crates/sema/tests/all/infer_builtin_operators_diff.rs	pending	3
 crates/sema/tests/all/infer_declared_prefix.rs	pending	3
 crates/sema/tests/all/infer_dropped_namespace_perturbation.rs	pending	3
 crates/sema/tests/all/infer_entry_order_diff.rs	pending	3
+crates/sema/tests/all/infer_expected_relation_diff.rs	not-applicable	a closed grid of expression shapes (where an expected type comes from, what fixes it, how it reaches a tuple or a union case, and what is inside); every name and type is the table's own, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/infer_extension_damage_sweep.rs	pending	3
 crates/sema/tests/all/infer_extension_scope_grid.rs	pending	3
 crates/sema/tests/all/infer_group_shape_diff.rs	pending	3
