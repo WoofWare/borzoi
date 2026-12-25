@@ -29,6 +29,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use borzoi_oracle_harness::git::git_in;
 use borzoi_oracle_harness::manifest::{compare_described, compare_text, update_requested};
 use borzoi_oracle_harness::mutants::{
     attach_sites, declared_sets, equivalence_files, manifest_items, parse_equivalents,
@@ -111,34 +112,6 @@ fn read_artifact(base: &Path, rel: &str) -> Result<String, String> {
         return refuse("larger than the artifact limit");
     }
     String::from_utf8(bytes).map_err(|_| format!("{}: not UTF-8", at.display()))
-}
-
-/// Git's repository-local variables (`GIT_DIR`, `GIT_INDEX_FILE`, …), as
-/// `git rev-parse --local-env-vars` names them.
-fn git_local_env_vars() -> Result<Vec<String>, String> {
-    let mut cmd = std::process::Command::new("git");
-    cmd.args(["rev-parse", "--local-env-vars"]);
-    let out = borzoi_spawn::BoundedCommand::new(cmd)
-        .run()
-        .map_err(|e| format!("git rev-parse --local-env-vars: {e}"))?;
-    if !out.status.success() {
-        return Err("git rev-parse --local-env-vars failed".into());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(str::to_string)
-        .collect())
-}
-
-/// `git -C root`, with Git's repository-local variables cleared: one
-/// inherited from a hook or a caller would point it at another repository.
-fn git_in(root: &Path) -> Result<std::process::Command, String> {
-    let mut cmd = std::process::Command::new("git");
-    for var in git_local_env_vars()? {
-        cmd.env_remove(var);
-    }
-    cmd.arg("-C").arg(root);
-    Ok(cmd)
 }
 
 /// `Ok` when the checkout at `root` is `commit`, with no uncommitted change to
@@ -456,27 +429,6 @@ mod tests {
             info.skips,
             vec![("net_".to_string(), "reaches nuget.org".to_string())]
         );
-    }
-
-    #[test]
-    fn git_runs_without_the_callers_repository_variables() {
-        let cmd = git_in(Path::new("/nowhere")).unwrap();
-        let cleared: Vec<_> = cmd
-            .get_envs()
-            .filter(|(_, v)| v.is_none())
-            .map(|(k, _)| k.to_string_lossy().into_owned())
-            .collect();
-        for var in [
-            "GIT_DIR",
-            "GIT_INDEX_FILE",
-            "GIT_WORK_TREE",
-            "GIT_OBJECT_DIRECTORY",
-        ] {
-            assert!(
-                cleared.iter().any(|c| c == var),
-                "{var} not cleared: {cleared:?}"
-            );
-        }
     }
 
     #[test]

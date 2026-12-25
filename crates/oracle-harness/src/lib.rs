@@ -55,6 +55,7 @@ pub mod corpus_key;
 pub mod fcs_position;
 pub mod fixture_store;
 pub mod fsc_args;
+pub mod git;
 pub mod hostile;
 pub mod instructions;
 pub mod manifest;
