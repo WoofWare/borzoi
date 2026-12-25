@@ -23,7 +23,11 @@
 //!   line in the statement's column. A break's column is always past every
 //!   context pushed earlier on its line, so only the contexts the break is
 //!   meant to end see it, and every line of a body starts at the body's
-//!   column, so the output grows linearly with the tree.
+//!   column. A list's elements that break lines start at one column too, so a
+//!   list prints in space linear in its elements. Other siblings that break
+//!   lines do not: in a tuple, or an application's arguments, each starts to the
+//!   right of the last line of the one before, so the space grows with the
+//!   square of their number (#2040).
 //! * Expressions use the verbose forms (`let … in`, `do … done`), which need no
 //!   layout.
 //!
@@ -1562,7 +1566,10 @@ fn clauses_one_line<V: Version>(
 mod tests {
     use super::print_impl_file;
     use crate::names::{Ident, LongIdent, Operator, ValueName};
-    use crate::tree::{Const, InBuilder, InCollection, ListBody};
+    use crate::tree::{
+        Const, InBuilder, InCollection, InstanceMember, InterfaceImpl, InterfaceType, ListBody,
+        MemberDefn, MemberParams, SelfId,
+    };
     type ForSource = crate::tree::ForSource<DefaultVersion>;
     use crate::vec::{Vec1, Vec2};
     use crate::version::{Available, DefaultVersion};
@@ -2893,25 +2900,47 @@ mod tests {
         )))))
     }
 
-    /// A list literal of `n` two-line computation expressions.
-    fn list_of_computations(n: usize) -> Expr {
-        let element = || {
-            computation(Comp {
-                init: vec![CompItem::Stmt(Stmt::DoBang {
-                    gate: Available,
-                    expr: name("a"),
-                })],
-                last: Stmt::Return {
-                    gate: Available,
-                    expr: name("b"),
-                },
-            })
-        };
-        let items = (1..n).map(|_| element()).collect();
+    /// A list literal of `n` copies of `element`.
+    fn list_of(n: usize, element: &Expr) -> Expr {
+        let items = vec![element.clone(); n - 1];
         Expr::List(Some(Box::new(ListBody::Elements(Vec1::new(
-            element(),
+            element.clone(),
             items,
         )))))
+    }
+
+    /// A computation expression of two lines.
+    fn two_statements() -> Expr {
+        computation(Comp {
+            init: vec![CompItem::Stmt(Stmt::DoBang {
+                gate: Available,
+                expr: name("a"),
+            })],
+            last: Stmt::Return {
+                gate: Available,
+                expr: name("b"),
+            },
+        })
+    }
+
+    /// `{ new I with member this.M = (a) }`, on two lines.
+    fn one_member() -> Expr {
+        Expr::Object(Box::new(InterfaceImpl {
+            interface: InterfaceType {
+                name: LongIdent::single(id("I")),
+                args: Vec::new(),
+            },
+            members: vec![InstanceMember {
+                self_id: SelfId::Name(id("this")),
+                member: MemberDefn {
+                    attributes: Vec::new(),
+                    name: id("M"),
+                    params: MemberParams::new(Vec::new()).expect("no parameter"),
+                    return_type: None,
+                    body: name("a"),
+                },
+            }],
+        }))
     }
 
     #[test]
@@ -2935,12 +2964,15 @@ mod tests {
 
     #[test]
     fn a_list_of_multiline_elements_prints_in_linear_space() {
-        let small = let_x(list_of_computations(100)).len();
-        let large = let_x(list_of_computations(1000)).len();
-        assert!(
-            large <= 11 * small,
-            "{small} bytes for 100, {large} for 1000"
-        );
+        for element in [two_statements(), one_member()] {
+            assert!(let_x(element.clone()).lines().count() > 1);
+            let small = let_x(list_of(100, &element)).len();
+            let large = let_x(list_of(1000, &element)).len();
+            assert!(
+                large <= 11 * small,
+                "{small} bytes for 100, {large} for 1000 of {element:?}"
+            );
+        }
     }
 
     #[test]
