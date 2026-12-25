@@ -56,6 +56,8 @@ use borzoi_print::version::{Gate, LanguageVersion, Version};
 use proptest::prelude::*;
 use proptest::strategy::{BoxedStrategy, Union};
 
+use super::called;
+
 /// The types the generator draws expressions of.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ty {
@@ -1427,11 +1429,7 @@ fn simplest<V: Version>(ty: &Ty, sc: &Sc) -> BoxedStrategy<Expr<V>> {
                 fields: Vec1::new((path("A"), a), vec![(path("C"), c)]),
             })
             .boxed(),
-        Ty::Builder => Just(Expr::App {
-            func: bx(name("B")),
-            arg: bx(Expr::Const(Const::Unit)),
-        })
-        .boxed(),
+        Ty::Builder => Just(called(name("B"))).boxed(),
         Ty::List(t) => prop_oneof![
             Just(Expr::List(None)),
             simple(t).prop_map(|e| Expr::List(Some(Box::new(ListBody::Elements(Vec1::new(
@@ -1532,6 +1530,12 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                 func: bx(func),
                 arg: bx(arg),
             })
+            .boxed()
+    }));
+    alts.push(rule(1, ty, sc, d, |ty, sc, d| {
+        // `f ()`: a function of `()` applied to no argument, which passes it.
+        expr::<V>(&Ty::fun(Ty::Unit, ty.clone()), sc, d)
+            .prop_map(called)
             .boxed()
     }));
     alts.push(rule(1, ty, sc, d, |ty, sc, d| {
@@ -2013,12 +2017,11 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
             // `e.ToString ()`: a method called with no arguments.
             alts.push(rule(1, ty, sc, d, |_, sc, d| {
                 expr::<V>(&Ty::Int, sc, d)
-                    .prop_map(|e| Expr::App {
-                        func: bx(Expr::FieldGet {
+                    .prop_map(|e| {
+                        called(Expr::FieldGet {
                             expr: bx(e),
                             field: ident("ToString"),
-                        }),
-                        arg: bx(Expr::Const(Const::Unit)),
+                        })
                     })
                     .boxed()
             }));
@@ -2378,12 +2381,9 @@ fn method_call<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
             func: bx(name("Meth.G")),
             arg: bx(x),
         }),
-        // `Meth.H ()`, the overload taking nothing; `Meth.H (())` would pass
-        // `()` to the one taking `obj`, which returns a `string`.
-        Just(Expr::App {
-            func: bx(name("Meth.H")),
-            arg: bx(Expr::Const(Const::Unit)),
-        }),
+        // `Meth.H ()`, the overload taking nothing; `Meth.H (())` passes `()`
+        // to the one taking `obj`, which returns a `string`.
+        Just(called(name("Meth.H"))),
     ]
     .boxed()
 }
@@ -2543,7 +2543,7 @@ fn computation<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
     (
         prop_oneof![
             3 => expr::<V>(&Ty::Builder, sc, 0),
-            1 => Just(Expr::App { func: bx(name("B")), arg: bx(Expr::Const(Const::Unit)) }),
+            1 => Just(called(name("B"))),
         ],
         comp::<V, InBuilder>(None, &inner, d),
     )
@@ -3093,11 +3093,11 @@ fn attributes<V: Version>() -> BoxedStrategy<Vec<Attribute<V>>> {
     let attribute = prop_oneof![
         Just(Attribute {
             name: path("A"),
-            args: ConstructorArgs::Value(Expr::Const(Const::Unit)),
+            args: ConstructorArgs::List(Args::Empty),
         }),
         Just(Attribute {
             name: path("AAttribute"),
-            args: ConstructorArgs::Value(Expr::Const(Const::Unit)),
+            args: ConstructorArgs::List(Args::Empty),
         }),
         int_const::<V>().prop_map(|n| Attribute {
             name: path("B"),

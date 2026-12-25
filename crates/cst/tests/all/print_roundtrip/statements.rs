@@ -756,6 +756,7 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
             func: n(),
             arg: n(),
         },
+        super::called(name("a")),
         Expr::MethodApp {
             func: n(),
             args: Args::Positional(Vec2::new(name("a"), name("b"), Vec::new())),
@@ -790,7 +791,7 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
                 name: LongIdent::single(ident("T")),
                 args: Vec::new(),
             },
-            args: Box::new(ConstructorArgs::Value(Expr::Const(Const::Unit))),
+            args: Box::new(ConstructorArgs::List(Args::Empty)),
         },
         object(&[]),
         object(&["M", "N"]),

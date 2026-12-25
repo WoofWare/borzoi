@@ -29,7 +29,8 @@
 //! checker grades an exhaustive table of statements nested in each other at
 //! every version. An argument list is another: `M(a, b)`
 //! passes two arguments where `M((a, b))` passes one tuple, and `M(x = 1)`
-//! names an argument where `M((x = 1))` passes a `bool`, so the tree tells an
+//! names an argument where `M((x = 1))` passes a `bool`, and `M()` passes
+//! nothing where `M(())` passes `()`, so the tree tells an
 //! [`tree::Expr::App`] to one value from an [`tree::Expr::MethodApp`] to an
 //! argument list, and the printer writes each in the parentheses that keep it
 //! so.
