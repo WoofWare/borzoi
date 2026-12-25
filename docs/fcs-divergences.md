@@ -337,9 +337,12 @@ recovering ~36 members per framework. It was never a feature gap. (`#711`)
   IL alone**, and rather than guess (both guesses are wrong resolutions — hide a
   value FCS resolves, or surface a member FCS hides) the name enters scope but
   resolves to nothing (a deferral, D5):
-  - an image whose pickle does not decode: fsc mangles an augmentation to
-    `Type.Member`, but `[<CompiledName("A.B")>]` on an ordinary `let` is legal and
-    yields the same IL name (`Augmentation::Possible`);
+  - an image whose pickle does not decode or is not authoritative: fsc mangles
+    an augmentation to `Type.Member`, but `[<CompiledName("A.B")>]` on an
+    ordinary `let` is legal and yields the same IL name; and a
+    `[<CompiledName>]` rename removes the mangling, so a renamed augmentation
+    and a renamed `let` (both carry a `CompilationSourceNameAttribute`) look
+    the same (`Augmentation::Possible` for both);
   - a *curried* `[<Extension>] static member M x y` in an **F#** assembly: FCS
     keeps it in scope (its predicate needs exactly one argument group), but an F#
     assembly's flattened IL signature cannot distinguish curried from tupled
@@ -853,7 +856,11 @@ Documented early, since closed — listed so readers don't chase ghosts.
   the overlay runs only when the host pickle describes the whole image (a
   single-CCU assembly); when no host pickle decodes, **or** the image is an
   `fsc --standalone` build embedding foreign CCU pickles, projection keeps the
-  IL-name heuristic (`foreign_signature_data_present` is the gate). One narrow
+  IL-name heuristic (`foreign_signature_data_present` is the gate), under which
+  a dotted module method, and a `[<CompiledName>]`-renamed one (it carries a
+  `CompilationSourceNameAttribute`, and the rename removes the dots), reads
+  `Augmentation::Possible`: IL cannot tell either from an ordinary `let`, so
+  name resolution declines on it (#52). One narrow
   residual remains and is out of scope: when an in-module compiled-name collision
   is *also* an arity collision whose vals *disagree* (an instance extension and a
   non-extension `let` sharing both `[<CompiledName>]` and compiled arity), the
