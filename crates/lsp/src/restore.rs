@@ -815,7 +815,8 @@ pub fn restore_graph(
     source: RestoreGraphSource,
 ) -> RestoreGraph {
     // An oracle's single run: nothing confirms what it read.
-    let Some(inputs) = restore_inputs(project, env, &Observer::new()) else {
+    let observer = Unobserved::Harness.msbuild_observer();
+    let Some(inputs) = restore_inputs(project, env, &observer) else {
         return RestoreGraph::Declined;
     };
     let project = inputs.project.as_path();
@@ -1134,8 +1135,8 @@ mod tests {
         //! restore carries this read set, so a change to any of these with no
         //! watch event reaches it.
         use super::super::restore_inputs;
+        use crate::observed::Unobserved;
         use crate::sdk_discovery::SdkDiscoveryEnv;
-        use borzoi_msbuild::observed::Observer;
         use borzoi_msbuild::observed::soundness::{Edit, Perturbation, Why, sweep_with};
         use proptest::prelude::*;
         use std::path::{Path, PathBuf};
@@ -1366,7 +1367,7 @@ mod tests {
                 let (project, env) = lay_out(tree, &root);
                 let dir = root.join("repo/src/App");
                 let compute = || {
-                    let observer = Observer::new();
+                    let observer = Unobserved::Harness.msbuild_observer();
                     let decided = restore_inputs(&project, &env, &observer)
                         .map(|inputs| (inputs.project, inputs.launcher, inputs.packages));
                     (decided, observer.finish().0)
@@ -1463,7 +1464,9 @@ mod tests {
                 linked: false,
             };
             let (project, env) = lay_out(&tree, &root);
-            let decide = || restore_inputs(&project, &env, &Observer::new()).is_some();
+            let decide = || {
+                restore_inputs(&project, &env, &Unobserved::Harness.msbuild_observer()).is_some()
+            };
             assert!(decide(), "precondition: the plain project is restored");
             let dir = root.join("repo/src/App");
             write(&dir.join("packages.lock.json"), "{}\n");

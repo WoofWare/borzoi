@@ -5,6 +5,7 @@
 //! generated granularity up to [`RACY_WINDOW`], so the property covers
 //! coarse-clock filesystems the machine running the tests does not have.
 
+use crate::observed::Unobserved;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -1243,7 +1244,7 @@ fn a_racy_stamp_holds_while_its_bytes_do_on_the_host() {
     let tmp = tempfile::TempDir::new().unwrap();
     let path = tmp.path().join("A.dll");
     std::fs::write(&path, b"abcd").unwrap();
-    let observer = borzoi_msbuild::observed::Observer::new();
+    let observer = Unobserved::Harness.msbuild_observer();
     borzoi_msbuild::observed::read_stamped(&observer, &path).unwrap();
     let (reads, _) = observer.finish();
     let check = Check::new(reads.reads()[0].clone());
@@ -1257,7 +1258,7 @@ fn a_racy_stamp_holds_while_its_bytes_do_on_the_host() {
 
     std::thread::sleep(RACY_WINDOW + std::time::Duration::from_millis(200));
     let settled_stamp = |path: &Path| {
-        let observer = borzoi_msbuild::observed::Observer::new();
+        let observer = Unobserved::Harness.msbuild_observer();
         borzoi_msbuild::observed::read_stamped(&observer, path).unwrap();
         let (reads, _) = observer.finish();
         reads.reads()[0].observation.clone()
@@ -1313,7 +1314,7 @@ fn a_racy_stamp_holds_while_its_bytes_do_on_the_host() {
     // A same-size rewrite within the window, with no settled stamp to lean on.
     let fresh = tmp.path().join("B.dll");
     std::fs::write(&fresh, b"abcd").unwrap();
-    let observer = borzoi_msbuild::observed::Observer::new();
+    let observer = Unobserved::Harness.msbuild_observer();
     borzoi_msbuild::observed::read_stamped(&observer, &fresh).unwrap();
     let check = Check::new(observer.finish().0.reads()[0].clone());
     assert!(
@@ -1343,7 +1344,7 @@ fn a_failed_whole_file_read_holds_while_it_keeps_failing_on_the_host() {
     let path = tmp.path().join("A.dll");
     std::fs::write(&path, b"abcd").unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let observer = borzoi_msbuild::observed::Observer::new();
+    let observer = Unobserved::Harness.msbuild_observer();
     if borzoi_msbuild::observed::read_stamped(&observer, &path).is_ok() {
         // Running as a user no permission stops: nothing to test.
         return;
@@ -1381,7 +1382,7 @@ fn a_failed_whole_file_read_holds_while_it_keeps_failing_on_the_host() {
     std::fs::write(&inner, b"abcd").unwrap();
     std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o000)).unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let observer = borzoi_msbuild::observed::Observer::new();
+    let observer = Unobserved::Harness.msbuild_observer();
     let _ = borzoi_msbuild::observed::read_stamped(&observer, &inner);
     let read = observer.finish().0.reads()[0].clone();
     let failed_stat = matches!(&read.observation, Observation::Stamp(Err(f)) if !f.is_absent());

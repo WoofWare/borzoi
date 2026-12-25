@@ -1,5 +1,5 @@
+use crate::observed::Unobserved;
 use crate::observed::host_fs::HostPath as _;
-use borzoi_msbuild::observed::Observer;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
@@ -76,7 +76,7 @@ fn env_with(f: impl FnOnce(&mut SdkDiscoveryEnv)) -> SdkDiscoveryEnv {
 /// `$host$`, which names no host root to ask (#1509), and a host policy
 /// hostfxr does not share.
 fn declines_at_the_cross_check(disc: &SdkDiscovery, why: &str) {
-    let resolved = disc.resolve("Microsoft.NET.Sdk", &Observer::new());
+    let resolved = disc.resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer());
     assert!(
         matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
             if reason.contains("hostfxr was not seen to resolve") && reason.contains(why)),
@@ -95,7 +95,7 @@ fn dotnet_root_explicit_env_wins_without_path_probe() {
         // Even with PATH set, the explicit env wins.
         e.search_path = Some(OsString::from("/this/should/be/ignored"));
     });
-    let resolved = resolve_dotnet_root(&env, &Observer::new());
+    let resolved = resolve_dotnet_root(&env, &Unobserved::Harness.msbuild_observer());
     assert_eq!(
         resolved.as_deref(),
         Some(Path::new("/explicit/path/does/not/exist"))
@@ -116,7 +116,8 @@ fn dotnet_root_falls_back_to_path_lookup() {
     let env = env_with(|e| {
         e.search_path = Some(OsString::from(dotnet_install.as_os_str()));
     });
-    let resolved = resolve_dotnet_root(&env, &Observer::new()).expect("found on PATH");
+    let resolved =
+        resolve_dotnet_root(&env, &Unobserved::Harness.msbuild_observer()).expect("found on PATH");
 
     let expected = crate::observed::host_fs::canonicalize(&dotnet_install).unwrap();
     assert_eq!(resolved, expected);
@@ -143,7 +144,8 @@ fn dotnet_root_canonicalises_symlinks_on_path() {
     let env = env_with(|e| {
         e.search_path = Some(OsString::from(path_dir.as_os_str()));
     });
-    let resolved = resolve_dotnet_root(&env, &Observer::new()).expect("found via symlink");
+    let resolved = resolve_dotnet_root(&env, &Unobserved::Harness.msbuild_observer())
+        .expect("found via symlink");
 
     let expected = crate::observed::host_fs::canonicalize(&real_install).unwrap();
     assert_eq!(
@@ -168,7 +170,8 @@ fn dotnet_root_skips_path_entries_without_dotnet() {
 
     let path_joined = std::env::join_paths([&empty_a, &empty_b, &real]).unwrap();
     let env = env_with(|e| e.search_path = Some(path_joined));
-    let resolved = resolve_dotnet_root(&env, &Observer::new()).expect("found in third PATH entry");
+    let resolved = resolve_dotnet_root(&env, &Unobserved::Harness.msbuild_observer())
+        .expect("found in third PATH entry");
 
     assert_eq!(
         resolved,
@@ -197,8 +200,8 @@ fn dotnet_root_skips_shim_dir_without_sdk_sibling() {
 
     let path_joined = std::env::join_paths([&shim, &real]).unwrap();
     let env = env_with(|e| e.search_path = Some(path_joined));
-    let resolved =
-        resolve_dotnet_root(&env, &Observer::new()).expect("real install in second PATH entry");
+    let resolved = resolve_dotnet_root(&env, &Unobserved::Harness.msbuild_observer())
+        .expect("real install in second PATH entry");
 
     assert_eq!(
         resolved,
@@ -220,7 +223,7 @@ fn dotnet_root_returns_none_when_only_shims_on_path() {
 
     let env = env_with(|e| e.search_path = Some(OsString::from(shim.as_os_str())));
     assert!(
-        resolve_dotnet_root(&env, &Observer::new()).is_none(),
+        resolve_dotnet_root(&env, &Unobserved::Harness.msbuild_observer()).is_none(),
         "shim-only PATH must not be accepted as an SDK root"
     );
 }
@@ -228,7 +231,7 @@ fn dotnet_root_returns_none_when_only_shims_on_path() {
 #[test]
 fn dotnet_root_returns_none_with_neither_env_nor_path() {
     let env = env_with(|_| {});
-    assert!(resolve_dotnet_root(&env, &Observer::new()).is_none());
+    assert!(resolve_dotnet_root(&env, &Unobserved::Harness.msbuild_observer()).is_none());
 }
 
 #[test]
@@ -237,7 +240,7 @@ fn dotnet_root_returns_none_when_path_has_no_dotnet() {
     fs::create_dir_all(tmp.path()).unwrap();
     // Tempdir is empty — no `dotnet` binary lives in it.
     let env = env_with(|e| e.search_path = Some(OsString::from(tmp.path().as_os_str())));
-    assert!(resolve_dotnet_root(&env, &Observer::new()).is_none());
+    assert!(resolve_dotnet_root(&env, &Unobserved::Harness.msbuild_observer()).is_none());
 }
 
 /// The host root's launcher is named by the real path of the install it runs
@@ -259,7 +262,7 @@ fn a_launcher_is_named_by_the_install_it_runs_from() {
     });
     let find = |root: &Path| {
         let env = env_with(|e| e.dotnet_root = Some(root.to_path_buf()));
-        HostLauncher::find(&env, &Observer::new()).unwrap()
+        HostLauncher::find(&env, &Unobserved::Harness.msbuild_observer()).unwrap()
     };
     let here = crate::observed::host_fs::canonicalize(".").unwrap();
     let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
@@ -413,7 +416,8 @@ fn discovery_never_executes_a_dotnet_shim_on_path() {
                 ),
             };
 
-            let outcome = SdkDiscovery::for_project(&project, &env, &Observer::new());
+            let outcome =
+                SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer());
             let case = format!("{label}, DOTNET_ROOT set: {explicit_root}");
             assert!(
                 !sentinel.host_exists(),
@@ -511,7 +515,8 @@ impl PackagesLayout {
     }
 
     fn discovery(&self, env: &SdkDiscoveryEnv) -> SdkDiscovery {
-        SdkDiscovery::for_project(&self.project, env, &Observer::new()).expect("discovery")
+        SdkDiscovery::for_project(&self.project, env, &Unobserved::Harness.msbuild_observer())
+            .expect("discovery")
     }
 }
 
@@ -534,7 +539,10 @@ fn pinned_sdk_resolves_from_the_global_packages_folder_a_config_names() {
     let disc = layout.discovery(&layout.env());
     // Both version sources: the per-import pin and the `msbuild-sdks` entry.
     for sdk_ref in ["My.Custom.Sdk/1.2.3", "My.Custom.Sdk"] {
-        let paths = single_root(disc.resolve(sdk_ref, &Observer::new()).expect("resolves"));
+        let paths = single_root(
+            disc.resolve(sdk_ref, &Unobserved::Harness.msbuild_observer())
+                .expect("resolves"),
+        );
         assert_eq!(
             paths.props,
             configured_copy,
@@ -562,8 +570,11 @@ fn a_relative_global_packages_folder_resolves_against_its_config_file() {
 
     let disc = layout.discovery(&layout.env());
     let paths = single_root(
-        disc.resolve("My.Custom.Sdk/1.2.3", &Observer::new())
-            .expect("resolves"),
+        disc.resolve(
+            "My.Custom.Sdk/1.2.3",
+            &Unobserved::Harness.msbuild_observer(),
+        )
+        .expect("resolves"),
     );
     assert_eq!(paths.props, configured_copy);
 }
@@ -582,7 +593,10 @@ fn pinned_sdk_absent_from_the_configured_folder_declines() {
     install_sdk_package(&configured, "My.Custom.Sdk", "1.0.0");
 
     let disc = layout.discovery(&layout.env());
-    match disc.resolve("My.Custom.Sdk/1.2.3", &Observer::new()) {
+    match disc.resolve(
+        "My.Custom.Sdk/1.2.3",
+        &Unobserved::Harness.msbuild_observer(),
+    ) {
         Err(SdkResolveError::UnsupportedLayout { reason }) => {
             assert!(reason.contains("fallback folders"), "{reason}")
         }
@@ -604,8 +618,11 @@ fn nuget_packages_outranks_a_configured_folder() {
     env.nuget_packages_dir = Some(from_environment);
     let disc = layout.discovery(&env);
     let paths = single_root(
-        disc.resolve("My.Custom.Sdk/1.2.3", &Observer::new())
-            .expect("resolves"),
+        disc.resolve(
+            "My.Custom.Sdk/1.2.3",
+            &Unobserved::Harness.msbuild_observer(),
+        )
+        .expect("resolves"),
     );
     assert_eq!(paths.props, environment_copy);
 }
@@ -617,8 +634,11 @@ fn pinned_sdk_resolves_from_the_home_default_without_a_config() {
     let layout = PackagesLayout::new();
     let disc = layout.discovery(&layout.env());
     let paths = single_root(
-        disc.resolve("My.Custom.Sdk/1.2.3", &Observer::new())
-            .expect("resolves"),
+        disc.resolve(
+            "My.Custom.Sdk/1.2.3",
+            &Unobserved::Harness.msbuild_observer(),
+        )
+        .expect("resolves"),
     );
     assert_eq!(paths.props, layout.home_copy);
 }
@@ -638,7 +658,10 @@ fn pinned_sdk_declines_without_a_user_config() {
     )
     .unwrap();
     let disc = layout.discovery(&layout.env());
-    match disc.resolve("My.Custom.Sdk/1.2.3", &Observer::new()) {
+    match disc.resolve(
+        "My.Custom.Sdk/1.2.3",
+        &Unobserved::Harness.msbuild_observer(),
+    ) {
         Err(SdkResolveError::UnsupportedLayout { reason }) => assert!(
             reason.contains("no user config"),
             "the decline must say why: {reason}"
@@ -664,7 +687,7 @@ fn pinned_sdk_declines_where_the_settings_model_declines() {
 
     let disc = layout.discovery(&layout.env());
     for sdk_ref in ["My.Custom.Sdk/1.2.3", "My.Custom.Sdk"] {
-        match disc.resolve(sdk_ref, &Observer::new()) {
+        match disc.resolve(sdk_ref, &Unobserved::Harness.msbuild_observer()) {
             Err(SdkResolveError::UnsupportedLayout { reason }) => assert!(
                 reason.contains("global packages folder")
                     && reason.contains("BORZOI_UNSET_VARIABLE"),
@@ -674,7 +697,7 @@ fn pinned_sdk_declines_where_the_settings_model_declines() {
         }
     }
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer())
             .expect("in-box SDK resolves"),
     );
     assert!(paths.props.starts_with(&layout.dotnet));
@@ -689,7 +712,10 @@ fn pinned_sdk_declines_without_a_readable_home() {
     env.home_dir = Some(layout.tmp.path().join("no-such-home"));
     let disc = layout.discovery(&env);
     assert!(matches!(
-        disc.resolve("My.Custom.Sdk/1.2.3", &Observer::new()),
+        disc.resolve(
+            "My.Custom.Sdk/1.2.3",
+            &Unobserved::Harness.msbuild_observer()
+        ),
         Err(SdkResolveError::UnsupportedLayout { .. })
     ));
 }
@@ -705,7 +731,8 @@ fn for_project_without_global_json() {
     let env = env_with(|e| {
         e.dotnet_root = Some(tmp.path().join("dotnet"));
     });
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     // No global.json ⇒ unpinned spec carrying the host's prerelease
     // policy (CLI default = true).
@@ -733,11 +760,12 @@ fn no_global_json_with_vs_host_still_filters_prereleases() {
         e.dotnet_root = Some(dotnet.clone());
         e.host_default_allow_prerelease = false;
     });
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
     assert!(!disc.spec().allow_prerelease());
 
     let paths = single_root(
-        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer())
             .expect("resolve"),
     );
     assert!(
@@ -768,7 +796,8 @@ fn for_project_with_global_json_populates_spec_and_pins() {
         // spec carries the right policy (no global.json override here).
         e.host_default_allow_prerelease = false;
     });
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     let spec = disc.spec();
     assert_eq!(spec.roll_forward(), RollForward::Feature);
@@ -799,7 +828,8 @@ fn for_project_global_json_above_project_dir_is_found() {
     .unwrap();
 
     let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("dotnet")));
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     // Pin from the global.json carries through into the spec.
     assert_eq!(
@@ -818,7 +848,8 @@ fn for_project_missing_dotnet_root_errors() {
     let project = tmp.path().join("App.fsproj");
     // No DOTNET_ROOT, no search_path ⇒ MissingDotnetRoot.
     let env = env_with(|_| {});
-    let err = SdkDiscovery::for_project(&project, &env, &Observer::new()).unwrap_err();
+    let err = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .unwrap_err();
     assert!(
         matches!(err, DiscoveryError::MissingDotnetRoot),
         "expected MissingDotnetRoot, got {err:?}"
@@ -852,7 +883,7 @@ fn for_project_normalises_dot_dot_segments_before_walk() {
     let project = tmp.path().join("a").join("..").join("b").join("App.fsproj");
     let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("dotnet")));
     assert!(matches!(
-        SdkDiscovery::for_project(&project, &env, &Observer::new()),
+        SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer()),
         Err(DiscoveryError::ParentDirInProjectPath(_))
     ));
 }
@@ -865,7 +896,8 @@ fn for_project_rejects_relative_project_path() {
     // than honour it with the wrong semantics.
     let env = env_with(|e| e.dotnet_root = Some(PathBuf::from("/dotnet")));
     let relative = Path::new("App.fsproj");
-    let err = SdkDiscovery::for_project(relative, &env, &Observer::new()).unwrap_err();
+    let err = SdkDiscovery::for_project(relative, &env, &Unobserved::Harness.msbuild_observer())
+        .unwrap_err();
     match err {
         DiscoveryError::RelativeProjectPath(path) => assert_eq!(path, relative),
         other => panic!("expected RelativeProjectPath, got {other:?}"),
@@ -887,7 +919,8 @@ fn for_project_surfaces_global_json_parse_error() {
     fs::write(tmp.path().join("global.json"), "not valid json {").unwrap();
 
     let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("dotnet")));
-    let err = SdkDiscovery::for_project(&project, &env, &Observer::new()).unwrap_err();
+    let err = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .unwrap_err();
     match err {
         DiscoveryError::GlobalJsonParse { path, .. } => {
             assert_eq!(path, tmp.path().join("global.json"));
@@ -915,10 +948,11 @@ fn resolve_picks_global_json_pinned_sdk() {
     .unwrap();
 
     let env = env_with(|e| e.dotnet_root = Some(dotnet.clone()));
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer())
             .expect("resolve"),
     );
     assert!(
@@ -947,10 +981,11 @@ fn resolve_returns_version_not_satisfied_when_pin_unmet() {
     .unwrap();
 
     let env = env_with(|e| e.dotnet_root = Some(dotnet));
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     match disc
-        .resolve("Microsoft.NET.Sdk", &Observer::new())
+        .resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer())
         .unwrap_err()
     {
         SdkResolveError::VersionNotSatisfied { .. } => {}
@@ -979,7 +1014,8 @@ fn e2e_parse_fsproj_with_imports_via_discovery() {
     fs::write(&project, source).unwrap();
 
     let env = env_with(|e| e.dotnet_root = Some(dotnet));
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     let resolver: &SdkResolver<'_> = &|name, observer| disc.resolve(name, observer);
     let parsed = parse_fsproj_with_imports(
@@ -1048,10 +1084,11 @@ fn e2e_msbuild_sdks_pin_overrides_caller_spec() {
         e.nuget_packages_dir = Some(nuget.clone());
         e.home_dir = Some(home);
     });
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     let paths = single_root(
-        disc.resolve("My.Custom.Sdk", &Observer::new())
+        disc.resolve("My.Custom.Sdk", &Unobserved::Harness.msbuild_observer())
             .expect("resolved via NuGet"),
     );
     assert!(
@@ -1102,11 +1139,12 @@ fn paths_resolved_against_global_json_dir() {
     // DOTNET_ROOT set to a directory with no installed SDKs — proves
     // the relative entry, not the host root, is doing the work.
     let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("empty-host")));
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     assert_eq!(disc.roots(), std::slice::from_ref(&alt_root));
     let paths = single_root(
-        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer())
             .expect("resolve via alt"),
     );
     assert!(
@@ -1137,11 +1175,12 @@ fn host_token_expands_to_discovered_root() {
     .unwrap();
 
     let env = env_with(|e| e.dotnet_root = Some(dotnet.clone()));
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     assert_eq!(disc.roots(), std::slice::from_ref(&dotnet));
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer())
             .expect("resolve via host"),
     );
     assert!(paths.props.starts_with(dotnet.join("sdk").join("8.0.401")));
@@ -1170,7 +1209,8 @@ fn host_token_orders_after_explicit_paths() {
     .unwrap();
 
     let env = env_with(|e| e.dotnet_root = Some(dotnet.clone()));
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     assert_eq!(disc.roots(), [alt, dotnet]);
 }
@@ -1195,10 +1235,11 @@ fn relative_entry_wins_over_host_when_both_satisfy() {
     .unwrap();
 
     let env = env_with(|e| e.dotnet_root = Some(dotnet));
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     let paths = single_root(
-        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer())
             .expect("resolve"),
     );
     assert!(
@@ -1211,7 +1252,7 @@ fn relative_entry_wins_over_host_when_both_satisfy() {
     // then commits it (#1664).
     let sdk = alt.join("sdk").join("8.0.401");
     let declines = |why: &str| {
-        let resolved = disc.resolve("Microsoft.NET.Sdk", &Observer::new());
+        let resolved = disc.resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer());
         assert!(
             matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
                 if reason.contains("runs on the runtime") && reason.contains(why)),
@@ -1223,7 +1264,7 @@ fn relative_entry_wins_over_host_when_both_satisfy() {
     declines("8.0.8");
     borzoi_msbuild::test_support::install_runtime(&alt, "8.0.8");
     let confirmed = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer())
             .expect("the host runs alt's SDK"),
     );
     assert_eq!(confirmed, paths);
@@ -1286,9 +1327,12 @@ fn a_runtime_says_the_platform_it_is_for() {
                 .unwrap()
                 .path()
                 .join(format!("{NETCORE_APP}.deps.json"));
-            let head =
-                borzoi_msbuild::observed::read_prefix(&Observer::new(), &deps, PLATFORM_BYTES)
-                    .unwrap();
+            let head = borzoi_msbuild::observed::read_prefix(
+                &Unobserved::Harness.msbuild_observer(),
+                &deps,
+                PLATFORM_BYTES,
+            )
+            .unwrap();
             assert_eq!(platform_named(&head), this_platform(), "{}", deps.display());
         }
     }
@@ -1352,11 +1396,12 @@ fn empty_paths_list_returns_not_found() {
     .unwrap();
 
     let env = env_with(|e| e.dotnet_root = Some(dotnet));
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     assert!(disc.roots().is_empty());
     let err = disc
-        .resolve("Microsoft.NET.Sdk", &Observer::new())
+        .resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer())
         .unwrap_err();
     assert!(
         matches!(err, SdkResolveError::NotFound),
@@ -1385,10 +1430,11 @@ fn nonexistent_relative_root_falls_through() {
     .unwrap();
 
     let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("empty-host")));
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     let paths = single_root(
-        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer())
             .expect("resolve via alt"),
     );
     assert!(paths.props.starts_with(alt.join("sdk").join("8.0.401")));
@@ -1416,7 +1462,7 @@ fn host_token_skipped_when_host_resolution_fails() {
     // Hermetic env: no DOTNET_ROOT, no PATH ⇒ resolve_dotnet_root
     // returns None. Without `paths`, this would be MissingDotnetRoot.
     let env = env_with(|_| {});
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new())
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
         .expect("paths: Some(_) must not fail on MissingDotnetRoot");
 
     assert_eq!(
@@ -1425,7 +1471,7 @@ fn host_token_skipped_when_host_resolution_fails() {
         "$host$ must be dropped, leaving only the explicit alt entry"
     );
     let paths = single_root(
-        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer())
             .expect("resolve via alt"),
     );
     assert!(paths.props.starts_with(alt.join("sdk").join("8.0.401")));
@@ -1460,10 +1506,11 @@ fn global_json_version_pin_applies_across_roots() {
     .unwrap();
 
     let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("empty-host")));
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     let paths = single_root(
-        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer())
             .expect("resolve"),
     );
     assert!(
@@ -1502,10 +1549,11 @@ fn version_not_satisfied_unions_available_across_roots() {
     .unwrap();
 
     let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("empty-host")));
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     let err = disc
-        .resolve("Microsoft.NET.Sdk", &Observer::new())
+        .resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer())
         .unwrap_err();
     let SdkResolveError::VersionNotSatisfied { available, .. } = err else {
         panic!("expected VersionNotSatisfied, got {err:?}");
@@ -1855,12 +1903,16 @@ fn resolve_workload_locator_exactly_without_global_json_pin() {
     .unwrap();
 
     let env = env_with(|e| e.dotnet_root = Some(dotnet_root.clone()));
-    let disc =
-        SdkDiscovery::for_project(&project_dir.join("App.fsproj"), &env, &Observer::new()).unwrap();
+    let disc = SdkDiscovery::for_project(
+        &project_dir.join("App.fsproj"),
+        &env,
+        &Unobserved::Harness.msbuild_observer(),
+    )
+    .unwrap();
     let resolved = disc
         .resolve(
             workloads::WORKLOAD_MANIFEST_TARGETS_LOCATOR,
-            &Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .unwrap();
     assert_eq!(resolved, SdkResolution::Roots(vec![manifest_dir]));
@@ -1913,8 +1965,12 @@ fn install_state_world(
             e.dotnet_root = Some(dotnet_root.clone());
         }
     });
-    let disc =
-        SdkDiscovery::for_project(&project_dir.join("App.fsproj"), &env, &Observer::new()).unwrap();
+    let disc = SdkDiscovery::for_project(
+        &project_dir.join("App.fsproj"),
+        &env,
+        &Unobserved::Harness.msbuild_observer(),
+    )
+    .unwrap();
     (older, newer, muxer, disc)
 }
 
@@ -1928,7 +1984,7 @@ fn resolve_locator(
     Result<SdkResolution, SdkResolveError>,
     borzoi_msbuild::observed::ReadSet,
 ) {
-    let observer = Observer::new();
+    let observer = Unobserved::Harness.msbuild_observer();
     let resolved = disc.resolve_by_model(workloads::WORKLOAD_MANIFEST_TARGETS_LOCATOR, &observer);
     (resolved, observer.finish().0)
 }
@@ -2019,7 +2075,7 @@ fn only_a_workload_locator_reads_the_muxer() {
     let tmp = TempDir::new().unwrap();
     let (_, _, muxer, disc) = install_state_world(tmp.path(), ARM64_MUXER, false);
     install_sdk(&tmp.path().join("dotnet"), "10.0.300", "Microsoft.NET.Sdk");
-    let observer = Observer::new();
+    let observer = Unobserved::Harness.msbuild_observer();
     disc.resolve("Microsoft.NET.Sdk", &observer).unwrap();
     let (reads, _) = observer.finish();
     let of_the_muxer: Vec<_> = reads
@@ -2057,12 +2113,16 @@ fn resolve_degrades_locators_when_global_json_pins_workload_set() {
     .unwrap();
 
     let env = env_with(|e| e.dotnet_root = Some(dotnet_root.clone()));
-    let disc =
-        SdkDiscovery::for_project(&project_dir.join("App.fsproj"), &env, &Observer::new()).unwrap();
+    let disc = SdkDiscovery::for_project(
+        &project_dir.join("App.fsproj"),
+        &env,
+        &Unobserved::Harness.msbuild_observer(),
+    )
+    .unwrap();
     let err = disc
         .resolve(
             workloads::WORKLOAD_MANIFEST_TARGETS_LOCATOR,
-            &Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .unwrap_err();
     assert!(matches!(err, SdkResolveError::UnsupportedLayout { .. }));
@@ -2132,12 +2192,16 @@ fn empty_home_dir_in_hand_built_env_derives_no_user_root() {
         e.dotnet_root = Some(dotnet_root.clone());
         e.home_dir = Some(PathBuf::new());
     });
-    let disc =
-        SdkDiscovery::for_project(&project_dir.join("App.fsproj"), &env, &Observer::new()).unwrap();
+    let disc = SdkDiscovery::for_project(
+        &project_dir.join("App.fsproj"),
+        &env,
+        &Unobserved::Harness.msbuild_observer(),
+    )
+    .unwrap();
     let err = disc
         .resolve(
             workloads::WORKLOAD_MANIFEST_TARGETS_LOCATOR,
-            &Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .unwrap_err();
     assert!(matches!(err, SdkResolveError::UnsupportedLayout { .. }));
@@ -2240,10 +2304,11 @@ fn resolve_declines_when_build_environment_sets_msbuild_sdks_path() {
             "/somewhere/else/Sdks".to_string(),
         )]);
     });
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     let err = disc
-        .resolve("Microsoft.NET.Sdk", &Observer::new())
+        .resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer())
         .unwrap_err();
     assert!(
         matches!(err, SdkResolveError::UnsupportedLayout { .. }),
@@ -2268,10 +2333,11 @@ fn resolve_unaffected_by_empty_msbuild_sdks_path() {
         e.dotnet_root = Some(dotnet.clone());
         e.build_environment = HashMap::from([("MSBuildSDKsPath".to_string(), String::new())]);
     });
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer())
             .expect("resolve"),
     );
     assert!(paths.props.starts_with(dotnet.join("sdk").join("8.0.401")));
@@ -2295,10 +2361,11 @@ fn resolve_declines_for_case_variant_msbuild_sdks_path() {
         e.build_environment =
             HashMap::from([("msbuildsdkspath".to_string(), "/somewhere/else".to_string())]);
     });
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     assert!(matches!(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer())
             .unwrap_err(),
         SdkResolveError::UnsupportedLayout { .. }
     ));
@@ -2347,17 +2414,22 @@ fn msbuild_sdks_pinned_resolution_declines_under_the_override() {
             "/nonexistent/Sdks".to_string(),
         )]);
     });
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     assert!(matches!(
-        disc.resolve("My.Custom.Sdk", &Observer::new()).unwrap_err(),
+        disc.resolve("My.Custom.Sdk", &Unobserved::Harness.msbuild_observer())
+            .unwrap_err(),
         SdkResolveError::UnsupportedLayout { .. }
     ));
     // The per-import `Sdk="Name/Version"` pin — the other pinned form — declines
     // for the same reason.
     assert!(matches!(
-        disc.resolve("My.Custom.Sdk/1.2.3", &Observer::new())
-            .unwrap_err(),
+        disc.resolve(
+            "My.Custom.Sdk/1.2.3",
+            &Unobserved::Harness.msbuild_observer()
+        )
+        .unwrap_err(),
         SdkResolveError::UnsupportedLayout { .. }
     ));
 }
@@ -2388,12 +2460,13 @@ fn workload_locator_resolution_declines_under_the_override() {
             "/nonexistent/Sdks".to_string(),
         )]);
     });
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     assert!(matches!(
         disc.resolve(
             "Microsoft.NET.SDK.WorkloadAutoImportPropsLocator",
-            &Observer::new()
+            &Unobserved::Harness.msbuild_observer()
         ),
         Err(SdkResolveError::UnsupportedLayout { .. })
     ));
@@ -2494,13 +2567,14 @@ fn resolve_declines_when_build_environment_sets_msbuild_exe_path() {
             "/other/sdk/10.0.112/MSBuild.dll".to_string(),
         )]);
     });
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
 
     for name in [
         "Microsoft.NET.Sdk",
         "Microsoft.NET.SDK.WorkloadAutoImportPropsLocator",
     ] {
-        match disc.resolve(name, &Observer::new()) {
+        match disc.resolve(name, &Unobserved::Harness.msbuild_observer()) {
             Err(SdkResolveError::UnsupportedLayout { reason }) => assert!(
                 reason.contains("MSBUILD_EXE_PATH=/other/sdk/10.0.112/MSBuild.dll"),
                 "{name}: the decline must name the variable: {reason}"
@@ -2543,9 +2617,9 @@ fn discovery_declines_an_sdk_whose_dotnet_dll_is_another_s() {
     fs::write(tmp.path().join("global.json"), "{}").unwrap();
     let env = env_with(|e| e.dotnet_root = Some(dotnet_root.clone()));
     let resolve = |name: &str| {
-        SdkDiscovery::for_project(&project, &env, &Observer::new())
+        SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
             .expect("discovery")
-            .resolve(name, &Observer::new())
+            .resolve(name, &Unobserved::Harness.msbuild_observer())
     };
     match resolve("Microsoft.NET.Sdk") {
         Ok(SdkResolution::Single(paths)) => assert_eq!(
@@ -2591,7 +2665,8 @@ fn for_project_declines_a_link_whose_walks_disagree() {
     });
     // The control: one file above both directories governs both walks.
     fs::write(tmp.path().join("global.json"), "{}").unwrap();
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    let disc = SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery");
     assert_eq!(
         disc.global_json_path().map(Path::to_path_buf),
         Some(tmp.path().join("global.json")),
@@ -2600,7 +2675,7 @@ fn for_project_declines_a_link_whose_walks_disagree() {
     fs::write(real.join("global.json"), "{}").unwrap();
     fs::write(view.join("global.json"), "{}").unwrap();
     assert!(matches!(
-        SdkDiscovery::for_project(&project, &env, &Observer::new()),
+        SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer()),
         Err(DiscoveryError::GlobalJsonUndecided(
             borzoi_msbuild::UndecidedGlobalJson {
                 reason: borzoi_msbuild::Undecided::WalksDisagree { .. },

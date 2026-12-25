@@ -13,6 +13,7 @@
 //! Unix only: the helper is.
 #![cfg(unix)]
 
+use borzoi::observed::Unobserved;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -22,7 +23,7 @@ use borzoi::sdk_discovery::{HostfxrHelper, SdkDiscovery, SdkDiscoveryEnv};
 use borzoi::sdk_host::{HostfxrAnswer, HostfxrAsker, Recorder, ResultKey, ask_hostfxr};
 use borzoi::vfs::Nanos;
 use borzoi::workspace::Workspace;
-use borzoi_msbuild::observed::{Observation, Observer};
+use borzoi_msbuild::observed::Observation;
 use borzoi_msbuild::{SdkResolution, SdkResolveError};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
@@ -899,7 +900,7 @@ fn env(root: &Path, asker: &HostfxrAsker) -> SdkDiscoveryEnv {
 /// (three levels above the SDK root it names), or the error (a discovery
 /// that fails, as a decline).
 fn resolve(project: &Path, env: &SdkDiscoveryEnv) -> Result<PathBuf, SdkResolveError> {
-    let observer = Observer::new();
+    let observer = Unobserved::Harness.msbuild_observer();
     let discovery = SdkDiscovery::for_project(project, env, &observer).map_err(|failure| {
         SdkResolveError::UnsupportedLayout {
             reason: format!("discovery fails: {failure}"),
@@ -2103,7 +2104,7 @@ fn a_committed_pick_records_hostfxr_s_answer() {
 fn records_the_answer(layout: &Layout, version: &std::ffi::OsStr) {
     let tree = Tree::build(layout);
     let asker = HostfxrAsker::new(helper().to_path_buf());
-    let observer = Observer::new();
+    let observer = Unobserved::Harness.msbuild_observer();
     let discovery =
         SdkDiscovery::for_project(&tree.project(), &env(&tree.root(), &asker), &observer).unwrap();
     assert!(discovery.resolve("Microsoft.NET.Sdk", &observer).is_ok());
@@ -2365,7 +2366,7 @@ fn two_spellings_of_a_question_are_two_questions() {
         .join(real_hostfxr().parent().unwrap().file_name().unwrap())
         .join(real_hostfxr().file_name().unwrap());
     let working = host_fs::canonicalize(tree.project_dir()).unwrap();
-    let observer = Observer::new();
+    let observer = Unobserved::Harness.msbuild_observer();
     for exe_dir in [tree.root(), tree.root().join(".")] {
         borzoi_msbuild::observed::hostfxr(&observer, &library, &exe_dir, &working, || {
             asker.ask(

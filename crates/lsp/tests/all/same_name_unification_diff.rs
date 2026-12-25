@@ -52,6 +52,7 @@ use std::path::{Path, PathBuf};
 
 use borzoi::assembly_cache::AssemblyCache;
 use borzoi::handlers::served_resolution_with_range;
+use borzoi::observed::Unobserved;
 use borzoi::semantic::{DllCache, build_env_from_dll_paths};
 use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_oracle_harness::manifest::{Manifest, UPDATE_ENV, check};
@@ -458,7 +459,7 @@ fn same_named_references_agree_with_fcs_given_the_raw_list() {
     let files = project_files(&written);
     let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
     let cache = AssemblyCache::disabled();
-    let observer = borzoi_msbuild::observed::Observer::new();
+    let observer = Unobserved::Harness.dated_observer();
     let build = |refs: &[PathBuf]| {
         let installed: std::collections::HashSet<PathBuf> = refs.iter().cloned().collect();
         build_env_from_dll_paths(

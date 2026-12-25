@@ -36,6 +36,7 @@
 //! same sweep holds that to soundness over the project tree, where the
 //! installed-version axiom says nothing.
 
+use borzoi::observed::Unobserved;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
@@ -1067,7 +1068,7 @@ fn only_pack_dlls_touch_the_assembly_cache() {
     // The entities a build of `dll` alone builds through `cache`, and how
     // many files it opened: through no cache, they are the DLL's own.
     let alone = |dll: &PathBuf, cache: &AssemblyCache| {
-        let observer = borzoi_msbuild::observed::Observer::new();
+        let observer = Unobserved::Harness.dated_observer();
         let installed = std::collections::HashSet::from([dll.clone()]);
         let (env, _) = borzoi::semantic::build_env_from_dll_paths(
             std::iter::once(dll.as_path()),
@@ -1097,8 +1098,8 @@ fn only_pack_dlls_touch_the_assembly_cache() {
         borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
     );
     for dll in &dlls {
-        let stamp = borzoi_msbuild::observed::stat(&borzoi_msbuild::observed::Observer::new(), dll)
-            .unwrap();
+        let stamp =
+            borzoi_msbuild::observed::stat(&Unobserved::Harness.msbuild_observer(), dll).unwrap();
         assert!(!stamp.racy, "precondition: {} has settled", dll.display());
     }
     let pack = dotnet.join("packs");

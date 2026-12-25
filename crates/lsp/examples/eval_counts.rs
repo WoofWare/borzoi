@@ -92,6 +92,7 @@
 //! * `BORZOI_MSBUILD_CONDITION_ORACLE`: a prebuilt oracle apphost; otherwise
 //!   the oracle is built with `dotnet build -c Release`.
 
+use borzoi::observed::Unobserved;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -103,7 +104,7 @@ use borzoi::sdk_discovery::{HostLauncher, HostfxrHelper, SdkDiscovery, SdkDiscov
 use borzoi::vfs::Nanos;
 use borzoi::workspace::Workspace;
 use borzoi_msbuild::observed::{
-    self as msbuild_observed, ImportDocuments, Observation, Observer, TextDigest,
+    self as msbuild_observed, ImportDocuments, Observation, TextDigest,
 };
 use borzoi_msbuild::{
     GlobResolver, ItemKind, ParsedProject, SdkResolution, SdkResolver, parse_fsproj_with_imports,
@@ -245,8 +246,9 @@ fn evaluate_once(
     env: &SdkDiscoveryEnv,
     extras: &HashMap<String, String>,
 ) -> ParsedProject {
-    let disc = SdkDiscovery::for_project(project.path(), env, &Observer::new())
-        .expect("SDK discovery succeeds under nix develop");
+    let disc =
+        SdkDiscovery::for_project(project.path(), env, &Unobserved::Harness.msbuild_observer())
+            .expect("SDK discovery succeeds under nix develop");
     let resolver: &SdkResolver<'_> = &|name, observer| disc.resolve(name, observer);
     let glob_resolver: &GlobResolver<'_> = &borzoi_msbuild::glob_resolver::resolve;
     parse_fsproj_with_imports(
@@ -267,8 +269,9 @@ fn evaluate_reusing(
     extras: &HashMap<String, String>,
     documents: &mut ImportDocuments,
 ) -> ParsedProject {
-    let disc = SdkDiscovery::for_project(project.path(), env, &Observer::new())
-        .expect("SDK discovery succeeds under nix develop");
+    let disc =
+        SdkDiscovery::for_project(project.path(), env, &Unobserved::Harness.msbuild_observer())
+            .expect("SDK discovery succeeds under nix develop");
     let resolver: &SdkResolver<'_> = &|name, observer| disc.resolve(name, observer);
     let glob_resolver: &GlobResolver<'_> = &borzoi_msbuild::glob_resolver::resolve;
     parse_fsproj_with_imports_reusing(
@@ -500,9 +503,9 @@ fn msbuild_rows(
 ) {
     // The SDK our evaluation imports `Microsoft.NET.Sdk` from: its root is
     // `<sdk>/Sdks/Microsoft.NET.Sdk/Sdk`.
-    let disc = SdkDiscovery::for_project(project, env, &Observer::new())
+    let disc = SdkDiscovery::for_project(project, env, &Unobserved::Harness.msbuild_observer())
         .expect("SDK discovery succeeds under nix develop");
-    let sdk_dir = match disc.resolve("Microsoft.NET.Sdk", &Observer::new()) {
+    let sdk_dir = match disc.resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer()) {
         Ok(SdkResolution::Single(paths)) => paths
             .root
             .ancestors()
@@ -524,8 +527,8 @@ fn msbuild_rows(
         "scratch": scratch,
     });
     // The `dotnet` a build is started with, and the root it runs from.
-    let launcher =
-        HostLauncher::find(env, &Observer::new()).expect("a .NET install under nix develop");
+    let launcher = HostLauncher::find(env, &Unobserved::Harness.msbuild_observer())
+        .expect("a .NET install under nix develop");
     // The `dotnet` CLI sets `DOTNET_HOST_PATH` to itself for the MSBuild it
     // runs, and the `Fsc` task runs the compiler through it, so a design-time
     // build reaching `CoreCompile` fails without it. The evaluation modes run
@@ -629,7 +632,8 @@ fn main() {
     });
 
     let project_file =
-        borzoi_msbuild::ProjectFile::read(&project, &Observer::new()).expect("the project reads");
+        borzoi_msbuild::ProjectFile::read(&project, &Unobserved::Harness.msbuild_observer())
+            .expect("the project reads");
     let parsed = phase("msbuild.evaluate", reps, || {
         evaluate_once(&project_file, &env, &extras)
     });

@@ -1,3 +1,4 @@
+use borzoi::observed::Unobserved;
 use std::fs;
 use std::path::Path;
 
@@ -34,7 +35,7 @@ fn end_to_end_against_fcs_dump_fixture() {
             path: fixture,
         },
         dotnet_root,
-        &borzoi_msbuild::observed::Observer::new(),
+        &Unobserved::Harness.msbuild_observer(),
     )
     .expect("resolve_assemblies");
 
