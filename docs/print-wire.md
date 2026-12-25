@@ -84,6 +84,7 @@ ModuleDecl* =
   | 4 ModuleAbbrev name:Ident target:LongIdent
   | 5 Types defs:[TypeDefn 1]
   | 6 Exception defn:ExceptionDefn
+  | 7 Extension extension:TypeExtension
 
 Access =
   | 0 Public
@@ -117,8 +118,8 @@ TypeDefn = attributes:[Attribute] access:Access? name:EntityName typars:[TyparNa
 
 TypeRepr =
   | 0 Abbrev ty:Type
-  | 1 Record fields:[RecordField 1] members:[Member]
-  | 2 Union cases:[UnionCase 1] members:[Member]
+  | 1 Record fields:[RecordField 1] members:[TypeMember]
+  | 2 Union cases:[UnionCase 1] members:[TypeMember]
   | 3 Slots slots:[AbstractSlot 1]
 
 RecordField = attributes:[Attribute] is_mutable:bool name:Ident ty:Type
@@ -129,11 +130,27 @@ UnionField = name:Ident? ty:Type
 
 ExceptionDefn = name:ExceptionName fields:[UnionField]
 
-AbstractSlot = attributes:[Attribute] name:Ident params:[[Type 1]] ty:Type
+AbstractSlot = attributes:[Attribute] name:Ident params:[[SlotParam 1]] ty:Type
+
+SlotParam = label:ParamLabel? ty:Type
+
+ParamLabel = attributes:[Attribute] is_optional:bool name:Ident
+
+TypeMember =
+  | 0 Member member:Member
+  | 1 Interface implementation:InterfaceImpl
+
+InterfaceImpl = interface:InterfaceType members:[InstanceMember]
+
+InterfaceType = name:LongIdent args:[Type]
+
+TypeExtension = name:LongIdent typars:[TyparName] members:[Member 1]
 
 Member =
   | 0 Static member:MemberDefn
-  | 1 Instance self_id:SelfId member:MemberDefn
+  | 1 Instance member:InstanceMember
+
+InstanceMember = self_id:SelfId member:MemberDefn
 
 MemberDefn = attributes:[Attribute] name:Ident params:[ParamGroup] return_type:Type? body:Expr
 
@@ -183,6 +200,8 @@ Expr* =
   | 34 Computation builder:Expr body:Comp
   | 35 Index expr:Expr index:Expr
   | 36 TypeApp head:TypeAppHead args:[Type 1]
+  | 37 Slice expr:Expr from:Expr? to:Expr?
+  | 38 Object implementation:InterfaceImpl
 
 TypeAppHead =
   | 0 Name path:LongIdent
@@ -322,11 +341,11 @@ the rest in `crates/print/src/tree.rs`:
 
 | value | constructor |
 | --- | --- |
-| `Namespace`, `TypeDefn`, `UnionCase`, `ExceptionDefn`, `Binding`, `LetBang` | of the same name |
+| `Namespace`, `TypeDefn`, `TypeExtension`, `UnionCase`, `ExceptionDefn`, `Binding`, `LetBang` | of the same name |
 | the `sections` of a file | `Sections` |
 | the `decls` of a file or a module | `ModuleDecls`, and `RecDecls` for `Rec` |
 | the `LetBindings` of a declaration, and of an expression or a body | `ModuleBindings`, `LocalBindings` |
-| the `params` of a function or a lambda, and of a member | `Params`, `MemberParams` |
+| the `params` of a function or a lambda, of a member, and of a slot | `Params`, `MemberParams`, `SlotParams` |
 | the `Pat` of a clause, a `for` or a `Pattern` binding | `LinearPat` |
 | the `exprs` of a `Pat`'s `Ctor`, and the `Pat` of an `AsAlias` | `ExprArg`, `AliasPat` |
 | the `Comp` of a `ListBody` | `ListComp` |
@@ -345,6 +364,8 @@ Where two forms look alike, or a name does not say enough:
   `MethodApp` passes an argument list, `f (a, b)`.
 - `Index` passes one index whole, so a tuple there is one index that is a pair,
   `e.[(a, b)]`.
+- `Slice` is `e.[a .. b]`, without `from` `e.[.. b]`, without `to` `e.[a ..]`, and
+  without either `e.[*]`.
 - `TypeApp` is `f<int>`, or `e.M<int>` of a `Member`. What it names may be a type,
   as in `C<int> ()`, which is an `App` of it.
 - `Prefix` is `-x`, which applies `~-`. `App` of the `OpValue` `-` subtracts.
@@ -356,8 +377,14 @@ Where two forms look alike, or a name does not say enough:
   list of arguments: a slot of `params` `[[a b] [c]]` and `ty` `t` is
   `a * b -> c -> t`. No group at all is a property.
 - A `ParamGroup`'s `Unit` is `()`.
-- An `Instance`'s `self_id` is what the member calls its instance: the `this` of
+- An `InstanceMember`'s `self_id` is what the member calls its instance: the `this` of
   `member this.M`, or the `_` of `member _.M`, which is `Underscore`.
+- An `InterfaceImpl` is `interface I with …` as a `TypeMember`, and
+  `{ new I with … }` as an `Object`. With no members neither has a `with`.
+- A `TypeExtension` is `type T<'a> with …`, whose `typars` are what its members
+  call the parameters of `T`.
+- A `ParamLabel` is the `[<A>] ?x` of a slot's parameter `[<A>] ?x: t`; one that
+  is optional has for its `ty` the type of the value given, `t` and not an option.
 
 ## The schema's digest
 
