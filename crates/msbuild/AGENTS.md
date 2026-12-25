@@ -144,6 +144,10 @@ projects.
 documents outside the SDK define, to MSBuild's own parse of generated documents
 (the `definitions` op): every definition, condition and expansion the parse
 holds must be on the record, which may hold more.
+`fsproj_item_update_generative_diff` holds the probe's lists to the same
+op, as a build and as a design-time host evaluates, on generated runs of
+`Update`s for the four package types and a plain one, and pins every
+case's verdict in `item_update_verdicts.txt`.
 What fsc is really handed comes from
 `borzoi_oracle_harness::msbuild_oracle::fsc_args` (`crates/oracle-harness/AGENTS.md`):
 use it rather than re-deriving an fsc input from evaluated values, since
