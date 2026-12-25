@@ -4993,8 +4993,6 @@ the same 476 distinct reads.
   version directories' existence confirmed in the generation that reuses
   them, which `Workspace::validate` stops short of when an earlier check
   fails.
-- The `.fsproj` buffer diagnostics evaluate through `parse_fsproj_with_imports`
-  with no `ImportDocuments`, so they parse every import each time.
 - `ImportDocuments` never evicts: it keeps the last parse of every path any
   evaluation imported, for the workspace's lifetime.
 - The memo keeps a file's text read and its document read apart, so an

@@ -37,7 +37,7 @@
 //! converted, as building one scans the text.
 
 use borzoi_msbuild::observed::{self as msbuild_observed, ImportDocuments, Observer};
-use std::cell::LazyCell;
+use std::cell::{LazyCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -73,7 +73,7 @@ pub struct BufferDiagnostics {
 }
 
 /// Translate one fsproj buffer into LSP diagnostics: [`buffer_diagnostics`]
-/// without what it read.
+/// without what it read, parsing every import afresh.
 pub fn diagnostics_for(
     text: &str,
     project_path: &Path,
@@ -81,7 +81,8 @@ pub fn diagnostics_for(
     build_properties: &HashMap<String, String>,
 ) -> Vec<Diagnostic> {
     let began = Unobserved::Harness.dated_observer().began();
-    buffer_diagnostics(text, project_path, env, build_properties, began).diagnostics
+    let documents = RefCell::default();
+    buffer_diagnostics(text, project_path, env, build_properties, began, &documents).diagnostics
 }
 
 /// Translate one fsproj buffer into LSP diagnostics, recording every
@@ -97,12 +98,19 @@ pub fn diagnostics_for(
 /// ([`crate::workspace::Workspace::build_properties`]), so the buffer is
 /// evaluated under the same `Configuration`/`Platform` the workspace resolves
 /// under. What it reads is dated by `began`.
+///
+/// `documents` is the store of parsed import documents every evaluation of
+/// the buffer reuses where an import's bytes have not moved
+/// ([`crate::workspace::Workspace::import_documents`], shared with the
+/// workspace's own evaluations); it never changes what an evaluation reads or
+/// answers, only what it parses again.
 pub fn buffer_diagnostics(
     text: &str,
     project_path: &Path,
     env: &SdkDiscoveryEnv,
     build_properties: &HashMap<String, String>,
     began: ReadsBegan,
+    documents: &RefCell<ImportDocuments>,
 ) -> BufferDiagnostics {
     let observer = began.observer();
     let discovery = SdkDiscovery::for_project(project_path, env, observer.observer());
@@ -113,6 +121,7 @@ pub fn buffer_diagnostics(
         build_properties,
         &discovery,
         &observer,
+        documents,
     );
     BufferDiagnostics {
         diagnostics,
@@ -128,6 +137,7 @@ fn buffer_diagnostics_observed(
     build_properties: &HashMap<String, String>,
     discovery: &Result<SdkDiscovery, DiscoveryError>,
     observer: &DatedObserver,
+    documents: &RefCell<ImportDocuments>,
 ) -> Vec<Diagnostic> {
     let discovery_failure = discovery.as_ref().err();
     match evaluate_buffer(
@@ -137,6 +147,7 @@ fn buffer_diagnostics_observed(
         build_properties,
         discovery.as_ref().ok(),
         observer,
+        documents,
     ) {
         Ok((parsed, build)) => {
             let lines = LazyCell::new(|| LineIndex::new(text));
@@ -269,7 +280,8 @@ impl std::fmt::Display for BufferError {
 /// `disc` is the project's SDK discovery, or `None` if it failed, in which
 /// case the buffer is evaluated without an SDK resolver. Every pass's reads
 /// go into `observer`, a pass whose evaluation is discarded too: it chose
-/// the one served.
+/// the one served. Every pass reuses the import documents in `documents`
+/// whose bytes have not moved.
 fn evaluate_buffer(
     text: &str,
     project_path: &Path,
@@ -277,6 +289,7 @@ fn evaluate_buffer(
     build_properties: &HashMap<String, String>,
     disc: Option<&SdkDiscovery>,
     observer: &DatedObserver,
+    documents: &RefCell<ImportDocuments>,
 ) -> Result<(borzoi_msbuild::ParsedProject, ServedBuild), BufferError> {
     let project = ProjectFile::buffer(project_path, text).map_err(BufferError::Project)?;
     // The environment the *caller* declared, not the ambient process: a
@@ -285,18 +298,26 @@ fn evaluate_buffer(
     // `$(…)` evaluation. `SdkDiscoveryEnv::from_process_env` is what fills this
     // with the real environment for production callers.
     let environment = env.build_environment.clone();
-    parse_buffer(&project, build_properties, &environment, disc, observer)
-        .map_err(BufferError::Parse)
-        .map(|pass1| {
-            serve_chosen_tfm(
-                pass1,
-                &project,
-                build_properties,
-                &environment,
-                disc,
-                observer,
-            )
-        })
+    parse_buffer(
+        &project,
+        build_properties,
+        &environment,
+        disc,
+        observer,
+        documents,
+    )
+    .map_err(BufferError::Parse)
+    .map(|pass1| {
+        serve_chosen_tfm(
+            pass1,
+            &project,
+            build_properties,
+            &environment,
+            disc,
+            observer,
+            documents,
+        )
+    })
 }
 
 /// Parse the buffer with or without an SDK resolver depending on whether
@@ -304,18 +325,21 @@ fn evaluate_buffer(
 ///
 /// Unlike the workspace's counterpart this preserves the [`ParseError`]: a
 /// malformed buffer is the one thing this surface reports as an LSP `ERROR`.
+/// Like it, it reuses `documents`, which the evaluation hands back on a parse
+/// error too.
 fn parse_buffer(
     project: &ProjectFile,
     extras: &HashMap<String, String>,
     environment: &HashMap<String, String>,
     disc: Option<&SdkDiscovery>,
     observer: &DatedObserver,
+    documents: &RefCell<ImportDocuments>,
 ) -> Result<borzoi_msbuild::ParsedProject, ParseError> {
-    let mut documents = ImportDocuments::default();
+    let documents = &mut *documents.borrow_mut();
     let (parsed, reads) =
         observer
             .began()
-            .evaluate(project, extras, environment, disc, &mut documents)?;
+            .evaluate(project, extras, environment, disc, documents)?;
     observer.absorb((reads, parsed.read_counts));
     Ok(parsed)
 }
@@ -360,6 +384,7 @@ fn serve_chosen_tfm(
     environment: &HashMap<String, String>,
     disc: Option<&SdkDiscovery>,
     observer: &DatedObserver,
+    documents: &RefCell<ImportDocuments>,
 ) -> (borzoi_msbuild::ParsedProject, ServedBuild) {
     let choice = tfm_policy::tfm_choice(&pass1, extras);
     let caller_supplied_global =
@@ -368,7 +393,7 @@ fn serve_chosen_tfm(
     let pass2 = choice.reseed().map(|seed| {
         let mut seeded = extras.clone();
         tfm_policy::seed_target_framework_global(&mut seeded, seed);
-        parse_buffer(project, &seeded, environment, disc, observer)
+        parse_buffer(project, &seeded, environment, disc, observer, documents)
     });
     let seeded = match &pass2 {
         None => SeededPass::NotRun,
