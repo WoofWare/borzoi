@@ -166,22 +166,28 @@ pub struct Attribute<V: Version> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConstructorArgs<V: Version> {
     /// `[<A(e)>]`, `new T (e)`: one argument, passed whole, so a tuple is one
-    /// argument. [`Const::Unit`] is no argument, `new T ()`, and an attribute
-    /// written without one, as F# reads `[<A>]` and `[<A()>]` alike.
+    /// argument, and so is `()`, `new T (())`.
     Value(Expr<V>),
     /// `[<A(a, b, X = c)>]`, `new T (a, b, X = c)`: an argument list, whose
-    /// named arguments may be the type's properties to set.
+    /// named arguments may be the type's properties to set. The empty one is
+    /// `new T ()`, and an attribute written without arguments, as F# reads
+    /// `[<A>]` and `[<A()>]` alike.
     List(Args<V>),
 }
 
 /// A parenthesised argument list, `(a, b, x = c)`, as F#'s checker reads one:
 /// each comma-separated element is an argument, and an element `x = c` or `?x =
-/// c` whose left side is a bare name is the argument named `x`. One positional argument
-/// is no list (it is [`Expr::App`]'s argument), and F# requires the named
-/// arguments to come last, so the two cases are a list of at least two
-/// positional arguments, and positional arguments followed by named ones.
+/// c` whose left side is a bare name is the argument named `x`. One positional
+/// argument is no list (it is [`Expr::App`]'s argument), and F# requires the
+/// named arguments to come last, so the cases are a list of no arguments, one of
+/// at least two positional ones, and positional arguments followed by named
+/// ones.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Args<V: Version> {
+    /// `()`. A method with no parameters takes this and not the value `()`,
+    /// `f (())` (FS0501), and one with overloads may take each by another. A
+    /// function takes `()` as either.
+    Empty,
     /// `(a, b, …)`
     Positional(Vec2<Expr<V>>),
     /// `(a, …, x = c, …)`
@@ -861,7 +867,7 @@ fn renaming_args<V: Version>(a: &Attribute<V>) -> Vec<&Expr<V>> {
     let renaming = |name: &Ident| ["compiledName", "flags"].contains(&name.as_str());
     match &a.args {
         ConstructorArgs::Value(e) => vec![e],
-        ConstructorArgs::List(Args::Positional(_)) => Vec::new(),
+        ConstructorArgs::List(Args::Empty | Args::Positional(_)) => Vec::new(),
         ConstructorArgs::List(Args::Named { positional, named }) if positional.is_empty() => named
             .as_slice()
             .iter()
@@ -2116,15 +2122,15 @@ pub enum Expr<V: Version> {
     /// An operator as a value, `( + )`.
     OpValue(Operator),
     /// `f x`: `func` applied to one argument, passed whole, so `f (a, b)`
-    /// with a tuple argument is printed `f ((a, b))`. A [`Const::Unit`]
-    /// argument is printed `f ()`, which calls a method with no arguments
-    /// rather than with `()`.
+    /// with a tuple argument is printed `f ((a, b))`, and `f ()` with a
+    /// [`Const::Unit`] one `f (())`. The call of a method with no arguments,
+    /// `f ()`, is an [`Expr::MethodApp`].
     App {
         func: Box<Expr<V>>,
         arg: Box<Expr<V>>,
     },
-    /// `f (a, b, x = c)`: `func` applied to an argument list, as a method is
-    /// called.
+    /// `f (a, b, x = c)`, `f ()`: `func` applied to an argument list, as a
+    /// method is called.
     MethodApp {
         func: Box<Expr<V>>,
         args: Args<V>,

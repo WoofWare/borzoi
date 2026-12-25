@@ -333,7 +333,7 @@ pub(super) fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> 
             group(LetBindings::NonRec(Box::new(bind(
                 vec![Attribute {
                     name: LongIdent::single(ident("Literal")),
-                    args: ConstructorArgs::Value(Expr::Const(Const::Unit)),
+                    args: ConstructorArgs::List(Args::Empty),
                 }],
                 BindingHead::Name {
                     is_mutable: false,

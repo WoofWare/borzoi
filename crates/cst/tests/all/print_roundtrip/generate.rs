@@ -404,6 +404,7 @@ fn named_arg<V: Version>(expr: BoxedStrategy<Expr<V>>) -> impl Strategy<Value = 
 
 fn args<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Args<V>> {
     prop_oneof![
+        Just(Args::Empty),
         prop::collection::vec(expr.clone(), 2..=3)
             .prop_map(|es| Args::Positional(Vec2::from_vec(es).expect("two"))),
         (
@@ -426,7 +427,8 @@ fn args<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Args<V>> {
 
 fn constructor_args<V: Version>(arg: BoxedStrategy<Expr<V>>) -> BoxedStrategy<ConstructorArgs<V>> {
     prop_oneof![
-        2 => Just(ConstructorArgs::Value(Expr::Const(Const::Unit))),
+        2 => Just(ConstructorArgs::List(Args::Empty)),
+        1 => Just(ConstructorArgs::Value(Expr::Const(Const::Unit))),
         1 => arg.clone().prop_map(ConstructorArgs::Value),
         1 => args(arg).prop_map(ConstructorArgs::List),
     ]
@@ -794,8 +796,12 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
         let b = inner.clone().prop_map(Box::new);
         prop_oneof![
             (b.clone(), b.clone()).prop_map(|(func, arg)| Expr::App { func, arg }),
-            // A tuple argument is where `App` and `MethodApp` meet, and a
-            // recursive draw rarely lands on one.
+            // `App` and `MethodApp` meet at an argument that is `()` or a
+            // tuple, and a recursive draw rarely lands on one.
+            b.clone().prop_map(|func| Expr::App {
+                func,
+                arg: Box::new(Expr::Const(Const::Unit)),
+            }),
             (b.clone(), prop::collection::vec(inner.clone(), 2..=3)).prop_map(|(func, es)| {
                 Expr::App {
                     func,

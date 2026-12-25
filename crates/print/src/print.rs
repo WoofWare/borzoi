@@ -535,7 +535,7 @@ impl Printer {
             }
             self.long_ident(&a.name);
             match &a.args {
-                ConstructorArgs::Value(Expr::Const(Const::Unit)) => {}
+                ConstructorArgs::List(Args::Empty) => {}
                 // `argument` parenthesises, so this is `A(arg)`.
                 ConstructorArgs::Value(e) => self.argument(e),
                 ConstructorArgs::List(args) => self.args(args),
@@ -910,13 +910,8 @@ impl Printer {
 
     /// One argument, passed whole. A tuple takes a second pair of parentheses,
     /// or F#'s checker reads its elements as an argument list.
-    /// An argument: a tuple in parentheses of its own, and `()` bare, as F#'s
-    /// checker reads `M (())` as a method given one argument and `M ()` as
-    /// one given none.
     fn argument<V: Version>(&mut self, e: &Expr<V>) {
-        if let Expr::Const(Const::Unit) = e {
-            self.out.push_str("()");
-        } else if let Expr::Tuple(_) = e {
+        if let Expr::Tuple(_) = e {
             self.out.push('(');
             self.expr(e);
             self.out.push(')');
@@ -930,6 +925,7 @@ impl Printer {
     fn args<V: Version>(&mut self, args: &Args<V>) {
         self.out.push('(');
         match args {
+            Args::Empty => {}
             Args::Positional(items) => self.separated(items.as_slice(), ", ", Self::expr),
             Args::Named { positional, named } => {
                 for e in positional {
@@ -1495,6 +1491,7 @@ fn prints_on_one_line<V: Version>(e: &Expr<V>) -> bool {
 /// The arguments of a list, in the order they are written.
 fn arg_values<V: Version>(args: &Args<V>) -> impl Iterator<Item = &Expr<V>> {
     let (positional, named) = match args {
+        Args::Empty => (&[][..], &[][..]),
         Args::Positional(items) => (items.as_slice(), &[][..]),
         Args::Named { positional, named } => (positional.as_slice(), named.as_slice()),
     };
@@ -1917,7 +1914,8 @@ mod tests {
         };
         let pair = || Vec2::new(name("a"), name("b"), Vec::new());
         for (args, text) in [
-            (ConstructorArgs::Value(Expr::Const(Const::Unit)), "()"),
+            (ConstructorArgs::List(Args::Empty), "()"),
+            (ConstructorArgs::Value(Expr::Const(Const::Unit)), "(())"),
             (ConstructorArgs::Value(name("a")), "(a)"),
             (ConstructorArgs::Value(Expr::Tuple(pair())), "(((a), (b)))"),
             (
@@ -1987,9 +1985,9 @@ mod tests {
             expr: Box::new(e),
             field: id(f),
         };
-        let unit = |func| Expr::App {
+        let unit = |func| Expr::MethodApp {
             func: Box::new(func),
-            arg: Box::new(Expr::Const(Const::Unit)),
+            args: Args::Empty,
         };
         assert_eq!(let_x(c()), "let x = (C<(int)>)\n");
         assert_eq!(let_x(unit(c())), "let x = (C<(int)> ())\n");
@@ -2033,11 +2031,19 @@ mod tests {
             func: Box::new(func),
             args: Args::Positional(Vec2::new(name("a"), name("b"), Vec::new())),
         };
+        let empty = |func| Expr::MethodApp {
+            func: Box::new(func),
+            args: Args::Empty,
+        };
         let unit = || Expr::Const(Const::Unit);
         for (e, printed) in [
             (app(app(name("f"), name("a")), name("b")), "f (a) (b)"),
             (
                 app(app(app(name("f"), name("a")), unit()), name("b")),
+                "f (a) (()) (b)",
+            ),
+            (
+                app(empty(app(name("f"), name("a"))), name("b")),
                 "f (a) () (b)",
             ),
             (app(list(name("f")), name("c")), "f ((a), (b)) (c)"),
@@ -3170,12 +3176,41 @@ mod tests {
     }
 
     #[test]
-    fn a_unit_argument_is_bare() {
-        let call = Expr::App {
+    fn a_unit_argument_is_in_parentheses_and_no_argument_is_not() {
+        let unit = || Expr::Const(Const::Unit);
+        let given = Expr::App {
             func: Box::new(name("f")),
-            arg: Box::new(Expr::Const(Const::Unit)),
+            arg: Box::new(unit()),
         };
-        assert_eq!(let_x(call), "let x = (f ())\n");
+        assert_eq!(let_x(given), "let x = (f (()))\n");
+        let call = |args| Expr::MethodApp {
+            func: Box::new(name("f")),
+            args,
+        };
+        assert_eq!(let_x(call(Args::Empty)), "let x = (f ())\n");
+        let pair = Args::Positional(Vec2::new(unit(), name("a"), Vec::new()));
+        assert_eq!(let_x(call(pair)), "let x = (f ((()), (a)))\n");
+    }
+
+    #[test]
+    fn an_attribute_given_nothing_has_no_parentheses() {
+        let marked = |args| {
+            file(vec![ModuleDecl::NestedModule(NestedModule {
+                attributes: vec![crate::tree::Attribute {
+                    name: LongIdent::single(id("A")),
+                    args,
+                }],
+                access: None,
+                name: EntityName::new(id("M")).unwrap(),
+                body: ModuleBody::NonRec(crate::tree::ModuleDecls::default()),
+            })])
+        };
+        let unit = ConstructorArgs::Value(Expr::Const(Const::Unit));
+        assert_eq!(
+            marked(ConstructorArgs::List(Args::Empty)),
+            "[<A>]\nmodule M = begin end\n"
+        );
+        assert_eq!(marked(unit), "[<A(())>]\nmodule M = begin end\n");
     }
 
     #[test]
@@ -3241,7 +3276,7 @@ mod tests {
             let attributes = if with_attribute {
                 vec![crate::tree::Attribute {
                     name: LongIdent::single(id("T")),
-                    args: crate::tree::ConstructorArgs::Value(Expr::Const(Const::Unit)),
+                    args: ConstructorArgs::List(Args::Empty),
                 }]
             } else {
                 Vec::new()

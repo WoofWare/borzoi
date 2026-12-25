@@ -678,6 +678,7 @@ fn contexts<V: Version>(op: &PrefixOperator) -> Vec<(&'static str, Expr<V>)> {
             "an application to unit",
             prefix(op, app(name("f"), Expr::Const(Const::Unit))),
         ),
+        ("a call", prefix(op, super::called(name("f")))),
         (
             "a dotted name",
             prefix(

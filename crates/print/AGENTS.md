@@ -27,7 +27,7 @@ must report no error. That generator keeps out only what the checker refuses
 for name resolution's or inference's reasons, so an error it finds is a hole
 in the types or a printer bug, and each draw is capped in filter
 rejections, so a filter that cannot pass fails naming itself rather than
-spinning. Eight of the spellings the printer writes bare are ones whose
+spinning. Seven of the spellings the printer writes bare are ones whose
 parentheses only the checker reads, so only that generator's files hold
 them to FCS (`print_roundtrip::reach`): a closed list of shapes of each, in
 which the spelling's own text makes the checker tell the two apart, is held
@@ -37,16 +37,16 @@ every version where the checker tells the two apart. The list is a lower
 bound on what the checker tells apart (#1626). What it makes of a type
 test's alias is by the type of the test's subject, which a tree does not
 say, so each file of the default run holding one is held to the checker
-with the test in parentheses as well. A ninth such spelling is a unit
+with the test in parentheses as well. An eighth such spelling is a unit
 parameter, `let f () = …` and `fun () -> …`: in parentheses it is a
 parameter F# generates and matches against `()`, which checks as well and
 compiles otherwise, so no error can show it. A closed table holds it to
 FCS's typed tree, at every version by how FCS reads the printing and at
 F# 11.0 by the values its typed tree binds (`print_roundtrip::unit_parameter`).
-A tenth is the name of the record a copy-and-update copies, `{ t with … }`:
+A ninth is the name of the record a copy-and-update copies, `{ t with … }`:
 F# binds one in parentheses to a local first, which changes only what is
 compiled, so the check-level comparison below holds it, on pairs of texts and
-on the corpus. An eleventh, held the same way, is a lambda a `let` binds, `let
+on the corpus. A tenth, held the same way, is a lambda a `let` binds, `let
 x = fun … -> …`: in parentheses, F# makes up the name of a compiled parameter
 that is a pattern.
 A member's parameters are grouped as a function's are not (`tree::MemberParams`),
@@ -119,6 +119,13 @@ a table of the spellings of an equality (`x = e`, `(=) x e`, `?x = e`, `(x) = e`
 over members that differ by whether it is read as one. The tree holds no list that
 names an argument twice (`tree::NamedArgs`), which F# refuses of a method, a
 constructor or an attribute, and reads as comparisons of a function.
+A call given no argument, `f ()` (`tree::Args::Empty`), and one given `()`, `f (())`,
+are two trees: a method with no parameters refuses the second, and one with overloads
+may take each by another. `print_roundtrip::unit_argument` holds both to FCS: every
+call one or two spellings away from a plain one, over what is called and the ways to
+write `()`, as a member's head is held; a list of uses of members that tell the two
+apart, to the check-level comparison and to the checker at every version; and what F#
+refuses of `f (())`.
 An argument by name may be given as an option, `?x = e` (`tree::NamedArg`), which
 passes an optional parameter what `x = e` would pass inside `Some`, or nothing.
 `print_roundtrip::optional_argument` holds it to FCS in a method's call and a

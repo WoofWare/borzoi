@@ -228,7 +228,7 @@ const USES: &[&str] = &[
     "let v () = new Truth (1, X = (x = 1)), new Truth (true, X = true)\n",
     "let v () = new Optional (1), new Optional (1, 2), new Optional (1, b = 2, P = 3)\n",
     "let v () = new Many (), new Many (1), new Many (1, 2, 3), new Many ([| 1; 2 |])\n",
-    "let v (u : unit) = new OfUnit (), new OfUnit (u)\n",
+    "let v (u : unit) = new OfUnit (), new OfUnit (()), new OfUnit (u)\n",
     "let v () = new Convert (fun x -> x + 1), new Convert ((fun x -> x + 1))\n",
     "let v (f : System.Func<int, int>) = new Convert (f)\n",
     "let v () = new Settable (), new Settable (P = 1), new Settable (Q = \"\", P = 1)\n",
@@ -259,8 +259,7 @@ fn a_use_of_new_checks_as_its_printing() {
     uses_check_as_their_printings(DECLARATIONS, USES);
 }
 
-/// Types F# makes objects of that are no name, and the `()` a constructor may be
-/// given, which the tree does not hold.
+/// Types F# makes objects of that are no name, which the tree does not hold.
 #[test]
 fn what_the_tree_does_not_hold_is_declined() {
     for (text, why) in [
@@ -271,10 +270,6 @@ fn what_the_tree_does_not_hold_is_declined() {
         (
             "let v () = new (int * int) (1, 2)\n",
             "expr: new of no named type",
-        ),
-        (
-            "let v () = new OfUnit (())\n",
-            "expr: a parenthesised unit argument",
         ),
     ] {
         clean(&format!("{DECLARATIONS}{text}"));

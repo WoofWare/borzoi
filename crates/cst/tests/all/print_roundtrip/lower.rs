@@ -1614,9 +1614,9 @@ fn juxtaposition<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<E
     }
 }
 
-/// `func` applied to `arg`, read as F#'s checker reads an argument: in
-/// parentheses, a tuple's elements are an argument list, and so is a single
-/// named argument; anything else, however many parentheses it is in, is one
+/// `func` applied to `arg`, read as F#'s checker reads an argument: `()` is an
+/// empty argument list; in parentheses, a tuple's elements are an argument
+/// list, and so is a single named argument; anything else, however many parentheses it is in, is one
 /// argument passed whole.
 ///
 /// A head in parentheses is refused where it is [`written_bare`]: the
@@ -1628,9 +1628,6 @@ fn application<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Exp
         && let Some(why) = written_bare(&head)
     {
         return Err(why);
-    }
-    if is_parenthesised_unit(arg) {
-        return Err(PARENTHESISED_UNIT);
     }
     let func = Box::new(head);
     Ok(match argument_list(arg) {
@@ -1645,15 +1642,8 @@ fn application<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Exp
     })
 }
 
-/// What the lowering declines of `f (())` and `new T (())`: they pass `()`, where
-/// `f ()` and `new T ()`, the tree's unit argument, pass nothing.
-const PARENTHESISED_UNIT: Decline = Decline("expr: a parenthesised unit argument");
-
 /// `new of arg`, its argument read as an [`application`]'s is.
 fn new<V: Version>(of: &NormalisedType, arg: &NormalisedExpr) -> L<Expr<V>> {
-    if is_parenthesised_unit(arg) {
-        return Err(PARENTHESISED_UNIT);
-    }
     Ok(Expr::New {
         ty: named_type(of)?.ok_or(Decline("expr: new of no named type"))?,
         args: Box::new(match argument_list(arg) {
@@ -1680,22 +1670,14 @@ fn written_bare<V: Version>(head: &Expr<V>) -> Option<Decline> {
     }
 }
 
-/// Whether `arg` is `(())`, `((()))`, ….
-fn is_parenthesised_unit(arg: &NormalisedExpr) -> bool {
-    let NormalisedExpr::Paren(first) = arg else {
-        return false;
-    };
-    let mut inner: &NormalisedExpr = first;
-    while let NormalisedExpr::Paren(next) = inner {
-        inner = next;
-    }
-    matches!(inner, NormalisedExpr::Const(NormalisedConst::Unit))
-}
-
-/// The elements of `arg` if F#'s checker reads it as an argument list.
+/// The elements of `arg` if F#'s checker reads it as an argument list. `()` is
+/// one of none, as F#'s parser gives an attribute written without any, and
+/// `(())` is none, however many parentheses it has.
 fn argument_list(arg: &NormalisedExpr) -> Option<&[NormalisedExpr]> {
-    let NormalisedExpr::Paren(inner) = arg else {
-        return None;
+    let inner = match arg {
+        NormalisedExpr::Const(NormalisedConst::Unit) => return Some(&[]),
+        NormalisedExpr::Paren(inner) => inner,
+        _ => return None,
     };
     match &**inner {
         NormalisedExpr::Tuple {
@@ -1742,6 +1724,9 @@ fn named_argument(e: &NormalisedExpr) -> Option<(&NormalisedExpr, &NormalisedExp
 
 /// An argument list's elements as [`Args`].
 fn args<V: Version>(elements: &[NormalisedExpr]) -> L<Args<V>> {
+    if elements.is_empty() {
+        return Ok(Args::Empty);
+    }
     let mut positional = Vec::new();
     let mut named = Vec::new();
     for e in elements {
