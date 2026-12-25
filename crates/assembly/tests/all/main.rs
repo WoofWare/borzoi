@@ -38,6 +38,7 @@ mod generative_source_diff;
 mod informational_version;
 mod methodimpl_classification;
 mod modifier_metamorphic;
+mod pdb_build_documents;
 mod pdb_fsharp_core;
 mod pickled_ranges;
 mod projection_skip_sweep;
