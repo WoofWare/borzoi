@@ -413,8 +413,10 @@ directory's mtime, and the racy rule applies as for files. Listings for
 `<Compile>` glob expansion are **deferred**. No stage consumes them until the
 evaluator's read set does (D3), which records them itself.
 
-A watched-file event becomes a hint: it marks the named paths for an immediate
-re-`stat`, and stops being the only way the server learns that the disk moved.
+A watched-file event becomes a hint: it marks what it can have moved to be
+read again whatever its stamp says (the follow-up "one relation decides what an
+event puts in doubt"), and stops being the only way the server learns that the
+disk moved.
 So for every input class it witnesses (D7), the server needs no file-watch
 support from its client to be correct. Agent clients, which this server is
 scoped for, mostly have none. One class stays unwitnessed:
@@ -5409,6 +5411,86 @@ Oracle:
 - `workspace::tests::an_event_between_reads_and_their_checks_puts_the_stamps_in_doubt`:
   an env's and a cache's checks made after an event, of reads taken before
   it, read the file on their first confirmation.
+
+### Follow-up: one relation decides what an event puts in doubt
+
+**Dependencies**: Stage 7's hints; the follow-up "a change beside a read's
+path asks it nothing again".
+
+A hint covers a file system whose stamps do not move (D1's "not covered") for
+the paths an event names. A witness of `ReadChecks` holds every step of its
+walk, and is matched at or below a named path by spelling and by inode. The
+text cache (`DiskCache`, which serves the `Vfs`'s sources and the `Text` reads
+of evaluations and envs) had a rule of its own, path equality. It kept a text
+over changed bytes in two cases (#1667):
+
+- the text lies below a directory moved into place with inodes given out
+  again, whose event names only the directory;
+- the text was read through a symlink, and the event names the file by the
+  path the symlink leads to.
+
+**The relation.** `crate::named::Named` is an event's paths as one look at each
+found them: their spellings, the entries at them, and what they lead to. It is
+looked at once per event, and every cache is judged by that look. A cache asks
+the question its record allows. A witness asks of each step whether it is named
+(`names`, `names_entry_of`), as before. A cached text holds only the path asked
+and the file it led to, so it asks whether the event can have moved what the
+path leads to (`may_move`):
+
+- its path is named, by spelling;
+- its file is at a named path, or a named symlink leads to it, by device and
+  inode;
+- or a named path is now a directory, or a symlink to one. Any path may lead
+  on through that, so every text is in doubt.
+
+A text in doubt is read again by its next read, in the same generation or a
+later one. It is no longer dropped, so unchanged bytes keep their allocation.
+
+**The guarantee.** If a text is served with no read since an event, the change
+that event reports did not move it. The module docs of `crate::named` have the
+argument. The event must name the entry changed, or a directory moved into
+place above it, by any path that leads there. A change no event names that
+comes between the reported one and the look, and moves what the named path
+leads to, is outside the guarantee. `Prefix` reads need no hint: nothing about
+them is cached. Nor do whole-file reads' stamps, which any event puts in doubt.
+
+**Cost.** An event looks once at each path it names, an `lstat` and a `stat`
+of its directory (and up to two more calls for a symlink), where the
+evaluations' checker and the ownership walks' each looked. A cached path costs
+one lookup by spelling, where a witness's cost one for each of its ancestors,
+and no file-system call. An event naming files opens only the texts of those
+files. One naming a directory opens every cached text once, at its next read.
+The watchers the server registers name files by extension, so only a client
+with watchers of its own sends one.
+
+`edit_counts` on WoofWare.Incremental (82 Compile items), before and after,
+20 rounds, the minimum of a round's total:
+
+| script | instructions | `stat`s for ownership |
+|---|---:|---:|
+| `keystroke` | 41.6 M to 41.6 M | 58 to 58 |
+| a save of an open source | 60.6 M to 52.9 M | 60 to 58 |
+| a save of a closed source | 60.6 M to 52.9 M | 60 to 58 |
+| `unrelated-save` (a `.fsproj`) | 75.2 M to 67.4 M | 72 to 70 |
+
+Every other count is the same.
+
+Oracle:
+
+- `read_checks::tests`: the model's reads gain texts and prefixes, and each
+  run also reads every path through a `Vfs` hinted by the same looks. Its
+  changes gain a same-length rewrite, in place or in a copy of a directory
+  moved into its place, with inodes reused or not, on file systems whose
+  stamps move or do not. Against path equality the property fails in both
+  cases above. The non-vacuity check counts the texts whose change only the
+  hint can have shown.
+- `an_event_opens_the_texts_it_can_have_moved`: the opens an event costs, by
+  what it names.
+- `server::tests::a_watched_files_notification_reads_the_sources_it_can_have_moved`:
+  the notification reaches the server's own sources.
+- `an_event_confirms_a_built_dll_by_its_bytes_and_an_installed_one_by_its_stamp`
+  gains an event naming a directory above the DLL: the env half of #1667,
+  which "a whole-file read's stamp rests on its bytes after any event" closed.
 
 
 ## Non-goals

@@ -6295,6 +6295,7 @@ mod tests {
         });
         let mut ws = Workspace::default();
         let installed_checks = env_checks_of(&ws, &project, &root, &[installed_read]);
+        let built_moved = built_read.clone();
         let built_checks = env_checks_of(&ws, &project, &root, &[built_read]);
         assert_eq!(
             (installed_checks.exempt.len(), built_checks.exempt.len()),
@@ -6328,6 +6329,19 @@ mod tests {
             !built_held && built_cost.opens == 1,
             "the built DLL's stamp held ({built_held}) over other bytes, at {built_cost:?}"
         );
+        // A directory moved into place above the DLL is named alone: the
+        // stamp is in doubt as after any other event (#1667).
+        let built_checks = env_checks_of(&ws, &project, &root, &[built_moved]);
+        ws.begin_generation(now());
+        assert!(ws.confirm_env(&built_checks, false), "no event since");
+        ws.end_generation();
+        ws.hint(&ws.watch_event(), [tmp.path().join("Lib").as_path()]);
+        ws.begin_generation(now());
+        assert!(
+            !ws.confirm_env(&built_checks, true),
+            "the built DLL's stamp held over other bytes after an event above it"
+        );
+        ws.end_generation();
     }
 
     /// A watch event names a path whose directory's stamp may not have moved
