@@ -33,13 +33,16 @@
 //! undated, can be made into no check; the crate's `clippy.toml` bans a bare
 //! [`Observer::new`], which would name no reader.
 //!
+//! A DLL served from the assembly cache is in the set as the read it stands
+//! for, whose bytes were read before the set's date: a check of it by contents
+//! is made as of no event at all (`Workspace::contents_checks`).
+//!
 //! That the date is right for the reads in the set also rests on these
 //! callers, which nothing here checks:
 //!
-//! - [`borzoi_msbuild::observed::read_opened_digest`] records the metadata its
-//!   caller took when it opened the file, which must be since the observer was
-//!   made. `PackageReader::read_below` opens the file itself, handed the
-//!   observer.
+//! - [`borzoi_msbuild::observed::opened_for_cache`] takes the metadata its
+//!   caller had when it opened the file, which must be since the observer was
+//!   made. `PackageReader::open` opens the file itself, handed the observer.
 //! - `CheckedReads::new` asserts that every read has a check, not what date the
 //!   checks were made as of, which must be the set's. `cached_or_evaluated`
 //!   makes them by `Evaluation::checks_and_exempt`, which uses it.

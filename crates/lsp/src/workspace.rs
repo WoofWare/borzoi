@@ -850,15 +850,13 @@ pub struct CacheChecks {
     checks: Vec<Check>,
 }
 
-/// The DLLs an env build may serve from the assembly cache
+/// The DLLs an env build may serve from the assembly cache by their paths
 /// ([`Workspace::installed_dlls`]): those inside an installed version under
 /// the dotnet root, whose contents the env's checks trust (D3's axiom)
 /// whenever a read shows the version, with no verdict to take. A package
-/// version's DLLs are never among them: NuGet extracts it in place, and its
-/// contents are trusted only once its commit marker shows the extraction
-/// was complete, which the checks decide after the reads
-/// ([`Workspace::contents_checks`]), too late for a hit the build already
-/// served.
+/// version's DLLs are never among them: those are served as the files a handle
+/// on the version's directory opens (`semantic::DllCache`), and trusted or
+/// confirmed by their contents as reads of those files are.
 #[derive(Debug)]
 pub struct InstalledDlls {
     dlls: HashSet<PathBuf>,
@@ -908,7 +906,7 @@ fn cache_eligible(roots: &EnvRoots, dlls: &[PathBuf]) -> HashSet<PathBuf> {
 
 /// `path` as [`EnvChecks`] compares paths: lexically normal, and folded
 /// where the platform folds case ([`crate::vfs`]'s buffer key).
-fn path_key(path: &Path) -> crate::paths::PathKey {
+pub(crate) fn path_key(path: &Path) -> crate::paths::PathKey {
     crate::paths::path_dedup_key(&lexically_normalize(path))
 }
 
@@ -1957,9 +1955,13 @@ impl Workspace {
     ///
     /// A DLL in a version under the dotnet root is trusted as
     /// [`Self::env_checks`] trusts it. A settled read of one of `installed`'s
-    /// must be, since the build may have served it from the assembly cache,
-    /// which no check by content can stand for; such a version needs no
-    /// verdict to be, so it is.
+    /// must be: such a version needs no verdict to be, so it is. A package's DLL
+    /// served from the assembly cache is recorded as the read it stands for, and
+    /// is trusted, or confirmed by its contents, as that read is; but its bytes
+    /// were read before now, by this server or by one before it, so its check by
+    /// contents is made as of [`Epoch::FIRST`]. It takes no other holder of the
+    /// same read to have been confirmed since an event, and is itself confirmed
+    /// by the DLL's bytes once there has been one.
     #[allow(clippy::too_many_arguments)]
     pub fn contents_checks(
         &self,
@@ -2001,20 +2003,29 @@ impl Workspace {
             });
         partition.exempt = exempt;
         partition.confirmed.extend(demoted);
+        let (cached, confirmed): (Vec<&Read>, Vec<&Read>) =
+            partition.confirmed.into_iter().partition(|read| {
+                matches!(read.observation, Observation::Stamp(_)) && through.served(&read.path)
+            });
+        partition.confirmed = confirmed;
         // Its directory's stamp says that it is one.
         partition
             .versions
             .retain(|version| !directories.contains_key(version.path.as_path()));
         let mut checks = self.env_checks_of(reads, &partition);
+        checks.checks.extend(
+            cached
+                .into_iter()
+                .map(|read| self.checker.check(read, Epoch::FIRST, Basis::Content)),
+        );
         checks.directories = directories
             .into_iter()
             .map(|(directory, stamp)| (directory.to_path_buf(), stamp))
             .collect();
         // What a hit records: a settled stamp the read answered. A DLL the
         // build could not read shows nothing of its version, as it does in
-        // the partition. Asserted in every build: a DLL the cache served
-        // and the checks confirm by its bytes is a hit that outlives a
-        // rewrite.
+        // the partition. Asserted in every build: eligibility and the partition
+        // are two rules, which must place a DLL alike.
         let exempt: HashSet<&Path> = checks
             .exempt
             .iter()
@@ -4351,7 +4362,7 @@ fn project_contains(items: &[ResolvedItem], file: &Path) -> bool {
 }
 
 mod package_dirs;
-pub use package_dirs::{PackageDirs, PackageReader, ReadThrough};
+pub use package_dirs::{OpenedDll, PackageDirs, PackageReader, ReadThrough};
 #[cfg(test)]
 mod installed_dlls_tests;
 

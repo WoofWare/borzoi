@@ -99,6 +99,10 @@
 //!   `L`. Default: the first `.fs` item at or after an eighth of the way
 //!   through, and the last `.fs` item.
 //! * `EDIT_COUNTS_KEYSTROKES` (default 5): how many keystrokes to type.
+//! * `EDIT_COUNTS_ASSEMBLY_CACHE`: the directory of an on-disk assembly cache
+//!   for the server. Default: none. A first run over an empty directory measures
+//!   a server that fills the cache, and a later one a server that is started
+//!   with it.
 //! * `EDIT_COUNTS_CLIENT` (`pull`, the default, or `push`): the diagnostic
 //!   model the client advertises. A push client is sent diagnostics from
 //!   `didChange` itself and sends no diagnostic requests.
@@ -175,8 +179,9 @@
 //! inputs the env was built from; the resolution's reads are in the **a.**
 //! columns too), and **av.open**, **av.stat**, **av.list** and **av.canon** what confirming the
 //! cached envs cost (`borzoi::workspace::Workspace::confirm_env`), with what deciding which
-//! package versions the envs built trust did (`borzoi::observed::EnvCounts::validation`), from
-//! each [`GENERATION_EVENT`].
+//! package versions the envs built trust did (`borzoi::observed::EnvCounts::validation`), and
+//! with opening each package DLL that the assembly cache served, from each
+//! [`GENERATION_EVENT`].
 //!
 //! The **f.new** column counts the Compile-order folds the message computed
 //! (cold or incremental): a request the cached fold answers computes none.
@@ -1119,6 +1124,11 @@ impl Client {
             .stack_size(SERVER_STACK_BYTES)
             .spawn(move || {
                 let mut state = State::new();
+                if let Some(dir) = std::env::var_os("EDIT_COUNTS_ASSEMBLY_CACHE") {
+                    state
+                        .semantic
+                        .set_assembly_cache(borzoi::assembly_cache::AssemblyCache::at(dir.into()));
+                }
                 state
                     .workspace
                     .ask_hostfxr_in(borzoi::sdk_host::HostfxrAsker::new(hostfxr_helper()));

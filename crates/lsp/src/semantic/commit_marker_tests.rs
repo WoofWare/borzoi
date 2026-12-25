@@ -1,7 +1,7 @@
 //! A package version's contents are trusted (exempt from confirmation) only
-//! on its commit marker, the `.nupkg.metadata` NuGet writes last, and none
-//! of its DLLs is served from the assembly cache. Held here at the seam an
-//! env build crosses: [`Workspace::installed_dlls`] and
+//! on its commit marker, the `.nupkg.metadata` NuGet writes last, whether the
+//! build read its DLLs or was served them from the assembly cache. Held here at
+//! the seam an env build crosses: [`Workspace::installed_dlls`] and
 //! [`Workspace::package_dirs`], which looks at each version before the
 //! reads, then the build's reads of the DLLs one at a time, then
 //! [`Workspace::contents_checks`], which looks at each version again.
@@ -10,9 +10,13 @@
 //! with a marker op (none, removed, rewritten, removed and put back with its
 //! old modification time, or appearing with an old modification time) made
 //! at one point of the span (before the reads, between two reads, or after
-//! them, before the checks), and DLLs present or absent. The properties:
+//! them, before the checks), and DLLs present or absent. Each case has an
+//! assembly cache an earlier build filled. The properties:
 //!
-//! - no DLL of a package version is one the build may serve from the cache;
+//! - no DLL of a package version is one the build may serve from the cache by
+//!   its path;
+//! - each present DLL is opened by the build or served, and recorded as a read
+//!   of the bytes on disk;
 //! - a read is exempt only if its version's marker was there, committed,
 //!   and untouched across the whole span;
 //! - every read of a present DLL of a version whose marker was untouched is
@@ -27,7 +31,7 @@ use proptest::strategy::ValueTree as _;
 use tempfile::TempDir;
 
 use super::{DllCache, ProjectId, ReferenceSet, SemanticState, build_env_through};
-use crate::assembly_cache::AssemblyCache;
+use crate::assembly_cache::{AssemblyCache, DoubtedDlls};
 use crate::vfs::Nanos;
 use crate::workspace::{ReadThrough, Workspace};
 
@@ -170,6 +174,9 @@ struct Reached {
     present: u64,
     absent: u64,
     exempt: u64,
+    /// DLLs served from the cache and trusted, and served and confirmed by
+    /// their bytes.
+    served: [u64; 2],
 }
 
 fn op_index(op: MarkerOp) -> usize {
@@ -184,8 +191,12 @@ fn op_index(op: MarkerOp) -> usize {
 
 /// Run one case over its laid-down `fixture`, whose files have settled, as
 /// `SemanticState::build_and_cache` crosses the seam, and assert the
-/// properties; the exempt paths.
-fn run(case: &[Version; 2], fixture: &Fixture, cache_dir: &Path) -> HashSet<PathBuf> {
+/// properties; the exempt paths, and the DLLs the cache served.
+fn run(
+    case: &[Version; 2],
+    fixture: &Fixture,
+    cache_dir: &Path,
+) -> (HashSet<PathBuf>, HashSet<PathBuf>) {
     let project = ProjectId::new(&fixture.nuget.join("../App/App.fsproj"));
     let cache = AssemblyCache::at(cache_dir.to_path_buf());
     let make_ops_at = |point: usize| {
@@ -196,6 +207,23 @@ fn run(case: &[Version; 2], fixture: &Fixture, cache_dir: &Path) -> HashSet<Path
         }
     };
     let dlls: Vec<PathBuf> = fixture.dlls.iter().map(|(dll, ..)| dll.clone()).collect();
+    let doubted = DoubtedDlls::default();
+    let none = HashSet::new();
+    let used = DllCache::Used {
+        cache: &cache,
+        installed: &none,
+        doubted: &doubted,
+    };
+    {
+        let mut ws = Workspace::default();
+        ws.begin_generation(now());
+        let observer = ws.reads_begin();
+        let folders = std::slice::from_ref(&fixture.nuget);
+        let packages = ws.package_dirs(&project, None, folders, &dlls, observer.began());
+        let paths = dlls.iter().map(PathBuf::as_path);
+        build_env_through(paths, used, &packages, &observer);
+        ws.end_generation();
+    }
 
     let mut ws = Workspace::default();
     ws.begin_generation(now());
@@ -204,7 +232,7 @@ fn run(case: &[Version; 2], fixture: &Fixture, cache_dir: &Path) -> HashSet<Path
     let installed = ws.installed_dlls(&project, None, std::slice::from_ref(&fixture.nuget), &dlls);
     assert!(
         installed.dlls().is_empty(),
-        "a package's DLL may be served from the cache: {:?}; {case:?}",
+        "a package's DLL may be served from the cache by its path: {:?}; {case:?}",
         installed.dlls()
     );
     let packages = ws.package_dirs(
@@ -215,23 +243,21 @@ fn run(case: &[Version; 2], fixture: &Fixture, cache_dir: &Path) -> HashSet<Path
         reads.began(),
     );
     let mut through = ReadThrough::default();
+    let mut served = HashSet::new();
     for (i, (dll, _, present)) in fixture.dlls.iter().enumerate() {
         make_ops_at(i);
         let observer = reads.began().observer();
-        let (.., one) = build_env_through(
-            std::iter::once(dll.as_path()),
-            DllCache::Installed {
-                cache: &cache,
-                installed: installed.dlls(),
-            },
-            &packages,
-            &observer,
-        );
+        let (.., one) =
+            build_env_through(std::iter::once(dll.as_path()), used, &packages, &observer);
         through.absorb(one);
         let (read, counts) = observer.finish();
+        if *present && counts.opens == 0 {
+            served.insert(dll.clone());
+        }
+        let now = borzoi_msbuild::observed::read_stamped_now(dll);
         assert!(
-            !*present || counts.opens == 1,
-            "{} was served from the cache; {case:?}",
+            matches!(read.reads().reads(), [read] if read.path == *dll && read.observation == now),
+            "{} is not recorded as a read of it: {read:?}; {case:?}",
             dll.display()
         );
         reads.absorb((read, counts));
@@ -272,12 +298,15 @@ fn run(case: &[Version; 2], fixture: &Fixture, cache_dir: &Path) -> HashSet<Path
             dll.display()
         );
     }
-    exempt
+    (exempt, served)
 }
 
 /// Lay down `cases` under `root`, let every file settle, so that a marker's
 /// stamp shows it committed before the reads began, and run each.
-fn run_all(cases: &[[Version; 2]], root: &Path) -> Vec<(HashSet<PathBuf>, Fixture)> {
+fn run_all(
+    cases: &[[Version; 2]],
+    root: &Path,
+) -> Vec<(HashSet<PathBuf>, HashSet<PathBuf>, Fixture)> {
     let bytes = system_runtime();
     let fixtures: Vec<Fixture> = cases
         .iter()
@@ -292,8 +321,8 @@ fn run_all(cases: &[[Version; 2]], root: &Path) -> Vec<(HashSet<PathBuf>, Fixtur
         .zip(fixtures)
         .enumerate()
         .map(|(i, (case, fixture))| {
-            let exempt = run(case, &fixture, &root.join(format!("cache{i}")));
-            (exempt, fixture)
+            let (exempt, served) = run(case, &fixture, &root.join(format!("cache{i}")));
+            (exempt, served, fixture)
         })
         .collect()
 }
@@ -318,7 +347,7 @@ fn a_package_version_is_trusted_only_while_its_marker_stands() {
     let tmp = TempDir::new().unwrap();
     let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
     let mut reached = Reached::default();
-    for (case, (exempt, fixture)) in cases.iter().zip(run_all(&cases, &root)) {
+    for (case, (exempt, served, fixture)) in cases.iter().zip(run_all(&cases, &root)) {
         for version in case {
             if version.op != MarkerOp::None {
                 reached.ops_in_span[op_index(version.op)] += 1;
@@ -333,10 +362,14 @@ fn a_package_version_is_trusted_only_while_its_marker_stands() {
             }
         }
         reached.exempt += exempt.len() as u64;
+        let trusted = served.intersection(&exempt).count();
+        reached.served[0] += trusted as u64;
+        reached.served[1] += (served.len() - trusted) as u64;
     }
     let mut floors = vec![reached.present, reached.absent, reached.exempt];
     floors.extend(&reached.ops_in_span[1..]);
     floors.extend(&reached.at);
+    floors.extend(&reached.served);
     assert!(floors.iter().all(|&count| count >= 3), "{reached:#?}");
 }
 
@@ -359,7 +392,8 @@ fn a_marker_put_back_with_its_old_mtime_after_the_reads_is_not_trusted() {
     ];
     let tmp = TempDir::new().unwrap();
     let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    let (exempt, fixture) = run_all(std::slice::from_ref(&case), &root).pop().unwrap();
+    let (exempt, served, fixture) = run_all(std::slice::from_ref(&case), &root).pop().unwrap();
+    assert_eq!(served.len(), READS, "precondition: each DLL was served");
     let marker = crate::observed::host_fs::metadata(fixture.versions[0].join(".nupkg.metadata"))
         .expect("precondition: the marker is back");
     assert!(
@@ -378,7 +412,8 @@ fn a_marker_put_back_with_its_old_mtime_after_the_reads_is_not_trusted() {
 
 /// What reading a build's DLLs through their versions' directories costs is
 /// counted once, whether the env is kept or, its resolution having failed in
-/// passing, is not; an env kept pays for the look after the reads besides.
+/// passing, is not; an env kept pays for the look after the reads besides. A DLL
+/// served from the assembly cache is opened all the same, though not to be read.
 #[cfg(unix)]
 #[test]
 fn a_builds_reads_are_counted_once_whether_or_not_its_env_is_kept() {
@@ -393,9 +428,11 @@ fn a_builds_reads_are_counted_once_whether_or_not_its_env_is_kept() {
     std::fs::write(&dll, system_runtime()).unwrap();
     std::thread::sleep(crate::vfs::RACY_WINDOW + std::time::Duration::from_millis(200));
 
-    let counted = |retryable: bool| {
+    let counted = |retryable: bool, cache: AssemblyCache| {
         let mut ws = Workspace::default();
         let mut state = SemanticState::new();
+        state.set_assembly_cache(cache);
+        state.begin_generation();
         let app = tmp.path().join("App/App.fsproj");
         ws.begin_generation(now());
         let key = (ProjectId::new(&app), None, ws.served_tfm_for_project(&app));
@@ -417,7 +454,10 @@ fn a_builds_reads_are_counted_once_whether_or_not_its_env_is_kept() {
             (again, state.assembly_envs.is_empty()),
             (retryable, retryable)
         );
-        ws.end_generation().envs
+        (
+            ws.end_generation().envs,
+            state.end_generation().env_contents_opens,
+        )
     };
     // The version's directory and marker opened, the marker's kind asked for;
     // then for the DLL, which its observer counts the open of, the directory
@@ -427,7 +467,13 @@ fn a_builds_reads_are_counted_once_whether_or_not_its_env_is_kept() {
         stats: 1 + 2,
         ..ReadCounts::default()
     };
-    assert_eq!(counted(true), build, "not kept");
+    let cache = || AssemblyCache::at(tmp.path().join("cache"));
+    assert_eq!(counted(true, cache()), (build, 1), "not kept");
+    let and_the_dll = ReadCounts {
+        opens: 1,
+        ..ReadCounts::default()
+    };
+    assert_eq!(counted(true, cache()), (build + and_the_dll, 0), "served");
     // The marker's stamp by its path, then the directory and marker opened
     // again, the marker's kind asked for.
     let after = ReadCounts {
@@ -435,5 +481,6 @@ fn a_builds_reads_are_counted_once_whether_or_not_its_env_is_kept() {
         stats: 1 + 1,
         ..ReadCounts::default()
     };
-    assert_eq!(counted(false), build + after, "kept");
+    let none = AssemblyCache::disabled();
+    assert_eq!(counted(false, none), (build + after, 1), "kept");
 }
