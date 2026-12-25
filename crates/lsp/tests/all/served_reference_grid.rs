@@ -167,6 +167,7 @@ fn a_missing_project_is_reported_only_where_the_verdict_holds_it() {
             &world.path("A/A.fsproj"),
             ws.env(),
             &ws.build_properties(),
+            ws.import_documents(),
         )
         .diagnostics
         .iter()
@@ -265,6 +266,7 @@ fn a_discarded_inner_build_reports_no_missing_project() {
             &world.path("A/A.fsproj"),
             ws.env(),
             &ws.build_properties(),
+            ws.import_documents(),
         )
         .diagnostics
         .iter()
@@ -296,6 +298,7 @@ fn a_reseeded_inner_build_reports_its_own_missing_project() {
         &world.path("A/A.fsproj"),
         ws.env(),
         &ws.build_properties(),
+        ws.import_documents(),
     )
     .diagnostics
     .iter()
