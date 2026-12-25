@@ -1764,6 +1764,22 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
             })
             .boxed()
     }));
+    if matches!(ty, Ty::List(_) | Ty::Array(_)) {
+        alts.push(rule(1, ty, sc, d, |ty, sc, d| {
+            let t = type_of(ty);
+            let bound = || prop::option::of(expr::<V>(&Ty::Int, sc, d));
+            (expr::<V>(ty, sc, d), bound(), bound())
+                .prop_map(move |(e, from, to)| Expr::Slice {
+                    expr: bx(Expr::Typed {
+                        expr: bx(e),
+                        ty: t.clone(),
+                    }),
+                    from: from.map(bx),
+                    to: to.map(bx),
+                })
+                .boxed()
+        }));
+    }
     if !matches!(ty, Ty::Obj) {
         alts.push(rule(1, ty, sc, d, |ty, sc, d| {
             let t = type_of(ty);

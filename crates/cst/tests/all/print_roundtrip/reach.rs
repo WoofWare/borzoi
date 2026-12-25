@@ -420,6 +420,12 @@ fn expr_nodes<'a, V: Version>(e: &'a Expr<V>, f: Visit<'a, '_, V>) {
             expr_nodes(expr, f);
             expr_nodes(index, f);
         }
+        Expr::Slice { expr, from, to } => {
+            expr_nodes(expr, f);
+            for bound in [from, to].into_iter().flatten() {
+                expr_nodes(bound, f);
+            }
+        }
         Expr::Object(object) => {
             for InstanceMember { member, .. } in &object.members {
                 attributes_nodes(&member.attributes, f);
@@ -681,6 +687,9 @@ fn annotates<V: Version>(e: &Expr<V>, name: &Ident, ty: &Type) -> bool {
         Expr::Sequential(a, b) => at(a) || at(b),
         Expr::Cons { head, tail } => at(head) || at(tail),
         Expr::Index { expr, index } => at(expr) || at(index),
+        Expr::Slice { expr, from, to } => {
+            at(expr) || [from, to].into_iter().flatten().any(|bound| at(bound))
+        }
         Expr::TryFinally { body, finally } => at(body) || at(finally),
         Expr::While { cond, body } => at(cond) || at(body),
         Expr::Lazy(e) | Expr::Assert(e) | Expr::Do(e) => at(e),

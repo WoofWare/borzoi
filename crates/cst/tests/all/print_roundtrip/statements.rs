@@ -665,6 +665,7 @@ forms![
     Record,
     FieldGet,
     Index,
+    Slice,
     Object,
     TypeApp,
     Set,
@@ -772,6 +773,16 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
         Expr::Index {
             expr: n(),
             index: n(),
+        },
+        Expr::Slice {
+            expr: n(),
+            from: Some(n()),
+            to: None,
+        },
+        Expr::Slice {
+            expr: n(),
+            from: None,
+            to: None,
         },
         object(&[]),
         object(&["M", "N"]),

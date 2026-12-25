@@ -730,6 +730,14 @@ fn contexts<V: Version>(op: &PrefixOperator) -> Vec<(&'static str, Expr<V>)> {
                 index: Box::new(prefix(op, p())),
             },
         ),
+        (
+            "a slice's bounds",
+            Expr::Slice {
+                expr: Box::new(p()),
+                from: Some(Box::new(prefix(op, p()))),
+                to: Some(Box::new(prefix(op, p()))),
+            },
+        ),
         ("an argument", app(name("f"), prefix(op, p()))),
         ("the function applied", app(prefix(op, name("f")), p())),
         (

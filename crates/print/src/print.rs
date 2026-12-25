@@ -631,6 +631,26 @@ impl Printer {
                 self.expr(index);
                 self.out.push(']');
             }
+            Expr::Slice { expr, from, to } => {
+                self.expr(expr);
+                self.out.push_str(".[");
+                match (from, to) {
+                    // F# reads no range of no bounds written `..`.
+                    (None, None) => self.out.push('*'),
+                    (from, to) => {
+                        if let Some(from) = from {
+                            self.expr(from);
+                            self.out.push(' ');
+                        }
+                        self.out.push_str("..");
+                        if let Some(to) = to {
+                            self.out.push(' ');
+                            self.expr(to);
+                        }
+                    }
+                }
+                self.out.push(']');
+            }
             // F# separates members only by layout, and refuses an attribute on
             // one that follows `with` on its line, so each has a line of its
             // own.
@@ -1488,6 +1508,10 @@ fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
             LetBindings::Rec(_) => false,
         },
         Expr::Object(object) => object.members.is_empty(),
+        Expr::Slice { expr, from, to } => {
+            let bounds = [from, to].into_iter().flatten();
+            all(&mut std::iter::once(&**expr).chain(bounds.map(|bound| &**bound)))
+        }
         Expr::Const(_)
         | Expr::Null
         | Expr::Name(_)
@@ -1856,6 +1880,23 @@ mod tests {
             arg: Box::new(name("b")),
         };
         assert_eq!(let_x(call), "let x = ((1).A (b))\n");
+    }
+
+    #[test]
+    fn each_bound_of_a_slice_is_in_parentheses_and_the_range_in_none() {
+        let slice = |from: Option<&str>, to: Option<&str>| Expr::Slice {
+            expr: Box::new(name("e")),
+            from: from.map(|bound| Box::new(name(bound))),
+            to: to.map(|bound| Box::new(name(bound))),
+        };
+        for (e, text) in [
+            (slice(Some("a"), Some("b")), "(e).[(a) .. (b)]"),
+            (slice(Some("a"), None), "(e).[(a) ..]"),
+            (slice(None, Some("b")), "(e).[.. (b)]"),
+            (slice(None, None), "(e).[*]"),
+        ] {
+            assert_eq!(let_x(e), format!("let x = ({text})\n"));
+        }
     }
 
     #[test]

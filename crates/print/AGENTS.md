@@ -107,11 +107,13 @@ field's name (`print_roundtrip::record_fields`), at the first and the last of a
 record's fields: which field each is on, and the check-level comparison below.
 An indexed get's index is one expression, in parentheses inside its brackets
 (`tree::Expr::Index`), as F# reads `e.[i, j]` as two indices and `e.[x = i]` as a
-named argument. `print_roundtrip::index` holds it to FCS: every get one or two
-spellings away from a plain one, over what is indexed, the index, and what stands
-before and after, as a member's head is held; and a list of uses of indexers that
-read their argument as a call does, to the check-level comparison and to the
-checker at every version.
+named argument. A slice (`tree::Expr::Slice`) is a form of its own, whose bounds are
+each in parentheses or left out: F# takes no range in parentheses, and passes a bound
+as one value however it is written. `print_roundtrip::index` holds both to FCS: every
+get and slice one or two spellings away from a plain get, over what is indexed, the
+index or range, and what stands before and after, as a member's head is held; and a
+list of uses of indexers that read their argument as a call does, and of slicers, to
+the check-level comparison and to the checker at every version.
 Which texts name an argument, in a get, a call or an attribute, is held there too:
 a table of the spellings of an equality (`x = e`, `(=) x e`, `?x = e`, `(x) = e`),
 over members that differ by whether it is read as one.
