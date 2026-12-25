@@ -14,12 +14,13 @@ use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
     Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn,
-    Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings,
-    LinearPat, ListBody, ListComp, LocalBindings, MatchClause, Member, MemberDefn, MemberParams,
-    ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName,
-    NestedModule, ParamGroup, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections,
-    SelfId, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang,
-    UseBinding, UseName,
+    Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, InstanceMember,
+    InterfaceImpl, InterfaceType, LetBang, LetBindings, LinearPat, ListBody, ListComp,
+    LocalBindings, MatchClause, Member, MemberDefn, MemberParams, ModuleBindings, ModuleBody,
+    ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup,
+    ParamLabel, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections, SelfId, SlotParam,
+    SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr,
+    UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -634,6 +635,11 @@ impl<V: Version> Reader<'_, V> {
                 ))
             }),
             6 => self.arm(|r| Ok(ModuleDecl::Exception(r.exception().at("Exception.defn")?))),
+            7 => self.arm(|r| {
+                Ok(ModuleDecl::Extension(
+                    r.type_extension().at("Extension.extension")?,
+                ))
+            }),
             tag => Err(self.unknown_tag(tag)),
         }?;
         self.leave();
@@ -751,11 +757,11 @@ impl<V: Version> Reader<'_, V> {
             0 => TypeRepr::Abbrev(self.ty().at("Abbrev.ty")?),
             1 => TypeRepr::Record {
                 fields: self.list1(Self::record_field).at("Record.fields")?,
-                members: self.list(Self::member).at("Record.members")?,
+                members: self.list(Self::type_member).at("Record.members")?,
             },
             2 => TypeRepr::Union {
                 cases: self.list1(Self::union_case).at("Union.cases")?,
-                members: self.list(Self::member).at("Union.members")?,
+                members: self.list(Self::type_member).at("Union.members")?,
             },
             3 => TypeRepr::Slots(self.list1(Self::abstract_slot).at("Slots.slots")?),
             tag => return Err(self.unknown_tag(tag)),
@@ -798,19 +804,72 @@ impl<V: Version> Reader<'_, V> {
         Ok(AbstractSlot {
             attributes: self.attributes().at("attributes")?,
             name: self.ident().at("name")?,
-            params: self.list(|r| r.list1(Self::ty)).at("params")?,
+            params: self.slot_params().at("params")?,
             ty: self.ty().at("ty")?,
         })
+    }
+
+    fn slot_params(&mut self) -> Read<SlotParams<V>> {
+        let groups = self.list(|r| r.list1(Self::slot_param))?;
+        self.declaration(SlotParams::new(groups))
+    }
+
+    fn slot_param(&mut self) -> Read<SlotParam<V>> {
+        Ok(SlotParam {
+            label: self.option(Self::param_label).at("label")?,
+            ty: self.ty().at("ty")?,
+        })
+    }
+
+    fn param_label(&mut self) -> Read<ParamLabel<V>> {
+        Ok(ParamLabel {
+            attributes: self.attributes().at("attributes")?,
+            is_optional: self.bool().at("is_optional")?,
+            name: self.ident().at("name")?,
+        })
+    }
+
+    fn type_member(&mut self) -> Read<TypeMember<V>> {
+        Ok(match self.uint()? {
+            0 => TypeMember::Member(self.member().at("Member.member")?),
+            1 => TypeMember::Interface(self.interface_impl().at("Interface.implementation")?),
+            tag => return Err(self.unknown_tag(tag)),
+        })
+    }
+
+    fn interface_impl(&mut self) -> Read<InterfaceImpl<V>> {
+        Ok(InterfaceImpl {
+            interface: self.interface_type().at("interface")?,
+            members: self.list(Self::instance_member).at("members")?,
+        })
+    }
+
+    fn interface_type(&mut self) -> Read<InterfaceType> {
+        Ok(InterfaceType {
+            name: self.long_ident().at("name")?,
+            args: self.list(Self::ty).at("args")?,
+        })
+    }
+
+    fn type_extension(&mut self) -> Read<TypeExtension<V>> {
+        let name = self.long_ident().at("name")?;
+        let typars = self.list(Self::typar).at("typars")?;
+        let members = self.list1(Self::member).at("members")?;
+        self.declaration(TypeExtension::new(name, typars, members))
     }
 
     fn member(&mut self) -> Read<Member<V>> {
         Ok(match self.uint()? {
             0 => Member::Static(self.member_defn().at("Static.member")?),
-            1 => Member::Instance {
-                self_id: self.self_id().at("Instance.self_id")?,
-                member: self.member_defn().at("Instance.member")?,
-            },
+            1 => Member::Instance(self.instance_member().at("Instance.member")?),
             tag => return Err(self.unknown_tag(tag)),
+        })
+    }
+
+    fn instance_member(&mut self) -> Read<InstanceMember<V>> {
+        Ok(InstanceMember {
+            self_id: self.self_id().at("self_id")?,
+            member: self.member_defn().at("member")?,
         })
     }
 
@@ -1027,6 +1086,17 @@ impl<V: Version> Reader<'_, V> {
                     head: r.type_app_head().at("TypeApp.head")?,
                     args: r.list1(Self::ty).at("TypeApp.args")?,
                 })
+            }),
+            37 => self.arm(|r| {
+                Ok(Expr::Slice {
+                    expr: r.boxed().at("Slice.expr")?,
+                    from: r.option(Self::boxed).at("Slice.from")?,
+                    to: r.option(Self::boxed).at("Slice.to")?,
+                })
+            }),
+            38 => self.arm(|r| {
+                let implementation = r.interface_impl().at("Object.implementation")?;
+                Ok(Expr::Object(Box::new(implementation)))
             }),
             tag => Err(self.unknown_tag(tag)),
         }?;

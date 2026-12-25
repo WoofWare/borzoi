@@ -8,9 +8,10 @@
 use std::collections::BTreeSet;
 
 use borzoi_print::names::{
-    Ident, IdentError, OperatorError, PrefixOperatorError, TyparName, TyparNameError, ValueName,
+    Ident, IdentError, LongIdent, OperatorError, PrefixOperatorError, TyparName, TyparNameError,
+    ValueName,
 };
-use borzoi_print::tree::{DeclRefusal, PatRefusal};
+use borzoi_print::tree::{DeclRefusal, InterfaceType, PatRefusal};
 use borzoi_print::version::{LanguageFeature, V4_6, Version};
 use borzoi_print_wire::{Constructor, Refusal, Why};
 
@@ -97,7 +98,54 @@ fn declarations() -> Vec<Row> {
         at: format!("Namespaces.sections{at}"),
         why: of(why),
     };
+    // A union that implements `I<args>` for each of `args`, and an interface of
+    // one slot of these parameters.
+    let implements = |args: [&str; 2]| {
+        let [a, b] = args.map(|args| format!("(Interface {{{{[\"I\"] [{args}]}} []}})"));
+        format!("(Union [{{\"A\" []}}] [{a} {b}])")
+    };
+    let slot = |params: &str| format!("(Slots [{{[] \"M\" [{params}] (Name [\"t\"])}}])");
+    let param = |label: &str| format!("{{{label} (Name [\"t\"])}}");
+    let (required, optional) = ("+{[] false \"x\"}", "+{[] true \"x\"}");
+    let interface = LongIdent::single(id("I"));
     vec![
+        type_defn(
+            "",
+            &implements(["", ""]),
+            "",
+            of(DuplicateInterface(InterfaceType {
+                name: interface.clone(),
+                args: Vec::new(),
+            })),
+        ),
+        Row {
+            language: "V4_7",
+            ..type_defn(
+                "",
+                &implements(["(Name [\"t\"])", "(Name [\"u\"])"]),
+                "",
+                of(InterfaceAtTwoTypes(interface)),
+            )
+        },
+        type_defn(
+            "",
+            &slot(&format!("[{} {}]", param(required), param(optional))),
+            ".repr.Slots.slots[0].params",
+            of(DuplicateParameter(id("x"))),
+        ),
+        type_defn(
+            "",
+            &slot(&format!("[{}] [{}]", param("-"), param(optional))),
+            ".repr.Slots.slots[0].params",
+            of(OptionalInCurried(id("x"))),
+        ),
+        decls(
+            "(Extension {[\"T\"] [\"a\" \"a\"] [(Static {[] \"M\" [] - Null})]})",
+            "[0].Extension.extension",
+            of(DuplicateTypar(
+                TyparName::new("a").expect("a type variable"),
+            )),
+        ),
         type_defn(
             "\"a\" \"a\"",
             "(Abbrev (Var \"a\"))",
@@ -253,8 +301,8 @@ fn patterns() -> Vec<Row> {
             ),
             type_defn(
                 "",
-                &format!("(Union [{{\"A\" []}}] [(Static {{[] \"M\" [(Args [{pat}])] - Null}})])"),
-                ".repr.Union.members[0].Static.member.params",
+                &format!("(Union [{{\"A\" []}}] [(Member (Static {{[] \"M\" [(Args [{pat}])] - Null}}))])"),
+                ".repr.Union.members[0].Member.member.Static.member.params",
                 why,
             ),
         ]);
@@ -460,8 +508,8 @@ fn gates() -> Vec<Row> {
             language: "V4_6",
             ..type_defn(
                 "",
-                "(Union [{\"A\" []}] [(Instance Underscore {[] \"M\" [] - Null})])",
-                ".repr.Union.members[0].Instance.self_id",
+                "(Union [{\"A\" []}] [(Member (Instance {Underscore {[] \"M\" [] - Null}}))])",
+                ".repr.Union.members[0].Member.member.Instance.member.self_id",
                 Refusal::Unavailable(LanguageFeature::SingleUnderscorePattern),
             )
         },
@@ -526,7 +574,8 @@ reasons! {
         AnonymousType, ValueInNamespace, UndeclaredTypar(_), DuplicateTester(_),
         CaseNamedAsTester(_), FieldNamedAsGenerated(_), DuplicateValue(_), MayDuplicateValue(_),
         WildcardMayClaimValue, DuplicateEntity(_), MayDuplicateEntity(_), UnreadableName(_),
-        UnmodelledName(_), RenamesSeveralValues, SectionsClash(_), SectionsMayClash(_),
+        UnmodelledName(_), DuplicateInterface(_), InterfaceAtTwoTypes(_), DuplicateParameter(_),
+        OptionalInCurried(_), RenamesSeveralValues, SectionsClash(_), SectionsMayClash(_),
     }
     pat: PatRefusal { BoundTwice, SidesBindDifferently }
     ident: IdentError { Empty, Wildcard, Unspellable(_), CompilerGenerated, OperatorLike }
