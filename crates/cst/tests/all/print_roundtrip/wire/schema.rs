@@ -11,6 +11,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::iter::Peekable;
 use std::sync::LazyLock;
 
+// `super::the_crate_names_the_documents_schema_and_depth` holds it to the document.
+use borzoi_print_wire::MAX_DEPTH;
+
 /// The document.
 pub const DOCUMENT: &str = include_str!("../../../../../../docs/print-wire.md");
 
@@ -324,19 +327,9 @@ impl Value {
     }
 }
 
-/// Whether some `File` starts with `bytes`: they are one, or end inside one.
-pub fn begins_a_file(bytes: &[u8]) -> bool {
-    let mut decoder = Decoder::new(bytes);
-    let file = decoder.ty(&Ty::Name("File".to_owned()));
-    let digest = SCHEMA.digest.to_le_bytes();
-    let compared = digest.len().min(bytes.len());
-    let whole = file.is_some() && decoder.bytes.is_empty();
-    bytes[..compared] == digest[..compared] && (whole || decoder.ran_out)
-}
-
 /// `bytes` as one `File` and no more, or `None` if they are not.
 pub fn decode_file(bytes: &[u8]) -> Option<Value> {
-    let mut decoder = Decoder::new(bytes);
+    let mut decoder = Decoder { bytes, levels: 0 };
     let file = decoder.ty(&Ty::Name("File".to_owned()))?;
     let Value::Record(fields) = &file else {
         unreachable!("`File` is a record")
@@ -347,33 +340,20 @@ pub fn decode_file(bytes: &[u8]) -> Option<Value> {
 
 struct Decoder<'a> {
     bytes: &'a [u8],
-    /// A value was not decoded because the bytes ended inside it.
-    ran_out: bool,
+    /// How many levels the value being decoded is inside.
+    levels: usize,
 }
 
-impl<'a> Decoder<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
-        Decoder {
-            bytes,
-            ran_out: false,
-        }
-    }
-
+impl Decoder<'_> {
     fn take(&mut self, n: usize) -> Option<Vec<u8>> {
-        let Some((taken, rest)) = self.bytes.split_at_checked(n) else {
-            self.ran_out = true;
-            return None;
-        };
+        let (taken, rest) = self.bytes.split_at_checked(n)?;
         self.bytes = rest;
         Some(taken.to_vec())
     }
 
     /// A number, which must be spelled as [`encode_uint`] spells it.
     fn uint(&mut self) -> Option<u64> {
-        let Some(end) = self.bytes.iter().position(|b| *b < 128) else {
-            self.ran_out = true;
-            return None;
-        };
+        let end = self.bytes.iter().position(|b| *b < 128)?;
         let spelled = self.take(end + 1)?;
         let mut n: u128 = 0;
         for byte in spelled.iter().rev() {
@@ -426,7 +406,13 @@ impl<'a> Decoder<'a> {
             }
             _ => {}
         }
-        match &SCHEMA.def(name)?.shape {
+        let def = SCHEMA.def(name)?;
+        let outside = self.levels;
+        self.levels += usize::from(def.is_level);
+        if self.levels > MAX_DEPTH {
+            return None;
+        }
+        let value = match &def.shape {
             Shape::Record(fields) => self.all(fields.iter().map(|f| &f.ty)).map(Value::Record),
             Shape::Union(variants) => {
                 let tag = usize::try_from(self.uint()?).ok()?;
@@ -434,7 +420,9 @@ impl<'a> Decoder<'a> {
                 self.all(fields.iter().map(|f| &f.ty))
                     .map(|fields| Value::Variant(tag, fields))
             }
-        }
+        };
+        self.levels = outside;
+        value
     }
 }
 

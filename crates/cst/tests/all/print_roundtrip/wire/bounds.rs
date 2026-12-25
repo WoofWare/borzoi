@@ -26,10 +26,10 @@ use borzoi_print_wire::{
     Constructor, File, MAX_DEPTH, Malformed, Refusal, STACK_BYTES, TooDeep, Why, read, write,
 };
 
-use super::rewritten;
 use super::schema::{
     Field, SCHEMA, Shape, Step, Ty, Value, around, decode_file, smallest, steps, way,
 };
+use super::{check_bytes, rewritten};
 use crate::common::par_map;
 
 /// The most bytes held at once while reading a wire, for each byte of it: a
@@ -343,10 +343,10 @@ fn only_the_memory_probe_counts_allocations() {
     assert_eq!(alloc_limit::allocations(), 0);
 }
 
-/// The writer and the reader both take a tree of the most levels, and neither
-/// takes one level more.
+/// The writer, the reader and the document's decoder take a tree of the most
+/// levels, and none of them takes one level more.
 #[test]
-fn the_bound_is_the_writers_and_the_readers() {
+fn the_bound_is_the_writers_the_readers_and_the_documents() {
     // The declaration, the innermost constant and `lazy`s around it.
     let file = |depth: usize| -> ImplFile<DefaultVersion> {
         let e = (0..depth - 2).fold(Expr::Const(Const::Unit), |e, _| Expr::Lazy(Box::new(e)));
@@ -354,7 +354,7 @@ fn the_bound_is_the_writers_and_the_readers() {
     };
     crate::common::fcs_record::on_deep_stack(|| {
         let deepest = write(&file(MAX_DEPTH)).expect("a tree of the most levels");
-        assert_eq!(read(&deepest), Ok(File::V11_0(file(MAX_DEPTH))));
+        assert_eq!(check_bytes(&deepest), Ok(Ok(File::V11_0(file(MAX_DEPTH)))));
         assert_eq!(write(&file(MAX_DEPTH + 1)), Err(TooDeep));
         // The same wire with one more `lazy` around the outermost.
         let (lazy, _) = SCHEMA.variant("Expr", "Lazy");
@@ -363,7 +363,8 @@ fn the_bound_is_the_writers_and_the_readers() {
         let lazy = Value::Uint(lazy as u64).encoded();
         assert_eq!(deepest[outermost..][..lazy.len()], lazy);
         let deeper = [&deepest[..outermost], &lazy, &deepest[outermost..]].concat();
-        let error = read(&deeper).expect_err("a level too many");
+        let answer = check_bytes(&deeper).expect("the document's answer");
+        let error = answer.expect_err("a level too many");
         assert_eq!(error.why, Why::Malformed(Malformed::TooDeep));
     });
 }
