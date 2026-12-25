@@ -9178,20 +9178,22 @@ let private currencyUse (u: FSharpSymbolUse) =
        IsFromComputationExpression = u.IsFromComputationExpression
        IsFromOpenStatement = u.IsFromOpenStatement |}
 
+/// The type of each of `attributes`, in FCS's order, by its full name, which
+/// does not say its assembly. What an attribute is given is not held, as no
+/// constant's value is (#1609): two fields or parameters that exchange their
+/// attributes' arguments answer alike.
+let private attributeTypes (attributes: seq<FSharpAttribute>) =
+    attributes |> Seq.map (fun a -> a.AttributeType.FullName) |> Seq.toArray
+
 /// A field of a record, a union case or a class, in a `Definitions` record,
-/// with the type of each attribute F# puts on the field, and of each it puts
-/// on the property made for it, in FCS's order. What an attribute is given is
-/// not held, as no constant's value is (#1609): two fields that exchange
-/// their attributes' arguments answer alike. An attribute's type is by its
-/// full name, which does not say its assembly. A field the compiler adds to a
-/// class is named for a line (`init@4`), which is removed.
+/// with the attributes F# puts on the field, and those it puts on the property
+/// made for it. A field the compiler adds to a class is named for a line
+/// (`init@4`), which is removed.
 let private currencyField (f: FSharpField) =
-    let types (attributes: seq<FSharpAttribute>) =
-        attributes |> Seq.map (fun a -> a.AttributeType.FullName) |> Seq.toArray
     {| Name = (if f.IsCompilerGenerated then positionFree f.Name else f.Name)
        Type = renderTypeCanonical f.FieldType
-       FieldAttributes = types f.FieldAttributes
-       PropertyAttributes = types f.PropertyAttributes |}
+       FieldAttributes = attributeTypes f.FieldAttributes
+       PropertyAttributes = attributeTypes f.PropertyAttributes |}
 
 /// The `Definitions` record of a type, module or namespace.
 let private currencyEntity (e: FSharpEntity) : objnull =
@@ -9207,7 +9209,9 @@ let private currencyEntity (e: FSharpEntity) : objnull =
 /// The `Definitions` record of a value, function, member or abstract slot.
 let private currencyValue (v: FSharpMemberOrFunctionOrValue) : objnull =
     let parameter (p: FSharpParameter) =
-        {| Name = Option.defaultValue "" p.Name; Type = renderTypeCanonical p.Type |}
+        {| Name = Option.defaultValue "" p.Name
+           Type = renderTypeCanonical p.Type
+           Attributes = attributeTypes p.Attributes |}
     box
         {| Signature = signatureOf v
            Type = renderTypeCanonical v.FullType
@@ -9277,8 +9281,24 @@ let rec private addExprCurrencies (into: TreeCurrencies) (e: FSharpExpr) : unit 
     for sub in subExpressions e do
         addExprCurrencies into sub
 
-/// Add the declaration `d` and everything under it to `into`.
-let rec private addDeclarationCurrencies (into: TreeCurrencies) (d: FSharpImplementationFileDeclaration) : unit =
+/// The abstract slots that `uses` defines.
+///
+/// FCS's symbol for the definition holds the attributes of the slot's
+/// parameters and of its result. The symbol its type lists for the same slot
+/// says there are none (`CurriedParameterGroups`, `Symbols.fs`).
+let private definedSlots (uses: seq<FSharpSymbolUse>) : FSharpMemberOrFunctionOrValue list =
+    [ for u in uses do
+          match u.Symbol with
+          | :? FSharpMemberOrFunctionOrValue as v when u.IsFromDefinition && v.IsDispatchSlot -> v
+          | _ -> () ]
+
+/// Add the declaration `d` and everything under it to `into`, each slot as
+/// the one of `slots` that defines it.
+let rec private addDeclarationCurrencies
+    (slots: FSharpMemberOrFunctionOrValue list)
+    (into: TreeCurrencies)
+    (d: FSharpImplementationFileDeclaration)
+    : unit =
     match d with
     | FSharpImplementationFileDeclaration.Entity(e, sub) ->
         into.Definitions.Add(currencyEntity e)
@@ -9289,8 +9309,14 @@ let rec private addDeclarationCurrencies (into: TreeCurrencies) (d: FSharpImplem
         // (`PropInfo.IsDispatchSlot`, `infos.fs`).
         for m in e.MembersFunctionsAndValues do
             if m.IsDispatchSlot && not m.IsProperty && not m.IsEvent then
-                into.Definitions.Add(currencyValue m)
-        List.iter (addDeclarationCurrencies into) sub
+                match slots |> List.filter m.IsEffectivelySameAs with
+                | [ slot ] -> into.Definitions.Add(currencyValue slot)
+                // F# makes these of a `CLIEvent` slot, whose text names no
+                // parameter of theirs.
+                | [] when m.IsEventAddMethod || m.IsEventRemoveMethod -> into.Definitions.Add(currencyValue m)
+                | found ->
+                    failwithf "check-currencies: %d definitions of the slot %s" found.Length (signatureOf m)
+        List.iter (addDeclarationCurrencies slots into) sub
     | FSharpImplementationFileDeclaration.MemberOrFunctionOrValue(v, parameters, body) ->
         into.Definitions.Add(currencyValue v)
         into.Binders.Add(currencyBinder v)
@@ -9380,7 +9406,8 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 ///     name, type and the types of its attributes (`currencyField`); a value,
 ///     function or member with its documentation
 ///     signature (which holds the compiled parameter list), its type, and
-///     its curried parameter groups by name and type. An abstract slot, which
+///     its curried parameter groups by name, type and the types of their
+///     attributes, `OptionalArgument` for a `?` among them. An abstract slot, which
 ///     has no body, and a delegate's `Invoke` have a member's record, a
 ///     property's slot one for each accessor.
 ///   * `Binders`: each value the typed tree binds, by name and type, the
@@ -9467,10 +9494,11 @@ let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSha
               Binders = ResizeArray()
               Exprs = ResizeArray()
               Calls = ResizeArray() }
-        List.iter (addDeclarationCurrencies tree) declarations
+        let uses = checkResults.GetAllUsesOfAllSymbolsInFile() |> Seq.toArray
+        List.iter (addDeclarationCurrencies (definedSlots uses) tree) declarations
         JsonSerializer.Serialize(
             {| Warnings = codes others
-               Uses = checkResults.GetAllUsesOfAllSymbolsInFile() |> Seq.map currencyUse |> Seq.toArray
+               Uses = uses |> Array.map currencyUse
                Definitions = tree.Definitions.ToArray()
                Binders = tree.Binders.ToArray()
                Exprs = tree.Exprs.ToArray()
