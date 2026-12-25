@@ -499,3 +499,32 @@ fn a_blank_name_defines_a_target() {
         assert_eq!(foreign.defines_target("Mine"), target == " mine");
     }
 }
+
+/// A target that runs the F# compiler's task, by any name MSBuild finds it by, and
+/// nothing else of the name.
+#[test]
+fn a_target_that_runs_the_compiler_is_recorded() {
+    for (body, compiles) in [
+        ("<Target Name='T'><Fsc /></Target>", true),
+        ("<Target Name='T'><fSC /></Target>", true),
+        (
+            "<Target Name='T'><Microsoft.FSharp.Build.Fsc /></Target>",
+            true,
+        ),
+        ("<Target Name='T' xmlns:m='m'><m:Fsc /></Target>", true),
+        ("<Target Name='T'><Csc /></Target>", false),
+        ("<Target Name='Fsc' DependsOnTargets='Fsc' />", false),
+        (
+            "<Target Name='T'><PropertyGroup><Fsc>x</Fsc></PropertyGroup>\
+             <ItemGroup><Fsc Include='x' /></ItemGroup></Target>",
+            false,
+        ),
+        ("<PropertyGroup><Fsc>x</Fsc></PropertyGroup>", false),
+    ] {
+        let source = format!("<Project>{body}</Project>");
+        let document = crate::document::parse(&source).unwrap();
+        let mut foreign = crate::ForeignDefinitions::default();
+        foreign.record_document(document.root_element(), Path::new("p"));
+        assert_eq!(!foreign.compiles.is_empty(), compiles, "{body}");
+    }
+}

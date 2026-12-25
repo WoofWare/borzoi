@@ -50,9 +50,10 @@ use super::observed::Observer;
 /// (`GatherAllSwitches` reads it first), or else one beside the project, or
 /// else the first `Directory.Build.rsp` in its directory or an ancestor, each
 /// asked about through `observer` with .NET's `File.Exists`, as MSBuild's
-/// command line looks for them. [`crate::AutoResponseFile::Unread`] for a
-/// path without a root, which no probe should resolve against the working
-/// directory, or no MSBuild directory.
+/// command line looks for them (`auto_response_file_diff`). Where none of the
+/// project's is found and MSBuild's directory is not known, or `project_path` has
+/// no root, which no probe should resolve against the working directory,
+/// [`crate::AutoResponseFile::Unread`].
 pub fn find_auto_response_file(
     project_path: &Path,
     msbuild_dir: Option<&Path>,
@@ -62,21 +63,22 @@ pub fn find_auto_response_file(
     let Some(project_dir) = normalised.parent().filter(|dir| dir.has_root()) else {
         return crate::AutoResponseFile::Unread;
     };
-    let Some(msbuild_dir) = msbuild_dir.filter(|dir| dir.has_root()) else {
-        return crate::AutoResponseFile::Unread;
-    };
-    std::iter::once(msbuild_dir.join("MSBuild.rsp"))
+    let msbuild_dir = msbuild_dir.filter(|dir| dir.has_root());
+    let found = msbuild_dir
+        .map(|dir| dir.join("MSBuild.rsp"))
+        .into_iter()
         .chain(std::iter::once(project_dir.join("MSBuild.rsp")))
         .chain(
             project_dir
                 .ancestors()
                 .map(|ancestor| ancestor.join("Directory.Build.rsp")),
         )
-        .find(|candidate| dotnet_io::file_exists(observer, candidate))
-        .map_or(
-            crate::AutoResponseFile::Absent,
-            crate::AutoResponseFile::Present,
-        )
+        .find(|candidate| dotnet_io::file_exists(observer, candidate));
+    match (found, msbuild_dir) {
+        (Some(file), _) => crate::AutoResponseFile::Present(file),
+        (None, Some(_)) => crate::AutoResponseFile::Absent,
+        (None, None) => crate::AutoResponseFile::Unread,
+    }
 }
 
 /// Walk `project_path`'s ancestor directories and return one diagnostic

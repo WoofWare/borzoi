@@ -43,10 +43,10 @@ pub use diagnostic::{
     CompileConditionReason, CompileConditionUncertainty, CompileItemUncertaintyCause,
     CompileItemUncertaintyCauseKind, DefineConstantsUncertaintyCause,
     DefineConstantsUncertaintyCauseKind, Diagnostic, DiagnosticKind, DiagnosticOrigin,
-    HiddenContent, HidingConstruct, ImplicitImportKind, ImportFailReason, LoadTimeError,
-    PackageReferenceUncertaintyCause, PackageReferenceUncertaintyCauseKind, Rejection,
-    RejectionCause, StructuralCompileItemUncertainty, StructuralPackageReferenceUncertainty,
-    UnloadableImport,
+    FrameworkDefinesUnknown, HiddenContent, HidingConstruct, ImplicitImportKind, ImportFailReason,
+    LoadTimeError, PackageReferenceUncertaintyCause, PackageReferenceUncertaintyCauseKind,
+    Rejection, RejectionCause, StructuralCompileItemUncertainty,
+    StructuralPackageReferenceUncertainty, UnloadableImport,
 };
 pub use evaluator::property_reads::{InexactUnset, PropertyRead, PropertyReads};
 pub use glob::{GlobDecline, SpecFragment, Unmodelled};
@@ -602,7 +602,19 @@ pub struct ParsedProject {
     /// only what the project file itself wrote. Property-name lookup is
     /// case-insensitive (MSBuild semantics); individual segment casings
     /// are preserved (F# preprocessor symbols are case-sensitive).
+    ///
+    /// Then what the SDK's targets add for the framework, where that is known
+    /// ([`Self::framework_defines_unknown`]).
     pub(crate) define_constants: Vec<String>,
+    /// The list as evaluated, before the SDK's targets add to it: what
+    /// `dotnet msbuild -getProperty:DefineConstants` reports, or `None` where
+    /// the evaluation is in doubt. A doubt about the targets alone leaves it
+    /// known.
+    #[cfg(any(test, feature = "test-support"))]
+    pub evaluated_define_constants: Option<Vec<String>>,
+    /// Why what the SDK's targets add to [`Self::define_constants`] is not
+    /// known, where that is all that is not.
+    pub(crate) framework_defines_unknown: Option<FrameworkDefinesUnknown>,
     /// The declared target frameworks, in document order: `<TargetFrameworks>`
     /// split into entries, else `<TargetFramework>` as a single entry, else
     /// empty. Read it through [`target_frameworks()`](fn@target_frameworks), which is the supported
@@ -878,18 +890,18 @@ pub struct ParsedProject {
     /// below. So the
     /// configuration's symbol (`DEBUG`) is in the list, or the list is doubted.
     /// `DisableDiagnosticTracing`, under which a target rewrites the list, raises
-    /// it as well.
+    /// it as well, and so do define targets that are not the SDK's graded ones,
+    /// or that a document outside the SDK may act on.
     ///
     /// **Not in the list, and not flagged** (#1250,
     /// `docs/sdk-implicit-defines-plan.md`): `TRACE`, which the SDK adds in a
-    /// `<Choose>` the walk leaves undecided, and the framework's symbols
-    /// (`NET8_0`, `NET8_0_OR_GREATER`), which its targets add. Flagging them
-    /// would doubt every SDK project. So the list is MSBuild's without the
-    /// SDK's symbols, and a `$(DefineConstants)` append's own read is that view
+    /// `<Choose>` the walk leaves undecided. Flagging it
+    /// would doubt every SDK project. So the evaluated list is MSBuild's without
+    /// `TRACE`, and a `$(DefineConstants)` append's own read is that view
     /// too, unless the walk has hidden content that may have written it. Only a
     /// read of the list as a whole `;`-separated fragment is an append. Text
     /// beside the reference (`$(DefineConstants)MINE`), or a function of the
-    /// list, builds a symbol out of the SDK's, which the view lacks, and doubts
+    /// list, builds a symbol out of `TRACE`, which the view lacks, and doubts
     /// the list.
     pub(crate) define_constants_uncertain: bool,
     /// Concrete events that made [`Self::define_constants_uncertain`] true —
@@ -969,7 +981,7 @@ pub struct ParsedProject {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum AutoResponseFile {
     /// The evaluation asked no file system (a pure parse), or resolved no
-    /// SDK whose MSBuild would build the project.
+    /// SDK whose MSBuild would build the project and found none of the project's.
     #[default]
     Unread,
     /// Neither MSBuild's directory nor any from the project's up holds one.
@@ -1000,8 +1012,14 @@ pub struct ForeignDefinitions {
     /// The subset of [`Self::properties`] written inside a `<Target>`, which
     /// the build runs after evaluation.
     pub build_time_properties: BTreeMap<String, BTreeSet<PathBuf>>,
+    /// What [`Self::build_time_list`] answers, by name, blanks at its ends
+    /// aside.
+    build_time_lists: BTreeMap<String, Option<BTreeSet<String>>>,
     /// `<Target Name="…">` definitions.
     pub targets: BTreeMap<String, BTreeSet<PathBuf>>,
+    /// The documents with a target that runs the F# compiler's task itself:
+    /// MSBuild finds a task by the end of its name, in any case.
+    pub compiles: BTreeSet<PathBuf>,
     /// `<UsingTask TaskName="…">` registrations, possibly namespace-qualified.
     pub tasks: BTreeMap<String, BTreeSet<PathBuf>>,
     /// `<Project DefaultTargets="…">` and `<Project InitialTargets="…">`, by
@@ -1196,6 +1214,61 @@ const ITEM_MODIFIERS: &[&str] = &[
     "MatchOnMetadataOptions",
 ];
 
+/// The names a property's element `node`, named `tag`, adds to the list the
+/// property holds: its text, where that is one run of text, and a literal list
+/// but for the property itself, which it names.
+fn own_list(node: roxmltree::Node<'_, '_>, tag: &str) -> Option<Vec<String>> {
+    let mut children = node.children();
+    let text = match (children.next(), children.next()) {
+        (Some(text), None) => document::text(text)?,
+        _ => return None,
+    };
+    let own = format!("$({tag})");
+    let (kept, added): (Vec<&str>, Vec<&str>) = text
+        .split(';')
+        .partition(|entry| entry.trim_ascii().eq_ignore_ascii_case(&own));
+    if kept.is_empty() {
+        return None;
+    }
+    evaluator::target_order::literal_list(&added.join(";"))
+}
+
+/// What `evaluator::target_order` takes as given of the SDK's running order, for
+/// the test that holds each SDK's text to it.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Debug)]
+pub struct AssumedOrder {
+    /// Targets of the SDK's that start only after its define targets.
+    pub late: Vec<&'static str>,
+    /// Each property the SDK reads a list of early targets from, the target past
+    /// which its names do not matter, and the names the SDK gives it before that.
+    pub lists: Vec<(&'static str, Option<&'static str>, Vec<&'static str>)>,
+    /// The targets that lead to the define targets, each with its condition.
+    pub chain: Vec<(&'static str, &'static str)>,
+    /// The properties that say what a target of the SDK's hooks on to.
+    pub hook_lists: Vec<&'static str>,
+    /// The define targets.
+    pub define_targets: Vec<&'static str>,
+    /// The properties and item types whose write may change what they add.
+    pub inputs: Vec<&'static str>,
+}
+
+#[cfg(feature = "test-support")]
+pub fn assumed_order() -> AssumedOrder {
+    use evaluator::{framework_defines, target_order};
+    let lists = target_order::LISTS.iter();
+    AssumedOrder {
+        late: target_order::LATE.to_vec(),
+        lists: lists
+            .map(|list| (list.property, list.link, list.own.to_vec()))
+            .collect(),
+        chain: target_order::CHAIN.to_vec(),
+        hook_lists: target_order::HOOK_LISTS.to_vec(),
+        define_targets: framework_defines::TARGETS.to_vec(),
+        inputs: framework_defines::inputs().collect(),
+    }
+}
+
 /// What MSBuild reads an element's children as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Within {
@@ -1255,6 +1328,21 @@ impl ForeignDefinitions {
         self.build_time_properties
             .keys()
             .any(|key| key.trim().eq_ignore_ascii_case(name.trim()))
+    }
+
+    /// What targets outside the SDK add to property `name` (lowercase), read as
+    /// a list of targets: `None` where none of them spells the property out, and
+    /// `Some(None)` where one of them gives it anything but a literal list and the
+    /// property itself (`Mine;$(BuildDependsOn)`).
+    pub(crate) fn build_time_list(&self, name: &str) -> Option<Option<&BTreeSet<String>>> {
+        self.build_time_lists.get(name).map(Option::as_ref)
+    }
+
+    /// The name of a property that a document outside the SDK writes from a
+    /// target and that holds an escape (`%50`), which MSBuild decodes.
+    pub(crate) fn escaped_build_time_property(&self) -> Option<String> {
+        let escaped = |name: &&String| name.split('%').skip(1).any(|rest| !rest.starts_with('('));
+        self.build_time_properties.keys().find(escaped).cloned()
     }
 
     /// Whether a document outside the SDK defines an item of type `name`,
@@ -1470,8 +1558,24 @@ impl ForeignDefinitions {
             _ => None,
         };
         record(&mut self.properties, property);
+        if in_target && within == Within::Other && tag.to_ascii_lowercase().ends_with("fsc") {
+            self.compiles.insert(file.to_path_buf());
+        }
         if in_target {
             record(&mut self.build_time_properties, property);
+            if let Some(name) = property {
+                let list = (within == Within::PropertyGroup)
+                    .then(|| own_list(node, tag))
+                    .flatten();
+                let known = self
+                    .build_time_lists
+                    .entry(name.trim().to_ascii_lowercase())
+                    .or_insert_with(|| Some(BTreeSet::new()));
+                match (known.as_mut(), list) {
+                    (Some(known), Some(list)) => known.extend(list),
+                    _ => *known = None,
+                }
+            }
         }
     }
 }
@@ -1494,6 +1598,23 @@ pub enum ProjectReferencesUnknown<'a> {
     },
 }
 
+/// Why the walk does not commit to the define list
+/// ([`ParsedProject::define_constants`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefineConstantsUnknown<'a> {
+    /// No symbol is known to be in the list or out of it, for these causes,
+    /// never none.
+    Uncertain(&'a [DefineConstantsUncertaintyCause]),
+    /// The compiler is handed every symbol in `retained`, but the SDK's
+    /// targets may add more.
+    Incomplete {
+        /// The evaluated list.
+        retained: &'a [String],
+        /// Why what the targets add is not known.
+        cause: &'a FrameworkDefinesUnknown,
+    },
+}
+
 /// The walk's own values for what [`ParsedProject`] publishes as verdicts,
 /// whether or not the build holds them: its best guess, for a consumer that
 /// serves one and says so.
@@ -1509,23 +1630,46 @@ pub struct BestGuess<'a> {
 }
 
 impl ParsedProject {
-    /// The F# preprocessor symbols of the evaluated `$(DefineConstants)`,
-    /// when the walk commits to them; otherwise why it does not (every
-    /// recorded cause, never none).
+    /// The F# preprocessor symbols of `$(DefineConstants)` as the compiler is
+    /// handed it, when the walk commits to them; otherwise why it does not.
     ///
     /// What `Certain` covers: the list the evaluation of the project's
     /// documents gives `$(DefineConstants)`, split on the escaped value's
-    /// semicolons, globals and the environment included. **Not** the symbols
-    /// the SDK's targets add at build time (the `NET6_0` family), which the
-    /// walk does not run, nor `TRACE`, which it leaves undecided; it does not
-    /// doubt the list for either, so a symbol missing from a `Certain` list is
-    /// not proof that the compiler leaves it undefined. `Unknown` covers a
-    /// write (or its gate), the project's or the SDK's, leaning on a value the
-    /// walk cannot pin, content the walk
-    /// did not enter, and a project MSBuild rejects.
-    pub fn define_constants(&self) -> Verdict<&[String], &[DefineConstantsUncertaintyCause]> {
+    /// semicolons, globals and the environment included; then the symbols the
+    /// SDK's targets add for the framework (`NET8_0`, `NET8_0_OR_GREATER`), on
+    /// SDK 10 and later.
+    /// **Not** `TRACE`, which the walk leaves undecided and does not doubt the
+    /// list for, nor what the `Fsc` task adds of its own (`NULLABLE`, a
+    /// `--define:` in `OtherFlags`), so a symbol missing from a `Certain` list
+    /// is not proof that the compiler leaves it undefined (#1250). Nor a write
+    /// from a target of a property whose *name* the build works out
+    /// (`PropertyName="%(X.Identity)"`), which is not looked for. Nor a build of
+    /// this project, before the SDK's targets add their symbols, by another
+    /// project that a target outside the SDK builds with an `MSBuild` task. Nor
+    /// a build of this project under other global properties than those of this
+    /// evaluation, which a target of its own may start: the list is this
+    /// evaluation's.
+    ///
+    /// Where MSBuild's command line adds the switches of a file to the build
+    /// ([`Self::auto_response_file`]), which may set a global property or name
+    /// another target, nothing is certain, whatever the file holds.
+    ///
+    /// `Unknown(Uncertain)` covers a write (or its gate), the project's or the
+    /// SDK's, leaning on a value the walk cannot pin, content the walk did not
+    /// enter, a project MSBuild rejects, and targets, the SDK's or not, whose
+    /// effect on the list is not modelled. `Unknown(Incomplete)` is an evaluated
+    /// list the walk commits to, to which the SDK's targets add symbols it does
+    /// not know: an older SDK's, or for a target platform, say.
+    pub fn define_constants(&self) -> Verdict<&[String], DefineConstantsUnknown<'_>> {
         if self.define_constants_uncertain {
-            Verdict::Unknown(&self.define_constants_uncertainties)
+            Verdict::Unknown(DefineConstantsUnknown::Uncertain(
+                &self.define_constants_uncertainties,
+            ))
+        } else if let Some(cause) = &self.framework_defines_unknown {
+            Verdict::Unknown(DefineConstantsUnknown::Incomplete {
+                retained: &self.define_constants,
+                cause,
+            })
         } else {
             Verdict::Certain(&self.define_constants)
         }
@@ -1991,6 +2135,16 @@ fn parse_fsproj_observed(
         .map(Path::to_path_buf);
     walked.project.auto_response_file =
         imports::find_auto_response_file(project_path, msbuild_dir.as_deref(), &observer);
+    if let AutoResponseFile::Present(path) = &walked.project.auto_response_file {
+        let kind = DefineConstantsUncertaintyCauseKind::ResponseFile { path: path.clone() };
+        walked.project.define_constants_uncertain = true;
+        let causes = &mut walked.project.define_constants_uncertainties;
+        causes.push(DefineConstantsUncertaintyCause {
+            kind,
+            span: 0..0,
+            origin: DiagnosticOrigin::Buffer,
+        });
+    }
     let (read_set, read_counts, documents) = observer.finish_with_documents();
     walked.project.read_set = read_set;
     walked.project.read_counts = read_counts;

@@ -409,7 +409,8 @@ fn check(oracle: &mut Oracle, xml: &str, tally: &mut Tally) {
         );
         return;
     }
-    let Some(theirs) = oracle.run_targets(&path, &["T0"], &PROPERTIES, &["I"]) else {
+    let Some(theirs) = oracle.run_targets(&path, &["T0"], &PROPERTIES, &["I"], &HashMap::new())
+    else {
         tally.rejected += 1;
         return;
     };
