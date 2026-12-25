@@ -10,6 +10,8 @@
 //!
 //! - `exact`: we commit to the set fsc is handed;
 //! - `declined`: we commit to nothing, for the cause named;
+//! - `within`: we commit to fsc being handed these symbols, and maybe others,
+//!   for the cause named;
 //! - `wrong`: we commit to another set, with the symbols it `lacks` and
 //!   `adds`.
 //!
@@ -43,7 +45,10 @@ use std::time::Duration;
 
 use borzoi_msbuild::observed::Observer;
 use borzoi_msbuild::observed::host_fs;
-use borzoi_msbuild::{ProjectFile, RollForward, SdkResolver, SdkVersion, VersionSpec, resolve_sdk};
+use borzoi_msbuild::{
+    DefineConstantsUnknown, ProjectFile, RollForward, SdkResolver, SdkVersion, VersionSpec,
+    resolve_sdk,
+};
 use borzoi_oracle_harness::BoundedCommand;
 use borzoi_oracle_harness::manifest::{self, Manifest};
 use borzoi_oracle_harness::msbuild_oracle::{
@@ -122,6 +127,8 @@ struct Case {
     props: &'static str,
     /// `Directory.Build.targets`' elements, after the project.
     targets: &'static str,
+    /// The switches in `Directory.Build.rsp`, or none for no such file.
+    response_file: Option<&'static str>,
     /// Global properties beside [`Case::configuration`].
     globals: &'static [(&'static str, &'static str)],
     /// The `Configuration` global: `Debug`, which the LSP sets, or another,
@@ -141,6 +148,7 @@ fn ten(name: &'static str, body: &'static str) -> Case {
         body,
         props: "",
         targets: "",
+        response_file: None,
         globals: &[],
         configuration: Some("Debug"),
     }
@@ -446,15 +454,82 @@ fn user_target_cases() -> Vec<Case> {
              </PropertyGroup></Target>",
         ),
         ten(
+            "target: sets a property whose name it computes",
+            "<PropertyGroup><DefineConstants>MINE</DefineConstants></PropertyGroup>\
+             <Target Name=\"Mine\" BeforeTargets=\"PrepareForBuild\"><ItemGroup>\
+             <Computed Include=\"MyVersion\" /></ItemGroup><CreateProperty Value=\"1\">\
+             <Output TaskParameter=\"Value\" PropertyName=\"%(Computed.Identity)\" />\
+             </CreateProperty></Target>",
+        ),
+        ten(
+            "target: replaces PrepareForBuild",
+            "<PropertyGroup><DefineConstants>MINE</DefineConstants></PropertyGroup>\
+             <Target Name=\"PrepareForBuild\"><MakeDir \
+             Directories=\"$(IntermediateOutputPath);$(OutDir)\" /></Target>",
+        ),
+        // The next four run before the SDK adds its symbols, and the first two
+        // compile then. None compiles before `PrepareForBuild`: the SDK's
+        // compile depends on it, so MSBuild refuses that as a cycle.
+        ten(
+            "order: a target after PrepareForBuild compiles",
+            "<Target Name=\"Mine\" AfterTargets=\"PrepareForBuild\" \
+             DependsOnTargets=\"ResolveReferences;Compile\" />",
+        ),
+        ten(
+            "order: a target after PrepareForBuild calls the compile",
+            "<Target Name=\"Mine\" AfterTargets=\"PrepareForBuild\">\
+             <CallTarget Targets=\"ResolveReferences;Compile\" /></Target>",
+        ),
+        ten(
+            "order: targets of the project's own before PrepareForBuild",
+            "<PropertyGroup><DefineConstants>MINE</DefineConstants></PropertyGroup>\
+             <Target Name=\"Mine\" BeforeTargets=\"PrepareForBuild\" \
+             DependsOnTargets=\"Other\" /><Target Name=\"Other\" />",
+        ),
+        // As `Nerdbank.GitVersioning` does.
+        ten(
+            "order: a list extended from a target, which calls its own",
+            "<PropertyGroup><DefineConstants>MINE</DefineConstants></PropertyGroup>\
+             <Target Name=\"Extend\" BeforeTargets=\"Build\"><PropertyGroup>\
+             <PrepareForBuildDependsOn>Mine;$(PrepareForBuildDependsOn)</PrepareForBuildDependsOn>\
+             </PropertyGroup></Target><Target Name=\"Mine\">\
+             <CallTarget Targets=\"Other\" /></Target><Target Name=\"Other\" />",
+        ),
+        ten(
             "target: touches nothing fsc reads",
             "<Target Name=\"Mine\" AfterTargets=\"Build\">\
              <Message Text=\"built\" /></Target>",
         ),
     ];
+    // The build then never reaches the target SDK 10's list is added after.
+    cases.push(Case {
+        targets: "<PropertyGroup><CoreBuildDependsOn>BuildOnlySettings;MakeDirectories;\
+                  ResolveReferences;PrepareResources;ResolveKeySource;Compile;GetTargetPath;\
+                  PrepareForRun</CoreBuildDependsOn></PropertyGroup>\
+                  <Target Name=\"MakeDirectories\"><MakeDir \
+                  Directories=\"$(IntermediateOutputPath);$(OutDir)\" /></Target>",
+        ..ten("target: PrepareForBuild left out of the build", "")
+    });
     cases.push(Case {
         targets: "<Target Name=\"AddImplicitDefineConstants\" />",
         ..ten("target: replaces AddImplicitDefineConstants", "")
     });
+    for (name, switches) in [
+        (
+            "response file: DefineConstants",
+            "-p:DefineConstants=FROM_FILE",
+        ),
+        (
+            "response file: DisableImplicitFrameworkDefines",
+            "-p:DisableImplicitFrameworkDefines=true",
+        ),
+        ("response file: a verbosity", "-verbosity:quiet"),
+    ] {
+        cases.push(Case {
+            response_file: Some(switches),
+            ..ten(name, "")
+        });
+    }
     cases
 }
 
@@ -503,6 +578,9 @@ impl Case {
                 install.version
             ),
         );
+        if let Some(switches) = self.response_file {
+            write("Directory.Build.rsp", switches.to_string());
+        }
         write("Directory.Build.props", document(self.props));
         write("Directory.Build.targets", document(self.targets));
         write("Listed.txt", String::new());
@@ -608,7 +686,7 @@ fn committed_defines(
     case: &Case,
     install: &Install,
     project: &Path,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, Decline> {
     let mut environment: HashMap<String, String> = install
         .environment
         .vars()
@@ -656,11 +734,30 @@ fn committed_defines(
     .unwrap_or_else(|e| panic!("`{}` evaluates: {e:?}", case.name));
     match parsed.define_constants() {
         Verdict::Certain(defines) => Ok(defines.to_vec()),
-        Verdict::Unknown(causes) => Err(cause_name(&format!(
-            "{:?}",
-            causes.first().expect("a decline has a cause").kind
-        ))),
+        Verdict::Unknown(DefineConstantsUnknown::Uncertain(causes)) => {
+            Err(Decline::Uncertain(cause_name(&format!(
+                "{:?}",
+                causes.first().expect("a decline has a cause").kind
+            ))))
+        }
+        Verdict::Unknown(DefineConstantsUnknown::Incomplete { retained, cause }) => {
+            Err(Decline::Incomplete {
+                retained: retained.to_vec(),
+                cause: cause_name(&format!("{cause:?}")),
+            })
+        }
     }
+}
+
+/// Why our evaluation does not commit to the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Decline {
+    Uncertain(String),
+    /// Fsc is handed all of `retained`, and maybe more.
+    Incomplete {
+        retained: Vec<String>,
+        cause: String,
+    },
 }
 
 /// The variants a cause's `Debug` text opens with, without the values they
@@ -682,6 +779,8 @@ enum Outcome {
     Exact,
     /// For this cause.
     Declined(String),
+    /// Committed to fsc being handed these, and maybe more, for this cause.
+    Within(Vec<String>, String),
     /// The symbols fsc is handed that we lack, and those we add.
     Wrong {
         lacks: Vec<String>,
@@ -690,10 +789,25 @@ enum Outcome {
 }
 
 /// Compare as sets, each difference in its own list's order.
-fn grade(committed: Result<&[String], String>, built: &[String]) -> Outcome {
+fn grade(committed: &Result<Vec<String>, Decline>, built: &[String]) -> Outcome {
     let committed = match committed {
         Ok(committed) => committed,
-        Err(cause) => return Outcome::Declined(cause),
+        Err(Decline::Uncertain(cause)) => return Outcome::Declined(cause.clone()),
+        Err(Decline::Incomplete { retained, cause }) => {
+            let adds: Vec<String> = retained
+                .iter()
+                .filter(|symbol| !built.contains(symbol))
+                .cloned()
+                .collect();
+            return if adds.is_empty() {
+                Outcome::Within(retained.clone(), cause.clone())
+            } else {
+                Outcome::Wrong {
+                    lacks: Vec::new(),
+                    adds,
+                }
+            };
+        }
     };
     let beyond = |these: &[String], those: &[String]| -> Vec<String> {
         let mut seen: BTreeSet<&String> = those.iter().collect();
@@ -716,6 +830,9 @@ fn render(outcome: &Outcome, built: &[String]) -> String {
     match outcome {
         Outcome::Exact => format!("exact {fsc}"),
         Outcome::Declined(cause) => format!("declined({cause}) {fsc}"),
+        Outcome::Within(retained, cause) => {
+            format!("within({cause}) commits{} {fsc}", list(retained))
+        }
         Outcome::Wrong { lacks, adds } => {
             format!("wrong lacks{} adds{} {fsc}", list(lacks), list(adds))
         }
@@ -731,10 +848,7 @@ fn run(case: &Case, install: &Install) -> String {
     let project = case.write(&dir.0, install);
     let built = built_defines(case, install, &project);
     let committed = committed_defines(case, install, &project);
-    render(
-        &grade(committed.as_deref().map_err(Clone::clone), &built),
-        &built,
-    )
+    render(&grade(&committed, &built), &built)
 }
 
 #[test]
@@ -777,7 +891,7 @@ fn a_difference_in_either_direction_is_wrong() {
         adds: list(adds),
     };
     let fsc = list(&["TRACE", "MINE", "DEBUG", "MINE"]);
-    let grade_of = |committed: &[&str]| grade(Ok(&list(committed)), &fsc);
+    let grade_of = |committed: &[&str]| grade(&Ok(list(committed)), &fsc);
     assert_eq!(grade_of(&["DEBUG", "MINE", "TRACE"]), Outcome::Exact);
     assert_eq!(grade_of(&["TRACE", "DEBUG"]), wrong(&["MINE"], &[]));
     assert_eq!(
@@ -791,9 +905,21 @@ fn a_difference_in_either_direction_is_wrong() {
     );
     assert_eq!(grade_of(&[]), wrong(&["TRACE", "MINE", "DEBUG"], &[]));
     let declined = Outcome::Declined("why".to_string());
-    assert_eq!(grade(Err("why".to_string()), &fsc), declined);
-    assert_eq!(grade(Err("why".to_string()), &[]), declined);
-    assert_eq!(grade(Ok(&[]), &[]), Outcome::Exact);
+    let uncertain = Err(Decline::Uncertain("why".to_string()));
+    assert_eq!(grade(&uncertain, &fsc), declined);
+    assert_eq!(grade(&uncertain, &[]), declined);
+    // An incomplete list may lack a symbol, and may not add one.
+    let within = |retained: &[&str]| {
+        let retained = list(retained);
+        let cause = "why".to_string();
+        grade(&Err(Decline::Incomplete { retained, cause }), &fsc)
+    };
+    assert_eq!(
+        within(&["MINE"]),
+        Outcome::Within(list(&["MINE"]), "why".to_string())
+    );
+    assert_eq!(within(&["MINE", "EXTRA"]), wrong(&[], &["EXTRA"]));
+    assert_eq!(grade(&Ok(Vec::new()), &[]), Outcome::Exact);
 }
 
 /// Lists that differ render differently: every pair of lists of up to two

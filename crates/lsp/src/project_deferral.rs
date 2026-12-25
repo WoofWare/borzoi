@@ -38,8 +38,8 @@
 use borzoi_msbuild::{
     CompileConditionReason, CompileConditionUncertainty, CompileItemUncertaintyCause,
     CompileItemUncertaintyCauseKind, DefineConstantsUncertaintyCause,
-    DefineConstantsUncertaintyCauseKind, DiagnosticKind, DiagnosticOrigin, ImplicitImportKind,
-    ImportFailReason, ParsedProject, RejectionCause, ResolvedItem,
+    DefineConstantsUncertaintyCauseKind, DiagnosticKind, DiagnosticOrigin, FrameworkDefinesUnknown,
+    ImplicitImportKind, ImportFailReason, ParsedProject, RejectionCause, ResolvedItem,
     StructuralCompileItemUncertainty, UnloadableImport, UntrustedCause,
 };
 use borzoi_verdict::Verdict;
@@ -106,6 +106,14 @@ pub enum ProjectEvaluation<'a> {
 pub enum DefinesUnknown<'a> {
     /// The evaluator does not commit to them, for these causes (never none).
     Evaluation(&'a [DefineConstantsUncertaintyCause]),
+    /// The build defines every symbol in `retained`, but the SDK's targets may
+    /// add more ([`borzoi_msbuild::DefineConstantsUnknown::Incomplete`]).
+    Incomplete {
+        /// The symbols the build is known to define.
+        retained: &'a [String],
+        /// Why the rest are not known.
+        cause: &'a FrameworkDefinesUnknown,
+    },
     /// The evaluation served is pass 1, kept in place of an inner build the
     /// LSP did not serve (`workspace::ServedBuild::Discarded`): its defines
     /// are not the served build's.
@@ -645,9 +653,18 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
     // defines itself and holds the reference list `Uncertain`. Both served
     // verdicts then carry the evaluator's doubt, not the discard, and the
     // clauses state only the evaluator's causes.
-    let define_causes: &[DefineConstantsUncertaintyCause] = match defines {
-        Verdict::Unknown(DefinesUnknown::Evaluation(causes)) => causes,
-        Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded) | Verdict::Certain(_) => &[],
+    let define_causes = || -> Vec<String> {
+        match defines {
+            Verdict::Unknown(DefinesUnknown::Evaluation(causes)) => {
+                causes.iter().map(render_define_cause).collect()
+            }
+            Verdict::Unknown(DefinesUnknown::Incomplete { cause, .. }) => {
+                vec![render_framework_defines_unknown(cause)]
+            }
+            Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded) | Verdict::Certain(_) => {
+                Vec::new()
+            }
+        }
     };
 
     if fold_declined_on_evaluation {
@@ -671,7 +688,7 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
                         .iter()
                         .map(render_compile_cause),
                 )
-                .chain(define_causes.iter().map(render_define_cause)),
+                .chain(define_causes()),
         );
         out.push(Deferral::new(
             DeferredCapability::ProjectFold,
@@ -687,13 +704,13 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
         // deferral — the user does not care which stage declined. A file that
         // asks about an undecided symbol was refused for the defines' causes.
         let why = match fold {
-            FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { .. }) => define_causes,
-            _ => &[],
+            FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { .. }) => define_causes(),
+            _ => Vec::new(),
         };
         out.push(Deferral::new(
             DeferredCapability::ProjectFold,
             DeclineStage::Fold,
-            std::iter::once(cause).chain(why.iter().map(render_define_cause)),
+            std::iter::once(cause).chain(why),
         ));
     }
 
@@ -1126,6 +1143,27 @@ fn render_compile_cause(cause: &CompileItemUncertaintyCause) -> String {
     with_origin(text, &cause.origin)
 }
 
+fn render_framework_defines_unknown(cause: &FrameworkDefinesUnknown) -> String {
+    let why = match cause {
+        FrameworkDefinesUnknown::TargetPlatform => {
+            "the project targets a platform, and I don't model the symbols the SDK adds for one"
+                .to_string()
+        }
+        FrameworkDefinesUnknown::OlderSdk => {
+            "I only work out the framework symbols that SDK 10 and later add".to_string()
+        }
+        FrameworkDefinesUnknown::CompileOrder => {
+            "the project may compile, or run another of the SDK's build steps, before the SDK \
+             adds its framework symbols"
+                .to_string()
+        }
+        FrameworkDefinesUnknown::Input { name } => format!(
+            "the SDK works its framework symbols out from `{name}`, whose value I can't be sure of"
+        ),
+    };
+    format!("some `#if` symbols may be missing: {why}")
+}
+
 fn render_define_cause(cause: &DefineConstantsUncertaintyCause) -> String {
     let why = match &cause.kind {
         DefineConstantsUncertaintyCauseKind::Diagnostic(kind) => render_diagnostic_kind(kind),
@@ -1138,6 +1176,18 @@ fn render_define_cause(cause: &DefineConstantsUncertaintyCause) -> String {
              `DefineConstants` in a build step I don't run"
                 .to_string()
         }
+        DefineConstantsUncertaintyCauseKind::DefineTargetsUnread => {
+            "I don't know what this SDK's build adds to `DefineConstants` for the target framework"
+                .to_string()
+        }
+        DefineConstantsUncertaintyCauseKind::DefineInputInTarget { name } => format!(
+            "a build step outside the SDK may change `{name}`, which the SDK's own \
+             `DefineConstants` steps use"
+        ),
+        DefineConstantsUncertaintyCauseKind::ResponseFile { path } => format!(
+            "`dotnet build` takes more options from `{}`, which I don't read",
+            path.display()
+        ),
     };
     with_origin(
         format!("the `#if` symbols may be wrong: {why}"),
