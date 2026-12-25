@@ -658,9 +658,17 @@ impl<'a> Filter<'a> {
             }
         }
 
-        // CtxtLetDecl offside-pop: token at column ≤ `let`'s column
-        // closes the binding's declaration scope. Emits `ODECLEND` for
-        // block-lets. (LexFilter.fs:1939)
+        // CtxtLetDecl offside-pop: token at column ≤ a block `let`'s column
+        // closes the binding's declaration scope and emits `ODECLEND`.
+        // (LexFilter.fs:1943)
+        //
+        // Block lets only: FCS matches `CtxtLetDecl (true, _) :: _`. A `let`
+        // pushed under any other context than a SeqBlock's (`[<A>] let x = 1`,
+        // the right-hand side of a one-line `let x = 1 in x`) stays on the
+        // stack through later lines, and goes at its `in` or when an enclosing
+        // context is closed over it. Until then it heads the stack, so a line
+        // below it gets no `OBLOCKSEP`, a `let` there is not a block one
+        // either, and what is pushed left of its column plus one is FS0058.
         //
         // `isLetContinuator` (LexFilter.fs:336) — currently only `AND` —
         // bumps the guard to `tokenStartCol + 1 <= offsidePos`, so an
@@ -670,21 +678,17 @@ impl<'a> Filter<'a> {
         // `ODUMMY TokenRExprParen` — so a paren-closer dedented past the
         // `let` anchor pops the LetDecl at the closer's range rather than
         // at the next real token. `isSemiSemi` short-circuits indentation
-        // entirely *for block lets only* — FCS L1939 matches
-        // `CtxtLetDecl (true, _) :: _`, so a non-block let (the
-        // `let x = 1 in x` shape) keeps the binding open through `;;`
-        // and only pops via the dedicated IN arm or force-closure.
-        if let Some(Context::LetDecl { block_let, pos }) = self.head().cloned() {
-            let is_semi_semi =
-                block_let && matches!(&tt.token, TokenContent::Real(TokenKind::SemiSemi));
+        // entirely.
+        if let Some(Context::LetDecl {
+            block_let: true,
+            pos,
+        }) = self.head().cloned()
+        {
+            let is_semi_semi = matches!(&tt.token, TokenContent::Real(TokenKind::SemiSemi));
             if is_semi_semi || self.is_offside_of(&tt, Self::is_let_continuator(&tt.token), pos.col)
             {
                 self.pop_ctxt();
-                if block_let {
-                    return Step::Emit(self.insert_token(Virtual::DeclEnd, tt));
-                }
-                self.delay_token(tt);
-                return Step::Restart;
+                return Step::Emit(self.insert_token(Virtual::DeclEnd, tt));
             }
         }
 
