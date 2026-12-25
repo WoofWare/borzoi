@@ -91,13 +91,38 @@ pub enum ProjectEvaluation<'a> {
         /// under any TFM. Nothing in `parsed` flags this: a multi-targeted
         /// document never writes the singular `TargetFramework`, so it decides
         /// `'$(TargetFramework)' == ''` perfectly cleanly. See
-        /// `workspace::EvaluatedProject::not_an_inner_build`.
-        not_an_inner_build: bool,
+        /// `workspace::EvaluatedProject::not_an_inner_build`. Carries why the
+        /// document may overwrite the seed.
+        not_an_inner_build: Option<&'a SeedOverride>,
     },
     /// The `.fsproj` did not evaluate at all — malformed XML, an unreadable
     /// file, a rejected project path. The buffer's own diagnostics say which;
     /// here we only know that nothing downstream can run.
     Failed,
+}
+
+/// Why a document may overwrite the `TargetFramework` it is evaluated under
+/// (`tfm_policy::reseed_outcome`), so that no evaluation of it is known to be
+/// an inner build. Each says only what is known: a document that opts out does,
+/// and one the walk did not fully read only may.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SeedOverride {
+    /// A document names `TargetFramework` in its `TreatAsLocalProperty`.
+    OptsOut,
+    /// A document's `TreatAsLocalProperty` holds this text, which the walk could
+    /// not expand (lowercase, as `ParsedProject::locally_overridable_properties`
+    /// keeps it), and which may name `TargetFramework`.
+    UnexpandedOptOut {
+        /// The attribute's text.
+        attribute: String,
+    },
+    /// The walk did not enter this file (a parse configuration may skip some of
+    /// it), which may import one that opts `TargetFramework` out
+    /// (`ParsedProject::opt_outs_undecided_by`).
+    UnreadFile {
+        /// The file.
+        file: PathBuf,
+    },
 }
 
 /// Why the LSP does not take the served evaluation's `DefineConstants` for the
@@ -1002,10 +1027,12 @@ pub fn deferral_message(project: &Path, deferrals: &[Deferral]) -> Option<String
 /// so there is nothing to diagnose. The reason is nonetheless known, and it
 /// explains *both* capabilities this evaluation loses.
 ///
-/// Where `not_an_inner_build` is set it is known exactly, and phrased around
-/// the **unhonoured TFM selection**, not around multi-targeting: the trigger is
-/// `<Project TreatAsLocalProperty="TargetFramework">` overwriting the TFM we
-/// seed, which a *single*-target project can do just as well. Saying "this
+/// Where `not_an_inner_build` is set its cause is known ([`SeedOverride`]), and
+/// phrased around the **unhonoured TFM selection**, not around multi-targeting:
+/// the trigger is `<Project TreatAsLocalProperty="TargetFramework">`
+/// overwriting the TFM we seed, or content the walk did not read that may, which
+/// a *single*-target project can do just as well. A possible override is said
+/// to be possible. Saying "this
 /// project multi-targets" there would be a confidently wrong explanation,
 /// which is worse than the stated absence it replaced.
 ///
@@ -1020,14 +1047,9 @@ pub fn deferral_message(project: &Path, deferrals: &[Deferral]) -> Option<String
 fn outer_build_cause(eval: ProjectEvaluation<'_>) -> Option<String> {
     match eval {
         ProjectEvaluation::Evaluated {
-            not_an_inner_build: true,
+            not_an_inner_build: Some(cause),
             ..
-        } => Some(
-            "this project opts `TargetFramework` out of the build globals \
-             (`TreatAsLocalProperty`), so it overwrites the target framework I select and \
-             no evaluation of it is the build that actually runs"
-                .to_string(),
-        ),
+        } => Some(seed_override_text(cause)),
         ProjectEvaluation::Evaluated {
             defines,
             references,
@@ -1050,6 +1072,30 @@ fn outer_build_cause(eval: ProjectEvaluation<'_>) -> Option<String> {
             )
         }
         _ => None,
+    }
+}
+
+/// Why no evaluation of a project is known to be the build that runs, as the
+/// user reads it ([`outer_build_cause`]).
+fn seed_override_text(cause: &SeedOverride) -> String {
+    match cause {
+        SeedOverride::OptsOut => "this project opts `TargetFramework` out of the build globals \
+             (`TreatAsLocalProperty`), so it overwrites the target framework I select and \
+             no evaluation of it is the build that actually runs"
+            .to_string(),
+        SeedOverride::UnexpandedOptOut { attribute } => format!(
+            "this project's `TreatAsLocalProperty` holds `{attribute}`, which I could not \
+             expand and which may name `TargetFramework`, so it may overwrite the target \
+             framework I select, and I don't know that any evaluation of it is the build \
+             that actually runs"
+        ),
+        SeedOverride::UnreadFile { file } => format!(
+            "I didn't read `{}` (a parse configuration may have MSBuild skip some of it), \
+             and a file it imports may opt `TargetFramework` out of the build globals and \
+             overwrite the target framework I select, so I don't know that any evaluation \
+             of this project is the build that actually runs",
+            file.display()
+        ),
     }
 }
 
@@ -1169,6 +1215,12 @@ pub(crate) fn render_structural(structural: &StructuralCompileItemUncertainty) -
             "a `TreatAsLocalProperty=\"{attribute}\"` I couldn't decide, which may let the \
              project change a property I evaluate it under"
         ),
+        StructuralCompileItemUncertainty::FileNotEntered { file } => format!(
+            "`{}`, which holds an element or attribute that isn't MSBuild's own. MSBuild skips \
+             those that a `Directory.Parse.config` or `MSBUILD_PARSE_CONFIG` lists, and I don't \
+             read that list, so I didn't read the file",
+            file.display()
+        ),
     }
 }
 
@@ -1189,6 +1241,10 @@ fn render_diagnostic_kind(kind: &DiagnosticKind) -> String {
         DiagnosticKind::UnsupportedConstruct { element } => {
             format!("a `<{element}>` element I don't evaluate")
         }
+        DiagnosticKind::MaySkipUnderParseConfiguration { construct } => format!(
+            "{}, which a parse configuration may have MSBuild skip, so I didn't read its file",
+            crate::fsproj_diagnostics::load_time_error_text(construct)
+        ),
         DiagnosticKind::UnsupportedGlob { pattern } => {
             format!("a wildcard include `{pattern}` I don't expand")
         }

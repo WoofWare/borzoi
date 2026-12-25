@@ -2296,17 +2296,33 @@ fn import_group_with_unknown_child_flags_unsupported_construct() {
   </ImportGroup>
 </Project>"#;
     let p = parse(src);
+    // MSB4067 at load time, unless a parse configuration skips the child,
+    // which the pure walker cannot look for: the walk does not enter the
+    // file, and claims no rejection.
     assert_eq!(
         diag_kinds(&p.diagnostics),
-        [
-            // MSB4067 at load time, which the pure walker does not claim: it
-            // cannot look for a parse configuration that may relax it.
-            &DiagnosticKind::UnsupportedConstruct {
-                element: "Whatever".to_string()
+        [&DiagnosticKind::MaySkipUnderParseConfiguration {
+            construct: crate::LoadTimeError::UnrecognizedChild {
+                parent: "ImportGroup".to_string(),
+                child: "Whatever".to_string(),
             }
-        ]
+        }]
     );
     assert!(p.is_partial);
+    assert_eq!(p.rejection, None);
+    assert!(
+        matches!(
+            &p.hidden_content,
+            Some(crate::HiddenContent {
+                construct: crate::HidingConstruct::Skipped(
+                    crate::StructuralCompileItemUncertainty::FileNotEntered { .. }
+                ),
+                ..
+            })
+        ),
+        "{:?}",
+        p.hidden_content
+    );
 }
 
 #[test]

@@ -63,7 +63,7 @@ use borzoi_msbuild::{
 };
 
 use crate::paths::{lexically_normalize, paths_equal};
-use crate::project_deferral::{DefinesUnknown, ProjectEvaluation, ReferencesUnknown};
+use crate::project_deferral::{DefinesUnknown, ProjectEvaluation, ReferencesUnknown, SeedOverride};
 use crate::project_graph::{
     Edge, EdgeKind, NodeResult, NodeTfm, ProjectGraph, ProjectKind, build_graph, classify,
 };
@@ -334,7 +334,10 @@ struct EvaluatedProject {
     /// `TargetFramework` out (15 opt out `RepoRoot`, 2 `OutDir`, 1 each
     /// `WasmNativeWorkload` and `RestoreAdditionalProjectSources`), so this
     /// declines nothing anyone has been observed to write.
-    not_an_inner_build: bool,
+    ///
+    /// Carries why the document may overwrite the seed
+    /// ([`crate::project_deferral::SeedOverride`]), which the user is told.
+    not_an_inner_build: Option<SeedOverride>,
     /// `parsed` is pass 1, served in place of an inner build the LSP did not
     /// serve ([`ServedEvaluation::discarded`]): its `DefineConstants` and
     /// `<ProjectReference>` list are not the served build's, though nothing in
@@ -385,9 +388,9 @@ fn served_references<'a>(
 /// What the LSP knows of the build an evaluation is served as, beyond the
 /// evaluation itself ([`ServedBuild::facts`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ServedFacts {
+pub(crate) struct ServedFacts<'a> {
     /// [`EvaluatedProject::not_an_inner_build`].
-    not_an_inner_build: bool,
+    not_an_inner_build: Option<&'a SeedOverride>,
     /// [`EvaluatedProject::inner_build_discarded`].
     inner_build_discarded: bool,
 }
@@ -402,7 +405,7 @@ fn form_evaluation<'a>(
     parsed: &'a ParsedProject,
     defines: Verdict<&'a [String], &'a [borzoi_msbuild::DefineConstantsUncertaintyCause]>,
     references: Verdict<&'a [ResolvedItem], ProjectReferencesUnknown<'a>>,
-    facts: ServedFacts,
+    facts: ServedFacts<'a>,
 ) -> ProjectEvaluation<'a> {
     ProjectEvaluation::Evaluated {
         parsed,
@@ -419,7 +422,7 @@ fn form_evaluation<'a>(
 /// of an inner build serves its verdicts as the discarded build's.
 pub(crate) fn buffer_evaluation<'a>(
     parsed: &'a ParsedProject,
-    build: &ServedBuild,
+    build: &'a ServedBuild,
 ) -> ProjectEvaluation<'a> {
     served_evaluation(parsed, build.facts())
 }
@@ -427,7 +430,10 @@ pub(crate) fn buffer_evaluation<'a>(
 /// Everything the decline decisions read of `parsed`, served with these
 /// facts ([`form_evaluation`]), and the only place the evaluator's verdicts
 /// are read for it (`crates/lsp/clippy.toml`).
-fn served_evaluation(parsed: &ParsedProject, facts: ServedFacts) -> ProjectEvaluation<'_> {
+fn served_evaluation<'a>(
+    parsed: &'a ParsedProject,
+    facts: ServedFacts<'a>,
+) -> ProjectEvaluation<'a> {
     #[expect(
         clippy::disallowed_methods,
         reason = "forms the served build's verdicts from the evaluator's, here and nowhere else"
@@ -465,7 +471,7 @@ impl EvaluatedProject {
         served_evaluation(
             &self.parsed,
             ServedFacts {
-                not_an_inner_build: self.not_an_inner_build,
+                not_an_inner_build: self.not_an_inner_build.as_ref(),
                 inner_build_discarded: self.inner_build_discarded,
             },
         )
@@ -2224,7 +2230,7 @@ impl Workspace {
                 // caller's value needs none. It cannot extend to an evaluation
                 // the document was free to conduct under a different TFM than
                 // the one supplied, so `not_an_inner_build` declines either way.
-                if e.not_an_inner_build {
+                if e.not_an_inner_build.is_some() {
                     return ServedTfm::Untrusted;
                 }
                 if e.tfm_untrusted && !caller_owns_tfm {
@@ -3353,7 +3359,7 @@ fn resolve_node_uncached(
     let outer_edges = edges_of(outer, purpose, is_entry);
     let outer_suppressed = references_suppressed(outer);
     let outer_incomplete = references_incomplete(outer, purpose, is_entry);
-    if outer.not_an_inner_build {
+    if outer.not_an_inner_build.is_some() {
         // Ahead of the caller-owned fast path below, for the reason
         // `Workspace::served_tfm_for_project` states: caller ownership excuses
         // the *provenance* of a value, not an evaluation the document was free
@@ -3469,7 +3475,7 @@ fn resolve_node_uncached(
                 // and only *it* can tell us — a `TreatAsLocalProperty` reached
                 // through a `$(TargetFramework)`-conditioned import is
                 // invisible to the first-declared `outer` above.
-                Some(inner) if inner.not_an_inner_build => NodeResult::Resolved {
+                Some(inner) if inner.not_an_inner_build.is_some() => NodeResult::Resolved {
                     edges: edges_of(&inner, purpose, is_entry),
                     tfm: NodeTfm::Unresolved,
                     output_name: None,
@@ -3959,18 +3965,18 @@ fn evaluate_project(
         None => reads,
     };
     let parsed = served.parsed;
-    let ServedFacts {
-        not_an_inner_build,
-        inner_build_discarded,
-    } = served.build.facts();
-    let (chosen_tfm, tfm_unknown) = match served.build {
-        ServedBuild::Inner { chosen_tfm } => (chosen_tfm, false),
-        ServedBuild::Discarded { tfm_unknown, .. } => (None, tfm_unknown),
+    let inner_build_discarded = served.build.facts().inner_build_discarded;
+    let (chosen_tfm, tfm_unknown, not_an_inner_build) = match served.build {
+        ServedBuild::Inner { chosen_tfm } => (chosen_tfm, false, None),
+        ServedBuild::Discarded {
+            tfm_unknown,
+            not_an_inner_build,
+        } => (None, tfm_unknown, not_an_inner_build),
     };
     // Pass 1's provenance verdict cannot see a write that only pass 2 performs,
     // so an override widens it — and the override additionally withholds every
     // other TFM-derived conclusion (see `EvaluatedProject::not_an_inner_build`).
-    let tfm_untrusted = pass1_untrusted || not_an_inner_build || tfm_unknown;
+    let tfm_untrusted = pass1_untrusted || not_an_inner_build.is_some() || tfm_unknown;
     // The evaluator reports the `SdkPaths::root` of the entry project's own SDK
     // (`ParsedProject::resolved_sdk_root`); recover the install root from it.
     // This is the single source of truth for an entry-SDK project — see
@@ -4015,7 +4021,7 @@ pub(crate) fn served_evaluation_for_tests<'a>(
     parsed: &'a ParsedProject,
     defines_doubt: Option<&'a [borzoi_msbuild::DefineConstantsUncertaintyCause]>,
     references: Option<Verdict<&'a [ResolvedItem], ProjectReferencesUnknown<'a>>>,
-    build: &ServedBuild,
+    build: &'a ServedBuild,
 ) -> ProjectEvaluation<'a> {
     #[expect(
         clippy::disallowed_methods,
@@ -4081,8 +4087,8 @@ pub(crate) enum ServedBuild {
         /// The document may overwrite the `TargetFramework` global it is
         /// evaluated under, so no evaluation of it is an inner build — see
         /// [`EvaluatedProject::not_an_inner_build`], which this becomes. Only a
-        /// discarded pass carries it.
-        not_an_inner_build: bool,
+        /// discarded pass carries it, with why.
+        not_an_inner_build: Option<SeedOverride>,
         /// The project's TFMs cannot be read
         /// ([`tfm_policy::TfmChoice::PluralUnknown`]), so no TFM is known for
         /// it: folded into [`EvaluatedProject::tfm_untrusted`].
@@ -4094,16 +4100,16 @@ impl ServedBuild {
     /// What the LSP knows of this build beyond its evaluation: only a
     /// discarded pass is a discarded inner build's stand-in, and only it can
     /// be no inner build.
-    fn facts(&self) -> ServedFacts {
-        match *self {
+    fn facts(&self) -> ServedFacts<'_> {
+        match self {
             ServedBuild::Inner { .. } => ServedFacts {
-                not_an_inner_build: false,
+                not_an_inner_build: None,
                 inner_build_discarded: false,
             },
             ServedBuild::Discarded {
                 not_an_inner_build, ..
             } => ServedFacts {
-                not_an_inner_build,
+                not_an_inner_build: not_an_inner_build.as_ref(),
                 inner_build_discarded: true,
             },
         }
@@ -4114,7 +4120,7 @@ impl ServedEvaluation {
     /// Pass 1, served in place of an inner build ([`ServedBuild::Discarded`]).
     fn discarded(
         pass1: ParsedProject,
-        not_an_inner_build: bool,
+        not_an_inner_build: Option<SeedOverride>,
         tfm_unknown: bool,
         pass2_reads: Option<DatedReads>,
     ) -> Self {
@@ -4168,9 +4174,9 @@ pub(crate) fn served_build(
             // ownership of the choice is a reason to skip provenance checks
             // on its value, not a reason to believe an evaluation that did
             // not honour it.
-            if caller_supplied_global && *pass1 == tfm_policy::ReseedOutcome::Overridable {
+            if caller_supplied_global && let tfm_policy::ReseedOutcome::Overridable(cause) = pass1 {
                 return ServedBuild::Discarded {
-                    not_an_inner_build: true,
+                    not_an_inner_build: Some(cause.clone()),
                     tfm_unknown: false,
                 };
             }
@@ -4178,7 +4184,7 @@ pub(crate) fn served_build(
             // for no inner build.
             if !choice.pass1_is_the_build() {
                 return ServedBuild::Discarded {
-                    not_an_inner_build: false,
+                    not_an_inner_build: None,
                     tfm_unknown: true,
                 };
             }
@@ -4204,9 +4210,9 @@ pub(crate) fn served_build(
         // decide independently whether it may trust a mixture — the TFM, the
         // output name, the node label, the reference list. A discarded one
         // is unreachable and no such decision exists.
-        (Some(_), SeededPass::Parsed(tfm_policy::ReseedOutcome::Overridable)) => {
+        (Some(_), SeededPass::Parsed(tfm_policy::ReseedOutcome::Overridable(cause))) => {
             ServedBuild::Discarded {
-                not_an_inner_build: true,
+                not_an_inner_build: Some(cause.clone()),
                 tfm_unknown: false,
             }
         }
@@ -4215,7 +4221,7 @@ pub(crate) fn served_build(
         // multi-targeted project is the outer dispatch build, exact for
         // itself and for no inner build.
         (Some(_), SeededPass::Failed) => ServedBuild::Discarded {
-            not_an_inner_build: false,
+            not_an_inner_build: None,
             tfm_unknown: false,
         },
         (reseed, seeded) => {
@@ -4436,9 +4442,9 @@ mod tests {
 
     /// Every point of [`served_build`]'s domain the callers can reach: each
     /// TFM choice, with and without a caller-supplied `TargetFramework`
-    /// global, under both of pass 1's reseed outcomes, and every seeded pass
+    /// global, under each of pass 1's reseed outcomes, and every seeded pass
     /// the choice admits. A seeded pass that fails to parse is reachable only
-    /// here.
+    /// here. An overridable pass's cause is the one served.
     #[test]
     fn served_build_decides_every_reachable_point() {
         use tfm_policy::{ReseedOutcome, TfmChoice};
@@ -4448,6 +4454,23 @@ mod tests {
         let discarded = |not_an_inner_build, tfm_unknown| ServedBuild::Discarded {
             not_an_inner_build,
             tfm_unknown,
+        };
+        let overridable = [
+            SeedOverride::OptsOut,
+            SeedOverride::UnexpandedOptOut {
+                attribute: "$(x)".to_string(),
+            },
+            SeedOverride::UnreadFile {
+                file: PathBuf::from("/w/i.props"),
+            },
+        ]
+        .map(ReseedOutcome::Overridable);
+        let outcomes: Vec<ReseedOutcome> = std::iter::once(ReseedOutcome::AsSeeded)
+            .chain(overridable)
+            .collect();
+        let cause = |outcome: &ReseedOutcome| match outcome {
+            ReseedOutcome::Overridable(cause) => Some(cause.clone()),
+            ReseedOutcome::AsSeeded => None,
         };
         let choices = [
             TfmChoice::CallerOwned(None),
@@ -4463,17 +4486,18 @@ mod tests {
         ];
         for choice in &choices {
             for global in [false, true] {
-                for pass1 in [ReseedOutcome::AsSeeded, ReseedOutcome::Overridable] {
-                    let seeds: &[SeededPass] = if choice.reseed().is_some() {
-                        &[
-                            SeededPass::Parsed(ReseedOutcome::AsSeeded),
-                            SeededPass::Parsed(ReseedOutcome::Overridable),
-                            SeededPass::Failed,
-                        ]
+                for pass1 in &outcomes {
+                    let seeds: Vec<SeededPass> = if choice.reseed().is_some() {
+                        outcomes
+                            .iter()
+                            .cloned()
+                            .map(SeededPass::Parsed)
+                            .chain([SeededPass::Failed])
+                            .collect()
                     } else {
-                        &[SeededPass::NotRun]
+                        vec![SeededPass::NotRun]
                     };
-                    for seeded in seeds {
+                    for seeded in &seeds {
                         let expected = match (choice, seeded) {
                             // The seeded pass decides; pass 1 and the global
                             // do not.
@@ -4482,19 +4506,17 @@ mod tests {
                             }
                             (
                                 TfmChoice::Reseed(_),
-                                SeededPass::Parsed(ReseedOutcome::Overridable),
-                            ) => discarded(true, false),
-                            (TfmChoice::Reseed(_), _) => discarded(false, false),
+                                SeededPass::Parsed(outcome @ ReseedOutcome::Overridable(_)),
+                            ) => discarded(cause(outcome), false),
+                            (TfmChoice::Reseed(_), _) => discarded(None, false),
                             // A global the document may overwrite.
-                            _ if global && pass1 == ReseedOutcome::Overridable => {
-                                discarded(true, false)
-                            }
+                            _ if global && cause(pass1).is_some() => discarded(cause(pass1), false),
                             // Pass 1 may be the outer dispatch build.
                             (
                                 TfmChoice::Untrusted { may_dispatch: true }
                                 | TfmChoice::PluralUnknown,
                                 _,
-                            ) => discarded(false, true),
+                            ) => discarded(None, true),
                             (TfmChoice::CallerOwned(tfm), _) => inner(tfm.as_deref()),
                             (TfmChoice::BodyPinned(_), _) => inner(Some("net8.0")),
                             (TfmChoice::Untrusted { .. } | TfmChoice::NoneDeclared, _) => {
@@ -4502,7 +4524,7 @@ mod tests {
                             }
                         };
                         assert_eq!(
-                            served_build(choice, global, &pass1, seeded),
+                            served_build(choice, global, pass1, seeded),
                             expected,
                             "{choice:?}, global {global}, pass 1 {pass1:?}, seeded {seeded:?}"
                         );
@@ -5542,6 +5564,60 @@ mod tests {
             "the seeded evaluation overwrote its own seed"
         );
         assert_eq!(node.output_name, None, "declines with the TFM");
+    }
+
+    /// A file the walk does not enter, because a parse configuration may have
+    /// MSBuild skip some of it (#1128), may import a root that opts
+    /// `TargetFramework` out: under SDK 11, with a `Directory.Parse.config`
+    /// listing the `<ext:PropertyGroup>`, the build seeded `net10.0` ends at
+    /// `net8.0`. Imported only by the seeded pass, so pass 1 sees no doubt
+    /// about it; the seeded pass must not be served as `net10.0`'s.
+    #[test]
+    fn a_seeded_pass_with_a_file_it_does_not_enter_is_not_served_as_its_seed() {
+        let tmp = TempDir::new().unwrap();
+        write_file(
+            &tmp.path().join("Directory.Parse.config"),
+            r#"<ParseConfig><IgnoreChildren><Ignore Element="Project" Name="ext:PropertyGroup" /></IgnoreChildren></ParseConfig>"#,
+        );
+        write_file(
+            &tmp.path().join("i.props"),
+            r#"<Project xmlns:ext="urn:x">
+              <ext:PropertyGroup />
+              <Import Project="Local.props" />
+            </Project>"#,
+        );
+        write_file(
+            &tmp.path().join("Local.props"),
+            r#"<Project TreatAsLocalProperty="TargetFramework">
+              <PropertyGroup>
+                <TargetFramework>net8.0</TargetFramework>
+              </PropertyGroup>
+            </Project>"#,
+        );
+        let proj = tmp.path().join("Sample.fsproj");
+        write_file(
+            &proj,
+            r#"<Project>
+              <PropertyGroup>
+                <TargetFrameworks>net10.0;net8.0</TargetFrameworks>
+              </PropertyGroup>
+              <Import Project="i.props" Condition="'$(TargetFramework)' != ''" />
+            </Project>"#,
+        );
+        let mut ws = Workspace::default();
+        assert_eq!(ws.served_tfm_for_project(&proj), ServedTfm::Untrusted);
+        // The reason served is the file the walk did not read, which may opt
+        // the framework out: not that the project does.
+        let ProjectEvaluation::Evaluated {
+            not_an_inner_build, ..
+        } = ws.project_evaluation(&proj)
+        else {
+            panic!("the project evaluates");
+        };
+        let Some(SeedOverride::UnreadFile { file }) = not_an_inner_build else {
+            panic!("served as no inner build for {not_an_inner_build:?}");
+        };
+        assert!(file.ends_with("i.props"), "{file:?}");
     }
 
     /// The parse-side twin of
@@ -11013,6 +11089,107 @@ mod tests {
             fresh.begin_generation(Nanos(i128::MAX / 2 + 1));
             assert_eq!(after, fresh.symbols_for(&source));
             assert!(after.contains("PKG_B"), "{after:?}");
+        }
+
+        /// What a parse configuration can be, from the grid of
+        /// [`parse_configuration_moves_are_seen_without_an_event`].
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum ParseConfiguration {
+            Absent,
+            /// One naming the project's prefixed element.
+            Naming,
+            /// One naming something else.
+            Other,
+        }
+
+        /// A `Directory.Parse.config` beside the project and one above it,
+        /// each set from one [`ParseConfiguration`] to another with no watch
+        /// event between two generations: the warm workspace's evaluation of
+        /// the project is a fresh workspace's. The project holds an element
+        /// a configuration may skip, so whether one may apply decides whether
+        /// the walk enters it (#1128): with none, MSBuild refuses it, and the
+        /// walk claims so. Each transition is made on its own, from the
+        /// world's start.
+        #[test]
+        fn parse_configuration_moves_are_seen_without_an_event() {
+            let configurations = [
+                ParseConfiguration::Absent,
+                ParseConfiguration::Naming,
+                ParseConfiguration::Other,
+            ];
+            let set = |root: &Path, file: &str, configuration: ParseConfiguration| {
+                let path = root.join(file);
+                let named = match configuration {
+                    ParseConfiguration::Absent => {
+                        let _ = fs::remove_file(&path);
+                        return;
+                    }
+                    ParseConfiguration::Naming => "ext:PropertyGroup",
+                    ParseConfiguration::Other => "ext:Other",
+                };
+                write_file(
+                    &path,
+                    &format!(
+                        "<ParseConfig><IgnoreChildren><Ignore Element=\"Project\" Name=\"{named}\" /></IgnoreChildren></ParseConfig>"
+                    ),
+                );
+            };
+            let answer = |workspace: &mut Workspace, project: &Path| {
+                let parsed = workspace.project(project).expect("the project evaluates");
+                format!(
+                    "rejection {:?}, hidden {:?}, P {:?}",
+                    parsed.rejection,
+                    parsed.hidden_content,
+                    parsed.property("P")
+                )
+            };
+            let mut moved = 0;
+            let mut cases = 0;
+            for file in [
+                "repo/App/Directory.Parse.config",
+                "repo/Directory.Parse.config",
+            ] {
+                for from in configurations {
+                    for to in configurations {
+                        if from == to {
+                            continue;
+                        }
+                        let tmp = TempDir::new().unwrap();
+                        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+                        let project = root.join("repo/App/App.fsproj");
+                        write_file(
+                            &project,
+                            r#"<Project xmlns:ext="urn:x"><PropertyGroup><P>right</P></PropertyGroup><ext:PropertyGroup><P>wrong</P></ext:PropertyGroup><ItemGroup><Compile Include="A.fs" /></ItemGroup></Project>"#,
+                        );
+                        write_file(&root.join("repo/App/A.fs"), "module A\n");
+                        set(&root, file, from);
+                        let mut warm = Workspace::with_env(SdkDiscoveryEnv::default());
+                        warm.begin_generation(Nanos(i128::MAX / 2));
+                        let before = answer(&mut warm, &project);
+                        warm.end_generation();
+                        set(&root, file, to);
+                        warm.begin_generation(Nanos(i128::MAX / 2 + 1));
+                        let after = answer(&mut warm, &project);
+                        warm.end_generation();
+                        let mut fresh = Workspace::with_env(SdkDiscoveryEnv::default());
+                        fresh.begin_generation(Nanos(i128::MAX / 2 + 1));
+                        let want = answer(&mut fresh, &project);
+                        fresh.end_generation();
+                        assert_eq!(
+                            after, want,
+                            "{file}: {from:?} to {to:?} with no event left the warm workspace \
+                             on {before}"
+                        );
+                        cases += 1;
+                        moved += usize::from(before != after);
+                    }
+                }
+            }
+            // Non-vacuity: a configuration appearing or going away moves the
+            // answer (four transitions of each file), and one changing what
+            // it names does not, since the walk reads only whether one is
+            // there.
+            assert_eq!((moved, cases), (8, 12));
         }
 
         /// The read-set soundness sweep over [`nuget_world`]: every file

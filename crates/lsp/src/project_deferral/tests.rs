@@ -57,11 +57,15 @@ struct Served<'a> {
     references: Option<Verdict<&'a [ResolvedItem], ProjectReferencesUnknown<'a>>>,
     /// The document may overwrite its `TargetFramework`, so its pass 1 is
     /// served in place of an inner build (which `inner_build_discarded` then
-    /// need not say).
-    not_an_inner_build: bool,
+    /// need not say), with why.
+    not_an_inner_build: Option<&'a SeedOverride>,
     /// Pass 1 is served in place of an inner build.
     inner_build_discarded: bool,
 }
+
+/// The cause of an evaluation that is no inner build where a document opts
+/// `TargetFramework` out.
+const OPTS_OUT: &SeedOverride = &SeedOverride::OptsOut;
 
 /// The evaluator's verdict on a reference list it doubts.
 const UNCERTAIN: Option<Verdict<&'static [ResolvedItem], ProjectReferencesUnknown<'static>>> =
@@ -84,15 +88,18 @@ fn certain(
 /// The evaluated arm as production forms it
 /// (`workspace::served_evaluation_for_tests`).
 fn evaluated_as<'a>(parsed: &'a ParsedProject, served: Served<'a>) -> ProjectEvaluation<'a> {
-    let build = if served.not_an_inner_build || served.inner_build_discarded {
+    let build = if served.not_an_inner_build.is_some() || served.inner_build_discarded {
         ServedBuild::Discarded {
-            not_an_inner_build: served.not_an_inner_build,
+            not_an_inner_build: served.not_an_inner_build.cloned(),
             tfm_unknown: false,
         }
     } else {
         ServedBuild::Inner { chosen_tfm: None }
     };
-    crate::workspace::served_evaluation_for_tests(parsed, served.defines, served.references, &build)
+    // The evaluation borrows the build it is served as, as production's
+    // borrows its `EvaluatedProject`; a test's lives as long as the test.
+    let build: &'a ServedBuild = Box::leak(Box::new(build));
+    crate::workspace::served_evaluation_for_tests(parsed, served.defines, served.references, build)
 }
 
 fn compile_cause(kind: CompileItemUncertaintyCauseKind) -> CompileItemUncertaintyCause {
@@ -222,6 +229,9 @@ mod properties {
                 project: "$(Nope)/a.props".to_string(),
             },
             StructuralCompileItemUncertainty::UnsupportedChoose,
+            StructuralCompileItemUncertainty::FileNotEntered {
+                file: PathBuf::from("/w/unsure.props"),
+            },
         ]
     }
 
@@ -271,7 +281,7 @@ mod properties {
         Served {
             defines: arb.1.as_deref(),
             references: arb.2,
-            not_an_inner_build: arb.3 == ArbBuild::NotAnInnerBuild,
+            not_an_inner_build: (arb.3 == ArbBuild::NotAnInnerBuild).then_some(OPTS_OUT),
             inner_build_discarded: arb.3 == ArbBuild::Discarded,
         }
     }
@@ -853,7 +863,7 @@ fn the_outer_dispatch_build_reports_its_dropped_edges() {
     let eval = evaluated_as(
         &parsed,
         Served {
-            not_an_inner_build: true,
+            not_an_inner_build: Some(OPTS_OUT),
             ..Served::default()
         },
     );
@@ -896,7 +906,7 @@ fn the_edge_verdict_and_the_reported_capability_are_one_fact() {
                     &parsed,
                     Served {
                         references,
-                        not_an_inner_build: outer,
+                        not_an_inner_build: outer.then_some(OPTS_OUT),
                         ..Served::default()
                     },
                 );
@@ -1188,7 +1198,7 @@ fn the_outer_dispatch_build_states_its_reason() {
         evaluated_as(
             &parsed,
             Served {
-                not_an_inner_build: true,
+                not_an_inner_build: Some(OPTS_OUT),
                 ..Served::default()
             },
         ),
@@ -1251,7 +1261,7 @@ fn a_discarded_inner_build_explains_its_fold_decline_too() {
     assert!(parsed.compile_item_uncertainties.is_empty());
 
     let served = Served {
-        not_an_inner_build: true,
+        not_an_inner_build: Some(OPTS_OUT),
         ..Served::default()
     };
     let ds = deferrals(evaluated_as(&parsed, served), FoldOutcome::Unknown);
@@ -1293,6 +1303,56 @@ fn a_discarded_inner_build_says_why_without_treat_as_local_property() {
         assert!(!causes[0].contains("TreatAsLocalProperty"), "{}", causes[0]);
         assert!(causes[0].contains("inner build"), "{}", causes[0]);
         assert!(causes[0].contains("`TargetFrameworks`"), "{}", causes[0]);
+    }
+}
+
+/// The reason the user reads for each cause of an evaluation that is no inner
+/// build, word for word: a document that opts `TargetFramework` out does, one
+/// whose opt-out the walk could not expand may, and one whose file the walk did
+/// not read (a parse configuration may skip some of it, #1128) may, and names
+/// that file. Only the first says the project opts out or overwrites.
+#[test]
+fn each_cause_of_an_evaluation_that_is_no_inner_build_is_said_as_known() {
+    let unexpanded = SeedOverride::UnexpandedOptOut {
+        attribute: "$(optouts)".to_string(),
+    };
+    let unread = SeedOverride::UnreadFile {
+        file: PathBuf::from("/w/i.props"),
+    };
+    let cases: [(&SeedOverride, &str); 3] = [
+        (
+            OPTS_OUT,
+            "this project opts `TargetFramework` out of the build globals \
+             (`TreatAsLocalProperty`), so it overwrites the target framework I select and \
+             no evaluation of it is the build that actually runs",
+        ),
+        (
+            &unexpanded,
+            "this project's `TreatAsLocalProperty` holds `$(optouts)`, which I could not \
+             expand and which may name `TargetFramework`, so it may overwrite the target \
+             framework I select, and I don't know that any evaluation of it is the build \
+             that actually runs",
+        ),
+        (
+            &unread,
+            "I didn't read `/w/i.props` (a parse configuration may have MSBuild skip some \
+             of it), and a file it imports may opt `TargetFramework` out of the build \
+             globals and overwrite the target framework I select, so I don't know that any \
+             evaluation of this project is the build that actually runs",
+        ),
+    ];
+    for (cause, text) in cases {
+        let mut parsed = certain_project();
+        parsed.items_uncertain = true;
+        let served = Served {
+            not_an_inner_build: Some(cause),
+            ..Served::default()
+        };
+        let ds = deferrals(evaluated_as(&parsed, served), FoldOutcome::Unknown);
+        assert_eq!(ds.len(), 2, "{ds:?}");
+        for deferral in &ds {
+            assert_eq!(deferral.causes().recorded(), [text], "{cause:?}");
+        }
     }
 }
 
@@ -1570,7 +1630,7 @@ fn the_incomplete_verdict_and_the_reported_capability_are_one_fact() {
                         } else {
                             certain(&items)
                         },
-                        not_an_inner_build: outer,
+                        not_an_inner_build: outer.then_some(OPTS_OUT),
                         ..Served::default()
                     },
                 );
@@ -1647,7 +1707,7 @@ fn served_verdicts_decide_as_the_flags_did() {
                     Served {
                         defines: defines_doubted.then_some(&cause[..]),
                         references,
-                        not_an_inner_build,
+                        not_an_inner_build: not_an_inner_build.then_some(OPTS_OUT),
                         inner_build_discarded: discarded,
                     },
                 );

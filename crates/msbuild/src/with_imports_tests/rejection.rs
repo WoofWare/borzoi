@@ -742,21 +742,51 @@ fn a_file_msbuild_refuses_at_load_time_rejects_where_it_is_imported() {
     assert_doubted(&parse_file(&project_path));
 }
 
+/// Whether the walk did not enter the entry project, of which a parse
+/// configuration may skip some (`rejection::judge_load_time`): it claims no
+/// rejection, and serves none of `names` nor any facet.
+fn assert_not_entered(parsed: &ParsedProject, names: &[&str]) {
+    assert_eq!(parsed.rejection, None, "{:#?}", parsed.diagnostics);
+    for name in names {
+        let read = parsed.property(name);
+        assert!(!read.is_exact(), "{name} reads {read:?}");
+    }
+    assert!(parsed.items_uncertain);
+    assert!(parsed.define_constants_uncertain);
+    assert!(parsed.project_references_uncertain);
+    assert!(parsed.package_references_uncertain);
+    assert!(
+        matches!(
+            &parsed.hidden_content,
+            Some(crate::HiddenContent {
+                construct: crate::HidingConstruct::Skipped(
+                    crate::StructuralCompileItemUncertainty::FileNotEntered { .. }
+                ),
+                ..
+            })
+        ),
+        "{:?}",
+        parsed.hidden_content
+    );
+}
+
 #[test]
 fn a_rule_a_parse_configuration_may_relax_is_claimed_only_where_none_can_apply() {
-    // MSB4066. A newer MSBuild skips the attribute when a parse configuration
-    // lists it (#917): one beside the project, one above it, or one the
-    // environment names.
+    // MSB4066. SDK 11 skips the attribute when a parse configuration lists it
+    // (#917): one beside the project, one above it, or one the environment
+    // names.
     let relaxable = "  <PropertyGroup X=\"1\"><R>x</R></PropertyGroup>";
     let tmp = TempDir::new().unwrap();
     assert_rejected(
         &parse_file(&project(&tmp, relaxable, &[])),
         &["Before", "After"],
     );
+    // Where one may apply, it may skip the attribute, so the walk does not
+    // enter the file ([`assert_not_entered`]).
     for config in ["proj/Directory.Parse.config", "Directory.Parse.config"] {
         let tmp = TempDir::new().unwrap();
         let project_path = project(&tmp, relaxable, &[(config, "<ParseConfig />")]);
-        assert_eq!(parse_file(&project_path).rejection, None);
+        assert_not_entered(&parse_file(&project_path), &["Before", "After"]);
     }
     let tmp = TempDir::new().unwrap();
     let project_path = project(&tmp, relaxable, &[]);
@@ -770,7 +800,7 @@ fn a_rule_a_parse_configuration_may_relax_is_claimed_only_where_none_can_apply()
         HashMap::new(),
         environment,
     );
-    assert_eq!(parsed.rejection, None);
+    assert_not_entered(&parsed, &["Before", "After"]);
     // A rule no configuration relaxes, beside it, is claimed anyway.
     let tmp = TempDir::new().unwrap();
     let project_path = project(
@@ -855,4 +885,284 @@ fn an_sdk_import_dropped_for_a_rooted_backslash_is_explained() {
         "{:#?}",
         parsed.diagnostics
     );
+}
+
+/// A file holding something a parse configuration may skip is content the
+/// walk does not enter, where a configuration may apply (#1128). With one
+/// beside the project, SDK 10 refuses each of these files (MSB4067), and SDK
+/// 11, where the configuration names the prefixed element, loads the file and
+/// skips the element, which the walk, reading elements by local name, would
+/// evaluate. So nothing in the file is served, no rejection is claimed, and
+/// the hidden content names the file: for the entry project and for an
+/// imported file, through both walkers (the pure walker cannot look for a
+/// configuration, so for it one may apply anyway). The skipped element may
+/// follow a violation the port is not sure of, which MSBuild may read past.
+#[test]
+fn a_file_a_parse_configuration_may_skip_some_of_is_not_entered() {
+    let child = |child: &str| LoadTimeError::UnrecognizedChild {
+        parent: "Project".to_owned(),
+        child: child.to_owned(),
+    };
+    let files = [
+        (
+            "<Project xmlns:ext=\"urn:x\"><ext:PropertyGroup><P>wrong</P></ext:PropertyGroup>\
+             <PropertyGroup><After>1</After></PropertyGroup></Project>",
+            child("ext:PropertyGroup"),
+        ),
+        (
+            "<Project xmlns:ext=\"urn:x\" xml:space=\"preserve\"><ext:ItemGroup><Compile Include=\"wrong.fs\"/></ext:ItemGroup>\
+             <ItemGroup><Compile Include=\"a.fs\"/></ItemGroup></Project>",
+            child("ext:ItemGroup"),
+        ),
+        (
+            "<Project xmlns:ext=\"urn:x\"><ItemDefinitionGroup><Compile><Meta>a@(b</Meta></Compile></ItemDefinitionGroup>\
+             <ext:PropertyGroup><P>wrong</P></ext:PropertyGroup><PropertyGroup><After>1</After></PropertyGroup></Project>",
+            child("ext:PropertyGroup"),
+        ),
+        (
+            "<Project><PropertyGroup ext:Condition=\"false\" xmlns:ext=\"urn:x\"><P>wrong</P></PropertyGroup>\
+             <PropertyGroup><After>1</After></PropertyGroup></Project>",
+            LoadTimeError::UnrecognizedAttribute {
+                element: "PropertyGroup".to_owned(),
+                attribute: "ext:Condition".to_owned(),
+            },
+        ),
+    ];
+    let not_entered = |parsed: &ParsedProject,
+                       file: &Path,
+                       names: &[&str],
+                       construct: &LoadTimeError,
+                       what: &str| {
+        assert_eq!(parsed.rejection, None, "{what}: {:#?}", parsed.diagnostics);
+        // The construct a configuration may skip is named, the attribute
+        // where it is one.
+        assert!(
+            parsed.diagnostics.iter().any(|d| d.kind
+                == DiagnosticKind::MaySkipUnderParseConfiguration {
+                    construct: construct.clone()
+                }),
+            "{what}: {:#?}",
+            parsed.diagnostics
+        );
+        assert!(parsed.is_partial, "{what}");
+        for name in names {
+            let read = parsed.property(name);
+            assert!(!read.is_exact(), "{what}: {name} reads {read:?}");
+        }
+        assert!(parsed.items_uncertain, "{what}");
+        assert!(
+            parsed
+                .items
+                .iter()
+                .all(|item| !item.include.ends_with("wrong.fs")),
+            "{what}: {:?}",
+            paths_of(&parsed.items)
+        );
+        assert!(parsed.define_constants_uncertain, "{what}");
+        assert!(parsed.project_references_uncertain, "{what}");
+        assert!(parsed.package_references_uncertain, "{what}");
+        let hidden = format!("{:?}", parsed.hidden_content);
+        assert!(
+            hidden.contains("FileNotEntered")
+                && hidden.contains(file.file_name().unwrap().to_str().unwrap()),
+            "{what}: {hidden}"
+        );
+    };
+    for (text, construct) in &files {
+        let text = *text;
+        // The entry project.
+        let tmp = TempDir::new().unwrap();
+        write_at(tmp.path(), "proj/Directory.Parse.config", "<ParseConfig />");
+        let project_path = write_at(tmp.path(), "proj/p.fsproj", text);
+        let project_path = canon(&project_path);
+        let parsed = parse_file(&project_path);
+        not_entered(
+            &parsed,
+            &project_path,
+            &["P", "After"],
+            construct,
+            &format!("entry, imports: {text}"),
+        );
+        let pure = parse_fsproj(
+            &crate::ProjectFile::buffer(&project_path, text)
+                .expect("a project path spelt as its full path"),
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .unwrap();
+        not_entered(
+            &pure,
+            &project_path,
+            &["P", "After"],
+            construct,
+            &format!("entry, pure: {text}"),
+        );
+        // An imported file. The entry project's own `After`, written after
+        // the import, is served; its `Before` the file may rewrite.
+        let tmp = TempDir::new().unwrap();
+        write_at(tmp.path(), "proj/Directory.Parse.config", "<ParseConfig />");
+        let imported = write_at(tmp.path(), "proj/unsure.props", text);
+        let project_path = project(&tmp, "  <Import Project=\"unsure.props\" />", &[]);
+        let parsed = parse_file(&project_path);
+        not_entered(
+            &parsed,
+            &imported,
+            &["P"],
+            construct,
+            &format!("imported: {text}"),
+        );
+        assert_eq!(
+            parsed.property("After"),
+            PropertyRead::Value("1".to_owned()),
+            "imported: {text}"
+        );
+    }
+}
+
+/// A file the walk does not enter may import one whose root opts any global
+/// out, as `<Project TreatAsLocalProperty="TargetFramework">` lets a write beat
+/// the caller's `TargetFramework`: every global's opt-out is left undecided,
+/// the caller's own included, where a file it walks would have named none.
+#[test]
+fn a_file_the_walk_does_not_enter_leaves_every_globals_opt_out_undecided() {
+    let extras = || {
+        HashMap::from([
+            ("TargetFramework".to_owned(), "net10.0".to_owned()),
+            ("Configuration".to_owned(), "Debug".to_owned()),
+        ])
+    };
+    let nested = (
+        "proj/local.props",
+        "<Project TreatAsLocalProperty=\"TargetFramework\"><PropertyGroup>\
+         <TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>",
+    );
+    let tmp = TempDir::new().unwrap();
+    let project_path = project(
+        &tmp,
+        "  <Import Project=\"i.props\" />",
+        &[
+            ("proj/Directory.Parse.config", "<ParseConfig />"),
+            (
+                "proj/i.props",
+                "<Project xmlns:ext=\"urn:x\"><ext:PropertyGroup />\
+                 <Import Project=\"local.props\" /></Project>",
+            ),
+            nested,
+        ],
+    );
+    let parsed = parse_file_with_extras(&project_path, extras());
+    assert!(
+        format!("{:?}", parsed.hidden_content).contains("FileNotEntered"),
+        "{:?}",
+        parsed.hidden_content
+    );
+    assert_eq!(
+        parsed.opt_outs_undecided_by,
+        Some(tmp.path().join("proj/i.props"))
+    );
+    // No document named an opt-out the walk read.
+    assert!(parsed.locally_overridable_properties.is_empty());
+    // A walked file that opts nothing out leaves the globals read-only.
+    let tmp = TempDir::new().unwrap();
+    let project_path = project(
+        &tmp,
+        "  <Import Project=\"i.props\" />",
+        &[
+            ("proj/Directory.Parse.config", "<ParseConfig />"),
+            ("proj/i.props", "<Project><PropertyGroup /></Project>"),
+        ],
+    );
+    let parsed = parse_file_with_extras(&project_path, extras());
+    assert_eq!(parsed.hidden_content, None);
+    assert_eq!(parsed.opt_outs_undecided_by, None);
+    assert!(parsed.locally_overridable_properties.is_empty());
+}
+
+/// A file that breaks no rule of the loader costs it one pass, and no query of
+/// the disk for a parse configuration, whether one stands beside the project,
+/// above it, or nowhere: as many passes as files, and no
+/// `Directory.Parse.config` in the read set.
+#[test]
+fn a_file_that_breaks_no_rule_costs_one_loader_pass_and_no_configuration_query() {
+    for config in [
+        None,
+        Some("proj/Directory.Parse.config"),
+        Some("Directory.Parse.config"),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let mut files = vec![
+            (
+                "proj/a.props",
+                "<Project><Import Project=\"b.props\" />\
+                 <PropertyGroup><A>1</A></PropertyGroup></Project>",
+            ),
+            (
+                "proj/b.props",
+                "<Project><PropertyGroup><B>1</B></PropertyGroup></Project>",
+            ),
+        ];
+        files.extend(config.map(|config| (config, "<ParseConfig />")));
+        let project_path = canon(&project(&tmp, "  <Import Project=\"a.props\" />", &files));
+        let before = crate::evaluator::loader::passes();
+        let parsed = Through::Reference
+            .evaluate(
+                &host_fs::read_to_string(&project_path).unwrap(),
+                &project_path,
+                &HashMap::new(),
+                &HashMap::new(),
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            crate::evaluator::loader::passes() - before,
+            3,
+            "{config:?}: one pass for each of three files"
+        );
+        assert_eq!(parsed.property("B"), PropertyRead::Value("1".to_owned()));
+        let queried: Vec<_> = parsed
+            .read_set
+            .reads()
+            .iter()
+            .filter(|read| read.path.ends_with("Directory.Parse.config"))
+            .collect();
+        assert!(queried.is_empty(), "{config:?}: {queried:?}");
+    }
+}
+
+/// Where a parse configuration may apply, a file holding nothing one may skip
+/// is walked as where none may: a violation the port is not sure of withdraws
+/// nothing (#1779), and a rule no configuration relaxes, after an element one
+/// may skip, is claimed, since MSBuild refuses the file whatever the
+/// configuration skips.
+#[test]
+fn a_file_a_parse_configuration_cannot_change_is_walked() {
+    let entered = [
+        "  <ItemDefinitionGroup><Compile><Meta>a@(b</Meta></Compile></ItemDefinitionGroup>",
+        "  <ItemDefinitionGroup><Compile><Meta>@(Compile, ',')</Meta></Compile></ItemDefinitionGroup>",
+    ];
+    for body in entered {
+        let tmp = TempDir::new().unwrap();
+        let project_path = project(
+            &tmp,
+            body,
+            &[("proj/Directory.Parse.config", "<ParseConfig />")],
+        );
+        let parsed = parse_file(&project_path);
+        assert_eq!(parsed.rejection, None, "{body}: {:#?}", parsed.diagnostics);
+        assert_eq!(parsed.hidden_content, None, "{body}");
+        assert_eq!(
+            parsed.property("After"),
+            PropertyRead::Value("1".to_owned()),
+            "{body}"
+        );
+    }
+    let tmp = TempDir::new().unwrap();
+    let project_path = project(
+        &tmp,
+        "  <ext:PropertyGroup xmlns:ext=\"urn:x\"><P>x</P></ext:PropertyGroup>\n  \
+         <PropertyGroup><MSBuildProjectName>x</MSBuildProjectName></PropertyGroup>",
+        &[("proj/Directory.Parse.config", "<ParseConfig />")],
+    );
+    assert_rejected(&parse_file(&project_path), &["Before", "After"]);
 }

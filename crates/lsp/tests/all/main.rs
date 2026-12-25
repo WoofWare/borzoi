@@ -49,6 +49,7 @@ mod lsp_integration;
 mod lsp_msbuild_user_extensions_e2e;
 mod observed_counts;
 mod parse_cache;
+mod parse_configuration_served_diff;
 mod parser_corpus_sweep;
 mod path_equal_buffers;
 mod project_assets_integration;

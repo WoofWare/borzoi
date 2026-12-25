@@ -940,6 +940,12 @@ fn message(kind: &DiagnosticKind, discovery_failure: Option<&DiscoveryError>) ->
         DiagnosticKind::UnsupportedConstruct { element } => {
             format!("unsupported MSBuild construct: <{element}>")
         }
+        DiagnosticKind::MaySkipUnderParseConfiguration { construct } => format!(
+            "this file holds {}. MSBuild skips such an element or attribute where a \
+             `Directory.Parse.config` or `MSBUILD_PARSE_CONFIG` lists it, and refuses the \
+             file where none does; I don't read that list, so I didn't read the file",
+            load_time_error_text(construct)
+        ),
         DiagnosticKind::UnsupportedGlob { pattern } => {
             format!("glob pattern not expanded: {pattern}")
         }
@@ -1382,6 +1388,44 @@ mod tests {
         let project = project_dir.join("App.fsproj");
         let env = env_with(|e| e.dotnet_root = Some(dotnet));
         (tmp, project, env)
+    }
+
+    /// A file a parse configuration may have MSBuild skip some of (#1128) is
+    /// not read, and the open project file says why: its own diagnostic
+    /// names the construct, the attribute where it is one, and the cause; an
+    /// imported file's warning, at its import, names the cause too.
+    #[test]
+    fn a_file_a_parse_configuration_may_skip_some_of_says_why_it_was_not_read() {
+        let (_tmp, project, env) = multi_tfm_scaffold();
+        let dir = project.parent().unwrap();
+        fs::write(dir.join("Directory.Parse.config"), "<ParseConfig />").unwrap();
+        let cause = "`Directory.Parse.config` or `MSBUILD_PARSE_CONFIG`";
+        let text = "<Project><PropertyGroup ext:Condition=\"false\" xmlns:ext=\"urn:x\">\
+                    <P>wrong</P></PropertyGroup></Project>";
+        fs::write(&project, text).unwrap();
+        let diags = diagnostics_for(text, &project, &env, &default_extras());
+        assert!(
+            diags.iter().any(|d| d
+                .message
+                .contains("an attribute `ext:Condition` that `<PropertyGroup>` does not take")
+                && d.message.contains(cause)
+                && d.message.contains("I didn't read the file")),
+            "{diags:#?}"
+        );
+        fs::write(
+            dir.join("i.props"),
+            "<Project xmlns:ext=\"urn:x\"><ext:PropertyGroup /></Project>",
+        )
+        .unwrap();
+        let text = "<Project><Import Project=\"i.props\" /></Project>";
+        fs::write(&project, text).unwrap();
+        let diags = diagnostics_for(text, &project, &env, &default_extras());
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.message.contains("i.props") && d.message.contains(cause)),
+            "{diags:#?}"
+        );
     }
 
     /// Build globals that pin `TargetFramework` to the **empty** string. That

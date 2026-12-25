@@ -9,13 +9,20 @@
 //! attributes', namespace declarations among them), which `roxmltree` does
 //! not hand out, so they come from the start tag's source text.
 //!
-//! **Relaxable rules.** A newer MSBuild skips an unrecognised attribute or
-//! child that a `Directory.Parse.config` above the project, or the files
-//! `MSBUILD_PARSE_CONFIG` names, list (`ParserIgnoreConfiguration`). Neither
-//! SDK 10 nor SDK 11 reads them (probed), but such a violation is marked
+//! **Relaxable rules.** SDK 11's MSBuild skips an unrecognised attribute or
+//! child that a parse configuration (`ParserIgnoreConfiguration`) lists by its
+//! element and its qualified name, and the configuration holds for every file
+//! the evaluation loads. Probed on 11.0.100, with node reuse and the MSBuild
+//! server off: a build reads the `Directory.Parse.config` nearest above the
+//! directory of the project it starts from, and every file
+//! `MSBUILD_PARSE_CONFIG` names; `-getProperty` with no target reads only the
+//! latter. SDK 10 (10.0.112, 10.0.401) and SDK 8 (8.0.131, 8.0.425) read
+//! neither, and refuse the file. Such a violation is marked
 //! [`Violation::relaxable`], and [`first_violation`] with `relax` skips every
 //! one, as the most permissive configuration would: a relaxable violation is
-//! claimed only where no configuration can apply (`rejection::judge_load_time`).
+//! claimed only where no configuration can apply (`rejection::judge_load_time`),
+//! and where one may, a file that holds one is not walked
+//! ([`first_skippable`]).
 //!
 //! **Doubt.** A rule the port reads only approximately (CDATA it cannot find
 //! in the source, an item definition's metadatum that may name an item list)
@@ -25,6 +32,7 @@
 //! every element MSBuild parses through every attribute and child of a table
 //! against the oracle.
 
+use std::cell::OnceCell;
 use std::ops::Range;
 
 use roxmltree::Node;
@@ -40,7 +48,7 @@ use super::is_msbuild_reserved_name;
 pub(super) struct Violation {
     pub(super) error: LoadTimeError,
     pub(super) span: Range<usize>,
-    /// A newer MSBuild's parse configuration may skip it.
+    /// SDK 11's parse configuration may skip it.
     pub(super) relaxable: bool,
     /// The port is sure MSBuild refuses it.
     pub(super) sure: bool,
@@ -51,11 +59,51 @@ pub(super) struct Violation {
 /// unrecognised child with all it holds. A file that breaks none but keeps
 /// whitespace ([`whitespace_kept`]) may yet be refused.
 pub(super) fn first_violation(root: Node<'_, '_>, relax: bool) -> Option<Violation> {
+    count_pass();
     let mut loader = Loader {
         relax,
+        past_unsure: false,
+        skipped: OnceCell::new(),
         seen_extensions: false,
     };
     loader.root(root).err().or_else(|| whitespace_kept(root))
+}
+
+/// The first construct in the file whose root element is `root` that a parse
+/// configuration may skip (a relaxable violation), looking past
+/// every violation the port is not sure of, as MSBuild reads on where one is
+/// none. `None` where the file holds no such construct, or breaks a rule the
+/// port is sure of outside every construct a configuration may skip: whatever
+/// a configuration skips, MSBuild then refuses the file, at that rule or at
+/// an earlier construct the configuration does not name.
+pub(super) fn first_skippable(root: Node<'_, '_>) -> Option<Violation> {
+    count_pass();
+    let mut loader = Loader {
+        relax: true,
+        past_unsure: true,
+        skipped: OnceCell::new(),
+        seen_extensions: false,
+    };
+    loader.root(root).ok()?;
+    loader.skipped.into_inner()
+}
+
+#[cfg(test)]
+thread_local! {
+    static PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count a pass of the loader over a file, which the crate's tests read.
+fn count_pass() {
+    #[cfg(test)]
+    PASSES.with(|passes| passes.set(passes.get() + 1));
+}
+
+/// How many passes of the loader this thread has made over a file, each of
+/// [`first_violation`] and [`first_skippable`] one.
+#[cfg(test)]
+pub(crate) fn passes() -> usize {
+    PASSES.with(std::cell::Cell::get)
 }
 
 /// Doubt over a file whose root asks for whitespace to be kept, by an
@@ -188,6 +236,10 @@ type Parsed = Result<(), Violation>;
 
 struct Loader {
     relax: bool,
+    /// Read past a violation the port is not sure of ([`first_skippable`]).
+    past_unsure: bool,
+    /// The first relaxable violation a relaxed pass skipped.
+    skipped: OnceCell<Violation>,
     seen_extensions: bool,
 }
 
@@ -325,7 +377,22 @@ impl Loader {
     /// `Err` of a relaxable `v`, unless relaxing.
     fn relaxable(&self, mut v: Violation) -> Parsed {
         v.relaxable = true;
-        if self.relax { Ok(()) } else { Err(v) }
+        if self.relax {
+            let _ = self.skipped.set(v);
+            Ok(())
+        } else {
+            Err(v)
+        }
+    }
+
+    /// `Err` of `v`, unless the port is not sure of it and the pass reads
+    /// past such a violation.
+    fn refuse(&self, v: Violation) -> Parsed {
+        if self.past_unsure && !v.sure {
+            Ok(())
+        } else {
+            Err(v)
+        }
     }
 
     /// `VerifyThrowProjectAttributes`: every attribute of `element` is one of
@@ -384,9 +451,7 @@ impl Loader {
                 match crate::document::text(child) {
                     Some(text) if text.chars().all(char::is_whitespace) => {}
                     Some(_) => return Err(stray("#text", true)),
-                    None => {
-                        return Err(stray("#cdata-section", holds_cdata(child)));
-                    }
+                    None => self.refuse(stray("#cdata-section", holds_cdata(child)))?,
                 }
             } else if child.is_pi() {
                 let target = child.pi().map(|pi| pi.target).unwrap_or_default();
@@ -599,10 +664,10 @@ impl Loader {
                     })
             });
             if sure || source[metadatum.range()].contains("@(") {
-                return Err(Violation {
+                self.refuse(Violation {
                     sure,
                     ..malformed(metadatum, "an item list in an item definition's metadatum")
-                });
+                })?;
             }
         }
         Ok(())
