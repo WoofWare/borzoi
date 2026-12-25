@@ -37,6 +37,8 @@ A Cargo workspace of these crates under `crates/`, and two tools:
   library.
 - `crates/print/` — `borzoi-print`: an owned F# syntax tree, typed by the
   language version it targets, and a reference printer for it.
+- `crates/print-wire/` — `borzoi-print-wire`: that tree as bytes
+  (`docs/print-wire.md`), which is how a source generator hands one over.
 - `crates/sema/` — `borzoi-sema`: name resolution and type inference over the
   `borzoi-cst` AST, held to FCS.
 - `crates/lsp/` — `borzoi` (the package id is just `borzoi`, *not*
@@ -127,7 +129,7 @@ A survivor is killed with a test where one belongs; only a mutant no test
 
 `cst`, `sema`, `assembly`, `nuget`, `msbuild`, `print` and `lsp` each have exactly one
 integration-test target, `tests/all/main.rs`, whose submodules are the case
-groups. One binary links once per change, starts what its groups share (a
+groups. (`print-wire` has none: its tests are `cst`'s.) One binary links once per change, starts what its groups share (a
 resident oracle, a built tool) once rather than once per group, and runs every
 group's cases side by side, where `cargo test` would run separate binaries one
 after another.
