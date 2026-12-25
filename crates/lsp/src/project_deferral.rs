@@ -35,12 +35,13 @@
 //! Everything in this module is pure: the caller does the IO, the dedup and the
 //! sending.
 
+use crate::restore_record::RestoreDoubt;
 use borzoi_msbuild::{
-    CompileConditionReason, CompileConditionUncertainty, CompileItemUncertaintyCause,
+    Arrangement, CompileConditionReason, CompileConditionUncertainty, CompileItemUncertaintyCause,
     CompileItemUncertaintyCauseKind, DefineConstantsUncertaintyCause,
-    DefineConstantsUncertaintyCauseKind, DiagnosticKind, DiagnosticOrigin, ImplicitImportKind,
-    ImportFailReason, ParsedProject, RejectionCause, ResolvedItem,
-    StructuralCompileItemUncertainty, UnloadableImport, UntrustedCause,
+    DefineConstantsUncertaintyCauseKind, DiagnosticKind, DiagnosticOrigin, FrameworkDefinesUnknown,
+    ImplicitImportKind, ImportFailReason, ParsedProject, ProjectArrangement, RejectionCause,
+    ResolvedItem, StructuralCompileItemUncertainty, UnloadableImport, UntrustedCause,
 };
 use borzoi_verdict::Verdict;
 use std::collections::HashSet;
@@ -106,10 +107,25 @@ pub enum ProjectEvaluation<'a> {
 pub enum DefinesUnknown<'a> {
     /// The evaluator does not commit to them, for these causes (never none).
     Evaluation(&'a [DefineConstantsUncertaintyCause]),
+    /// The build defines every symbol in `retained`, but the SDK's targets may
+    /// add more ([`borzoi_msbuild::DefineConstantsUnknown::Incomplete`]).
+    Incomplete {
+        /// The symbols the build is known to define.
+        retained: &'a [String],
+        /// Why the rest are not known.
+        cause: &'a FrameworkDefinesUnknown,
+    },
     /// The evaluation served is pass 1, kept in place of an inner build the
     /// LSP did not serve (`workspace::ServedBuild::Discarded`): its defines
     /// are not the served build's.
     InnerBuildDiscarded,
+    /// The evaluation is of one of the frameworks the project's `TargetFrameworks`
+    /// names (`workspace::ServedBuild::Inner`). The build that starts one for each
+    /// is not modelled, and may have the compiler handed other symbols.
+    SeveralFrameworks,
+    /// The project may not be restored as it stands, so a build may have packages
+    /// add to it that the evaluation does not see, or not have some it does.
+    NotRestored(&'a RestoreDoubt),
 }
 
 /// Why the LSP does not take the served evaluation's `<ProjectReference>`
@@ -730,9 +746,24 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
     // defines itself and holds the reference list `Uncertain`. Both served
     // verdicts then carry the evaluator's doubt, not the discard, and the
     // clauses state only the evaluator's causes.
-    let define_causes: &[DefineConstantsUncertaintyCause] = match defines {
-        Verdict::Unknown(DefinesUnknown::Evaluation(causes)) => causes,
-        Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded) | Verdict::Certain(_) => &[],
+    let define_causes = || -> Vec<String> {
+        match defines {
+            Verdict::Unknown(DefinesUnknown::Evaluation(causes)) => {
+                causes.iter().map(render_define_cause).collect()
+            }
+            Verdict::Unknown(DefinesUnknown::Incomplete { cause, .. }) => {
+                vec![render_framework_defines_unknown(cause)]
+            }
+            Verdict::Unknown(DefinesUnknown::SeveralFrameworks) => {
+                vec![SEVERAL_FRAMEWORKS.to_string()]
+            }
+            Verdict::Unknown(DefinesUnknown::NotRestored(doubt)) => {
+                vec![render_restore_doubt(doubt)]
+            }
+            Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded) | Verdict::Certain(_) => {
+                Vec::new()
+            }
+        }
     };
 
     if fold_declined_on_evaluation {
@@ -756,7 +787,7 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
                         .iter()
                         .map(render_compile_cause),
                 )
-                .chain(define_causes.iter().map(render_define_cause)),
+                .chain(define_causes()),
         );
         out.push(Deferral::new(
             DeferredCapability::ProjectFold,
@@ -772,13 +803,13 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
         // deferral — the user does not care which stage declined. A file that
         // asks about an undecided symbol was refused for the defines' causes.
         let why = match fold {
-            FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { .. }) => define_causes,
-            _ => &[],
+            FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { .. }) => define_causes(),
+            _ => Vec::new(),
         };
         out.push(Deferral::new(
             DeferredCapability::ProjectFold,
             DeclineStage::Fold,
-            std::iter::once(cause).chain(why.iter().map(render_define_cause)),
+            std::iter::once(cause).chain(why),
         ));
     }
 
@@ -1361,7 +1392,136 @@ fn render_compile_cause(cause: &CompileItemUncertaintyCause) -> String {
     with_origin(text, &cause.origin)
 }
 
+fn render_framework_defines_unknown(cause: &FrameworkDefinesUnknown) -> String {
+    let why = match cause {
+        FrameworkDefinesUnknown::TargetPlatform => {
+            "the project targets a platform, and I don't model the symbols the SDK adds for one"
+                .to_string()
+        }
+        FrameworkDefinesUnknown::OlderSdk => {
+            "I only work out the framework symbols that SDK 10 and later add".to_string()
+        }
+        FrameworkDefinesUnknown::CompileOrder => {
+            "the project may compile, or run another of the SDK's build steps, before the SDK \
+             adds its framework symbols"
+                .to_string()
+        }
+        FrameworkDefinesUnknown::Arrangement(arrangement) => render_arrangement(arrangement),
+        FrameworkDefinesUnknown::Input { name } => format!(
+            "the SDK works its framework symbols out from `{name}`, whose value I can't be sure of"
+        ),
+    };
+    format!("some `#if` symbols may be missing: {why}")
+}
+
+fn render_arrangement(arrangement: &ProjectArrangement) -> String {
+    let does = match &arrangement.what {
+        Arrangement::ImportsOfSdk => "imports the SDK's files in an order of its own".to_string(),
+        Arrangement::InitialTargets => "names `InitialTargets`".to_string(),
+        Arrangement::OrderProperty { name } => {
+            format!("may set `{name}`, by which the SDK orders its build steps")
+        }
+        Arrangement::ReplacesTarget { name } => {
+            format!("replaces the SDK's build step `{name}`")
+        }
+        Arrangement::EarlyTarget { name } => format!(
+            "has a build step, `{name}`, that may run before the SDK adds its framework symbols \
+             and does more than set properties and items"
+        ),
+    };
+    let file = arrangement.file.display();
+    format!("`{file}` {does}, so I can't be sure of the order of the build")
+}
+
+fn render_restore_doubt(doubt: &RestoreDoubt) -> String {
+    let ending = "; `dotnet restore` may put that right";
+    let (why, ending) = match doubt {
+        RestoreDoubt::Missing { of, file } if of == file => {
+            (format!("`{}` is not restored", of.display()), ending)
+        }
+        RestoreDoubt::Missing { of, file } => (
+            format!(
+                "`{}` is not restored: there is no `{}`",
+                of.display(),
+                file.display()
+            ),
+            ending,
+        ),
+        RestoreDoubt::Failed { of } => (
+            format!("the last restore of `{}` failed", of.display()),
+            ending,
+        ),
+        RestoreDoubt::Elsewhere { of } => (
+            format!(
+                "the last restore beside `{}` was of another project",
+                of.display()
+            ),
+            ending,
+        ),
+        RestoreDoubt::Framework { of } => (
+            format!(
+                "`{}` was last restored for other target frameworks",
+                of.display()
+            ),
+            ending,
+        ),
+        RestoreDoubt::Package { of, id } => (
+            format!(
+                "`{}` was last restored with another version of the package `{id}`, with other \
+                 assets of it, or without it",
+                of.display()
+            ),
+            ending,
+        ),
+        RestoreDoubt::Reference { of, to } => (
+            format!(
+                "`{}` was last restored without its present reference to `{}`, or with one it no \
+                 longer has",
+                of.display(),
+                to.display()
+            ),
+            ending,
+        ),
+        RestoreDoubt::PackageFile { of, file } => (
+            format!(
+                "`{}` has a package whose `{}` is missing",
+                of.display(),
+                file.display()
+            ),
+            ending,
+        ),
+        RestoreDoubt::Unreadable { of, file } => (
+            format!(
+                "I can't tell from `{}` whether `{}` is restored",
+                file.display(),
+                of.display()
+            ),
+            "",
+        ),
+        RestoreDoubt::Unknown { of } => (
+            format!(
+                "I'm not sure what packages and projects `{}` references, so can't tell whether \
+                 it is restored",
+                of.display()
+            ),
+            "",
+        ),
+    };
+    format!("a package may add or take away `#if` symbols: {why}{ending}")
+}
+
+const SEVERAL_FRAMEWORKS: &str = "I don't work out the `#if` symbols of a project that sets \
+     `TargetFrameworks`";
+
 fn render_define_cause(cause: &DefineConstantsUncertaintyCause) -> String {
+    use DefineConstantsUncertaintyCauseKind as Kind;
+    // These name their file themselves.
+    let origin = match &cause.kind {
+        Kind::DefineInputInTarget { .. } | Kind::CompilerRunOutsideSdk { .. } => {
+            &DiagnosticOrigin::Buffer
+        }
+        _ => &cause.origin,
+    };
     let why = match &cause.kind {
         DefineConstantsUncertaintyCauseKind::Diagnostic(kind) => render_diagnostic_kind(kind),
         DefineConstantsUncertaintyCauseKind::HiddenContent(hidden) => format!(
@@ -1373,11 +1533,30 @@ fn render_define_cause(cause: &DefineConstantsUncertaintyCause) -> String {
              `DefineConstants` in a build step I don't run"
                 .to_string()
         }
+        DefineConstantsUncertaintyCauseKind::DefineTargetsUnread => {
+            "I don't know what this SDK's build adds to `DefineConstants` for the target framework"
+                .to_string()
+        }
+        DefineConstantsUncertaintyCauseKind::DefineTargetsMissing => {
+            "I don't find the build steps by which the SDK adds to `DefineConstants` (does the \
+             project set `TargetFrameworks`?)"
+                .to_string()
+        }
+        DefineConstantsUncertaintyCauseKind::DefineInputInTarget { name, file } => format!(
+            "a build step in `{}` may change `{name}`, which the SDK's own \
+             `DefineConstants` steps use",
+            file.display()
+        ),
+        DefineConstantsUncertaintyCauseKind::CompilerRunOutsideSdk { file } => format!(
+            "a build step in `{}` runs the F# compiler itself, with symbols of its own",
+            file.display()
+        ),
+        DefineConstantsUncertaintyCauseKind::ResponseFile { path } => format!(
+            "`dotnet build` takes more options from `{}`, which I don't read",
+            path.display()
+        ),
     };
-    with_origin(
-        format!("the `#if` symbols may be wrong: {why}"),
-        &cause.origin,
-    )
+    with_origin(format!("the `#if` symbols may be wrong: {why}"), origin)
 }
 
 pub(crate) fn render_structural(structural: &StructuralCompileItemUncertainty) -> String {

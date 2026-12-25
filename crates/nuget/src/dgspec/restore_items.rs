@@ -584,20 +584,24 @@ const FLAG_NAMES: [(&str, u8); 7] = [
 const ALL_FLAGS: u8 = 127;
 const DEFAULT_SUPPRESS_PARENT: u8 = 4 | 16 | 32;
 
+fn include_flags(item: &Item, name: &'static str, default: u8) -> Result<u8> {
+    flags_of(item.get(name), default).ok_or_else(|| item.decline(name, "a non-ASCII flag"))
+}
+
 /// `MSBuildRestoreUtility.GetIncludeFlags`: split on `;`, and if anything is
 /// left, the union of the flags each piece names (`LibraryIncludeFlagUtils.GetFlags`,
 /// which lower-cases with `ToLowerInvariant` and ignores what it does not
-/// know); else `default`. A non-ASCII piece declines, since the invariant
+/// know); else `default`. `None` for a non-ASCII piece, since the invariant
 /// lower-casing folds some (`İ`) onto ASCII letters.
-fn include_flags(item: &Item, name: &'static str, default: u8) -> Result<u8> {
-    let pieces = split(item.get(name), &[';']);
+pub(super) fn flags_of(value: Option<&str>, default: u8) -> Option<u8> {
+    let pieces = split(value, &[';']);
     if pieces.is_empty() {
-        return Ok(default);
+        return Some(default);
     }
     let mut flags = 0;
     for piece in pieces {
         if !piece.is_ascii() {
-            return Err(item.decline(name, "a non-ASCII flag"));
+            return None;
         }
         let piece = piece.to_ascii_lowercase();
         flags |= match piece.as_str() {
@@ -612,7 +616,7 @@ fn include_flags(item: &Item, name: &'static str, default: u8) -> Result<u8> {
             _ => 0,
         };
     }
-    Ok(flags)
+    Some(flags)
 }
 
 /// `LibraryIncludeFlags.ToString()`, which the writer uses for a
@@ -639,6 +643,20 @@ fn flags_friendly_string(flags: u8) -> String {
         ALL_FLAGS => "all".to_owned(),
         _ => flags_enum_string(flags).to_ascii_lowercase(),
     }
+}
+
+/// The flags that [`flags_enum_string`] or [`flags_friendly_string`] writes as `text`.
+pub(super) fn flags_written(text: &str) -> Option<u8> {
+    let named = |name: &str| match name {
+        name if name.eq_ignore_ascii_case("None") => Some(0),
+        name if name.eq_ignore_ascii_case("All") => Some(ALL_FLAGS),
+        name => FLAG_NAMES
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(name))
+            .map(|(_, bit)| *bit),
+    };
+    text.split(", ")
+        .try_fold(0, |flags, name| Some(flags | named(name)?))
 }
 
 // ---------------------------------------------------------------------------
@@ -2150,5 +2168,22 @@ impl Dependency<'_> {
         d.true_if("versionCentrallyManaged", self.version_centrally_managed);
         d.string_if_some("aliases", self.aliases);
         d
+    }
+}
+
+#[cfg(test)]
+mod flag_tests {
+    use super::*;
+
+    #[test]
+    fn a_written_set_of_flags_reads_back_as_itself() {
+        for flags in 0..=ALL_FLAGS {
+            for text in [flags_enum_string(flags), flags_friendly_string(flags)] {
+                assert_eq!(flags_written(&text), Some(flags), "{text}");
+            }
+        }
+        for text in ["", "Build,Compile", "Build; Compile", "Bild"] {
+            assert_eq!(flags_written(text), None, "{text}");
+        }
     }
 }

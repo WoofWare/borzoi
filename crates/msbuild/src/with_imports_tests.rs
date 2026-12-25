@@ -295,10 +295,12 @@ const COMMON_TARGETS_BLOCK: &str = r#"  <PropertyGroup>
 /// `Microsoft.Common.*` blocks that import `Directory.Build.props` and
 /// `.targets`, as a real SDK reaches them. A test whose subject is what
 /// those imports bring in names it with `<Project Sdk="Std">`, since a
-/// project with no SDK imports neither file. Laid out under `dir`, in a
-/// directory of its own (`std-sdk`); returns its resolution.
+/// project with no SDK imports neither file. Laid out as the .NET SDK is, in a
+/// directory of its own under `dir` (`dotnet`); returns its resolution. It has no
+/// target that adds to the define list, which is therefore never certain under it:
+/// a test of that list takes [`parse_file_std_with_define_targets`].
 fn write_standard_sdk(dir: &Path) -> SdkPaths {
-    let root = dir.join("std-sdk");
+    let root = dir.join("dotnet/sdk/10.0.100/Sdks/Std/Sdk");
     SdkPaths {
         props: write_at(
             &root,
@@ -312,6 +314,22 @@ fn write_standard_sdk(dir: &Path) -> SdkPaths {
         ),
         root,
     }
+}
+
+/// `project`, a document, with [`crate::test_support::DEFINE_TARGETS`]' after what it
+/// holds.
+fn with_define_targets(project: &str) -> String {
+    let inside = |text: &str| {
+        let text = text.trim();
+        if text.ends_with("/>") && text.matches('<').count() == 1 {
+            return String::new();
+        }
+        let text = text.strip_prefix("<Project>").expect("a bare <Project>");
+        let text = text.strip_suffix("</Project>").expect("one closed");
+        text.to_string()
+    };
+    let targets = inside(crate::test_support::DEFINE_TARGETS);
+    format!("<Project>{}{targets}</Project>", inside(project))
 }
 
 /// An `Sdk.props` holding only `Microsoft.Common.props`'s
@@ -341,6 +359,19 @@ fn parse_file_std_with_extras(
 /// beside the project and resolvable.
 fn parse_file_std(project_path: &Path) -> ParsedProject {
     parse_file_std_with_extras(project_path, HashMap::new())
+}
+
+/// [`parse_file_std`], where the SDK has the targets by which a .NET SDK adds to the
+/// define list ([`crate::test_support::DEFINE_TARGETS`]).
+fn parse_file_std_with_define_targets(project_path: &Path) -> ParsedProject {
+    let sdk = write_standard_sdk(project_path.parent().expect("a project has a directory"));
+    let targets =
+        crate::observed::host_fs::read_to_string(&sdk.targets).expect("the SDK was written");
+    std::fs::write(&sdk.targets, with_define_targets(&targets)).expect("it is written again");
+    parse_file_with_sdk(project_path, |name| match name {
+        "Std" => Ok(sdk.clone()),
+        _ => Err(SdkResolveError::NotFound),
+    })
 }
 
 /// Materialise a synthetic SDK with caller-supplied props/targets

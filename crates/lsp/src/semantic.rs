@@ -7102,9 +7102,9 @@ mod tests {
     }
 
     /// End to end (fsproj 3.3c): a multi-targeted project with a
-    /// `$(TargetFramework)`-gated define folds — before 3.3c the gate flipped
-    /// `define_constants_uncertain`, and `parses_for_project` refused the whole
-    /// project, dropping it to single-file fallback.
+    /// `$(TargetFramework)`-gated file folds under the first framework, but not
+    /// where a file asks about a symbol: the build that starts one for each may have
+    /// the compile handed others.
     #[test]
     fn multi_target_project_folds_under_first_declared_tfm() {
         let tmp = TempDir::new().unwrap();
@@ -7118,17 +7118,28 @@ mod tests {
               <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0'">
                 <DefineConstants>EIGHT</DefineConstants>
               </PropertyGroup>
-              <ItemGroup><Compile Include="A.fs" /></ItemGroup>
+              <ItemGroup>
+                <Compile Include="A.fs" />
+                <Compile Include="Ten.fs" Condition="'$(TargetFramework)' == 'net10.0'" />
+              </ItemGroup>
             </Project>"#,
         );
+        let file = tmp.path().join("A.fs");
         write(
-            &tmp.path().join("A.fs"),
+            &file,
             "#if EIGHT\nlet fromEight = 1\n#else\nlet fromTen = 2\n#endif\n",
         );
 
+        let docs = Vfs::new();
+        assert!(
+            SemanticState::new()
+                .parses_for_project(&proj, &mut Workspace::default(), &docs)
+                .is_none(),
+            "a file asks about a symbol that is not decided"
+        );
+        write(&file, "let x = 1\n");
         let mut ws = Workspace::default();
         let mut sema = SemanticState::new();
-        let docs = Vfs::new();
         assert!(
             sema.parses_for_project(&proj, &mut ws, &docs).is_some(),
             "multi-TFM project must fold under the chosen TFM"

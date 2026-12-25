@@ -256,11 +256,30 @@ impl LibraryIncludeFlags {
         self.0
     }
 
+    /// What a package or project reference's `IncludeAssets`, `ExcludeAssets` or
+    /// `PrivateAssets` says (`MSBuildRestoreUtility.GetIncludeFlags`): `default`
+    /// where it lists nothing, and `None` where it holds text whose reading here
+    /// may not be NuGet's.
+    pub fn of_metadata(
+        value: Option<&str>,
+        default: LibraryIncludeFlags,
+    ) -> Option<LibraryIncludeFlags> {
+        restore_items::flags_of(value, default.0).map(LibraryIncludeFlags)
+    }
+
+    /// The flags that `text` is NuGet's own writing of (`LibraryIncludeFlags.ToString`,
+    /// or `GetFlagString`, in lowercase), as a record of a restore has them. NuGet reads
+    /// `BuildTransitive` back as `Build` too, whether it wrote that or not
+    /// ([`parse_dgspec`]); this does not.
+    pub fn of_record(text: &str) -> Option<LibraryIncludeFlags> {
+        restore_items::flags_written(text).map(LibraryIncludeFlags)
+    }
+
     fn union(self, other: LibraryIncludeFlags) -> LibraryIncludeFlags {
         LibraryIncludeFlags(self.0 | other.0)
     }
 
-    fn without(self, other: LibraryIncludeFlags) -> LibraryIncludeFlags {
+    pub fn without(self, other: LibraryIncludeFlags) -> LibraryIncludeFlags {
         LibraryIncludeFlags(self.0 & !other.0)
     }
 

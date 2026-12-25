@@ -144,6 +144,16 @@ pub(super) enum CurrentFile {
     },
 }
 
+impl CurrentFile {
+    /// The file's path, `entry` being the entry project's.
+    pub(super) fn path<'a>(&'a self, entry: &'a Path) -> &'a Path {
+        match self {
+            CurrentFile::Entry => entry,
+            CurrentFile::Imported { path, .. } => path,
+        }
+    }
+}
+
 /// An imported file whose document is kept so its deferred `<ItemGroup>`s
 /// can be replayed in the item pass: the document the property pass walked,
 /// so every node id and byte range a deferred group recorded names the same
@@ -2474,6 +2484,12 @@ fn walk_package_reference(node: Node<'_, '_>, state: &mut State<'_>) {
         }
     }
     let (include, update) = (attribute(node, "Include"), attribute(node, "Update"));
+    if include
+        .as_deref()
+        .is_some_and(|include| copies_no_global_reference(include, state))
+    {
+        return;
+    }
     let (op, target) = if let Some(inc) = include.as_deref() {
         (PackageRefOp::Include, inc)
     } else if let Some(upd) = update.as_deref() {
@@ -2943,6 +2959,9 @@ fn walk_package_version(node: Node<'_, '_>, state: &mut State<'_>) {
             return;
         }
     }
+    if attribute(node, "Include").is_some_and(|it| copies_no_global_reference(&it, state)) {
+        return;
+    }
     note_cpm_item_uncertain(
         PackageReferenceUncertaintyCauseKind::PackageVersion,
         node,
@@ -3065,6 +3084,22 @@ fn walk_global_package_reference(node: Node<'_, '_>, state: &mut State<'_>) {
     if state.global_package_references.len() > global_count_before {
         state.mark_untracked_item_list("GlobalPackageReference");
     }
+}
+
+/// Whether an `Include` copies the `GlobalPackageReference` items and there are none,
+/// so that the element adds nothing. `NuGet.targets` copies them so in every project
+/// with central versions, and most have none.
+///
+/// Where there may be one the walk does not hold, a cause that nothing discharges says
+/// so already, or is recorded where the walk went opaque.
+fn copies_no_global_reference(include: &str, state: &State<'_>) -> bool {
+    exact_item_list_reference(include.trim()).is_some_and(|item_type| {
+        item_type.eq_ignore_ascii_case("GlobalPackageReference")
+            && state.global_package_references.is_empty()
+            && !state.untracked_item_lists.contains(&item_key(item_type))
+            && !state.tainted_item_lists.contains(&item_key(item_type))
+            && state.walk_opaque.is_none()
+    })
 }
 
 /// A CPM item is a conservative uncertainty wherever it appears — SDK files

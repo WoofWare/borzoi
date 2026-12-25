@@ -26,8 +26,8 @@ fn pairs(diags: &[Diagnostic]) -> Vec<(ImplicitImportKind, PathBuf)> {
 
 /// A `MSBuild.rsp` beside MSBuild, else one beside the project, else the
 /// nearest `Directory.Build.rsp` from the project's directory up, as MSBuild's
-/// command line finds them; none is `Absent`, and a path without a root, or no
-/// MSBuild directory, is never probed.
+/// command line finds them; none is `Absent`, or `Unread` where MSBuild's
+/// directory is not known, and a path without a root is never probed.
 #[test]
 fn the_nearest_auto_response_file_is_found() {
     use super::find_auto_response_file;
@@ -60,8 +60,14 @@ fn the_nearest_auto_response_file_is_found() {
         "MSBuild reads the one beside itself first"
     );
     assert_eq!(find(Path::new("Demo.fsproj")), AutoResponseFile::Unread);
+    let unknown = |project: &Path| find_auto_response_file(project, None, &Observer::new());
     assert_eq!(
-        find_auto_response_file(&project, None, &Observer::new()),
+        unknown(&project),
+        AutoResponseFile::Present(project.parent().unwrap().join("MSBuild.rsp"))
+    );
+    fs::remove_file(tmp.path().join("Directory.Build.rsp")).unwrap();
+    assert_eq!(
+        unknown(&tmp.path().join("Demo.fsproj")),
         AutoResponseFile::Unread
     );
 }
