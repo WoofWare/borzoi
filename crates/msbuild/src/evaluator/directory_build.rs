@@ -76,8 +76,10 @@
 //!   replayed in the item pass, and every facet they reach is withdrawn:
 //!   Compile and packages always, `<ProjectReference>` when the file declares
 //!   or defines one.
-//! - `protected`, `depth`, `import_site_span`, `current_file`,
-//!   `in_sdk_subtree`, `enclosing_condition_stale`: restored per frame.
+//! - `depth`, `import_site_span`, `current_file`, `in_sdk_subtree`,
+//!   `enclosing_condition_stale`: restored per frame.
+//! - `protected`: a root reached in doubt takes no name out of it
+//!   ([`super::opt_out_globals`]).
 //! - `diagnostics`, `diagnostic_roots`, the `*_uncertain` flags and their
 //!   causes, `walk_opaque`: only add doubt.
 //! - `walked_files`, `walked_directory_packages_props_import`: read only by the
@@ -683,7 +685,7 @@ pub(super) fn within_followed_import<T>(
 }
 
 /// Record `root` against `name`, leaving its value alone.
-fn unpin(name: &str, root: &UnpinnedRoot, state: &mut State<'_>) {
+pub(super) fn unpin(name: &str, root: &UnpinnedRoot, state: &mut State<'_>) {
     state.apply_property_provenance(
         name,
         PropertyProvenance {
