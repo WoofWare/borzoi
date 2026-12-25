@@ -103,9 +103,12 @@ impl Nest {
 fn nests() -> Vec<Nest> {
     let steps = steps();
     // A list whose body is one expression statement is no comprehension, so the
-    // way back is never through one.
+    // way back is never through one. Nor is it through a binding's attributes,
+    // which one in an expression has none of (`LocalBindings`).
     let (expression, _) = SCHEMA.variant("Stmt", "Expr");
-    let back = |s: Step| (s.from, s.variant) != ("Stmt", Some(expression));
+    let back = |s: Step| {
+        (s.from, s.variant) != ("Stmt", Some(expression)) && s.name() != BINDING_ATTRIBUTES
+    };
     steps
         .iter()
         .filter_map(|&step| {
@@ -120,15 +123,10 @@ fn nests() -> Vec<Nest> {
         .collect()
 }
 
-/// The ways through an attribute. Only a binding in an expression could take one
-/// back to where it started, and that has none (`LocalBindings`), so a wire of
-/// one is refused at its innermost binding.
-const THROUGH_AN_ATTRIBUTE: &[&str] = &[
-    "Attribute.args",
-    "AttributeArgs.List.args",
-    "AttributeArgs.Value.expr",
-    "Binding.attributes",
-];
+/// The one step on no way that a tree takes: only a binding in an expression
+/// could lead back to it, and that has no attributes (`LocalBindings`), so its
+/// wire is refused at the innermost binding.
+const BINDING_ATTRIBUTES: &str = "Binding.attributes";
 
 const CHILD: &str = "print_roundtrip::wire::bounds::probe_child";
 const CASE_VAR: &str = "BORZOI_PRINT_WIRE_CASE";
@@ -141,7 +139,7 @@ fn walk(nest: &Nest) {
         Err(error) => {
             let refused = Why::Refused(Refusal::Unexplained(Constructor::LocalBindings));
             assert!(
-                error.why == refused && THROUGH_AN_ATTRIBUTE.contains(&nest.name.as_str()),
+                error.why == refused && nest.name == BINDING_ATTRIBUTES,
                 "{} is refused: {:?}",
                 nest.name,
                 error.why
@@ -149,11 +147,7 @@ fn walk(nest: &Nest) {
             return;
         }
     };
-    assert!(
-        !THROUGH_AN_ATTRIBUTE.contains(&nest.name.as_str()),
-        "{} is taken",
-        nest.name
-    );
+    assert!(nest.name != BINDING_ATTRIBUTES, "{} is taken", nest.name);
     assert_eq!(rewritten(&file).as_deref(), Ok(bytes.as_slice()));
     assert!(file.print().len() > MAX_DEPTH / 4);
     let copy = file.clone();
