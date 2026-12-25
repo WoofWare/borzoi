@@ -1,0 +1,49 @@
+{
+  "observation_schema_version": 1,
+  "series": "v1-142fe4e6a0b1-4a762b5ee0d8",
+  "repository": "WoofWare/borzoi",
+  "commit": "8d072e9ab2394c03eb781906f5247eff4b807341",
+  "measured_at": "2026-12-25T10:47:19Z",
+  "workflow": {
+    "run_id": 51771037733,
+    "run_number": 866,
+    "run_attempt": 1,
+    "url": "https://github.com/WoofWare/borzoi/actions/runs/51771037733"
+  },
+  "corpus": {
+    "source": "dotnet/fsharp",
+    "revision": "142fe4e6a0b1cbef6f8e18e473e03b9137644cc0"
+  },
+  "flake_lock_hash": "e9f5235a82409bf7c0090ca75b8f872dc11c76397434dbb5ffb29d4eecae8781",
+  "generator": {
+    "schema_version": 1,
+    "measurement": "parser-divergence",
+    "configuration": {
+      "corpus": "fsharp-src",
+      "defines": [
+        "COMPILED",
+        "EDITING"
+      ],
+      "file_extensions": [
+        "fs",
+        "fsi"
+      ]
+    },
+    "statistics": {
+      "ast_divergences": 0,
+      "both_reject": 647,
+      "fcs_unmodeled": 0,
+      "match_rate": {
+        "basis_points": 8840,
+        "matched": 5286,
+        "seen": 5979
+      },
+      "matches": 5286,
+      "other": 13,
+      "our_panics": 0,
+      "records": 5979,
+      "we_accept_fcs_rejects": 21,
+      "we_reject_fcs_accepts": 12
+    }
+  }
+}
