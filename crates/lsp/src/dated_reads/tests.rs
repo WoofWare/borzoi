@@ -1,10 +1,9 @@
-use std::path::PathBuf;
-
-use borzoi_msbuild::observed::{self as msbuild_observed, EntryKind, Observation, Read};
+use borzoi_msbuild::observed as msbuild_observed;
 use proptest::prelude::*;
 
 use super::*;
 use crate::observed::HostDisk;
+use crate::read_checks::Basis;
 
 /// One step of a generated program over read sets. An index picks among the
 /// observers, or the finished sets, held when the step runs.
@@ -28,8 +27,7 @@ enum Step {
     Finish(usize),
     /// Two finished sets become one.
     Union(usize, usize),
-    /// A finished set is confirmed, by a check that holds or one that does
-    /// not.
+    /// A finished set is confirmed, one of its reads having moved or none.
     Confirm(usize, bool),
 }
 
@@ -85,16 +83,30 @@ impl Model {
     }
 }
 
+/// `reads` with `checker`'s checks of them, the first `exempt` exempt.
+fn checked(reads: DatedReads, checker: &ReadChecks<HostDisk>, exempt: usize) -> CheckedReads {
+    let epoch = reads.began().epoch_in(checker);
+    let mut checks: Vec<Check> = reads
+        .reads()
+        .reads()
+        .iter()
+        .map(|read| checker.check(read, epoch, Basis::Content))
+        .collect();
+    let confirmed = checks.split_off(exempt);
+    CheckedReads::new(reads, checker, (confirmed, checks))
+}
+
 proptest! {
     /// Whatever a program does with observers and read sets, no set is dated
     /// later than any read in it; and none is dated earlier than the
     /// earliest of the dates its reads began by.
     #[test]
     fn no_read_set_is_dated_after_its_reads(steps in prop::collection::vec(step(), 1..60)) {
+        let tmp = tempfile::TempDir::new().unwrap();
         let mut checker = ReadChecks::<HostDisk>::default();
         let mut clock = 0;
         let mut paths = 0..;
-        let mut path = || PathBuf::from(format!("/borzoi-absent/{}", paths.next().unwrap()));
+        let mut path = || tmp.path().join(format!("{}", paths.next().unwrap()));
         let mut observers: Vec<(DatedObserver, Model)> = Vec::new();
         let mut sets: Vec<(DatedReads, Model)> = Vec::new();
         for step in steps {
@@ -143,15 +155,20 @@ proptest! {
                     let (set, model) = sets.remove(a.min(b));
                     sets.push((set.union(other), model.joined(joined)));
                 }
-                Step::Confirm(of, holds) if of < sets.len() => {
+                Step::Confirm(of, holds)
+                    if of < sets.len() && (holds || !sets[of].0.reads().is_empty()) =>
+                {
                     let (set, model) = &mut sets[of];
-                    let (path, moved) = (path(), Observation::Kind(Ok(EntryKind::File)));
-                    let observation = match holds {
-                        true => HostDisk.answer(&path, &moved),
-                        false => moved,
-                    };
-                    let check = Check::new(Read { path, observation });
-                    prop_assert_eq!(set.confirm(&checker, [&check]), holds);
+                    let mut checked = checked(set.clone(), &checker, 0);
+                    let moved = (!holds).then(|| set.reads().reads()[0].path.clone());
+                    if let Some(moved) = &moved {
+                        std::fs::write(moved, "").unwrap();
+                    }
+                    prop_assert_eq!(checked.confirm(&checker, false), holds);
+                    if let Some(moved) = &moved {
+                        std::fs::remove_file(moved).unwrap();
+                    }
+                    *set = checked.reads().clone();
                     if holds {
                         model.began = now;
                         model.reads.fill((now.0, clock));
@@ -189,4 +206,84 @@ fn sets_dated_by_two_checkers_are_not_joined() {
         ReadsBegan::now(&checker).observer().finish().0
     });
     let _ = one.union(other);
+}
+
+/// Two absent files read through an observer of `checker`'s.
+fn two_absences(checker: &ReadChecks<HostDisk>, dir: &std::path::Path) -> DatedReads {
+    let observer = ReadsBegan::now(checker).observer();
+    for name in ["a", "b"] {
+        assert!(!msbuild_observed::exists(
+            observer.observer(),
+            &dir.join(name)
+        ));
+    }
+    observer.finish().0
+}
+
+/// An exempt read is confirmed after an event, and only then.
+#[test]
+fn an_exempt_read_is_confirmed_after_an_event() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let checker = ReadChecks::<HostDisk>::default();
+    let reads = two_absences(&checker, tmp.path());
+    let began = reads.began();
+    let mut checked = checked(reads, &checker, 1);
+    std::fs::write(tmp.path().join("a"), "").unwrap();
+    drop(checker.event());
+    assert!(!checked.confirm(&checker, true));
+    assert_eq!(checked.reads().began(), began, "a set that moved is as old");
+    assert!(checked.confirm(&checker, false));
+    assert_eq!(checked.reads().began(), ReadsBegan::now(&checker));
+}
+
+/// A set is not kept with fewer checks than it has reads, or with another
+/// read's.
+#[test]
+fn a_set_is_kept_only_with_its_own_checks() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let checker = ReadChecks::<HostDisk>::default();
+    let reads = two_absences(&checker, tmp.path());
+    let epoch = checker.epoch();
+    let check = |read: &msbuild_observed::Read| checker.check(read, epoch, Basis::Content);
+    let [a, b] = reads.reads().reads() else {
+        panic!("two reads: {reads:?}")
+    };
+    let elsewhere = msbuild_observed::Read {
+        path: tmp.path().join("elsewhere"),
+        ..a.clone()
+    };
+    for (confirmed, exempt, kept) in [
+        (vec![a, b], vec![], true),
+        (vec![b, &elsewhere], vec![a], true),
+        (vec![], vec![a, b], true),
+        (vec![], vec![], false),
+        (vec![a], vec![], false),
+        (vec![b], vec![], false),
+        (vec![&elsewhere, b], vec![], false),
+    ] {
+        let checks =
+            [&confirmed, &exempt].map(|half| half.iter().map(|read| check(read)).collect());
+        let [confirmed_checks, exempt_checks] = checks;
+        let new = std::panic::AssertUnwindSafe(|| {
+            CheckedReads::new(reads.clone(), &checker, (confirmed_checks, exempt_checks));
+        });
+        let _silence = borzoi_oracle_harness::panic_silence::silence_panics_here();
+        assert_eq!(
+            std::panic::catch_unwind(new).is_ok(),
+            kept,
+            "{confirmed:?} {exempt:?}"
+        );
+    }
+}
+
+/// Another checker's confirmation would date the set by its own count.
+#[test]
+#[should_panic(expected = "reads dated by one checker were checked by another")]
+fn a_set_is_confirmed_only_by_the_checker_that_dated_it() {
+    let (one, other) = (
+        ReadChecks::<HostDisk>::default(),
+        ReadChecks::<HostDisk>::default(),
+    );
+    let reads = ReadsBegan::now(&one).observer().finish().0;
+    CheckedReads::new(reads, &one, (Vec::new(), Vec::new())).confirm(&other, false);
 }

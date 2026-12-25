@@ -8546,12 +8546,17 @@ mod tests {
         std::fs::create_dir_all(project.parent().unwrap()).unwrap();
         let mut ws = Workspace::default();
         let mut state = SemanticState::new();
+        let mut clock = i128::MAX / 2;
+        let mut generation = |ws: &mut Workspace| {
+            clock += 1;
+            ws.begin_generation(crate::vfs::Nanos(clock));
+        };
         for (at, text) in ["<Project />", "<Project><!-- rewritten --></Project>"]
             .into_iter()
             .enumerate()
         {
             std::fs::write(&project, text).unwrap();
-            ws.begin_generation(crate::vfs::Nanos(i128::MAX / 2 + at as i128));
+            generation(&mut ws);
             let before = ws.epoch();
             let (root, root_reads) = ws.dotnet_root_and_reads_for_project(&project);
             assert!(
@@ -8562,6 +8567,15 @@ mod tests {
             );
             ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
             assert!(ws.epoch() > before, "precondition");
+            // The entry's evaluation, which the resolution's graph walk
+            // reads, is confirmed after the event, so the probe's reads alone
+            // are from before it.
+            ws.end_generation();
+            generation(&mut ws);
+            assert!(ws.project(&project).is_some());
+            let walk = ws.reads_begin();
+            ws.project_graph(&project, &walk);
+            assert!(walk.began().epoch() > before, "precondition");
             never_superseded(state.cached_assembly_env(
                 &project,
                 root.as_deref(),
