@@ -269,7 +269,10 @@
 //! the expected type down ([`Expected`]) and each form relates it there
 //! ([`Gen::relate`]): `g (singleton y)` with `g : obj list -> int` relates
 //! `'T list` to `obj list` before `y` is checked, so `y : string` coerces to
-//! `obj` where checking `singleton y` first would fail. An expected type FCS
+//! `obj` where checking `singleton y` first would fail. The expected type
+//! comes with whether FCS lets the expression convert to it ([`Relation`]),
+//! which decides whether a tuple or a union case that is not of that type has
+//! its parts checked. An expected type FCS
 //! knows and inference does not — a method argument's, which FCS may relate to
 //! the parameter of the one overload the arity leaves
 //! (`UnifyUniqueOverloading`) before anything inside the argument — is
@@ -934,6 +937,10 @@ pub enum Incomplete {
     /// A form FCS checks the inside of only where the type expected of it
     /// fits, met where inference cannot tell whether it does.
     UndecidedInside,
+    /// A union case applied where its type may convert to the expected one,
+    /// which is not its own: FCS checks its fields only if it does convert,
+    /// which is not modelled.
+    CaseConversion,
     /// A `while` loop: its `unit` type is not modelled.
     While,
     /// An `if` without a final `else`, whose result is `unit`.

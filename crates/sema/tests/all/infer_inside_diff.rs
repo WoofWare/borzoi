@@ -67,6 +67,8 @@ enum Expects {
     /// A tuple of two.
     Pair,
     Unit,
+    /// Another inference knows, to which a form may convert.
+    Convertible,
     /// Another, or one inference does not know.
     Other,
     /// Of a form alone: FCS checks nothing inside it, whatever is expected.
@@ -77,9 +79,9 @@ enum Expects {
 const PLACES: [(&str, Expects); 31] = [
     ("let v = {F}", Expects::Nothing),
     ("let v = ({F}, 1)", Expects::Nothing),
-    ("let v = (if b then 1 else {F})", Expects::Other),
-    ("let v = (if b then \"q\" else {F})", Expects::Other),
-    ("let v = (if b then box 1 else {F})", Expects::Other),
+    ("let v = (if b then 1 else {F})", Expects::Convertible),
+    ("let v = (if b then \"q\" else {F})", Expects::Convertible),
+    ("let v = (if b then box 1 else {F})", Expects::Convertible),
     ("let v = (if b then mono else {F})", Expects::Function),
     ("let v = (if b then B else {F})", Expects::Case),
     ("let v = (if b then (1, 2) else {F})", Expects::Pair),
@@ -118,10 +120,23 @@ struct Form {
     text: &'static str,
     /// The expected type it fits, besides none.
     fits: Expects,
+    /// Whether it is a tuple with the member straight in an element.
+    tuple: bool,
 }
 
 const fn form(text: &'static str, fits: Expects) -> Form {
-    Form { text, fits }
+    Form {
+        text,
+        fits,
+        tuple: false,
+    }
+}
+
+const fn tuple(text: &'static str, fits: Expects) -> Form {
+    Form {
+        tuple: true,
+        ..form(text, fits)
+    }
 }
 
 const FORMS: [Form; 24] = [
@@ -134,8 +149,8 @@ const FORMS: [Form; 24] = [
     form("(fun y z -> {I})", Expects::Other),
     form("A ({I})", Expects::Case),
     form("Some ({I})", Expects::Option),
-    form("(1, {I})", Expects::Pair),
-    form("({I}, 1, 2)", Expects::Other),
+    tuple("(1, {I})", Expects::Pair),
+    tuple("({I}, 1, 2)", Expects::Other),
     form("(1, (fun z -> {I}))", Expects::Other),
     form("(1, A ({I}))", Expects::Other),
     form("(if c then ignore ({I}))", Expects::Unit),
@@ -164,6 +179,8 @@ impl Form {
     fn must_publish(&self, expects: Expects) -> bool {
         match expects {
             Expects::Nothing => !matches!(self.fits, Expects::Unit | Expects::Never),
+            // A tuple has its elements checked, whatever they are.
+            Expects::Convertible => self.tuple,
             Expects::Other => false,
             _ => self.fits == expects,
         }
@@ -220,6 +237,112 @@ const FOUND: [&str; 5] = [
 /// How many functions a file holds.
 const PER_FILE: usize = 40;
 
+/// A kind of answer inference publishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Kind {
+    /// An expression's type.
+    Type,
+    /// A binder's type.
+    Binder,
+    /// The member an access resolves to, as `Type.Member`.
+    Member,
+    /// The type of a member access's receiver, at the dot.
+    Receiver,
+}
+
+/// One answer inference published.
+#[derive(Debug, Clone)]
+pub(crate) struct Answer {
+    pub(crate) kind: Kind,
+    /// Where: the half-open byte range it is keyed by.
+    pub(crate) at: (usize, usize),
+    pub(crate) says: String,
+    /// What FCS has there, where that is something else.
+    pub(crate) wrong: Option<String>,
+}
+
+/// Every answer inference publishes for `source`, each held to FCS, and FCS's
+/// types.
+pub(crate) fn answers(source: &str) -> (Vec<Answer>, GradedDumps) {
+    let parsed = parse(source);
+    assert!(
+        parsed.errors.is_empty(),
+        "the program does not parse: {:?}\n{source}",
+        parsed.errors
+    );
+    let recovery = SyntaxRecovery::of(&parsed);
+    let file = ImplFile::cast(parsed.root).expect("impl file");
+    let env = full_bcl_env();
+    let resolved = resolve_file(&file, &ProjectItems::default(), env, &recovery);
+    let inferred = infer_file(&file, &resolved, env, &PrecedingTypes::default());
+    let path = fixture_file("infer_inside", source);
+    let types = invoke_fcs_dump("types", &path);
+    let binders = invoke_fcs_dump("binder-types", &path);
+    let uses = parse_fcs_uses(&invoke_fcs_dump("uses", &path), source);
+    let dumps = GradedDumps::read(&types, &binders, source, Some(&file)).expect("a graded file");
+    // FCS records a use of a member over the whole access, so it is told by
+    // where the member's name ends.
+    let mut member_use: HashMap<usize, Vec<String>> = HashMap::new();
+    for u in uses.iter().filter(|u| !u.is_from_definition) {
+        let name = u.full_name.clone().unwrap_or_default();
+        member_use.entry(u.end).or_default().push(name);
+    }
+
+    let mut answers = Vec::new();
+    let mut say = |kind, at, says: String, right: bool, theirs: String| {
+        answers.push(Answer {
+            kind,
+            at,
+            says,
+            wrong: (!right).then_some(theirs),
+        });
+    };
+    for (range, ty) in inferred.types() {
+        let at = (usize::from(range.start()), usize::from(range.end()));
+        if !dumps.is_ungraded(at) {
+            let (ours, theirs) = (ty.render(env), dumps.types.get(&at));
+            let right = theirs == Some(&ours);
+            say(Kind::Type, at, ours, right, format!("{theirs:?}"));
+        }
+    }
+    for (&id, ty) in inferred.def_types() {
+        let range = resolved.def(id).range;
+        let at = (usize::from(range.start()), usize::from(range.end()));
+        if !dumps.is_ungraded(at) {
+            let (ours, theirs) = (ty.render(env), dumps.binders.get(&at));
+            let right = theirs == Some(&ours) && !dumps.hides_constraint(at, &ours);
+            say(Kind::Binder, at, ours, right, format!("{theirs:?}"));
+        }
+    }
+    for (range, resolution) in inferred.member_resolutions() {
+        let Resolution::Member { parent, idx } = *resolution else {
+            panic!("a member resolution is a member: {resolution:?}");
+        };
+        let at = (usize::from(range.start()), usize::from(range.end()));
+        let name = env.member_display_name(parent, idx);
+        let ours = format!("{}.{name}", env.entity(parent).name);
+        let theirs = member_use.get(&at.1);
+        let right = theirs.is_some_and(|t| t.iter().any(|t| t.ends_with(&format!(".{ours}"))));
+        say(Kind::Member, at, ours, right, format!("{theirs:?}"));
+    }
+    for (dot, ty) in inferred.receiver_types() {
+        let at = (usize::from(dot.start()), usize::from(dot.end()));
+        let length = source[at.1..]
+            .find(|c: char| !c.is_alphanumeric())
+            .expect("something follows a member's name");
+        let theirs = member_use.get(&(at.1 + length));
+        say(
+            Kind::Receiver,
+            at,
+            ty.render(env),
+            theirs.is_some(),
+            format!("{theirs:?}"),
+        );
+    }
+    answers.sort_by(|a, b| (a.at, a.kind).cmp(&(b.at, b.kind)));
+    (answers, dumps)
+}
+
 /// Grade `programs`, one file of them: what is wrong, and how many answers of
 /// each kind were right.
 fn grade(programs: &[Program]) -> (Vec<String>, [usize; 4]) {
@@ -229,104 +352,24 @@ fn grade(programs: &[Program]) -> (Vec<String>, [usize; 4]) {
         starts.push(source.len());
         source.push_str(&format!("let f{i} {}", program.text));
     }
-    let parsed = parse(&source);
-    assert!(
-        parsed.errors.is_empty(),
-        "the grid does not parse: {:?}\n{source}",
-        parsed.errors
-    );
-    let recovery = SyntaxRecovery::of(&parsed);
-    let file = ImplFile::cast(parsed.root).expect("impl file");
-    let env = full_bcl_env();
-    let resolved = resolve_file(&file, &ProjectItems::default(), env, &recovery);
-    let inferred = infer_file(&file, &resolved, env, &PrecedingTypes::default());
-    let path = fixture_file("infer_inside", &source);
-    let types = invoke_fcs_dump("types", &path);
-    let binders = invoke_fcs_dump("binder-types", &path);
-    let uses = parse_fcs_uses(&invoke_fcs_dump("uses", &path), &source);
-    let dumps = GradedDumps::read(&types, &binders, &source, Some(&file)).expect("a graded file");
-    // FCS records a use of a member over the whole access, so it is told by
-    // where the member's name ends.
-    let member_use: HashMap<usize, Vec<String>> = uses
-        .iter()
-        .filter(|u| !u.is_from_definition)
-        .fold(HashMap::new(), |mut at, u| {
-            at.entry(u.end)
-                .or_default()
-                .push(u.full_name.clone().unwrap_or_default());
-            at
-        });
-
+    let program_at = |at: usize| starts.partition_point(|&s| s <= at).checked_sub(1);
     let mut failures = Vec::new();
     let mut right = [0; 4];
-    let function = |at: usize| {
-        let i = starts.partition_point(|&s| s <= at);
-        i.checked_sub(1).map_or("the header", |i| &programs[i].text)
-    };
-    let mut answer = |kind: usize, ok: bool, at: usize, what: &str, theirs: String| {
-        if ok {
-            right[kind] += 1;
-        } else {
-            let kind = ["type", "binder", "member", "receiver"][kind];
-            failures.push(format!(
-                "{kind} `{what}`, where FCS has {theirs}, in\n{}",
-                function(at)
-            ));
-        }
-    };
-    for (range, ty) in inferred.types() {
-        let key = (usize::from(range.start()), usize::from(range.end()));
-        if !dumps.is_ungraded(key) {
-            let theirs = dumps.types.get(&key);
-            let ours = ty.render(env);
-            answer(
-                0,
-                theirs == Some(&ours),
-                key.0,
-                &ours,
-                format!("{theirs:?}"),
-            );
-        }
-    }
-    for (&id, ty) in inferred.def_types() {
-        let range = resolved.def(id).range;
-        let key = (usize::from(range.start()), usize::from(range.end()));
-        if !dumps.is_ungraded(key) {
-            let theirs = dumps.binders.get(&key);
-            let ours = ty.render(env);
-            let ok = theirs == Some(&ours) && !dumps.hides_constraint(key, &ours);
-            answer(1, ok, key.0, &ours, format!("{theirs:?}"));
-        }
-    }
     let mut published = vec![[false; 2]; programs.len()];
-    let program_at = |at: usize| starts.partition_point(|&s| s <= at).checked_sub(1);
-    for (range, resolution) in inferred.member_resolutions() {
-        let Resolution::Member { parent, idx } = *resolution else {
-            panic!("a member resolution is a member: {resolution:?}");
-        };
-        let (start, end) = (usize::from(range.start()), usize::from(range.end()));
-        let ours = format!(
-            "{}.{}",
-            env.entity(parent).name,
-            env.member_display_name(parent, idx)
-        );
-        let theirs = member_use.get(&end);
-        let ok = theirs.is_some_and(|t| t.iter().any(|t| t.ends_with(&format!(".{ours}"))));
-        answer(2, ok, start, &ours, format!("{theirs:?}"));
-        if let Some(i) = program_at(start).filter(|_| ours == "String.Length") {
-            published[i][0] = true;
+    for answer in answers(&source).0 {
+        let program = program_at(answer.at.0);
+        match &answer.wrong {
+            None => right[answer.kind as usize] += 1,
+            Some(theirs) => failures.push(format!(
+                "{:?} `{}`, where FCS has {theirs}, in\n{}",
+                answer.kind,
+                answer.says,
+                program.map_or("the header", |i| &programs[i].text)
+            )),
         }
-    }
-    for (dot, ty) in inferred.receiver_types() {
-        let (start, name) = (usize::from(dot.start()), usize::from(dot.end()));
-        let length = source[name..]
-            .find(|c: char| !c.is_alphanumeric())
-            .expect("something follows a member's name");
-        let theirs = member_use.get(&(name + length));
-        let ours = ty.render(env);
-        answer(3, theirs.is_some(), start, &ours, format!("{theirs:?}"));
-        if let Some(i) = program_at(start).filter(|_| ours == "System.String") {
-            published[i][1] = true;
+        if let Some(i) = program {
+            published[i][0] |= answer.kind == Kind::Member && answer.says == "String.Length";
+            published[i][1] |= answer.kind == Kind::Receiver && answer.says == "System.String";
         }
     }
     for (program, published) in programs.iter().zip(published) {

@@ -131,9 +131,9 @@ impl<'a> Gen<'a> {
     ) -> Inferred {
         let d = self.decline_expected(scope, why);
         let body_expected = if expected.is_synth() {
-            Expected::Synth
+            Expected::Synth(Relation::MayConvert)
         } else {
-            Expected::Unknown
+            Expected::Unknown(Relation::MayConvert)
         };
         let body_mark = self.out.mark();
         let _ = self.infer_expr(scope, body, body_expected).var();

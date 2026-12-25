@@ -35,13 +35,14 @@ impl<'a> Gen<'a> {
     /// - a lambda (`UnifyFunctionType`), a function type, and each parameter's
     ///   pattern a type that fits its domain;
     /// - an applied union case (`UnifyOverallType`), a type its union is;
-    /// - a tuple (`TcPossiblyPropagatingExprLeafThenConvert`), a tuple type:
-    ///   against any other, whether the elements are checked depends on
-    ///   whether the tuple may convert to it, which inference does not model;
+    /// - a tuple (`TcPossiblyPropagatingExprLeafThenConvert`), a tuple type, or
+    ///   any known type the tuple may convert to: it is then related once its
+    ///   elements are checked. A type variable is made a tuple first whatever
+    ///   the [`Relation`], which a constraint on it may refuse;
     /// - an `if` without an `else`, and a `while` (`UnifyTypes`), `unit`.
     pub(super) fn inside(&mut self, scope: &Scope, e: &Expr, expected: Expected) -> Inside {
         let head = self.expected_head(scope, expected);
-        if self.form_fits(scope, e, head) {
+        if self.form_fits(scope, e, head, expected.relation()) {
             return Inside::Checked;
         }
         // Against a type that is not its union, an applied case's own relation
@@ -92,8 +93,10 @@ impl<'a> Gen<'a> {
             }
             Expr::Match(m) => m.clauses().all(|c| value(c.result())),
             Expr::Tuple(tuple) => {
+                // A tuple may convert to `unit`, the only other type a
+                // pattern can have, so its elements are checked against it too.
                 let TyKind::Tuple(types) = self.solver.tys.kind(t) else {
-                    return false;
+                    return true;
                 };
                 let types = types.to_vec();
                 // The elements of a tuple of another length are checked, each
@@ -104,18 +107,24 @@ impl<'a> Gen<'a> {
                         .zip(types)
                         .all(|(e, t)| self.value_fits(scope, &e, t))
             }
-            _ => self.form_fits(scope, e, Head::Is(t)),
+            // A tuple is seen to above, and nothing else here turns on it.
+            _ => self.form_fits(scope, e, Head::Is(t), Relation::MayConvert),
         }
     }
 
     /// Whether `e` is a form whose parts FCS checks whatever is expected of it,
-    /// or is known to fit an expected type of `head`.
-    fn form_fits(&mut self, scope: &Scope, e: &Expr, head: Head) -> bool {
+    /// or is known to fit an expected type of `head`, to which it is related
+    /// by `relation`.
+    fn form_fits(&mut self, scope: &Scope, e: &Expr, head: Head, relation: Relation) -> bool {
         match e {
             Expr::Fun(fun) => self.lambda_fits(scope, fun, head),
             Expr::Tuple(_) => match head {
                 Head::Free => true,
-                Head::Is(t) => matches!(self.solver.tys.kind(t), TyKind::Tuple(_)),
+                Head::Is(t) => match self.solver.tys.kind(t) {
+                    TyKind::Tuple(_) => true,
+                    TyKind::Param(_) => false,
+                    _ => relation == Relation::MayConvert,
+                },
                 Head::Unknown => false,
             },
             Expr::IfThenElse(i) if i.else_branch().is_none() => self.unit_fits(head),
@@ -154,9 +163,9 @@ impl<'a> Gen<'a> {
     /// What is known of `expected` where a form is met.
     fn expected_head(&mut self, scope: &Scope, expected: Expected) -> Head {
         match expected {
-            Expected::Synth => Head::Free,
-            Expected::Unknown => Head::Unknown,
-            Expected::Known(d) => self.head(scope, self.solver.tys.var(d)),
+            Expected::Synth(_) => Head::Free,
+            Expected::Unknown(_) => Head::Unknown,
+            Expected::Known(d, _) => self.head(scope, self.solver.tys.var(d)),
             // A `let` pattern's own variables, which nothing in its right-hand
             // side can mention, so nothing has fixed one still unbound.
             Expected::Equal(d) => {

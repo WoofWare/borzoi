@@ -260,3 +260,21 @@ fn a_declaration_after_a_recovery_records_nothing() {
         receivers(&inferred)
     );
 }
+
+#[test]
+fn a_receiver_in_a_tuple_is_known_only_where_fcs_checks_the_tuple() {
+    // A tuple that may convert to the type expected of it has its elements
+    // checked, at module level too, where no parameter shows it.
+    for src in [
+        "module M\nlet v = (if true then 1 else (1, \"s\".Length))\n",
+        "module M\nlet v : obj = (1, \"s\".Length)\n",
+        "module M\nlet (v: obj) = (1, \"s\".Length)\n",
+        // Under a lambda parameter inference does not model.
+        "module M\nlet v = fun (a, b) -> (if a then 1 else (1, \"s\".Length))\n",
+    ] {
+        assert_eq!(receiver_at(src, "\"s\"."), Some(STRING.to_owned()), "{src}");
+    }
+    // One that must equal a type that is not a tuple has none checked.
+    let src = "module M\nlet f (b: bool) =\n    (if b then 1 else (1, \"s\".Length))\n    b\n";
+    assert_eq!(receiver_at(src, "\"s\"."), None);
+}
