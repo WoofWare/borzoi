@@ -71,7 +71,8 @@ requests and the subject's input (`common::referenced::parse_cell`, the
 reference list) are all built from it. `tests/all/referenced_oracle.rs`
 tests the oracle itself: an inventory of producers with each verdict
 pinned, a trigger and a near miss for each way a producer goes ungraded,
-and a probe that a cache planted across requests is caught.
+a probe that a cache planted across requests is caught, and one that a
+compile refused a file leaves the earlier DLL alone.
 
 ## Working here
 

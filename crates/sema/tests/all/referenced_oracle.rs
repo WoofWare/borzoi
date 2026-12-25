@@ -1054,3 +1054,69 @@ fn the_oracle_raises_exactly_the_refusal_causes() {
     let read: BTreeSet<String> = RefusalCause::ALL.iter().map(|c| format!("{c:?}")).collect();
     assert_eq!(raised, read);
 }
+
+/// A `compile` request during which FCS was refused a file is answered with a
+/// `BatchError` and leaves the DLL an earlier compile wrote exactly as it was.
+/// No request is known to reach this unplanted (a FIFO given as a source or a
+/// reference is refused before FCS runs, and `--doc` and debug output, whose
+/// reads FCS could be refused, are not passed), so the refusal is planted
+/// (`BORZOI_FCS_DUMP_PLANT=compile-refusal`): one recorded after the compiler
+/// returns, as one FCS swallowed and went on from would be.
+#[test]
+fn a_refused_compile_leaves_the_earlier_dll_alone() {
+    let out = tempfile::tempdir().expect("an output directory");
+    let framework: Vec<Reference> = framework_references()
+        .iter()
+        .cloned()
+        .map(Reference::Dll)
+        .collect();
+    let project = |text: &str| GraphProject {
+        id: plain("Compiled"),
+        assembly_name: plain("Compiled"),
+        target: Target::Library,
+        lang_version: LangVersion::F10,
+        sources: vec![crate::common::fixture_file("compile_refusal", text)],
+        defines: Vec::new(),
+        references: framework.clone(),
+    };
+    let line = |text: &str| {
+        borzoi_oracle_harness::project_graph::compile_request_line(&project(text), out.path())
+            .expect("a compile request")
+            .as_line()
+            .to_owned()
+    };
+    let dll = out.path().join("Compiled.dll");
+    let first = with_fcs_graph_child(&[], |child: &mut BatchChild| {
+        child.request(&line("namespace Compiled\ntype First = { X: int }\n"))
+    });
+    assert!(
+        dll.exists() && !first.contains("BatchError"),
+        "the first compile wrote no DLL: {first}"
+    );
+    let before = std::fs::read(&dll).expect("read the first DLL");
+    let second = with_fcs_graph_child(
+        &[("BORZOI_FCS_DUMP_PLANT", "compile-refusal")],
+        |child: &mut BatchChild| {
+            child.request(&line("namespace Compiled\ntype Second = { Y: string }\n"))
+        },
+    );
+    let refusal: serde_json::Value = serde_json::from_str(&second)
+        .unwrap_or_else(|e| panic!("an answer is JSON ({e}): {second}"));
+    assert!(
+        refusal["BatchError"]
+            .as_str()
+            .is_some_and(|why| why.contains("refused a file")),
+        "the refused compile is not a refusal: {second}"
+    );
+    assert!(
+        std::fs::read(&dll).expect("read the DLL again") == before,
+        "the refused compile replaced the earlier DLL"
+    );
+    let unplanted = with_fcs_graph_child(&[], |child: &mut BatchChild| {
+        child.request(&line("namespace Compiled\ntype Second = { Y: string }\n"))
+    });
+    assert!(
+        !unplanted.contains("BatchError") && std::fs::read(&dll).expect("read the DLL") != before,
+        "without the plant the second compile replaces the DLL, or the probe is vacuous: {unplanted}"
+    );
+}
