@@ -4169,6 +4169,14 @@ impl<'src> Parser<'src> {
             if !(is_paren_operator_name(&op) || (allow_star && matches!(op, Token::Op("*")))) {
                 return None;
             }
+            // FCS's `operatorName` has no `AMP`: `&` names an operator only as
+            // the `ADJACENT_PREFIX_OP` LexFilter makes of it when the next
+            // token touches it (`LexFilter.fs:2707`), so the `)` must start at
+            // the `&`'s end. Every other operator name takes trivia before
+            // its `)`.
+            if matches!(op, Token::Amp) && self.source.as_bytes().get(op_span.end) != Some(&b')') {
+                return None;
+            }
             (1, op_span.end)
         };
         matches!(self.next_non_trivia_raw_after(op_end), Some(Token::RParen)).then_some(op_len)

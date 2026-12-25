@@ -3613,3 +3613,56 @@ IMPL_FILE@0..41
     assert_eq!(debug_tree(&parse.root), expected);
     assert_lossless(source, &parse);
 }
+
+/// `( & )` names no operator: FCS's `operatorName` (`pars.fsy:7051`) has no
+/// `AMP`, only the `ADJACENT_PREFIX_OP` LexFilter makes of an `&` whose next
+/// token touches it (`LexFilter.fs:2707`). So `(&)` and `( &)` name the
+/// operator, and with trivia between the `&` and the `)` every position that
+/// takes a parenthesised operator name reports an error (FCS: FS0010,
+/// `prefix_operator_grid.txt`).
+#[test]
+fn spaced_amp_names_no_operator() {
+    for source in [
+        "let x = ( & ) p\n",
+        "let x = (& ) p\n",
+        "let x = (&(* c *)) p\n",
+        "let x = a.( & )\n",
+        "let ( & ) a b = a\n",
+        "let f (& ) = 1\n",
+        "type T() =\n    static member ( & ) (a: T, b: T) = a\n",
+    ] {
+        let parsed = parse(source);
+        assert_lossless(source, &parsed);
+        assert!(
+            !parsed.errors.is_empty(),
+            "{source:?} must be rejected:\n{}",
+            debug_tree(&parsed.root)
+        );
+    }
+    for source in [
+        "let x = (&) p\n",
+        "let x = ( &) p\n",
+        "let x = ( && ) p\n",
+        "let x = ( + ) p\n",
+        "let (&) a b = a\n",
+        "let x = a.(&)\n",
+    ] {
+        let parsed = parse(source);
+        assert!(parsed.errors.is_empty(), "{source:?}: {:?}", parsed.errors);
+    }
+    for (source, clean) in [
+        ("module M\ntype T =\n    abstract ( & ) : int\n", false),
+        ("module M\nval ( & ) : int -> int -> int\n", false),
+        ("module M\ntype T =\n    abstract (&) : int\n", true),
+        ("module M\nval (&) : int -> int -> int\n", true),
+    ] {
+        let parsed = crate::parser::parse_sig(source);
+        assert_lossless(source, &parsed);
+        assert_eq!(
+            parsed.errors.is_empty(),
+            clean,
+            "{source:?}: {:?}",
+            parsed.errors
+        );
+    }
+}
