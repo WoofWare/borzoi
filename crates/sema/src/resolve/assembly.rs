@@ -620,15 +620,12 @@ impl<'a> Resolver<'a> {
         let mut owns_path = true;
         while i < n {
             let src = &segments[i - base];
-            // A union **case** ending the path is a case reference, not a
-            // nested-type descent: FCS reports it over the whole long
-            // identifier, and a field-carrying case's nested carrier — which the
-            // descent below would otherwise take, recording at the segment — is
-            // that same case's compiled form. Terminal-only, so a deeper path
-            // through the carrier (`U.Case.Item`) still descends.
-            if i + 1 == n
-                && let Some(case) = self.union_case_tail(parent, &names[i])
-            {
+            // A union **case** is what FCS looks for first in a union
+            // (`ResolveLongIdentInTypePrim`), and what follows is member access
+            // on it (`Option.None.IsSome`): not on its getter, nor on a
+            // field-carrying case's nested carrier, which are that same case's
+            // compiled forms. FCS reports it over the path up to it.
+            if let Some(case) = self.union_case_tail(parent, &names[i]) {
                 let whole = TextRange::new(segments[0].fcs_range().start(), src.fcs_range().end());
                 recs.push((whole, case));
                 i += 1;
@@ -1059,9 +1056,10 @@ impl<'a> Resolver<'a> {
     /// no other type, before any module. Where a project module is open the
     /// walk answers only what no such order can change
     /// ([`super::opened_modules`]): it reads on past a reading that resolves
-    /// the path, and defers if another scope resolves it differently, or may.
-    /// The exception is the latest explicit `open` with a type of the name in
-    /// a type's path or a pattern, which is what FCS reads first there.
+    /// the path, and defers if another scope resolves it differently, or may,
+    /// or if none resolves the whole path. The exception is the latest explicit
+    /// `open` with a type of the name in a type's path or a pattern, which is
+    /// what FCS reads first there.
     ///
     /// This is the one place the precedence walk lives; both the *type* path
     /// ([`Self::resolve_type_path`]) and the *value/member* path
@@ -1164,9 +1162,9 @@ impl<'a> Resolver<'a> {
         // consulted once a fallback has been seen.
         let mut fallback: Option<(R, ContributorKind)> = None;
         // With a project module open, the reading that resolves the path is
-        // held until no lower one is seen to contest it, and a partial reading
-        // stands only alone. A partial one that may take the first name for a
-        // type contests one that does, since FCS reads only the latest.
+        // held until no lower one is seen to contest it. A partial one that may
+        // take the first name for a type contests one that does, since FCS
+        // reads only the latest.
         let uncontested_only = self.scope.opacity.enumerable_project_module_open();
         let mut owner: Option<(R, ContributorKind)> = None;
         let mut partial_type: Option<ContributorKind> = None;
@@ -1176,7 +1174,6 @@ impl<'a> Resolver<'a> {
                 tier,
             })
         };
-        let mut rival_fallback: Option<ContributorKind> = None;
 
         for (tier, prefix) in prefixes {
             let veto = if fallback.is_none() || uncontested_only {
@@ -1224,11 +1221,7 @@ impl<'a> Resolver<'a> {
                     if type_goes_first(&payload) != Some(false) {
                         partial_type = partial_type.or(Some(tier));
                     }
-                    match &fallback {
-                        None => fallback = Some((payload, tier)),
-                        Some((first, _)) if *first == payload => {}
-                        Some(_) => rival_fallback = rival_fallback.or(Some(tier)),
-                    }
+                    fallback.get_or_insert((payload, tier));
                 }
                 // A generic-abbreviation reading defers, like a project shadow —
                 // but only once *reached in priority order*. The preemptive
@@ -1250,14 +1243,18 @@ impl<'a> Resolver<'a> {
                 AssemblyPath::NoMatch => {}
             }
         }
-        match (owner, fallback, rival_fallback) {
-            (Some((payload, tier)), _, _) => match partial_type {
+        match (owner, fallback) {
+            (Some((payload, tier)), _) => match partial_type {
                 Some(rival) if type_goes_first(&payload) != Some(false) => contested(rival),
                 _ => TieredResolution::Resolved { payload, tier },
             },
-            (None, Some(_), Some(tier)) if uncontested_only => contested(tier),
-            (None, Some((payload, tier)), _) => TieredResolution::Resolved { payload, tier },
-            (None, None, _) => TieredResolution::NoMatch,
+            // A partial reading is what FCS reads only where nothing else has
+            // the first name: not a union case, which it tries after the
+            // assemblies' modules and types, nor, in a type's path, a module
+            // of that type's name.
+            (None, Some((_, tier))) if uncontested_only => contested(tier),
+            (None, Some((payload, tier))) => TieredResolution::Resolved { payload, tier },
+            (None, None) => TieredResolution::NoMatch,
         }
     }
 
@@ -1355,6 +1352,26 @@ impl<'a> Resolver<'a> {
         }) else {
             return AssemblyPath::NoMatch;
         };
+
+        // A type or a module at a **shorter** split may hold the rest of the
+        // path too: `A.B`, with a class `A` nesting `B` beside a namespace `A`
+        // that declares one. FCS looks the first name up among types before
+        // namespaces, so the longest split is not its reading.
+        if (base..k).any(|shorter| {
+            type_position_candidates(shorter).into_iter().any(|handle| {
+                self.assembly_type_path_from_root(
+                    &names,
+                    segments.len(),
+                    base,
+                    shorter,
+                    arity,
+                    handle,
+                )
+                .may_own_path()
+            })
+        }) {
+            return AssemblyPath::ContestedRooting;
+        }
 
         // The type-path mirror of the value/member walk's contest (see
         // [`Self::contest_has_a_supplier`]). It counts distinct DLLs over the

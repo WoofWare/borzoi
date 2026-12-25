@@ -53,7 +53,7 @@ pub enum SyntaxRecovery {
     /// ([`of_guessed_version`](Self::of_guessed_version)). Of the build's own
     /// parse they prove no more than [`Unretained`](Self::Unretained), and
     /// every question about it is answered as there. They do say how the tree
-    /// at hand was read ([`declarations_read_before`](Self::declarations_read_before)).
+    /// at hand was read ([`declarations_read_to`](Self::declarations_read_to)).
     Guessed(Arc<[TextRange]>),
     /// The parse's errors were not kept, so no declaration in this file can be
     /// shown to have parsed cleanly.
@@ -245,20 +245,23 @@ impl SyntaxRecovery {
         }
     }
 
-    /// Whether the tree shows every module and type the text before `offset`
-    /// declares, as whichever version the build checks at reads it: the parse
-    /// that built the tree recovered from nothing before it.
+    /// The offset before which the tree shows every module and type the text
+    /// declares, as whichever version the build checks at reads it: where the
+    /// parse that built the tree first recovered, or past any file's end
+    /// (`u32::MAX`) where it recovered from nothing.
     ///
     /// A guessed version's parse will do, unlike for [`Self::clean_before`]. A
     /// declaration is spelled by its keyword, and a parse with no recovery
     /// read every such keyword as one, so a version that rejects the text
     /// reads no declaration that this tree lacks.
-    pub fn declarations_read_before(&self, offset: TextSize) -> bool {
+    pub fn declarations_read_to(&self) -> TextSize {
         match self {
-            SyntaxRecovery::Unretained => false,
-            SyntaxRecovery::Reported(spans) | SyntaxRecovery::Guessed(spans) => {
-                spans.iter().all(|span| span.start() >= offset)
-            }
+            SyntaxRecovery::Unretained => TextSize::new(0),
+            SyntaxRecovery::Reported(spans) | SyntaxRecovery::Guessed(spans) => spans
+                .iter()
+                .map(|span| span.start())
+                .min()
+                .unwrap_or(TextSize::new(u32::MAX)),
         }
     }
 

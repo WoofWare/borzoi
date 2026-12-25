@@ -207,6 +207,17 @@ const ROWS: &[Row] = &[
         ],
     },
     Row {
+        label: "base qualified, then a member",
+        decls: &[],
+        src: "module UcR02Member\n\
+              let a = Option.None.IsSome\n\
+              let b = Option.Some.ToString\n",
+        probes: &[
+            commit("Option.None.", 0, NONE),
+            commit("Option.Some.", 0, SOME),
+        ],
+    },
+    Row {
         label: "base patterns",
         decls: &[],
         src: "module UcR03\n\

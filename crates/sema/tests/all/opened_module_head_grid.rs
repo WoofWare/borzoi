@@ -22,11 +22,11 @@
 //! - **transparent**: where the project declares nothing the head could be
 //!   ([`Kind::may_be_a_head`]), each name answers as it does in the same file
 //!   without the `open`. The exceptions ([`Subject::contested`]) are a path
-//!   that two assembly scopes hold, since which of them F# reads is an order
-//!   the walk does not have (#1778), and a type's path the walk reads only the
-//!   first name of: with a module open it declines both. The few programs whose
-//!   `open` the walk does not read past at all are left out where [`grade`]
-//!   compares the two files.
+//!   that two assembly scopes resolve, since which of them F# reads is an order
+//!   the walk does not have (#1778), and one that none resolves in full: with
+//!   a module open it declines both. The few programs whose `open` the walk
+//!   does not read past at all are left out where [`grade`] compares the two
+//!   files.
 //!
 //! The first fails when the walk stops asking what the project declares, the
 //! second when it declines more than it must.
@@ -76,9 +76,8 @@ struct Subject {
     /// The assembly type an augmentation of the head names in full, when the
     /// head is a type's.
     augmented: Option<String>,
-    /// The walk commits only part of the path, or commits it in one of two
-    /// assembly scopes whose order it does not hold: with a module open it
-    /// declines.
+    /// No assembly scope, or more than one, resolves the whole path: with a
+    /// module open the walk declines it, whatever it does without one.
     contested: bool,
 }
 
@@ -111,6 +110,7 @@ const NAMED: &[(&str, &str, &str, Option<&str>)] = &[
         "Option",
         "Some",
         "let nOption () = Option.isSome\nlet sOption () = Option.Some 1\n\
+         let iOption () = Option.None.IsSome\n\
          let pOption x =\n    match x with\n    | Option.Some y -> y\n    | _ -> 0\n",
         None,
     ),
@@ -194,12 +194,10 @@ fn subjects() -> Vec<Subject> {
                 .collect();
             let has = |p: Provider| cell.contenders.iter().any(|c| c.provider == p);
             let contested = match (cell.position, completing.as_slice()) {
-                (Position::Type, []) => true,
                 // The walk reads the class of a namespace that has a module of
                 // its name too, and the class holds no type.
                 (Position::Type, [Provider::OpenedModule]) => has(Provider::OpenedClass),
-                (_, []) => cell.contenders.len() > 1,
-                (_, several) => several.len() > 1,
+                (_, completing) => completing.len() != 1,
             };
             Subject {
                 leaf: head_corpus::LEAF.to_string(),
@@ -248,7 +246,7 @@ enum Kind {
     Generic,
     /// A value of an anonymous record type with a field of the leaf's name.
     Value,
-    /// A union case of the head's name.
+    /// A union case of the head's name, its union with a member of the leaf's.
     UnionCase,
     /// An active-pattern case of the head's name.
     ActivePattern,
@@ -374,6 +372,7 @@ impl Kind {
                 format!("type CaseOf{h} ="),
                 format!("    | {h}"),
                 format!("    | Spare{h}"),
+                format!("    member _.{l} = 2"),
             ],
             Kind::ActivePattern if uppercase(h) => vec![format!(
                 "let (|{h}|_|) (x : int) = if x > 2 then Some x else None"

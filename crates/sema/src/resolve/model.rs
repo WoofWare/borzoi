@@ -3327,8 +3327,8 @@ pub enum DeclineCause {
     AbbreviationOpaque,
     /// Several references contest the rooting of this path and none is
     /// authoritative; or, in a file with a project module open, where the walk
-    /// commits only an uncontested reading, two scopes resolve it differently
-    /// or a type's path resolves only in part.
+    /// commits only an uncontested reading of the whole path, two scopes
+    /// resolve it differently or none resolves all of it.
     ContestedRooting,
     /// A type binding evicted the value of this name from scope, so the
     /// assembly tiers are unsafe for it.

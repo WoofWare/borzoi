@@ -9,7 +9,7 @@ use super::Walk;
 use crate::hash::HashMap;
 use crate::recovery::SyntaxRecovery;
 
-use borzoi_cst::syntax::TextRange;
+use borzoi_cst::syntax::{TextRange, TextSize};
 
 use crate::assembly_env::{AssemblyEnv, EntityHandle};
 use crate::def::DefId;
@@ -1116,6 +1116,9 @@ pub(super) struct Resolver<'a> {
     /// caller's parse reports it, published as
     /// [`ResolvedFile::recovery`](super::model::ResolvedFile).
     pub(super) recovery: &'a SyntaxRecovery,
+    /// [`SyntaxRecovery::declarations_read_to`] of it, which every
+    /// declaration asks about.
+    pub(super) declarations_read_to: TextSize,
     /// What was decided before the walk started ([`Prescan`]), borrowed so
     /// the walk cannot write it.
     pub(super) prescan: &'a Prescan,

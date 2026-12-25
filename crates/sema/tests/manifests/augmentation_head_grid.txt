@@ -105,7 +105,7 @@ None / InNamespace / BeforeHeadInType / Qualified | fcs SemaAssemblyEnvFixture:D
 None / InNamespace / BeforeHeadInType / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 None / InNamespace / LaterBlock / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 None / InNamespace / LaterBlock / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
-None / InNamespace / LaterFile / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
+None / InNamespace / LaterFile / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 None / InNamespace / LaterFile / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 None / InNamespace / LaterFileUnopened / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 None / InNamespace / LaterFileUnopened / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
@@ -123,7 +123,7 @@ None / InNamespaceRec / BeforeHeadInType / Qualified | fcs SemaAssemblyEnvFixtur
 None / InNamespaceRec / BeforeHeadInType / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 None / InNamespaceRec / LaterBlock / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 None / InNamespaceRec / LaterBlock / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
-None / InNamespaceRec / LaterFile / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
+None / InNamespaceRec / LaterFile / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 None / InNamespaceRec / LaterFile / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 None / InNamespaceRec / LaterFileUnopened / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 None / InNamespaceRec / LaterFileUnopened / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
@@ -157,7 +157,7 @@ None / Module / BeforeHead / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Ze
 None / Module / BeforeHead / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 None / Module / BeforeHeadInType / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 None / Module / BeforeHeadInType / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
-None / Module / LaterFile / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
+None / Module / LaterFile / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 None / Module / LaterFile / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 None / Module / LaterFileUnopened / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 None / Module / LaterFileUnopened / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
@@ -171,7 +171,7 @@ None / ModuleRec / BeforeHead / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc
 None / ModuleRec / BeforeHead / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 None / ModuleRec / BeforeHeadInType / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 None / ModuleRec / BeforeHeadInType / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
-None / ModuleRec / LaterFile / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
+None / ModuleRec / LaterFile / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 None / ModuleRec / LaterFile / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 None / ModuleRec / LaterFileUnopened / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 None / ModuleRec / LaterFileUnopened / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
@@ -187,7 +187,7 @@ None / NestedRecInNamespace / BeforeHeadInType / Qualified | fcs SemaAssemblyEnv
 None / NestedRecInNamespace / BeforeHeadInType / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 None / NestedRecInNamespace / LaterBlock / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 None / NestedRecInNamespace / LaterBlock / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
-None / NestedRecInNamespace / LaterFile / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
+None / NestedRecInNamespace / LaterFile / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 None / NestedRecInNamespace / LaterFile / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 None / NestedRecInNamespace / LaterFileUnopened / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 None / NestedRecInNamespace / LaterFileUnopened / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline

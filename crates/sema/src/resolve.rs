@@ -2339,6 +2339,7 @@ impl<'a> Resolver<'a> {
             assemblies,
             item_base: preceding.next_base(),
             recovery,
+            declarations_read_to: recovery.declarations_read_to(),
             prescan,
             scope: OpenScope::block_start(
                 implicit_open_groups(assemblies),

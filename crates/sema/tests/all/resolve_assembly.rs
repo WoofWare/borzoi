@@ -2748,6 +2748,64 @@ fn a_contested_root_that_supplies_the_tail_still_defers_over_a_lower_open() {
     }
 }
 
+/// A class `N.A` nesting a class `B`, in one library, and a class `B` in a
+/// namespace `N.A`, in another: `A.B` and `N.A.B` each name both.
+fn nested_and_namespaced() -> (Entity, Entity) {
+    let class = fixture_entities()
+        .into_iter()
+        .find(|e| {
+            e.namespace == ["Demo"]
+                && e.kind == EntityKind::Class
+                && e.generic_parameters.is_empty()
+        })
+        .expect("an arity-0 Demo class");
+    let named = |namespace: &[&str], name: &str| {
+        let mut e = class.clone();
+        e.namespace = namespace.iter().map(|s| (*s).to_string()).collect();
+        e.name = name.to_string();
+        e.nested_types = vec![];
+        e
+    };
+    let mut outer = named(&["N"], "A");
+    outer.nested_types = vec![named(&[], "B")];
+    let mut namespaced = named(&["N", "A"], "B");
+    namespaced.assembly.name = "OtherLib".to_string();
+    (outer, namespaced)
+}
+
+/// FCS looks a type path's first name up among types before namespaces, so
+/// `A.B` is the nested class whichever library is referenced first; within
+/// `N`, reached by its own name, the later reference's wins (fcs-dump, with
+/// two C# libraries in both orders). The walk holds neither order, so where
+/// both splits resolve the path it declines, and where one does it answers.
+#[test]
+fn a_type_path_that_two_splits_resolve_declines() {
+    let (outer, namespaced) = nested_and_namespaced();
+    let answer = |entities: Vec<Entity>, path: &str| {
+        let env = AssemblyEnv::from_entities(entities);
+        let src = format!("module M\nopen N\nlet f (x : {path}) = x\n");
+        let rf = resolve(&src, &env);
+        match rf.resolution_at(at(&src, "B")) {
+            Some(Resolution::Entity(b)) => Some(env.entity(b).assembly.name.clone()),
+            _ => None,
+        }
+    };
+    for path in ["A.B", "N.A.B"] {
+        for (entities, expected) in [
+            (vec![outer.clone()], Some(outer.assembly.name.clone())),
+            (
+                vec![namespaced.clone()],
+                Some(namespaced.assembly.name.clone()),
+            ),
+            (vec![outer.clone(), namespaced.clone()], None),
+            (vec![namespaced.clone(), outer.clone()], None),
+        ] {
+            let names: Vec<String> = entities.iter().map(|e| e.namespace.join(".")).collect();
+            assert_eq!(answer(entities, path), expected, "{path} over {names:?}");
+        }
+    }
+}
+
 // ----- Contestants are per lookup-channel -----
 //
 // A same-FQN collision is only a *contest* among candidates FCS's lookup would

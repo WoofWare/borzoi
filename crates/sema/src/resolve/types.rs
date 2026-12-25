@@ -2366,20 +2366,6 @@ impl<'a> Resolver<'a> {
         }
 
         match self.resolve_assembly_path_tiered(core, false, shadow_at, type_goes_first) {
-            // A partial reading names the path's first type alone. FCS names
-            // the module of that type's name where it holds the rest of the
-            // path, and nothing where no scope does, so with a project module
-            // open, where only a certain reading commits
-            // ([`super::opened_modules`]), this one declines.
-            TieredResolution::Resolved { payload, tier }
-                if payload.leaf.is_none()
-                    && self.scope.opacity.enumerable_project_module_open() =>
-            {
-                TypePathResolution::Deferred(DeclineSite {
-                    cause: DeclineCause::ContestedRooting,
-                    tier,
-                })
-            }
             TieredResolution::Resolved { payload, tier } => commit(payload, tier),
             // A project entity shadows the name at winning priority, or an
             // unmodelled type shadow won the walk at a higher-or-equal

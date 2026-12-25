@@ -287,7 +287,7 @@ pub(crate) struct Damage {
     /// parser dropped, bringing a namespace's extensions into scope.
     pub(crate) opens: bool,
     /// Whether FCS may read a module or a type our tree does not show
-    /// ([`SyntaxRecovery::declarations_read_before`]).
+    /// ([`SyntaxRecovery::declarations_read_to`]).
     pub(crate) declares: bool,
 }
 
@@ -312,7 +312,7 @@ const MEMBER_KEYWORDS: [&str; 10] = [
 /// ([`SyntaxRecovery::Unretained`], [`SyntaxRecovery::Guessed`]) shows no
 /// region, so any extension may be named there and anything opened.
 pub(crate) fn damage(root: &SyntaxNode, recovery: &SyntaxRecovery) -> Option<Damage> {
-    let declares = !recovery.declarations_read_before(TextSize::new(u32::MAX));
+    let declares = recovery.declarations_read_to() < TextSize::new(u32::MAX);
     if matches!(
         recovery,
         SyntaxRecovery::Unretained | SyntaxRecovery::Guessed(_)

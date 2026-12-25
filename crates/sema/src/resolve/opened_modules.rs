@@ -14,7 +14,8 @@
 //! the walk over the referenced assemblies does not rank what one brings
 //! (#1778). With no module open the walk commits all the same. Here, where a
 //! module is open, it commits only what no declaration of the project and no
-//! order between two scopes can change: the rest of that rule is
+//! order between two scopes can change, and only where one of them resolves
+//! the whole path: the rest of that rule is
 //! [`Resolver::resolve_assembly_path_over`]'s.
 //!
 //! An opened module's *values* are not asked about. They are entries of the
@@ -51,7 +52,7 @@ impl Resolver<'_> {
         } else {
             end
         };
-        !self.preceding.damaged && self.recovery.declarations_read_before(end)
+        !self.preceding.damaged && end <= self.declarations_read_to
     }
 
     /// Whether an `open` in scope may supply the head of the dotted expression
