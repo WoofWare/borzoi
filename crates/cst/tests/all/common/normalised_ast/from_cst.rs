@@ -2338,6 +2338,9 @@ fn expr_or_misplaced_spread(
 }
 
 fn normalise_expr(e: &Expr, counter: &mut u32) -> NormalisedExpr {
+    if let Some(path) = optional_path(e) {
+        return NormalisedExpr::OptionalLongIdent(path);
+    }
     match e {
         Expr::Const(c) => NormalisedExpr::Const(normalise_const(c)),
         Expr::MeasureLit(m) => NormalisedExpr::Const(normalise_measure_lit(m)),
@@ -3830,6 +3833,17 @@ fn normalise_assign(a: &AssignExpr, counter: &mut u32) -> NormalisedExpr {
         .target()
         .expect("ASSIGN_EXPR must have a target Expr child");
     let value = a.value().expect("ASSIGN_EXPR must have a value Expr child");
+    // An assignment to `?x`, or to it applied, is one to an expression.
+    let head = match &target {
+        Expr::App(app) if !app.is_infix() => app.func(),
+        other => Some(other.clone()),
+    };
+    if head.as_ref().and_then(optional_path).is_some() {
+        return NormalisedExpr::Set {
+            target: Box::new(normalise_expr(&target, counter)),
+            value: Box::new(normalise_expr(&value, counter)),
+        };
+    }
     match &target {
         Expr::Ident(i) => NormalisedExpr::LongIdentSet {
             long_dot_id: vec![normalise_ident(i)],
@@ -4256,6 +4270,25 @@ fn normalise_long_ident_expr(l: &LongIdentExpr) -> NormalisedExpr {
         Err(segments) => NormalisedExpr::LongIdent(segments),
     };
     NormalisedExpr::DiscardAfterMissingQualificationAfterDot(Box::new(receiver))
+}
+
+/// The path of `e` if it is `?x`, or a member of one, which FCS's parser takes
+/// for more of the path: `?x.y` is a `SynExpr.LongIdent` of `x.y` whose
+/// `isOptional` is `true`.
+fn optional_path(e: &Expr) -> Option<Vec<String>> {
+    match e {
+        Expr::LongIdent(l) => l
+            .syntax()
+            .children_with_tokens()
+            .any(|el| el.kind() == SyntaxKind::QMARK_TOK)
+            .then(|| normalise_long_ident(l)),
+        Expr::DotGet(d) => {
+            let mut path = optional_path(&d.expr()?)?;
+            path.extend(long_ident_segment_texts(&d.long_ident()?));
+            Some(path)
+        }
+        _ => None,
+    }
 }
 
 /// Project a `SynExpr.LongIdent` to its sequence of `Ident.idText` strings,

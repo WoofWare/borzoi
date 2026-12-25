@@ -1220,14 +1220,14 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
                 Expr::OpValue(Operator::new(single).map_err(|_| Decline("operator name"))?)
             }
             // FCS parses a name as `SynExpr.Ident`. The names it parses as a
-            // path of one are an active pattern's, `(|X|_|)`; `x` in `?x`,
-            // whose `?` the normalised tree leaves out; and `global`, which is
-            // no name.
+            // path of one are an active pattern's, `(|X|_|)`, and `global`,
+            // which is no name.
             [single] if !is_active_pattern_spelling(single) => {
-                return decline("expr: an optional argument or `global`");
+                return decline("expr: `global`");
             }
             _ => Expr::Name(long_ident(path)?),
         },
+        N::OptionalLongIdent(_) => return decline("expr: `?x` that names no argument"),
         N::Tuple {
             is_struct: false,
             elements,
@@ -1696,7 +1696,7 @@ fn named_argument(e: &NormalisedExpr) -> Option<(&NormalisedExpr, &NormalisedExp
     };
     let is_single = match &**lhs {
         N::Ident(_) => true,
-        N::LongIdent(path) => path.len() == 1,
+        N::LongIdent(path) | N::OptionalLongIdent(path) => path.len() == 1,
         _ => false,
     };
     (is_equals && is_single).then_some((&**lhs, &**value))
@@ -1709,7 +1709,10 @@ fn args<V: Version>(elements: &[NormalisedExpr]) -> L<Args<V>> {
     for e in elements {
         match named_argument(e) {
             Some((NormalisedExpr::Ident(name), value)) => named.push((ident(name)?, expr(value)?)),
-            Some(_) => return decline("expr: an optional argument"),
+            Some((NormalisedExpr::OptionalLongIdent(_), _)) => {
+                return decline("expr: an optional argument");
+            }
+            Some(_) => return decline("expr: an argument whose name is no identifier"),
             None if named.is_empty() => positional.push(expr(e)?),
             None => return decline("expr: positional argument after a named one"),
         }
