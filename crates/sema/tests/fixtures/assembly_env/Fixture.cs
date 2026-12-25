@@ -64,6 +64,19 @@ namespace Demo
         public void Go() { }
     }
 
+    // `get_P` is named like the accessor of an inherited property, which F#'s
+    // completion list leaves out (tests/all/completion_names_diff.rs).
+    public class AccessorNamedBase
+    {
+        public int P => 1;
+    }
+
+    public class AccessorNamed : AccessorNamedBase
+    {
+        public int get_P() => 2;
+        public int Plain() => 3;
+    }
+
     // Instance-*method* shapes for the Stage-3.3d method-call filter
     // (`AssemblyEnv::instance_method`, tests/all/assembly_env.rs). Each pins one arm of
     // "a *single non-overloaded, non-generic public instance method* resolves to

@@ -8128,30 +8128,47 @@ impl AssemblyEnv {
         out
     }
 
-    /// The **distinct display names of `handle`'s public instance members** —
-    /// fields, non-indexer properties, **and** methods — the candidate set
-    /// dot-completion offers on a value receiver of this type (Stage 3.3b). A
-    /// completion list is a set of genuinely-callable candidates, not a type
-    /// assertion, so methods belong even though [`Self::instance_data_member`]
-    /// (which *types* an access) admits only data members. Static members are
-    /// excluded (they need a type-qualified path, not a value receiver); an
-    /// overloaded name appears once (deduplicated, first occurrence kept).
-    /// Exact-entity only — unlike the *typing* path ([`Self::instance_method`] /
-    /// [`Self::instance_data_member`], which walk the base chain), completion does
-    /// not yet offer inherited members; a follow-up slice can reuse
-    /// `base_chain` here.
+    /// The **distinct display names of `handle`'s own public instance members**
+    /// that dot-completion offers on a value receiver of this type: fields,
+    /// non-indexer properties and methods. Static members are excluded (they
+    /// need a type-qualified path, not a value receiver); an overloaded name
+    /// appears once (deduplicated, first occurrence kept). Inherited members are
+    /// not offered.
+    ///
+    /// **Claim:** every name is in the F# compiler service's own completion list
+    /// (`GetDeclarationListSymbols`) for the same receiver and references, which
+    /// `completion_names_diff` holds it to, less the pinned `KNOWN_WRONG`. A name
+    /// left out claims nothing. Nor does a name offered claim that F# accepts
+    /// its use: F# lists some whose use it rejects, such as a property whose
+    /// getter alone is marked `[<Obsolete(_, true)>]`, and so may this.
+    ///
+    /// So, with F#, a member marked `[<Obsolete>]` is left out, warning or
+    /// error, and so is an enum's `value__`. F# also leaves out a member named
+    /// like the accessor (`get_P`) of a property or an event that any type in
+    /// the hierarchy has. Whether one has it is not looked up: every name with
+    /// an accessor's conventional prefix is left out.
     ///
     /// Accessibility: a member is included only when public; a property gates on
     /// its **getter** being public (a `private get`-only or write-only property is
     /// not readably completable from another assembly), reusing the same
     /// getter-accessibility rule as [`Self::instance_data_member`].
     pub fn public_instance_member_names(&self, handle: EntityHandle) -> Vec<&str> {
+        let entity = self.entity(handle);
         let mut seen = HashSet::default();
-        self.entity(handle)
+        entity
             .members
             .iter()
-            .filter(|m| !member_is_static(m) && member_is_public(m) && member_is_readable(m))
+            .filter(|m| {
+                !member_is_static(m)
+                    && member_is_public(m)
+                    && member_is_readable(m)
+                    && !member_is_obsolete(m)
+            })
             .map(member_name)
+            .filter(|name| {
+                !ACCESSOR_PREFIXES.iter().any(|p| name.starts_with(p))
+                    && !(entity.kind == EntityKind::Enum && *name == "value__")
+            })
             .filter(|name| seen.insert(*name))
             .collect()
     }
@@ -8282,6 +8299,17 @@ fn member_is_readable(member: &Member) -> bool {
         Member::Method(m) => !m.is_constructor,
         Member::Field(_) => true,
         Member::Property(p) => p.parameters.is_empty() && p.getter_access == Some(Access::Public),
+        Member::Event(_) => false,
+    }
+}
+
+/// Whether `member` is marked `[<Obsolete>]`, warning or error. An event's
+/// marker is not projected.
+fn member_is_obsolete(member: &Member) -> bool {
+    match member {
+        Member::Method(m) => m.obsolete.is_some(),
+        Member::Field(f) => f.obsolete.is_some(),
+        Member::Property(p) => p.obsolete.is_some(),
         Member::Event(_) => false,
     }
 }
