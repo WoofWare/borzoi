@@ -13,7 +13,8 @@
 //!   in the batch names is answered `RequestCancelled`; otherwise one whose
 //!   document a later text sync in the batch changes is answered
 //!   `ContentModified`; one after `shutdown` is refused `InvalidRequest`;
-//!   every other one is answered with a result. The model states this per
+//!   every other one is answered with a result, or, for find-references,
+//!   refused `RequestFailed`, which says it cannot list the uses. The model states this per
 //!   message by scanning the batch, from the file each URI names.
 //! - **A refusal runs nothing, and identical requests run once.** The
 //!   coalescing session opens one `lsp.request` span per request it answers
@@ -24,7 +25,7 @@
 //!   the sequential one less once per `didOpen` or `didChange` that a later
 //!   sync of the same URI in the batch supersedes.
 //! - **No answer is computed against a superseded text.** Every answer with a
-//!   result equals the sequential session's answer to the same request asked
+//!   result, and every refusal of find-references, equals the sequential session's answer to the same request asked
 //!   after the whole batch: the texts it read are the newest the client sent.
 //!   That holds for an answer shared from another request's run as for one
 //!   computed for the request itself.
@@ -1125,13 +1126,37 @@ impl Session {
         let mut answer = answers.remove(&id).expect("a probe is answered");
         assert_eq!(answer.len(), 1, "a probe is answered once");
         assert!(answers.is_empty(), "only the probe is answered");
-        serde_json::to_value(
-            answer
-                .remove(0)
-                .response_result
-                .map_err(|e| (e.code, e.message)),
-        )
-        .unwrap()
+        as_asked(&answer.remove(0).response_result)
+    }
+}
+
+/// A response's result or error as [`Session::ask`] gives it: `{"Ok": result}`
+/// or `{"Err": [code, message]}`.
+fn as_asked(result: &Result<Value, lsp_server::ResponseError>) -> Value {
+    serde_json::to_value(result.as_ref().map_err(|e| (e.code, e.message.as_str()))).unwrap()
+}
+
+/// The error code of a request's answer that is held to its fate: none for a
+/// result, and none for find-references refusing to list a symbol's uses,
+/// which answers the request as a result does.
+fn fate_code(method: &str, answer: &Response) -> Option<i32> {
+    match &answer.response_result {
+        Ok(_) => None,
+        Err(e) if crate::common::is_references_refusal(method, e.code) => None,
+        Err(e) => Some(e.code),
+    }
+}
+
+/// A request's answer as a result is compared with the sequential session's:
+/// its result, or find-references' refusal (code and message); `None` for any
+/// other error, which is held to its fate instead.
+fn answered(method: &str, answer: &Response) -> Option<Value> {
+    match &answer.response_result {
+        Ok(_) => Some(as_asked(&answer.response_result)),
+        Err(e) if crate::common::is_references_refusal(method, e.code) => {
+            Some(as_asked(&answer.response_result))
+        }
+        Err(_) => None,
     }
 }
 
@@ -1226,6 +1251,13 @@ fn run_case(case: &Case, coverage: &RefCell<Coverage>) -> Result<(), TestCaseErr
         };
         let whole = batch.chunks.is_empty() && batch.mid_run.is_none();
         let expected = fates(&played, shut_down);
+        let methods: BTreeMap<&RequestId, &str> = played
+            .iter()
+            .filter_map(|p| match (&p.message, &p.request) {
+                (Message::Request(request), Some(req)) => Some((&req.id, request.method.as_str())),
+                _ => None,
+            })
+            .collect();
 
         let seen = Arc::new(Mutex::new(Seen::default()));
         let stops_before = coalescing.stops;
@@ -1299,7 +1331,7 @@ fn run_case(case: &Case, coverage: &RefCell<Coverage>) -> Result<(), TestCaseErr
                 let Some(answer) = answers.get(id).map(|a| &a[0]) else {
                     continue;
                 };
-                let code = answer.response_result.as_ref().err().map(|e| e.code);
+                let code = fate_code(methods[id], answer);
                 let want = match fate {
                     Fate::Answered | Fate::Shutdown => None,
                     Fate::Cancelled => Some(lsp_server::ErrorCode::RequestCanceled as i32),
@@ -1402,19 +1434,24 @@ fn run_case(case: &Case, coverage: &RefCell<Coverage>) -> Result<(), TestCaseErr
                 else {
                     continue;
                 };
-                let Some(Ok(result)) = answers.get(id).map(|a| &a[0].response_result) else {
+                let Some(result) = answers
+                    .get(id)
+                    .and_then(|a| answered(&request.method, &a[0]))
+                else {
                     continue;
                 };
                 let now = sequential.ask(&request.method, request.params.clone());
-                if now != json!({ "Ok": result }) {
+                if now != result {
                     return Err(fail(format!(
                         "batch {b}: {id} ({}) was answered {result} against superseded text; \
                          after the batch it is {now}",
                         request.method
                     )));
                 }
-                let at_its_place = sequential_answers.get(id).map(|a| &a[0].response_result);
-                if !matches!(at_its_place, Some(Ok(at)) if at == result) {
+                let at_its_place = sequential_answers
+                    .get(id)
+                    .and_then(|a| answered(&request.method, &a[0]));
+                if at_its_place.as_ref() != Some(&result) {
                     coverage.borrow_mut().moved_by_a_later_sync += 1;
                 }
             }
@@ -1443,7 +1480,7 @@ fn run_case(case: &Case, coverage: &RefCell<Coverage>) -> Result<(), TestCaseErr
                     continue;
                 };
                 let fate = expected[id];
-                let code = answer.response_result.as_ref().err().map(|e| e.code);
+                let code = fate_code(&request.method, answer);
                 let want = match fate {
                     Fate::Answered | Fate::Shutdown => None,
                     Fate::Cancelled => Some(lsp_server::ErrorCode::RequestCanceled as i32),
@@ -1458,14 +1495,14 @@ fn run_case(case: &Case, coverage: &RefCell<Coverage>) -> Result<(), TestCaseErr
                     )));
                 }
                 coverage.borrow_mut().after_arrival += 1;
-                let Ok(result) = &answer.response_result else {
+                let Some(result) = answered(&request.method, answer) else {
                     continue;
                 };
                 if fate == Fate::Shutdown {
                     continue;
                 }
                 let now = sequential.ask(&request.method, request.params.clone());
-                if now != json!({ "Ok": result }) {
+                if now != result {
                     return Err(fail(format!(
                         "batch {b}: {id} ({}), answered after the rest arrived mid-request, was \
                          answered {result} against superseded text; after the batch it is {now}",
