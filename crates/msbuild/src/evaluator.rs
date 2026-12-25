@@ -106,6 +106,7 @@ use item_pass::{
 use property_reads::{InexactUnset, PropertyRead};
 #[cfg(any(test, feature = "test-support"))]
 use reads::{EvaluationReads, ReadProbe};
+use rejection::FileEntry;
 
 /// Maximum recursion depth for `<Import>` following. MSBuild itself
 /// caps at ~100; we pick a number well above any sane real-world
@@ -164,8 +165,12 @@ fn pure_walk<'r>(
         .foreign_definitions
         .record_document(root, project_path);
     // MSBuild loads the project before it evaluates any of it.
-    rejection::judge_load_time(root, &mut state);
+    let entered = rejection::judge_load_time(root, project_path, &mut state);
     opt_out_globals(root, &mut state);
+    if entered == FileEntry::NotEntered {
+        replay_deferred_item_groups(doc, &mut state);
+        return state;
+    }
     // SDK resolution requires IO, which the pure walker doesn't do.
     // Surface the attribute so the caller knows the result may be
     // incomplete (Compile defaults, etc.). Mirrors what
@@ -289,8 +294,9 @@ fn walk_imported<'r>(
         .foreign_definitions
         .record_document(root, project_path);
     // MSBuild loads the project before it evaluates any of it, or
-    // resolves its SDK.
-    rejection::judge_load_time(root, &mut state);
+    // resolves its SDK. A project the walk does not enter has no SDK, body or
+    // targets walked.
+    let entered = rejection::judge_load_time(root, project_path, &mut state);
     // Seed `imports_seen` with the entry project so an import that names
     // the entry — directly or through a chain — is skipped the way
     // MSBuild skips it (warning MSB4210, "attempting to import itself";
@@ -323,7 +329,10 @@ fn walk_imported<'r>(
     // marked in `state.hoisted_sdk_imports` so the body walk skips them:
     // walking `Sdk.targets` in the body would register it first and make the
     // bottom import the skipped duplicate.
-    let (sdk_props_to_splice, sdk_targets_to_splice) = match resolve_project_sdk(root, &mut state) {
+    let (sdk_props_to_splice, sdk_targets_to_splice) = match (entered == FileEntry::Entered)
+        .then(|| resolve_project_sdk(root, &mut state))
+        .flatten()
+    {
         Some(sdk_paths) => {
             // The entry project's own root `Sdk` *is* the framework SDK —
             // record it (the one place we do).
@@ -333,6 +342,7 @@ fn walk_imported<'r>(
                 Some((sdk_paths.targets, root.range())),
             )
         }
+        None if entered == FileEntry::NotEntered => (None, None),
         None => match find_explicit_sdk_promotion(root, &state) {
             Some(promotion) => {
                 // The entry's promoted explicit-form SDK — the same framework
@@ -358,7 +368,9 @@ fn walk_imported<'r>(
         walk_external_file(props, span.clone(), &mut state);
     }
 
-    walk_doc_body(root, project_dir, &mut state);
+    if entered == FileEntry::Entered {
+        walk_doc_body(root, project_dir, &mut state);
+    }
 
     if let Some((targets, span)) = sdk_targets_to_splice.as_ref() {
         walk_external_file(targets, span.clone(), &mut state);
@@ -782,6 +794,26 @@ fn opt_out_globals(root: Node<'_, '_>, state: &mut State<'_>) {
     }
 }
 
+/// Leave the opt-out of every global undecided: `file`, which the walk does not
+/// enter (`rejection::judge_load_time`), may import a file whose root opts any
+/// of them out ([`opt_out_globals`]), the caller's own included. The first such
+/// file is recorded in [`State::opt_outs_undecided_by`], where a global is
+/// left to opt out. Each stays read-only to the walk, which that content has
+/// already latched opaque.
+fn leave_opt_outs_undecided(file: &Path, state: &mut State<'_>) {
+    if state.ignores_opt_outs || state.opt_outs_undecided_by.is_some() {
+        return;
+    }
+    let reserved = &state.reserved;
+    if state
+        .protected
+        .iter()
+        .any(|global| !reserved.contains(global))
+    {
+        state.opt_outs_undecided_by = Some(file.to_path_buf());
+    }
+}
+
 /// Walk every element child of `root` as a top-level construct.
 /// Shared by the project body and every imported file — the only
 /// per-file state is `current_file_dir`, which becomes the base for
@@ -932,6 +964,10 @@ struct State<'r> {
     /// name?" independently of what the caller happened to supply). Surfaced on
     /// [`ParsedProject::locally_overridable_properties`].
     locally_overridable: HashSet<String>,
+    /// The first file the walk did not enter while a global could still be
+    /// opted out ([`leave_opt_outs_undecided`]). Surfaced on
+    /// [`ParsedProject::opt_outs_undecided_by`].
+    opt_outs_undecided_by: Option<PathBuf>,
     /// Whether MSBuild leaves every `TreatAsLocalProperty` alone, as
     /// [`IGNORE_OPT_OUTS`] has it do.
     ignores_opt_outs: bool,
@@ -1137,7 +1173,7 @@ struct State<'r> {
     /// ...">` paths resolve against.
     entry_project_dir: PathBuf,
     /// The caller's environment names a parse configuration
-    /// (`MSBUILD_PARSE_CONFIG`), which a newer MSBuild reads to relax its
+    /// (`MSBUILD_PARSE_CONFIG`), which SDK 11's MSBuild reads to relax its
     /// loader (`rejection::parse_configuration_may_apply`).
     parse_configuration_named: bool,
     /// `Some(range)` while walking an imported file; `None` while
@@ -1785,6 +1821,7 @@ impl<'r> State<'r> {
             lookup,
             protected,
             locally_overridable: HashSet::new(),
+            opt_outs_undecided_by: None,
             ignores_opt_outs: msbuild_env_value(environment, IGNORE_OPT_OUTS, cfg!(windows))
                 .is_some(),
             reserved,
@@ -2377,6 +2414,7 @@ impl<'r> State<'r> {
             workload_definitions,
             sdk_files_imported_from_outside,
             locally_overridable,
+            opt_outs_undecided_by,
             ignores_opt_outs: _,
             compile_context: _,
             in_sdk_subtree: _,
@@ -2654,6 +2692,7 @@ impl<'r> State<'r> {
             package_references_uncertain,
             package_reference_uncertainties,
             locally_overridable_properties: locally_overridable.into_iter().collect(),
+            opt_outs_undecided_by,
             // The read set is the whole evaluation's, every pass included, so
             // `parse_fsproj_with_imports` fills it in once the walk is done.
             read_set: ReadSet::default(),
@@ -5981,6 +6020,9 @@ fn package_structural_uncertainty_from_compile(
                 attribute: attribute.clone(),
             }
         }
+        StructuralCompileItemUncertainty::FileNotEntered { file } => {
+            StructuralPackageReferenceUncertainty::FileNotEntered { file: file.clone() }
+        }
     }
 }
 
@@ -7764,22 +7806,24 @@ fn walk_import_file(path: &Path, span: Range<usize>, collapse: bool, state: &mut
     // depth limits, and the import-site span pin (already `Some` here
     // for any descent beyond the first) all just work.
     // MSBuild loads the file before it evaluates any of it.
-    rejection::judge_load_time(doc.root_element(), state);
+    let entered = rejection::judge_load_time(doc.root_element(), path, state);
     opt_out_globals(doc.root_element(), state);
-    latch_default_targets(doc.root_element(), state);
-    // The file's own imports say for themselves how they name their paths;
-    // its implicit SDK imports are not explicit imports.
-    let saved_path_certain = std::mem::take(&mut state.taken_import_path_certain);
-    let nested_sdk = resolve_project_sdk(doc.root_element(), state);
-    if let Some(paths) = nested_sdk.as_ref() {
-        directory_build::note_nested_sdk(&paths.root, state);
-        walk_external_file(&paths.props, doc.root_element().range(), state);
+    if entered == FileEntry::Entered {
+        latch_default_targets(doc.root_element(), state);
+        // The file's own imports say for themselves how they name their paths;
+        // its implicit SDK imports are not explicit imports.
+        let saved_path_certain = std::mem::take(&mut state.taken_import_path_certain);
+        let nested_sdk = resolve_project_sdk(doc.root_element(), state);
+        if let Some(paths) = nested_sdk.as_ref() {
+            directory_build::note_nested_sdk(&paths.root, state);
+            walk_external_file(&paths.props, doc.root_element().range(), state);
+        }
+        walk_doc_body(doc.root_element(), &file_dir, state);
+        if let Some(paths) = nested_sdk.as_ref() {
+            walk_external_file(&paths.targets, doc.root_element().range(), state);
+        }
+        state.taken_import_path_certain = saved_path_certain;
     }
-    walk_doc_body(doc.root_element(), &file_dir, state);
-    if let Some(paths) = nested_sdk.as_ref() {
-        walk_external_file(&paths.targets, doc.root_element().range(), state);
-    }
-    state.taken_import_path_certain = saved_path_certain;
     state.import_site_span = saved_import_site_span;
     state.in_sdk_subtree = saved_in_sdk_subtree;
     state.in_foreign_document = saved_in_foreign_document;

@@ -943,6 +943,14 @@ pub struct ParsedProject {
     /// that — an override whose *value* the evaluator refuses (`@(Items)`,
     /// `%(Meta)`) leaves no entry at all, so absence there proves nothing.
     pub locally_overridable_properties: BTreeSet<String>,
+    /// A file the walk did not enter (a parse configuration may skip some of
+    /// it, #1128), the first one, where the evaluation had a global the
+    /// document could opt out. What the file imports is unseen, and may opt
+    /// any global out, so every global may be writable to the document, though
+    /// none need be: a consumer asking "may the document overwrite my global?"
+    /// must take this as a possible yes, which no name in
+    /// [`Self::locally_overridable_properties`] records.
+    pub opt_outs_undecided_by: Option<PathBuf>,
     /// Every file-system query the evaluation made, with its answer: the
     /// files it read, the paths it probed (those that were absent included),
     /// the directories it listed and the paths it canonicalised, through the

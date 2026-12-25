@@ -29,7 +29,9 @@ use roxmltree::Node;
 use crate::diagnostic::ImportFailReason;
 use crate::document::attribute;
 use crate::imports::normalise;
-use crate::{Rejection, RejectionCause, UnloadableImport};
+use crate::{
+    DiagnosticKind, Rejection, RejectionCause, StructuralCompileItemUncertainty, UnloadableImport,
+};
 
 use super::item_pass::expand_silent;
 use super::observed;
@@ -109,20 +111,61 @@ pub(super) fn import_failure_is_certain(
         && reach_is_certain(state)
 }
 
-/// Judge the file whose root element is `root`, which the walk is entering,
-/// for a rule of MSBuild's loader it breaks (#888, #917; [`loader`]).
-/// MSBuild parses the whole file before it evaluates any of it, so no
-/// condition in the file matters, nor whether the walk later reaches the
-/// construct: the rejection is certain wherever MSBuild certainly loads the
-/// file, which is where the walk reaches the file's own import for certain,
-/// and the port is sure of the rule. A rule a newer MSBuild's parse
-/// configuration may relax is claimed only where none can apply
-/// ([`parse_configuration_may_apply`]), unless the file breaks another rule
-/// too.
-pub(super) fn judge_load_time(root: Node<'_, '_>, state: &mut State<'_>) {
+/// Judge the file `file`, whose root element is `root` and which the walk is
+/// entering, for a rule of MSBuild's loader it breaks (#888, #917;
+/// [`loader`]), and say whether the walk enters it.
+///
+/// Where a parse configuration may apply ([`parse_configuration_may_apply`])
+/// and the file holds anything one may skip ([`loader::first_skippable`]), the
+/// walk does not enter the file ([`FileEntry::NotEntered`]): SDK 11 loads it
+/// and skips what the configuration names, and the walk reads elements and
+/// attributes by their local name, so it would evaluate an
+/// `<ext:PropertyGroup>`, follow an `<ext:Import>` or gate on an
+/// `ext:Condition` that MSBuild skips. The first such construct is reported
+/// ([`DiagnosticKind::MaySkipUnderParseConfiguration`]), and the file is a
+/// structural skip ([`StructuralCompileItemUncertainty::FileNotEntered`]),
+/// which latches the walk opaque and withdraws every item facet and the define
+/// set. What it imports may opt any global out, so the file is recorded as
+/// leaving every global's opt-out undecided
+/// ([`super::leave_opt_outs_undecided`]). It claims no
+/// rejection.
+///
+/// Every other file is entered. MSBuild parses the whole file before it
+/// evaluates any of it, so no condition in the file matters, nor whether the
+/// walk later reaches the construct: the rejection is certain wherever
+/// MSBuild certainly loads the file, which is where the walk reaches the
+/// file's own import for certain, and the port is sure of the rule. A rule a
+/// parse configuration may relax is claimed only where none can apply, unless
+/// the file breaks another rule too.
+///
+/// A file that breaks no rule costs one pass of the loader and no query of the
+/// disk. The file is searched for a skippable construct only where its first
+/// violation is one, or one the port is not sure of and MSBuild may read past;
+/// a first violation the port is sure of, and no configuration relaxes, is
+/// where MSBuild refuses the file whatever a configuration skips.
+pub(super) fn judge_load_time(root: Node<'_, '_>, file: &Path, state: &mut State<'_>) -> FileEntry {
     let Some(mut found) = loader::first_violation(root, false) else {
-        return;
+        return FileEntry::Entered;
     };
+    if (found.relaxable || !found.sure)
+        && let Some(skippable) = loader::first_skippable(root)
+        && parse_configuration_may_apply(state)
+    {
+        state.push(
+            DiagnosticKind::MaySkipUnderParseConfiguration {
+                construct: skippable.error,
+            },
+            skippable.span.clone(),
+        );
+        state.mark_structural_skip(
+            StructuralCompileItemUncertainty::FileNotEntered {
+                file: file.to_path_buf(),
+            },
+            skippable.span,
+        );
+        super::leave_opt_outs_undecided(file, state);
+        return FileEntry::NotEntered;
+    }
     if found.relaxable && parse_configuration_may_apply(state) {
         match loader::first_violation(root, true) {
             Some(strict) => found = strict,
@@ -132,9 +175,20 @@ pub(super) fn judge_load_time(root: Node<'_, '_>, state: &mut State<'_>) {
     if found.sure && reach_is_certain(state) {
         state.note_rejection(RejectionCause::LoadTime(found.error), found.span);
     }
+    FileEntry::Entered
 }
 
-/// Whether a newer MSBuild's parse configuration (`ParserIgnoreConfiguration`)
+/// Whether the walk enters a file it is loading ([`judge_load_time`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub(super) enum FileEntry {
+    /// The walk walks the file.
+    Entered,
+    /// The walk does not: a parse configuration may skip some of the file.
+    NotEntered,
+}
+
+/// Whether SDK 11's parse configuration (`ParserIgnoreConfiguration`)
 /// may apply to this evaluation: `MSBUILD_PARSE_CONFIG` is set, or a
 /// `Directory.Parse.config` may stand in the project's directory or one above
 /// it, where `dotnet msbuild` looks. The pure walker cannot look, so for it

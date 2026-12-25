@@ -86,7 +86,8 @@
 //!   central-package discharge, which can only clear the package uncertainty
 //!   the walk's withdrawal has already set.
 //! - `foreign_definitions`, `workload_definitions`,
-//!   `sdk_files_imported_from_outside`, `locally_overridable`:
+//!   `sdk_files_imported_from_outside`, `locally_overridable`,
+//!   `opt_outs_undecided_by`:
 //!   over-approximations by construction, recorded whatever decides a file's
 //!   import.
 //! - `default_targets_decided` and `MSBuildProjectDefaultTargets`: a root a

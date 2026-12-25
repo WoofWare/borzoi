@@ -84,6 +84,12 @@ pub enum DiagnosticKind {
     /// Top-level element we don't know how to interpret: `<Choose>`,
     /// `<Target>`, `<UsingTask>`, `<ItemDefinitionGroup>`, etc.
     UnsupportedConstruct { element: String },
+    /// A construct of a file that a parse configuration may have SDK 11's
+    /// MSBuild skip (#1128): `construct` is the loader rule it breaks, an
+    /// attribute or a child its element does not take. Where a configuration
+    /// may apply, the walk does not enter the file
+    /// ([`StructuralCompileItemUncertainty::FileNotEntered`]).
+    MaySkipUnderParseConfiguration { construct: LoadTimeError },
     /// Wildcard characters (`*`, `?`) in an `Include` attribute. Phase 1
     /// does not expand globs (plan D3).
     UnsupportedGlob { pattern: String },
@@ -532,6 +538,10 @@ pub enum StructuralCompileItemUncertainty {
     /// expand it, or does not know that MSBuild enters the file. Such a write may
     /// be anywhere after it.
     GlobalOptOutUndecided { attribute: String },
+    /// A file the walk did not enter: it holds elements or attributes MSBuild
+    /// does not recognise, and a parse configuration may apply, by which SDK
+    /// 11's MSBuild loads the file and skips those the configuration lists.
+    FileNotEntered { file: PathBuf },
 }
 
 impl StructuralCompileItemUncertainty {
@@ -699,6 +709,9 @@ pub enum StructuralPackageReferenceUncertainty {
     /// [`StructuralCompileItemUncertainty::GlobalOptOutUndecided`]: a property
     /// that says how packages are versioned may be one the caller gave.
     GlobalOptOutUndecided { attribute: String },
+    /// A file the walk did not enter, as
+    /// [`StructuralCompileItemUncertainty::FileNotEntered`] says.
+    FileNotEntered { file: PathBuf },
 }
 
 /// Which MSBuild-implicit file was discovered. The three are distinct

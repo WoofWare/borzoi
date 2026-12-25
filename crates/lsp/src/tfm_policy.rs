@@ -19,6 +19,8 @@ use std::collections::HashMap;
 
 use borzoi_msbuild::{InexactUnset, ParsedProject, PropertyRead, target_frameworks};
 
+use crate::project_deferral::SeedOverride;
+
 /// The served-TFM decision for one project, as computed from its first
 /// (unseeded, or caller-seeded) evaluation.
 ///
@@ -172,11 +174,11 @@ pub(crate) enum ReseedOutcome {
     /// The seed is read-only to this document, so an evaluation seeded with it
     /// *is* the inner build it names.
     AsSeeded,
-    /// The document opts `TargetFramework` out of global protection, so it may
-    /// overwrite the seed mid-evaluation and the seeded pass must be discarded
-    /// — see [`reseed_outcome`]. Deliberately carries no value: there is no
-    /// single TFM such a pass runs under.
-    Overridable,
+    /// The document opts `TargetFramework` out of global protection, or may,
+    /// so it may overwrite the seed mid-evaluation and the seeded pass must be
+    /// discarded — see [`reseed_outcome`]. Carries why, and no TFM: there is
+    /// no single TFM such a pass runs under.
+    Overridable(SeedOverride),
 }
 
 /// Whether an evaluation seeded with `TargetFramework` is the inner build it
@@ -187,7 +189,11 @@ pub(crate) enum ReseedOutcome {
 /// write beats the seed. **That opt-out is the signal**, and it is a syntactic
 /// property of the document
 /// ([`ParsedProject::locally_overridable_properties`]), stated the same way
-/// however the write is spelled and whether or not it fires.
+/// however the write is spelled and whether or not it fires. A document whose
+/// opt-out the walk could not read, an attribute it could not expand or a file
+/// it did not enter ([`ParsedProject::opt_outs_undecided_by`]), may opt it out,
+/// and is overridable too; [`SeedOverride`] says which, so the user is told
+/// what is known.
 ///
 /// The tempting alternative — look for a `TargetFramework` entry in the
 /// evaluated property table — is unsound in the `absent-vs-unread` way. An
@@ -217,18 +223,25 @@ pub(crate) fn reseed_outcome(pass2: &ParsedProject) -> ReseedOutcome {
         .locally_overridable_properties
         .contains("targetframework")
     {
-        return ReseedOutcome::Overridable;
+        return ReseedOutcome::Overridable(SeedOverride::OptsOut);
     }
     // An attribute the evaluator could not expand is there as its text, which may
     // name the seed, so it declines like any other opt-out: over-conservative
     // where it expands to a different name, and only ever in the declining
     // direction.
-    if pass2
+    if let Some(attribute) = pass2
         .locally_overridable_properties
         .iter()
-        .any(|name| name.contains("$("))
+        .find(|name| name.contains("$("))
     {
-        return ReseedOutcome::Overridable;
+        return ReseedOutcome::Overridable(SeedOverride::UnexpandedOptOut {
+            attribute: attribute.clone(),
+        });
+    }
+    // A file the walk did not enter may import one that opts it out: a
+    // possible override, which no name above records.
+    if let Some(file) = &pass2.opt_outs_undecided_by {
+        return ReseedOutcome::Overridable(SeedOverride::UnreadFile { file: file.clone() });
     }
     ReseedOutcome::AsSeeded
 }
