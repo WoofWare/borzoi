@@ -14,13 +14,13 @@
 //! reaching its state fails here rather than passing vacuously. A state that
 //! holds the reference must fire, and any other state must not.
 
+use borzoi::observed::Unobserved;
 use std::path::PathBuf;
 
 use borzoi::fsproj_diagnostics::{buffer_diagnostics, graph_diagnostics};
 use borzoi::project_deferral::{ProjectEvaluation, ReferencesUnknown};
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::workspace::Workspace;
-use borzoi_msbuild::observed::Observer;
 use borzoi_verdict::Verdict;
 
 use crate::common::host_fs;
@@ -166,6 +166,7 @@ fn a_missing_project_is_reported_only_where_the_verdict_holds_it() {
             &world.path("A/A.fsproj"),
             ws.env(),
             &ws.build_properties(),
+            ws.reads_begin().began(),
         )
         .diagnostics
         .iter()
@@ -228,7 +229,7 @@ fn a_cycle_is_reported_only_along_edges_the_verdicts_hold() {
                 continue;
             }
             let a = world.path("A/A.fsproj");
-            let graph = World::workspace().project_graph(&a, &Observer::new());
+            let graph = World::workspace().project_graph(&a, &Unobserved::Harness.dated_observer());
             let reported = graph_diagnostics(&a_text, &a, &graph)
                 .iter()
                 .any(|d| d.message.contains("project reference cycle"));
@@ -314,7 +315,7 @@ fn no_cycle_is_reported_through_an_edge_only_some_frameworks_take() {
             };
             for (entry, entry_text) in [("A/A.fsproj", a_text), ("B/B.fsproj", b_text.as_str())] {
                 let path = world.path(entry);
-                let graph = ws.project_graph(&path, &Observer::new());
+                let graph = ws.project_graph(&path, &ws.reads_begin());
                 let reported = graph_diagnostics(entry_text, &path, &graph)
                     .iter()
                     .any(|d| d.message.contains("project reference cycle"));

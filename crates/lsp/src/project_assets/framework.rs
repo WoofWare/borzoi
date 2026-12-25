@@ -242,6 +242,7 @@ fn parse_version(s: &str) -> Option<VersionKey> {
 
 #[cfg(test)]
 mod tests {
+    use crate::observed::Unobserved;
 
     /// netstandard2.0's reference assemblies ship inside the ordinary
     /// `netstandard.library` package, under `build/{tfm}/ref` — not in a
@@ -280,7 +281,7 @@ mod tests {
             NETSTANDARD_LIBRARY,
             "netstandard2.0",
             Some("netstandard.library/2.0.3/build/netstandard2.0/ref"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("netstandard refs resolve from the package layout");
         assert_eq!(
@@ -318,7 +319,7 @@ mod tests {
             NETSTANDARD_LIBRARY,
             "netstandard2.1",
             Some("netstandard.library/2.0.3/build/netstandard2.0/ref"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         ) {
             Err(ProjectAssetsError::FrameworkPackNotFound { name, .. }) => {
                 assert_eq!(name, NETSTANDARD_LIBRARY);
@@ -351,7 +352,7 @@ mod tests {
             NETSTANDARD_LIBRARY,
             "netstandard2.1",
             None,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("the targeting pack resolves");
         assert_eq!(dlls, vec![pack.join("netstandard.dll")]);
@@ -381,7 +382,7 @@ mod tests {
             "Microsoft.NETCore.App",
             "net8.0",
             None,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .unwrap();
         let expected = vec![
@@ -405,7 +406,7 @@ mod tests {
             "Microsoft.NETCore.App",
             "net8.0",
             None,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .unwrap();
         assert_eq!(dlls, vec![pack.join("8.0.1/ref/net8.0/System.dll")]);
@@ -424,7 +425,7 @@ mod tests {
             "Microsoft.NETCore.App",
             "net8.0",
             None,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .unwrap();
         assert_eq!(dlls, vec![pack.join("8.0.1/ref/net8.0/System.dll")]);
@@ -444,7 +445,7 @@ mod tests {
             "Microsoft.NETCore.App",
             "net8.0",
             None,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .unwrap();
         assert_eq!(dlls, vec![pack.join("8.0.1/ref/net8.0/System.dll")]);
@@ -459,7 +460,7 @@ mod tests {
             "Microsoft.NETCore.App",
             "net8.0",
             None,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         ) {
             Err(ProjectAssetsError::FrameworkPackNotFound { name, searched }) => {
                 assert_eq!(name, "Microsoft.NETCore.App");
@@ -483,7 +484,7 @@ mod tests {
             "Microsoft.NETCore.App",
             "net6.0",
             None,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .unwrap();
         assert_eq!(
@@ -510,7 +511,7 @@ mod tests {
             "Microsoft.NETCore.App",
             "net6.0",
             None,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .unwrap();
         assert_eq!(
@@ -539,7 +540,7 @@ mod tests {
             "Microsoft.NETCore.App",
             "net8.0",
             None,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .unwrap();
         assert_eq!(
@@ -565,7 +566,7 @@ mod tests {
             "Microsoft.NETCore.App",
             "net6.0",
             None,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         ) {
             Err(ProjectAssetsError::FrameworkRefForTfmMissing { tfm, .. }) => {
                 assert_eq!(tfm, "net6.0");
@@ -586,7 +587,7 @@ mod tests {
             "Microsoft.NETCore.App",
             "net8.0",
             None,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         ) {
             Err(ProjectAssetsError::FrameworkRefForTfmMissing { name, tfm }) => {
                 assert_eq!(name, "Microsoft.NETCore.App");
@@ -608,7 +609,7 @@ mod tests {
             "Microsoft.NETCore.App",
             "net10.0",
             None,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .unwrap();
         assert_eq!(
@@ -630,7 +631,7 @@ mod tests {
             "Microsoft.NETCore.App",
             "net10.0",
             None,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .unwrap();
         assert_eq!(dlls, vec![pack.join("10.0.0/ref/net10.0/Stable.dll")]);
@@ -650,7 +651,7 @@ mod tests {
             "Microsoft.NETCore.App",
             "net10.0",
             None,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .unwrap();
         assert_eq!(
@@ -673,7 +674,7 @@ mod tests {
             "Microsoft.NETCore.App",
             "net8.0",
             None,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .unwrap();
         assert_eq!(dlls, vec![pack.join("10.0.1/ref/net8.0/New.dll")]);

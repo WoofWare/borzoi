@@ -2295,7 +2295,7 @@ WoofWare.Incremental is reported, which bounds Stage 7's validation cost.
   stamps each DLL before it asks the assembly cache, so a projection the
   cache answers is recorded exactly as one read from the DLL. The DLLs are
   read on worker threads, each with an observer of its own, which
-  `Observer::absorb` joins.
+  `DatedObserver::absorb` joins.
 - **What the env carries.** `CachedAssemblyEnv::reads` is an `EnvReads`: the
   read set, and the readers the resolution consulted that do not record
   (`unrecorded`): an on-demand restore, which reads a warm package cache and
@@ -5241,16 +5241,22 @@ events, confirms every whole-file read by its bytes; it is left to tests
 and the MSBuild crate's soundness sweep. The XML-doc file cache keys by its
 own `stat`, recording no read, and is out of this rule's scope.
 
-**The epoch is taken before the reads.** `Workspace::reads_begin` returns the
-generation's time and the count of events together, read before an
-evaluation, an env's resolution or a `.fsproj` buffer's diagnostics begin;
-`ReadChecks::check` asserts that the epoch it is given is no later than
-the current count. An event after it puts the read's check in doubt at
-once, whether it arrived during the read or after. Nothing ties the epoch
-to the reads it dates, so an epoch taken after the reads would go
-unnoticed; dispatch is single-threaded and applies events between
-handlers, so no event can fall between a handler's reads and its epoch
-either way. #1768 makes the date part of the read set's type.
+**The epoch is taken before the reads.** `Workspace::reads_begin` returns an
+observer that carries its date: the generation's time and the count of
+events, as of when it was made. What it read is a `DatedReads`
+(`crates/lsp/src/dated_reads.rs`), the one thing `env_checks`,
+`contents_checks`, `cache_checks` and `buffer_reads` take, so a date taken
+after the reads does not compile. An event after the date puts the read's
+check in doubt at once, whether it arrived during the read or after.
+Sets joined take the earlier date, and three kinds of read get theirs
+otherwise than from `reads_begin`: a worker thread's observer is made from
+its caller's date; an MSBuild evaluation, whose own read set has none, is
+run by the function that dates it (`ReadsBegan::evaluate`); and a cached
+evaluation's reads, which an env's graph walk joins to its own, are dated by
+when they were last confirmed (`CheckedReads`, which keeps them with their
+own checks). A reader nothing
+confirms observes through `Unobserved::msbuild_observer`, whose read set is
+undated and makes no check.
 
 **Cost.** The first generation after an event reads each whole-file read
 outside the installed contents once (a project-reference output DLL, say),

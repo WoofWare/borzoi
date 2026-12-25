@@ -234,7 +234,7 @@ fn we_select(root: &Path, dir: &Path, text: &str) -> Ours {
     };
     let spec = settings.into_spec(true);
     for root in &roots {
-        match running_sdk_dir(root, Some(&spec), &Observer::default()) {
+        match running_sdk_dir(root, Some(&spec), &Observer::new()) {
             Ok(selected) => {
                 let Some(name) = selected.file_name().and_then(|n| n.to_str()) else {
                     return Ours::Decline;

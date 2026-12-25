@@ -289,6 +289,7 @@ mod spelling_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::observed::Unobserved;
     use crate::observed::host_fs::HostPath as _;
 
     /// A DLL is split where its version's directory ends; not at all where a
@@ -367,7 +368,7 @@ mod tests {
 
     fn read(dirs: &PackageDirs, at: &Path) -> Option<Vec<u8>> {
         let mut reader = dirs.reader();
-        let read = reader.read(&at.join("F.dll"), &Observer::new());
+        let read = reader.read(&at.join("F.dll"), &Unobserved::Harness.msbuild_observer());
         assert_eq!(read.is_some(), reader.finish().holds(&at.join("F.dll")));
         read.map(|(bytes, _)| bytes)
     }
@@ -489,7 +490,9 @@ mod tests {
             let mut reader = dirs.reader();
             for i in order {
                 let (dll, bytes) = &dlls[i];
-                let read = reader.read(dll, &Observer::new()).map(|(read, _)| read);
+                let read = reader
+                    .read(dll, &Unobserved::Harness.msbuild_observer())
+                    .map(|(read, _)| read);
                 assert_eq!(read.as_deref(), Some(bytes.as_bytes()), "{order:?}");
             }
             let through = reader.finish();
@@ -567,7 +570,7 @@ mod tests {
         let mut reader = dirs.reader();
         let mut opens_for = |dll: &Path, read: bool| {
             let before = reader.through.calls.opens;
-            let bytes = reader.read(dll, &Observer::new());
+            let bytes = reader.read(dll, &Unobserved::Harness.msbuild_observer());
             assert_eq!(bytes.is_some(), read, "{}", dll.display());
             reader.through.calls.opens - before
         };
@@ -639,10 +642,18 @@ mod tests {
         let dirs = look(&version("good"), Some(now()));
         let mut reader = dirs.reader();
         let dll = version("good").join("F.dll");
-        assert!(reader.read(&dll, &Observer::new()).is_some());
+        assert!(
+            reader
+                .read(&dll, &Unobserved::Harness.msbuild_observer())
+                .is_some()
+        );
         reader.through.calls = Calls::default();
         std::fs::remove_file(&dll).unwrap();
-        assert!(reader.read(&dll, &Observer::new()).is_none());
+        assert!(
+            reader
+                .read(&dll, &Unobserved::Harness.msbuild_observer())
+                .is_none()
+        );
         assert_eq!(reader.through.calls, Calls { opens: 0, stats: 1 });
     }
 }

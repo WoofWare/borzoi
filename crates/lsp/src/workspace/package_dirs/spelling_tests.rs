@@ -221,7 +221,7 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
         let folders = std::slice::from_ref(&folder);
         let mut ws = Workspace::default();
         ws.begin_generation(now());
-        let began = ws.reads_begin();
+        let began = ws.reads_begin().began();
         for at in 0..CUTS {
             let mut base = tree.clone();
             base.extend(&NAMES[..at]);
@@ -233,12 +233,12 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                 });
                 let dlls = std::slice::from_ref(&dll);
                 let dirs = ws.package_dirs(&project, None, folders, dlls, began);
-                let observer = Observer::new();
+                let observer = began.observer();
                 let mut reader = dirs.reader();
-                let through = reader.read(&dll, &observer);
+                let through = reader.read(&dll, observer.observer());
                 let through = through.map(|read| (read, observer.finish().0));
-                let observer = Observer::new();
-                let by_path = msbuild_observed::read_stamped_whole(&observer, &dll).ok();
+                let observer = began.observer();
+                let by_path = msbuild_observed::read_stamped_whole(observer.observer(), &dll).ok();
                 let recorded = observer.finish().0;
                 let by_path = by_path.map(|read| ((read.bytes, read.digest), recorded.clone()));
 
@@ -251,15 +251,14 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                     None,
                     folders,
                     reads,
-                    began,
                     &installed,
                     &dirs,
                     &reader.finish(),
                 );
                 let trusted = checks.exempt_paths().any(|path| path == dll);
                 let immutable = ws.env_roots(&project, None, folders).immutable;
-                let by_marker = partition_reads(reads.reads(), &immutable, |version| {
-                    nuget_committed_before(&ws.checker, version, began.time)
+                let by_marker = partition_reads(reads.reads().reads(), &immutable, |version| {
+                    nuget_committed_before(&ws.checker, version, began.time())
                 });
                 // Each check of the marker rule's is made, or follows from one that
                 // is; and a version is confirmed once.
