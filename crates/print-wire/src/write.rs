@@ -7,13 +7,13 @@
 
 use borzoi_print::names::{EntityPath, Ident, LongIdent, TyparName, ValueName};
 use borzoi_print::tree::{
-    AbstractSlot, Access, AndBang, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead,
-    Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ForDirection, ForSource,
-    ImplFile, InstanceMember, InterfaceImpl, InterfaceType, LetBang, LetBindings, ListBody,
-    MatchClause, Member, MemberDefn, ModuleBody, ModuleDecl, NamedModule, Namespace, NamespaceName,
-    NestedModule, ParamGroup, ParamLabel, Pat, Range, RecordField, SelfId, SlotParam, Stmt, Type,
-    TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang,
-    UseBinding, UseName,
+    AbstractSlot, Access, AndBang, Args, AsAlias, Attribute, Binding, BindingHead, Comp,
+    CompClause, CompItem, Const, ConstructorArgs, Context, ExceptionDefn, Expr, ForDirection,
+    ForSource, ImplFile, InstanceMember, InterfaceImpl, LetBang, LetBindings, ListBody,
+    MatchClause, Member, MemberDefn, ModuleBody, ModuleDecl, NamedArg, NamedModule, NamedType,
+    Namespace, NamespaceName, NestedModule, ParamGroup, ParamLabel, Pat, Range, RecordField,
+    SelfId, SlotParam, Stmt, Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr,
+    UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::version::{Gate, LanguageVersion, Version};
 
@@ -233,17 +233,21 @@ impl Writer {
     fn attributes<V: Version>(&mut self, attributes: &[Attribute<V>]) -> Written {
         self.list(attributes, |w, Attribute { name, args }| {
             w.long_ident(name);
-            match args {
-                AttributeArgs::Value(e) => {
-                    w.tag(0);
-                    w.expr(e)
-                }
-                AttributeArgs::List(args) => {
-                    w.tag(1);
-                    w.args(args)
-                }
-            }
+            w.constructor_args(args)
         })
+    }
+
+    fn constructor_args<V: Version>(&mut self, args: &ConstructorArgs<V>) -> Written {
+        match args {
+            ConstructorArgs::Value(e) => {
+                self.tag(0);
+                self.expr(e)
+            }
+            ConstructorArgs::List(args) => {
+                self.tag(1);
+                self.args(args)
+            }
+        }
     }
 
     fn args<V: Version>(&mut self, args: &Args<V>) -> Written {
@@ -255,9 +259,15 @@ impl Writer {
             Args::Named { positional, named } => {
                 self.tag(1);
                 self.list(positional, Self::expr)?;
-                self.list(named.as_slice(), |w, (name, e)| {
+                self.list(named.as_slice(), |w, arg| {
+                    let NamedArg {
+                        name,
+                        as_option,
+                        value,
+                    } = arg;
                     w.ident(name);
-                    w.expr(e)
+                    w.bool(*as_option);
+                    w.expr(value)
                 })
             }
         }
@@ -414,13 +424,14 @@ impl Writer {
     }
 
     fn interface_impl<V: Version>(&mut self, implementation: &InterfaceImpl<V>) -> Written {
-        let InterfaceImpl {
-            interface: InterfaceType { name, args },
-            members,
-        } = implementation;
-        self.long_ident(name);
-        self.list(args, Self::ty)?;
+        let InterfaceImpl { interface, members } = implementation;
+        self.named_type(interface)?;
         self.list(members, Self::instance_member)
+    }
+
+    fn named_type(&mut self, NamedType { name, args }: &NamedType) -> Written {
+        self.long_ident(name);
+        self.list(args, Self::ty)
     }
 
     fn type_extension<V: Version>(&mut self, extension: &TypeExtension<V>) -> Written {
@@ -783,6 +794,11 @@ impl Writer {
             Expr::Object(implementation) => {
                 self.tag(38);
                 self.interface_impl(implementation)?;
+            }
+            Expr::New { ty, args } => {
+                self.tag(39);
+                self.named_type(ty)?;
+                self.constructor_args(args)?;
             }
         }
         self.leave();

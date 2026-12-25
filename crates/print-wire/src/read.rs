@@ -12,15 +12,15 @@ use borzoi_print::names::{
 };
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
-    Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn,
-    Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, InstanceMember,
-    InterfaceImpl, InterfaceType, LetBang, LetBindings, LinearPat, ListBody, ListComp,
+    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, Binding,
+    BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, DeclRefusal,
+    ExceptionDefn, Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile,
+    InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat, ListBody, ListComp,
     LocalBindings, MatchClause, Member, MemberDefn, MemberParams, ModuleBindings, ModuleBody,
-    ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup,
-    ParamLabel, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections, SelfId, SlotParam,
-    SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr,
-    UnionCase, UnionField, UseBang, UseBinding, UseName,
+    ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule, NamedType, Namespace, NamespaceName,
+    NestedModule, ParamGroup, ParamLabel, Params, Pat, PatRefusal, Range, RecDecls, RecordField,
+    Sections, SelfId, SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn,
+    TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -172,6 +172,7 @@ pub enum Constructor {
     VarName,
     InfixOperator,
     ArrayRank,
+    NamedArgs,
     RecDecls,
     ModuleBindings,
     LocalBindings,
@@ -676,15 +677,15 @@ impl<V: Version> Reader<'_, V> {
         self.list(|r| {
             Ok(Attribute {
                 name: r.long_ident().at("name")?,
-                args: r.attribute_args().at("args")?,
+                args: r.constructor_args().at("args")?,
             })
         })
     }
 
-    fn attribute_args(&mut self) -> Read<AttributeArgs<V>> {
+    fn constructor_args(&mut self) -> Read<ConstructorArgs<V>> {
         match self.uint()? {
-            0 => self.arm(|r| Ok(AttributeArgs::Value(r.expr().at("Value.expr")?))),
-            1 => self.arm(|r| Ok(AttributeArgs::List(r.args().at("List.args")?))),
+            0 => self.arm(|r| Ok(ConstructorArgs::Value(r.expr().at("Value.expr")?))),
+            1 => self.arm(|r| Ok(ConstructorArgs::List(r.args().at("List.args")?))),
             tag => Err(self.unknown_tag(tag)),
         }
     }
@@ -695,13 +696,22 @@ impl<V: Version> Reader<'_, V> {
             1 => self.arm(|r| {
                 Ok(Args::Named {
                     positional: r.list(Self::expr).at("Named.positional")?,
-                    named: r
-                        .list1(|r| Ok((r.ident().at("name")?, r.expr().at("value")?)))
-                        .at("Named.named")?,
+                    named: r.named_args().at("Named.named")?,
                 })
             }),
             tag => Err(self.unknown_tag(tag)),
         }
+    }
+
+    fn named_args(&mut self) -> Read<NamedArgs<V>> {
+        let args = self.list1(|r| {
+            Ok(NamedArg {
+                name: r.ident().at("name")?,
+                as_option: r.bool().at("as_option")?,
+                value: r.expr().at("value")?,
+            })
+        })?;
+        NamedArgs::new(args).map_err(|_| self.unexplained(Constructor::NamedArgs))
     }
 
     fn module_bindings(&mut self) -> Read<ModuleBindings<V>> {
@@ -854,13 +864,13 @@ impl<V: Version> Reader<'_, V> {
 
     fn interface_impl(&mut self) -> Read<InterfaceImpl<V>> {
         Ok(InterfaceImpl {
-            interface: self.interface_type().at("interface")?,
+            interface: self.named_type().at("interface")?,
             members: self.list(Self::instance_member).at("members")?,
         })
     }
 
-    fn interface_type(&mut self) -> Read<InterfaceType> {
-        Ok(InterfaceType {
+    fn named_type(&mut self) -> Read<NamedType> {
+        Ok(NamedType {
             name: self.long_ident().at("name")?,
             args: self.list(Self::ty).at("args")?,
         })
@@ -1112,6 +1122,12 @@ impl<V: Version> Reader<'_, V> {
             38 => self.arm(|r| {
                 let implementation = r.interface_impl().at("Object.implementation")?;
                 Ok(Expr::Object(Box::new(implementation)))
+            }),
+            39 => self.arm(|r| {
+                Ok(Expr::New {
+                    ty: r.named_type().at("New.ty")?,
+                    args: r.constructor_args().map(Box::new).at("New.args")?,
+                })
             }),
             tag => Err(self.unknown_tag(tag)),
         }?;

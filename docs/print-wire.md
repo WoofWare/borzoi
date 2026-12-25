@@ -91,9 +91,9 @@ Access =
   | 1 Internal
   | 2 Private
 
-Attribute = name:LongIdent args:AttributeArgs
+Attribute = name:LongIdent args:ConstructorArgs
 
-AttributeArgs =
+ConstructorArgs =
   | 0 Value expr:Expr
   | 1 List args:Args
 
@@ -101,7 +101,7 @@ Args =
   | 0 Positional args:[Expr 2]
   | 1 Named positional:[Expr] named:[NamedArg 1]
 
-NamedArg = name:Ident value:Expr
+NamedArg = name:Ident as_option:bool value:Expr
 
 LetBindings =
   | 0 NonRec binding:Binding
@@ -140,9 +140,9 @@ TypeMember =
   | 0 Member member:Member
   | 1 Interface implementation:InterfaceImpl
 
-InterfaceImpl = interface:InterfaceType members:[InstanceMember]
+InterfaceImpl = interface:NamedType members:[InstanceMember]
 
-InterfaceType = name:LongIdent args:[Type]
+NamedType = name:LongIdent args:[Type]
 
 TypeExtension = name:LongIdent typars:[TyparName] members:[Member 1]
 
@@ -202,6 +202,7 @@ Expr* =
   | 36 TypeApp head:TypeAppHead args:[Type 1]
   | 37 Slice expr:Expr from:Expr? to:Expr?
   | 38 Object implementation:InterfaceImpl
+  | 39 New ty:NamedType args:ConstructorArgs
 
 TypeAppHead =
   | 0 Name path:LongIdent
@@ -348,6 +349,7 @@ the rest in `crates/print/src/tree.rs`:
 | the `decls` of a file or a module | `ModuleDecls`, and `RecDecls` for `Rec` |
 | the `LetBindings` of a declaration, and of an expression or a body | `ModuleBindings`, `LocalBindings` |
 | the `params` of a function or a lambda, of a member, and of a slot | `Params`, `MemberParams`, `SlotParams` |
+| the `named` of an `Args` | `NamedArgs` |
 | the `Pat` of a clause, a `for` or a `Pattern` binding | `LinearPat` |
 | the `exprs` of a `Pat`'s `Ctor`, and the `Pat` of an `AsAlias` | `ExprArg`, `AliasPat` |
 | the `Comp` of a `ListBody` | `ListComp` |
@@ -364,6 +366,11 @@ Where two forms look alike, or a name does not say enough:
 - `[<A>]` and `[<A()>]` are both an attribute of `Value (Const Unit)`.
 - `App` passes one argument whole, so a tuple there is one argument, `f ((a, b))`;
   `MethodApp` passes an argument list, `f (a, b)`.
+- `New` is `new T (…)`, whose `args` are read as those two are: a `Value` is one
+  argument passed whole, and a `List` an argument list. `new T ()` is of
+  `Value (Const Unit)`.
+- A `NamedArg` is `x = e`, or with `as_option` `?x = e`, which gives an optional
+  parameter the option `e`.
 - `Index` passes one index whole, so a tuple there is one index that is a pair,
   `e.[(a, b)]`.
 - `Slice` is `e.[a .. b]`, without `from` `e.[.. b]`, without `to` `e.[a ..]`, and
