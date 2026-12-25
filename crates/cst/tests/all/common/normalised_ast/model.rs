@@ -1245,6 +1245,10 @@ pub enum NormalisedExpr {
     ///
     /// [`Ident`]: NormalisedExpr::Ident
     LongIdent(Vec<String>),
+    /// `SynExpr.LongIdent` whose `isOptional` is `true`: `?x`, which names an
+    /// optional argument given as an option in `f (?x = e)`. It is a path as
+    /// F#'s parser takes a member of one, `?x.y`, for more of its path.
+    OptionalLongIdent(Vec<String>),
     /// `SynExpr.Paren` — a parenthesised expression `( e )`. The boxed
     /// inner expression is the wrapped value; FCS's `leftParenRange`,
     /// `rightParenRange`, and the outer `range` are elided by the
