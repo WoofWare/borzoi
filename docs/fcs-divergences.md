@@ -142,18 +142,18 @@ exists.
 - **Invalid prefix-operator shapes not diagnosed** — shapes like `??+` parse via
   the normal grammar rule; FCS emits an "invalid prefix operator" diagnostic we
   don't model at the parser layer. (`2c511cd`)
-- **Non-block inline `use … in` and `let!`/`use!` operands are unsupported** — a
-  *non-block* `let … in` (mid-expression: an infix RHS `a && let x = e in b`, a
-  tuple element, a `lazy`/`assert`/`fixed` operand) now parses: `parse_minus_expr`
-  dispatches the raw `Token::Let` to `parse_let_or_use_expr` (the same
-  `SynExpr.LetOrUse` the block form produces). Two residual cases stay deferred.
-  (1) `use … in` in this position: FCS's inline production relabels the binding's
-  leading keyword to `Let` (the block form keeps `Use`), which our text-based
-  `is_use` can't reproduce without misrepresenting the source — so a non-block
-  `use … in` operand stays a rare reject rather than a wrong-AST. (2) The bang
-  binders `let!`/`use!` surface as a raw `Token::LetBang`/`UseBang` and are not
-  dispatched (`non_block_bang_binders_reject_without_panicking`); they need the
-  raw-`BINDER … IN` production with `and!` grouping.
+- **Non-block inline `use … in` operands are unsupported** — FCS's inline
+  production relabels the binding's leading keyword to `Let` (the block form
+  keeps `Use`), which our text-based `is_use` can't reproduce without
+  misrepresenting the source, so a non-block `use … in` operand (an infix RHS, a
+  tuple element, a `lazy`/`assert`/`fixed` operand) is a rare reject rather than
+  a wrong AST. The plain `let … in` operand and the bang binders' raw
+  `BINDER … IN` form parse.
+- **`let!`/`use!` on the line after an infix operator is unsupported** —
+  `a +⏎ let! x = m in x`: LexFilter opens a block there, so the keyword is a
+  `Virtual::Binder`, which the infix-operand gate (`is_expr_start_at`) does not
+  admit. We report a missing operand; FCS accepts. On the operator's own line it
+  parses.
 - **Recursion-depth cap rejects pathologically-nested input FCS accepts** — the
   hand-written parser bounds recursion at `MAX_PARSE_DEPTH` (512 counter ticks;
   several chokepoints stack, so the effective nesting bound is ~150). Past it the

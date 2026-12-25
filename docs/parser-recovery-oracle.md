@@ -201,6 +201,18 @@ error, but FCS's error recovery shifts the `let` rather than discarding it
 (`recover_raw_let_after_a_binding_grid`), and so is any other declaration
 keyword there.
 
+`recover_bang_binder_grid_keeps_declarations` puts every cell of the
+`let!`/`use!` grid (`parser_diff_bang_binder_grid`), accepted or rejected,
+and every cut of its binder group after each token, with and without its
+closing `)`, before two module-level declarations, in a `let` body and as a
+module-level expression. Each declaration FCS keeps that we lose, or keep as
+another kind, is pinned in `tests/manifests/bang_binder_recovery.txt`, and
+none may be a cell where `main`'s parser keeps it
+(`bang_binder_recovery.base.txt`). A binder group never consumes what follows
+it once it has failed: a raw binding without its `in` closes only the blocks
+it opened, and a separator after an unterminated binding, or after a raw
+`and! … in`, belongs to the enclosing sequence unless another `and!` follows.
+
 `recover_followers_of_unfinished_constructs_grid` puts each construct
 before each member or declaration a buffer may hold next, and pins every
 cell where a unit FCS keeps is lost (or a type keeps fewer members than

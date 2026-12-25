@@ -842,14 +842,38 @@ impl<'src> Parser<'src> {
     /// production omits them), so the bindings are parsed with
     /// `parse_binding_with_modifiers(false)`.
     ///
-    /// Caller must have verified `peek()` is `Virtual::Binder`.
+    /// Where LexFilter gives no block, the keywords are raw (`Token::LetBang`/
+    /// `UseBang`/`AndBang`) and every binding needs its own `in`.
+    ///
+    /// Caller must have verified `peek()` is `Virtual::Binder` or a raw
+    /// `let!`/`use!`.
     pub(super) fn parse_let_or_use_bang(&mut self) {
         self.builder.start_node(SyntaxKind::LET_OR_USE_EXPR);
 
-        // Head binder `let!`/`use!`, its binding, and the binding's close.
-        self.emit_binder_keyword(SyntaxKind::BINDER_TOK);
+        // Head binder `let!`/`use!`, its binding, and the binding's close. A
+        // raw keyword (no block, [`Parser::parse_minus_expr`]) is FCS's
+        // `BINDER … IN …`, whose `in` is required.
+        let raw = matches!(
+            self.peek(),
+            Some((Ok(FilteredToken::Raw(Token::LetBang | Token::UseBang)), _))
+        );
+        if raw {
+            self.bump_into(SyntaxKind::BINDER_TOK);
+        } else {
+            self.emit_binder_keyword(SyntaxKind::BINDER_TOK);
+        }
+        let mut errors_before = self.errors.len();
+        let binding_start = self.filtered.pos();
         self.parse_binding_with_modifiers(false);
-        self.close_binder_binding();
+        // A raw binding without its `in` closes only its own blocks
+        // ([`Self::close_raw_binding_without_in`]).
+        let mut terminated = if raw && !self.require_raw_binder_in() {
+            self.close_raw_binding_without_in(binding_start);
+            false
+        } else {
+            self.close_binder_binding()
+        };
+        let mut group_ended = false;
 
         // `and!` followers form one `LetOrUse` (`SynLetOrUse.Bindings`,
         // `IsRecursive = false`). Each is separated from the previous binding by
@@ -857,33 +881,192 @@ impl<'src> Parser<'src> {
         // follows, take another binding. That same `BlockSep` consumption is
         // *also* the body separator when the next token is not `and!` (the
         // offside form); the explicit-`in` form has no separating `BlockSep`.
-        loop {
-            if matches!(
+        //
+        // A binding closed by neither an `in` nor LexFilter's `Virtual::DeclEnd`
+        // has no production in FCS's grammar (`hardwhiteLetBindings` and the
+        // raw forms all end there), so the body or follower after it is an
+        // error, as for plain `let` ([`Self::parse_let_or_use_expr`]), unless
+        // the binding reported an error of its own or the enclosing `)` or `}`
+        // closed it.
+        //
+        // The group has no body, and the binder ends where it stands, when the
+        // enclosing `)` or `}` is next, when a separator or anything else but
+        // an expression follows a binding that nothing terminated, and when a
+        // separator follows a raw `and! … in`: what follows belongs to the
+        // enclosing sequence (a module's next declaration), which keeps it.
+        // But an `and!` is never left behind: one that follows, past a
+        // `DeclEnd` and a separator, is the group's, whatever error came
+        // before it, so its bindings and its `in` do not reach the enclosing
+        // construct.
+        let has_body = loop {
+            let closed = self.at_swallowed_seq_closer();
+            if !closed && self.and_bang_ahead() {
+                self.eat_zero_width_virtual(Virtual::DeclEnd);
+                self.eat_zero_width_virtual(Virtual::BlockSep);
+                group_ended = false;
+            }
+            let at_separator = matches!(
                 self.peek(),
                 Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _)),
-            ) {
+            );
+            if group_ended || closed || (at_separator && !terminated) {
+                break false;
+            }
+            let bindings_parsed = self.errors.len() == errors_before;
+            if at_separator {
                 self.bump_into(SyntaxKind::ERROR);
             }
+            if bindings_parsed
+                && !terminated
+                && !closed
+                && (self.peek_is_expr_start()
+                    || matches!(
+                        self.peek(),
+                        Some((
+                            Ok(FilteredToken::Virtual(Virtual::AndBang)
+                                | FilteredToken::Raw(Token::AndBang)),
+                            _
+                        )),
+                    ))
+            {
+                let span = self
+                    .peek()
+                    .map_or(self.source.len()..self.source.len(), |(_, s)| s.clone());
+                self.push_in_place_recovery_error(ParseError {
+                    message: "expected `in` after this `let!`, `use!` or `and!` binding"
+                        .to_string(),
+                    span,
+                });
+            }
+            errors_before = self.errors.len();
             if matches!(
                 self.peek(),
                 Some((Ok(FilteredToken::Virtual(Virtual::AndBang)), _)),
             ) {
                 self.emit_binder_keyword(SyntaxKind::AND_BANG_TOK);
                 self.parse_binding_with_modifiers(false);
-                self.close_binder_binding();
+                terminated = self.close_binder_binding();
                 continue;
             }
-            break;
-        }
+            // A raw follower, which LexFilter gave no block, goes by its own
+            // token whatever its head's form: a follower left of a
+            // parenthesised head leaves the head's block, so a
+            // `Virtual::Binder` head can have a raw `and!`. It is
+            // `AND_BANG … IN moreBinders` (`pars.fsy:4209`), with its own `in`.
+            // Unlike the head's `in` (`pars.fsy:4607`), a follower's takes no
+            // `opt_OBLOCKSEP`, so a line break after it that LexFilter makes a
+            // separator is an error.
+            if matches!(
+                self.peek(),
+                Some((Ok(FilteredToken::Raw(Token::AndBang)), _)),
+            ) {
+                self.bump_into(SyntaxKind::AND_BANG_TOK);
+                let binding_start = self.filtered.pos();
+                self.parse_binding_with_modifiers(false);
+                if !self.require_raw_binder_in() {
+                    self.close_raw_binding_without_in(binding_start);
+                    terminated = false;
+                    continue;
+                }
+                terminated = self.close_binder_binding();
+                if let Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), span)) = self.peek() {
+                    let span = span.clone();
+                    self.errors.push(ParseError {
+                        message: "unexpected line break after the `in` of an `and!` binding \
+                                  outside a block"
+                            .to_string(),
+                        span,
+                    });
+                    group_ended = true;
+                }
+                continue;
+            }
+            break terminated || self.peek_is_expr_start();
+        };
 
         // Body. One or more statements project to a single expr or
         // `SEQUENTIAL_EXPR` via the shared offside-block gather (see
         // [`Self::parse_bare_seq_body`], the bare-body form of the gather
         // `parse_fun_expr` / `parse_if_body` use). The separator before the body (offside form) was
         // already consumed by the binder loop above.
-        self.parse_bare_seq_body("expected computation-expression body after binder");
+        if has_body {
+            self.parse_bare_seq_body("expected computation-expression body after binder");
+        } else if !group_ended {
+            // At the swallowed closer or the separator, whichever is next.
+            let span = match self.next_non_trivia_raw_at_pos_with_span() {
+                Some((_, s)) => s.start..s.start,
+                None => self.source.len()..self.source.len(),
+            };
+            self.errors.push(ParseError {
+                message: "expected computation-expression body after binder".to_string(),
+                span,
+            });
+        }
 
         self.builder.finish_node(); // LET_OR_USE_EXPR
+    }
+
+    /// Whether an `and!` (raw or `Virtual::AndBang`) is next, past at most a
+    /// `Virtual::DeclEnd` and then a `Virtual::BlockSep`.
+    fn and_bang_ahead(&self) -> bool {
+        let mut i = self.filtered.pos();
+        for skippable in [Virtual::DeclEnd, Virtual::BlockSep] {
+            if matches!(
+                self.filtered.tokens().get(i),
+                Some((Ok(FilteredToken::Virtual(v)), _)) if v == skippable
+            ) {
+                i += 1;
+            }
+        }
+        matches!(
+            self.filtered.tokens().get(i),
+            Some((
+                Ok(FilteredToken::Virtual(Virtual::AndBang) | FilteredToken::Raw(Token::AndBang)),
+                _
+            )),
+        )
+    }
+
+    /// Close a raw bang binding that has no `in`: consume the
+    /// `Virtual::BlockEnd`s of the blocks it opened since filtered position
+    /// `start` (its right-hand side's), and nothing past them. A raw binder
+    /// has no declaration context of its own, so every other virtual after it
+    /// (a `BlockEnd`, `DeclEnd` or `BlockSep`) closes an enclosing construct,
+    /// such as the `let` whose body it is, and is left for that construct.
+    fn close_raw_binding_without_in(&mut self, start: usize) {
+        let mut open = 0usize;
+        for i in start..self.filtered.pos() {
+            match self.filtered.tokens().get(i) {
+                Some((Ok(FilteredToken::Virtual(Virtual::BlockBegin)), _)) => open += 1,
+                Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _)) => {
+                    open = open.saturating_sub(1);
+                }
+                _ => {}
+            }
+        }
+        while open > 0 && self.eat_zero_width_virtual(Virtual::BlockEnd) {
+            open -= 1;
+        }
+    }
+
+    /// Report a raw bang binding (`let!`, `use!` or `and!` LexFilter gave no
+    /// block) that its `in` does not close: FCS's raw `BINDER … IN …` and
+    /// `AND_BANG … IN …` productions have no other ending. Called after the
+    /// binding, before [`Self::close_binder_binding`] consumes the `in`.
+    /// Returns whether the `in` is there.
+    fn require_raw_binder_in(&mut self) -> bool {
+        if self.next_token_past_rhs_close_is(|t| matches!(t, FilteredToken::Raw(Token::In))) {
+            return true;
+        }
+        let span = self
+            .peek()
+            .map_or(self.source.len()..self.source.len(), |(_, s)| s.clone());
+        self.push_in_place_recovery_error(ParseError {
+            message: "expected `in` after a `let!`, `use!` or `and!` binding outside a block"
+                .to_string(),
+            span,
+        });
+        false
     }
 
     /// Emit the `let`/`use` keyword backing a `Virtual::Let` as `LET_TOK`,
