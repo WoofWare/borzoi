@@ -4,6 +4,7 @@
 //! certain-implies-exact — an entry we expand must equal Roslyn's expansion,
 //! node for node; a decline makes no claim.
 
+use borzoi::observed::Unobserved;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -101,7 +102,7 @@ pub fn build_env(
             cache,
             installed: &installed,
         },
-        &borzoi_msbuild::observed::Observer::new(),
+        &Unobserved::Harness.dated_observer(),
     );
     (Arc::new(env), kept)
 }

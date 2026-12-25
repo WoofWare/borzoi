@@ -78,8 +78,17 @@ pub(super) type DeclOrder = (usize, u32);
 /// precede its own. A rank, not the offset itself, so an edit that moves
 /// declarations without reordering them leaves a file's export indices equal
 /// and its successors' incremental reuse intact.
+///
+/// A paired implementation's own declarations and those its slot appends from
+/// the signature ([`FileSurface::append_signature_exports`]) hold positions in
+/// two files. Every [`DeclPos::Own`] sorts before every
+/// [`DeclPos::Signature`], so a file's own declaration is ranked among its
+/// own declarations only, and moving the implementation's text cannot
+/// renumber them. (A signature-derived decl's rank counts the own positions
+/// too; the derivation reads none: it gives such a case no ordinal, and the
+/// slot appends no type.)
 fn decl_ordinals(decls: &[ExportDecl]) -> Vec<u32> {
-    let mut positions: Vec<TextSize> = decls.iter().map(|d| d.pos).collect();
+    let mut positions: Vec<DeclPos> = decls.iter().map(|d| d.pos).collect();
     positions.sort_unstable();
     positions.dedup();
     decls
@@ -299,6 +308,22 @@ pub(super) struct DeclaredType {
     pub(super) access_root: Option<usize>,
 }
 
+/// The simple names of the types an implementation file declares, as the
+/// fold adds them to [`ProjectItems::project_type_simple_names`]: the last
+/// segment of each of its placed types and each name it declares unplaced.
+/// Every entry of `placed_types` is read as a type, so a list that also
+/// held other declarations would have to be filtered here first.
+pub(super) fn own_type_simple_names(
+    placed_types: &[DeclaredType],
+    unplaced_types: &HashMap<String, usize>,
+) -> HashSet<String> {
+    placed_types
+        .iter()
+        .map(|t| t.path.last().expect("a placed type has a name").clone())
+        .chain(unplaced_types.keys().cloned())
+        .collect()
+}
+
 impl DeclaredType {
     /// What the Compile-order fold gives a later file of this type
     /// ([`LaterFileType`]): everything but the def.
@@ -462,9 +487,9 @@ pub struct ProjectItems {
     /// normally, while a *value* path must still defer (the extension's members
     /// join the augmented type's method groups).
     pub(super) augmentation_head_paths: PathSet,
-    /// Every earlier-file project **type**'s simple name, from each file's
-    /// syntactic whole-file pre-scan
-    /// ([`FileSurface::own_type_simple_names`]). The attribute resolution's
+    /// Every earlier-file project **type**'s simple name, from each
+    /// implementation's placed and unplaced types ([`own_type_simple_names`],
+    /// which equal its syntactic whole-file pre-scan's). The attribute resolution's
     /// cross-file guard (EX-3 §2(d)): a `[<Foo>]` candidate must defer when a
     /// preceding file could declare `type FooAttribute = …` — the tiered walk
     /// does not index bare cross-file project types, so without this set a
@@ -1837,7 +1862,6 @@ impl ProjectItems {
     ) {
         let DirectContribution {
             item_count,
-            own_type_simple_names,
             placed_types,
             unplaced_types,
             unplaced_type_places,
@@ -1865,13 +1889,16 @@ impl ProjectItems {
         // ([`Resolver::project_type_named`](super::state::Resolver)): a bare
         // attribute name a preceding file's type could satisfy must defer,
         // because bare cross-file project types are not otherwise indexed for
-        // the tiered walk. Fed from the file's *syntactic* whole-file
-        // pre-scan, not its qualified exports — a headerless (anonymous
+        // the tiered walk. Fed from every type the file declares, placed or
+        // not, rather than its qualified exports — a headerless (anonymous
         // module) file exports no type paths, yet F# still exposes its types
         // to later files through the implicit filename module (codex on this
-        // stage).
-        self.project_type_simple_names
-            .extend(own_type_simple_names.iter().cloned());
+        // stage). A signature adds nothing here: its types reach later files
+        // as unplaced entries, and its implementation's own names follow.
+        if sig_screen.is_none() {
+            self.project_type_simple_names
+                .extend(own_type_simple_names(placed_types.0, unplaced_types));
+        }
         // A signature screens its implementation: what a later file sees is
         // the signature's declaration, which may differ, so the
         // implementation's placements are withheld.
@@ -2197,9 +2224,11 @@ pub(super) fn superseded_by_a_value(
 /// declare adds them block by block (`open_member_order`). Every top-level
 /// header pushes a header decl in source order ([`ExportDeclKind::Namespace`],
 /// or a [`ExportDeclKind::Module`] with `header`), so the count is monotone in
-/// the position, which is all an ordering needs.
+/// the position, which is all an ordering needs. A header a paired
+/// signature contributes ([`DeclPos::Signature`]) sorts after every own
+/// position, so it is never counted.
 pub(super) fn top_level_block_ordinals(decls: &[ExportDecl]) -> impl Fn(TextSize) -> usize + use<> {
-    let starts: Vec<TextSize> = decls
+    let starts: Vec<DeclPos> = decls
         .iter()
         .filter(|d| {
             matches!(
@@ -2209,7 +2238,7 @@ pub(super) fn top_level_block_ordinals(decls: &[ExportDecl]) -> impl Fn(TextSize
         })
         .map(|d| d.pos)
         .collect();
-    move |pos| starts.partition_point(|s| *s <= pos)
+    move |pos| starts.partition_point(|s| *s <= DeclPos::Own(pos))
 }
 
 /// Record `path` as a hidden-value module, filed by marker provenance.
@@ -2845,10 +2874,10 @@ type ExportedTypeFacts = (bool, TypeSlot, Option<u32>);
 pub(super) struct ExportDecl {
     /// Qualified path — per-kind meaning (see the type docs and [`ExportDeclKind`]).
     pub(super) path: DeclPath,
-    /// Source position of the declaring occurrence (start). Provenance for
-    /// positional contests and the future same-file convergence
-    /// (`docs/export-decl-model-plan.md` Stage 4). No Stage-2 derivation reads it.
-    pub(super) pos: TextSize,
+    /// Source position of the declaring occurrence (start), and which file's
+    /// text it is a position in. The derivation reads it only as a rank
+    /// ([`decl_ordinals`]).
+    pub(super) pos: DeclPos,
     /// Whether the declaration sits under an anonymous top-level module
     /// ([`Resolver::anonymous_root`](super::state::Resolver)). Such declarations are
     /// not cross-file-addressable (the export writers are guarded `!anonymous_root`),
@@ -2857,6 +2886,18 @@ pub(super) struct ExportDecl {
     /// keeps the derivations faithful without losing that information (plan pitfall 1).
     pub(super) anonymous_root: bool,
     pub(super) kind: ExportDeclKind,
+}
+
+/// Where an [`ExportDecl`] was declared: a position in the file whose surface
+/// holds it, or, for a decl a paired implementation's slot appends
+/// ([`FileSurface::append_signature_exports`]), a position in its signature.
+/// Positions of the two origins are in different texts, so they are never
+/// compared as offsets: the derived order puts every `Own` before every
+/// `Signature` (what [`decl_ordinals`] relies on).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum DeclPos {
+    Own(TextSize),
+    Signature(TextSize),
 }
 
 /// How many declarations of one member name a container makes, as far as the
@@ -4126,12 +4167,6 @@ pub struct FileSurface {
     /// ([`DefSpace::Declaration`]), which every
     /// export and placed type names.
     pub(super) defs: SpaceDefs,
-    /// The file's syntactic whole-file type-simple-name pre-scan (see
-    /// [`Resolver::own_type_simple_names`](super::state::Resolver)), carried
-    /// into [`ProjectItems::project_type_simple_names`] by the Compile-order
-    /// fold — header-independent, so a headerless file's types guard later
-    /// files' attribute candidates too.
-    pub(super) own_type_simple_names: HashSet<String>,
     /// Every type definition the walk placed — a real path, a def, an arity,
     /// an access root — in walk order, for [`ProjectItems::earlier_types`].
     /// A later file names one by its position here
@@ -4153,7 +4188,7 @@ pub struct FileSurface {
     /// The file's syntactic whole-file module-simple-name pre-scan (see
     /// [`Resolver::own_module_simple_names`](super::state::Resolver)), carried
     /// into [`ProjectItems::project_module_simple_names`] by the Compile-order
-    /// fold beside [`Self::own_type_simple_names`].
+    /// fold beside the file's type names ([`own_type_simple_names`]).
     pub(super) own_module_simple_names: HashSet<String>,
     /// What the file contributes to later files through routes the walk does
     /// not model ([`FileContributions`]), carried into
@@ -4272,7 +4307,6 @@ impl FileSurface {
             // earlier declaration by its `ItemId` or by its position among
             // the placed types.
             defs: _,
-            own_type_simple_names,
             placed_types,
             unplaced_types,
             unplaced_type_places,
@@ -4298,7 +4332,6 @@ impl FileSurface {
         } = self;
         DirectContribution {
             item_count: exports.items.len(),
-            own_type_simple_names,
             placed_types: LaterFileTypes(placed_types),
             unplaced_types,
             unplaced_type_places,
@@ -4344,14 +4377,14 @@ impl FileSurface {
                     prefix = prefix.extended(names, std::slice::from_ref(segment));
                     self.export_decls.push(ExportDecl {
                         path: prefix.clone(),
-                        pos: TextSize::from(0),
+                        pos: DeclPos::Signature(TextSize::from(0)),
                         anonymous_root: false,
                         kind: ExportDeclKind::Namespace,
                     });
                 }
                 self.export_decls.push(ExportDecl {
                     path: DeclPath::new(names, &root.path),
-                    pos: TextSize::from(0),
+                    pos: DeclPos::Signature(TextSize::from(0)),
                     anonymous_root: false,
                     kind: ExportDeclKind::Module {
                         header: true,
@@ -4384,7 +4417,7 @@ impl FileSurface {
             });
             self.export_decls.push(ExportDecl {
                 path: ex.path.clone(),
-                pos: ex.pos,
+                pos: DeclPos::Signature(ex.pos),
                 anonymous_root: false,
                 kind: ExportDeclKind::Item {
                     item: Some(item_idx),
@@ -4476,9 +4509,6 @@ pub(super) struct DirectContribution<'a> {
     /// accumulator's item count by it, so it is the base of every later
     /// file's [`ItemId`]s.
     item_count: usize,
-    /// `fold_direct` adds these to
-    /// [`ProjectItems::project_type_simple_names`].
-    own_type_simple_names: &'a HashSet<String>,
     /// Each placed type's [`LaterFileType`], in walk order: `fold_direct`
     /// copies them, with their positions, into
     /// [`ProjectItems::earlier_types`] and
@@ -4585,8 +4615,6 @@ macro_rules! fold_field_enum {
 fold_field_enum! {
     /// [`DirectContribution::item_count`].
     ItemCount,
-    /// [`DirectContribution::own_type_simple_names`].
-    OwnTypeSimpleNames,
     /// [`DirectContribution::placed_types`].
     PlacedTypes,
     /// [`DirectContribution::unplaced_types`].
@@ -4622,7 +4650,6 @@ impl FoldField {
             direct:
                 DirectContribution {
                     item_count,
-                    own_type_simple_names,
                     placed_types,
                     unplaced_types,
                     unplaced_type_places,
@@ -4638,7 +4665,6 @@ impl FoldField {
         let direct = &b.direct;
         match self {
             FoldField::ItemCount => *item_count == direct.item_count,
-            FoldField::OwnTypeSimpleNames => *own_type_simple_names == direct.own_type_simple_names,
             FoldField::PlacedTypes => *placed_types == direct.placed_types,
             FoldField::UnplacedTypes => *unplaced_types == direct.unplaced_types,
             FoldField::UnplacedTypePlaces => *unplaced_type_places == direct.unplaced_type_places,
@@ -4714,7 +4740,7 @@ pub struct ResolvedFile {
     /// walk could answer for, keyed by the label token's range
     /// ([`Self::field_label_on_unknown_receiver`]).
     pub(super) field_labels: HashMap<TextRange, FieldLabelEntry>,
-    /// The abbreviation-declared subset of [`FileSurface::own_type_simple_names`] —
+    /// The abbreviation-declared subset of [`Prescan::own_type_simple_names`](super::prescan::Prescan::own_type_simple_names) —
     /// a committed [`Resolution::Local`] attribute resolution of such a name
     /// may alias `ExtensionAttribute`, so [`Self::attribute_may_be`] treats it
     /// as possibly any attribute.
@@ -4917,7 +4943,6 @@ impl ResolvedFile {
             local_defs,
             surface: FileSurface {
                 defs: declaration_defs,
-                own_type_simple_names: HashSet::default(),
                 placed_types: Vec::new(),
                 // Filled by the fold from the signature's own declarations.
                 unplaced_types: HashMap::default(),

@@ -1,9 +1,3 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all print_roundtrip::corpus:: -- --ignored
-abstract slot: named, optional or attributed parameter	4
-expr: dot indexed get	26
-expr: object expression	18
-expr: type application	7
-type extension	371
-type member: interface implementation	38

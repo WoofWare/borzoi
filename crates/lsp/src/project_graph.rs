@@ -96,7 +96,7 @@ pub enum NodeTfm {
     /// Evaluated under this specific TFM: a caller-owned global, the
     /// project's own body-written singular `TargetFramework`, a producer
     /// seed validated against the current declarations, or the sole
-    /// declared TFM.
+    /// declared TFM where the evaluation ran under it.
     Known(String),
     /// The project declares no TFM anywhere — there is only one build it
     /// can produce, so any located output is that build's.

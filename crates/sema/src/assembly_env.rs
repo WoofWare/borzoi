@@ -882,9 +882,11 @@ enum ExtensionKind {
     /// *value*, so it is in neither channel (fsi: both bare `Force` and
     /// `LazyExtensions.Force l` are FS0039).
     ///
-    /// [`Certainty::Possible`] when only the IL dot-name mangling says so, on an image
-    /// with no usable pickle — a dotted `[<CompiledName>]` on an ordinary `let` is
-    /// indistinguishable from an augmentation's mangling.
+    /// [`Certainty::Possible`] when the member's [`Augmentation`] is `Possible`: on an
+    /// image with no usable pickle, its IL name is dotted (a dotted `[<CompiledName>]`
+    /// on an ordinary `let` is indistinguishable from an augmentation's mangling) or
+    /// `[<CompiledName>]`-renamed (a rename removes the mangling); or the pickled vals
+    /// sharing its compiled name and arity disagree.
     Augmentation(Certainty),
     /// A **C#-style `[<Extension>]` member** — FCS's
     /// `IsMethInfoPlainCSharpStyleExtensionMember`: a non-generic `[<Extension>]`
@@ -6743,9 +6745,10 @@ impl AssemblyEnv {
     ///
     /// - **F#-native augmentation** ([`Augmentation`], per member — not per *name*:
     ///   F# permits a `let M` beside an augmentation `M`, and FCS resolves `M` to the
-    ///   `let`). `Certain` when the pickled val says so; `Possible` when only the IL
-    ///   dot-name mangling does, on an image with no usable pickle — a dotted
-    ///   `[<CompiledName>]` on an ordinary `let` looks identical.
+    ///   `let`). `Certain` when the pickled val says so; `Possible` when, on an image
+    ///   with no usable pickle, the IL name is dotted (a dotted `[<CompiledName>]` on an
+    ///   ordinary `let` looks identical) or renamed (a rename removes the mangling), or
+    ///   when the pickled vals sharing the method's compiled name and arity disagree.
     /// - **C#-style extension** — FCS's `IsMethInfoPlainCSharpStyleExtensionMember`:
     ///   the enclosing type carries `[<Extension>]`
     ///   ([`Entity::is_extension_container`](borzoi_assembly::Entity::is_extension_container),
@@ -9194,6 +9197,7 @@ pub(crate) mod from_views_tests {
             getter_access: Some(Access::Public),
             is_required: false,
             compiler_feature_required: vec![],
+            obsolete: None,
             nullability: Nullability::Oblivious,
             custom_attrs: vec![],
             implements: Vec::new(),

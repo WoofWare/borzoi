@@ -6842,6 +6842,128 @@ fn undefined_read_of_toolset_initial_name_stays_conservative() {
     }
 }
 
+/// The build process writes these into its own environment before MSBuild
+/// evaluates (#1060): MSBuild's command line sets `_MSBUILDTLENABLED` to `0`
+/// or `1` (dotnet 10.0.401 reads `[0]` for this project with an empty
+/// environment), `MSBuildLoadMicrosoftTargetsReadOnly` and
+/// `MSBUILDLOADALLFILESASWRITEABLE`, and the `dotnet` CLI the others. So an
+/// undefined read is not
+/// exactly empty, an inherited value is not the build's, and a self-default
+/// write does not take the absence for a fact. A project's own write still
+/// commits.
+#[test]
+fn names_the_build_process_sets_in_its_environment_are_never_committed() {
+    for name in [
+        "_MSBUILDTLENABLED",
+        "_msbuildtlenabled",
+        "MSBuildLoadMicrosoftTargetsReadOnly",
+        "MSBUILDLOADALLFILESASWRITEABLE",
+        "MSBUILDUSESERVER",
+        "MSBUILDFAILONDRIVEENUMERATINGWILDCARD",
+        "DOTNET_HOST_PATH",
+        "DOTNET_CLI_TELEMETRY_SESSIONID",
+        "DOTNET_NUGET_SIGNATURE_VERIFICATION",
+        "DOTNET_PERFLOG_DIR",
+    ] {
+        let read = format!(
+            r#"<Project>
+  <PropertyGroup>
+    <R>[$({name})]</R>
+  </PropertyGroup>
+</Project>"#
+        );
+        let empty = parse(&read);
+        assert!(
+            empty.diagnostics.iter().any(|d| matches!(
+                &d.kind,
+                DiagnosticKind::UndefinedProperty { name: n } if n == name
+            )),
+            "{name}: an undefined read is not exactly empty: {:?}",
+            empty.diagnostics
+        );
+        assert!(
+            !empty.property(name).is_exact(),
+            "{name}: {:?}",
+            empty.property(name)
+        );
+        assert!(
+            !empty.property("R").is_exact(),
+            "{name}: {:?}",
+            empty.property("R")
+        );
+        assert!(
+            matches!(
+                empty.property(name),
+                crate::PropertyRead::UnsetInexact(
+                    crate::InexactUnset::Environment | crate::InexactUnset::Toolset
+                )
+            ),
+            "{name}: the environment or the toolset defines it: {:?}",
+            empty.property(name)
+        );
+        let defaulted = parse(&format!(
+            r#"<Project>
+  <PropertyGroup>
+    <{name} Condition="'$({name})' == ''">x</{name}>
+  </PropertyGroup>
+</Project>"#
+        ));
+        assert!(
+            !defaulted.property(name).is_exact(),
+            "{name}: the self-default took the absence for a fact: {:?}",
+            defaulted.property(name)
+        );
+        // The read probe asks the walk's own reader, which must agree.
+        let (probed, reads) = crate::test_support::parse_fsproj_reads(
+            &crate::ProjectFile::buffer(Path::new("/repo/proj/Demo.fsproj"), read.as_str())
+                .expect("a project path spelt as its full path"),
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+            None,
+            None,
+            &crate::test_support::ReadProbe {
+                properties: vec![name.to_string()],
+                ..Default::default()
+            },
+        )
+        .expect("well-formed XML parses");
+        assert_eq!(
+            reads.properties.get(name),
+            Some(&probed.property(name)),
+            "{name}: the read probe and the published read disagree"
+        );
+
+        let environment: HashMap<String, String> =
+            [(name.to_string(), "1".to_string())].into_iter().collect();
+        let inherited = parse_with_environment(&read, &environment);
+        assert!(
+            !inherited.property(name).is_exact(),
+            "{name}: the inherited value is not the build's: {:?}",
+            inherited.property(name)
+        );
+        assert!(
+            !inherited.property("R").is_exact(),
+            "{name}: {:?}",
+            inherited.property("R")
+        );
+
+        let written = parse(&format!(
+            r#"<Project>
+  <PropertyGroup>
+    <{name}>own</{name}>
+    <R>[$({name})]</R>
+  </PropertyGroup>
+</Project>"#
+        ));
+        assert_eq!(
+            written.property("R"),
+            crate::PropertyRead::Value("[own]".to_string()),
+            "{name}: the project's own write wins"
+        );
+    }
+}
+
 #[test]
 fn msbuild_is_restoring_reads_exactly_empty_at_build_time() {
     // Probed: `[$(MSBuildIsRestoring)]` is empty on the build /
@@ -7135,14 +7257,14 @@ fn reserved_names_in_environment_are_ignored() {
 
 #[test]
 fn changewave_env_lookup_follows_the_host_casing_rules() {
-    use super::evaluator::changewave_env_value;
+    use super::evaluator::{DISABLE_FEATURES, msbuild_env_value};
 
     const EXACT: &str = "MSBUILDDISABLEFEATURESFROMVERSION";
     let exact = HashMap::from([(EXACT.to_string(), "17.4".to_string())]);
     // The exact spelling is found on either host.
     for case_insensitive in [false, true] {
         assert_eq!(
-            changewave_env_value(&exact, case_insensitive),
+            msbuild_env_value(&exact, DISABLE_FEATURES, case_insensitive),
             Some("17.4"),
             "exact spelling must be found (case_insensitive={case_insensitive})"
         );
@@ -7160,12 +7282,12 @@ fn changewave_env_lookup_follows_the_host_casing_rules() {
     ] {
         let env = HashMap::from([(spelling.to_string(), "17.4".to_string())]);
         assert_eq!(
-            changewave_env_value(&env, false),
+            msbuild_env_value(&env, DISABLE_FEATURES, false),
             None,
             "{spelling}: Unix lookup is case-sensitive"
         );
         assert_eq!(
-            changewave_env_value(&env, true),
+            msbuild_env_value(&env, DISABLE_FEATURES, true),
             Some("17.4"),
             "{spelling}: Windows lookup is case-insensitive"
         );
@@ -10598,45 +10720,87 @@ fn build_ordering_fsproj(property_first: bool, name: &str, value: &str, usage: &
     format!("<Project>\n{first}{second}</Project>\n")
 }
 
+/// Order-invariance: because MSBuild finalises properties before evaluating
+/// any item, swapping a `<PropertyGroup>` past an `<ItemGroup>` never changes
+/// the evaluated result. (Property-vs-property and import-vs-property order DO
+/// matter and are exercised elsewhere; this check is deliberately scoped to
+/// item-vs-property placement.) Spans differ between the two layouts, so it
+/// compares the semantic content, not the raw structs.
+///
+/// The property-first layout is the long-standing supported shape, so it must
+/// also produce the item, except where the gate is false: a `nan` in any
+/// casing parses as NaN on both sides of `==`, and NaN equals nothing, itself
+/// included. SDKs 8.0.425, 10.0.112, 10.0.401 and 11.0.100-rc.1 all omit that
+/// item in both layouts (#1472).
+#[cfg(test)]
+fn check_property_group_placement(value: &str, use_condition: bool) -> Result<(), String> {
+    let usage = if use_condition {
+        format!("<Compile Include=\"Cond.fs\" Condition=\"'$(P)' == '{value}'\" />")
+    } else {
+        "<Compile Include=\"$(P).fs\" />".to_string()
+    };
+    let before = parse(&build_ordering_fsproj(true, "P", value, &usage));
+    let after = parse(&build_ordering_fsproj(false, "P", value, &usage));
+    let includes =
+        |p: &ParsedProject| -> Vec<PathBuf> { p.items.iter().map(|i| i.include.clone()).collect() };
+    if includes(&before) != includes(&after) {
+        return Err(format!(
+            "includes differ: {:?} vs {:?}",
+            includes(&before),
+            includes(&after)
+        ));
+    }
+    if before.items_uncertain != after.items_uncertain {
+        return Err(format!(
+            "items_uncertain differs: {:?} vs {:?}",
+            before.items_uncertain, after.items_uncertain
+        ));
+    }
+    if diag_kinds(&before.diagnostics) != diag_kinds(&after.diagnostics) {
+        return Err(format!(
+            "diagnostics differ: {:?} vs {:?}",
+            diag_kinds(&before.diagnostics),
+            diag_kinds(&after.diagnostics)
+        ));
+    }
+    let expected = if use_condition && value.eq_ignore_ascii_case("nan") {
+        0
+    } else {
+        1
+    };
+    if before.items.len() != expected {
+        return Err(format!(
+            "expected {expected} item(s) from the property-first layout, got {:?}",
+            includes(&before)
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_nan_gate_drops_the_item_in_both_placements() {
+    for value in ["nan", "NaN", "NAN"] {
+        check_property_group_placement(value, true).unwrap_or_else(|e| panic!("{value}: {e}"));
+        check_property_group_placement(value, false).unwrap_or_else(|e| panic!("{value}: {e}"));
+    }
+}
+
 proptest::proptest! {
     #![proptest_config(proptest::test_runner::Config {
         cases: 128,
         ..proptest::test_runner::Config::default()
     })]
 
-    /// Order-invariance: because MSBuild finalises properties before
-    /// evaluating any item, swapping a `<PropertyGroup>` past an
-    /// `<ItemGroup>` never changes the evaluated result. (Property-vs-
-    /// property and import-vs-property order DO matter and are exercised
-    /// elsewhere; this property is deliberately scoped to item-vs-property
-    /// placement.) Spans differ between the two layouts, so the assertion
-    /// compares the semantic content, not the raw structs.
+    /// [`check_property_group_placement`] over generated values, `nan` in any
+    /// casing among them.
     #[test]
     fn item_evaluation_is_invariant_under_property_group_placement(
         value in "[A-Za-z][A-Za-z0-9]{0,8}",
         use_condition in proptest::bool::ANY,
     ) {
-        let usage = if use_condition {
-            format!(
-                "<Compile Include=\"Cond.fs\" Condition=\"'$(P)' == '{value}'\" />"
-            )
-        } else {
-            "<Compile Include=\"$(P).fs\" />".to_string()
-        };
-        let before = parse(&build_ordering_fsproj(true, "P", &value, &usage));
-        let after = parse(&build_ordering_fsproj(false, "P", &value, &usage));
-        let includes = |p: &ParsedProject| -> Vec<PathBuf> {
-            p.items.iter().map(|i| i.include.clone()).collect()
-        };
-        proptest::prop_assert_eq!(includes(&before), includes(&after));
-        proptest::prop_assert_eq!(before.items_uncertain, after.items_uncertain);
-        proptest::prop_assert_eq!(
-            diag_kinds(&before.diagnostics),
-            diag_kinds(&after.diagnostics)
-        );
-        // And the property-first layout is the long-standing supported shape:
-        // it must actually produce the item.
-        proptest::prop_assert!(!before.items.is_empty());
+        if let Err(why) = check_property_group_placement(&value, use_condition) {
+            return Err(proptest::test_runner::TestCaseError::fail(why));
+        }
     }
 }
 

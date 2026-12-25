@@ -316,8 +316,7 @@ fn contribution_preserving_edits(file: &File) -> Vec<(&'static str, String)> {
 
 /// For each implementation file of `base`, and each contribution-preserving
 /// edit to it, the incremental fold infers only that file afresh and reuses
-/// every other. A file a signature precedes is left out: moving its text
-/// refolds every later file's resolution (#1525).
+/// every other.
 fn check_body_edits_reinfer_one_file(base: &[Item]) -> Result<(), TestCaseError> {
     let env = full_bcl_env();
     let paths = item_paths(base);
@@ -327,9 +326,6 @@ fn check_body_edits_reinfer_one_file(base: &[Item]) -> Result<(), TestCaseError>
         let Some(file) = item.file() else {
             continue;
         };
-        if i > 0 && matches!(base[i - 1], Item::Sig(_)) {
-            continue;
-        }
         for (label, edited) in contribution_preserving_edits(file) {
             let mut after = sources.clone();
             after[i] = edited;

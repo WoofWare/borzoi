@@ -335,10 +335,10 @@ impl<'src> Parser<'src> {
     /// Parse a prefix `?ident` optional named argument → `LONG_IDENT_EXPR >
     /// [QMARK_TOK, LONG_IDENT > [IDENT_TOK]]`, mirroring FCS's
     /// `SynExpr.LongIdent(isOptional = true, SynLongIdent([ident]), …)`. The `?`
-    /// rides as a marker token (the normaliser projects only the `LONG_IDENT`
-    /// segments, eliding `isOptional` exactly as FCS's projection does). A
-    /// trailing `.member` / application is left for the postfix tail. Caller has
-    /// verified [`Self::qmark_opens_optional_arg`].
+    /// rides as a marker token, FCS's `isOptional`. A trailing `.member` /
+    /// application is left for the postfix tail, where FCS takes a member for
+    /// more of the path. Caller has verified
+    /// [`Self::qmark_opens_optional_arg`].
     fn parse_optional_named_arg_expr(&mut self) {
         self.builder.start_node(SyntaxKind::LONG_IDENT_EXPR);
         self.bump_into(SyntaxKind::QMARK_TOK);
@@ -4167,6 +4167,14 @@ impl<'src> Parser<'src> {
                 return None;
             };
             if !(is_paren_operator_name(&op) || (allow_star && matches!(op, Token::Op("*")))) {
+                return None;
+            }
+            // FCS's `operatorName` has no `AMP`: `&` names an operator only as
+            // the `ADJACENT_PREFIX_OP` LexFilter makes of it when the next
+            // token touches it (`LexFilter.fs:2707`), so the `)` must start at
+            // the `&`'s end. Every other operator name takes trivia before
+            // its `)`.
+            if matches!(op, Token::Amp) && self.source.as_bytes().get(op_span.end) != Some(&b')') {
                 return None;
             }
             (1, op_span.end)

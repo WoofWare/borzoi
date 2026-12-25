@@ -181,9 +181,8 @@ fn whole_document(method: &str) -> bool {
 /// start, middle, end and one column past it, and the line after the last.
 /// A line's end is the position of the break that ends it (a `\r` or `\n`
 /// begins every break the model knows) or of the text's end, so the model is
-/// asked once per line: [`LineIndex::position`] scans its line, and asking
-/// it of every boundary of a line of tens of thousands of blanks is
-/// quadratic.
+/// asked once per line, not of every boundary of a line of tens of thousands
+/// of blanks.
 fn positions(text: &str, sampled: bool) -> Vec<(u32, u32)> {
     let index = LineIndex::new(text);
     let mut out = BTreeSet::new();

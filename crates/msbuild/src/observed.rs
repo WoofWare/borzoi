@@ -73,12 +73,6 @@ pub struct Observer {
     documents: RefCell<ImportDocuments>,
 }
 
-impl Default for Observer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// The answers an [`Observer`] has recorded, by query and then by the path's
 /// raw spelling (`p/child/` and `p/child` are different queries).
 #[derive(Debug, Default)]
@@ -209,6 +203,10 @@ impl ImportDocuments {
 impl Observer {
     /// An observer that asks each query once per evaluation, with no
     /// documents to reuse.
+    #[expect(
+        clippy::new_without_default,
+        reason = "a caller that bans making an observer by this path would be passed by through `Default`"
+    )]
     pub fn new() -> Self {
         Self::with_documents(ImportDocuments::default())
     }
@@ -284,9 +282,11 @@ impl Observer {
 
     /// Another observer's reads and counts, as if this one had made them:
     /// what a caller that observes on several threads, each through an
-    /// observer of its own, joins them with.
-    pub fn absorb(&self, (reads, counts): (ReadSet, ReadCounts)) {
-        self.reads.borrow_mut().extend(reads.reads);
+    /// observer of its own, joins them with. It takes the observer
+    /// exclusively, so a reader lent a shared one cannot join a read set to
+    /// it.
+    pub fn absorb(&mut self, (reads, counts): (ReadSet, ReadCounts)) {
+        self.reads.get_mut().extend(reads.reads);
         self.counts.set(self.counts.get() + counts);
     }
 
@@ -495,7 +495,8 @@ pub enum Observation {
     Canonical(Result<PathBuf, Failure>),
     /// A whole-file read, for a reader of a large binary file that keeps
     /// neither its bytes nor its text ([`read_stamped`]), or that reads it
-    /// through a cache of what such a read computed ([`record_cached_read`]):
+    /// through a cache of what such a read computed
+    /// ([`CacheStat::record_cached_read`]):
     /// the stamp the open file had before it was read, and the digest of the
     /// bytes read, or that they could not be read.
     Stamp(Result<ReadStamp, Failure>),
@@ -1068,11 +1069,19 @@ pub fn open_regular(path: &Path) -> std::io::Result<(std::fs::File, std::fs::Met
 /// descriptor, then read whole: stamp first, so that a write landing after it
 /// moves the stamp.
 fn stamped_bytes(path: &Path) -> (Result<FileStamp, Failure>, Result<Vec<u8>, Failure>) {
+    match open_regular(path) {
+        Ok((file, meta)) => stamped_bytes_of(file, &meta),
+        Err(e) => (Err(Failure::of(&e)), Err(Failure::of(&e))),
+    }
+}
+
+/// [`stamped_bytes`] of a file already open, whose metadata is `meta`.
+fn stamped_bytes_of(
+    mut file: std::fs::File,
+    meta: &std::fs::Metadata,
+) -> (Result<FileStamp, Failure>, Result<Vec<u8>, Failure>) {
     use std::io::Read as _;
-    let (mut file, stamp) = match open_regular(path) {
-        Ok((file, meta)) => (file, FileStamp::of(&meta)),
-        Err(e) => return (Err(Failure::of(&e)), Err(Failure::of(&e))),
-    };
+    let stamp = FileStamp::of(meta);
     // Reserved fallibly, as `std::fs::read` does: a file too large to hold
     // fails the read with `OutOfMemory` rather than aborting the process.
     let mut bytes = Vec::new();
@@ -1283,9 +1292,9 @@ pub fn identity(observer: &Observer, path: &Path) -> Result<FileId, Failure> {
 }
 
 /// The file's [`FileStamp`] ([`std::fs::metadata`]), counted as a `stat`
-/// and recorded as nothing: for a reader that records what it then depends
-/// on under the stamp itself ([`record_cached_read`]), or that no read set
-/// observes, which keys a cache of its own by the stamp.
+/// and recorded as nothing: for a reader that no read set observes, which
+/// keys a cache of its own by the stamp. One whose reads are recorded takes
+/// the stamp by [`stat_for_cache`].
 pub fn stat(observer: &Observer, path: &Path) -> Result<FileStamp, Failure> {
     let mut counts = observer.counts.get();
     counts.stats += 1;
@@ -1293,22 +1302,53 @@ pub fn stat(observer: &Observer, path: &Path) -> Result<FileStamp, Failure> {
     stamp_of(path)
 }
 
-/// Record that a whole-file read of `path`, which `stat` found at `stamp`
-/// ([`stat`]), read bytes whose digest is `digest`, as [`read_stamped`]
-/// would: for a reader that serves what such a read computed from a cache
-/// keyed by the stamp, which kept the digest of the bytes it was computed
-/// from. The stamp speaks for those bytes only where the file is trusted
-/// to keep its bytes while its stamp stands; the read recorded holds only
-/// while the file holds them ([`Read::still_holds`]). Nothing is counted:
-/// the `stat` was.
-pub fn record_cached_read(observer: &Observer, path: &Path, stamp: FileStamp, digest: u128) {
-    observer.push(
+/// [`stat`] for a reader that may then serve what a whole-file read of
+/// `path` computed from a cache keyed by the stamp
+/// ([`CacheStat::record_cached_read`]).
+pub fn stat_for_cache<'a>(
+    observer: &'a Observer,
+    path: &'a Path,
+) -> Result<CacheStat<'a>, Failure> {
+    let stamp = stat(observer, path)?;
+    Ok(CacheStat {
+        observer,
         path,
-        Observation::Stamp(Ok(ReadStamp {
-            stamp,
-            read: StampedRead::Bytes(digest),
-        })),
-    );
+        stamp,
+    })
+}
+
+/// A file's stamp, taken through an observer and recorded as nothing yet
+/// ([`stat_for_cache`]). It keeps its observer, so the stamp a cached read is
+/// recorded with is always one that observer took.
+#[derive(Debug)]
+pub struct CacheStat<'a> {
+    observer: &'a Observer,
+    path: &'a Path,
+    stamp: FileStamp,
+}
+
+impl CacheStat<'_> {
+    pub fn stamp(&self) -> &FileStamp {
+        &self.stamp
+    }
+
+    /// Record that a whole-file read of the file at this stamp read bytes
+    /// whose digest is `digest`, as [`read_stamped`] would: for a reader that
+    /// serves what such a read computed from a cache keyed by the stamp,
+    /// which kept the digest of the bytes it was computed from. The stamp
+    /// speaks for those bytes only where the file is trusted to keep its
+    /// bytes while its stamp stands; the read recorded holds only while the
+    /// file holds them ([`Read::still_holds`]). Nothing is counted: the
+    /// `stat` was.
+    pub fn record_cached_read(self, digest: u128) {
+        self.observer.push(
+            self.path,
+            Observation::Stamp(Ok(ReadStamp {
+                stamp: self.stamp,
+                read: StampedRead::Bytes(digest),
+            })),
+        );
+    }
 }
 
 /// [`std::fs::read`], recorded as the stamp the open file had before it was
@@ -1317,17 +1357,68 @@ pub fn record_cached_read(observer: &Observer, path: &Path, stamp: FileStamp, di
 /// stamp moves it, so the stamp never speaks for bytes the read did not
 /// see. A read that fails after the stamp is recorded with its failure.
 pub fn read_stamped(observer: &Observer, path: &Path) -> Result<Vec<u8>, Failure> {
-    read_stamped_digest(observer, path).map(|(bytes, _)| bytes)
+    read_stamped_whole(observer, path).map(|read| read.bytes)
 }
 
-/// [`read_stamped`], with the digest of the bytes it recorded.
-pub fn read_stamped_digest(observer: &Observer, path: &Path) -> Result<(Vec<u8>, u128), Failure> {
+/// A whole file read ([`read_stamped_whole`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WholeRead {
+    pub bytes: Vec<u8>,
+    /// The stamp the open file had before it was read, which the read recorded.
+    pub stamp: FileStamp,
+    /// The digest of `bytes`, which the read recorded.
+    pub digest: u128,
+}
+
+/// [`read_stamped`], with the stamp and the digest it recorded.
+pub fn read_stamped_whole(observer: &Observer, path: &Path) -> Result<WholeRead, Failure> {
     let (stamp, bytes) = stamped_bytes(path);
     let (recorded, digest) = recorded_stamp(path, stamp, bytes.as_deref());
+    let opened = recorded.as_ref().ok().map(|recorded| recorded.stamp);
     observer.record_open(path, Observation::Stamp(recorded));
     let bytes = bytes?;
     let digest = digest.expect("a whole-file read that succeeded records its bytes' digest");
-    Ok((bytes, digest))
+    Ok(WholeRead {
+        bytes,
+        stamp: opened.expect("a whole-file read that succeeded has a stamp"),
+        digest,
+    })
+}
+
+/// [`read_stamped_whole`] of the file at `path` that the caller has open as
+/// `file`, however it opened it, with the metadata `file` had once open, as
+/// [`open_regular`] gives them: what the read records is what a read of `path`
+/// that opened that file would, from its start wherever `file` stands. The
+/// metadata is from before the read, so a write landing after it moves the
+/// stamp.
+///
+/// The stamp recorded is from when the file was opened, which `observer` did
+/// not see: a caller that dates its read set by when `observer` was made must
+/// have opened the file since.
+///
+/// `None`, recording nothing, where `file` is no regular file or cannot be
+/// read whole.
+pub fn read_opened_digest(
+    observer: &Observer,
+    path: &Path,
+    (mut file, meta): (std::fs::File, std::fs::Metadata),
+) -> Option<(Vec<u8>, u128)> {
+    use std::io::Seek as _;
+    if !meta.is_file() {
+        return None;
+    }
+    file.rewind().ok()?;
+    let (stamp, bytes) = stamped_bytes_of(file, &meta);
+    let bytes = bytes.ok()?;
+    let digest = bytes_digest(&bytes);
+    observer.record_open(
+        path,
+        Observation::Stamp(Ok(ReadStamp {
+            stamp: stamp.ok()?,
+            read: StampedRead::Bytes(digest),
+        })),
+    );
+    Some((bytes, digest))
 }
 
 /// The file's [`FileStamp`] now ([`std::fs::metadata`]), without recording
@@ -1502,6 +1593,28 @@ mod tests {
 
     use super::host_fs::HostPath as _;
     use super::*;
+
+    /// A file the caller has already read some of is read whole all the same,
+    /// so what is recorded is what a read of its path records.
+    #[test]
+    fn an_opened_file_is_read_from_its_start() {
+        use std::io::Read as _;
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("file");
+        std::fs::write(&path, b"header and body").unwrap();
+        for already in [0, 7, 15] {
+            let (mut file, meta) = open_regular(&path).unwrap();
+            file.read_exact(&mut vec![0; already]).unwrap();
+            let observer = Observer::new();
+            let read = read_opened_digest(&observer, &path, (file, meta));
+            let opened = (read, observer.finish().0);
+            let observer = Observer::new();
+            let read = read_stamped_whole(&observer, &path)
+                .ok()
+                .map(|read| (read.bytes, read.digest));
+            assert_eq!(opened, (read, observer.finish().0), "{already} bytes read");
+        }
+    }
 
     /// A stamped read records the stamp the file had when it was read, with
     /// a digest of its bytes, as one query, and an identity read records the

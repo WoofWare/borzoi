@@ -1089,17 +1089,19 @@ fn member_qualifier(member: &Member) -> Option<&'static str> {
     }
 }
 
-/// The typed `[<Obsolete>]` marker a member carries, if any. Only methods model
-/// it as a typed field today; fields/properties/events never report obsolete.
+/// The typed `[<Obsolete>]` marker a member carries, if any. An event models
+/// none, so it never reports obsolete.
 fn member_obsolete(member: &Member) -> Option<&Obsolete> {
     match member {
         Member::Method(m) => m.obsolete.as_ref(),
-        Member::Field(_) | Member::Property(_) | Member::Event(_) => None,
+        Member::Field(f) => f.obsolete.as_ref(),
+        Member::Property(p) => p.obsolete.as_ref(),
+        Member::Event(_) => None,
     }
 }
 
-/// The typed `[<Experimental>]` marker a member carries, if any. As with
-/// [`member_obsolete`], only methods model it as a typed field today.
+/// The typed `[<Experimental>]` marker a member carries, if any. Only methods
+/// model it as a typed field.
 fn member_experimental(member: &Member) -> Option<&Experimental> {
     match member {
         Member::Method(m) => m.experimental.as_ref(),
@@ -1392,6 +1394,7 @@ mod tests {
             is_literal: false,
             is_required,
             compiler_feature_required: vec![],
+            obsolete: None,
             nullability: Nullability::Oblivious,
             custom_attrs: vec![],
         })
@@ -1409,6 +1412,7 @@ mod tests {
             getter_access: Some(Access::Public),
             is_required,
             compiler_feature_required: vec![],
+            obsolete: None,
             nullability: Nullability::Oblivious,
             custom_attrs: vec![],
             implements: Vec::new(),
@@ -1653,6 +1657,30 @@ mod tests {
             }),
             "⚠ Obsolete"
         );
+    }
+
+    #[test]
+    fn a_propertys_and_a_fields_obsolete_marker_is_shown() {
+        let gone = Obsolete {
+            message: Some("gone".to_string()),
+            is_error: true,
+        };
+        let marked = [property(false), field(false)].map(|member| match member {
+            Member::Property(p) => Member::Property(Property {
+                obsolete: Some(gone.clone()),
+                ..p
+            }),
+            Member::Field(f) => Member::Field(Field {
+                obsolete: Some(gone.clone()),
+                ..f
+            }),
+            other => other,
+        });
+        for member in &marked {
+            assert_eq!(member_obsolete(member), Some(&gone));
+        }
+        assert_eq!(member_obsolete(&property(false)), None);
+        assert_eq!(member_obsolete(&field(false)), None);
     }
 
     #[test]

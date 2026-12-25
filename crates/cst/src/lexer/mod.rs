@@ -191,14 +191,18 @@ pub enum InterpKind {
 #[logos(error = LexError)]
 pub enum Token<'a> {
     // ---- trivia -------------------------------------------------------------
-    /// Spaces, tabs, and a leading UTF-8 BOM (which F# tolerates at file start).
+    /// Spaces and tabs. A byte-order mark as the file's first character is
+    /// whitespace too, with the spaces and tabs after it: the driver
+    /// ([`interp::InterpDriver`]) emits it, since Logos has no file-start
+    /// anchor. Anywhere else a mark is FCS's `\Cf`: part of an identifier it
+    /// follows, and otherwise an unexpected character.
     ///
     /// A `#:` line (`#:package …`, RFC FS-1337) is whitespace too, as FCS's
     /// lexer reads `"#:" anystring` at every language version, so nothing that
     /// reads comments (the XML-doc collector, say) sees it. FCS reports FS3909
     /// when one does not start its line (the parser's
     /// `colon_directive_diagnostics`).
-    #[regex(r"[ \t\u{FEFF}]+")]
+    #[regex(r"[ \t]+")]
     #[regex(r"#:[^\n\r]*", allow_greedy = true)]
     Whitespace,
 

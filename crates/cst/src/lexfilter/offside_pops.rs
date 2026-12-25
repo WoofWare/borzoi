@@ -2,7 +2,8 @@
 //! half of the dispatch loop.
 
 use super::{
-    AddBlockEnd, Context, DummyInner, Filter, Opener, Step, TokenContent, TokenTup, Virtual,
+    AddBlockEnd, Context, DummyInner, Filter, OffsideDiagnostic, OffsideSeverity, Opener, Step,
+    TokenContent, TokenTup, Virtual,
 };
 use crate::lexer::TokenKind;
 
@@ -86,8 +87,8 @@ impl<'a> Filter<'a> {
         // check entirely: `;;` forces the SeqBlock closed regardless
         // of indentation — UNLESS the next context underneath is a
         // namespace body or a whole-file module body, in which case
-        // `;;` is preserved as a real top-level token. Skipped: the
-        // infix `grace` adjustment.
+        // `;;` is preserved as a real top-level token. The infix `grace`
+        // adjustment is applied below.
         if let Some(Context::SeqBlock {
             pos, add_block_end, ..
         }) = self.head().cloned()
@@ -632,6 +633,25 @@ impl<'a> Filter<'a> {
                 (_, false) => 1,
             };
             let shifted = (tt.start.col as i64) + shift;
+            // FCS tests a BAR twice, with the leading-bar slack of 0 (cond1,
+            // which decides the pop) and of 1 (cond2), and reports the
+            // misalignment error when they differ. Without a leading bar both
+            // use the same slack, so only a leading-bar BAR exactly one column
+            // left of the clauses can differ. FCS evaluates this only when the
+            // token is not `;;`, which a BAR never is. (LexFilter.fs:2105-2111)
+            if leading_bar
+                && matches!(&tt.token, TokenContent::Real(TokenKind::Bar))
+                && tt.start.col + 1 == pos.col
+            {
+                self.diagnostics.push(OffsideDiagnostic {
+                    message: "The '|' tokens separating rules of this pattern match are \
+                              misaligned by one column. Consider realigning your code or \
+                              using further indentation."
+                        .to_string(),
+                    span: tt.span.range(),
+                    severity: OffsideSeverity::Error,
+                });
+            }
             if is_semi_semi || shifted < pos.col as i64 {
                 self.pop_ctxt();
                 return Step::Emit(self.insert_token(Virtual::End, tt));

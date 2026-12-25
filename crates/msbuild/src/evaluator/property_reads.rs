@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use super::{State, is_toolset_initial_property_name};
+use super::{State, is_build_process_environment_name, is_toolset_initial_property_name};
 use crate::UntrustedCause;
 
 /// A read of one property at the end of the walk.
@@ -60,7 +60,8 @@ pub enum InexactUnset {
     /// The walk refused a write of it (a value it could not evaluate), so the
     /// real build holds a value where the walk holds none.
     Refused,
-    /// The environment may define it.
+    /// The environment may define it: the caller's snapshot names it, or it
+    /// is one the build process sets in its own environment.
     Environment,
     /// MSBuild's toolset defines it before evaluation starts, and the walk
     /// does not model that one.
@@ -72,6 +73,10 @@ pub enum InexactUnset {
     /// MSBuild rejects the whole project, so no name has a value in it
     /// ([`crate::ParsedProject::rejection`]).
     Rejected(Box<crate::Rejection>),
+    /// An `MSBuildThisFile*` name: each file reads its own while it is
+    /// evaluated, and a target the file that defines it, so no value is the
+    /// evaluation's (MSBuild's evaluated property table holds none of them).
+    ThisFile,
 }
 
 impl InexactUnset {
@@ -86,9 +91,10 @@ impl InexactUnset {
             InexactUnset::Refused => UntrustedCause::Refused { name: name.into() },
             InexactUnset::Opaque(cause) => undefined(Some(cause)),
             InexactUnset::Rejected(rejection) => UntrustedCause::Rejected(rejection.clone()),
-            InexactUnset::Environment | InexactUnset::Toolset | InexactUnset::ConsumerCarveOut => {
-                undefined(None)
-            }
+            InexactUnset::Environment
+            | InexactUnset::Toolset
+            | InexactUnset::ConsumerCarveOut
+            | InexactUnset::ThisFile => undefined(None),
         }
     }
 }
@@ -102,8 +108,9 @@ pub struct PropertyReads {
     /// verdict such as a refusal), or whose read otherwise depends on the
     /// name, keyed by the lowercased name.
     pub named: HashMap<String, PropertyRead>,
-    /// The read of a name not in [`Self::named`] and not one of MSBuild's
-    /// toolset names: [`PropertyRead::Unset`], or, once the walk has passed
+    /// The read of a name not in [`Self::named`], not one of MSBuild's
+    /// toolset names and not one the build process sets in its own
+    /// environment: [`PropertyRead::Unset`], or, once the walk has passed
     /// content it could not see, [`InexactUnset::Opaque`], or, when MSBuild may
     /// reject the project, [`InexactUnset::Rejected`].
     pub otherwise: PropertyRead,
@@ -133,6 +140,9 @@ impl PropertyReads {
         if is_toolset_initial_property_name(&lower) {
             return PropertyRead::UnsetInexact(InexactUnset::Toolset);
         }
+        if is_build_process_environment_name(&lower) {
+            return PropertyRead::UnsetInexact(InexactUnset::Environment);
+        }
         self.otherwise.clone()
     }
 }
@@ -140,6 +150,11 @@ impl PropertyReads {
 impl State<'_> {
     /// What a read of `name` sees at the end of the walk.
     pub(super) fn read_property(&self, name: &str) -> PropertyRead {
+        // Bound to the entry project at the end of the walk, but each file's
+        // own while it is walked.
+        if crate::properties::is_this_file_name(name) {
+            return PropertyRead::UnsetInexact(InexactUnset::ThisFile);
+        }
         // MSBuild may hold no value for anything (`ParsedProject::rejection`).
         if let Some(rejection) = &self.rejection {
             let rejection = Box::new(rejection.clone());
@@ -175,6 +190,8 @@ impl State<'_> {
             InexactUnset::Environment
         } else if is_toolset_initial_property_name(&lower) {
             InexactUnset::Toolset
+        } else if is_build_process_environment_name(&lower) {
+            InexactUnset::Environment
         } else if let Some(cause) = &self.walk_opaque {
             InexactUnset::Opaque(UntrustedCause::of_opacity(cause))
         } else {

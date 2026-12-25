@@ -146,7 +146,7 @@ use borzoi_nuget::settings::{FolderOrigin, GlobalPackagesFolder, global_packages
 
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::{
-    ResolvedAssemblies, resolve_assemblies_for_tfm, resolve_assemblies_root_only,
+    AssetsFile, ResolvedAssemblies, resolve_assemblies_for_tfm, resolve_assemblies_root_only,
 };
 use crate::sdk_discovery::{HostLauncher, ObservedSettings, SdkDiscoveryEnv};
 use crate::workspace::ServedTfm;
@@ -472,7 +472,10 @@ fn served_outcome(
         return RestoreOutcome::Declined;
     }
 
-    let assets_path = scratch.path.join("project.assets.json");
+    let assets_file = AssetsFile {
+        path: scratch.path.join("project.assets.json"),
+        project_dir: project.parent().unwrap_or(Path::new("")).to_path_buf(),
+    };
     let Some(assets) = assets else {
         tracing::info!(
             project = %project.display(),
@@ -491,7 +494,8 @@ fn served_outcome(
         return RestoreOutcome::Declined;
     }
 
-    // Read the scratch assets exactly as an `obj/project.assets.json` would be:
+    // Read the scratch assets exactly as an `obj/project.assets.json` would be,
+    // the project's directory still the base for the projects it names:
     // a chosen TFM selects its target (plan E3); `NoneDeclared` (⇒ `as_deref` is
     // `None`) falls back to requiring a single-target restore. `Untrusted` never
     // reaches here (the caller returns empty first).
@@ -500,11 +504,17 @@ fn served_outcome(
     // restore answered it instead (`semantic::EnvReads::unrecorded`).
     let observer = Unobserved::Restore.msbuild_observer();
     let resolved = match target_framework.as_deref() {
-        Some(tfm) => resolve_assemblies_for_tfm(&assets_path, dotnet_root, tfm, &observer),
-        None => resolve_assemblies_root_only(&assets_path, dotnet_root, &observer),
+        Some(tfm) => resolve_assemblies_for_tfm(&assets_file, dotnet_root, tfm, &observer),
+        None => resolve_assemblies_root_only(&assets_file, dotnet_root, &observer),
     };
     match resolved {
-        Ok(resolved) => {
+        Ok(mut resolved) => {
+            // The assets record a producer's framework without its platform,
+            // which only a reading of the graph made after this restore could
+            // recover. A C# producer built for the bare framework would be the
+            // wrong one, so what the restore says of the projects is withheld.
+            resolved.project_ref_tfms.clear();
+            resolved.project_ref_assembly_names.clear();
             tracing::info!(
                 project = %project.display(),
                 packages = resolved.package_dlls.len(),
@@ -805,7 +815,8 @@ pub fn restore_graph(
     source: RestoreGraphSource,
 ) -> RestoreGraph {
     // An oracle's single run: nothing confirms what it read.
-    let Some(inputs) = restore_inputs(project, env, &Observer::new()) else {
+    let observer = Unobserved::Harness.msbuild_observer();
+    let Some(inputs) = restore_inputs(project, env, &observer) else {
         return RestoreGraph::Declined;
     };
     let project = inputs.project.as_path();
@@ -1124,8 +1135,8 @@ mod tests {
         //! restore carries this read set, so a change to any of these with no
         //! watch event reaches it.
         use super::super::restore_inputs;
+        use crate::observed::Unobserved;
         use crate::sdk_discovery::SdkDiscoveryEnv;
-        use borzoi_msbuild::observed::Observer;
         use borzoi_msbuild::observed::soundness::{Edit, Perturbation, Why, sweep_with};
         use proptest::prelude::*;
         use std::path::{Path, PathBuf};
@@ -1356,7 +1367,7 @@ mod tests {
                 let (project, env) = lay_out(tree, &root);
                 let dir = root.join("repo/src/App");
                 let compute = || {
-                    let observer = Observer::new();
+                    let observer = Unobserved::Harness.msbuild_observer();
                     let decided = restore_inputs(&project, &env, &observer)
                         .map(|inputs| (inputs.project, inputs.launcher, inputs.packages));
                     (decided, observer.finish().0)
@@ -1453,7 +1464,9 @@ mod tests {
                 linked: false,
             };
             let (project, env) = lay_out(&tree, &root);
-            let decide = || restore_inputs(&project, &env, &Observer::new()).is_some();
+            let decide = || {
+                restore_inputs(&project, &env, &Unobserved::Harness.msbuild_observer()).is_some()
+            };
             assert!(decide(), "precondition: the plain project is restored");
             let dir = root.join("repo/src/App");
             write(&dir.join("packages.lock.json"), "{}\n");

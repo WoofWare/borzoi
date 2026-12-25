@@ -2899,11 +2899,17 @@ impl LibraryOnlyFieldGetExpr {
     /// The field number — FCS's `fieldNum`, a signed `int` — the `INT32_LIT`
     /// after `.( :: ).`. (The union-case name is always the cons operator
     /// `op_ColonColon`, fixed by the grammar, so it has no accessor.) Decodes any
-    /// `INT32` spelling: decimal, `0x`/`0o`/`0b` radix, and the int32 `l` suffix.
-    /// The 32-bit pattern is reinterpreted as `i32` exactly as FCS does, so a
-    /// high-bit literal is negative (`0xFFFFFFFF` → `-1`). The malformed
-    /// literal (`0x_1`, FS1156) is FCS's `INT32` 0. `None` only on malformed
-    /// input or a literal wider than 32 bits (which FCS rejects too).
+    /// `INT32` spelling: decimal, `0x`/`0o`/`0b` radix, and the int32 `l` suffix,
+    /// with or without a folded `+` or `-` sign, as FCS's lexer reads it: a
+    /// radix literal's 32-bit pattern is reinterpreted as `i32`, so a high-bit
+    /// literal is negative (`0xFFFFFFFF` → `-1`); a decimal is `Int32.Parse`d,
+    /// but for the exact text `2147483648`, which is `i32::MIN`. A `-` then
+    /// negates the value with wrapping, as FCS's lex filter does (`-0x80000000`
+    /// and `-2147483648` → `i32::MIN`). The malformed literal (`0x_1`, FS1156) is
+    /// FCS's `INT32` 0. `None` only on malformed input or a literal whose value
+    /// FCS rejects (and stands 0 in for, with an error): a decimal outside
+    /// `i32` but that one text, a radix literal wider than 32 bits, or one with
+    /// a non-ASCII digit.
     pub fn field_num(&self) -> Option<i32> {
         accessor!("LibraryOnlyFieldGetExpr::field_num");
         let tok = token(&self.0, SyntaxKind::INT32_LIT)?;
@@ -2911,16 +2917,33 @@ impl LibraryOnlyFieldGetExpr {
             return Some(0);
         }
         let owned = tok.text().replace('_', "");
+        let (minus, unsigned) = match owned.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, owned.strip_prefix('+').unwrap_or(&owned)),
+        };
         // Drop the int32 `l`/`L` suffix if present (never a hex digit, so this is
         // unambiguous), then decode the decimal / `0x`/`0o`/`0b` body.
-        let text = owned.strip_suffix(['l', 'L']).unwrap_or(&owned);
+        let text = unsigned.strip_suffix(['l', 'L']).unwrap_or(unsigned);
         let (radix, digits) = match text.get(..2) {
             Some("0x" | "0X") => (16, &text[2..]),
             Some("0o" | "0O") => (8, &text[2..]),
             Some("0b" | "0B") => (2, &text[2..]),
             _ => (10, text),
         };
-        u32::from_str_radix(digits, radix).ok().map(|n| n as i32)
+        let magnitude = if radix == 10 {
+            if digits == "2147483648" {
+                i32::MIN
+            } else {
+                digits.parse::<i32>().ok()?
+            }
+        } else {
+            u32::from_str_radix(digits, radix).ok()? as i32
+        };
+        Some(if minus {
+            magnitude.wrapping_neg()
+        } else {
+            magnitude
+        })
     }
 }
 

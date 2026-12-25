@@ -14,13 +14,15 @@ use borzoi_print::names::{
     PrefixOperator, TyparName, UnionCaseName, ValueName, VarName,
 };
 use borzoi_print::tree::{
-    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
-    Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ExprArg,
-    Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat, ListBody,
-    ListComp, LocalBindings, MatchClause, Member, MemberParams, ModuleBindings, ModuleBody,
-    ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup,
-    Params, Pat, Range, RecDecls, RecordField, Sections, StaticMember, Stmt, StmtExpr, Type,
-    TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, Binding,
+    BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, ExceptionDefn, Expr,
+    ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, InstanceMember, InterfaceImpl,
+    LetBang, LetBindings, LinearPat, ListBody, ListComp, LocalBindings, MatchClause, Member,
+    MemberDefn, MemberParams, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedArg,
+    NamedArgs, NamedModule, NamedType, Namespace, NamespaceName, NestedModule, ParamGroup,
+    ParamLabel, Params, Pat, Range, RecDecls, RecordField, Sections, SelfId, SlotParam, SlotParams,
+    Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase,
+    UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -392,28 +394,49 @@ pub fn pat<V: Version>() -> BoxedStrategy<Pat<V>> {
     .boxed()
 }
 
+fn named_arg<V: Version>(expr: BoxedStrategy<Expr<V>>) -> impl Strategy<Value = NamedArg<V>> {
+    (ident(), any::<bool>(), expr).prop_map(|(name, as_option, value)| NamedArg {
+        name,
+        as_option,
+        value,
+    })
+}
+
 fn args<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Args<V>> {
     prop_oneof![
+        Just(Args::Empty),
         prop::collection::vec(expr.clone(), 2..=3)
             .prop_map(|es| Args::Positional(Vec2::from_vec(es).expect("two"))),
         (
             prop::collection::vec(expr.clone(), 0..=2),
-            prop::collection::vec((ident(), expr), 1..=2),
+            prop::collection::vec(named_arg(expr), 1..=2),
         )
             .prop_map(|(positional, named)| Args::Named {
                 positional,
-                named: Vec1::from_vec(named).expect("non-empty"),
+                // Two drawn of one name, which the tree refuses, are the first.
+                named: NamedArgs::new(Vec1::from_vec(named).expect("non-empty")).unwrap_or_else(
+                    |twice| {
+                        let first = twice.as_slice()[0].clone();
+                        NamedArgs::new(Vec1::new(first, Vec::new())).expect("one name")
+                    },
+                ),
             }),
     ]
     .boxed()
 }
 
+fn constructor_args<V: Version>(arg: BoxedStrategy<Expr<V>>) -> BoxedStrategy<ConstructorArgs<V>> {
+    prop_oneof![
+        2 => Just(ConstructorArgs::List(Args::Empty)),
+        1 => Just(ConstructorArgs::Value(Expr::Const(Const::Unit))),
+        1 => arg.clone().prop_map(ConstructorArgs::Value),
+        1 => args(arg).prop_map(ConstructorArgs::List),
+    ]
+    .boxed()
+}
+
 fn attributes<V: Version>(arg: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Vec<Attribute<V>>> {
-    let args = prop_oneof![
-        2 => Just(AttributeArgs::Value(Expr::Const(Const::Unit))),
-        1 => arg.clone().prop_map(AttributeArgs::Value),
-        1 => args(arg).prop_map(AttributeArgs::List),
-    ];
+    let args = constructor_args(arg);
     prop_oneof![
         3 => Just(Vec::new()),
         1 => prop::collection::vec(
@@ -773,8 +796,12 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
         let b = inner.clone().prop_map(Box::new);
         prop_oneof![
             (b.clone(), b.clone()).prop_map(|(func, arg)| Expr::App { func, arg }),
-            // A tuple argument is where `App` and `MethodApp` meet, and a
-            // recursive draw rarely lands on one.
+            // `App` and `MethodApp` meet at an argument that is `()` or a
+            // tuple, and a recursive draw rarely lands on one.
+            b.clone().prop_map(|func| Expr::App {
+                func,
+                arg: Box::new(Expr::Const(Const::Unit)),
+            }),
             (b.clone(), prop::collection::vec(inner.clone(), 2..=3)).prop_map(|(func, es)| {
                 Expr::App {
                     func,
@@ -804,6 +831,49 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
                     fields: Vec1::from_vec(fields).expect("non-empty"),
                 }),
             (b.clone(), ident()).prop_map(|(expr, field)| Expr::FieldGet { expr, field }),
+            (b.clone(), b.clone()).prop_map(|(expr, index)| Expr::Index { expr, index }),
+            (
+                b.clone(),
+                prop::option::of(b.clone()),
+                prop::option::of(b.clone())
+            )
+                .prop_map(|(expr, from, to)| Expr::Slice { expr, from, to }),
+            interface_impl(inner.clone()).prop_map(|object| Expr::Object(Box::new(object))),
+            (
+                long_ident(),
+                prop::collection::vec(ty(), 0..=2),
+                constructor_args(inner.clone())
+            )
+                .prop_map(|(name, args_of, args)| Expr::New {
+                    ty: NamedType {
+                        name,
+                        args: args_of
+                    },
+                    args: Box::new(args)
+                }),
+            (
+                prop_oneof![
+                    long_ident().prop_map(TypeAppHead::Name),
+                    (b.clone(), ident())
+                        .prop_map(|(expr, name)| TypeAppHead::Member { expr, name }),
+                ],
+                prop::collection::vec(ty(), 1..=2),
+                // A member of one, whose receiver has no parentheses.
+                prop::option::weighted(0.3, ident()),
+            )
+                .prop_map(|(head, args, member)| {
+                    let applied = Expr::TypeApp {
+                        head,
+                        args: Vec1::from_vec(args).expect("non-empty"),
+                    };
+                    match member {
+                        Some(field) => Expr::FieldGet {
+                            expr: Box::new(applied),
+                            field,
+                        },
+                        None => applied,
+                    }
+                }),
             (long_ident(), b.clone()).prop_map(|(target, value)| Expr::Set { target, value }),
             (params(2), b.clone()).prop_map(|(params, body)| Expr::Lambda { params, body }),
             clauses(inner.clone()).prop_map(Expr::Function),
@@ -916,40 +986,112 @@ fn member_params<V: Version>() -> BoxedStrategy<MemberParams<V>> {
         .boxed()
 }
 
-/// A definition's members.
-fn members<V: Version>() -> BoxedStrategy<Vec<Member<V>>> {
-    let member = (
-        attributes(expr()),
-        ident(),
-        member_params(),
-        prop::option::of(ty()),
-        expr(),
-    )
-        .prop_map(|(attributes, name, params, return_type, body)| {
-            Member::Static(StaticMember {
-                attributes,
-                name,
-                params,
-                return_type,
-                body,
-            })
-        });
+/// What a definition holds after its fields or cases.
+fn type_members<V: Version>() -> BoxedStrategy<Vec<TypeMember<V>>> {
+    let one = prop_oneof![
+        2 => member().prop_map(TypeMember::Member),
+        1 => interface_impl(expr()).prop_map(TypeMember::Interface),
+    ];
     prop_oneof![
         1 => Just(Vec::new()),
-        1 => prop::collection::vec(member, 1..=2),
+        1 => prop::collection::vec(one, 1..=3),
     ]
     .boxed()
 }
 
-fn abstract_slot<V: Version>() -> BoxedStrategy<AbstractSlot<V>> {
-    let group = prop::collection::vec(ty(), 1..=3)
-        .prop_map(|args| Vec1::from_vec(args).expect("non-empty"));
+fn interface_impl<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<InterfaceImpl<V>> {
     (
-        attributes(expr()),
-        ident(),
-        prop::collection::vec(group, 0..=3),
-        ty(),
+        long_ident(),
+        prop::collection::vec(ty(), 0..=2),
+        prop::collection::vec(instance_member(expr), 0..=2),
     )
+        .prop_map(|(name, args, members)| InterfaceImpl {
+            interface: NamedType { name, args },
+            members,
+        })
+        .boxed()
+}
+
+fn member<V: Version>() -> BoxedStrategy<Member<V>> {
+    prop_oneof![
+        member_defn(expr()).prop_map(Member::Static),
+        instance_member(expr()).prop_map(Member::Instance),
+    ]
+    .boxed()
+}
+
+fn instance_member<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<InstanceMember<V>> {
+    // The lowering declines `global` there, quoted or not (#1641).
+    let self_name = ident().prop_filter("`global`", |name| name.as_str() != "global");
+    let mut self_ids = vec![self_name.prop_map(SelfId::Name).boxed()];
+    if let Some(gate) = V::SingleUnderscorePattern::WITNESS {
+        self_ids.push(Just(SelfId::Underscore(gate)).boxed());
+    }
+    (proptest::strategy::Union::new(self_ids), member_defn(expr))
+        .prop_map(|(self_id, member)| InstanceMember { self_id, member })
+        .boxed()
+}
+
+fn member_defn<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<MemberDefn<V>> {
+    (
+        attributes(expr.clone()),
+        ident(),
+        member_params(),
+        prop::option::of(ty()),
+        expr,
+    )
+        .prop_map(|(attributes, name, params, return_type, body)| MemberDefn {
+            attributes,
+            name,
+            params,
+            return_type,
+            body,
+        })
+        .boxed()
+}
+
+fn type_extension<V: Version>() -> BoxedStrategy<TypeExtension<V>> {
+    // The lowering declines a type of `global`, quoted or not (#1641).
+    let name =
+        long_ident().prop_filter("`global`", |name| name.0.as_slice()[0].as_str() != "global");
+    (
+        name,
+        prop::collection::vec(typar(), 0..=2),
+        prop::collection::vec(member(), 1..=2),
+    )
+        .prop_filter_map("a type parameter twice", |(name, typars, members)| {
+            let members = Vec1::from_vec(members).expect("non-empty");
+            TypeExtension::new(name, typars, members).ok()
+        })
+        .boxed()
+}
+
+/// A slot's parameters, up to three groups of up to three.
+fn slot_params<V: Version>() -> BoxedStrategy<SlotParams<V>> {
+    let label = (attributes(expr()), any::<bool>(), ident());
+    let group = prop::collection::vec((prop::option::of(label), ty()), 1..=3);
+    prop::collection::vec(group, 0..=3)
+        .prop_filter_map("a parameter's name twice", |groups| {
+            // F# refuses an optional one in a slot of several groups.
+            let one_group = groups.len() == 1;
+            let param = |(label, ty): (Option<_>, _)| SlotParam {
+                label: label.map(|(attributes, is_optional, name)| ParamLabel {
+                    attributes,
+                    is_optional: is_optional && one_group,
+                    name,
+                }),
+                ty,
+            };
+            let groups = groups.into_iter().map(|group| {
+                Vec1::from_vec(group.into_iter().map(param).collect()).expect("non-empty")
+            });
+            SlotParams::new(groups.collect()).ok()
+        })
+        .boxed()
+}
+
+fn abstract_slot<V: Version>() -> BoxedStrategy<AbstractSlot<V>> {
+    (attributes(expr()), ident(), slot_params(), ty())
         .prop_map(|(attributes, name, params, ty)| AbstractSlot {
             attributes,
             name,
@@ -974,18 +1116,20 @@ fn type_defn<V: Version>() -> BoxedStrategy<TypeDefn<V>> {
                 ),
                 1..=3,
             ),
-            members(),
+            type_members(),
         )
             .prop_map(|(fields, members)| TypeRepr::Record {
                 fields: Vec1::from_vec(fields).expect("non-empty"),
                 members,
             }),
-        (prop::collection::vec(union_case(), 1..=3), members()).prop_map(|(cases, members)| {
-            TypeRepr::Union {
-                cases: Vec1::from_vec(cases).expect("non-empty"),
-                members,
+        (prop::collection::vec(union_case(), 1..=3), type_members()).prop_map(
+            |(cases, members)| {
+                TypeRepr::Union {
+                    cases: Vec1::from_vec(cases).expect("non-empty"),
+                    members,
+                }
             }
-        }),
+        ),
         prop::collection::vec(abstract_slot(), 1..=3)
             .prop_map(|slots| TypeRepr::Slots(Vec1::from_vec(slots).expect("non-empty"))),
     ];
@@ -1017,6 +1161,7 @@ fn decls<V: Version>() -> BoxedStrategy<ModuleDecls<V>> {
             .prop_map(|(name, target)| ModuleDecl::ModuleAbbrev { name, target }),
         2 => prop::collection::vec(type_defn(), 1..=2)
             .prop_map(|ds| ModuleDecl::Types(Vec1::from_vec(ds).expect("non-empty"))),
+        1 => type_extension().prop_map(ModuleDecl::Extension),
         1 => exception().prop_map(ModuleDecl::Exception),
     ];
     let decl = leaf.prop_recursive(2, 8, 3, |inner| {

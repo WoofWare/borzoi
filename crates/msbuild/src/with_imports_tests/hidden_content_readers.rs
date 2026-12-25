@@ -289,3 +289,62 @@ fn an_import_after_hidden_content_may_be_a_duplicate_of_a_hidden_one() {
         "a name the later import does not write is the body's"
     );
 }
+
+/// An `Update` reading a value bound before hidden content reads a value the
+/// walk is not certain of, though its expansion reports no issue: the hidden
+/// file may have rewritten `P` to a spec of more than one fragment (say
+/// `A.fs;A.fs`), which may strand in MSBuild's batch of `Update`s. So the walk
+/// declines it as one that may strand, whatever `P`'s stale value holds
+/// (#1148).
+#[test]
+fn an_update_reading_a_stale_value_may_strand() {
+    let tmp = tempfile::tempdir().unwrap();
+    let parsed = parse(
+        tmp.path(),
+        &format!(
+            "  <PropertyGroup>\n    <P>A.fs</P>\n  </PropertyGroup>\n{}  <ItemGroup>\n    \
+             <Compile Include=\"A.fs;B.fs\" />\n    \
+             <Compile Update=\"$(P)\" CompileOrder=\"CompileLast\" />\n  </ItemGroup>\n",
+            hidden_import()
+        ),
+    );
+    assert!(
+        parsed.diagnostics.iter().any(|d| matches!(
+            &d.kind,
+            DiagnosticKind::UnmodelledUpdateBatch { update } if update == "$(P)"
+        )),
+        "{:#?}",
+        parsed.diagnostics
+    );
+}
+
+/// An import the walk follows through a value hidden content may have
+/// rewritten is not certainly the file it names, so it is registered as
+/// doubted: a later literal import of that file is not skipped as a certain
+/// duplicate, and a name written between the two that the file also writes
+/// is not published (#1046). MSBuild gives `between` where the hidden file
+/// leaves `Side` alone (the literal import is then a duplicate), and `from-a`
+/// where it rewrites `Side` to another file.
+#[test]
+fn a_doubted_import_is_no_certain_duplicate_of_a_later_literal_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    write_at(
+        tmp.path(),
+        "a.props",
+        "<Project>\n  <PropertyGroup>\n    <X>from-a</X>\n  </PropertyGroup>\n</Project>\n",
+    );
+    let parsed = parse(
+        tmp.path(),
+        &format!(
+            "  <PropertyGroup>\n    <Side>a.props</Side>\n  </PropertyGroup>\n{}  \
+             <Import Project=\"$(Side)\" />\n  <PropertyGroup>\n    <X>between</X>\n  \
+             </PropertyGroup>\n  <Import Project=\"a.props\" />\n",
+            hidden_import()
+        ),
+    );
+    assert!(
+        matches!(parsed.property("X"), PropertyRead::Untrusted(_)),
+        "{:?}",
+        parsed.property("X")
+    );
+}

@@ -5,7 +5,8 @@
 //! is checked at that version. These show it is not too *high*: the
 //! construct, printed, round-trips and type-checks ([`super::check`]) at its
 //! version and is rejected one version below. Where FCS's parser enforces
-//! the feature, the rejection must be its FS3350 naming the feature; where
+//! the feature, the rejection must be its FS3350 naming the feature, or its own
+//! error for `_.`; where
 //! only its checker does, which reports such a feature in its own words
 //! (FS1228 for `use! _`, FS0796 for `try … with` in a list), the construct
 //! must draw some checker error there.
@@ -15,8 +16,9 @@ use borzoi_print::names::{Ident, InfixOperator, LongIdent, Operator, ValueName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AliasPat, AndBang, AsAlias, BindingHead, Comp, CompClause, CompItem, Const, Context, Expr,
-    ImplFile, InBuilder, InCollection, LetBang, LetBindings, ListBody, ListComp, MatchClause,
-    ModuleBindings, ModuleDecl, Pat, Stmt, StmtExpr, UseBang, UseName,
+    ImplFile, InBuilder, InCollection, InstanceMember, LetBang, LetBindings, ListBody, ListComp,
+    MatchClause, Member, MemberDefn, MemberParams, ModuleBindings, ModuleDecl, Pat, RecordField,
+    SelfId, Stmt, StmtExpr, TypeMember, TypeRepr, UseBang, UseName,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{
@@ -24,6 +26,7 @@ use borzoi_print::version::{
 };
 
 use super::check::{check_failures, check_report};
+use super::duplicates::{int, types};
 use super::{fcs_record_at, linear_pat, parameters, round_trips_at};
 use crate::common::fcs_all_diagnostics;
 use crate::common::fcs_record::on_deep_stack;
@@ -122,7 +125,11 @@ fn gate_is_exact<V: Version>(feature: LanguageFeature, tree: &ImplFile<V>) -> Re
     }
     let json = fcs_record_at(&printed, below);
     let diagnostics = fcs_all_diagnostics(&json, &printed);
-    let expected = feature.not_available_message(below);
+    let expected = match feature {
+        // FCS's grammar has an error of its own for `_.` without the feature.
+        LanguageFeature::SingleUnderscorePattern => "Unexpected symbol '.'".to_owned(),
+        _ => feature.not_available_message(below),
+    };
     if diagnostics
         .iter()
         .any(|(_, message, _)| message.contains(&expected))
@@ -254,6 +261,35 @@ fn cases() -> Vec<(LanguageFeature, GateCase)> {
                 )
             },
         ),
+        (LanguageFeature::SingleUnderscorePattern, || {
+            // `type T = { X : int }` with `member _.M = 1`.
+            let field = RecordField {
+                attributes: Vec::new(),
+                is_mutable: false,
+                name: ident("X"),
+                ty: int(),
+            };
+            let member = Member::Instance(InstanceMember {
+                self_id: SelfId::Underscore(Available),
+                member: MemberDefn {
+                    attributes: Vec::new(),
+                    name: ident("M"),
+                    params: MemberParams::none(),
+                    return_type: None,
+                    body: Expr::Const(Const::Int32(1)),
+                },
+            });
+            let record = TypeRepr::Record {
+                fields: Vec1::new(field, Vec::new()),
+                members: vec![TypeMember::Member(member)],
+            };
+            let file = ImplFile::AnonModule(super::one_list(vec![types(vec![(
+                "T",
+                Vec::new(),
+                record,
+            )])]));
+            gate_is_exact::<V4_7>(LanguageFeature::SingleUnderscorePattern, &file)
+        }),
         (LanguageFeature::UseBangBindingValueDiscard, || {
             gate_is_exact::<V10_0>(
                 LanguageFeature::UseBangBindingValueDiscard,

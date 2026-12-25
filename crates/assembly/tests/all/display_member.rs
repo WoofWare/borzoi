@@ -221,6 +221,7 @@ fn field(name: &str, ty: TypeRef) -> Field {
         is_literal: false,
         is_required: false,
         compiler_feature_required: vec![],
+        obsolete: None,
         nullability: Nullability::Oblivious,
         custom_attrs: vec![],
     }
@@ -238,6 +239,7 @@ fn property(name: &str, ty: TypeRef, has_getter: bool, has_setter: bool) -> Prop
         getter_access: has_getter.then_some(Access::Public),
         is_required: false,
         compiler_feature_required: vec![],
+        obsolete: None,
         nullability: Nullability::Oblivious,
         custom_attrs: vec![],
         implements: Vec::new(),

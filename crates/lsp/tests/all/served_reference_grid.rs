@@ -14,13 +14,13 @@
 //! reaching its state fails here rather than passing vacuously. A state that
 //! holds the reference must fire, and any other state must not.
 
+use borzoi::observed::Unobserved;
 use std::path::PathBuf;
 
 use borzoi::fsproj_diagnostics::{buffer_diagnostics, graph_diagnostics};
 use borzoi::project_deferral::{ProjectEvaluation, ReferencesUnknown};
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::workspace::Workspace;
-use borzoi_msbuild::observed::Observer;
 use borzoi_verdict::Verdict;
 
 use crate::common::host_fs;
@@ -166,6 +166,7 @@ fn a_missing_project_is_reported_only_where_the_verdict_holds_it() {
             &world.path("A/A.fsproj"),
             ws.env(),
             &ws.build_properties(),
+            ws.reads_begin().began(),
         )
         .diagnostics
         .iter()
@@ -228,7 +229,7 @@ fn a_cycle_is_reported_only_along_edges_the_verdicts_hold() {
                 continue;
             }
             let a = world.path("A/A.fsproj");
-            let graph = World::workspace().project_graph(&a, &Observer::new());
+            let graph = World::workspace().project_graph(&a, &Unobserved::Harness.dated_observer());
             let reported = graph_diagnostics(&a_text, &a, &graph)
                 .iter()
                 .any(|d| d.message.contains("project reference cycle"));
@@ -237,6 +238,93 @@ fn a_cycle_is_reported_only_along_edges_the_verdicts_hold() {
                     "{case}: the cycle was {}:\nA: {a_text}\nB: {b_text}",
                     if reported { "reported" } else { "not reported" }
                 ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A cycle closes only through edges each node takes whichever of its
+/// declared TFMs the build reaching it selects (#1234). `A` targets
+/// `netstandard2.0` and references `B`; `B` targets `net8.0;netstandard2.0`
+/// and references `A` only under `net8.0`, its first-declared TFM. MSBuild
+/// builds `B` as `netstandard2.0` for `A` (the nearest framework), and that
+/// build has no reference back, so there is no cycle (inferred from the
+/// nearest-framework protocol, not run). With `B`'s reference unconditional
+/// every build of `B` has it, and the cycle stands. The reference back is
+/// `ReferenceOutputAssembly="false"`, which keeps NuGet's own cycle check
+/// (NU1108) out of the fixture. Each is walked from either end: the
+/// multi-targeted node at the entry or transitively, and under no globals and
+/// under an empty caller `TargetFramework` global. The latter evaluates `B`'s
+/// outer dispatch pass in place of its first-declared build, so a reference
+/// back that every TFM but the first takes (`!= 'net8.0'`) is in that pass
+/// too, and `net8.0` must still be evaluated to drop it. The same holds for a
+/// one-entry `TargetFrameworks` (`netstandard2.0`): it still dispatches, so
+/// `A` gets its `netstandard2.0` build, which lacks a reference back gated on
+/// `!= 'netstandard2.0'` that the dispatch pass has.
+#[test]
+fn no_cycle_is_reported_through_an_edge_only_some_frameworks_take() {
+    let a_text = "<Project>\n  <PropertyGroup>\n    <TargetFramework>netstandard2.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n    <ProjectReference Include=\"../B/B.fsproj\" />\n  </ItemGroup>\n</Project>";
+    let b_text_targeting = |tfms: &str, condition: &str| {
+        format!(
+            "<Project>\n  <PropertyGroup>\n    <TargetFrameworks>{tfms}</TargetFrameworks>\n  </PropertyGroup>\n  <ItemGroup{condition}>\n    <ProjectReference Include=\"../A/A.fsproj\" ReferenceOutputAssembly=\"false\" />\n  </ItemGroup>\n</Project>"
+        )
+    };
+    let b_text = |condition: &str| b_text_targeting("net8.0;netstandard2.0", condition);
+    let mut failures = Vec::new();
+    for (case, b_text, cycle) in [
+        (
+            "only under net8.0",
+            b_text(" Condition=\"'$(TargetFramework)' == 'net8.0'\""),
+            false,
+        ),
+        (
+            "under every TFM but net8.0",
+            b_text(" Condition=\"'$(TargetFramework)' != 'net8.0'\""),
+            false,
+        ),
+        ("unconditional", b_text(""), true),
+        (
+            "with one entry, under every TFM but it",
+            b_text_targeting(
+                "netstandard2.0",
+                " Condition=\"'$(TargetFramework)' != 'netstandard2.0'\"",
+            ),
+            false,
+        ),
+        (
+            "with one entry, unconditional",
+            b_text_targeting("netstandard2.0", ""),
+            true,
+        ),
+    ] {
+        let world = World::new(&[("A/A.fsproj", a_text), ("B/B.fsproj", &b_text)]);
+        for (globals, global_target_framework) in [
+            ("no globals", None),
+            ("an empty TargetFramework global", Some("")),
+        ] {
+            let ws = match global_target_framework {
+                None => World::workspace(),
+                Some(value) => crate::common::workspace::workspace_with_build_properties(
+                    SdkDiscoveryEnv::default(),
+                    std::collections::HashMap::from([(
+                        "TargetFramework".to_string(),
+                        value.to_string(),
+                    )]),
+                ),
+            };
+            for (entry, entry_text) in [("A/A.fsproj", a_text), ("B/B.fsproj", b_text.as_str())] {
+                let path = world.path(entry);
+                let graph = ws.project_graph(&path, &ws.reads_begin());
+                let reported = graph_diagnostics(entry_text, &path, &graph)
+                    .iter()
+                    .any(|d| d.message.contains("project reference cycle"));
+                if reported != cycle {
+                    failures.push(format!(
+                        "{case}, under {globals}, walked from {entry}: the cycle was {}:\nB: {b_text}",
+                        if reported { "reported" } else { "not reported" }
+                    ));
+                }
             }
         }
     }

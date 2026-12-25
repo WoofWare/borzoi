@@ -41,6 +41,8 @@ pub fn decide_without(
     )
 }
 pub use crate::properties::MAX_EXPRESSION_NESTING;
+/// The `MSBuildThisFile*` names, each the current file's.
+pub use crate::properties::THIS_FILE_NAMES;
 pub use crate::properties::escaping::{escape, unescape};
 
 /// Whether `atom` is one of the guards on the groups NuGet's restore writes

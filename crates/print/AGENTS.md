@@ -27,7 +27,7 @@ must report no error. That generator keeps out only what the checker refuses
 for name resolution's or inference's reasons, so an error it finds is a hole
 in the types or a printer bug, and each draw is capped in filter
 rejections, so a filter that cannot pass fails naming itself rather than
-spinning. Eight of the spellings the printer writes bare are ones whose
+spinning. Seven of the spellings the printer writes bare are ones whose
 parentheses only the checker reads, so only that generator's files hold
 them to FCS (`print_roundtrip::reach`): a closed list of shapes of each, in
 which the spelling's own text makes the checker tell the two apart, is held
@@ -37,41 +37,121 @@ every version where the checker tells the two apart. The list is a lower
 bound on what the checker tells apart (#1626). What it makes of a type
 test's alias is by the type of the test's subject, which a tree does not
 say, so each file of the default run holding one is held to the checker
-with the test in parentheses as well. A ninth such spelling is a unit
+with the test in parentheses as well. An eighth such spelling is a unit
 parameter, `let f () = …` and `fun () -> …`: in parentheses it is a
 parameter F# generates and matches against `()`, which checks as well and
 compiles otherwise, so no error can show it. A closed table holds it to
 FCS's typed tree, at every version by how FCS reads the printing and at
 F# 11.0 by the values its typed tree binds (`print_roundtrip::unit_parameter`).
-A tenth is the name of the record a copy-and-update copies, `{ t with … }`:
+A ninth is the name of the record a copy-and-update copies, `{ t with … }`:
 F# binds one in parentheses to a local first, which changes only what is
 compiled, so the check-level comparison below holds it, on pairs of texts and
-on the corpus. An eleventh, held the same way, is a lambda a `let` binds, `let
+on the corpus. A tenth, held the same way, is a lambda a `let` binds, `let
 x = fun … -> …`: in parentheses, F# makes up the name of a compiled parameter
 that is a pattern.
 A member's parameters are grouped as a function's are not (`tree::MemberParams`),
 as F# compiles `M (a, b)`, `M ((a, b))` and `M (a) (b)` to three methods with
-no diagnostic. `print_roundtrip::members` holds static members to FCS: a table
+no diagnostic. An instance member (`tree::Member::Instance`) is a static one but
+for its self identifier, any name or, from F# 4.7, `_`. The tree does not hold
+that name apart from the parameters': F# reports an argument of the same name
+(FS0038), and a pattern that binds it inside an argument shadows the instance, in
+the printing as in the text.
+`print_roundtrip::members` holds both kinds to FCS: a table
 of parameter lists, each spelled several ways, to the signature F# compiles it
-to, and it and a list of programs whose members read their type, each other
-and themselves, overloads among them, to the check-level comparison below;
+to, and it and a list of programs whose members read their type, their instance,
+each other and themselves, overloads among them, to the check-level comparison below;
 every small argument, with parentheses at any position, to that comparison or
 to being declined; every short operator as a member's name or argument to being declined;
 every head one or two spellings away from a plain one, over a table of what F#'s
 grammar admits in each slot of it, to that comparison or to being declined for
 the reason the table gives the spelling;
 and the names its parameters may bind to the checker on every list over a pool.
-An abstract slot's arguments are grouped too (`tree::AbstractSlot`), by the
-parentheses in its type, and the tree checks neither its name nor its types, as
-F# reports what it refuses of either. `print_roundtrip::slots` holds a type of
-slots alone to FCS: a table of slot types to the method or property F# compiles
-each to; every small type, with parentheses at any position, and a list of
-programs that declare and call such types, to the check-level
-comparison; and every slot one or two spellings away from a plain one, as a
-member's head is held (`print_roundtrip::head`, which both share).
+A type extension (`tree::TypeExtension`) is a path, the names it gives the type's
+parameters, and at least one member. Whether F# makes the members the type's own
+or compiles them to functions is by where the type is defined, which neither the
+text nor the tree says, and the tree checks nothing of the type, as F# reports
+what it does not extend; it refuses a parameter named twice, as F# does whatever
+the type is. `print_roundtrip::extensions` holds it to FCS, with types
+of the same module and of others: every extension one or two spellings away from a
+plain one, as a member's head is held, and a list of programs that read what one
+adds, to the check-level comparison and to the checker at every version. A member
+of one is held with the others above.
+An interface a record or a union implements (`tree::InterfaceImpl`) stands among its
+members, in the order of the text. The interface is a name applied to types or not,
+and its members are an instance's; the tree knows none of its slots, so F# reports a
+member that fits none. The tree does not hold one of no members that has a `with`,
+which F# checks where it skips one that has none. `print_roundtrip::interfaces` holds it to FCS: every
+implementation one or two spellings away from a plain one, as a member's head is held;
+every small argument, with parentheses at any position, of a member of each of a list
+of slots, as F# reads its grouping against the slot's; a list of programs, to the
+check-level comparison and to the checker at every version; and which two interfaces
+one type may implement, which F# 5.0 widened, to the checker on each side of it.
+An object expression (`tree::Expr::Object`) is one interface implemented so, with each
+member on a line of its own, as F# separates two by layout alone and refuses an
+attribute on one that follows the `with`. One of a class, of several interfaces, or
+with a binding for a member is declined. `print_roundtrip::objects` holds it to FCS as
+`interfaces` holds a type's, with what may stand before and after it.
+An abstract slot's parameters are grouped too (`tree::SlotParams`), by the
+parentheses in its type. Each may have a name, and one with a name may have
+attributes and be optional (`?x`); F# refuses attributes with no name, a name twice
+in one slot, and an optional parameter among curried ones, and so does the tree. It
+checks neither the slot's name nor its types, as F# reports what it refuses of either.
+`print_roundtrip::slots` holds a type of slots alone to FCS: a table of slot types to
+the method or property F# compiles each to; every small type, with parentheses at any
+position, and a list of programs that declare, call and implement such types, to the
+check-level comparison; every slot, and every parameter of one, one or two spellings
+away from a plain one, as a member's head is held (`print_roundtrip::head`, which both
+share); and what the tree refuses of the parameters to the checker at every version.
 A record field's attributes are held by a closed list of what may stand before a
 field's name (`print_roundtrip::record_fields`), at the first and the last of a
 record's fields: which field each is on, and the check-level comparison below.
+An indexed get's index is one expression, in parentheses inside its brackets
+(`tree::Expr::Index`), as F# reads `e.[i, j]` as two indices and `e.[x = i]` as a
+named argument. A slice (`tree::Expr::Slice`) is a form of its own, whose bounds are
+each in parentheses or left out: F# takes no range in parentheses, and passes a bound
+as one value however it is written. `print_roundtrip::index` holds both to FCS: every
+get and slice one or two spellings away from a plain get, over what is indexed, the
+index or range, and what stands before and after, as a member's head is held; and a
+list of uses of indexers that read their argument as a call does, and of slicers, to
+the check-level comparison and to the checker at every version.
+Which texts name an argument, in a get, a call, a `new` or an attribute, is held there too:
+a table of the spellings of an equality (`x = e`, `(=) x e`, `?x = e`, `(x) = e`),
+over members that differ by whether it is read as one. The tree holds no list that
+names an argument twice (`tree::NamedArgs`), which F# refuses of a method, a
+constructor or an attribute, and reads as comparisons of a function.
+A call given no argument, `f ()` (`tree::Args::Empty`), and one given `()`, `f (())`,
+are two trees: a method with no parameters refuses the second, and one with overloads
+may take each by another. `print_roundtrip::unit_argument` holds both to FCS: every
+call one or two spellings away from a plain one, over what is called and the ways to
+write `()`, as a member's head is held; a list of uses of members that tell the two
+apart, to the check-level comparison and to the checker at every version; and what F#
+refuses of `f (())`.
+An argument by name may be given as an option, `?x = e` (`tree::NamedArg`), which
+passes an optional parameter what `x = e` would pass inside `Some`, or nothing.
+`print_roundtrip::optional_argument` holds it to FCS in a method's call and a
+constructor's: every call one or two spellings away from a plain one, as a member's
+head is held; and a list of uses of parameters that tell an option from the value in
+it, .NET's with a default among them, to the check-level comparison and to the
+checker at every version. F# accepts one in no attribute and in no function's
+argument, and reports it.
+An object made with `new` (`tree::Expr::New`) is of a name, applied to types or not,
+and its constructor is given what an attribute's is (`tree::ConstructorArgs`): one
+value, or an argument list, whose named arguments may be properties to set.
+`print_roundtrip::constructed` holds it to FCS as `index` holds a get, by a grid of
+spellings and a list of uses, both read apart from the classes they make objects of,
+as the tree has none.
+A type application (`tree::Expr::TypeApp`), and a member of one, is bare before an
+argument or a member, where in parentheses it is a value: `(C<int>).S` reads no
+static member of `C<int>`, and `(c.M<int>) 1` calls another thing than `c.M<int>
+1`. It is bare before an annotation too, as a name is, for `nameof (f<int> : t)`.
+A type variable it is given is bare, as F# refuses `nameof<('T)>`.
+`print_roundtrip::type_app` holds it to FCS as `index` holds a get, by a grid of
+spellings and a list of uses, and both read a use's declarations apart from it, as
+the tree need not hold them.
+Two spellings lower to a tree that prints as another program in every form that
+holds a path or a type, a type application among them: a path that starts with
+`global`, and a measure product (`kg m`, which prints as `m<(kg)>`). #1562 owns
+both, so one met in a new form is no defect of that form.
 The generator's patterns apply the
 prelude's three active patterns to arguments F# reads as expressions, each
 drawn for its parameter's type out of the scope around the whole pattern,

@@ -10,7 +10,7 @@ fn imported_root_treat_as_local_property_unprotects_global() {
     // specific global properties out of read-only treatment so the
     // body can reassign them. The attribute applies to whichever
     // `<Project>` element carries it — including an imported file's
-    // root — and only for the scope of that file. Without honouring
+    // root — and to every file from there on. Without honouring
     // this on imports, a Directory.Build.props that legitimately
     // overrides a caller-supplied global (a common pattern for
     // pinning `Configuration` or `RestoreSources` in repo defaults)
@@ -48,59 +48,19 @@ fn imported_root_treat_as_local_property_unprotects_global() {
 }
 
 #[test]
-fn imported_root_treat_as_local_property_does_not_leak_outside_file() {
-    // Scope check: `TreatAsLocalProperty` on an imported file only
-    // affects that file's body. After the import returns, the entry
-    // project's writes to the same name must still be discarded as
-    // protected — otherwise an opt-out in some upstream
-    // Directory.Build.props would silently unprotect a global for
-    // the entire walk, which is a quieter divergence but the same
-    // class of bug.
-    let tmp = TempDir::new().unwrap();
-    write_at(
-        tmp.path(),
-        "Directory.Build.props",
-        r#"<Project TreatAsLocalProperty="Foo">
-</Project>"#,
-    );
-    let project_path = write_at(
-        tmp.path(),
-        "Demo.fsproj",
-        r#"<Project>
-  <PropertyGroup>
-    <Foo>entry-write</Foo>
-  </PropertyGroup>
-</Project>"#,
-    );
-    let mut extras = HashMap::new();
-    extras.insert("Foo".to_string(), "global".to_string());
-    let result = parse_file_with_extras(&project_path, extras);
-    // The entry project did NOT list Foo on its own root, so the
-    // protection should be back in force by the time we walk the
-    // body. The write must be discarded.
-    assert!(
-        !result.properties.contains_key("Foo"),
-        "entry-project write to Foo should remain discarded; properties: {:?}",
-        result.properties,
-    );
-}
-
-#[test]
 fn imported_treat_as_local_unprotects_empty_gate_global_and_imports() {
     // The interaction between two features: an *empty global*
     // `ImportDirectoryBuildProps` is normally sticky-empty (read-only,
     // so MSBuild's default-fill cannot write `true` through it →
     // Directory.Build.props is skipped). But `TreatAsLocalProperty`
-    // makes the named global locally writable for the scope of the
-    // file that declares it — at which point the default-fill *can*
+    // makes the named global locally writable from the file that
+    // declares it on — at which point the default-fill *can*
     // write through, flipping the empty value to `true` and importing
     // Directory.Build.props after all.
     //
     // We model `TreatAsLocalProperty` by removing the name from the
-    // protected set for that file's scope, so the sticky-global gate
-    // must honour that same scoping: a name unprotected by an imported
-    // root is no longer a read-only global there. The only gate inside
-    // such an unprotect window is the deferred nested-`Sdk.props` fire
+    // protected set, so the sticky-global gate must stand down with it.
+    // The gate that shows it is the deferred nested-`Sdk.props` fire
     // of Directory.Build.props, so we drive it: the entry project has
     // no SDK of its own, but its body imports a file that declares
     // `Sdk="MySdk"` *and* `TreatAsLocalProperty="ImportDirectoryBuildProps"`.
@@ -118,7 +78,7 @@ fn imported_treat_as_local_unprotects_empty_gate_global_and_imports() {
         write_synthetic_sdk(tmp.path(), "MySdk", &common_props_sdk(), "<Project/>");
     // The body-imported file carries both the SDK (so the deferred
     // fire reaches its `Sdk.props`) and the `TreatAsLocalProperty`
-    // opt-out (so the empty global is locally writable in its scope).
+    // opt-out (so the empty global is locally writable).
     write_at(
         tmp.path(),
         "inner.props",

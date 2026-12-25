@@ -279,13 +279,163 @@ let private isScriptPath (absolute: string) =
 // Script resolution.
 // ============================================================================
 
+/// FCS's diagnostic that it could not determine a script's .NET SDK
+/// (`scriptSdkNotDetermined` and its siblings share the number).
+let private sdkUndetermined = 3384
+
+/// The line hostfxr prints when no installed SDK satisfies a `global.json`'s
+/// pin, before it exits 155 (`SdkResolveFailure`).
+let private hostfxrSdkCommandMarker = "  * You intended to execute a .NET SDK command:"
+
+/// Whether `output` has [`hostfxrSdkCommandMarker`] as a whole line. A path
+/// that `dotnet` prints in another message may hold the text, but it does not
+/// make up the line.
+let private reportsUnsatisfiedPin (output: string) : bool =
+    output.Split('\n')
+    |> Array.exists (fun line -> line.TrimEnd('\r') = hostfxrSdkCommandMarker)
+
+/// How long the probe of [`sdkPinVerdict`] waits for `dotnet --version`: the
+/// bound FCS's own run has (`FxResolver`).
+let private sdkProbeTimeout = TimeSpan.FromSeconds 30.0
+
+/// The `dotnet` FCS runs to find a script's SDK, found as FCS finds it
+/// (`CompilerLocation.getDotnetHostPath`): `DOTNET_HOST_PATH` if it names a
+/// file, else the `dotnet` three levels above the runtime's own assembly
+/// directory. FCS goes on to search `PATH`; where neither of the first two
+/// exists this answers `None`, which refuses.
+let private dotnetHostAsFcsFindsIt () : string option =
+    let exists (path: string) =
+        try
+            File.Exists path
+        with _ ->
+            false
+    let name = if OperatingSystem.IsWindows() then "dotnet.exe" else "dotnet"
+    match Option.ofObj (Environment.GetEnvironmentVariable "DOTNET_HOST_PATH") with
+    | Some value when value <> "" && exists value -> Some value
+    | _ ->
+        match Option.ofObj (Path.GetDirectoryName(typeof<Int32>.Assembly.Location)) with
+        | Some runtimeDir ->
+            let candidate = Path.GetFullPath(Path.Combine(runtimeDir, "..", "..", "..", name))
+            if exists candidate then Some candidate else None
+        | None -> None
+
+/// What `dotnet` says of the SDK a directory selects, when FCS could not
+/// learn it.
+type private SdkPinVerdict =
+    /// `dotnet --version` exited 155 with hostfxr's own report
+    /// ([`hostfxrSdkCommandMarker`]): no installed SDK satisfies the
+    /// directory's pin, so FCS's fallback SDK is what any run in the
+    /// directory checks against on this toolchain.
+    | NoInstalledSdkSatisfiesThePin
+    /// Anything else: the fallback SDK may not be the one the directory
+    /// selects.
+    | Undetermined of why: string
+
+/// The directories [`probeSdkPin`] found [`NoInstalledSdkSatisfiesThePin`].
+/// Only that verdict is kept: it is a function of the directory's
+/// `global.json` and the installed SDKs, while an [`Undetermined`] one may be
+/// a probe that met a loaded machine, and is asked again next time.
+let private sdkPinVerdicts =
+    System.Collections.Concurrent.ConcurrentDictionary<string, SdkPinVerdict>()
+
+/// Run `dotnet --version` as FCS runs it for the directory `dir`: the same
+/// host ([`dotnetHostAsFcsFindsIt`]), in `dir` if it exists and otherwise in
+/// the current directory, without `MSBuildSDKsPath`, under the same bound.
+/// FCS's message is never read: only this run's exit code and output decide.
+let private probeSdkPin (dir: string) : SdkPinVerdict =
+    match dotnetHostAsFcsFindsIt () with
+    | None -> Undetermined "no dotnet host was found as FCS finds one"
+    | Some host ->
+        try
+            let psi = System.Diagnostics.ProcessStartInfo(host, "--version")
+            if Directory.Exists dir then
+                psi.WorkingDirectory <- dir
+            psi.RedirectStandardInput <- true
+            psi.RedirectStandardOutput <- true
+            psi.RedirectStandardError <- true
+            psi.UseShellExecute <- false
+            psi.Environment.Remove "MSBuildSDKsPath" |> ignore
+            use p = new System.Diagnostics.Process(StartInfo = psi)
+            if not (p.Start()) then
+                Undetermined(sprintf "%s did not start" host)
+            else
+                p.StandardInput.Close()
+                let stdout = p.StandardOutput.ReadToEndAsync()
+                let stderr = p.StandardError.ReadToEndAsync()
+                if not (p.WaitForExit sdkProbeTimeout) then
+                    (try p.Kill true with _ -> ())
+                    Undetermined(sprintf "%s --version did not exit within %O" host sdkProbeTimeout)
+                elif not (System.Threading.Tasks.Task.WaitAll([| stdout :> System.Threading.Tasks.Task; stderr |], sdkProbeTimeout)) then
+                    Undetermined(sprintf "%s --version's output did not end within %O" host sdkProbeTimeout)
+                else
+                    p.WaitForExit()
+                    let reported =
+                        reportsUnsatisfiedPin stdout.Result || reportsUnsatisfiedPin stderr.Result
+                    if p.ExitCode = 155 && reported then
+                        NoInstalledSdkSatisfiesThePin
+                    else
+                        Undetermined(
+                            sprintf
+                                "%s --version exited %d%s"
+                                host
+                                p.ExitCode
+                                (if reported then "" else " without hostfxr's report of an unsatisfied pin")
+                        )
+        with ex ->
+            Undetermined(sprintf "%s --version could not be run: %s" host ex.Message)
+
+/// [`probeSdkPin`] of `dir`, asked again until it is
+/// [`NoInstalledSdkSatisfiesThePin`] ([`sdkPinVerdicts`]).
+let private sdkPinVerdict (dir: string) : SdkPinVerdict =
+    match sdkPinVerdicts.TryGetValue dir with
+    | true, verdict -> verdict
+    | false, _ ->
+        match probeSdkPin dir with
+        | NoInstalledSdkSatisfiesThePin as verdict -> sdkPinVerdicts.GetOrAdd(dir, verdict)
+        | undetermined -> undetermined
+
+/// Why a script resolution of the file `path` whose diagnostics are `diags`
+/// may not be answered from, or `None` when it may.
+///
+/// FCS finds a script's SDK by running `dotnet --version` in the script's
+/// directory (`FxResolver`). When that fails it warns FS3384 and falls back to
+/// the installed SDK whose directory name sorts last. That fallback stands
+/// only where `dotnet` itself says no installed SDK satisfies the directory's
+/// pin ([`sdkPinVerdict`]), a function of the `global.json` and the installed
+/// SDKs. Any other failure (a `dotnet` killed, timed out or crashing, a
+/// `global.json` it cannot read, no host) might have selected another SDK had
+/// it run. The fallback does not depend on how FCS's own run failed, so a
+/// probe that hears `dotnet` say so stands for that run however it failed.
+/// FCS holds its run's failure for the directory until its caches are
+/// cleared, so a directory whose `dotnet` failed for a passing reason, and
+/// whose pin is satisfiable, is refused until then.
+/// FS3384 also names FCS failing to read the chosen SDK's
+/// `dotnet.runtimeconfig.json`, which this does not tell apart: a read of an
+/// installed SDK's own file, failing only on a broken or changing install.
+let private sdkRefusal (path: string) (diags: FSharp.Compiler.Diagnostics.FSharpDiagnostic list) : string option =
+    if diags |> List.exists (fun d -> d.ErrorNumber = sdkUndetermined) then
+        let dir = Option.ofObj (Path.GetDirectoryName path) |> Option.defaultValue ""
+        match sdkPinVerdict dir with
+        | NoInstalledSdkSatisfiesThePin -> None
+        | Undetermined why ->
+            Some(
+                sprintf
+                    "FS%04d: FCS could not learn which .NET SDK the script %s selects, and dotnet does not say that no installed SDK satisfies its directory's pin, so FCS's fallback SDK may not be it (%s)"
+                    sdkUndetermined
+                    path
+                    why
+            )
+    else
+        None
+
 /// Script resolution of `sourceText` as though it were the file `path`, with
-/// the SDK's references: the one place this oracle asks FCS to resolve a
-/// script, and so to pick the .NET SDK its directory selects. Every mode
-/// resolves through here, so a rule about which resolutions the oracle may
-/// answer from is written once, here; `fcs_dump_script_resolution_site` in
-/// `borzoi-sema`'s tests holds the source to that.
-let private scriptOptions
+/// the SDK's references, as FCS reports it: the options and every diagnostic,
+/// FS3384 included. The one place this oracle asks FCS to resolve a script,
+/// and so to pick the .NET SDK its directory selects;
+/// `fcs_dump_script_resolution_site` in `borzoi-sema`'s tests holds the source
+/// to that. Read through [`scriptResolution`], which says whether it may be
+/// answered from.
+let private scriptResolutionAsReported
     (checker: FSharpChecker)
     (path: string)
     (sourceText: ISourceText)
@@ -298,6 +448,46 @@ let private scriptOptions
         useSdkRefs = true,
         otherFlags = otherFlags)
     |> Async.RunSynchronously
+
+/// A script resolution, and why it may not be answered from, or `None` when it
+/// may ([`sdkRefusal`]).
+type private ScriptResolution =
+    { Options: FSharpProjectOptions
+      Diagnostics: FSharp.Compiler.Diagnostics.FSharpDiagnostic list
+      Refusal: string option }
+
+/// [`scriptResolutionAsReported`] with its verdict. Only
+/// `script-options-batch`, whose answer is the resolution itself, reads a
+/// refused one; every other mode takes it through [`accepted`].
+let private scriptResolution
+    (checker: FSharpChecker)
+    (path: string)
+    (sourceText: ISourceText)
+    (otherFlags: string[])
+    : ScriptResolution
+    =
+    let opts, diags = scriptResolutionAsReported checker path sourceText otherFlags
+    { Options = opts
+      Diagnostics = diags
+      Refusal = sdkRefusal path diags }
+
+/// What a mode answers from: the resolution, refused where FCS's fallback SDK
+/// may not be the one the script's directory selects. The refusal is an
+/// exception, which each mode reports as it reports any: a `BatchError` line, a
+/// file's `Ok: false`, a failed exit.
+let private accepted (resolution: ScriptResolution) =
+    match resolution.Refusal with
+    | Some why -> failwith why
+    | None -> resolution.Options, resolution.Diagnostics
+
+/// The [`accepted`] [`scriptResolution`].
+let private scriptOptions
+    (checker: FSharpChecker)
+    (path: string)
+    (sourceText: ISourceText)
+    (otherFlags: string[])
+    =
+    scriptResolution checker path sourceText otherFlags |> accepted
 
 // ============================================================================
 // Files that are not regular.
@@ -2386,6 +2576,59 @@ let private tryGetEncodedAttributeBytes (attr: obj) : byte[] option =
     | "Encoded" -> Some(nonNullObj fields.[1] :?> byte[])
     | _ -> None
 
+/// The `[obsolete ...]` string of a decoded `System.ObsoleteAttribute`, as
+/// `format_obsolete` in the Rust-side `test_support` renders it.
+let private renderObsolete (isError: bool) (message: string option) : string =
+    match isError, message with
+    | false, None -> "[obsolete]"
+    | false, Some m -> sprintf "[obsolete: %s]" m
+    | true, None -> "[obsolete error]"
+    | true, Some m -> sprintf "[obsolete error: %s]" m
+
+/// The `[obsolete ...]` string of the raw IL row `ilCarrier` (a property or a
+/// field), or `null`: its `System.ObsoleteAttribute`'s blob (ECMA-335
+/// II.23.3), decoded here because FCS leaves it encoded. The constructors are
+/// `()`, `(string)` and `(string, bool)`. A named argument is refused loud: no
+/// fixture sets one on a property or a field.
+let private ilObsolete (carrierLabel: string) (ilCarrier: obj) : objnull =
+    match tryFindIlAttributeByFullName "System.ObsoleteAttribute" ilCarrier carrierLabel with
+    | None -> null
+    | Some attr ->
+        let refuse why =
+            failwithf "fcs-dump entities: ObsoleteAttribute on %s %s" carrierLabel why
+        let data =
+            match tryGetEncodedAttributeBytes attr with
+            | Some data -> data
+            | None -> refuse "is not an encoded blob"
+        let args =
+            getProp (getProp attr "Method") "FormalArgTypes" :?> System.Collections.IEnumerable
+            |> Seq.cast<obj>
+            |> Seq.length
+        use reader = new BinaryReader(new MemoryStream(data))
+        if reader.ReadUInt16() <> 1us then
+            refuse "has a malformed prolog"
+        // A SerString: 0xFF is null, else a compressed length (II.23.2) and
+        // that many bytes of UTF-8.
+        let readString () =
+            match int (reader.ReadByte()) with
+            | 0xFF -> None
+            | first ->
+                let length =
+                    if first &&& 0x80 = 0 then
+                        first
+                    elif first &&& 0x40 = 0 then
+                        ((first &&& 0x3F) <<< 8) ||| int (reader.ReadByte())
+                    else
+                        refuse "has a message of 16 KiB or more"
+                Some(System.Text.Encoding.UTF8.GetString(reader.ReadBytes length))
+        let message = if args >= 1 then readString () else None
+        let isError = args >= 2 && reader.ReadByte() <> 0uy
+        if args > 2 then
+            refuse (sprintf "has %d constructor arguments" args)
+        if reader.ReadUInt16() <> 0us || reader.BaseStream.Position <> int64 data.Length then
+            refuse "has named arguments or trailing bytes"
+        box (renderObsolete isError message)
+
 /// Decode the well-known "single byte" or "byte[]" shape used by the
 /// `Nullable*` family of attributes. The blob format (ECMA-335 II.23.3)
 /// is:
@@ -3495,6 +3738,7 @@ let private projectIlField
                      Signature = signature
                      Access = fieldAccessStringFromAttributes attrs
                      Flags = flags
+                     Obsolete = ilObsolete (sprintf "field `%s`" name) ilFieldDef
                      GenericParameters = ([||]: obj array) |})
 
 /// Project an [`ILPropertyDef`] (as untyped `obj`) to the JSON shape the
@@ -3688,6 +3932,7 @@ let private projectIlProperty
                      Access = accessStringFromAttributes maskedAccess
                      GetterAccess = getterAccess
                      Flags = flags
+                     Obsolete = ilObsolete (sprintf "property `%s`" name) ilPropDef
                      GenericParameters = ([||]: obj array) |})
 
 /// Project an [`ILEventDef`] (as untyped `obj`) to the JSON shape the Rust
@@ -4024,11 +4269,13 @@ let private tryFormatObsolete (attrs: System.Collections.Generic.IList<FSharpAtt
         // `Ecma335Assembly`'s reader decodes long CA strings correctly, so
         // the message is emitted verbatim however long it is — FCS likewise
         // decodes it faithfully.
-        match isError, message with
-        | false, None -> "[obsolete]"
-        | false, Some m -> sprintf "[obsolete: %s]" m
-        | true, None -> "[obsolete error]"
-        | true, Some m -> sprintf "[obsolete error: %s]" m)
+        renderObsolete isError message)
+
+/// [`tryFormatObsolete`] as a JSON cell.
+let private obsoleteCell (attrs: System.Collections.Generic.IList<FSharpAttribute>) : objnull =
+    match tryFormatObsolete attrs with
+    | Some s -> box s
+    | None -> null
 
 /// Render the `[experimental ...]` string the diff harness expects
 /// when `attrs` contains a `System.Diagnostics.CodeAnalysis.ExperimentalAttribute`,
@@ -4810,6 +5057,9 @@ let private projectField
            Signature = renderTypeInScope typeTypars emptyTypars f.FieldType
            Access = accessString f.Accessibility
            Flags = fieldFlags f
+           // fsc emits a record field's attributes on its property, and an
+           // explicit `val` field's or an enum case's on the field.
+           Obsolete = obsoleteCell (Seq.append f.PropertyAttributes f.FieldAttributes |> Seq.toArray)
            GenericParameters = ([||]: obj array) |}
 
 let private projectMember
@@ -5200,6 +5450,7 @@ let rec private projectEntity (e: FSharpEntity) : objnull =
                        Access = fsharpPropertyAccessString m
                        GetterAccess = getterAccess
                        Flags = flags
+                       Obsolete = obsoleteCell m.Attributes
                        GenericParameters = ([||]: obj array) |})
     let events =
         // Phase 3d: same constraint as properties — only the raw IL path.
@@ -5237,6 +5488,7 @@ let rec private projectEntity (e: FSharpEntity) : objnull =
                             "static"
                             if signature = "System.Decimal" then "init_only" else "literal"
                         |]
+                       Obsolete = obsoleteCell m.Attributes
                        GenericParameters = ([||]: obj array) |})
         else
             Seq.empty
@@ -6548,13 +6800,23 @@ let private scriptOptionsAs (checker: FSharpChecker) (path: string) (text: strin
 /// the result through the returned options' `ProjectFileName` and
 /// `SourceFiles` too, and through the text of the diagnostics. **Callers must
 /// replace both fields**; the diagnostics may name the shared directory.
+let private projectScriptResolution
+    (checker: FSharpChecker)
+    (firstPath: string)
+    (firstText: string)
+    (otherFlags: string[])
+    : ScriptResolution
+    =
+    scriptResolution checker (sharedScriptPath firstPath firstText) (SourceText.ofString firstText) otherFlags
+
+/// The [`accepted`] [`projectScriptResolution`].
 let private projectScriptOptions
     (checker: FSharpChecker)
     (firstPath: string)
     (firstText: string)
     (otherFlags: string[])
     =
-    scriptOptionsAs checker (sharedScriptPath firstPath firstText) firstText otherFlags
+    projectScriptResolution checker firstPath firstText otherFlags |> accepted
 
 /// The file name the empty script of [`singleFileOptions`] stands under.
 let private sdkScriptName = "fcs-dump-sdk.fsx"
@@ -6777,17 +7039,18 @@ let private dumpAttrsBatch () =
     | None -> ()
 
 /// `script-options-batch`: for each absolute path on stdin, the script
-/// resolution [`projectScriptOptions`] makes and the one made in the file's own
+/// resolution [`projectScriptResolution`] makes and the one made in the file's own
 /// directory, as `{ "ResolvedAs", "Shared", "Direct" }`, each side its
-/// `OtherOptions` and its diagnostics' severities and numbers. The test-only
-/// oracle for the claim that sharing changes nothing a caller reads.
+/// `OtherOptions`, its diagnostics' severities and numbers, and whether a mode
+/// would answer from it (`Accepted`, [`accepted`]). The test-only oracle for the claim that sharing changes nothing a caller reads.
 let private scriptOptionsBatch () =
     let checker = liveChecker (FSharpChecker.Create())
     let compact = buildOptionsCompact ()
-    let side (opts: FSharpProjectOptions, diags: FSharp.Compiler.Diagnostics.FSharpDiagnostic list) =
-        {| OtherOptions = opts.OtherOptions
+    let side (resolution: ScriptResolution) =
+        {| OtherOptions = resolution.Options.OtherOptions
            Diagnostics =
-            diags |> List.map (fun d -> sprintf "%A FS%04d" d.Severity d.ErrorNumber) |> List.toArray |}
+            resolution.Diagnostics |> List.map (fun d -> sprintf "%A FS%04d" d.Severity d.ErrorNumber) |> List.toArray
+           Accepted = Option.isNone resolution.Refusal |}
     let mutable line = Console.In.ReadLine()
     while not (isNull line) do
         let path = (Option.ofObj line |> Option.defaultValue "").Trim()
@@ -6800,8 +7063,8 @@ let private scriptOptionsBatch () =
                     let text = readRegularText path
                     JsonSerializer.Serialize(
                         {| ResolvedAs = sharedScriptPath path text
-                           Shared = side (projectScriptOptions checker path text [||])
-                           Direct = side (scriptOptionsAs checker path text [||]) |},
+                           Shared = side (projectScriptResolution checker path text [||])
+                           Direct = side (scriptResolution checker path (SourceText.ofString text) [||]) |},
                         compact
                     )
                 with ex ->
@@ -8041,10 +8304,36 @@ let private respondGraphCheck (checker: FSharpChecker) (root: JsonElement) =
     finally
         release ()
 
+/// A defect a test plants to show it would catch one
+/// (`crates/sema/tests/all/referenced_oracle.rs`), named by
+/// `BORZOI_FCS_DUMP_PLANT` when `uses-project-graph-batch` starts. Nothing
+/// else sets it.
+type private PlantedDefect =
+    /// Unset or empty: none.
+    | NoPlant
+    /// `referenced-cache`: the `referenced` op answers a target id it
+    /// answered before from that earlier answer, a cache that crosses
+    /// requests.
+    | ReferencedCache
+    /// `compile-refusal`: the `compile` op records a refusal
+    /// ([`fcsRefusals`]) once the compiler returns, as one FCS swallowed and
+    /// went on from would be.
+    | CompileRefusal
+
+/// The [`PlantedDefect`] `BORZOI_FCS_DUMP_PLANT` names; any other value
+/// fails.
+let private plantedDefect () : PlantedDefect =
+    match Environment.GetEnvironmentVariable "BORZOI_FCS_DUMP_PLANT" with
+    | null
+    | "" -> NoPlant
+    | "referenced-cache" -> ReferencedCache
+    | "compile-refusal" -> CompileRefusal
+    | other -> failwithf "BORZOI_FCS_DUMP_PLANT=%s names no defect this oracle plants" other
+
 /// A `compile` request's response: `{ op, project, outDir }`. The project's
 /// references must all be DLLs; FCS's compiler builds it on [`graphArgv`]'s
 /// argument vector, writing `<outDir>/<assemblyName>.dll`.
-let private respondGraphCompile (checker: FSharpChecker) (root: JsonElement) =
+let private respondGraphCompile (planted: PlantedDefect) (checker: FSharpChecker) (root: JsonElement) =
     let fields = strictObject "request" [ "op"; "project"; "outDir" ] root
     let p = parseGraphProject (required "request" "project" fields)
     let outDir = absolutePath "outDir" (required "request" "outDir" fields)
@@ -8079,6 +8368,8 @@ let private respondGraphCompile (checker: FSharpChecker) (root: JsonElement) =
     let diagnostics, failure =
         checker.Compile(Array.append [| "fsc.exe" |] argv, userOpName = "fcs-dump-graph-compile")
         |> Async.RunSynchronously
+    if planted = CompileRefusal then
+        fcsRefusals.Add "a refusal planted after the compile (BORZOI_FCS_DUMP_PLANT=compile-refusal)"
     if p.Sources |> Array.map digestOf <> checkedText then
         failwithf "project %s: a source changed between the check and the compile" p.Id
     // A source error comes back as diagnostics *and* an exception; only an
@@ -8117,6 +8408,12 @@ let private respondGraphCompile (checker: FSharpChecker) (root: JsonElement) =
         match staged with
         | null -> null
         | dll ->
+            // A compile during which FCS was refused a file is not the
+            // compile asked for, so it replaces nothing; [`writeAnswer`]
+            // refuses the answer too, and clears the checkers.
+            match fcsRefusal () with
+            | Some message -> failwith message
+            | None -> ()
             let final = Path.Combine(outDir, p.AssemblyName + ".dll")
             File.Move(dll, final, true)
             final
@@ -9178,20 +9475,22 @@ let private currencyUse (u: FSharpSymbolUse) =
        IsFromComputationExpression = u.IsFromComputationExpression
        IsFromOpenStatement = u.IsFromOpenStatement |}
 
+/// The type of each of `attributes`, in FCS's order, by its full name, which
+/// does not say its assembly. What an attribute is given is not held, as no
+/// constant's value is (#1609): two fields or parameters that exchange their
+/// attributes' arguments answer alike.
+let private attributeTypes (attributes: seq<FSharpAttribute>) =
+    attributes |> Seq.map (fun a -> a.AttributeType.FullName) |> Seq.toArray
+
 /// A field of a record, a union case or a class, in a `Definitions` record,
-/// with the type of each attribute F# puts on the field, and of each it puts
-/// on the property made for it, in FCS's order. What an attribute is given is
-/// not held, as no constant's value is (#1609): two fields that exchange
-/// their attributes' arguments answer alike. An attribute's type is by its
-/// full name, which does not say its assembly. A field the compiler adds to a
-/// class is named for a line (`init@4`), which is removed.
+/// with the attributes F# puts on the field, and those it puts on the property
+/// made for it. A field the compiler adds to a class is named for a line
+/// (`init@4`), which is removed.
 let private currencyField (f: FSharpField) =
-    let types (attributes: seq<FSharpAttribute>) =
-        attributes |> Seq.map (fun a -> a.AttributeType.FullName) |> Seq.toArray
     {| Name = (if f.IsCompilerGenerated then positionFree f.Name else f.Name)
        Type = renderTypeCanonical f.FieldType
-       FieldAttributes = types f.FieldAttributes
-       PropertyAttributes = types f.PropertyAttributes |}
+       FieldAttributes = attributeTypes f.FieldAttributes
+       PropertyAttributes = attributeTypes f.PropertyAttributes |}
 
 /// The `Definitions` record of a type, module or namespace.
 let private currencyEntity (e: FSharpEntity) : objnull =
@@ -9204,12 +9503,17 @@ let private currencyEntity (e: FSharpEntity) : objnull =
            Fields = fields e.FSharpFields
            Cases = e.UnionCases |> Seq.map (fun c -> {| Name = c.Name; Fields = fields c.Fields |}) |> Seq.toArray |}
 
-/// The `Definitions` record of a value, function, member or abstract slot.
+/// The `Definitions` record of a value, function, member or abstract slot,
+/// which says whether it is a slot: a slot and its default implementation are
+/// otherwise alike.
 let private currencyValue (v: FSharpMemberOrFunctionOrValue) : objnull =
     let parameter (p: FSharpParameter) =
-        {| Name = Option.defaultValue "" p.Name; Type = renderTypeCanonical p.Type |}
+        {| Name = Option.defaultValue "" p.Name
+           Type = renderTypeCanonical p.Type
+           Attributes = attributeTypes p.Attributes |}
     box
         {| Signature = signatureOf v
+           IsSlot = v.IsDispatchSlot
            Type = renderTypeCanonical v.FullType
            Parameters =
             v.CurriedParameterGroups
@@ -9277,8 +9581,24 @@ let rec private addExprCurrencies (into: TreeCurrencies) (e: FSharpExpr) : unit 
     for sub in subExpressions e do
         addExprCurrencies into sub
 
-/// Add the declaration `d` and everything under it to `into`.
-let rec private addDeclarationCurrencies (into: TreeCurrencies) (d: FSharpImplementationFileDeclaration) : unit =
+/// The abstract slots that `uses` defines.
+///
+/// FCS's symbol for the definition holds the attributes of the slot's
+/// parameters and of its result. The symbol its type lists for the same slot
+/// says there are none (`CurriedParameterGroups`, `Symbols.fs`).
+let private definedSlots (uses: seq<FSharpSymbolUse>) : FSharpMemberOrFunctionOrValue list =
+    [ for u in uses do
+          match u.Symbol with
+          | :? FSharpMemberOrFunctionOrValue as v when u.IsFromDefinition && v.IsDispatchSlot -> v
+          | _ -> () ]
+
+/// Add the declaration `d` and everything under it to `into`, each slot as
+/// the one of `slots` that defines it.
+let rec private addDeclarationCurrencies
+    (slots: FSharpMemberOrFunctionOrValue list)
+    (into: TreeCurrencies)
+    (d: FSharpImplementationFileDeclaration)
+    : unit =
     match d with
     | FSharpImplementationFileDeclaration.Entity(e, sub) ->
         into.Definitions.Add(currencyEntity e)
@@ -9289,8 +9609,14 @@ let rec private addDeclarationCurrencies (into: TreeCurrencies) (d: FSharpImplem
         // (`PropInfo.IsDispatchSlot`, `infos.fs`).
         for m in e.MembersFunctionsAndValues do
             if m.IsDispatchSlot && not m.IsProperty && not m.IsEvent then
-                into.Definitions.Add(currencyValue m)
-        List.iter (addDeclarationCurrencies into) sub
+                match slots |> List.filter m.IsEffectivelySameAs with
+                | [ slot ] -> into.Definitions.Add(currencyValue slot)
+                // F# makes these of a `CLIEvent` slot, whose text names no
+                // parameter of theirs.
+                | [] when m.IsEventAddMethod || m.IsEventRemoveMethod -> into.Definitions.Add(currencyValue m)
+                | found ->
+                    failwithf "check-currencies: %d definitions of the slot %s" found.Length (signatureOf m)
+        List.iter (addDeclarationCurrencies slots into) sub
     | FSharpImplementationFileDeclaration.MemberOrFunctionOrValue(v, parameters, body) ->
         into.Definitions.Add(currencyValue v)
         into.Binders.Add(currencyBinder v)
@@ -9380,9 +9706,10 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 ///     name, type and the types of its attributes (`currencyField`); a value,
 ///     function or member with its documentation
 ///     signature (which holds the compiled parameter list), its type, and
-///     its curried parameter groups by name and type. An abstract slot, which
-///     has no body, and a delegate's `Invoke` have a member's record, a
-///     property's slot one for each accessor.
+///     its curried parameter groups by name, type and the types of their
+///     attributes, `OptionalArgument` for a `?` among them. An abstract slot, which
+///     has no body, and a delegate's `Invoke` have a member's record, which
+///     says that it is a slot's, a property's slot one for each accessor.
 ///   * `Binders`: each value the typed tree binds, by name and type, the
 ///     kinds of constraint `typarConstraints` reads of that type's
 ///     parameters, and whether it is mutable and whether compiler-generated:
@@ -9467,10 +9794,11 @@ let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSha
               Binders = ResizeArray()
               Exprs = ResizeArray()
               Calls = ResizeArray() }
-        List.iter (addDeclarationCurrencies tree) declarations
+        let uses = checkResults.GetAllUsesOfAllSymbolsInFile() |> Seq.toArray
+        List.iter (addDeclarationCurrencies (definedSlots uses) tree) declarations
         JsonSerializer.Serialize(
             {| Warnings = codes others
-               Uses = checkResults.GetAllUsesOfAllSymbolsInFile() |> Seq.map currencyUse |> Seq.toArray
+               Uses = uses |> Array.map currencyUse
                Definitions = tree.Definitions.ToArray()
                Binders = tree.Binders.ToArray()
                Exprs = tree.Exprs.ToArray()
@@ -9482,10 +9810,66 @@ let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSha
 // Assembly entity census (`assembly-entities` batch kind)
 // ============================================================================
 
+/// The namespace segments of `e`, as FCS holds them: the names of its
+/// compilation path (`CompilationPath.AccessPath`, read by reflection from the
+/// internal `FSharpEntity.Entity`) when every one is a namespace, and none
+/// otherwise or with no path, as `FSharpEntity.Namespace` decides. A segment
+/// is one name as FCS holds it, so a quoted segment holding a `.` stays one;
+/// `Namespace` joins them with dots, so it cannot tell that segment from two.
+/// Fails if FCS's internals are not shaped so.
+let private namespaceSegments (e: FSharpEntity) : string[] =
+    let flags = BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic
+    let property (o: obj) (name: string) : objnull =
+        match o.GetType().GetProperty(name, flags) with
+        | null -> failwithf "%s has no property %s" (o.GetType().FullName) name
+        | p ->
+            try
+                p.GetValue o
+            with :? TargetInvocationException as ex ->
+                match ex.InnerException with
+                | null -> reraise ()
+                | inner -> raise inner
+    let entity =
+        match property e "Entity" with
+        | null -> failwith "FSharpEntity.Entity is null"
+        | v -> v
+    match property entity "CompilationPathOpt" with
+    | null -> [||]
+    | some ->
+        let path =
+            match property some "Value" with
+            | null -> failwith "CompilationPathOpt holds null"
+            | v -> v
+        let entries =
+            match property path "AccessPath" with
+            | :? System.Collections.IEnumerable as l -> l |> Seq.cast<obj> |> Seq.toArray
+            | _ -> failwith "CompilationPath.AccessPath is not a list"
+        let read (entry: obj) : string * string =
+            let t = entry.GetType()
+            let kindType =
+                match t.GetGenericArguments() with
+                | [| _; k |] -> k
+                | _ -> failwithf "an AccessPath entry is %s, not a pair" t.FullName
+            let name =
+                match property entry "Item1" with
+                | :? string as n -> n
+                | _ -> failwith "an AccessPath entry's name is not a string"
+            let kind =
+                match property entry "Item2" with
+                | null -> failwith "an AccessPath entry's kind is null"
+                | k -> k
+            let case, _ = FSharpValue.GetUnionFields(kind, kindType, true)
+            name, case.Name
+        let entries = Array.map read entries
+        if entries |> Array.forall (fun (_, kind) -> kind = "Namespace") then
+            Array.map fst entries
+        else
+            [||]
+
 /// One FCS entity row of the `assembly-entities` census: every non-namespace
 /// entity of a referenced assembly, at every accessibility.
 type private AssemblyEntityRow =
-    { Namespace: string
+    { Namespace: string[]
       Enclosing: string[]
       LogicalName: string
       CompiledName: string
@@ -9529,7 +9913,7 @@ let private entityHasAttribute (logicalPath: string) (e: FSharpEntity) : bool =
 /// One FCS row of the `assembly-entities` extension universe: a member that
 /// might be an extension, whatever its container and its accessibility.
 type private ExtensionMemberRow =
-    { Namespace: string
+    { Namespace: string[]
       Enclosing: string[]
       LogicalName: string
       CompiledName: string
@@ -9547,7 +9931,7 @@ let private memberHasExtensionAttribute (m: FSharpMemberOrFunctionOrValue) : boo
 /// Append `m`'s extension-universe row, of `style`, to `out`; a read that
 /// throws is recorded in `readErrors` instead.
 let private addExtensionMemberRow
-    (namespc: string)
+    (namespc: string[])
     (enclosing: string[])
     (style: string)
     (out: System.Collections.Generic.List<ExtensionMemberRow>)
@@ -9567,7 +9951,7 @@ let private addExtensionMemberRow
               Style = style }
     with ex ->
         readErrors.Add(
-            sprintf "%s.%s (namespace %s): %s extension row: %s" (String.Join("/", enclosing)) name namespc style ex.Message)
+            sprintf "%s.%s (namespace %s): %s extension row: %s" (String.Join("/", enclosing)) name (String.Join("/", namespc)) style ex.Message)
 
 /// The accessors of `m`, a property or an event carrying `[<Extension>]`:
 /// getter and setter, or add and remove. A read that throws is recorded.
@@ -9601,14 +9985,14 @@ let private extensionAccessors
 /// `MembersFunctionsAndValues` with its target's properties and events, so
 /// the caller does not ask for one.
 let private collectEntityExtensionMembers
-    (namespc: string)
+    (namespc: string[])
     (enclosing: string[])
     (e: FSharpEntity)
     (out: System.Collections.Generic.List<ExtensionMemberRow>)
     (readErrors: System.Collections.Generic.List<string>)
     : unit =
     let where (name: string) =
-        sprintf "%s.%s (namespace %s)" (String.Join("/", enclosing)) name namespc
+        sprintf "%s.%s (namespace %s)" (String.Join("/", enclosing)) name (String.Join("/", namespc))
     let add style = addExtensionMemberRow namespc enclosing style out readErrors
     let members =
         try Ok e.MembersFunctionsAndValues
@@ -9655,7 +10039,7 @@ let private collectEntityExtensionMembers
 /// a deeply nested closure there trips a JSON recursion limit in a bridge
 /// test that reads this file.
 let rec private collectAssemblyEntityRows
-    (ns: string option)
+    (ns: string[] option)
     (enclosing: string list)
     (entities: System.Collections.Generic.IList<FSharpEntity>)
     (rows: System.Collections.Generic.List<AssemblyEntityRow>)
@@ -9663,7 +10047,7 @@ let rec private collectAssemblyEntityRows
     (readErrors: System.Collections.Generic.List<string>)
     : unit =
     let where (name: string) =
-        sprintf "%s/%s (namespace %s)" (String.Join("/", List.rev enclosing)) name (Option.defaultValue "?" ns)
+        sprintf "%s/%s (namespace %s)" (String.Join("/", List.rev enclosing)) name (ns |> Option.map (fun s -> String.Join("/", s)) |> Option.defaultValue "?")
     for e in entities do
         let name =
             try Some e.LogicalName
@@ -9686,7 +10070,7 @@ let rec private collectAssemblyEntityRows
                 match ns with
                 | Some inherited -> Some inherited
                 | None when isNs -> None
-                | None -> read "Namespace" (fun () -> Option.defaultValue "" e.Namespace)
+                | None -> read "Namespace" (fun () -> namespaceSegments e)
             if not isNs then
                 let compiledName = read "CompiledName" (fun () -> e.CompiledName)
                 let kind = read "Kind" (fun () -> assemblyEntityKind e)
@@ -10055,18 +10439,6 @@ let private respondGraphReferenced (checker: FSharpChecker) (root: JsonElement) 
     finally
         release ()
 
-/// A defect a test plants to show it would catch one
-/// (`crates/sema/tests/all/referenced_oracle.rs`): with
-/// `BORZOI_FCS_DUMP_PLANT=referenced-cache` set when the batch starts, the
-/// `referenced` op answers a target id it answered before from that earlier
-/// answer, a cache that crosses requests. Nothing else sets it.
-let private plantedReferencedCache () : bool =
-    match Environment.GetEnvironmentVariable "BORZOI_FCS_DUMP_PLANT" with
-    | null
-    | "" -> false
-    | "referenced-cache" -> true
-    | other -> failwithf "BORZOI_FCS_DUMP_PLANT=%s names no defect this oracle plants" other
-
 /// `uses-project-graph-batch`: one JSON request per stdin line, one compact
 /// response per stdout line.
 ///
@@ -10094,7 +10466,7 @@ let private plantedReferencedCache () : bool =
 let private usesProjectGraphBatchCore () =
     let checker = projectChecker ()
     let compact = buildOptionsCompact ()
-    let planted = plantedReferencedCache ()
+    let planted = plantedDefect ()
     let plantedAnswers = System.Collections.Generic.Dictionary<string, string>()
     let respond (line: string) : string =
         try
@@ -10117,7 +10489,7 @@ let private usesProjectGraphBatchCore () =
             checker.InvalidateAll()
             match op with
             | "check" -> JsonSerializer.Serialize(respondGraphCheck checker root, compact)
-            | "compile" -> JsonSerializer.Serialize(respondGraphCompile checker root, compact)
+            | "compile" -> JsonSerializer.Serialize(respondGraphCompile planted checker root, compact)
             | "referenced" ->
                 let answer () =
                     try
@@ -10129,7 +10501,7 @@ let private usesProjectGraphBatchCore () =
                     | true, v when v.ValueKind = JsonValueKind.String -> v.GetString() |> Option.ofObj
                     | _ -> None
                 match key with
-                | Some key when planted ->
+                | Some key when planted = ReferencedCache ->
                     match plantedAnswers.TryGetValue key with
                     | true, earlier -> earlier
                     | false, _ ->

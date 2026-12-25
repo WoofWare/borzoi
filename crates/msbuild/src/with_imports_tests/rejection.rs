@@ -816,7 +816,7 @@ fn text_msbuild_may_throw_on_withdraws_nothing() {
         "<ItemGroup><None Include=\"notes.txt\" Link=\"$([System.String]::Copy('x'))\" /></ItemGroup>",
         "<ItemDefinitionGroup><Other><Meta>$(Before)\\%(Filename).rsp</Meta></Other></ItemDefinitionGroup>",
         "<ItemGroup><Other Include=\"@(None->'%(Filename)')\" /></ItemGroup>",
-        "<UsingTask TaskName=\"$(Before.Substring(0))\" AssemblyFile=\"y.dll\" />",
+        "<UsingTask TaskName=\"$([System.String]::Copy('$(Before)'))\" AssemblyFile=\"y.dll\" />",
         "<Target Name=\"T\"><PropertyGroup><R Condition=\"tr ue\">x</R></PropertyGroup></Target>",
     ] {
         assert_eq!(answers(body), without, "{body}");

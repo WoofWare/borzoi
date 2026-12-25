@@ -1347,10 +1347,18 @@ pub enum Augmentation {
         /// type parameter is a unit of measure, which IL erases.
         target_typars: Option<usize>,
     },
-    /// Only the IL name mangling (`Type.Member`) says so, on an image whose pickle
-    /// did not decode or is not authoritative — indistinguishable from a dotted
-    /// `[<CompiledName>]`. Defer: keep the name in scope (so it still shadows by
-    /// position) but resolve it to nothing.
+    /// It may be one, and nothing says which. Either the image's pickle did not
+    /// decode or is not authoritative, and the IL shows either the name
+    /// mangling (`Type.Member`), indistinguishable from a dotted
+    /// `[<CompiledName>]`, or a `[<CompiledName>]` rename, which removes the
+    /// mangling and may have renamed an augmentation or a `let` alike; or the
+    /// pickled vals that share the method's compiled name and IL arity disagree
+    /// on being an augmentation, so which method is the augmentation is
+    /// unprovable. Defer: keep the name in scope (so it still shadows by
+    /// position) but resolve it to nothing. The name kept is the member's
+    /// name as projected: where a disagreeing group's vals also differ in
+    /// source name, that is the compiled name, so a renamed `let`'s own F#
+    /// name is not in scope and does not shadow (#1406).
     Possible,
 }
 
@@ -2260,6 +2268,14 @@ pub struct Field {
     /// [`Entity::compiler_feature_required`]; see
     /// [`CompilerFeatureRequired`] for the per-instance shape.
     pub compiler_feature_required: Vec<CompilerFeatureRequired>,
+    /// `Some` when the field's own metadata row carries
+    /// `[System.ObsoleteAttribute]`; same shape and decoding rules as
+    /// [`Entity::obsolete`]. An F# record field's row is its property.
+    ///
+    /// `None` does not say that F# accepts a use: the attribute on an F#
+    /// record field may be compiled onto another row (`[<field: Obsolete>]`
+    /// goes to the hidden backing field), and that is not read.
+    pub obsolete: Option<Obsolete>,
     /// Nullable-reference-type state of the field type (phase 4m.2).
     /// Decoded from `[NullableAttribute(byte)]` on the field row when
     /// present, falling back to the enclosing type's
@@ -2344,6 +2360,14 @@ pub struct Property {
     /// [`Entity::compiler_feature_required`]; see
     /// [`CompilerFeatureRequired`] for the per-instance shape.
     pub compiler_feature_required: Vec<CompilerFeatureRequired>,
+    /// `Some` when the property's own metadata row carries
+    /// `[System.ObsoleteAttribute]`; same shape and decoding rules as
+    /// [`Entity::obsolete`].
+    ///
+    /// `None` does not say that F# accepts a use: an F# property may carry the
+    /// attribute on an accessor (`with [<Obsolete>] get () = …`), which F#
+    /// reads and this does not.
+    pub obsolete: Option<Obsolete>,
     /// Nullable-reference-type state of the property type (phase 4m.2).
     /// Decoded from `[NullableAttribute(byte)]` on the property row when
     /// present, falling back to the enclosing type's

@@ -55,7 +55,9 @@ use borzoi_oracle_harness::sdk_layout::{
     entry_assembly_placements, fill_sdk_dir, lay_out_placement, picked_in, placements, props,
 };
 
-use crate::workload_locator_diff::{SDK8_1XX_ROOT_VAR, SDK8_ROOT_VAR, SDK11_ROOT_VAR};
+use crate::workload_locator_diff::{
+    SDK8_1XX_ROOT_VAR, SDK8_ROOT_VAR, SDK11_RELEASE_ROOT_VAR, SDK11_ROOT_VAR,
+};
 
 /// What the real build did: the `Picked` its imported `Sdk.props` set, or
 /// that it failed, or that it never finished.
@@ -1000,9 +1002,13 @@ struct Pin {
 }
 
 /// The `global.json` each stray name is graded under: none that pins, an
-/// exact pin, two roll-forwards that span the stray bases, and an exact pin
-/// that only a case-insensitive match finds (which discovery declines).
-const PINS: [Pin; 5] = [
+/// exact pin, two roll-forwards that span the stray bases, an exact pin
+/// that only a case-insensitive match finds (which discovery declines), an
+/// exact lower-case prerelease pin, which an upper-case stray directory
+/// matches on a case-insensitive volume (so the directory side of the case
+/// rule is graded), and a prerelease pin whose numeric identifier the host
+/// wraps modulo 2³² (#1269; discovery declines it).
+const PINS: [Pin; 7] = [
     Pin {
         text: "{}",
         modelled: true,
@@ -1023,6 +1029,14 @@ const PINS: [Pin; 5] = [
     // directory, which a case-insensitive volume finds.
     Pin {
         text: r#"{"sdk":{"version":"11.0.100-RC.10","rollForward":"disable"}}"#,
+        modelled: false,
+    },
+    Pin {
+        text: r#"{"sdk":{"version":"11.0.100-rc.1","rollForward":"disable"}}"#,
+        modelled: true,
+    },
+    Pin {
+        text: r#"{"sdk":{"version":"11.0.100-rc.4294967297","rollForward":"latestPatch"}}"#,
         modelled: false,
     },
 ];
@@ -1097,15 +1111,17 @@ fn forging_names() -> Vec<String> {
 
 /// The SDK directory hostfxr runs is the one we select, over the small grid
 /// of [`grade_directory_names`]: the highest base's spellings, with a
-/// `dotnet.dll` and without, under no pin and under the pin a case variant
-/// alone matches. The whole grid is [`every_stray_sdk_directory_is_graded`].
+/// `dotnet.dll` and without, under no pin, under the pin a case variant
+/// alone matches, and under the lower-case prerelease pin an upper-case
+/// stray matches on a case-insensitive volume. The whole grid is
+/// [`every_stray_sdk_directory_is_graded`].
 #[test]
 fn the_sdk_directory_hostfxr_runs_is_the_one_we_select() {
-    grade_directory_names(&["11.0.100"], &[PINS[0], PINS[4]]);
+    grade_directory_names(&["11.0.100"], &[PINS[0], PINS[4], PINS[5]]);
 }
 
 /// [`the_sdk_directory_hostfxr_runs_is_the_one_we_select`] over every base of
-/// [`STRAY_BASES`] and every pin of [`PINS`]: two thousand host launches, so
+/// [`STRAY_BASES`] and every pin of [`PINS`]: about four thousand host launches, so
 /// ignored by `cargo test` and run by the crate's CI sweep
 /// (`tools/ci/corpus-sweeps.sh msbuild-corpus`).
 #[test]
@@ -1792,13 +1808,14 @@ const SERVED: [Reached; 3] = [
 /// The .NET SDKs of the devshell's dotnet roots, each by its version, with the
 /// install it really lies in: Nix links every SDK of a combined root there from
 /// a store path of its own, which is a whole install.
-fn every_sdk() -> Vec<(String, PathBuf)> {
+pub(crate) fn every_sdk() -> Vec<(String, PathBuf)> {
     let mut sdks = BTreeMap::new();
     for var in [
         "DOTNET_ROOT",
         SDK8_ROOT_VAR,
         SDK8_1XX_ROOT_VAR,
         SDK11_ROOT_VAR,
+        SDK11_RELEASE_ROOT_VAR,
     ] {
         let root = PathBuf::from(
             std::env::var_os(var).unwrap_or_else(|| panic!("{var} is set; run under nix develop")),
@@ -1809,7 +1826,7 @@ fn every_sdk() -> Vec<(String, PathBuf)> {
             sdks.insert(version, install);
         }
     }
-    assert!(sdks.len() >= 5, "the devshell holds five SDKs: {sdks:?}");
+    assert!(sdks.len() >= 6, "the devshell holds six SDKs: {sdks:?}");
     sdks.into_iter().collect()
 }
 

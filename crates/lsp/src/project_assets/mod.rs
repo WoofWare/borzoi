@@ -48,9 +48,33 @@ pub struct ResolvedAssemblies {
     pub project_ref_assembly_names: BTreeMap<PathBuf, String>,
 }
 
+/// A project's assets file, and the project's own directory.
+///
+/// NuGet writes the path of a referenced project relative to the project, so
+/// the directory is the base for one, and the assets file's place says nothing
+/// about it: `obj` or the file may be a link into another tree, and an
+/// on-demand restore writes the file outside the project altogether.
+#[derive(Debug, Clone)]
+pub struct AssetsFile {
+    /// `project.assets.json` itself.
+    pub path: PathBuf,
+    /// The directory of the project it was restored for.
+    pub project_dir: PathBuf,
+}
+
+impl AssetsFile {
+    /// Where a restore of the project in `project_dir` writes its assets.
+    pub fn under_obj(project_dir: &Path) -> Self {
+        AssetsFile {
+            path: project_dir.join("obj").join("project.assets.json"),
+            project_dir: project_dir.to_path_buf(),
+        }
+    }
+}
+
 /// Walk a `project.assets.json` and everything it transitively references.
 ///
-/// Reads `root_assets_path`, then for every project reference inside it
+/// Reads `root`, then for every project reference inside it
 /// follows the link to that project's own `obj/project.assets.json`,
 /// accumulating compile-time DLLs and framework-pack DLLs as it goes.
 /// Cycles are broken by visiting each assets file at most once
@@ -61,15 +85,15 @@ pub struct ResolvedAssemblies {
 /// on macOS or `$DOTNET_ROOT` if set. The caller passes it in explicitly;
 /// this layer does no env-var sniffing.
 pub fn resolve_assemblies(
-    root_assets_path: &Path,
+    root: &AssetsFile,
     dotnet_root: &Path,
     observer: &Observer,
 ) -> Result<ResolvedAssemblies, ProjectAssetsError> {
-    resolve_assemblies_impl(root_assets_path, dotnet_root, true, None, observer)
+    resolve_assemblies_impl(root, dotnet_root, true, None, observer)
 }
 
 /// [`resolve_assemblies`] minus the transitive `<ProjectReference>` walk.
-/// Reads `root_assets_path` alone — accumulating its package and framework
+/// Reads `root` alone — accumulating its package and framework
 /// DLLs, recording project-ref producer TFMs in
 /// [`ResolvedAssemblies::project_ref_tfms`] without descending into them.
 ///
@@ -83,11 +107,11 @@ pub fn resolve_assemblies(
 /// package/framework set to stay available even when a sibling project is
 /// mid-restore.
 pub fn resolve_assemblies_root_only(
-    root_assets_path: &Path,
+    root: &AssetsFile,
     dotnet_root: &Path,
     observer: &Observer,
 ) -> Result<ResolvedAssemblies, ProjectAssetsError> {
-    resolve_assemblies_impl(root_assets_path, dotnet_root, false, None, observer)
+    resolve_assemblies_impl(root, dotnet_root, false, None, observer)
 }
 
 /// [`resolve_assemblies_root_only`] for a caller-chosen TFM (fsproj 3.3c,
@@ -99,12 +123,12 @@ pub fn resolve_assemblies_root_only(
 /// errors (plan E6: the caller degrades to an empty env rather than serving a
 /// different TFM's assemblies against a parse evaluated under `tfm`).
 pub fn resolve_assemblies_for_tfm(
-    root_assets_path: &Path,
+    root: &AssetsFile,
     dotnet_root: &Path,
     tfm: &str,
     observer: &Observer,
 ) -> Result<ResolvedAssemblies, ProjectAssetsError> {
-    resolve_assemblies_impl(root_assets_path, dotnet_root, false, Some(tfm), observer)
+    resolve_assemblies_impl(root, dotnet_root, false, Some(tfm), observer)
 }
 
 /// The `std::io::Error` a failed observation stands for: its kind, and its
@@ -114,7 +138,7 @@ pub(crate) fn io_error(failure: Failure) -> std::io::Error {
 }
 
 fn resolve_assemblies_impl(
-    root_assets_path: &Path,
+    root: &AssetsFile,
     dotnet_root: &Path,
     recurse: bool,
     root_tfm: Option<&str>,
@@ -132,9 +156,13 @@ fn resolve_assemblies_impl(
     let mut package_folders: Option<Vec<PathBuf>> = None;
 
     let mut visited: BTreeSet<PathBuf> = BTreeSet::new();
-    let mut worklist: Vec<PathBuf> = vec![root_assets_path.to_path_buf()];
+    let mut worklist: Vec<AssetsFile> = vec![root.clone()];
 
-    while let Some(assets_path) = worklist.pop() {
+    while let Some(AssetsFile {
+        path: assets_path,
+        project_dir,
+    }) = worklist.pop()
+    {
         let canon = msbuild_observed::canonicalize(observer, &assets_path).map_err(|e| {
             ProjectAssetsError::Io {
                 path: assets_path.clone(),
@@ -156,13 +184,9 @@ fn resolve_assemblies_impl(
                 source: e,
             })?;
         package_folders.get_or_insert_with(|| assets.package_folders.clone());
-        let assets_dir = canon
-            .parent()
-            .expect("assets file has parent")
-            .to_path_buf();
         let refs = match root_tfm {
-            Some(tfm) => enumerate::enumerate_one_for_tfm(&assets, &assets_dir, tfm)?,
-            None => enumerate_one(&assets, &assets_dir)?,
+            Some(tfm) => enumerate::enumerate_one_for_tfm(&assets, &project_dir, tfm)?,
+            None => enumerate_one(&assets, &project_dir)?,
         };
 
         for r in refs {
@@ -204,16 +228,14 @@ fn resolve_assemblies_impl(
                                 }
                             }
                         })?;
-                    let next_assets = canon_proj
-                        .parent()
-                        .expect("project file has parent")
-                        .join("obj")
-                        .join("project.assets.json");
+                    let next_assets = AssetsFile::under_obj(
+                        canon_proj.parent().expect("project file has parent"),
+                    );
                     if let Some(name) = assembly_name {
                         project_ref_assembly_names.insert(canon_proj.clone(), name);
                     }
                     project_ref_tfms.insert(canon_proj.clone(), tfm);
-                    if !msbuild_observed::exists(observer, &next_assets) {
+                    if !msbuild_observed::exists(observer, &next_assets.path) {
                         return Err(ProjectAssetsError::MissingTransitiveAssets {
                             project_path: canon_proj,
                         });
@@ -397,6 +419,7 @@ fn pick_existing(candidates: &[PathBuf], observer: &Observer) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::observed::Unobserved;
     use std::fs;
     use tempfile::TempDir;
 
@@ -534,6 +557,14 @@ mod tests {
 
     // ---- resolve_assemblies_for_tfm (fsproj 3.3c stage 2, plan E3/E6) ----
 
+    /// The assets file at `<project>/obj/project.assets.json`.
+    fn obj_assets(path: &Path) -> AssetsFile {
+        let project_dir = path.parent().and_then(Path::parent).expect("under obj");
+        let assets = AssetsFile::under_obj(project_dir);
+        assert_eq!(assets.path, path);
+        assets
+    }
+
     #[test]
     fn for_tfm_selects_the_requested_target_of_a_multi_tfm_restore() {
         let tmp = TempDir::new().unwrap();
@@ -554,18 +585,18 @@ mod tests {
         // Regression pin: the TFM-less path still refuses multi-target restores.
         assert!(matches!(
             resolve_assemblies_root_only(
-                &assets,
+                &obj_assets(&assets),
                 &dotnet,
-                &borzoi_msbuild::observed::Observer::new()
+                &Unobserved::Harness.msbuild_observer()
             ),
             Err(ProjectAssetsError::MultipleOrNoTargets { .. })
         ));
 
         let r8 = resolve_assemblies_for_tfm(
-            &assets,
+            &obj_assets(&assets),
             &dotnet,
             "net8.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("net8.0 target");
         assert_eq!(
@@ -573,10 +604,10 @@ mod tests {
             vec![pkgs.join("p8/1.0.0/lib/net8.0/P8.dll")]
         );
         let r10 = resolve_assemblies_for_tfm(
-            &assets,
+            &obj_assets(&assets),
             &dotnet,
             "net10.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("net10.0 target");
         assert_eq!(
@@ -605,10 +636,10 @@ mod tests {
         );
         assert!(matches!(
             resolve_assemblies_for_tfm(
-                &assets,
+                &obj_assets(&assets),
                 &root.join("dotnet"),
                 "net9.0",
-                &borzoi_msbuild::observed::Observer::new()
+                &Unobserved::Harness.msbuild_observer()
             ),
             Err(ProjectAssetsError::TargetForTfmMissing { .. })
         ));
@@ -637,16 +668,16 @@ mod tests {
         touch(&pack.join("System.dll"));
 
         let via_tfm = resolve_assemblies_for_tfm(
-            &assets,
+            &obj_assets(&assets),
             &dotnet,
             "net8.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("for_tfm");
         let via_single = resolve_assemblies_root_only(
-            &assets,
+            &obj_assets(&assets),
             &dotnet,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("root_only");
         assert_eq!(via_tfm, via_single);
@@ -690,9 +721,9 @@ mod tests {
         touch(&pack.join("System.dll"));
 
         let result = resolve_assemblies(
-            &root.join("A/obj/project.assets.json"),
+            &obj_assets(&root.join("A/obj/project.assets.json")),
             &dotnet_root,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve_assemblies");
 
@@ -746,9 +777,9 @@ mod tests {
         );
         // dotnet_root has no packs; pkgs has no ref pack — framework unresolvable.
         let result = resolve_assemblies_root_only(
-            &root.join("A/obj/project.assets.json"),
+            &obj_assets(&root.join("A/obj/project.assets.json")),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("framework miss must not fail the whole resolution");
         assert!(
@@ -783,9 +814,9 @@ mod tests {
             None,
         );
         let result = resolve_assemblies_root_only(
-            &root.join("A/obj/project.assets.json"),
+            &obj_assets(&root.join("A/obj/project.assets.json")),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve_assemblies_root_only");
         let canon_b = crate::observed::host_fs::canonicalize(&proj_b).unwrap();
@@ -797,6 +828,128 @@ mod tests {
             result.project_ref_tfms.get(&canon_b).map(String::as_str),
             Some("net10.0"),
         );
+    }
+
+    /// NuGet writes a recorded project path relative to the project file, so
+    /// the base is the project's directory as spelt, resolved: never the
+    /// grandparent of a symlinked `obj` directory's or assets file's target.
+    /// `ws/P`'s assets record `../Q/Q.fsproj`, which is `ws/Q/Q.fsproj`;
+    /// once `vault/Q/Q.fsproj` exists too, an unrelated project beside the
+    /// link target must not take Q's framework.
+    #[cfg(unix)]
+    #[test]
+    fn recorded_project_paths_are_read_from_the_projects_own_directory() {
+        for link in ["obj", "assets file"] {
+            for decoy in [false, true] {
+                let tmp = TempDir::new().unwrap();
+                let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+                let pkgs = root.join("pkgs");
+                fs::create_dir_all(&pkgs).unwrap();
+                let q = root.join("ws/Q/Q.fsproj");
+                touch(&q);
+                touch(&root.join("ws/P/P.fsproj"));
+                if decoy {
+                    touch(&root.join("vault/Q/Q.fsproj"));
+                }
+                let real_obj = root.join("vault/deep/objP");
+                write_assets(
+                    &real_obj.join("project.assets.json"),
+                    "net10.0",
+                    &pkgs,
+                    &[],
+                    &["../Q/Q.fsproj"],
+                    None,
+                );
+                let obj = root.join("ws/P/obj");
+                match link {
+                    "obj" => std::os::unix::fs::symlink(&real_obj, &obj).unwrap(),
+                    _ => {
+                        fs::create_dir_all(&obj).unwrap();
+                        std::os::unix::fs::symlink(
+                            real_obj.join("project.assets.json"),
+                            obj.join("project.assets.json"),
+                        )
+                        .unwrap();
+                    }
+                }
+                let result = resolve_assemblies_root_only(
+                    &obj_assets(&obj.join("project.assets.json")),
+                    &root.join("dotnet"),
+                    &Unobserved::Harness.msbuild_observer(),
+                )
+                .expect("resolve_assemblies_root_only");
+                assert_eq!(
+                    result.project_ref_tfms.keys().collect::<Vec<_>>(),
+                    vec![&q],
+                    "a symlinked {link}, decoy {decoy}"
+                );
+            }
+        }
+    }
+
+    /// A project directory reached through a symlink keeps the real
+    /// directory as its base: NuGet drops the references of a restore made
+    /// through the link (`restore.rs`), so recorded paths come from a restore
+    /// of the real directory and are relative to it. `ws/P` links to
+    /// `vault/P`, whose assets record `../Q/Q.fsproj`: that is
+    /// `vault/Q/Q.fsproj`, not the `ws/Q/Q.fsproj` beside the link.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_project_directory_reads_paths_from_its_real_directory() {
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let pkgs = root.join("pkgs");
+        fs::create_dir_all(&pkgs).unwrap();
+        let real_q = root.join("vault/Q/Q.fsproj");
+        touch(&real_q);
+        touch(&root.join("ws/Q/Q.fsproj"));
+        touch(&root.join("vault/P/P.fsproj"));
+        write_assets(
+            &root.join("vault/P/obj/project.assets.json"),
+            "net10.0",
+            &pkgs,
+            &[],
+            &["../Q/Q.fsproj"],
+            None,
+        );
+        std::os::unix::fs::symlink(root.join("vault/P"), root.join("ws/P")).unwrap();
+        let result = resolve_assemblies_root_only(
+            &obj_assets(&root.join("ws/P/obj/project.assets.json")),
+            &root.join("dotnet"),
+            &Unobserved::Harness.msbuild_observer(),
+        )
+        .expect("resolve_assemblies_root_only");
+        assert_eq!(
+            result.project_ref_tfms.keys().collect::<Vec<_>>(),
+            vec![&real_q]
+        );
+    }
+
+    /// An on-demand restore writes the assets file outside the project, whose
+    /// directory is still the base: never the assets file's surroundings, where
+    /// another project may stand at the same relative path.
+    #[test]
+    fn recorded_project_paths_do_not_depend_on_where_the_assets_file_is() {
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let pkgs = root.join("pkgs");
+        fs::create_dir_all(&pkgs).unwrap();
+        let q = root.join("ws/Q/Q.fsproj");
+        touch(&q);
+        touch(&root.join("ws/P/P.fsproj"));
+        touch(&root.join("Q/Q.fsproj"));
+        let path = root.join("scratch/restore/project.assets.json");
+        write_assets(&path, "net10.0", &pkgs, &[], &["../Q/Q.fsproj"], None);
+        let result = resolve_assemblies_root_only(
+            &AssetsFile {
+                path,
+                project_dir: root.join("ws/P"),
+            },
+            &root.join("dotnet"),
+            &Unobserved::Harness.msbuild_observer(),
+        )
+        .expect("resolve_assemblies_root_only");
+        assert_eq!(result.project_ref_tfms.keys().collect::<Vec<_>>(), vec![&q]);
     }
 
     #[test]
@@ -819,9 +972,9 @@ mod tests {
         );
         // dotnet_root has no net6.0 pack (simulating a newer SDK).
         let result = resolve_assemblies_root_only(
-            &root.join("A/obj/project.assets.json"),
+            &obj_assets(&root.join("A/obj/project.assets.json")),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve_assemblies_root_only");
         assert!(
@@ -865,9 +1018,9 @@ mod tests {
         );
         // dotnet_root has no packs, so resolution must come from B's package folder.
         let result = resolve_assemblies(
-            &root.join("A/obj/project.assets.json"),
+            &obj_assets(&root.join("A/obj/project.assets.json")),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve_assemblies");
         assert!(
@@ -913,9 +1066,9 @@ mod tests {
         );
 
         let result = resolve_assemblies(
-            &root.join("A/obj/project.assets.json"),
+            &obj_assets(&root.join("A/obj/project.assets.json")),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve_assemblies");
 
@@ -977,9 +1130,9 @@ mod tests {
         fs::write(&assets_path, json).unwrap();
 
         let result = resolve_assemblies(
-            &assets_path,
+            &obj_assets(&assets_path),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .unwrap();
         assert_eq!(
@@ -1009,9 +1162,9 @@ mod tests {
         );
 
         match resolve_assemblies(
-            &root.join("A/obj/project.assets.json"),
+            &obj_assets(&root.join("A/obj/project.assets.json")),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         ) {
             Err(ProjectAssetsError::MissingTransitiveAssets { project_path }) => {
                 assert_eq!(
@@ -1058,9 +1211,9 @@ mod tests {
         // Sanity: the eager walker still errors here, matching the test above.
         assert!(matches!(
             resolve_assemblies(
-                &assets,
+                &obj_assets(&assets),
                 &root.join("dotnet"),
-                &borzoi_msbuild::observed::Observer::new()
+                &Unobserved::Harness.msbuild_observer()
             ),
             Err(ProjectAssetsError::MissingTransitiveAssets { .. })
         ));
@@ -1069,9 +1222,9 @@ mod tests {
         // Project-ref targets are recorded (when they exist on disk) but never
         // descended into.
         let resolved = resolve_assemblies_root_only(
-            &assets,
+            &obj_assets(&assets),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("root-only succeeds despite missing transitive assets");
         assert!(
@@ -1108,7 +1261,7 @@ mod tests {
         let map = resolve_transitive_project_tfms(
             &proj_a,
             "net10.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve singleton closure");
         assert_eq!(
@@ -1153,7 +1306,7 @@ mod tests {
         let map = resolve_transitive_project_tfms(
             &proj_a,
             "net10.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve A→B closure");
         // Path keys mirror `transitive_project_tfms`: top is the exact
@@ -1219,7 +1372,7 @@ mod tests {
         let map = resolve_transitive_project_tfms(
             &proj_a,
             "net10.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve A→B→C closure");
         let expected_b = proj_a.parent().unwrap().join("../B/B.fsproj");
@@ -1274,7 +1427,7 @@ mod tests {
         let map = resolve_transitive_project_tfms(
             &proj_a,
             "net10.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve A→B (multi-TFM B) closure");
         let expected_b = proj_a.parent().unwrap().join("../B/B.fsproj");
@@ -1316,7 +1469,7 @@ mod tests {
         match resolve_transitive_project_tfms(
             &proj_a,
             "net10.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         ) {
             Err(ProjectAssetsError::Io { path, source }) => {
                 let expected = root.join("A/../B/obj/project.assets.json");
@@ -1343,7 +1496,7 @@ mod tests {
         match resolve_transitive_project_tfms(
             &proj_a,
             "net10.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         ) {
             Err(ProjectAssetsError::Io { path, source }) => {
                 assert_eq!(path, root.join("A/obj/project.assets.json"));
@@ -1440,7 +1593,7 @@ mod tests {
         let map = resolve_transitive_project_tfms(
             &proj_a,
             "net8.0-windows",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve A→B→C closure with platform-suffix mix");
         let expected_b = proj_a.parent().unwrap().join("../B/B.fsproj");

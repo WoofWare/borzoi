@@ -1,8 +1,8 @@
 //! Types of abstract slots alone: what F# makes of the type, what it compiles
-//! each slot to, and how a slot is written.
+//! each slot to, and how a slot and its parameters are written.
 //!
 //! A cell of every table here is an F# text, which FCS and our parser must
-//! read alike, and which the lowering turns into a tree or refuses. Four
+//! read alike, and which the lowering turns into a tree or refuses. Six
 //! things are held.
 //!
 //! * **What a slot is** ([`SIGNATURES`]). F# compiles a slot by how its type
@@ -16,6 +16,11 @@
 //! * **What it is written with** ([`SLOT`]). Every slot one or two spellings
 //!   away from a plain one, over what F#'s grammar admits in each part of it, is
 //!   kept whole or declined for what it holds ([`super::head`]).
+//! * **What its parameters are written with** ([`PARAMETER`]). The same of a
+//!   parameter: its name, its `?`, its attributes and its type, over what stands
+//!   before and after it.
+//! * **What no slot's parameters may be** ([`REFUSED`]). What F# refuses of them
+//!   at every version, whatever a name in the text is, the tree refuses.
 //! * **What the type is** ([`TYPES`]). Whole definitions, where one may stand
 //!   and with the attributes and names that change what F# makes of it, print as
 //!   programs that check as they do.
@@ -30,7 +35,8 @@ use super::check::check_standalone_errors;
 use super::check_level::{Check, SourceKind, check};
 use super::head::Reading::{Declined, Kept};
 use super::head::{Part, Reading, hold, printings_check};
-use super::members::{all_check, clean, compiled, printing_checks_as, report, tree_of};
+use super::lower::lower_file_strict;
+use super::members::{all_check, clean, compiled, printing_checks_as, reading, report, tree_of};
 use crate::common::par_map;
 
 /// A slot's type as spelled, how many arguments each of its groups has, and
@@ -83,6 +89,24 @@ const SIGNATURES: &[(&str, &[usize], &str)] = &[
         "M:M(int|(string*int))",
     ),
     ("int * string -> (int -> int)", &[2], "M:M(int,string)"),
+    ("a : int -> int", &[1], "M:M(int)"),
+    ("a : int * string -> int", &[2], "M:M(int,string)"),
+    ("int * b : string -> int", &[2], "M:M(int,string)"),
+    ("a : (int * string) -> int", &[1], "M:M((int*string))"),
+    ("a : (int -> string) -> int", &[1], "M:M(int->string)"),
+    ("a : int -> b : string -> int", &[1, 1], "M:M(int|string)"),
+    ("a : unit -> int", &[1], "M:M"),
+    (
+        "?a : int -> int",
+        &[1],
+        "M:M(Microsoft.FSharp.Core.FSharpOption<int>)",
+    ),
+    (
+        "?a : (int * string) -> int",
+        &[1],
+        "M:M((Microsoft.FSharp.Core.FSharpOption<int*string>))",
+    ),
+    ("?a : unit -> int", &[1], "M:M"),
 ];
 
 /// A type of one slot, to which a text's is added.
@@ -206,7 +230,7 @@ const SLOT: [Part; 6] = {
     const STATIC: Reading = Declined("abstract slot: static");
     const TYPARS: Reading = Declined("abstract slot: type parameters");
     const TARGET: Reading = Declined("attribute target");
-    const PARAMETER: Reading = Declined("abstract slot: named, optional or attributed parameter");
+    const RESULT: Reading = Declined("abstract slot: named or attributed result");
     const CONSTRAINTS: Reading = Declined("abstract slot: constraints");
     const ACCESSORS: Reading = Declined("abstract slot: accessors");
     [
@@ -257,17 +281,14 @@ const SLOT: [Part; 6] = {
             (" : int * 'a -> int -> int[]", Kept),
             (" : int -> (int -> int)", Kept),
             (" : (int * int) -> (int * int)", Kept),
-            (" : a: int -> int", PARAMETER),
-            (" : a: int * b: int -> int", PARAMETER),
-            (" : ?a: int -> int", PARAMETER),
-            (" : [<System.ParamArray>] a: int[] -> int", PARAMETER),
-            (
-                " : [<System.Diagnostics.CodeAnalysis.NotNull>] int",
-                PARAMETER,
-            ),
+            (" : a: int -> int", Kept),
+            (" : a: int * b: int -> int", Kept),
+            (" : ?a: int -> int", Kept),
+            (" : [<System.ParamArray>] a: int[] -> int", Kept),
+            (" : [<System.Diagnostics.CodeAnalysis.NotNull>] int", RESULT),
             (
                 " : int -> [<System.Diagnostics.CodeAnalysis.NotNull>] int",
-                PARAMETER,
+                RESULT,
             ),
             (" : 'a -> int when 'a : equality", CONSTRAINTS),
             (" : #seq<int> -> int", Declined("type: other")),
@@ -288,6 +309,163 @@ const SLOT: [Part; 6] = {
 #[test]
 fn a_slot_is_kept_whole_or_declined_for_what_it_holds() {
     hold(&SLOT, types_of);
+}
+
+// ---- how a parameter is written ----
+
+/// The parts of a parameter in the order they are written, those of FCS's
+/// grammar (`topAppType`, `pars.fsy`), after the parameters before it and
+/// before the ones after it.
+const PARAMETER: [Part; 5] = {
+    const RESULT: Reading = Declined("abstract slot: named or attributed result");
+    [
+        &[
+            ("", Kept),
+            ("int * ", Kept),
+            ("b : int * ", Kept),
+            ("?b : int * ", Kept),
+            (
+                "[<System.Diagnostics.CodeAnalysis.NotNull>] b : string * ",
+                Kept,
+            ),
+            ("b : int * int * ", Kept),
+            ("int -> ", Kept),
+            ("b : int -> ", Kept),
+            ("b : int * int -> ", Kept),
+        ],
+        &[
+            ("", Kept),
+            ("[<System.Diagnostics.CodeAnalysis.NotNull>] ", Kept),
+            (
+                "[<System.Diagnostics.CodeAnalysis.NotNull>]\n        ",
+                Kept,
+            ),
+            (
+                "[<System.Diagnostics.CodeAnalysis.NotNull; System.Runtime.InteropServices.In>] ",
+                Kept,
+            ),
+            (
+                "[<System.Diagnostics.CodeAnalysis.NotNull>] [<System.Runtime.InteropServices.In>] ",
+                Kept,
+            ),
+            (
+                "[<System.Runtime.InteropServices.Optional; System.Runtime.InteropServices.DefaultParameterValue 3>] ",
+                Kept,
+            ),
+            (
+                "[<System.Diagnostics.CodeAnalysis.NotNullIfNotNull(\"b\")>] ",
+                Kept,
+            ),
+            (
+                "[<System.Diagnostics.CodeAnalysis.NotNullIfNotNull \"b\">] ",
+                Kept,
+            ),
+            ("[<System.ParamArray>] ", Kept),
+            ("[<Struct>] ", Kept),
+            (
+                "[<param: System.Diagnostics.CodeAnalysis.NotNull>] ",
+                Declined("attribute target"),
+            ),
+        ],
+        &[
+            ("a : ", Kept),
+            ("", Kept),
+            ("a: ", Kept),
+            ("a:", Kept),
+            ("``a`` : ", Kept),
+            ("``a b`` : ", Kept),
+            ("``a.b`` : ", Kept),
+            ("``type`` : ", Kept),
+            ("``global`` : ", Kept),
+            ("op_Addition : ", Kept),
+            ("``+`` : ", Declined("name: not an identifier")),
+            ("``_`` : ", Declined("name: not an identifier")),
+            ("?a : ", Kept),
+            ("?a:", Kept),
+            ("? a : ", Kept),
+            ("?``a`` : ", Kept),
+            ("?``type`` : ", Kept),
+        ],
+        &[
+            ("int", Kept),
+            ("(int)", Kept),
+            ("(int * string)", Kept),
+            ("(int -> int)", Kept),
+            ("(int -> int) list", Kept),
+            ("unit", Kept),
+            ("'c", Kept),
+            ("_", Kept),
+            ("int option", Kept),
+            ("int[]", Kept),
+            ("System.Collections.Generic.List<int>", Kept),
+            ("#seq<int>", Declined("type: other")),
+        ],
+        &[
+            (" -> int", Kept),
+            (" * int -> int", Kept),
+            (" * c : int -> int", Kept),
+            (" * ?c : int -> int", Kept),
+            (" -> int -> int", Kept),
+            (" -> c : int -> int", Kept),
+            (" -> (int -> int)", Kept),
+            (" -> int * int", Kept),
+            (
+                " -> [<System.Diagnostics.CodeAnalysis.NotNull>] string",
+                RESULT,
+            ),
+        ],
+    ]
+};
+
+/// Every parameter one or two spellings of [`PARAMETER`] away from a plain one
+/// is kept whole or declined for what it holds ([`hold`]).
+#[test]
+fn a_parameter_is_kept_whole_or_declined_for_what_it_holds() {
+    hold(&PARAMETER, |params| {
+        let slots: Vec<String> = params.iter().map(|p| format!("abstract M : {p}")).collect();
+        types_of(&slots.iter().collect::<Vec<_>>())
+    });
+}
+
+/// A slot's type F# refuses at every version for its parameters, F#'s number
+/// for it, and what the lowering, whose tree refuses it, says.
+const REFUSED: &[(&str, i32, &str)] = &[
+    ("a : int * a : int -> int", 3550, NAMED_TWICE),
+    ("a : int * ?a : string -> int", 3550, NAMED_TWICE),
+    ("a : int * ``a`` : int -> int", 3550, NAMED_TWICE),
+    ("a : int -> a : int -> int", 3550, NAMED_TWICE),
+    ("?a : int -> int -> int", 440, OPTIONAL),
+    ("int -> ?a : int -> int", 440, OPTIONAL),
+    ("int -> int * ?a : int -> int", 440, OPTIONAL),
+    ("int -> int -> ?a : int -> int", 440, OPTIONAL),
+    (
+        "[<System.Obsolete>] int -> int",
+        640,
+        "abstract slot: attributed parameter with no name",
+    ),
+    (
+        "int -> a : int",
+        641,
+        "abstract slot: named or attributed result",
+    ),
+    ("a : int", 641, "abstract slot: named or attributed result"),
+];
+
+const NAMED_TWICE: &str = "abstract slot: a parameter's name twice";
+const OPTIONAL: &str = "abstract slot: an optional parameter among groups";
+
+/// F# at `V` refuses each of [`REFUSED`], and so does the tree.
+fn refused_at<V: Version>() {
+    let failures = par_map(REFUSED.len(), |i| {
+        let (signature, code, why) = REFUSED[i];
+        let text = format!("type I =\n    abstract M : {signature}\n");
+        let errors = check_standalone_errors(&text, V::LANGUAGE);
+        let codes: Vec<i32> = errors.iter().map(|(_, code, _)| *code as i32).collect();
+        let lowered = lower_file_strict::<V>(&reading(&text, V::LANGUAGE)).map_err(|why| why.0);
+        (!codes.contains(&code) || lowered.as_ref().err() != Some(&why))
+            .then(|| format!("{codes:?}, {lowered:?}: {text}"))
+    });
+    report(failures.into_iter().flatten().collect());
 }
 
 // ---- what the type is ----
@@ -315,6 +493,20 @@ const TYPES: &[&str] = &[
     "type I =\n    abstract M : (int * string) -> int\nlet f (i : I) t = i.M t + i.M (1, \"\") + i.M ((1, \"\"))\n",
     "type I =\n    abstract M : unit -> int\nlet f (i : I) = i.M ()\nlet g (i : I) = i.M\n",
     "type I =\n    abstract M : int * 'a -> 'a\nlet f (i : I) = i.M (1, 2), i.M (1, \"\")\n",
+    // Slots a call may name the arguments of, or leave one out of.
+    "type I =\n    abstract M : a : int * b : string -> int\nlet f (i : I) = i.M (1, \"\") + i.M (b = \"\", a = 1) + i.M (1, b = \"\")\n",
+    "type I =\n    abstract M : a : int * ?b : int -> int\nlet f (i : I) = i.M 1 + i.M (1, 2) + i.M (b = 1, a = 2)\n",
+    "type I =\n    abstract M : ?a : (int * string) -> int\nlet f (i : I) t = i.M () + i.M t + i.M ((1, \"\"))\n",
+    "type I =\n    abstract M : a : (int * string) -> int\nlet f (i : I) t = i.M t + i.M (1, \"\") + i.M (a = t)\n",
+    "type I =\n    abstract M : a : int -> b : int -> int\nlet f (i : I) = i.M 1 2 + i.M (1) (2)\n",
+    "type I =\n    abstract M : a : int * [<System.ParamArray>] rest : int[] -> int\nlet f (i : I) = i.M 1 + i.M (1, 2, 3) + i.M (1, [| 2 |])\n",
+    "open System.Runtime.InteropServices\ntype I =\n    abstract M : [<Optional; DefaultParameterValue 3>] a : int -> int\nlet f (i : I) = i.M () + i.M 1\n",
+    "open System.Runtime.CompilerServices\ntype I =\n    abstract M : a : int * [<CallerMemberName>] ?b : string * [<CallerLineNumber>] ?c : int -> int\nlet f (i : I) = i.M 1 + i.M (1, \"\")\n",
+    "type I =\n    abstract M : a : int * ?b : int -> int\n    abstract M : a : string * ?c : int -> int\nlet f (i : I) = i.M 1 + i.M \"\" + i.M (1, b = 2) + i.M (\"\", c = 2)\n",
+    // As a RestEase client is written.
+    "open System.Diagnostics.CodeAnalysis\ntype IGitea =\n    [<System.Obsolete \"admin/cron\">]\n    abstract AdminCronList : [<NotNullIfNotNull \"page\">] page : int * [<NotNullIfNotNull \"limit\">] limit : int * ?ct : System.Threading.CancellationToken -> int list System.Threading.Tasks.Task\n",
+    // Implemented, where an optional argument is an option.
+    "type I =\n    abstract M : a : int * ?b : int -> int\ntype T =\n    { X : int }\n    interface I with\n        member this.M (a, b) = a + Option.defaultValue 0 b\nlet o = { new I with member this.M (c, d) = c }\n",
 ];
 
 /// Each of [`TYPES`]' printings checks as the file does.
@@ -361,8 +553,9 @@ fn a_type_of_slots_f_sharp_refuses_prints_as_one_it_refuses() {
 }
 
 /// At `V`, each signature lowers to its groups, and FCS's checker accepts its
-/// text and its printing, and each file's.
+/// text and its printing, and each file's; and it refuses each of [`REFUSED`].
 fn slots_at<V: Version>() {
+    refused_at::<V>();
     let of_signatures = par_map(SIGNATURES.len(), |i| {
         let (signature, groups, _) = SIGNATURES[i];
         let text = signature_text(signature);
@@ -370,8 +563,8 @@ fn slots_at<V: Version>() {
         let [_, slot] = slots_of(&tree) else {
             panic!("not two slots: {tree:?}")
         };
-        let found: Vec<usize> = slot.params.iter().map(|g| g.as_slice().len()).collect();
-        assert_eq!(found, groups, "{text}");
+        let found = slot.params.groups().iter().map(|g| g.as_slice().len());
+        assert_eq!(found.collect::<Vec<_>>(), groups, "{text}");
         let printed = print_impl_file(&tree);
         [text, printed]
     });

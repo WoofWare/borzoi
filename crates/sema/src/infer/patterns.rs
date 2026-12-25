@@ -278,67 +278,6 @@ impl<'a> Gen<'a> {
         true
     }
 
-    /// Whether relating the pattern type `pt` to the scrutinee `sv` would get
-    /// ahead of a relation FCS, which checks in source order, applied before
-    /// the pattern and inference has not:
-    ///
-    /// - an equality is already in the table ([`Self::eq`]), and so is every
-    ///   relation to an expected type, decided where FCS decides it
-    ///   ([`Self::decide`]), and every member access, decided at its dot
-    ///   (`(o.Length, match o with "a" -> …)` declined `o.Length` there);
-    /// - a parameter's slot and its binder variable, one variable in FCS, are
-    ///   related under a snapshot, rolled back after, and the pattern
-    ///   contradicts them if that, or relating `pt` after it, fails.
-    pub(super) fn pattern_preempts_earlier_relation(
-        &mut self,
-        scope: &Scope,
-        sv: TyVid,
-        pt: Ty,
-    ) -> bool {
-        // A parameter's private slot and its binder variable are one variable
-        // in FCS ([`Self::slot_binder_reunify`]), so what a condition fixed on
-        // the slot (`if x then (match x with 1 -> …)`) FCS applied before the
-        // pattern too. A binder with no variable yet has had no use the
-        // scrutinee could read.
-        let eqs: Vec<(Ty, Ty)> = scope
-            .params
-            .iter()
-            .filter_map(|&(def, slot)| {
-                self.binders
-                    .var(def)
-                    .map(|dv| (self.solver.tys.var(slot), self.solver.tys.var(dv)))
-            })
-            .collect();
-        let mut scrutinee_roots: HashSet<TyVid> = HashSet::default();
-        collect_var_roots(
-            self.solver.tys,
-            self.solver.table.resolve(self.solver.tys.var(sv)),
-            &mut scrutinee_roots,
-        );
-        if eqs.is_empty() {
-            return false;
-        }
-        // Earlier relations that already conflict among themselves are ones
-        // FCS resolved by their order, which this replay does not follow, so
-        // what the pattern meets is unknown: that declines too.
-        let snapshot = self.solver.table.snapshot();
-        let mut contradicts = false;
-        for (a, b) in eqs {
-            if self.solver.table.unify_atomic(a, b).is_err() {
-                contradicts = true;
-                break;
-            }
-        }
-        contradicts = contradicts
-            || self
-                .solver
-                .table
-                .unify_atomic(self.solver.tys.var(sv), pt)
-                .is_err();
-        self.solver.table.rollback_to(snapshot);
-        contradicts
-    }
-
     /// The pattern of the case the resolver reads at `at` ([`FileFacts::case_at`]),
     /// over `arg`: `None` for a case written alone. A nullary case takes no
     /// argument; a case of one field takes a pattern of it; a case of several
@@ -381,14 +320,11 @@ impl<'a> Gen<'a> {
 
     /// Generate a read pattern's type, registering each name for `site`.
     ///
-    /// A name is typed by its site's variable: a parameter's private slot
-    /// (see [`Self::param_var`]), or, for a `let`, its binder variable. An
-    /// annotated name is grounded to its annotation — the binder↔annotation
-    /// relation holds even on ill-typed code, so the annotation wins at the
-    /// binder. For a parameter that grounds both the slot and the binder,
-    /// eagerly: the annotation's `Eq` then lands before any constraint from
-    /// the body, so a contradicting use fails and rolls back instead of
-    /// retyping the parameter.
+    /// A name is typed by its binder variable. An annotated name is grounded
+    /// to its annotation — the binder↔annotation relation holds even on
+    /// ill-typed code, so the annotation wins at the binder. For a parameter
+    /// the annotation's `Eq` lands before any constraint from the body, so a
+    /// contradicting use fails and rolls back instead of retyping it.
     pub(super) fn gen_pattern(
         &mut self,
         scope: &mut Scope,
@@ -405,8 +341,6 @@ impl<'a> Gen<'a> {
                 let v = self.register_binder(scope, *def, site);
                 self.eq(scope, self.solver.tys.var(v), t, Own::var(v));
                 if site == BinderSite::Param {
-                    let dv = self.def_var(*def);
-                    self.eq(scope, self.solver.tys.var(dv), t, Own::var(dv));
                     // An annotation mentioning an implicitly scoped type
                     // variable ([`Self::open_head_typars`]) fixes the
                     // parameter's structure but not its type, which the body
@@ -461,10 +395,11 @@ impl<'a> Gen<'a> {
     }
 
     /// The variable a named binder's type is read from at `site`, registering
-    /// the binder as that site requires. A parameter gets a fresh private slot,
-    /// recorded for condition typing and the slot=binder reunification, and is
-    /// published from that slot ([`Self::finish`]). A local is published only if no emission
-    /// barrier discards it ([`Emissions::local`]).
+    /// the binder as that site requires: its own variable
+    /// ([`Self::def_var`]). A parameter is registered as one, and is
+    /// published only where its function's type is ([`Self::finish`]). A
+    /// local is published only if no emission barrier discards it
+    /// ([`Emissions::local`]).
     fn register_binder(&mut self, scope: &mut Scope, def: DefId, site: BinderSite) -> TyVid {
         match site {
             BinderSite::Param => {
@@ -472,12 +407,10 @@ impl<'a> Gen<'a> {
                 // that it is older than anything the body makes: once the
                 // prefix ends, no equality the body generates binds it
                 // ([`Gen::eq`]).
-                self.def_var(def);
-                let slot = self.solver.table.fresh();
-                self.binders.register_param(def, slot);
-                scope.params.push((def, slot));
+                let dv = self.def_var(def);
+                self.binders.register_param(def);
                 scope.binding_params.push(def);
-                slot
+                dv
             }
             BinderSite::Local => {
                 self.out.local(def);

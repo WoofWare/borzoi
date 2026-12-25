@@ -1,12 +1,15 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all print_roundtrip::corpus:: -- --ignored
+src/Compiler/AbstractIL/ILMetadataHeaps.fs	same
+src/Compiler/Facilities/DiagnosticOptions.fs	same
 src/Compiler/Service/ServiceConstants.fs	same
 src/Compiler/Utilities/RidHelpers.fs	same
 src/Compiler/Utilities/XmlAdapters.fs	same
 src/Compiler/Utilities/ildiag.fs	same
 src/Compiler/Utilities/rational.fs	same
 src/FSharp.Compiler.LanguageServer/FSharpLanguageServerConfig.fs	same
+src/FSharp.Core/eventmodule.fs	same
 src/Microsoft.FSharp.Compiler/Program.fs	same
 tests/EndToEndBuildTests/BasicProvider/BasicProvider.Tests/Program.fs	same
 tests/EndToEndBuildTests/ComboProvider/ComboProvider.Tests/Program.fs	same
@@ -15,6 +18,7 @@ tests/EndToEndBuildTests/DesignTimeProviderPackaging/PlainLib/Library.fs	same
 tests/EndToEndBuildTests/DesignTimeProviderPackaging/Provider/Library.fs	same
 tests/EndToEndBuildTests/DesignTimeProviderPackaging/RedirectLib/Library.fs	same
 tests/EndToEndBuildTests/MultithreadedTasks/check.fsx	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/checked/UncheckedDefaultOf01.fs	same
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/checked/checked01.fs	same
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/checked/unchecked01.fs	same
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/checked/unrecogarg.fs	same
@@ -26,6 +30,8 @@ tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/dumpAllCommandLineOptio
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/dumpAllCommandLineOptions/dummy.fsx	same
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/flaterrors/E_MultiLine04.fs	same
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/gccerrors/gccerrors01.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/noframework/noframework01.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/noframework/noframework02.fs	same
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/nologo/dummy.fsx	same
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_01.fs	same
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_02.fs	same
@@ -49,14 +55,26 @@ tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/times/error_02.fs	same
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/times/error_03.fs	same
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/tokenize/tokenize01.fs	same
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/tokenize/tokenize02.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/nowarn_readonlystruct.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/nowarn_with_warnaserror01.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/nowarn_with_warnaserror02.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/nowarn_with_warnaserror03.fs	differ warnings(+FS0040)
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/warn40.fs	same
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/warn_level0.fs	differ warnings(-FS3520)
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/warn_level1.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/warn_level2.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/warn_level3.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/warn_level4.fs	same
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warnon/warnon01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/Basic/InternalizedIFaces02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/AttributeUsage/CLIMutableAttribute01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/Basic/EnsureValidCustomAttributeBlob.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/Basic/ParamArrayAttrUsage.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/CompilingToALibrary01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/CompilingToAModule01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/E_oninvalidlanguageelement001.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/E_twofiles_002a.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/E_twofiles_002b.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/W_NoEntryPointInLastModuleInsideMultipleNamespace.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/W_NoEntryPointModuleInNamespace.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/W_NoEntryPointMultipleModules.fs	same
@@ -64,8 +82,13 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/behavior001.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/entrypointandFSI02.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/entrypointfunctionnotmain001.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/inamodule001.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/noarguments001.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/oneargument001.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/twofiles_001a.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/twofiles_001b.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/Events/Basic/Regression02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/Events/Basic/Regression02b.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/ActiveRecognizer.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/AddMessageProperty.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/CatchWOTypecheck01.fs	same
@@ -73,8 +96,10 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionD
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/GeneratedTypeNameNoClash01.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/LegalExceptionNames.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/PatternMatch_SampleCodeFromSpec01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/ReflectionAPI.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ImportDeclarations/OpenNestedModule01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ImportDeclarations/openDU.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ImportDeclarations/openSystem01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/ActivePatternBindings/SanityCheck.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/ActivePatternBindings/parameterizedActivePattern.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/ActivePatternBindings/partialActivePattern.fs	same
@@ -87,8 +112,17 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBinding
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/RecursiveBindingGroup.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/W_DoBindingsNotUnit01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/W_DoBindingsNotUnit02.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/ExplicitTypeParameters/W_TypeParamsWhenNotNeeded.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/TypeFunctions/typeofAsArgument.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/TypeFunctions/typeofBasic001.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/TypeFunctions/typeof_anonymous_01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/Properties01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/instMembers-DU.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/staticMembers-DU.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/staticMembers-Records.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/typeMethodsCurrable.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/refLibsHaveNamedParams.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/InferenceForLambdaArgs.fs	differ warnings(-FS3886)
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/MethodOverloadUnambiguous.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/AutoOpen01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/AutoOpen03.fs	same
@@ -101,6 +135,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/ModuleAbbreviationWithModule01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/ModuleSuffix02.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/ModuleSuffix03Lib.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/ModuleSuffix04.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/ModuleWithExpression01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/ModuleWithExpression02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/Module_internal01.fs	same
@@ -163,14 +198,19 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressi
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/Type-relatedExpressions/E_rigidtypeannotation02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/Type-relatedExpressions/RigidTypeAnnotation_null01.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/Type-relatedExpressions/rigidtypeannotation01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ComputationExpressions/BuilderViaExtMethods.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ComputationExpressions/Capacity01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ComputationExpressions/MinMaxValuesInLoop01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ComputationExpressions/MinMaxValuesInLoop02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ComputationExpressions/NonClassWorkflow01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ObjectExpressions/GenericTypeAnnotations01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/FunctionAsTopLevelLet01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/FunctionWithinTopLevelLet01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/FunctionsDefinedOutsideQuery01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/MatchInQuery01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/MatchInQuery02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/OperatorsOverRecords01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/OperatorsOverTuples01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/WhereRequiresParens01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/YieldOrSelect01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/RangeExpressions/FloatingPointRangeExp01.fs	same
@@ -194,7 +234,13 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/Tup
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/TupleExpressions/Tuples01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/TupleExpressions/Tuples02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/QuoteUtils.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/NullArgChecks.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/QuotationRegressions02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/ReflectedDefExtMember01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/VarIsMutable01a.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/VarIsMutable01b.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/VarIsMutable01c.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/SyntacticSugar/Slices01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test27.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test09.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test18.fs	same
@@ -205,6 +251,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingCompari
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/EqualOnTuples01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Equality01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Exceptions.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Generated_Record.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Hashing01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Lists.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Options.fsx	same
@@ -214,6 +261,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingCompari
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/Prelude.fs	differ warnings(+FS3370)
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/Generalization/E_DynamicTypeTestOverFreeArg01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/Generalization/GenGroup01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/MethodApplicationResolution/MultiExtensionMethods01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/AutoOpen/Module01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/AutoOpen/type_abbreviation01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/Misc/RecordInference01.fs	same
@@ -223,13 +271,17 @@ tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolut
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnRecordVsUnion2.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnUnionWithCaseOfSameName.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/RecursiveSafetyAnalysis/RecursiveValueDeclarations01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ResolvingApplicationExpressions/ComplexExpression01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/CheckWarningsWhenVariablesInstantiatedToInt.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/CheckWarningsWhenVariablesInstantiatedToString.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/IgnoreUnitParameters.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/W_GenericConstrained01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/HashLight/IndentationWithComputationExpression01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/OffsideExceptions/InfixTokenPlusOne.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/MemberDeclarations/dummy.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/ValueRestriction/TypeInferenceVariable01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/TypeExtensions/basic/ExtendWithOperator01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/TypeExtensions/basic/UnqualifiedName.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/andPattern01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/andPattern02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/andPattern03.fs	same
@@ -243,13 +295,16 @@ tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/As/asPattern02.
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/ConsList/OutsideMatch01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/ConsList/consPattern01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/DynamicTypeTest/ArrayTypeTest01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/DynamicTypeTest/E_DynamicTest01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/DynamicTypeTest/E_DynamicTest02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/DynamicTypeTest/Regression02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/DynamicTypeTest/TwoAtOnce01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/DynamicTypeTest/W_RedundantPattern01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/DynamicTypeTest/dynamicTypeTest01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/DynamicTypeTest/dynamicTypeTest04.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/DynamicTypeTest/genericType01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/E_CounterExample01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/NoCounterExampleTryWith01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/W_whenGuards01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/patterns01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/patterns02.fs	same
@@ -272,6 +327,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/PartialAc
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/RecursiveActivePats.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns03.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns07.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns08.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/discUnion01.fs	same
@@ -285,7 +341,9 @@ tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/CodeGenR
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/E_constPattern01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/E_namedLiberal01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/ValueCapture01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/ValueCapture02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/W_BindCapitalIdent.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/W_Incomplete01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns04.fs	same
@@ -332,6 +390,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/W_Incompl
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/W_RedundantPattern01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/W_RedundantPattern02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/tuples01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/tuples02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern04.fs	same
@@ -357,11 +416,18 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/FieldBindingA
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/FieldBindingAfterWith01b.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/FullyQualify01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/ImplicitEquals01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/LongIdentifiers01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/Member01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/MutableFields_SampleFromSpec02.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/NoClashMemberIFaceMember.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/RecordCloning01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/RecordCloning02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/RecordCloning03.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/SampleFromSpec01.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/SampleFromSpec03.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/Scoping04.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning03.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/Syntax01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/TypeInference01.fs	same
@@ -372,18 +438,24 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/DispatchSlot_E
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/DispatchSlot_GetHashCode.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/EqualAndBoxing01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/Interface_IComparable.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/Member01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/NamedFields01.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/Parenthesis01.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/Parenthesis02.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/Recursive01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/SampleFromSpec01.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/UnionCaseProduction01.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/UnionCasesProduction01.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/UnionsNotNull02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/UnitsOfMeasure/Diagnostics/W_UnitOfMeasureCodeLessGeneric01.fsx	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/AssemblyBoundary/lib04.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/AsyncExpressionStepping/AsyncExpressionSteppingTest1.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/AsyncExpressionStepping/AsyncExpressionSteppingTest2.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/AsyncExpressionStepping/AsyncExpressionSteppingTest3.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/AsyncExpressionStepping/AsyncExpressionSteppingTest4.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/AsyncExpressionStepping/AsyncExpressionSteppingTest5.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/AsyncExpressionStepping/AsyncExpressionSteppingTest6.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/CCtorDUWithMember/CCtorDUWithMember01a.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/CCtorDUWithMember/CCtorDUWithMember02a.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/CCtorDUWithMember/CCtorDUWithMember03a.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/CCtorDUWithMember/CCtorDUWithMember04a.fs	same
@@ -400,6 +472,8 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/ComputedCollections/Int32RangeLis
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ComputedCollections/UInt64RangeArrays.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ComputedCollections/UInt64RangeLists.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/DebugPointsOnStack/DebugPointInOperandPosition.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/DirectDelegates/DelegateILMethod.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/DirectDelegates/DelegateKnownFunction.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachOnArray01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachOnList01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachOnString01.fs	same
@@ -416,6 +490,7 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachRangeStepUInt64.fs
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachRangeStepUIntPtr.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForLoop01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForLoop02.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForLoop03.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/NoIEnumerable01.fsx	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/NoIEnumerable02.fsx	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/NoIEnumerable03.fsx	same
@@ -463,6 +538,8 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Hash09.fsx	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Hash10.fsx	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Hash11.fsx	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Hash12.fsx	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/NativeIntComparison.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/VoidPtrComparison.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/InequalityComparison/InequalityComparison01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/InequalityComparison/InequalityComparison02.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/InequalityComparison/InequalityComparison03.fs	same
@@ -485,6 +562,7 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/GeneralizationOnUnions01.fs	
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/IfThenElse01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/Int64.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/LetIfThenElse01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/Lock01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/ModuleWithExpression01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/NoBoxingOnDispose01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/PreserveSig.fs	same
@@ -516,6 +594,7 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch06.fs	
 tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch07.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch08.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch09.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/CodeGenHelper.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/FunctionArity01.fs	differ uses definitions binders exprs
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/LocalTypeFunctionInIf.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction01.fs	same
@@ -553,6 +632,7 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction22f.fs	
 tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction22g.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction22h.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/Verify13043.fs	differ uses
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TryCatch/TryWithExplicitGuard.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple02.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple03.fs	same
@@ -561,6 +641,7 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple05.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple06.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple07.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple08.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/TupleElimination.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/TupleMonster.fs	same
 tests/FSharp.Compiler.ComponentTests/Globalization/RightToLeft.fs	same
 tests/FSharp.Compiler.ComponentTests/Globalization/Surrogates.fs	same
@@ -576,13 +657,16 @@ tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/nested_module_in_namespace.fsx	same
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/recursive_nested_module.fsx	same
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/type_alias_primitives.fsx	same
+tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/type_augmentation.fsx	same
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/union_with_function_type.fs	same
+tests/FSharp.Compiler.ComponentTests/TypeChecks/Shadowing/LinqCount.fsx	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/CompilerOptions/fsc/flaterrors/E_MultiLine04.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/CompilerOptions/fsc/optimize/E_optimizeOMinus.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/CompilerOptions/fsc/optimize/E_optimizeOPlus.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/CompilerOptions/fsc/optimize/optimize01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/ObjectConstructors/WarningforLessGenericthanIndicated.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/ComVisible01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/PublicPrivateInternal01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_AnonModule01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_LastFileDllCantBeAnona.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_LastFileDllCantBeAnonb.fs	same
@@ -601,6 +685,8 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/embeddedString002.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/embeddedString003.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/embeddedString004.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/escapeCharsInComments001.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/escapeCharsInComments002.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/ocamlstyle001.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/ocamlstyle002.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/ocamlstyle_nested001.fs	same
@@ -640,22 +726,34 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/TripleQuoteStringInFSI01.fsx	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/TripleQuoteStringInFSI02.fsx	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/UnicodeString03.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/VerbatimString01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/SymbolicKeywords/GreaterThanClosedCurly01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/SymbolicKeywords/GreaterThanClosedCurly02.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/SymbolicKeywords/GreaterThanClosedCurly03.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/SymbolicKeywords/GreaterThanClosedParenthesis01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/SymbolicKeywords/GreaterThanClosedSquare02.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/SymbolicOperators/GreaterThanDotParen01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Whitespace/WhiteSpace01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/Basic/ByExample/BasicCheck01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/Basic/OffsideExceptions/Offside01a.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/Basic/OffsideExceptions/Offside01b.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/HashLight/CastOperators01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/HashLight/default_in_fsi01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/HashLight/default_in_fsi02.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/HighPrecedenceApplication/BasicCheck02.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/LexicalAnalysisOfTypeApplications/ComplexTypeApp01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/CustomExceptions01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/DisposeOnSprintfA.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/LazyValues03.fsx	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/LazyValues03NetFx4.fsx	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/ToStringOnCollections.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/UnitsOfMeasuresGenericSignature01.fsx	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/UnitsOfMeasuresGenericSignature02.fsx	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/VariantTypes01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Signatures/SignatureConformance/Literal01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/CheckingSyntacticTypes/StructConstraint01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/CheckingSyntacticTypes/StructConstraint02.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/LogicalPropertiesOfTypes/BaseTypes_Tuple1.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/TypeParameterDefinitions/BasicTypeParam01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_FailwithRedundantArgs.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_FailwithfRedundantArgs.fs	same
@@ -672,6 +770,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/async/Incomplet
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/async/MissingIgnore.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/async/MissingReturnBangForLoop01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/async/MissingReturnBangForLoop02.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/DefaultReferences.fsx	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/DefinesCompiled.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/DefinesInteractive.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/E_ErrorRanges01.fs	same
@@ -681,14 +780,24 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/Loa
 tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/LoadOrderOfExecution1.fsx	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/ReferenceFullPathGenTest.fsx	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/lib.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Libraries/Core/NativeInterop/stackalloc/negativesize01.fs	differ warnings(+FS0009)
 tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/FileWithSameNameDiffExt.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/Global01.fs	printing-errors FS0039
 tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/Parsing01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/Parsing02.fs	same
 tests/benchmarks/FSharp.Benchmarks.Common/Categories.fs	same
+tests/fsharp/HandleExpects.fs	same
+tests/fsharp/core/controlChamenos/test.fsx	same
 tests/fsharp/core/fileorder/libfile1.fs	same
 tests/fsharp/core/fsi-reload/a1.fs	same
 tests/fsharp/core/fsi-reload/b1.fs	same
+tests/fsharp/core/large/conditionals/LargeConditionals-200.fs	same
 tests/fsharp/core/large/lists/LargeList-500.fs	same
+tests/fsharp/core/large/matches/LargeMatches-200.fs	same
+tests/fsharp/core/large/matches/LargeMatches-maxtested.fs	same
+tests/fsharp/core/large/sequential/LargeSequential-500.fs	same
+tests/fsharp/core/large/sequential/LargeSequential-maxtested.fs	same
+tests/fsharp/core/letrec-mutrec/test.fs	same
 tests/fsharp/core/load-script/1.fsx	same
 tests/fsharp/core/load-script/FlagCheck.fs	same
 tests/fsharp/core/load-script/FlagCheck.fsx	same
@@ -791,19 +900,26 @@ tests/fsharp/core/topinit/flag_deterministic_init9.fs	same
 tests/fsharp/core/topinit/generate.fsx	same
 tests/fsharp/core/unicode/kanji-unicode-utf8-nosig-codepage-65001.fs	same
 tests/fsharp/core/unicode/kanji-unicode-utf8-withsig-codepage-65001.fs	same
+tests/fsharp/core/verify/xmlverify.fs	same
+tests/fsharp/optimize/analyses/sizes.fs	same
+tests/fsharp/optimize/analyses/tailcalls.fs	differ uses
 tests/fsharp/regression/literal-value-bug-1/test.fs	same
 tests/fsharp/typecheck/sigs/neg107-pre.fsx	same
 tests/fsharp/typecheck/sigs/neg42.fs	same
+tests/fsharp/typecheck/sigs/neg_issue_3752.fs	same
 tests/fsharp/typecheck/sigs/pos06.fs	same
 tests/fsharp/typecheck/sigs/pos1281.fs	same
 tests/fsharp/typecheck/sigs/pos18.fs	printing-errors FS0039
 tests/fsharp/typecheck/sigs/pos19.fs	printing-errors FS0039
+tests/fsharp/typecheck/sigs/pos21.fs	same
 tests/fsharp/typecheck/sigs/pos25.fs	same
 tests/fsharp/typecheck/sigs/pos26.fs	same
 tests/fsharp/typecheck/sigs/pos27.fs	same
 tests/fsharp/typecheck/sigs/pos29.fs	same
+tests/fsharp/typecheck/sigs/pos31.fs	same
 tests/fsharp/typecheck/sigs/pos3294.fs	same
 tests/fsharp/typecheck/sigs/pos33.fs	same
+tests/fsharp/typecheck/sigs/pos38.fs	same
 tests/fsharp/typecheck/sigs/pos41.fs	same
 tests/service/data/SyntaxTree/Binding/ColonBeforeReturnTypeIsPartOfTrivia.fs	same
 tests/service/data/SyntaxTree/Binding/ConditionalDirectiveAroundInlineKeyword.fs	same
@@ -928,6 +1044,7 @@ tests/service/data/SyntaxTree/Type/Module Same Indentation 01.fs	same
 tests/service/data/SyntaxTree/Type/Module With Semicolon Delimiter 01.fs	same
 tests/service/data/SyntaxTree/Type/One Line With Semicolons 01.fs	same
 tests/service/data/SyntaxTree/Type/Record - Mutable 05.fs	same
+tests/service/data/SyntaxTree/Type/SynTypeDefnWithRecordContainsTheRangeOfTheWithKeyword.fs	same
 tests/service/data/SyntaxTree/Type/SynTypeDefnWithUnionContainsTheRangeOfTheEqualsSign.fs	same
 tests/service/data/SyntaxTree/Type/SynTypeDefnWithXmlDocContainsTheRangeOfTheTypeKeyword.fs	same
 tests/service/data/SyntaxTree/Type/SynTypeFunHasRangeOfArrow.fs	same
@@ -936,6 +1053,7 @@ tests/service/data/SyntaxTree/Type/Union - Field 01.fs	same
 tests/service/data/SyntaxTree/Type/Union 01.fs	same
 tests/service/data/SyntaxTree/Type/Union 02.fs	same
 tests/service/data/SyntaxTree/Type/Union 08.fs	same
+tests/service/data/SyntaxTree/Type/With 04.fs	same
 tests/service/data/SyntaxTree/UnionCase/MultipleSynUnionCasesHaveBarRange.fs	same
 tests/service/data/SyntaxTree/UnionCase/SingleSynUnionCaseHasBarRange.fs	same
 tests/service/data/SyntaxTree/UnionCase/SingleSynUnionCaseWithoutBar.fs	same
@@ -947,4 +1065,6 @@ tests/service/data/samename/folder1/a.fs	same
 tests/service/data/samename/folder2/a.fs	same
 vsintegration/ProjectTemplates/ConsoleProject/Template/Program.fs	same
 vsintegration/src/FSharp.Editor/Common/Constants.fs	differ warnings(-FS3520)
+vsintegration/src/FSharp.Editor/Completion/PathCompletionUtilities.fs	same
 vsintegration/src/FSharp.LanguageService/LanguageServiceConstants.fs	differ warnings(-FS3520)
+vsintegration/tests/FSharp.Editor.IntegrationTests/TestData/Debugging/SequencePointIssues.fs	same

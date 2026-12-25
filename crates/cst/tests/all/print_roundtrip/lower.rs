@@ -22,17 +22,18 @@
 
 use borzoi_print::names::{
     EntityName, EntityPath, ExceptionName, Ident, IdentError, InfixOperator, LongIdent, Operator,
-    PrefixOperator, TyparName, UnionCaseName, ValueName, VarName,
+    PrefixOperator, TyparName, UnionCaseName, ValueName, VarName, is_active_pattern_spelling,
 };
 use borzoi_print::tree::{
-    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
-    Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn,
-    Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings,
-    LinearPat, ListBody, ListComp, LocalBindings, MatchClause, Member, MemberParams,
-    ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName,
-    NestedModule, ParamGroup, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections,
-    StaticMember, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang,
-    UseBinding, UseName,
+    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, Binding,
+    BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, DeclRefusal,
+    ExceptionDefn, Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile,
+    InstanceMember, InterfaceImpl, LetBang, LetBindings, LinearPat, ListBody, ListComp,
+    LocalBindings, MatchClause, Member, MemberDefn, MemberParams, ModuleBindings, ModuleBody,
+    ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedModule, NamedType, Namespace, NamespaceName,
+    NestedModule, ParamGroup, ParamLabel, Params, Pat, PatRefusal, Range, RecDecls, RecordField,
+    Sections, SelfId, SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn,
+    TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -449,7 +450,11 @@ fn decl<V: Version>(d: &NormalisedDecl, in_rec: bool) -> L<ModuleDecl<V>> {
             name: ident(name)?,
             target: long_ident(long_id)?,
         }),
-        NormalisedDecl::Types(defns) => Ok(ModuleDecl::Types(vec1(defns, type_defn)?)),
+        NormalisedDecl::Types(defns) => match defns.as_slice() {
+            [d] if is_extension(d) => type_extension(d).map(ModuleDecl::Extension),
+            defns if defns.iter().any(is_extension) => decline("type extension: in a group"),
+            _ => Ok(ModuleDecl::Types(vec1(defns, type_defn)?)),
+        },
         NormalisedDecl::Exception(exn) => {
             if !exn.attributes.is_empty()
                 || exn.access.is_some()
@@ -470,9 +475,66 @@ fn decl<V: Version>(d: &NormalisedDecl, in_rec: bool) -> L<ModuleDecl<V>> {
     }
 }
 
+/// Whether `d` is `type T with …`.
+fn is_extension(d: &NormalisedTypeDefn) -> bool {
+    matches!(
+        d.repr,
+        NormalisedTypeRepr::ObjectModel {
+            kind: NormalisedTypeDefnKind::Augmentation,
+            ..
+        }
+    )
+}
+
+fn type_extension<V: Version>(d: &NormalisedTypeDefn) -> L<TypeExtension<V>> {
+    // Every field by name, so that one the normalised AST gains is one this
+    // must read or decline.
+    let NormalisedTypeDefn {
+        attributes,
+        access,
+        long_id,
+        head_type,
+        typars,
+        typar_form: _,
+        constraints,
+        implicit_ctor,
+        repr: _,
+        members,
+    } = d;
+    if head_type.is_some() {
+        return decline("type extension of a tuple type");
+    }
+    // F# takes an access and reads nothing off it, and refuses attributes
+    // (FS3246).
+    if access.is_some() {
+        return decline("type extension: access");
+    }
+    if !attributes.is_empty() {
+        return decline("type extension: attributes");
+    }
+    if !constraints.is_empty() {
+        return decline("type parameter constraints");
+    }
+    if let Some(ctor) = implicit_ctor {
+        return Err(member_kind(ctor));
+    }
+    // The keyword and the quoted name are one in the normalised tree (#1641),
+    // and F# keeps them apart.
+    if long_id.first().is_some_and(|name| name == "global") {
+        return decline("type extension: `global` in its type's name");
+    }
+    let members = members.iter().map(member).collect::<L<Vec<_>>>()?;
+    TypeExtension::new(
+        long_ident(long_id)?,
+        typars.iter().map(typar_decl).collect::<L<_>>()?,
+        Vec1::from_vec(members).ok_or(Decline("type extension: no members"))?,
+    )
+    .map_err(refused)
+}
+
 fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
     if d.head_type.is_some() {
-        return decline("type extension of a tuple type");
+        return decline("type definition named by a type");
     }
     if !d.constraints.is_empty() {
         return decline("type parameter constraints");
@@ -481,15 +543,8 @@ fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
         return Err(member_kind(ctor));
     }
     let members = match (&d.repr, d.members.first()) {
-        (
-            NormalisedTypeRepr::ObjectModel {
-                kind: NormalisedTypeDefnKind::Augmentation,
-                ..
-            },
-            Some(_),
-        ) => return Err(TYPE_EXTENSION),
         (NormalisedTypeRepr::Record { .. } | NormalisedTypeRepr::Union { .. }, _) => {
-            d.members.iter().map(member).collect::<L<Vec<_>>>()?
+            d.members.iter().map(type_member).collect::<L<Vec<_>>>()?
         }
         (_, Some(first)) => return Err(member_kind(first)),
         (_, None) => Vec::new(),
@@ -558,19 +613,94 @@ fn record_field<V: Version>(f: &NormalisedRecordDeclItem) -> L<RecordField<V>> {
     })
 }
 
-/// A member of a record or a union.
+/// What a record or a union holds after its fields or cases.
+fn type_member<V: Version>(m: &NormalisedMember) -> L<TypeMember<V>> {
+    let NormalisedMember::Interface {
+        interface_type,
+        members,
+    } = m
+    else {
+        return member(m).map(TypeMember::Member);
+    };
+    // F# checks `interface I with`, of no members, against the slots of `I`, and
+    // reads it beside the type's other implementations; `interface I` it does
+    // neither with.
+    if members.as_ref().is_some_and(Vec::is_empty) {
+        return decline("interface implementation: `with` and no members");
+    }
+    interface_impl(interface_type, members.iter().flatten()).map(TypeMember::Interface)
+}
+
+/// `of` implemented by `members`.
+fn interface_impl<'a, V: Version>(
+    of: &NormalisedType,
+    members: impl Iterator<Item = &'a NormalisedMember>,
+) -> L<InterfaceImpl<V>> {
+    Ok(InterfaceImpl {
+        interface: named_type(of)?.ok_or(Decline("interface implementation: of no named type"))?,
+        members: members
+            .map(|m| match member(m)? {
+                Member::Instance(member) => Ok(member),
+                Member::Static(_) => decline("interface implementation: static member"),
+            })
+            .collect::<L<_>>()?,
+    })
+}
+
+/// `t`, if it is a name, applied to types or not.
+fn named_type(t: &NormalisedType) -> L<Option<NamedType>> {
+    Ok(match ty(t)? {
+        Type::Name(name) => Some(NamedType {
+            name,
+            args: Vec::new(),
+        }),
+        Type::App { head, args } => Some(NamedType {
+            name: head,
+            args: args.into_vec(),
+        }),
+        _ => None,
+    })
+}
+
+/// A member of a type or an extension.
 fn member<V: Version>(m: &NormalisedMember) -> L<Member<V>> {
-    match m {
-        NormalisedMember::Member(b)
-            if b.leading_keyword == NormalisedLeadingKeyword::StaticMember =>
-        {
-            static_member(b).map(Member::Static)
-        }
-        _ => Err(member_kind(m)),
+    use NormalisedLeadingKeyword as K;
+    let NormalisedMember::Member(b) = m else {
+        return Err(member_kind(m));
+    };
+    let is_static = match b.leading_keyword {
+        K::StaticMember => true,
+        K::Member => false,
+        _ => return Err(member_kind(m)),
+    };
+    let (path, member) = member_defn(b)?;
+    match path {
+        [] if is_static => Ok(Member::Static(member)),
+        [name] if !is_static => Ok(Member::Instance(InstanceMember {
+            self_id: self_id(name)?,
+            member,
+        })),
+        _ => decline("member: dotted name"),
     }
 }
 
-fn static_member<V: Version>(b: &NormalisedBinding) -> L<StaticMember<V>> {
+/// `this` in `member this.M`.
+fn self_id<V: Version>(name: &str) -> L<SelfId<V>> {
+    if name == "_" {
+        return V::SingleUnderscorePattern::WITNESS
+            .map(SelfId::Underscore)
+            .ok_or(Decline("member: `_.` before its version"));
+    }
+    if name == "global" {
+        // The keyword and the quoted name are one in the normalised tree
+        // (#1641), and F# keeps them apart.
+        return decline("member: `global` as a self identifier");
+    }
+    ident(name).map(SelfId::Name)
+}
+
+/// A member but for its leading keyword, and what its name has before it.
+fn member_defn<V: Version>(b: &NormalisedBinding) -> L<(&[String], MemberDefn<V>)> {
     // Every field by name, so that one the normalised AST gains is one this
     // must read or decline.
     let NormalisedBinding {
@@ -585,36 +715,35 @@ fn static_member<V: Version>(b: &NormalisedBinding) -> L<StaticMember<V>> {
         expr: body,
     } = b;
     if *is_inline {
-        return decline("static member: inline");
+        return decline("member: inline");
     }
     if access.is_some() {
-        return decline("static member: access");
+        return decline("member: access");
     }
-    // No text parses to a static member with either of these.
+    // No text parses to a member with either of these: `self_id` is a
+    // constructor's, `new () as this`.
     if *is_mutable || self_id.is_some() {
-        return decline("static member: mutable or self identifier");
+        return decline("member: mutable or a constructor's self identifier");
     }
-    let (name, args) = match head {
-        NormalisedPat::Named(name) => (name, [].as_slice()),
+    let (path, args) = match head {
+        NormalisedPat::Named(name) => (std::slice::from_ref(name), [].as_slice()),
         NormalisedPat::LongIdent {
             head,
             typars,
             args: NormalisedArgPats::Pats(args),
         } => {
             if typars.is_some() {
-                return decline("static member: type parameters");
+                return decline("member: type parameters");
             }
-            let [name] = head.as_slice() else {
-                return decline("static member: dotted name");
-            };
-            (name, args.as_slice())
+            (head.as_slice(), args.as_slice())
         }
-        _ => return decline("static member: named arguments or no name"),
+        _ => return decline("member: named arguments or no name"),
     };
+    let (name, before) = path.split_last().ok_or(Decline("name: empty path"))?;
     // A quoted name an operator is spelled as, ``` ``?`` ```, counts with the
     // operator: the normalised AST holds both alike.
     let name = Ident::new(name).map_err(|why| match why {
-        IdentError::OperatorLike => Decline("static member: named by an operator"),
+        IdentError::OperatorLike => Decline("member: named by an operator"),
         _ => NOT_AN_IDENTIFIER,
     })?;
     let groups = args.iter().map(param_group).collect::<L<Vec<_>>>()?;
@@ -626,19 +755,20 @@ fn static_member<V: Version>(b: &NormalisedBinding) -> L<StaticMember<V>> {
         (Some(_), body) => panic!("an annotated member's body is not annotated: {body:?}"),
         (None, body) => (None, body),
     };
-    Ok(StaticMember {
+    let member = MemberDefn {
         attributes: attributes_of(attributes)?,
         name,
         params: MemberParams::new(groups).map_err(|(why, _)| pat_refused(why))?,
         return_type,
         body: expr(body)?,
-    })
+    };
+    Ok((before, member))
 }
 
 /// What the lowering declines of a member's argument `p as (x)`: F# makes up
 /// the name of that parameter, and names the parameter of `p as x`, which is
 /// how the tree prints a variable after `as`, `x`.
-pub const MEMBER_ALIAS: Decline = Decline("static member: an argument's alias in parentheses");
+pub const MEMBER_ALIAS: Decline = Decline("member: an argument's alias in parentheses");
 
 /// One argument of a member.
 fn argument<V: Version>(p: &NormalisedPat) -> L<Pat<V>> {
@@ -673,9 +803,6 @@ fn param_group<V: Version>(p: &NormalisedPat) -> L<ParamGroup<V>> {
     };
     vec1(args, argument).map(ParamGroup::Args)
 }
-
-/// Why `type T with …` has no tree, whatever its members.
-const TYPE_EXTENSION: Decline = Decline("type extension");
 
 /// Why a type definition holding `m` has no tree: the kind of member `m` is.
 /// Of a definition's members the first is the one whose kind it is dropped
@@ -774,27 +901,30 @@ fn abstract_slot<V: Version>(m: &NormalisedMember) -> L<AbstractSlot<V>> {
         params.push(slot_group(arg)?);
         rest = ret;
     }
+    if let NormalisedType::SignatureParameter { .. } = rest {
+        return decline("abstract slot: named or attributed result");
+    }
     Ok(AbstractSlot {
         attributes: attributes_of(attributes)?,
         name,
-        params,
+        params: SlotParams::new(params).map_err(refused)?,
         ty: slot_type(rest)?,
     })
 }
 
 /// One group of a slot's arguments.
-fn slot_group(t: &NormalisedType) -> L<Vec1<Type>> {
+fn slot_group<V: Version>(t: &NormalisedType) -> L<Vec1<SlotParam<V>>> {
     let NormalisedType::Tuple {
         is_struct: false,
         path,
     } = t
     else {
-        return Ok(Vec1::new(slot_type(t)?, Vec::new()));
+        return Ok(Vec1::new(slot_param(t)?, Vec::new()));
     };
     let mut args = Vec::new();
     for (i, segment) in path.iter().enumerate() {
         match (i % 2, segment) {
-            (0, NormalisedTupleSegment::Type(t)) => args.push(slot_type(t)?),
+            (0, NormalisedTupleSegment::Type(t)) => args.push(slot_param(t)?),
             (1, NormalisedTupleSegment::Star) => {}
             _ => return decline("type: measure tuple"),
         }
@@ -802,12 +932,37 @@ fn slot_group(t: &NormalisedType) -> L<Vec1<Type>> {
     Vec1::from_vec(args).ok_or(Decline("type: tuple arity"))
 }
 
+/// One of a slot's arguments.
+fn slot_param<V: Version>(t: &NormalisedType) -> L<SlotParam<V>> {
+    let NormalisedType::SignatureParameter {
+        attributes,
+        is_optional,
+        id,
+        used_type,
+    } = t
+    else {
+        return Ok(SlotParam {
+            label: None,
+            ty: slot_type(t)?,
+        });
+    };
+    // F# refuses the attributes of one with no name (FS0640).
+    let Some(id) = id else {
+        return decline("abstract slot: attributed parameter with no name");
+    };
+    Ok(SlotParam {
+        label: Some(ParamLabel {
+            attributes: attributes_of(attributes)?,
+            is_optional: *is_optional,
+            name: ident(id)?,
+        }),
+        ty: slot_type(used_type)?,
+    })
+}
+
 /// The type of a slot's argument, or of what it gives.
 fn slot_type(t: &NormalisedType) -> L<Type> {
     match t {
-        NormalisedType::SignatureParameter { .. } => {
-            decline("abstract slot: named, optional or attributed parameter")
-        }
         NormalisedType::WithGlobalConstraints { .. } => decline("abstract slot: constraints"),
         t => ty(t),
     }
@@ -820,7 +975,7 @@ fn slot_type(t: &NormalisedType) -> L<Type> {
 fn object_model(kind: NormalisedTypeDefnKind, members: &[NormalisedMember]) -> Option<Decline> {
     use NormalisedTypeDefnKind as K;
     match kind {
-        K::Augmentation => Some(TYPE_EXTENSION),
+        K::Augmentation => unreachable!("`type_extension` reads it"),
         K::Class => Some(Decline("type: class … end")),
         K::Struct => Some(Decline("type: struct … end")),
         K::Interface => Some(Decline("type: interface … end")),
@@ -848,6 +1003,10 @@ fn refused(r: DeclRefusal) -> Decline {
         DeclRefusal::UnusedTypar(_) => "type: an abbreviation's unused type parameter",
         DeclRefusal::DuplicateField(_) => "type: a field twice",
         DeclRefusal::DuplicateCase(_) => "type: a union case twice",
+        DeclRefusal::DuplicateInterface(_) => "type: an interface twice",
+        DeclRefusal::InterfaceAtTwoTypes(_) => "type: an interface at two types",
+        DeclRefusal::DuplicateParameter(_) => "abstract slot: a parameter's name twice",
+        DeclRefusal::OptionalInCurried(_) => "abstract slot: an optional parameter among groups",
         DeclRefusal::CaseNamedTags => "type: a union case named Tags",
         DeclRefusal::FieldNamedAsGenerated(_) => "type: a field named as an unnamed one",
         DeclRefusal::AnonymousType => "type: `_` in a declaration",
@@ -1020,8 +1179,8 @@ fn attributes_of<V: Version>(lists: &[Vec<NormalisedAttribute>]) -> L<Vec<Attrib
             Ok(Attribute {
                 name: long_ident(&a.type_name)?,
                 args: match argument_list(&a.arg) {
-                    Some(elements) => AttributeArgs::List(args(elements)?),
-                    None => AttributeArgs::Value(expr(&a.arg)?),
+                    Some(elements) => ConstructorArgs::List(args(elements)?),
+                    None => ConstructorArgs::Value(expr(&a.arg)?),
                 },
             })
         })
@@ -1065,8 +1224,15 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
             [single] if Ident::new(single).is_err() => {
                 Expr::OpValue(Operator::new(single).map_err(|_| Decline("operator name"))?)
             }
+            // FCS parses a name as `SynExpr.Ident`. The names it parses as a
+            // path of one are an active pattern's, `(|X|_|)`, and `global`,
+            // which is no name.
+            [single] if !is_active_pattern_spelling(single) => {
+                return decline("expr: `global`");
+            }
             _ => Expr::Name(long_ident(path)?),
         },
+        N::OptionalLongIdent(_) => return decline("expr: `?x` that names no argument"),
         N::Tuple {
             is_struct: false,
             elements,
@@ -1141,15 +1307,31 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
         N::DotGet {
             expr: e,
             long_dot_id,
+        } => members_of(receiver(e)?, long_dot_id)?,
+        N::TypeApp { expr: e, type_args } => type_application(e, type_args)?,
+        N::DotIndexedGet { object, index } => index_get(object, index)?,
+        N::New {
+            is_protected: false,
+            ty: of,
+            arg,
+        } => new(of, arg)?,
+        N::ObjExpr {
+            ty: of,
+            arg,
+            bindings,
+            members,
+            extra_impls,
         } => {
-            let mut acc = expr(e)?;
-            for field in long_dot_id {
-                acc = Expr::FieldGet {
-                    expr: Box::new(acc),
-                    field: ident(field)?,
-                };
+            if arg.is_some() {
+                return decline("object expression: of a class");
             }
-            acc
+            if !bindings.is_empty() {
+                return decline("object expression: a binding for a member");
+            }
+            if !extra_impls.is_empty() {
+                return decline("object expression: of several interfaces");
+            }
+            Expr::Object(Box::new(interface_impl(of, members.iter())?))
         }
         N::IfThenElse {
             condition,
@@ -1320,18 +1502,104 @@ fn copied<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
 
 /// What an annotation annotates, `e` in `e : t`.
 ///
-/// One in parentheses is refused where it is a name or an operator's value,
-/// which the printer writes bare: F#'s checker finds the name of `nameof (x :
+/// One in parentheses is refused where it is a name, an operator's value, or a
+/// type application or a member of one, which the printer writes bare: F#'s checker finds the name of `nameof (x :
 /// t)` and none in `nameof ((x) : t)`, and the parse is all the oracle sees of
 /// that. The parentheses `( * )` is spelled with ([`is_star`]) are not such.
 fn annotated<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
     let read = expr(e)?;
     if matches!(e, NormalisedExpr::Paren(inner) if !is_star(inner))
-        && matches!(read, Expr::Name(_) | Expr::OpValue(_))
+        && (matches!(read, Expr::Name(_) | Expr::OpValue(_)) || read.starts_with_type_app())
     {
         return decline("expr: annotation of a parenthesised name");
     }
     Ok(read)
+}
+
+/// What a member is read of, `e` in `e.f`.
+///
+/// One in parentheses is refused where it starts with a type application,
+/// which the printer writes bare: `(c.M<int>).f` is of the function `c.M<int>`
+/// is as a value, and `c.M<int>.f` of a method, and the parse is all the oracle
+/// sees of that.
+fn receiver<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
+    let read = expr(e)?;
+    if matches!(e, NormalisedExpr::Paren(_)) && read.starts_with_type_app() {
+        return decline("expr: member of a parenthesised type application");
+    }
+    Ok(read)
+}
+
+/// `e.a.b…`
+fn members_of<V: Version>(e: Expr<V>, path: &[String]) -> L<Expr<V>> {
+    path.iter().try_fold(e, |acc, field| {
+        Ok(Expr::FieldGet {
+            expr: Box::new(acc),
+            field: ident(field)?,
+        })
+    })
+}
+
+/// `head<args>`
+fn type_application<V: Version>(head: &NormalisedExpr, args: &[NormalisedType]) -> L<Expr<V>> {
+    let head = match head {
+        NormalisedExpr::DotGet {
+            expr: e,
+            long_dot_id,
+        } => {
+            let (last, before) = long_dot_id
+                .split_last()
+                .ok_or(Decline("name: empty path"))?;
+            TypeAppHead::Member {
+                expr: Box::new(members_of(receiver(e)?, before)?),
+                name: ident(last)?,
+            }
+        }
+        NormalisedExpr::Ident(_) | NormalisedExpr::LongIdent(_) => match expr::<V>(head)? {
+            Expr::Name(name) => TypeAppHead::Name(name),
+            _ => return decline("expr: type arguments of no name"),
+        },
+        _ => return decline("expr: type arguments of no name"),
+    };
+    Ok(Expr::TypeApp {
+        head,
+        args: Vec1::from_vec(args.iter().map(ty).collect::<L<Vec<_>>>()?)
+            .ok_or(Decline("expr: no type arguments"))?,
+    })
+}
+
+/// `object.[index]`, where F#'s checker reads `index` as one index, or a range
+/// of them. Bare, it reads a tuple's elements as an index each, and `x = e` as
+/// an argument named `x` where the index is a member's; in parentheses, either
+/// is one index. A range's bound is one value however it is written, as it is
+/// passed in an option.
+fn index_get<V: Version>(object: &NormalisedExpr, index: &NormalisedExpr) -> L<Expr<V>> {
+    if let NormalisedExpr::IndexRange { lower, upper } = index {
+        let bound = |bound: &Option<Box<NormalisedExpr>>| -> L<Option<Box<Expr<V>>>> {
+            bound.as_deref().map(|e| expr(e).map(Box::new)).transpose()
+        };
+        return Ok(Expr::Slice {
+            expr: Box::new(expr(object)?),
+            from: bound(lower)?,
+            to: bound(upper)?,
+        });
+    }
+    if matches!(
+        index,
+        NormalisedExpr::Tuple {
+            is_struct: false,
+            ..
+        }
+    ) {
+        return decline("expr: several indices");
+    }
+    if named_argument(index).is_some() {
+        return decline("expr: a named index");
+    }
+    Ok(Expr::Index {
+        expr: Box::new(expr(object)?),
+        index: Box::new(expr(index)?),
+    })
 }
 
 /// `func` written before `arg`: a computation expression when `arg` is its
@@ -1346,9 +1614,9 @@ fn juxtaposition<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<E
     }
 }
 
-/// `func` applied to `arg`, read as F#'s checker reads an argument: in
-/// parentheses, a tuple's elements are an argument list, and so is a single
-/// named argument; anything else, however many parentheses it is in, is one
+/// `func` applied to `arg`, read as F#'s checker reads an argument: `()` is an
+/// empty argument list; in parentheses, a tuple's elements are an argument
+/// list, and so is a single named argument; anything else, however many parentheses it is in, is one
 /// argument passed whole.
 ///
 /// A head in parentheses is refused where it is [`written_bare`]: the
@@ -1360,11 +1628,6 @@ fn application<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Exp
         && let Some(why) = written_bare(&head)
     {
         return Err(why);
-    }
-    if is_parenthesised_unit(arg) {
-        // `f ()` and `f (())` call a method with no argument and with `()`;
-        // the tree's unit argument is the first.
-        return decline("expr: a parenthesised unit argument");
     }
     let func = Box::new(head);
     Ok(match argument_list(arg) {
@@ -1379,11 +1642,22 @@ fn application<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Exp
     })
 }
 
+/// `new of arg`, its argument read as an [`application`]'s is.
+fn new<V: Version>(of: &NormalisedType, arg: &NormalisedExpr) -> L<Expr<V>> {
+    Ok(Expr::New {
+        ty: named_type(of)?.ok_or(Decline("expr: new of no named type"))?,
+        args: Box::new(match argument_list(arg) {
+            Some(elements) => ConstructorArgs::List(args(elements)?),
+            None => ConstructorArgs::Value(expr(arg)?),
+        }),
+    })
+}
+
 /// Why `head` is declined as an application's head in parentheses, if the
 /// printer writes it there without any.
 fn written_bare<V: Version>(head: &Expr<V>) -> Option<Decline> {
     match head {
-        Expr::Name(_) | Expr::FieldGet { .. } => {
+        Expr::Name(_) | Expr::FieldGet { .. } | Expr::TypeApp { .. } => {
             Some(Decline("expr: application of a parenthesised name"))
         }
         Expr::App { .. }
@@ -1396,22 +1670,14 @@ fn written_bare<V: Version>(head: &Expr<V>) -> Option<Decline> {
     }
 }
 
-/// Whether `arg` is `(())`, `((()))`, ….
-fn is_parenthesised_unit(arg: &NormalisedExpr) -> bool {
-    let NormalisedExpr::Paren(first) = arg else {
-        return false;
-    };
-    let mut inner: &NormalisedExpr = first;
-    while let NormalisedExpr::Paren(next) = inner {
-        inner = next;
-    }
-    matches!(inner, NormalisedExpr::Const(NormalisedConst::Unit))
-}
-
-/// The elements of `arg` if F#'s checker reads it as an argument list.
+/// The elements of `arg` if F#'s checker reads it as an argument list. `()` is
+/// one of none, as F#'s parser gives an attribute written without any, and
+/// `(())` is none, however many parentheses it has.
 fn argument_list(arg: &NormalisedExpr) -> Option<&[NormalisedExpr]> {
-    let NormalisedExpr::Paren(inner) = arg else {
-        return None;
+    let inner = match arg {
+        NormalisedExpr::Const(NormalisedConst::Unit) => return Some(&[]),
+        NormalisedExpr::Paren(inner) => inner,
+        _ => return None,
     };
     match &**inner {
         NormalisedExpr::Tuple {
@@ -1423,48 +1689,69 @@ fn argument_list(arg: &NormalisedExpr) -> Option<&[NormalisedExpr]> {
     }
 }
 
-/// `x = e` with `x` a bare name: in an argument list, the argument named `x`.
-fn named_argument(e: &NormalisedExpr) -> Option<(&str, &NormalisedExpr)> {
+/// `x = e` with `x` a single name out of parentheses, as `x` and `e`: in an
+/// argument list, the argument named `x`.
+///
+/// Read as F#'s checker reads it (`IsNamedArg` in its `CheckExpressions.fs`),
+/// by the names alone: `(=) x e` and `op_Equality x e` name an argument as `x =
+/// e` does, and `?x = e` names an optional one.
+fn named_argument(e: &NormalisedExpr) -> Option<(&NormalisedExpr, &NormalisedExpr)> {
     use NormalisedExpr as N;
     let N::App {
-        is_infix: false,
-        bracket_indexer: false,
-        func,
-        arg: value,
-        ..
+        func, arg: value, ..
     } = e
     else {
         return None;
     };
     let N::App {
-        is_infix: true,
-        bracket_indexer: false,
-        func: op,
-        arg: lhs,
-        ..
+        func: op, arg: lhs, ..
     } = &**func
     else {
         return None;
     };
-    match (&**op, &**lhs) {
-        (N::LongIdent(op), N::Ident(name)) if op.as_slice() == ["="] => Some((name, value)),
-        _ => None,
-    }
+    let is_equals = match &**op {
+        N::LongIdent(op) => op.as_slice() == ["="],
+        N::Ident(op) => op == "op_Equality",
+        _ => false,
+    };
+    let is_single = match &**lhs {
+        N::Ident(_) => true,
+        N::LongIdent(path) | N::OptionalLongIdent(path) => path.len() == 1,
+        _ => false,
+    };
+    (is_equals && is_single).then_some((&**lhs, &**value))
 }
 
 /// An argument list's elements as [`Args`].
 fn args<V: Version>(elements: &[NormalisedExpr]) -> L<Args<V>> {
+    if elements.is_empty() {
+        return Ok(Args::Empty);
+    }
     let mut positional = Vec::new();
     let mut named = Vec::new();
     for e in elements {
         match named_argument(e) {
-            Some((name, value)) => named.push((ident(name)?, expr(value)?)),
+            Some((name, value)) => {
+                let (name, as_option) = match name {
+                    NormalisedExpr::Ident(name) => (name, false),
+                    NormalisedExpr::OptionalLongIdent(path) => (&path[0], true),
+                    _ => return decline("expr: an argument whose name is no identifier"),
+                };
+                named.push(NamedArg {
+                    name: ident(name)?,
+                    as_option,
+                    value: expr(value)?,
+                });
+            }
             None if named.is_empty() => positional.push(expr(e)?),
             None => return decline("expr: positional argument after a named one"),
         }
     }
     Ok(match Vec1::from_vec(named) {
-        Some(named) => Args::Named { positional, named },
+        Some(named) => Args::Named {
+            positional,
+            named: NamedArgs::new(named).map_err(|_| Decline("expr: an argument named twice"))?,
+        },
         None => Args::Positional(Vec2::from_vec(positional).ok_or(Decline("short list"))?),
     })
 }
@@ -1878,16 +2165,12 @@ fn expr_kind(e: &NormalisedExpr) -> &'static str {
         N::App { .. } => "expr: indexer application",
         N::AdjacentListApp(_) => "expr: application to an adjacent list",
         N::Dynamic { .. } => "expr: dynamic",
-        N::DotIndexedGet { .. } => "expr: dot indexed get",
         N::IndexRange { .. } => "expr: index range",
         N::IndexFromEnd { .. } => "expr: index from end",
         N::AddressOf { .. } => "expr: address of",
-        N::New { .. } => "expr: new",
-        N::ObjExpr { .. } => "expr: object expression",
         N::InferredUpcast { .. } => "expr: upcast",
         N::InferredDowncast { .. } => "expr: downcast",
         N::Fixed { .. } => "expr: fixed",
-        N::TypeApp { .. } => "expr: type application",
         N::InterpolatedString { .. } => "expr: interpolated string",
         N::MatchBang { .. } => "expr: match!",
         N::WhileBang { .. } => "expr: while!",

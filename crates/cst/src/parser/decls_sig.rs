@@ -853,17 +853,18 @@ impl<'src> Parser<'src> {
         // keyed on a leading bar like the third), so the gate and the parser stay
         // in lockstep — an over-accept routes an unparseable form into
         // `parse_member_sig`, an under-accept leaves a valid one on the error path.
+        // Two forms turn on trivia this token-only gate cannot see, so it admits
+        // them and they fail in [`Parser::parse_member_sig`]: a `&` with trivia
+        // before its `)` (`( & )`), and a `.. ..` pair with a comment between.
         match tok {
             Some(Token::Ident(_) | Token::QuotedIdent(_)) => true,
             Some(Token::LParenStarRParen) => true,
             Some(Token::LParen) => match sig.next() {
                 // Active-pattern name (`(|Foo|_|)`): `(` then a bare `|`.
                 Some(Token::Bar) => true,
-                // `( .. )`, or the range-step operator's name `( .. .. )`. The
-                // spaces-only gap between the two `..`s that the parser also
-                // requires ([`Parser::paren_op_value_len_at`]) is not visible
-                // to this token-only gate; a pair it admits with a comment
-                // between fails in [`Parser::parse_member_sig`] instead.
+                // `( .. )`, or the range-step operator's name `( .. .. )`,
+                // whose gap the parser also requires to be spaces only
+                // ([`Parser::paren_op_value_len_at`]).
                 Some(Token::DotDot) => match sig.next() {
                     Some(Token::RParen) => true,
                     Some(Token::DotDot) => matches!(sig.next(), Some(Token::RParen)),

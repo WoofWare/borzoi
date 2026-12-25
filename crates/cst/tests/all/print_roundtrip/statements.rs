@@ -24,10 +24,11 @@
 use borzoi_print::names::{Ident, InfixOperator, LongIdent, Operator, PrefixOperator, ValueName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AndBang, Args, Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, Expr, Float64,
-    ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings, ListBody,
-    ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleDecl, Pat, Range, Stmt, StmtExpr,
-    Type, UseBang, UseBinding, UseName,
+    AndBang, Args, Binding, BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs,
+    Context, Expr, Float64, ForDirection, ForSource, ImplFile, InBuilder, InCollection,
+    InstanceMember, InterfaceImpl, LetBang, LetBindings, ListBody, ListComp, LocalBindings,
+    MatchClause, MemberDefn, MemberParams, ModuleBindings, ModuleDecl, NamedType, Pat, Range,
+    SelfId, Stmt, StmtExpr, Type, TypeAppHead, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -636,8 +637,86 @@ fn every_statement_nests_in_every_body_at_the_oldest_version() {
     every_statement_nests::<V4_6>();
 }
 
+/// [`FORMS`], the name of each [`Expr`] variant, and [`form`], which of them an
+/// expression is: one missing here is a match that is not exhaustive.
+macro_rules! forms {
+    ($($variant:ident),* $(,)?) => {
+        const FORMS: &[&str] = &[$(stringify!($variant)),*];
+        fn form<V: Version>(e: &Expr<V>) -> &'static str {
+            match e {
+                $(Expr::$variant { .. } => stringify!($variant),)*
+            }
+        }
+    };
+}
+
+forms![
+    Const,
+    Null,
+    Name,
+    OpValue,
+    App,
+    MethodApp,
+    Prefix,
+    Infix,
+    Tuple,
+    List,
+    Array,
+    Record,
+    FieldGet,
+    Index,
+    Slice,
+    New,
+    Object,
+    TypeApp,
+    Set,
+    Lambda,
+    Function,
+    Match,
+    IfThenElse,
+    LetIn,
+    Sequential,
+    Typed,
+    TypeTest,
+    Upcast,
+    Downcast,
+    Cons,
+    TryWith,
+    TryFinally,
+    While,
+    For,
+    ForEach,
+    Lazy,
+    Assert,
+    Do,
+    DotLambda,
+    Computation
+];
+
+/// `{ new T with member this.M = a … }`, a member for each of `names`.
+fn object<V: Version>(names: &[&str]) -> Expr<V> {
+    let member = |member: &&str| InstanceMember {
+        self_id: SelfId::Name(ident("this")),
+        member: MemberDefn {
+            attributes: Vec::new(),
+            name: ident(member),
+            params: MemberParams::new(Vec::new()).expect("no parameter"),
+            return_type: None,
+            body: name("a"),
+        },
+    };
+    Expr::Object(Box::new(InterfaceImpl {
+        interface: NamedType {
+            name: LongIdent::single(ident("T")),
+            args: Vec::new(),
+        },
+        members: names.iter().map(member).collect(),
+    }))
+}
+
 /// One expression of each form, over plain names: each infix and each prefix
-/// operator of the generator's, and every other [`Expr`] variant.
+/// operator of the generator's, an object expression of no members and one of
+/// two, and every other [`Expr`] variant.
 fn expression_forms<V: Version>() -> Vec<Expr<V>> {
     let n = || Box::new(name::<V>("a"));
     let ty = || Type::Name(LongIdent::single(ident("T")));
@@ -677,6 +756,7 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
             func: n(),
             arg: n(),
         },
+        super::called(name("a")),
         Expr::MethodApp {
             func: n(),
             args: Args::Positional(Vec2::new(name("a"), name("b"), Vec::new())),
@@ -691,6 +771,33 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
         Expr::FieldGet {
             expr: n(),
             field: ident("f"),
+        },
+        Expr::Index {
+            expr: n(),
+            index: n(),
+        },
+        Expr::Slice {
+            expr: n(),
+            from: Some(n()),
+            to: None,
+        },
+        Expr::Slice {
+            expr: n(),
+            from: None,
+            to: None,
+        },
+        Expr::New {
+            ty: NamedType {
+                name: LongIdent::single(ident("T")),
+                args: Vec::new(),
+            },
+            args: Box::new(ConstructorArgs::List(Args::Empty)),
+        },
+        object(&[]),
+        object(&["M", "N"]),
+        Expr::TypeApp {
+            head: TypeAppHead::Name(LongIdent::single(ident("a"))),
+            args: Vec1::new(Type::Name(LongIdent::single(ident("int"))), Vec::new()),
         },
         Expr::Set {
             target: LongIdent::single(ident("a")),
@@ -831,6 +938,14 @@ fn every_expression_is_a_statement<V: Version>() -> Vec<String> {
         .into_iter()
         .flatten()
         .collect()
+}
+
+/// [`expression_forms`] holds each variant, at a version that has them all.
+#[test]
+fn every_expression_form_is_in_the_table() {
+    let table: Vec<&str> = expression_forms::<Preview>().iter().map(form).collect();
+    let missing: Vec<_> = FORMS.iter().filter(|form| !table.contains(form)).collect();
+    assert!(missing.is_empty(), "no expression of {missing:?}");
 }
 
 #[test]

@@ -498,6 +498,25 @@ pub fn well_known(project_path: &Path) -> PropertyMap {
     map
 }
 
+/// The names of the `MSBuildThisFile*` reserved properties, as
+/// `this_file_seeds` binds them: each is the current file's, so no value of
+/// one is the evaluation's.
+pub const THIS_FILE_NAMES: [&str; 6] = [
+    "MSBuildThisFile",
+    "MSBuildThisFileDirectory",
+    "MSBuildThisFileDirectoryNoRoot",
+    "MSBuildThisFileFullPath",
+    "MSBuildThisFileName",
+    "MSBuildThisFileExtension",
+];
+
+/// Whether `name`, in any casing, is one of [`THIS_FILE_NAMES`].
+pub(crate) fn is_this_file_name(name: &str) -> bool {
+    THIS_FILE_NAMES
+        .iter()
+        .any(|this_file| this_file.eq_ignore_ascii_case(name))
+}
+
 /// The `MSBuildThisFile*` reserved properties for the file at `path`, which
 /// MSBuild binds to whichever file is being walked: the project's own body,
 /// then each imported file for the duration of its import. Probed against
@@ -512,7 +531,7 @@ pub fn well_known(project_path: &Path) -> PropertyMap {
 /// escapes when it seeds them. So a file named `a%20b.props` is `a b` to
 /// `100 1 57 100MSBuildThisFileName)`, and one named `x;y.props` splits an
 /// `Include="100 1 57 100MSBuildThisFile)"` in two (probed against `dotnet msbuild`).
-pub(crate) fn this_file_seeds(path: &Path) -> [(&'static str, Escaped); 6] {
+pub(crate) fn this_file_seeds(path: &Path) -> [(&'static str, Escaped); THIS_FILE_NAMES.len()] {
     // MSBuild names an imported file by its full path, `.` and `..` resolved
     // (`Import Project="sub/../x/Imp.props"` is `…/x/Imp.props`), lexically:
     // a symlinked directory is not resolved.
@@ -1992,6 +2011,12 @@ mod tests {
     }
 
     #[test]
+    fn the_this_file_seeds_are_the_this_file_names() {
+        let seeded = this_file_seeds(Path::new("/repo/proj/Demo.fsproj")).map(|(name, _)| name);
+        assert_eq!(seeded, THIS_FILE_NAMES);
+    }
+
+    #[test]
     fn trim_start_property_function_is_supported() {
         let (out, issues) = substitute(
             "$(_Prefix)$(TargetFrameworkVersion.TrimStart('vV'))",
@@ -2473,16 +2498,17 @@ mod tests {
         let mut props = PropertyMap::new();
         props.insert("Pct", "100%");
 
-        // (`Substring` is not in our dispatch table, so it declines for an
-        // unrelated reason; the escape rule is exercised on the members we do
-        // model.)
-        for inner in ["$(Pct.ToString())20b", "$(Pct.Split('z')[0])20b"] {
+        for (inner, expected) in [
+            ("$(Pct.ToString())20b", "100%20b"),
+            ("$(Pct.Substring(3))20b", "%20b"),
+            ("$(Pct.Split('z')[0])20b", "100%20b"),
+        ] {
             let (out, issues) = substitute(inner, &props);
             assert!(
                 issues.is_empty(),
                 "{inner}: a function result's percent is inert: {issues:?}"
             );
-            assert_eq!(out, "100%20b", "{inner}");
+            assert_eq!(out, expected, "{inner}");
         }
 
         // The indexer's `Char` is raw, so it *does* compose an escape — and the

@@ -42,6 +42,19 @@ public class ObsoleteOnMethod
     public void Old() { }
 }
 
+// obsolete_on_data_members_projects_onto_each: obsolete lands on
+// `Property::obsolete` and `Field::obsolete`.
+public class ObsoleteOnData
+{
+    [Obsolete("use New")]
+    public int OldProperty => 0;
+
+    [Obsolete("gone", true)]
+    public int GoneField;
+
+    public int NewProperty => 0;
+}
+
 // projects_experimental_payload_shapes_bare: `[Experimental("…")]` →
 // (string) ctor only → diagnostic_id Some, url/message None.
 [Experimental("DIAG001")]

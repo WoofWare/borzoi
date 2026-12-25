@@ -85,6 +85,13 @@ const PROBES: &[&str] = &[
     // Rewritten by the `dotnet` host itself before MSBuild loads, so the
     // inherited value is not what the evaluation sees.
     "DOTNET_HOST_PATH",
+    // Written into the build process's environment by MSBuild's command line
+    // or the `dotnet` CLI, so neither an inherited value nor its absence is
+    // the build's.
+    "_MSBUILDTLENABLED",
+    "MSBuildLoadMicrosoftTargetsReadOnly",
+    "MSBUILDUSESERVER",
+    "DOTNET_CLI_TELEMETRY_SESSIONID",
 ];
 
 /// One differential case: a set of extra environment variables.
@@ -168,6 +175,17 @@ const CASES: &[Case] = &[
     Case {
         name: "dotnet-host-rewritten name",
         env: &[("DOTNET_HOST_PATH", "/spoof/dotnet")],
+    },
+    // The build process writes these into its own environment, so an
+    // inherited value must not be promoted.
+    Case {
+        name: "build-process-written names",
+        env: &[
+            ("_MSBUILDTLENABLED", "1"),
+            ("MSBuildLoadMicrosoftTargetsReadOnly", "false"),
+            ("MSBUILDUSESERVER", "0"),
+            ("DOTNET_CLI_TELEMETRY_SESSIONID", "spoof"),
+        ],
     },
     // ChangeWaves: unset (sentinel), set (rotation-clamped), and a
     // wrong-case spelling that Unix ignores.
@@ -439,6 +457,7 @@ const GEN_NAMES: &[&str] = &[
     "MSBUILDDISABLEFEATURESFROMVERSION",
     "msbuilddisablefeaturesfromversion",
     "DOTNET_HOST_PATH",
+    "_MSBUILDTLENABLED",
 ];
 
 /// The values a generated snapshot may bind them to. The `%XX` forms are the

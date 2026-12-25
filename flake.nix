@@ -23,7 +23,8 @@
     #
     # This rev is the dotnet/fsharp source of SDK 11.0.100's F# compiler
     # (tag v15.2.101, built in dotnet/dotnet at 297acf93). Nothing checks it
-    # against the SDKs the devshell provides, which move with `nixpkgs`. To
+    # against the SDKs the devshell provides: that one is pinned in
+    # `nix/dotnet-sdk-11.nix`, and the others move with `nixpkgs`. To
     # find the rev for an SDK, read it off the shipped compiler: the
     # informational version of `<sdk>/FSharp/FSharp.Compiler.Service.dll`
     # ends `+<sha>`, the dotnet/dotnet (VMR) commit the SDK was built
@@ -267,6 +268,28 @@
         # unwrapped because the wrapper reaches it through a link, which its own
         # host spells another way than later ones do (#1447).
         dotnet-sdk-sdk8-1xx = pkgs.dotnetCorePackages.sdk_8_0_1xx.unwrapped;
+
+        # A fifth dotnet root, never the default: the released SDK 11 alone, as
+        # Microsoft ships it. Exported as `BORZOI_DOTNET_ROOT_SDK11_RELEASE` for
+        # the tests that grade every SDK, and for one that loads a project on it.
+        # It stays out of `dotnet-sdk-corpus`, whose newest SDK is nixpkgs' own
+        # SDK 11, a release candidate at the pinned revision: were that root's
+        # newest SDK a release, a `global.json`'s `allowPrerelease` would decide
+        # nothing there (`global_json_host_field_diff`).
+        #
+        # nixpkgs' builder makes one edit to an SDK's own text, an import at the
+        # end of `Microsoft.NET.Sdk.targets` of a file outside the SDK; it is
+        # left out, so that the tests grade the files Microsoft ships. So are
+        # Nix's passes over links, which start several processes for each of the
+        # SDK's 1,830: they are relative already, and every one leads to a file
+        # of the SDK.
+        dotnet-sdk-sdk11-release =
+          (pkgs.dotnetCorePackages.buildDotnetSdk ./nix/dotnet-sdk-11.nix)
+          .sdk_11_0_100.unwrapped.overrideAttrs {
+            postPatch = "";
+            dontCheckForBrokenSymlinks = true;
+            dontRewriteSymlinks = true;
+          };
 
         # The hostfxr builds the resident server's verified list is graded
         # against, exported as `BORZOI_HOSTFXR_GRADING`: the devshell's own and
@@ -515,6 +538,8 @@
             export BORZOI_DOTNET_ROOT_SDK8=${dotnet-sdk-sdk8}/share/dotnet
             # Likewise (see `dotnet-sdk-sdk8-1xx` above).
             export BORZOI_DOTNET_ROOT_SDK8_1XX=${dotnet-sdk-sdk8-1xx}/share/dotnet
+            # Likewise (see `dotnet-sdk-sdk11-release` above).
+            export BORZOI_DOTNET_ROOT_SDK11_RELEASE=${dotnet-sdk-sdk11-release}/share/dotnet
             ${lib.optionalString (hostfxrGrading != null) ''
               # See `hostfxrGrading` above.
               export BORZOI_HOSTFXR_GRADING=${hostfxrGrading}

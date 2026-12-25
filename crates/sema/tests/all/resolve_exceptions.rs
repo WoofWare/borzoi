@@ -243,3 +243,74 @@ fn nested_module_sees_enclosing_namespace_exception() {
     let src = "namespace N\nexception Bang\nmodule M =\n    let e = Bang\n";
     assert_exception_use(src, "Bang", 1, 0);
 }
+
+#[test]
+fn bare_name_after_class_then_exception_declines() {
+    // `type X() = class end` and then `exception X of int` in one block: FCS
+    // binds a bare `X` to the class (`namespace_block_type_grid`'s
+    // `classThenException/sameBlock`), not to the later exception, so the
+    // walk must not commit the exception. Which of the two FCS leaves in the
+    // slot is not modelled, so the use declines. "X": class (0), exception
+    // (1), use (2).
+    let src =
+        "namespace C\ntype X() = class end\nexception X of int\nmodule Here =\n    let v = X\n";
+    let rf = resolve(src);
+    let res = rf.resolution_at(nth(src, "X", 2));
+    assert!(
+        matches!(res, Some(Resolution::Deferred(_))),
+        "a bare X after a class and then an exception X declines, got {res:?}"
+    );
+}
+
+#[test]
+fn bare_name_after_generic_class_then_exception_binds_the_exception() {
+    // The generic namesake does not contest: FCS binds the exception
+    // (`genericClassThenException/sameBlock`). "X": class (0), exception (1),
+    // use (2).
+    let src =
+        "namespace C\ntype X<'T>() = class end\nexception X of int\nmodule Here =\n    let v = X\n";
+    assert_exception_use(src, "X", 2, 1);
+}
+
+#[test]
+fn bare_name_after_record_then_exception_declines() {
+    // A record takes no constructor slot, yet FCS reads it for a bare `X`
+    // after `exception X` and rejects the use
+    // (`recordThenException/sameBlock`), so the exception is not the answer.
+    // "X": record (0), exception (1), use (2).
+    let src =
+        "namespace C\ntype X = { F: int }\nexception X of int\nmodule Here =\n    let v = X\n";
+    let rf = resolve(src);
+    let res = rf.resolution_at(nth(src, "X", 2));
+    assert!(
+        matches!(res, Some(Resolution::Deferred(_))),
+        "a bare X after a record and then an exception X declines, got {res:?}"
+    );
+}
+
+#[test]
+fn bare_name_after_exception_then_class_is_not_the_exception() {
+    // The exception written first: the class enters the slot after it, so
+    // the exception is never the answer ("exceptionThenClass/sameBlock").
+    // "X": exception (0), class (1), use (2).
+    let src =
+        "namespace C\nexception X of int\ntype X() = class end\nmodule Here =\n    let v = X\n";
+    let rf = resolve(src);
+    let res = rf.resolution_at(nth(src, "X", 2));
+    let def = res.and_then(|r| rf.resolved_def(r));
+    assert!(
+        def.is_none_or(|d| d.kind != DefKind::ExceptionCase),
+        "a class after the exception holds the slot, got {res:?}"
+    );
+}
+
+#[test]
+fn a_class_of_an_earlier_ancestor_namespace_block_does_not_contest_the_exception() {
+    // The class sits in an earlier block of namespace P, and the exception and
+    // its use in a block of P.Q: FCS checks each block afresh, and P.Q's
+    // implicit open brings P.Q's contents, not P's, so the class is not in
+    // scope there and the exception holds (`namespace_block_type_grid`'s
+    // descendant-namespace sites). "X": class (0), exception (1), use (2).
+    let src = "namespace P\ntype X() = class end\nnamespace P.Q\nexception X of int\nmodule Here =\n    let v = X\n";
+    assert_exception_use(src, "X", 2, 1);
+}

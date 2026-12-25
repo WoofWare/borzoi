@@ -8,8 +8,10 @@ use borzoi_print::names::{
 };
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AbstractSlot, Const, ExceptionDefn, ForDirection, Member, MemberParams, ModuleBody, ParamGroup,
-    RecordField, StaticMember, Type, TypeRepr, UnionCase, UnionField,
+    AbstractSlot, Const, ExceptionDefn, ForDirection, InstanceMember, InterfaceImpl, Member,
+    MemberDefn, MemberParams, ModuleBody, NamedArg, NamedArgs, NamedType, ParamGroup, ParamLabel,
+    RecordField, SelfId, SlotParam, SlotParams, Type, TypeExtension, TypeMember, TypeRepr,
+    UnionCase, UnionField,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{DefaultVersion, Version};
@@ -22,7 +24,7 @@ type NestedModule = borzoi_print::tree::NestedModule<DefaultVersion>;
 type NamedModule = borzoi_print::tree::NamedModule<DefaultVersion>;
 type Args = borzoi_print::tree::Args<DefaultVersion>;
 type Attribute = borzoi_print::tree::Attribute<DefaultVersion>;
-type AttributeArgs = borzoi_print::tree::AttributeArgs<DefaultVersion>;
+type ConstructorArgs = borzoi_print::tree::ConstructorArgs<DefaultVersion>;
 type TypeDefn = borzoi_print::tree::TypeDefn<DefaultVersion>;
 type Pat = borzoi_print::tree::Pat<DefaultVersion>;
 type BindingHead = borzoi_print::tree::BindingHead<DefaultVersion>;
@@ -125,6 +127,11 @@ fn let_decl(head: BindingHead, body: Expr) -> ModuleDecl {
 fn name_positions(id: &Ident) -> ImplFile {
     let entity = EntityName::new(id.clone()).expect("an entity's name");
     let c = || Ident::new("C").expect("an identifier");
+    let option = NamedArg {
+        name: id.clone(),
+        as_option: true,
+        value: name(id),
+    };
     let case =
         UnionCaseName::new(id.clone()).unwrap_or_else(|_| UnionCaseName::new(c()).expect("a case"));
     let exn = ExceptionName::new(id.clone())
@@ -151,9 +158,9 @@ fn name_positions(id: &Ident) -> ImplFile {
         module_let(LetBindings::NonRec(Box::new(super::binding(
             vec![Attribute {
                 name: path.clone(),
-                args: AttributeArgs::List(Args::Named {
+                args: ConstructorArgs::List(Args::Named {
                     positional: vec![name(id)],
-                    named: Vec1::new((id.clone(), name(id)), Vec::new()),
+                    named: NamedArgs::one(id.clone(), name(id)),
                 }),
             }],
             false,
@@ -176,7 +183,7 @@ fn name_positions(id: &Ident) -> ImplFile {
                     }),
                     args: Args::Named {
                         positional: Vec::new(),
-                        named: Vec1::new((id.clone(), name(id)), Vec::new()),
+                        named: NamedArgs::new(Vec1::new(option, Vec::new())).expect("one name"),
                     },
                 }),
                 Box::new(Expr::Sequential(
@@ -304,18 +311,46 @@ fn name_positions(id: &Ident) -> ImplFile {
     })
 }
 
-/// A file using `id` as a member's name, and as its parameter's and in its
-/// return type and body: a method of a record and a property of a union.
+/// A file using `id` as a member's name, and as its self identifier's and its
+/// parameter's and in its return type and body: methods of a record and
+/// properties of a union, static and an instance's.
 fn member_positions(id: &Ident) -> ImplFile {
     let own = Ident::new("Own of T").expect("an identifier");
-    let members = |params| {
-        vec![Member::Static(StaticMember {
+    // The lowering declines a member of `global` and an extension of a type
+    // there, quoted or not (#1641).
+    let not_global = match id.as_str() {
+        "global" => Ident::new("this").expect("an identifier"),
+        _ => id.clone(),
+    };
+    let members = |params: MemberParams<_>| {
+        let member = MemberDefn {
             attributes: Vec::new(),
             name: id.clone(),
             params,
             return_type: Some(Type::Name(single(id))),
             body: name(id),
-        })]
+        };
+        let of_instance = InstanceMember {
+            self_id: SelfId::Name(not_global.clone()),
+            member: member.clone(),
+        };
+        (Member::Static(member), of_instance)
+    };
+    // The type's own, and those of an interface of the name.
+    let type_members = |params: MemberParams<_>| {
+        let (of_type, of_instance) = members(params);
+        let interface = TypeMember::Interface(InterfaceImpl {
+            interface: NamedType {
+                name: single(id),
+                args: vec![Type::Name(single(id))],
+            },
+            members: vec![of_instance.clone()],
+        });
+        vec![
+            TypeMember::Member(of_type),
+            TypeMember::Member(Member::Instance(of_instance)),
+            interface,
+        ]
     };
     let one = ParamGroup::Args(Vec1::new(Pat::Name(single(id)), Vec::new()));
     let method = MemberParams::new(vec![one]).expect("one parameter");
@@ -329,7 +364,7 @@ fn member_positions(id: &Ident) -> ImplFile {
             },
             Vec::new(),
         ),
-        members: members(method),
+        members: type_members(method),
     };
     let case = UnionCaseName::new(Ident::new("Own").expect("an identifier")).expect("a case");
     let union = TypeRepr::Union {
@@ -337,17 +372,39 @@ fn member_positions(id: &Ident) -> ImplFile {
             UnionCase::new(case, Vec::new()).expect("a case"),
             Vec::new(),
         ),
-        members: members(MemberParams::none()),
+        members: type_members(MemberParams::none()),
     };
     let slots = TypeRepr::Slots(Vec1::new(
         AbstractSlot {
             attributes: Vec::new(),
             name: id.clone(),
-            params: vec![Vec1::new(Type::Name(single(id)), Vec::new())],
+            params: SlotParams::new(vec![Vec1::new(
+                SlotParam {
+                    label: Some(ParamLabel {
+                        attributes: Vec::new(),
+                        is_optional: true,
+                        name: id.clone(),
+                    }),
+                    ty: Type::Name(single(id)),
+                },
+                Vec::new(),
+            )])
+            .expect("one parameter"),
             ty: Type::Name(single(id)),
         },
         Vec::new(),
     ));
+    let extension = |name: LongIdent| {
+        let (of_type, of_instance) = members(MemberParams::none());
+        let members = Vec1::new(of_type, vec![Member::Instance(of_instance)]);
+        ModuleDecl::Extension(
+            TypeExtension::new(name, Vec::new(), members).expect("no type parameters"),
+        )
+    };
+    let extensions = [
+        extension(single(&not_global)),
+        extension(LongIdent(Vec1::new(not_global.clone(), vec![id.clone()]))),
+    ];
     let decls = [("T", record), ("U", union), ("I", slots)]
         .into_iter()
         .map(|(name, repr)| {
@@ -357,6 +414,7 @@ fn member_positions(id: &Ident) -> ImplFile {
                 TypeDefn::new(Vec::new(), None, name, Vec::new(), repr).expect("a definition");
             ModuleDecl::Types(Vec1::new(defn, Vec::new()))
         })
+        .chain(extensions)
         .collect();
     ImplFile::AnonModule(super::one_list(decls))
 }

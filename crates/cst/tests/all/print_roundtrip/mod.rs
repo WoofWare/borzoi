@@ -35,16 +35,22 @@ mod check_level;
 mod check_refusal;
 mod compiled_name;
 mod compiled_name_wildcard;
+mod constructed;
 mod corpus;
 mod duplicates;
 mod expr_args;
+mod extensions;
 mod fantomas;
 mod gates;
 mod generate;
 mod head;
+mod index;
+mod interfaces;
 mod lower;
 mod members;
 mod names;
+mod objects;
+mod optional_argument;
 mod prefix_operators;
 mod reach;
 mod record_fields;
@@ -52,7 +58,9 @@ mod sections;
 mod slots;
 mod statements;
 mod symbols;
+mod type_app;
 mod typed;
+mod unit_argument;
 mod unit_parameter;
 
 use std::collections::HashSet;
@@ -61,8 +69,8 @@ use std::io::Write as _;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    Attribute, Binding, BindingHead, Expr, ExprArg, ImplFile, LinearPat, ModuleDecl, ModuleDecls,
-    Params, Pat,
+    Args, Attribute, Binding, BindingHead, Expr, ExprArg, ImplFile, LinearPat, ModuleDecl,
+    ModuleDecls, Params, Pat,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{LanguageVersion, Version};
@@ -295,6 +303,14 @@ pub fn ctor_args<'a, V: Version>(
 /// Hand-written `decls` as one list, which F# admits.
 pub fn one_list<V: Version>(decls: Vec<ModuleDecl<V>>) -> ModuleDecls<V> {
     ModuleDecls::new(decls).expect("a list F# admits")
+}
+
+/// `func ()`: `func` given no argument.
+pub fn called<V: Version>(func: Expr<V>) -> Expr<V> {
+    Expr::MethodApp {
+        func: Box::new(func),
+        args: Args::Empty,
+    }
 }
 
 /// A hand-written binding, which F# admits.

@@ -45,10 +45,10 @@ use borzoi_sema::test_support::missing::{Gap, lacking};
 use std::path::{Path, PathBuf};
 
 use crate::common::{
-    FileUses, NormalisedProjectUse, ensure_abbrev_fixture_built, ensure_autoopen_fixture_built,
-    ensure_fsharp_core_dll, ensure_union_case_autoopen_fixture_built,
-    ensure_union_case_shadow_fixture_built, fixture_file, invoke_fcs_dump_project_with_refs,
-    parse_fcs_uses_project,
+    FileUses, NormalisedProjectUse, ensure_abbrev_fixture_built,
+    ensure_active_pattern_fixture_built, ensure_autoopen_fixture_built, ensure_fsharp_core_dll,
+    ensure_union_case_autoopen_fixture_built, ensure_union_case_shadow_fixture_built, fixture_file,
+    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -1884,6 +1884,288 @@ const TWO_HALVES: &[Row] = &[
     },
 ];
 
+/// Rows graded with a library of recognisers (`tests/fixtures/active_pattern_env`):
+/// a use of one whose name something else has too. What wins the name in a
+/// pattern decides which arguments are its parameters, read as expressions,
+/// and which are patterns.
+const RECOGNISERS: &[Row] = &[
+    Row {
+        label: "a recogniser opened after nothing, module-level",
+        decls: &[],
+        src: "module UcP01\n\
+              open Demo.ApShape.Recognizers\n\
+              let factor = 10\n\
+              let (Scale factor result) = 2\n\
+              let probe = factor + result\n",
+        probes: &[
+            defer(
+                "factor",
+                1,
+                "proj:UcP01.factor:member",
+                "a parameter of a module-level deconstruction is not recorded",
+            ),
+            commit("factor", 2, "proj:UcP01.factor:member"),
+            commit("result", 1, "proj:UcP01.result:member"),
+        ],
+    },
+    Row {
+        label: "a recogniser opened after nothing, in a match",
+        decls: &[],
+        src: "module UcP02\n\
+              open Demo.ApShape.Recognizers\n\
+              let factor = 10\n\
+              let f n = match n with Scale factor result -> factor + result\n",
+        probes: &[
+            commit("factor", 1, "proj:UcP02.factor:member"),
+            commit("factor", 2, "proj:UcP02.factor:member"),
+            commit("result", 1, "proj:result:member"),
+        ],
+    },
+    Row {
+        label: "a recogniser opened after a union case of the file, module-level",
+        decls: &[],
+        src: "module UcP03\n\
+              type U = Scale | Rest\n\
+              open Demo.ApShape.Recognizers\n\
+              let factor = 10\n\
+              let (Scale factor result) = 2\n\
+              let probe = factor + result\n",
+        probes: &[
+            defer(
+                "factor",
+                1,
+                "proj:UcP03.factor:member",
+                "a parameter of a module-level deconstruction is not recorded",
+            ),
+            commit("factor", 2, "proj:UcP03.factor:member"),
+            commit("result", 1, "proj:UcP03.result:member"),
+        ],
+    },
+    Row {
+        label: "a recogniser opened after a union case of the file, in a match",
+        decls: &[],
+        src: "module UcP04\n\
+              type U = Scale | Rest\n\
+              open Demo.ApShape.Recognizers\n\
+              let factor = 10\n\
+              let f n = match n with Scale factor result -> factor + result\n",
+        probes: &[
+            commit("factor", 1, "proj:UcP04.factor:member"),
+            commit("factor", 2, "proj:UcP04.factor:member"),
+            commit("result", 1, "proj:result:member"),
+        ],
+    },
+    Row {
+        label: "a recogniser opened after a union case with a field, module-level",
+        decls: &[],
+        src: "module UcP05\n\
+              type U = Scale of int | Rest\n\
+              open Demo.ApShape.Recognizers\n\
+              let factor = 10\n\
+              let (Scale factor result) = 2\n\
+              let probe = factor + result\n",
+        probes: &[
+            defer(
+                "factor",
+                1,
+                "proj:UcP05.factor:member",
+                "a parameter of a module-level deconstruction is not recorded",
+            ),
+            commit("factor", 2, "proj:UcP05.factor:member"),
+            commit("result", 1, "proj:UcP05.result:member"),
+        ],
+    },
+    Row {
+        label: "a recogniser opened after a union case with a field, in a match",
+        decls: &[],
+        src: "module UcP06\n\
+              type U = Scale of int | Rest\n\
+              open Demo.ApShape.Recognizers\n\
+              let factor = 10\n\
+              let f n = match n with Scale factor result -> factor + result\n",
+        probes: &[
+            commit("factor", 1, "proj:UcP06.factor:member"),
+            commit("factor", 2, "proj:UcP06.factor:member"),
+            commit("result", 1, "proj:result:member"),
+        ],
+    },
+    Row {
+        label: "a recogniser opened after an exception of the file, module-level",
+        decls: &[],
+        src: "module UcP07\n\
+              exception Scale of int\n\
+              open Demo.ApShape.Recognizers\n\
+              let factor = 10\n\
+              let (Scale factor result) = 2\n\
+              let probe = factor + result\n",
+        probes: &[
+            defer(
+                "factor",
+                1,
+                "proj:UcP07.factor:member",
+                "a parameter of a module-level deconstruction is not recorded",
+            ),
+            commit("factor", 2, "proj:UcP07.factor:member"),
+            commit("result", 1, "proj:UcP07.result:member"),
+        ],
+    },
+    Row {
+        label: "a recogniser opened after an exception of the file, in a match",
+        decls: &[],
+        src: "module UcP08\n\
+              exception Scale of int\n\
+              open Demo.ApShape.Recognizers\n\
+              let factor = 10\n\
+              let f n = match n with Scale factor result -> factor + result\n",
+        probes: &[
+            commit("factor", 1, "proj:UcP08.factor:member"),
+            commit("factor", 2, "proj:UcP08.factor:member"),
+            commit("result", 1, "proj:result:member"),
+        ],
+    },
+    Row {
+        label: "a recogniser opened after a plain value of the file, module-level",
+        decls: &[],
+        src: "module UcP09\n\
+              let Scale = 1\n\
+              open Demo.ApShape.Recognizers\n\
+              let factor = 10\n\
+              let (Scale factor result) = 2\n\
+              let probe = factor + result\n",
+        probes: &[
+            defer(
+                "factor",
+                1,
+                "proj:UcP09.factor:member",
+                "a parameter of a module-level deconstruction is not recorded",
+            ),
+            commit("factor", 2, "proj:UcP09.factor:member"),
+            commit("result", 1, "proj:UcP09.result:member"),
+        ],
+    },
+    Row {
+        label: "a recogniser opened after a plain value of the file, in a match",
+        decls: &[],
+        src: "module UcP10\n\
+              let Scale = 1\n\
+              open Demo.ApShape.Recognizers\n\
+              let factor = 10\n\
+              let f n = match n with Scale factor result -> factor + result\n",
+        probes: &[
+            commit("factor", 1, "proj:UcP10.factor:member"),
+            commit("factor", 2, "proj:UcP10.factor:member"),
+            commit("result", 1, "proj:result:member"),
+        ],
+    },
+    Row {
+        label: "a recogniser with a plain value of its name after it, in a match",
+        decls: &[],
+        src: "module UcP11\n\
+              open Demo.ApShape.Recognizers\n\
+              let Scale = 1\n\
+              let factor = 10\n\
+              let f n = match n with Scale factor result -> factor + result\n",
+        probes: &[
+            commit("factor", 1, "proj:UcP11.factor:member"),
+            commit("factor", 2, "proj:UcP11.factor:member"),
+            commit("result", 1, "proj:result:member"),
+        ],
+    },
+    Row {
+        label: "a value with another attribute after the open",
+        decls: &[],
+        src: "module UcP40\n\
+              open Demo.ApShape.Recognizers\n\
+              let factor = 10\n\
+              [<System.Obsolete>]\n\
+              let Scale = 2\n\
+              let f n = match n with Scale factor result -> factor + result\n",
+        probes: &[
+            defer(
+                "factor",
+                1,
+                "proj:UcP40.factor:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
+            defer(
+                "factor",
+                2,
+                "proj:UcP40.factor:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
+            defer(
+                "result",
+                1,
+                "proj:result:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
+        ],
+    },
+];
+
+/// Uses of an opened recogniser whose name a literal took after the `open`.
+/// F# rejects an applied literal pattern (FS3191), and reads every name under it
+/// as a new one.
+const RECOGNISERS_UNDER_A_LITERAL: &[Row] = &[
+    Row {
+        label: "a module's literal after the open",
+        decls: &[],
+        src: "module UcL01\nopen Demo.ApShape.Recognizers\nlet factor = 10\n[<Literal>]\nlet Scale = 2\nlet f n = match n with Scale factor result -> factor + result | _ -> 0\n",
+        probes: &[
+            defer(
+                "factor",
+                2,
+                "proj:factor:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
+            defer(
+                "result",
+                1,
+                "proj:result:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
+        ],
+    },
+    Row {
+        label: "a class's literal after the open",
+        decls: &[],
+        src: "module UcL02\nopen Demo.ApShape.Recognizers\nlet factor = 10\ntype C() =\n    [<Literal>]\n    let Scale = 2\n    member _.M(n: int) = match n with Scale factor result -> factor + result | _ -> 0\n",
+        probes: &[
+            defer(
+                "factor",
+                2,
+                "proj:factor:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
+            defer(
+                "result",
+                1,
+                "proj:result:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
+        ],
+    },
+    Row {
+        label: "a class's literal, attributed inside the let",
+        decls: &[],
+        src: "module UcL03\nopen Demo.ApShape.Recognizers\nlet factor = 10\ntype C() =\n    let [<Literal>] Scale = 2\n    member _.M(n: int) = match n with Scale factor result -> factor + result | _ -> 0\n",
+        probes: &[
+            defer(
+                "factor",
+                2,
+                "proj:factor:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
+            defer(
+                "result",
+                1,
+                "proj:result:member",
+                "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
+        ],
+    },
+];
+
 /// The span of the `nth` occurrence of `needle` in `src` that sits at
 /// identifier boundaries on both sides. A `.` counts as part of an identifier,
 /// so a segment of a dotted path is never counted as a bare occurrence. A
@@ -2107,6 +2389,15 @@ fn every_case_contested_across_an_opens_halves_agrees_with_fcs() {
             ensure_abbrev_fixture_built(),
         ],
     );
+}
+
+/// The same grading of an opened recogniser whose name something else has
+/// ([`RECOGNISERS`]).
+#[test]
+fn every_recogniser_sharing_its_name_agrees_with_fcs() {
+    let fixture = &[ensure_active_pattern_fixture_built()];
+    run_table(RECOGNISERS, false, fixture);
+    run_table(RECOGNISERS_UNDER_A_LITERAL, true, fixture);
 }
 
 /// Grade `rows` against FCS, with `fixtures` referenced beside FSharp.Core on

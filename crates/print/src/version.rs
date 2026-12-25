@@ -89,6 +89,10 @@ pub trait Version:
     /// `p as q` with `q` a pattern other than a variable (F# 6). Only FCS's
     /// checker refuses it below F# 6.
     type NonVariablePatternsToRightOfAsPatterns: Gate;
+
+    /// `member _.M`, an instance member that does not name its instance
+    /// (F# 4.7).
+    type SingleUnderscorePattern: Gate;
 }
 
 macro_rules! versions {
@@ -118,43 +122,43 @@ versions! {
     /// F# 4.6, the oldest version `borzoi-cst` parses.
     V4_6:
         available []
-        unavailable [AccessorFunctionShorthand, AndBang, WhileBang, ImplicitYield, TryWithInSeqExpression, UseBangBindingValueDiscard, NonVariablePatternsToRightOfAsPatterns];
+        unavailable [AccessorFunctionShorthand, AndBang, WhileBang, ImplicitYield, TryWithInSeqExpression, UseBangBindingValueDiscard, NonVariablePatternsToRightOfAsPatterns, SingleUnderscorePattern];
     /// F# 4.7.
     V4_7:
-        available [ImplicitYield]
+        available [ImplicitYield, SingleUnderscorePattern]
         unavailable [AccessorFunctionShorthand, AndBang, WhileBang, TryWithInSeqExpression, UseBangBindingValueDiscard, NonVariablePatternsToRightOfAsPatterns];
     /// F# 5.0.
     V5_0:
-        available [AndBang, ImplicitYield]
+        available [AndBang, ImplicitYield, SingleUnderscorePattern]
         unavailable [AccessorFunctionShorthand, WhileBang, TryWithInSeqExpression, UseBangBindingValueDiscard, NonVariablePatternsToRightOfAsPatterns];
     /// F# 6.0.
     V6_0:
-        available [AndBang, ImplicitYield, NonVariablePatternsToRightOfAsPatterns]
+        available [AndBang, ImplicitYield, NonVariablePatternsToRightOfAsPatterns, SingleUnderscorePattern]
         unavailable [AccessorFunctionShorthand, WhileBang, TryWithInSeqExpression, UseBangBindingValueDiscard];
     /// F# 7.0.
     V7_0:
-        available [AndBang, ImplicitYield, NonVariablePatternsToRightOfAsPatterns]
+        available [AndBang, ImplicitYield, NonVariablePatternsToRightOfAsPatterns, SingleUnderscorePattern]
         unavailable [AccessorFunctionShorthand, WhileBang, TryWithInSeqExpression, UseBangBindingValueDiscard];
     /// F# 8.0.
     V8_0:
-        available [AccessorFunctionShorthand, AndBang, WhileBang, ImplicitYield, TryWithInSeqExpression, NonVariablePatternsToRightOfAsPatterns]
+        available [AccessorFunctionShorthand, AndBang, WhileBang, ImplicitYield, TryWithInSeqExpression, NonVariablePatternsToRightOfAsPatterns, SingleUnderscorePattern]
         unavailable [UseBangBindingValueDiscard];
     /// F# 9.0.
     V9_0:
-        available [AccessorFunctionShorthand, AndBang, WhileBang, ImplicitYield, TryWithInSeqExpression, NonVariablePatternsToRightOfAsPatterns]
+        available [AccessorFunctionShorthand, AndBang, WhileBang, ImplicitYield, TryWithInSeqExpression, NonVariablePatternsToRightOfAsPatterns, SingleUnderscorePattern]
         unavailable [UseBangBindingValueDiscard];
     /// F# 10.0.
     V10_0:
-        available [AccessorFunctionShorthand, AndBang, WhileBang, ImplicitYield, TryWithInSeqExpression, UseBangBindingValueDiscard, NonVariablePatternsToRightOfAsPatterns]
+        available [AccessorFunctionShorthand, AndBang, WhileBang, ImplicitYield, TryWithInSeqExpression, UseBangBindingValueDiscard, NonVariablePatternsToRightOfAsPatterns, SingleUnderscorePattern]
         unavailable [];
     /// F# 11.0, what a project without `<LangVersion>` gets
     /// ([`LanguageVersion::DEFAULT`]).
     V11_0:
-        available [AccessorFunctionShorthand, AndBang, WhileBang, ImplicitYield, TryWithInSeqExpression, UseBangBindingValueDiscard, NonVariablePatternsToRightOfAsPatterns]
+        available [AccessorFunctionShorthand, AndBang, WhileBang, ImplicitYield, TryWithInSeqExpression, UseBangBindingValueDiscard, NonVariablePatternsToRightOfAsPatterns, SingleUnderscorePattern]
         unavailable [];
     /// `<LangVersion>preview</LangVersion>`.
     Preview:
-        available [AccessorFunctionShorthand, AndBang, WhileBang, ImplicitYield, TryWithInSeqExpression, UseBangBindingValueDiscard, NonVariablePatternsToRightOfAsPatterns]
+        available [AccessorFunctionShorthand, AndBang, WhileBang, ImplicitYield, TryWithInSeqExpression, UseBangBindingValueDiscard, NonVariablePatternsToRightOfAsPatterns, SingleUnderscorePattern]
         unavailable [];
 }
 
@@ -170,7 +174,7 @@ mod tests {
     /// associated type has a witness. The list is written out here; a gate
     /// the trait gains and this list lacks shows up as a row of
     /// [`Version::GATES`] with no witness to match.
-    fn witnesses<V: Version>() -> [(LanguageFeature, bool); 7] {
+    fn witnesses<V: Version>() -> [(LanguageFeature, bool); 8] {
         [
             (
                 LanguageFeature::AccessorFunctionShorthand,
@@ -193,6 +197,10 @@ mod tests {
             (
                 LanguageFeature::NonVariablePatternsToRightOfAsPatterns,
                 V::NonVariablePatternsToRightOfAsPatterns::WITNESS.is_some(),
+            ),
+            (
+                LanguageFeature::SingleUnderscorePattern,
+                V::SingleUnderscorePattern::WITNESS.is_some(),
             ),
         ]
     }

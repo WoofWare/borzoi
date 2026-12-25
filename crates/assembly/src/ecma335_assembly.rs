@@ -3438,6 +3438,7 @@ impl Ecma335Assembly {
                 "RequiredMemberAttribute",
             )?,
             compiler_feature_required: self.detect_compiler_feature_required(&f.attributes)?,
+            obsolete: self.detect_obsolete(&f.attributes)?,
             nullability,
             custom_attrs: Vec::new(),
         })
@@ -3619,6 +3620,7 @@ impl Ecma335Assembly {
                 "RequiredMemberAttribute",
             )?,
             compiler_feature_required: self.detect_compiler_feature_required(&p.attributes)?,
+            obsolete: self.detect_obsolete(&p.attributes)?,
             nullability,
             custom_attrs: Vec::new(),
             implements,
@@ -3901,6 +3903,12 @@ impl Ecma335Assembly {
                 // round 2). The surface extension flag keeps its historical
                 // one-dot heuristic: it feeds the overload gate, which is
                 // conservative under over-setting.
+                //
+                // A `[<CompiledName>]` rename removes that mangling: the method
+                // then carries a `CompilationSourceNameAttribute` (IlxGen gives
+                // every renamed val one), and IL cannot tell a renamed
+                // augmentation from a renamed `let`. So a renamed module method
+                // is [`Augmentation::Possible`] too.
                 if in_module && il_heuristic {
                     match m.name.matches('.').count() {
                         1 => {
@@ -3908,6 +3916,9 @@ impl Ecma335Assembly {
                             projected.augmentation = Augmentation::Possible;
                         }
                         2 => projected.augmentation = Augmentation::Possible,
+                        _ if projected.source_name.is_some() => {
+                            projected.augmentation = Augmentation::Possible;
+                        }
                         _ => {}
                     }
                 }
@@ -4365,6 +4376,7 @@ impl Ecma335Assembly {
             is_literal: false,
             is_required: false,
             compiler_feature_required: Vec::new(),
+            obsolete: self.detect_obsolete(&p.attributes)?,
             nullability: Nullability::Oblivious,
             custom_attrs: Vec::new(),
         })
@@ -5222,8 +5234,8 @@ mod tests {
     use super::{Ecma335Assembly, FSharpReading};
     use crate::ImportError;
     use crate::model::{
-        Entity, FSharpConstraints, FsharpOverlayKind, Member, Nullability, ParamDefault, Parameter,
-        Primitive, TypeRef,
+        Augmentation, Entity, FSharpConstraints, FsharpOverlayKind, Member, Nullability,
+        ParamDefault, Parameter, Primitive, TypeRef,
     };
     use crate::reader::all_dlls;
 
@@ -5659,6 +5671,50 @@ mod tests {
             "…and its extension index is unread, so the name-keyed gate must treat it \
              as unknowable too"
         );
+    }
+
+    /// Without a usable pickle, a module method `[<CompiledName>]` renamed (it
+    /// carries a `CompilationSourceNameAttribute`) may be a renamed augmentation:
+    /// IL cannot tell one from a renamed `let`, and the rename removes the dots
+    /// the name-mangling fallback looks for (#52).
+    #[test]
+    fn renamed_module_method_without_a_pickle_is_possibly_an_augmentation() {
+        let dll = all_dlls()
+            .into_iter()
+            .find(|path| path.file_name().and_then(|n| n.to_str()) == Some("MiniLibFs.dll"))
+            .expect("MiniLibFs fixture");
+        let bytes = std::fs::read(&dll).expect("fixture");
+        let mut view = Ecma335Assembly::parse(&bytes).expect("parse");
+        let make = |entities: &[Entity]| {
+            let module = entities
+                .iter()
+                .find(|e| e.name == "SuffixedModule")
+                .expect("module Suffixed");
+            module
+                .members
+                .iter()
+                .find_map(|m| match m {
+                    Member::Method(m) if m.name == "Make" => Some(m.augmentation),
+                    _ => None,
+                })
+                .expect("method Make")
+        };
+
+        let (shipped, _) = view
+            .enumerate_with_skips_impl()
+            .expect("enumerate as shipped");
+        assert_eq!(
+            make(&shipped),
+            Augmentation::No,
+            "the pickle says `create` is a let"
+        );
+
+        view.identity.name = "FSharp.Core".to_string();
+        let (unread, skips) = view
+            .enumerate_with_skips_impl()
+            .expect("a pickle-less F# assembly still projects its IL");
+        assert!(skips.fsharp_extension_index_unknowable);
+        assert_eq!(make(&unread), Augmentation::Possible);
     }
 
     /// The pickle's F#-only typar constraints reach the entity model, and an

@@ -17,8 +17,9 @@ use serde::Deserialize;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct FcsExtensionMember {
-    /// The outermost enclosing entity's namespace.
-    pub namespace: String,
+    /// The outermost enclosing entity's namespace, segment by segment as FCS
+    /// holds it.
+    pub namespace: Vec<String>,
     /// The logical names of the enclosing entities, outermost first, the
     /// declaring entity included.
     pub enclosing: Vec<String>,
@@ -46,9 +47,10 @@ pub enum ExtensionStyle {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct FcsEntity {
-    /// The dotted namespace (`""` for the root). A nested entity's is its
-    /// outermost enclosing entity's.
-    pub namespace: String,
+    /// The namespace, segment by segment as FCS holds it (none for the
+    /// root), so a quoted segment holding a `.` is one segment. A nested
+    /// entity's is its outermost enclosing entity's.
+    pub namespace: Vec<String>,
     /// The logical names of the enclosing non-namespace entities, outermost
     /// first.
     pub enclosing: Vec<String>,

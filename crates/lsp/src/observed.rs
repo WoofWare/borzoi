@@ -37,6 +37,9 @@ use std::path::Path;
 
 use crate::vfs::{Disk, Nanos, Stamp};
 
+mod directory;
+pub use directory::{Calls, Directory};
+
 /// The name of the event [`crate::vfs::Vfs::end_generation_with`] emits, whose
 /// fields are the generation's number (`generation`), its source reads'
 /// [`ReadCounts`] (`opens`, `stats`), its [`EvaluationCounts`]
@@ -167,7 +170,8 @@ pub struct HostfxrCounts {
 }
 
 /// What reading assembly envs cost one generation: the envs it built, and
-/// the queries it asked to confirm the cached envs it served
+/// the queries it asked to decide what those trust and to confirm the cached
+/// envs it served
 /// (`crate::semantic::SemanticState` confirms each one's read set once per
 /// generation that reads it, through [`crate::workspace::Workspace::confirm_env`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -183,8 +187,12 @@ pub struct EnvCounts {
     /// Resolutions of a project's references for an env, whether the env
     /// was then built or kept: one per env built or kept, never two.
     pub resolutions: u64,
-    /// The queries asked to confirm cached envs: files opened, paths
-    /// `stat`ed, directories listed and paths canonicalised.
+    /// The queries asked to confirm cached envs, and, for each env built, those
+    /// asked to decide which package versions it trusts: looks at their
+    /// directories and commit markers before and after its reads, and what
+    /// reading a DLL through its version's directory asks besides the DLL's
+    /// own open ([`ENV_RESOLUTION_EVENT`] reports that). Files and directories
+    /// opened, paths `stat`ed, directories listed and paths canonicalised.
     pub validation: borzoi_msbuild::observed::ReadCounts,
 }
 
@@ -194,7 +202,7 @@ pub struct HostDisk;
 
 /// The stamp of a file whose metadata is `meta`.
 #[cfg(unix)]
-fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
+pub(crate) fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
     use std::os::unix::fs::MetadataExt as _;
     let nanos = |secs: i64, nsec: i64| Nanos(i128::from(secs) * 1_000_000_000 + i128::from(nsec));
     Stamp {
@@ -229,7 +237,7 @@ fn access_of(_meta: &std::fs::Metadata) -> crate::read_checks::Access {
 /// ctime it is always racy: a timestamp-preserving rewrite of the same size
 /// would leave it unchanged, so every generation re-reads the file.
 #[cfg(not(unix))]
-fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
+pub(crate) fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
     let mtime = meta.modified().map_or(Nanos(0), Nanos::of);
     Stamp {
         dev: 0,
@@ -407,6 +415,11 @@ pub enum Unobserved {
     /// (`crate::read_checks::ReadChecks`), so what hostfxr read to answer
     /// is seen through the answer.
     SdkHost,
+    /// No part of the server: a test, an example, another crate's
+    /// differential, or an oracle the library holds for one
+    /// (`crate::restore::restore_graph`). It answers once and keeps nothing
+    /// to confirm.
+    Harness,
 }
 
 // `Unobserved`'s methods are the crate's uncounted observations, so they are
@@ -458,11 +471,19 @@ impl Unobserved {
         path.as_ref().is_dir()
     }
 
-    /// An observer for a `borzoi-msbuild` function called outside an
-    /// evaluation, such as SDK discovery's `global.json` walk: the function
-    /// records into it, and nothing reads what it recorded.
+    /// An observer for a `borzoi-msbuild` function whose reads no check will
+    /// confirm: the function records into it, and its read set, being
+    /// undated, can be made into no check ([`crate::dated_reads`]).
     pub fn msbuild_observer(self) -> borzoi_msbuild::observed::Observer {
         borzoi_msbuild::observed::Observer::new()
+    }
+
+    /// [`Self::msbuild_observer`], for a function that joins read sets, which
+    /// it does by their dates: dated by a checker of its own, so a workspace
+    /// makes no check of what it reads.
+    pub fn dated_observer(self) -> crate::dated_reads::DatedObserver {
+        let checker = crate::read_checks::ReadChecks::<HostDisk>::default();
+        crate::dated_reads::ReadsBegan::now(&checker).observer()
     }
 
     /// Run `cmd` to completion under `deadline` ([`borzoi_spawn::BoundedCommand`]):
@@ -780,7 +801,7 @@ mod tests {
                     &HostDisk.read(&path).map(|_| ()).unwrap_err(),
                 );
                 let recorded = borzoi_msbuild::observed::read_to_string(
-                    &borzoi_msbuild::observed::Observer::new(),
+                    &Unobserved::Harness.msbuild_observer(),
                     &path,
                 )
                 .unwrap_err();

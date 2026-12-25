@@ -2501,7 +2501,8 @@ fn fcs_expr(v: &Value) -> NormalisedExpr {
         "LongIdent" => {
             // `SynExpr.LongIdent of isOptional: bool * longDotId: SynLongIdent *
             //                       altNameRefCell * range`.
-            // Field 1 is the SynLongIdent, itself a DU case `SynLongIdent of
+            // Field 0 is whether it is written `?x`. Field 1 is the
+            // SynLongIdent, itself a DU case `SynLongIdent of
             // id: Ident list * dotRanges: range list *
             // trivia: IdentTrivia option list` — field 0 is the idents and
             // field 2 is the parallel trivia list (one slot per ident).
@@ -2516,7 +2517,14 @@ fn fcs_expr(v: &Value) -> NormalisedExpr {
             // trivia and prefer it over `idText` when present.
             let fields = fields(v);
             let segments = fcs_syn_long_ident_segments(&fields[1]);
-            NormalisedExpr::LongIdent(segments)
+            let is_optional = fields[0]
+                .as_bool()
+                .expect("SynExpr.LongIdent field 0 is isOptional bool");
+            if is_optional {
+                NormalisedExpr::OptionalLongIdent(segments)
+            } else {
+                NormalisedExpr::LongIdent(segments)
+            }
         }
         "App" => {
             // `SynExpr.App of flag: ExprAtomicFlag * isInfix: bool *

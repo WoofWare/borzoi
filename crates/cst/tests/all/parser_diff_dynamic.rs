@@ -11,7 +11,7 @@
 //! expression: `a?b.c` is `DotGet(Dynamic(a, b), [c])`, `a?b(c)` is
 //! `App(Dynamic(a, b), (c))`, and `a?b?c` is `Dynamic(Dynamic(a, b), c)`.
 
-use crate::common::assert_asts_match;
+use crate::common::{assert_asts_match, assert_parse_verdicts_match};
 
 /// The canonical dynamic lookup `a?b` → `Dynamic(Ident a, Ident b)`.
 #[test]
@@ -110,8 +110,7 @@ fn diff_dynamic_set() {
 // `SynExpr.LongIdent(isOptional = true, [ident], …)`, `pars.fsy:5280`). A
 // *prefix* `?` at an expression head (no preceding atom) is the caller-side
 // optional-argument form `M(?opt = value)` — distinct from the *postfix*
-// dynamic `a?b` above. FCS elides `isOptional` in the AST projection, so both
-// sides reduce to a one-segment `LongIdent`.
+// dynamic `a?b` above. Both sides project to `OptionalLongIdent`.
 // ---------------------------------------------------------------------------
 
 /// The canonical optional named argument — `M(?opt = value)` →
@@ -161,4 +160,56 @@ fn diff_optional_named_arg_as_app_arg() {
 #[test]
 fn diff_optional_named_arg_infix_rhs() {
     assert_asts_match("let r = x + ?opt\n");
+}
+
+/// `?opt` wherever an atomic expression may stand, with what may follow one, is
+/// the `isOptional` of FCS's `SynExpr.LongIdent` and no other's: a member of it
+/// takes the flag along, and an assignment to it is of an expression.
+#[test]
+fn diff_optional_named_arg_in_every_place() {
+    const PLACES: &[(&str, &str)] = &[
+        ("", ""),
+        ("M(", ")"),
+        ("M(", " = 1)"),
+        ("M(1, ", " = Some 1, b = 2)"),
+        ("new M(", " = None)"),
+        ("M((", ") = 1)"),
+        ("M((=) ", " 1)"),
+        ("o.[", "]"),
+        ("o.[", " = 1]"),
+        ("f ", " 1"),
+        ("f 1 ", ""),
+        ("- ", ""),
+        ("1 + ", " + 1"),
+        ("(", " : int)"),
+        ("[ ", "; 1 ]"),
+        ("(", " <- 1)"),
+        ("", " 1 <- 1"),
+        ("", ".[0] <- 1"),
+        ("", "?b"),
+    ];
+    const NAMES: &[&str] = &[
+        "?opt",
+        "? opt",
+        "?``opt``",
+        "?``a b``",
+        "?``global``",
+        "?opt.b",
+        "?opt.b.c",
+        "?opt.[0]",
+        "?opt(1)",
+        "?opt<int>",
+        "opt",
+    ];
+    let mut refused = Vec::new();
+    for (before, after) in PLACES {
+        for name in NAMES {
+            let text = format!("let r = {before}{name}{after}\n");
+            if !assert_parse_verdicts_match(&text) {
+                refused.push(text);
+            }
+        }
+    }
+    // An application needs parentheses as a later argument (FS0597).
+    assert_eq!(refused, ["let r = f 1 ?opt(1)\n"]);
 }

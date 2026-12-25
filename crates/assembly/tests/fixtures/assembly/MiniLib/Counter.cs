@@ -572,9 +572,25 @@ public class ObsoleteHardError
     public int Get() => 0;
 }
 
-// Obsolete on a method, not the type — pins `MethodLike::obsolete` end-to-end.
+// Obsolete on a member, not the type — pins `MethodLike::obsolete`,
+// `Property::obsolete` and `Field::obsolete` end-to-end, in each payload shape.
 public class ObsoleteHost
 {
+    [System.Obsolete]
+    public int BareProperty => 0;
+
+    [System.Obsolete("use NewWay")]
+    public int OldProperty { get; set; }
+
+    [System.Obsolete("gone", true)]
+    public int GoneProperty => 0;
+
+    [System.Obsolete(null, true)]
+    public int SilentlyGoneField;
+
+    [System.Obsolete("use NewWay")]
+    public const int OldConstant = 1;
+
     [System.Obsolete("use NewWay")]
     public int OldWay() => 0;
 

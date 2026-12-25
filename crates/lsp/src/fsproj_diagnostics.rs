@@ -1,6 +1,6 @@
 //! `.fsproj`-buffer diagnostics for `textDocument/publishDiagnostics`.
 //!
-//! Parses the buffer with [`parse_fsproj_with_imports`], spliced with an
+//! Parses the buffer with [`borzoi_msbuild::parse_fsproj_with_imports`], spliced with an
 //! [`SdkDiscovery`]-derived resolver (so `<Project Sdk="X">` references
 //! get resolved against the host's `$DOTNET_ROOT`/`$NUGET_PACKAGES` and
 //! any ancestor `global.json` pin), and translates every emitted
@@ -35,7 +35,7 @@
 //! roxmltree, by way of the msbuild parser) become UTF-16 LSP positions. Each
 //! text's spans go through one [`LineIndex`], as building one scans the text.
 
-use borzoi_msbuild::observed::{self as msbuild_observed, Observer, ReadSet};
+use borzoi_msbuild::observed::{self as msbuild_observed, ImportDocuments, Observer};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -43,12 +43,13 @@ use std::path::{Path, PathBuf};
 use lsp_types::{Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Location, Range};
 
 use borzoi_msbuild::{
-    DiagnosticKind, DiagnosticOrigin, GlobResolver, HidingConstruct, ImportFailReason,
-    LoadTimeError, ParseError, ParsedProject, ProjectFile, ProjectFileError, RejectionCause,
-    ResolvedItem, SdkResolver, SdkVersion, StructuralCompileItemUncertainty, UnloadableImport,
-    VersionSpec, parse_fsproj_with_imports,
+    DiagnosticKind, DiagnosticOrigin, HidingConstruct, ImportFailReason, LoadTimeError, ParseError,
+    ParsedProject, ProjectFile, ProjectFileError, RejectionCause, ResolvedItem, SdkVersion,
+    StructuralCompileItemUncertainty, UnloadableImport, VersionSpec,
 };
 
+use crate::dated_reads::{DatedObserver, DatedReads, ReadsBegan};
+use crate::observed::Unobserved;
 use crate::paths::lexically_normalize;
 use crate::position::LineIndex;
 use crate::project_graph::{ProjectGraph, ProjectKind, classify};
@@ -64,7 +65,7 @@ use crate::uri::UriExt as _;
 /// ([`crate::workspace::Workspace::buffer_reads`]).
 pub struct BufferDiagnostics {
     pub diagnostics: Vec<Diagnostic>,
-    pub reads: ReadSet,
+    pub reads: DatedReads,
     pub discovery: Option<SdkDiscovery>,
 }
 
@@ -76,7 +77,8 @@ pub fn diagnostics_for(
     env: &SdkDiscoveryEnv,
     build_properties: &HashMap<String, String>,
 ) -> Vec<Diagnostic> {
-    buffer_diagnostics(text, project_path, env, build_properties).diagnostics
+    let began = Unobserved::Harness.dated_observer().began();
+    buffer_diagnostics(text, project_path, env, build_properties, began).diagnostics
 }
 
 /// Translate one fsproj buffer into LSP diagnostics, recording every
@@ -91,15 +93,16 @@ pub fn diagnostics_for(
 /// `build_properties` is the workspace's build-global bag
 /// ([`crate::workspace::Workspace::build_properties`]), so the buffer is
 /// evaluated under the same `Configuration`/`Platform` the workspace resolves
-/// under.
+/// under. What it reads is dated by `began`.
 pub fn buffer_diagnostics(
     text: &str,
     project_path: &Path,
     env: &SdkDiscoveryEnv,
     build_properties: &HashMap<String, String>,
+    began: ReadsBegan,
 ) -> BufferDiagnostics {
-    let observer = Observer::new();
-    let discovery = SdkDiscovery::for_project(project_path, env, &observer);
+    let observer = began.observer();
+    let discovery = SdkDiscovery::for_project(project_path, env, observer.observer());
     let diagnostics = buffer_diagnostics_observed(
         text,
         project_path,
@@ -121,7 +124,7 @@ fn buffer_diagnostics_observed(
     env: &SdkDiscoveryEnv,
     build_properties: &HashMap<String, String>,
     discovery: &Result<SdkDiscovery, DiscoveryError>,
-    observer: &Observer,
+    observer: &DatedObserver,
 ) -> Vec<Diagnostic> {
     let discovery_failure = discovery.as_ref().err();
     match evaluate_buffer(
@@ -182,14 +185,19 @@ fn buffer_diagnostics_observed(
             let references = crate::workspace::buffer_evaluation(&parsed)
                 .kept_references()
                 .unwrap_or_default();
-            diags.extend(reference_diagnostics(text, &lines, references, observer));
+            diags.extend(reference_diagnostics(
+                text,
+                &lines,
+                references,
+                observer.observer(),
+            ));
             // RestoreStale (consumer #3 stage 3.2): a real, SDK-resolved project
             // whose `obj/project.assets.json` is absent — the file the semantic
             // layer reads for cross-assembly resolution. `resolved_sdk_root` gates
             // the check to SDK-style projects (a bare `<Project>` has nothing to
             // restore, so it never warns).
-            let unrestored =
-                parsed.resolved_sdk_root.is_some() && !assets_present(project_path, observer);
+            let unrestored = parsed.resolved_sdk_root.is_some()
+                && !assets_present(project_path, observer.observer());
             if let Some(d) = restore_diagnostic(unrestored) {
                 diags.push(d);
             }
@@ -201,11 +209,15 @@ fn buffer_diagnostics_observed(
         }
         // A path the walk cannot pair the buffer with as MSBuild would: on
         // Unix one holding a `\` (a file name the URL may well carry), which
-        // MSBuild reads as `/` and builds the file so named if it exists, or
-        // one not spelt as its full path, whose file MSBuild names another
-        // way. Neither is a build failure, so a warning.
+        // MSBuild reads as `/` and builds the file so named if it exists; one
+        // that is not UTF-8, which .NET decodes to its U+FFFD spelling and
+        // builds the file so named if it exists; or one not spelt as its full
+        // path, whose file MSBuild names another way. None is a build failure,
+        // so a warning.
         Err(BufferError::Project(
-            e @ (ProjectFileError::Backslash(_) | ProjectFileError::NotFullPath { .. }),
+            e @ (ProjectFileError::Backslash(_)
+            | ProjectFileError::NotUtf8(_)
+            | ProjectFileError::NotFullPath { .. }),
         )) => {
             let mut warning = lsp_error_at_origin(format!("fsproj not evaluated: {e}"));
             warning.severity = Some(DiagnosticSeverity::WARNING);
@@ -259,7 +271,7 @@ fn evaluate_buffer(
     env: &SdkDiscoveryEnv,
     build_properties: &HashMap<String, String>,
     disc: Option<&SdkDiscovery>,
-    observer: &Observer,
+    observer: &DatedObserver,
 ) -> Result<borzoi_msbuild::ParsedProject, BufferError> {
     let project = ProjectFile::buffer(project_path, text).map_err(BufferError::Project)?;
     // The environment the *caller* declared, not the ambient process: a
@@ -283,8 +295,7 @@ fn evaluate_buffer(
 }
 
 /// Parse the buffer with or without an SDK resolver depending on whether
-/// `disc` is `Some`, keeping the resolver closure's borrow of `disc` bounded by
-/// the call itself (so it need not be boxed as a `dyn Fn`).
+/// `disc` is `Some`, joining what that read to `observer`.
 ///
 /// Unlike the workspace's counterpart this preserves the [`ParseError`]: a
 /// malformed buffer is the one thing this surface reports as an LSP `ERROR`.
@@ -293,27 +304,15 @@ fn parse_buffer(
     extras: &HashMap<String, String>,
     environment: &HashMap<String, String>,
     disc: Option<&SdkDiscovery>,
-    observer: &Observer,
+    observer: &DatedObserver,
 ) -> Result<borzoi_msbuild::ParsedProject, ParseError> {
-    // Glob resolution is independent of SDK discovery, so both arms get the
-    // filesystem-backed resolver. It borrows nothing, so it lives for the
-    // whole function.
-    let glob_resolver: &GlobResolver<'_> = &borzoi_msbuild::glob_resolver::resolve;
-    match disc {
-        Some(d) => {
-            let resolver: &SdkResolver<'_> = &|name, observer| d.resolve(name, observer);
-            parse_fsproj_with_imports(
-                project,
-                extras,
-                environment,
-                Some(resolver),
-                Some(glob_resolver),
-            )
-        }
-        None => parse_fsproj_with_imports(project, extras, environment, None, Some(glob_resolver)),
-    }
-    .inspect(crate::observed::report_evaluation)
-    .inspect(|parsed| observer.absorb((parsed.read_set.clone(), parsed.read_counts)))
+    let mut documents = ImportDocuments::default();
+    let (parsed, reads) =
+        observer
+            .began()
+            .evaluate(project, extras, environment, disc, &mut documents)?;
+    observer.absorb((reads, parsed.read_counts));
+    Ok(parsed)
 }
 
 /// Re-evaluate the buffer under the target framework the LSP serves it as,
@@ -351,7 +350,7 @@ fn serve_chosen_tfm(
     extras: &HashMap<String, String>,
     environment: &HashMap<String, String>,
     disc: Option<&SdkDiscovery>,
-    observer: &Observer,
+    observer: &DatedObserver,
 ) -> borzoi_msbuild::ParsedProject {
     let choice = tfm_policy::tfm_choice(&pass1, extras);
     let Some(seed) = choice.reseed() else {
@@ -648,7 +647,7 @@ fn restore_diagnostic(unrestored: bool) -> Option<Diagnostic> {
 }
 
 /// Snapshot of the server's process environment, handed to
-/// [`parse_fsproj_with_imports`] as its `environment` parameter. MSBuild
+/// [`borzoi_msbuild::parse_fsproj_with_imports`] as its `environment` parameter. MSBuild
 /// folds every environment variable in as an initial (project-overridable)
 /// property; the server's own environment — typically inherited from the
 /// editor, which inherited it from the user's shell — is the closest
@@ -1111,6 +1110,7 @@ fn describe_available(versions: &[SdkVersion]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::observed::Unobserved;
     use crate::position::offset_to_position;
     use proptest::prelude::*;
     use std::fs;
@@ -1520,8 +1520,7 @@ mod tests {
 
     /// The exact shape review flagged twice: a caller-supplied
     /// `TargetFramework` global *and* an opt-out we cannot read
-    /// (`TreatAsLocalProperty="$(LocalNames)"`, which MSBuild expands and we do
-    /// not). The concern was that `tfm_choice` returns `CallerOwned` there, so
+    /// (`TreatAsLocalProperty="$([System.Text.RegularExpressions.Regex]::Replace('TargetFramework', 'q', ''))"`). The concern was that `tfm_choice` returns `CallerOwned` there, so
     /// the buffer's early return never consults `reseed_outcome` while the
     /// workspace does.
     ///
@@ -1535,7 +1534,7 @@ mod tests {
     fn a_caller_seeded_unreadable_opt_out_keeps_both_surfaces_together() {
         let (_tmp, project, env) = multi_tfm_scaffold();
         let text = format!(
-            "<Project TreatAsLocalProperty=\"$(LocalNames)\">\n  <PropertyGroup>\n    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>\n  </PropertyGroup>\n{}{}</Project>",
+            "<Project TreatAsLocalProperty=\"$([System.Text.RegularExpressions.Regex]::Replace('TargetFramework', 'q', ''))\">\n  <PropertyGroup>\n    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>\n  </PropertyGroup>\n{}{}</Project>",
             gated_group("'$(TargetFramework)' == 'net8.0'", &witness_name("net8.0")),
             gated_group(
                 "'$(TargetFramework)' == 'net10.0'",
@@ -1646,7 +1645,7 @@ mod tests {
             // TFM other than the one it was seeded with.
             let local = match treat_as_local {
                 1 => " TreatAsLocalProperty=\"TargetFramework\"",
-                2 => " TreatAsLocalProperty=\"$(LocalNames)\"",
+                2 => " TreatAsLocalProperty=\"$([System.Text.RegularExpressions.Regex]::Replace('TargetFramework', 'q', ''))\"",
                 _ => "",
             };
             let text = format!(
@@ -2119,6 +2118,23 @@ mod tests {
         }
     }
 
+    /// MSBuild decodes a path that is not UTF-8 to its U+FFFD spelling and
+    /// loads that file where there is one: no build failure, and not the
+    /// buffer's file, so a warning that says why. No file need exist, since
+    /// the buffer is what is read.
+    #[cfg(unix)]
+    #[test]
+    fn a_project_path_that_is_not_utf8_is_a_warning() {
+        use std::os::unix::ffi::OsStrExt;
+        let tmp = TempDir::new().unwrap();
+        let project = tmp.path().join(std::ffi::OsStr::from_bytes(b"\xff.fsproj"));
+        let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("dotnet")));
+        let diags = diagnostics_for("<Project />", &project, &env, &default_extras());
+        assert_eq!(diags.len(), 1, "{diags:#?}");
+        assert_eq!(diags[0].severity, Some(DiagnosticSeverity::WARNING));
+        assert!(diags[0].message.contains("U+FFFD"), "{diags:#?}");
+    }
+
     #[test]
     fn a_rejection_is_one_error_and_what_may_reject_is_none() {
         // The missing import fails MSBuild's evaluation: an error at its
@@ -2569,13 +2585,10 @@ mod tests {
 
             // The fixture must produce the failure it is named for, or the
             // assertions below grade some other path.
-            let err = SdkDiscovery::for_project(
-                &project,
-                &env,
-                &borzoi_msbuild::observed::Observer::new(),
-            )
-            .err()
-            .unwrap_or_else(|| panic!("{failure:?}: discovery unexpectedly succeeded"));
+            let err =
+                SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+                    .err()
+                    .unwrap_or_else(|| panic!("{failure:?}: discovery unexpectedly succeeded"));
             assert!(
                 failure.matches(&err),
                 "{failure:?}: discovery failed with {err:?}"
@@ -2635,7 +2648,7 @@ mod tests {
         let project = tmp.path().join("App.fsproj");
         let env = env_with(|_| {});
         let cause =
-            SdkDiscovery::for_project(&project, &env, &borzoi_msbuild::observed::Observer::new())
+            SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
                 .expect_err("no dotnet root")
                 .to_string();
 
@@ -2661,13 +2674,10 @@ mod tests {
             failure.install(tmp.path());
             let project = tmp.path().join("App.fsproj");
             let env = env_with(|_| {});
-            let cause = SdkDiscovery::for_project(
-                &project,
-                &env,
-                &borzoi_msbuild::observed::Observer::new(),
-            )
-            .expect_err("fixture fails discovery")
-            .to_string();
+            let cause =
+                SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+                    .expect_err("fixture fails discovery")
+                    .to_string();
             let diags = diagnostics_for(
                 "<Project>\n  <ItemGroup><Compile Include=\"X.fs\"/></ItemGroup>\n</Project>",
                 &project,

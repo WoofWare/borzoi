@@ -65,17 +65,16 @@ pub enum Reference {
 
 /// Pure enumeration of one parsed `project.assets.json`.
 ///
-/// `assets_file_dir` is the directory containing the assets file. Project
-/// reference relative paths in `libraries[..].path` are resolved against
-/// the directory one level above (the project's own directory — i.e.
-/// `obj/`'s parent), matching how MSBuild writes those paths from the
-/// project's perspective. No filesystem access is performed.
+/// `project_dir` is the directory of the project the assets file belongs to.
+/// Project reference relative paths in `libraries[..].path` are resolved
+/// against it, as NuGet writes them relative to the project file. No
+/// filesystem access is performed.
 pub fn enumerate_one(
     assets: &RawAssets,
-    assets_file_dir: &Path,
+    project_dir: &Path,
 ) -> Result<Vec<Reference>, ProjectAssetsError> {
     let (tfm, target) = single_target(assets)?;
-    enumerate_target(assets, assets_file_dir, tfm, target)
+    enumerate_target(assets, project_dir, tfm, target)
 }
 
 /// [`enumerate_one`] for a caller-chosen TFM (fsproj 3.3c, plan E3): selects
@@ -87,11 +86,11 @@ pub fn enumerate_one(
 /// never cross-resolve).
 pub fn enumerate_one_for_tfm(
     assets: &RawAssets,
-    assets_file_dir: &Path,
+    project_dir: &Path,
     tfm: &str,
 ) -> Result<Vec<Reference>, ProjectAssetsError> {
     let target = lookup_target_for_tfm(assets, tfm)?;
-    enumerate_target(assets, assets_file_dir, tfm, target)
+    enumerate_target(assets, project_dir, tfm, target)
 }
 
 /// Shared body of [`enumerate_one`] / [`enumerate_one_for_tfm`]: walk the
@@ -100,15 +99,13 @@ pub fn enumerate_one_for_tfm(
 /// the frameworks key just yields no framework references (under-resolve).
 fn enumerate_target(
     assets: &RawAssets,
-    assets_file_dir: &Path,
+    project_dir: &Path,
     tfm: &str,
     target: &std::collections::BTreeMap<String, crate::project_assets::raw::RawTargetEntry>,
 ) -> Result<Vec<Reference>, ProjectAssetsError> {
     if assets.package_folders.is_empty() {
         return Err(ProjectAssetsError::PackageFolderMissing);
     }
-
-    let project_dir = assets_file_dir.parent().unwrap_or(assets_file_dir);
 
     let mut out = Vec::new();
 
@@ -143,7 +140,12 @@ fn enumerate_target(
                 })?;
                 out.push(Reference::ProjectRef {
                     project_path: project_dir.join(rel),
-                    tfm: tfm::long_to_short(producer_tfm),
+                    tfm: tfm::short_framework_name(producer_tfm).ok_or_else(|| {
+                        ProjectAssetsError::ProjectRefFrameworkUnconverted {
+                            name_version: name_version.clone(),
+                            framework: producer_tfm.to_string(),
+                        }
+                    })?,
                     assembly_name: project_assembly_name(entry),
                 });
             }
@@ -277,13 +279,9 @@ fn netstandard_library_ref_dir(
 /// lists the bare TFM. Gating on `targets.len()` would spuriously
 /// reject those projects as multi-targeted.
 ///
-/// When `targets[framework_tfm]` is absent (e.g. `project.frameworks`
-/// uses the short alias `netstandard2.0` but `targets` writes the long
-/// moniker `.NETStandard,Version=v2.0`), fall back to the sole bare-TFM
-/// target. "Bare" means the target key does not contain `/` — that
-/// excludes RID-qualified entries like `net8.0/osx-arm64`. If that
-/// filtering leaves exactly one target, it's unambiguous (we already
-/// know there's only one framework).
+/// The target is found by [`lookup_target_for_tfm`], which matches a
+/// long-moniker key (`.NETStandard,Version=v2.0` for `netstandard2.0`) by
+/// its short form as NuGet converts it.
 fn single_target(
     assets: &RawAssets,
 ) -> Result<
@@ -307,17 +305,14 @@ fn single_target(
 /// netstandard-alias fallback.
 ///
 /// Direct match wins. When absent, normalise each (non-RID-qualified)
-/// target key via `tfm::long_to_short` and require *exact* equality
-/// with the requested `tfm`. That handles the `project.frameworks`
-/// short alias against the `targets` long moniker (e.g.
-/// `netstandard2.0` ↔ `.NETStandard,Version=v2.0`) while still
-/// erroring when no target genuinely matches the request.
-///
-/// The earlier "sole bare target" fallback was wrong for the
-/// `transitive_project_tfms` caller: a stale single-TFM restore
-/// (assets has `net8.0`, LSP picks `net9.0`) would silently enumerate
-/// the wrong graph. Matching by normalised key surfaces the
-/// mismatch as `TargetForTfmMissing` instead.
+/// target key via `tfm::short_framework_name` and require *exact*
+/// equality with the requested `tfm`; a key that does not convert matches
+/// nothing. That handles the `project.frameworks` short alias against the
+/// `targets` long moniker (e.g. `netstandard2.0` ↔
+/// `.NETStandard,Version=v2.0`) while still erroring when no target
+/// genuinely matches the request: a stale single-TFM restore (assets has
+/// `net8.0`, the LSP picks `net9.0`) is `TargetForTfmMissing`, never the
+/// wrong graph.
 pub(super) fn lookup_target_for_tfm<'a>(
     assets: &'a RawAssets,
     tfm: &str,
@@ -331,7 +326,7 @@ pub(super) fn lookup_target_for_tfm<'a>(
     let matches: Vec<&std::collections::BTreeMap<String, _>> = assets
         .targets
         .iter()
-        .filter(|(k, _)| !k.contains('/') && tfm::long_to_short(k) == tfm)
+        .filter(|(k, _)| !k.contains('/') && tfm::short_framework_name(k).as_deref() == Some(tfm))
         .map(|(_, v)| v)
         .collect();
     if let [single] = matches.as_slice() {
@@ -505,7 +500,7 @@ mod tests {
             },
         );
 
-        let refs = enumerate_one(&assets, Path::new("/tmp/obj")).expect("enumerates");
+        let refs = enumerate_one(&assets, Path::new("/tmp")).expect("enumerates");
         let frameworks: Vec<(&str, Option<&str>)> = refs
             .iter()
             .filter_map(|r| match r {
@@ -559,7 +554,7 @@ mod tests {
             },
         );
 
-        let refs = enumerate_one(&assets, Path::new("/tmp/obj")).expect("enumerates");
+        let refs = enumerate_one(&assets, Path::new("/tmp")).expect("enumerates");
         assert!(
             !refs
                 .iter()
@@ -578,7 +573,7 @@ mod tests {
         targets.insert("netstandard2.0".to_string(), BTreeMap::new());
         let assets = build_assets(targets);
 
-        let refs = enumerate_one(&assets, Path::new("/tmp/obj")).expect("enumerates");
+        let refs = enumerate_one(&assets, Path::new("/tmp")).expect("enumerates");
         assert!(
             !refs
                 .iter()
@@ -856,7 +851,7 @@ mod tests {
         );
 
         // Project dir is one level above the assets file dir.
-        let refs = enumerate_one(&assets, Path::new("/repo/MyProj/obj")).unwrap();
+        let refs = enumerate_one(&assets, Path::new("/repo/MyProj")).unwrap();
         assert_eq!(
             refs,
             vec![Reference::ProjectRef {
@@ -895,7 +890,7 @@ mod tests {
             },
         );
 
-        let refs = enumerate_one(&assets, Path::new("/repo/MyProj/obj")).unwrap();
+        let refs = enumerate_one(&assets, Path::new("/repo/MyProj")).unwrap();
         assert_eq!(
             refs,
             vec![Reference::ProjectRef {
@@ -939,7 +934,7 @@ mod tests {
             },
         );
 
-        let refs = enumerate_one(&assets, Path::new("/repo/MyProj/obj")).unwrap();
+        let refs = enumerate_one(&assets, Path::new("/repo/MyProj")).unwrap();
         assert_eq!(
             refs,
             vec![Reference::ProjectRef {
@@ -989,6 +984,83 @@ mod tests {
         );
     }
 
+    /// A target key is matched to the requested framework only through
+    /// NuGet's own conversion, and `v4x5` does not parse as a version, so
+    /// `.NETFramework,Version=v4x5` is no `net45` target (inferred from
+    /// `borzoi_nuget`'s parser, which `framework_diff` grades).
+    #[test]
+    fn a_target_key_nuget_cannot_parse_matches_no_framework() {
+        let mut targets = BTreeMap::new();
+        targets.insert(".NETFramework,Version=v4x5".to_string(), BTreeMap::new());
+        let mut assets = build_assets(targets);
+        assets.project.frameworks = BTreeMap::from([(
+            "net45".to_string(),
+            RawProjectFramework {
+                framework_references: BTreeMap::new(),
+            },
+        )]);
+        match enumerate_one(&assets, Path::new("/repo/MyProj")) {
+            Err(ProjectAssetsError::TargetForTfmMissing { tfm, .. }) => assert_eq!(tfm, "net45"),
+            other => panic!("expected TargetForTfmMissing, got {other:?}"),
+        }
+    }
+
+    /// A producer's framework converts as NuGet converts it: a part over 9
+    /// keeps the dots (`.NETFramework,Version=v4.10.2` is `net4.10.2`, run
+    /// on real NuGet in #1717), and one NuGet cannot convert, or one with a
+    /// profile, is an error naming it rather than a guess.
+    #[test]
+    fn a_producer_framework_converts_as_nuget_converts_it() {
+        let assets_with = |framework: &str| {
+            let mut target = BTreeMap::new();
+            target.insert(
+                "Other/1.0.0".to_string(),
+                RawTargetEntry {
+                    kind: "project".to_string(),
+                    compile: None,
+                    framework: Some(framework.to_string()),
+                    build: None,
+                },
+            );
+            let mut assets = build_assets(BTreeMap::from([("net48".to_string(), target)]));
+            assets.libraries.insert(
+                "Other/1.0.0".to_string(),
+                RawLibrary {
+                    kind: "project".to_string(),
+                    path: Some("../Other/Other.fsproj".to_string()),
+                    msbuild_project: None,
+                },
+            );
+            assets
+        };
+        let refs = enumerate_one(
+            &assets_with(".NETFramework,Version=v4.10.2"),
+            Path::new("/repo/MyProj"),
+        )
+        .unwrap();
+        match refs.as_slice() {
+            [Reference::ProjectRef { tfm, .. }] => assert_eq!(tfm, "net4.10.2"),
+            other => panic!("{other:?}"),
+        }
+        for framework in [
+            ".NETFramework,Version=v4x5",
+            ".NETFramework,Version=v4.0,Profile=Client",
+        ] {
+            match enumerate_one(&assets_with(framework), Path::new("/repo/MyProj")) {
+                Err(ProjectAssetsError::ProjectRefFrameworkUnconverted {
+                    name_version,
+                    framework: recorded,
+                }) => {
+                    assert_eq!(name_version, "Other/1.0.0");
+                    assert_eq!(recorded, framework);
+                }
+                other => {
+                    panic!("{framework}: expected ProjectRefFrameworkUnconverted, got {other:?}")
+                }
+            }
+        }
+    }
+
     #[test]
     fn project_ref_missing_framework_field_errors() {
         // The framework field is mandatory on project-kind target entries
@@ -1018,7 +1090,7 @@ mod tests {
             },
         );
 
-        match enumerate_one(&assets, Path::new("/repo/MyProj/obj")) {
+        match enumerate_one(&assets, Path::new("/repo/MyProj")) {
             Err(ProjectAssetsError::ProjectRefUnresolved { name_version }) => {
                 assert_eq!(name_version, "Other/1.0.0");
             }
@@ -1064,7 +1136,7 @@ mod tests {
             },
         );
 
-        let refs = enumerate_one(&assets, Path::new("/repo/App/obj")).unwrap();
+        let refs = enumerate_one(&assets, Path::new("/repo/App")).unwrap();
         match refs.as_slice() {
             [Reference::ProjectRef { tfm, .. }] => {
                 assert_eq!(
@@ -1082,7 +1154,7 @@ mod tests {
         // is `.NETStandard,Version=v2.0`. After enumeration the
         // ProjectRef must carry the short alias.
         let assets = load_fixture("multi_tfm_proj_ref.json");
-        let refs = enumerate_one(&assets, Path::new("/repo/Consumer/obj")).unwrap();
+        let refs = enumerate_one(&assets, Path::new("/repo/Consumer")).unwrap();
         let project_refs: Vec<&Reference> = refs
             .iter()
             .filter(|r| matches!(r, Reference::ProjectRef { .. }))
@@ -1406,7 +1478,7 @@ mod tests {
                                 // error the enumerator would have surfaced
                                 // before we got here.
                                 let raw = entry.framework.as_deref().expect("project entry must have framework");
-                                prop_assert_eq!(produced_tfm, &super::tfm::long_to_short(raw));
+                                prop_assert_eq!(Some(produced_tfm.clone()), super::tfm::short_framework_name(raw));
                                 break;
                             }
                         }

@@ -25,7 +25,7 @@ use super::model::{
 use super::open_scope::{OpacityLevels, PrefixRef};
 use super::rooting::{Rooting, split_root};
 use super::state::{
-    ActivePatternShape, AssemblyPath, CaseTier, CrossFileCase, MarkReach, OpenInterpretation,
+    AssemblyPath, CaseTier, CrossFileCase, MarkReach, OpenInterpretation, OpenedApShape,
     RecordedFold, Resolver, SameFileQualified, ScopeEntry, ShadowVeto, ShorteningPrefix,
     TieredResolution,
 };
@@ -902,7 +902,11 @@ impl<'a> Resolver<'a> {
                 // contribute a same-named union case / differently-shaped
                 // recognizer that FCS binds by reference order — so its shape is
                 // untrustworthy and must not drive the split (certain-implies-exact).
-                entry.opened_ap_shape = if demoted { None } else { e.ap_shape };
+                entry.opened_ap_shape = match (e.ap_shape, demoted) {
+                    (None, _) => OpenedApShape::NotATag,
+                    (Some(_), true) => OpenedApShape::Withheld,
+                    (Some(shape), false) => OpenedApShape::Known(shape),
+                };
                 entries.push(entry);
             }
         }
@@ -3481,8 +3485,9 @@ impl<'a> Resolver<'a> {
     }
 
     /// Like [`case_reference`](Self::case_reference) but also reports the
-    /// recognizer [`ActivePatternShape`] carried on the matched scope entry —
-    /// non-`None` only for an opened **assembly** active-pattern tag, whose
+    /// recognizer [`ActivePatternShape`](super::state::ActivePatternShape) carried on the matched scope entry —
+    /// [`OpenedApShape::NotATag`] for everything but an opened **assembly**
+    /// active-pattern tag, whose
     /// `Deferred` resolution has no identity for
     /// [`resolution_active_pattern_shape`](Self::resolution_active_pattern_shape)
     /// to key on (Stage 3b). The applied-head split combines the two: this
@@ -3491,7 +3496,7 @@ impl<'a> Resolver<'a> {
     pub(super) fn applied_active_pattern_case(
         &self,
         name: &str,
-    ) -> Option<(Resolution, Option<ActivePatternShape>)> {
+    ) -> Option<(Resolution, OpenedApShape)> {
         // An *applied* head is exempt from the constant-pattern contest: a
         // literal pattern takes no arguments (FS3191), so on a clean program an
         // applied head is never the literal — the case reading is the only
@@ -6972,14 +6977,45 @@ impl<'a> Resolver<'a> {
     /// one slot serves a bare use and a dotted head alike).
     pub(super) fn bare_value_evicted(&self, name: &str) -> Option<DeclineCause> {
         // No value to evict: whatever committed came from the type itself.
-        self.lookup_entry(name)
+        let entry = self
+            .lookup_entry(name)
             .filter(|e| !matches!(e.resolution, Resolution::Deferred(_)))?;
+        if self.exception_after_in_file_type(entry.resolution) {
+            return Some(DeclineCause::HeadSlotUnordered);
+        }
 
         match self.value_slot(name, true) {
             HeadSlot::Held => None,
             HeadSlot::Evicted => Some(DeclineCause::ValueEvicted),
             HeadSlot::Unordered => Some(DeclineCause::HeadSlotUnordered),
         }
+    }
+
+    /// Whether `res` is a same-file exception constructor whose own container
+    /// had already declared a non-generic type of its name
+    /// ([`Indexes::exceptions_after_type`](crate::resolve::indexes::Indexes::exceptions_after_type)).
+    ///
+    /// The position order [`Self::value_slot`] reads does not decide that
+    /// contest. FCS adds an exception to the unqualified table twice, as its
+    /// constructor and, through its type, as a type name, and a bare use of a
+    /// type name reads the type table by name and arity. After `type X() =
+    /// class end` and then `exception X of int` in one container FCS binds a
+    /// bare `X` to the class, after `type X = { F: int }` it reads the record
+    /// and rejects the use, and after `type X<'T>() = class end` it binds the
+    /// exception (`namespace_block_type_grid`'s `CONSTRUCTOR_ORDERS`); an
+    /// exception in a module nested below the class's container binds the
+    /// exception. The walk does not model which entry FCS reads, so a bare
+    /// use declines.
+    fn exception_after_in_file_type(&self, res: Resolution) -> bool {
+        let def = match res {
+            Resolution::Local(id) => Some(id),
+            Resolution::Item(id) => id
+                .index()
+                .checked_sub(self.item_base as usize)
+                .and_then(|local| self.out.items.get(local)?.def()),
+            _ => None,
+        };
+        def.is_some_and(|id| self.index.exceptions_after_type.contains(&id))
     }
 
     /// Whether `entry` lives in a frame above the innermost module frame:

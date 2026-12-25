@@ -3262,6 +3262,78 @@ fn malformed_cons_field_number_is_zero() {
     }
 }
 
+/// A field number with a folded sign is FCS's `fieldNum`: the 32-bit
+/// magnitude read as `i32`, negated with wrapping under `-` (`LexFilter.fs`'s
+/// `INT32((if plus then v else -v), ...)` on the lexer's value). The space
+/// before the sign keeps `.-` from lexing as one operator (#1489).
+#[test]
+fn signed_cons_field_number_has_its_value() {
+    use crate::syntax::{AstNode, Expr, ImplFile, ModuleDecl};
+    for (number, value) in [
+        ("-1", -1),
+        ("+1", 1),
+        ("-0x1", -1),
+        ("+0x1", 1),
+        ("-0xFFFFFFFF", 1),
+        ("-0x80000000", i32::MIN),
+        ("-2147483648", i32::MIN),
+        ("-1l", -1),
+        ("-0b1_0", -2),
+        ("-0o17l", -15),
+        ("+2147483647", i32::MAX),
+        // FCS's `bad` flag on `2147483648` survives a `+`, but the cons-field
+        // rule reads only the value.
+        ("+2147483648", i32::MIN),
+    ] {
+        let source = format!("let f c = c.( :: ). {number}\n");
+        let parse = parse(&source);
+        assert_lossless(&source, &parse);
+        let file = ImplFile::cast(parse.root.clone()).expect("ImplFile");
+        let module = file.modules().next().expect("module");
+        let ModuleDecl::Let(let_decl) = module.decls().next().expect("a decl") else {
+            panic!("{source:?}: expected a LET_DECL");
+        };
+        let binding = let_decl.bindings().next().expect("a binding");
+        let Some(Expr::LibraryOnlyFieldGet(g)) = binding.expr() else {
+            panic!("{source:?}: a cons-field get, got {:?}", binding.expr());
+        };
+        assert_eq!(g.field_num(), Some(value), "{source:?}");
+    }
+}
+
+/// A decimal field number is `Int32.Parse`d, as FCS's lexer reads every
+/// decimal `INT32` but the exact text `2147483648`: outside `i32` FCS reports
+/// FS1147 and stands 0 in for the value, and `field_num` declines. A radix
+/// literal's 32-bit pattern is not so limited (#1489).
+#[test]
+fn rejected_decimal_cons_field_number_has_no_value() {
+    use crate::syntax::{AstNode, Expr, ImplFile, ModuleDecl};
+    for (number, value) in [
+        ("3000000000", None),
+        ("4294967295", None),
+        ("02147483648", None),
+        ("-02147483648", None),
+        ("-2147483649", None),
+        ("-3000000000", None),
+        ("2147483648", Some(i32::MIN)),
+        ("0xFFFFFFFF", Some(-1)),
+        ("0x1FFFFFFFF", None),
+    ] {
+        let source = format!("let f c = c.( :: ). {number}\n");
+        let parse = parse(&source);
+        let file = ImplFile::cast(parse.root.clone()).expect("ImplFile");
+        let module = file.modules().next().expect("module");
+        let ModuleDecl::Let(let_decl) = module.decls().next().expect("a decl") else {
+            panic!("{source:?}: expected a LET_DECL");
+        };
+        let binding = let_decl.bindings().next().expect("a binding");
+        let Some(Expr::LibraryOnlyFieldGet(g)) = binding.expr() else {
+            panic!("{source:?}: a cons-field get, got {:?}", binding.expr());
+        };
+        assert_eq!(g.field_num(), value, "{source:?}");
+    }
+}
+
 /// A *signed* field number is not a cons-field access: `cons.( :: ).-1` lexes
 /// the `.-` as a single operator token (not `DOT` then a sign-folded int), so
 /// the `.( :: ).<int>` lookahead declines — no `LIBRARY_ONLY_FIELD_GET_EXPR`,
@@ -3540,4 +3612,57 @@ IMPL_FILE@0..41
 ";
     assert_eq!(debug_tree(&parse.root), expected);
     assert_lossless(source, &parse);
+}
+
+/// `( & )` names no operator: FCS's `operatorName` (`pars.fsy:7051`) has no
+/// `AMP`, only the `ADJACENT_PREFIX_OP` LexFilter makes of an `&` whose next
+/// token touches it (`LexFilter.fs:2707`). So `(&)` and `( &)` name the
+/// operator, and with trivia between the `&` and the `)` every position that
+/// takes a parenthesised operator name reports an error (FCS: FS0010,
+/// `prefix_operator_grid.txt`).
+#[test]
+fn spaced_amp_names_no_operator() {
+    for source in [
+        "let x = ( & ) p\n",
+        "let x = (& ) p\n",
+        "let x = (&(* c *)) p\n",
+        "let x = a.( & )\n",
+        "let ( & ) a b = a\n",
+        "let f (& ) = 1\n",
+        "type T() =\n    static member ( & ) (a: T, b: T) = a\n",
+    ] {
+        let parsed = parse(source);
+        assert_lossless(source, &parsed);
+        assert!(
+            !parsed.errors.is_empty(),
+            "{source:?} must be rejected:\n{}",
+            debug_tree(&parsed.root)
+        );
+    }
+    for source in [
+        "let x = (&) p\n",
+        "let x = ( &) p\n",
+        "let x = ( && ) p\n",
+        "let x = ( + ) p\n",
+        "let (&) a b = a\n",
+        "let x = a.(&)\n",
+    ] {
+        let parsed = parse(source);
+        assert!(parsed.errors.is_empty(), "{source:?}: {:?}", parsed.errors);
+    }
+    for (source, clean) in [
+        ("module M\ntype T =\n    abstract ( & ) : int\n", false),
+        ("module M\nval ( & ) : int -> int -> int\n", false),
+        ("module M\ntype T =\n    abstract (&) : int\n", true),
+        ("module M\nval (&) : int -> int -> int\n", true),
+    ] {
+        let parsed = crate::parser::parse_sig(source);
+        assert_lossless(source, &parsed);
+        assert_eq!(
+            parsed.errors.is_empty(),
+            clean,
+            "{source:?}: {:?}",
+            parsed.errors
+        );
+    }
 }

@@ -159,35 +159,85 @@ pub enum Access {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attribute<V: Version> {
     pub name: LongIdent,
-    pub args: AttributeArgs<V>,
+    pub args: ConstructorArgs<V>,
 }
 
-/// What an attribute is applied to.
+/// What a type's constructor is given, by an attribute or by `new`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AttributeArgs<V: Version> {
-    /// `[<A(e)>]`: one argument, passed whole, so a tuple is one argument.
-    /// [`Const::Unit`] is an attribute written without one, which is how F#
-    /// reads `[<A>]` and `[<A()>]` alike.
+pub enum ConstructorArgs<V: Version> {
+    /// `[<A(e)>]`, `new T (e)`: one argument, passed whole, so a tuple is one
+    /// argument, and so is `()`, `new T (())`.
     Value(Expr<V>),
-    /// `[<A(a, b, X = c)>]`: an argument list.
+    /// `[<A(a, b, X = c)>]`, `new T (a, b, X = c)`: an argument list, whose
+    /// named arguments may be the type's properties to set. The empty one is
+    /// `new T ()`, and an attribute written without arguments, as F# reads
+    /// `[<A>]` and `[<A()>]` alike.
     List(Args<V>),
 }
 
 /// A parenthesised argument list, `(a, b, x = c)`, as F#'s checker reads one:
-/// each comma-separated element is an argument, and an element `x = c` whose
-/// left side is a bare name is the argument named `x`. One positional argument
-/// is no list (it is [`Expr::App`]'s argument), and F# requires the named
-/// arguments to come last, so the two cases are a list of at least two
-/// positional arguments, and positional arguments followed by named ones.
+/// each comma-separated element is an argument, and an element `x = c` or `?x =
+/// c` whose left side is a bare name is the argument named `x`. One positional
+/// argument is no list (it is [`Expr::App`]'s argument), and F# requires the
+/// named arguments to come last, so the cases are a list of no arguments, one of
+/// at least two positional ones, and positional arguments followed by named
+/// ones.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Args<V: Version> {
+    /// `()`. A method with no parameters takes this and not the value `()`,
+    /// `f (())` (FS0501), and one with overloads may take each by another. A
+    /// function takes `()` as either.
+    Empty,
     /// `(a, b, …)`
     Positional(Vec2<Expr<V>>),
     /// `(a, …, x = c, …)`
     Named {
         positional: Vec<Expr<V>>,
-        named: Vec1<(Ident, Expr<V>)>,
+        named: NamedArgs<V>,
     },
+}
+
+/// The named arguments of an argument list, `x = c, y = d`, each of a name of
+/// its own: F# refuses a method, a constructor or an attribute given one name
+/// twice (FS0364). A function, or a union case with no field of the name, takes
+/// `x = c, x = d` as two comparisons. The tree does not know what takes a list,
+/// so it holds none for those either: a comparison is a positional argument.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedArgs<V: Version>(Vec1<NamedArg<V>>);
+
+impl<V: Version> NamedArgs<V> {
+    /// `args`, or `args` back if two are of one name.
+    pub fn new(args: Vec1<NamedArg<V>>) -> Result<Self, Vec1<NamedArg<V>>> {
+        if first_duplicate(args.as_slice().iter().map(|arg| &arg.name)).is_some() {
+            return Err(args);
+        }
+        Ok(NamedArgs(args))
+    }
+
+    /// The one argument `name = value`.
+    pub fn one(name: Ident, value: Expr<V>) -> Self {
+        let arg = NamedArg {
+            name,
+            as_option: false,
+            value,
+        };
+        NamedArgs(Vec1::new(arg, Vec::new()))
+    }
+
+    pub fn as_slice(&self) -> &[NamedArg<V>] {
+        self.0.as_slice()
+    }
+}
+
+/// `x = e` or `?x = e` in an argument list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedArg<V: Version> {
+    pub name: Ident,
+    /// `?x = e`: an optional parameter is given as the option `e`, which may be
+    /// `None`, rather than as a value. F# accepts one in no attribute, whose
+    /// arguments are constants.
+    pub as_option: bool,
+    pub value: Expr<V>,
 }
 
 /// A declaration in a module or namespace.
@@ -205,6 +255,8 @@ pub enum ModuleDecl<V: Version> {
     ModuleAbbrev { name: Ident, target: LongIdent },
     /// `type A = … and B = …`
     Types(Vec1<TypeDefn<V>>),
+    /// `type T with …`
+    Extension(TypeExtension<V>),
     /// `exception E of …`
     Exception(ExceptionDefn),
 }
@@ -814,15 +866,15 @@ impl FileScope {
 fn renaming_args<V: Version>(a: &Attribute<V>) -> Vec<&Expr<V>> {
     let renaming = |name: &Ident| ["compiledName", "flags"].contains(&name.as_str());
     match &a.args {
-        AttributeArgs::Value(e) => vec![e],
-        AttributeArgs::List(Args::Positional(_)) => Vec::new(),
-        AttributeArgs::List(Args::Named { positional, named }) if positional.is_empty() => named
+        ConstructorArgs::Value(e) => vec![e],
+        ConstructorArgs::List(Args::Empty | Args::Positional(_)) => Vec::new(),
+        ConstructorArgs::List(Args::Named { positional, named }) if positional.is_empty() => named
             .as_slice()
             .iter()
-            .filter(|(n, _)| renaming(n))
-            .map(|(_, e)| e)
+            .filter(|arg| renaming(&arg.name))
+            .map(|arg| &arg.value)
             .collect(),
-        AttributeArgs::List(Args::Named { .. }) => Vec::new(),
+        ConstructorArgs::List(Args::Named { .. }) => Vec::new(),
     }
 }
 
@@ -956,7 +1008,10 @@ impl<V: Version> ModuleDecl<V> {
                         .any(|e| !matches!(e, Expr::Const(_)))
                 }),
             }),
-            ModuleDecl::Expr(_) | ModuleDecl::Open(_) | ModuleDecl::ModuleAbbrev { .. } => {}
+            ModuleDecl::Expr(_)
+            | ModuleDecl::Open(_)
+            | ModuleDecl::ModuleAbbrev { .. }
+            | ModuleDecl::Extension(_) => {}
         }
         Ok((values, entities))
     }
@@ -1302,11 +1357,14 @@ pub enum BindingHead<V: Version> {
 /// type parameter declared twice (FS0037), an abbreviation that does not use
 /// every one it declares (FS0035), a record field or union case declared
 /// twice (FS0037), a `_` in a type (FS0715), a type parameter it does not
-/// declare (FS0039), and from F# 9 a union case named as a case's tester
+/// declare (FS0039), an interface implemented twice (FS0888) or before F# 5 at
+/// two types (FS3350), and from F# 9 a union case named as a case's tester
 /// property (FS0023) or two cases with one tester (FS0438), so
-/// [`TypeDefn::new`] refuses them. It does not check a name a member takes: F#
-/// reports one it refuses, and overloads a method by types the tree does not
-/// know.
+/// [`TypeDefn::new`] refuses them. Two interfaces are one to it if they are
+/// written alike: F# reports two that only it can tell are one, `I` and `M.I`,
+/// or may be, `G<int>` and `G<'t>`. It does not check a name a member takes:
+/// F# reports one it refuses, and overloads a method by types the tree does
+/// not know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeDefn<V: Version> {
     attributes: Vec<Attribute<V>>,
@@ -1328,6 +1386,16 @@ pub enum DeclRefusal {
     DuplicateField(Ident),
     /// A union case is declared twice.
     DuplicateCase(Ident),
+    /// A type implements an interface twice (FS0888).
+    DuplicateInterface(NamedType),
+    /// A type implements this generic interface at two types, which F# takes
+    /// from 5.0 (FS3350).
+    InterfaceAtTwoTypes(LongIdent),
+    /// Two parameters of an abstract slot have this name (FS3550).
+    DuplicateParameter(Ident),
+    /// This parameter is optional, in an abstract slot that takes its arguments
+    /// in two groups or more (FS0440).
+    OptionalInCurried(Ident),
     /// A union case is named `Tags`, the name of the type F# generates for
     /// the cases' tags (FS1219).
     CaseNamedTags,
@@ -1410,6 +1478,21 @@ impl<V: Version> TypeDefn<V> {
         }
         if let Some(t) = repr.typars().into_iter().find(|t| !typars.contains(t)) {
             return Err(DeclRefusal::UndeclaredTypar(t));
+        }
+        if repr.interfaces().flat_map(|i| &i.args).any(Type::has_anon) {
+            return Err(DeclRefusal::AnonymousType);
+        }
+        if let Some(i) = first_duplicate(repr.interfaces()) {
+            return Err(DeclRefusal::DuplicateInterface(i.clone()));
+        }
+        if !V::LANGUAGE.supports(LanguageFeature::InterfacesWithMultipleGenericInstantiation) {
+            // Two of one name and as many arguments differ in the arguments.
+            let mut generic = HashSet::new();
+            for NamedType { name, args } in repr.interfaces() {
+                if !generic.insert((name, args.len())) {
+                    return Err(DeclRefusal::InterfaceAtTwoTypes(name.clone()));
+                }
+            }
         }
         match &repr {
             TypeRepr::Abbrev(ty) => {
@@ -1498,12 +1581,12 @@ pub enum TypeRepr<V: Version> {
     /// `type T = { A : int }`
     Record {
         fields: Vec1<RecordField<V>>,
-        members: Vec<Member<V>>,
+        members: Vec<TypeMember<V>>,
     },
     /// `type T = | A of int | B`
     Union {
         cases: Vec1<UnionCase>,
-        members: Vec<Member<V>>,
+        members: Vec<TypeMember<V>>,
     },
     /// A type of abstract slots alone. F# makes it an interface, or a class if
     /// it is marked `AbstractClass`.
@@ -1511,17 +1594,26 @@ pub enum TypeRepr<V: Version> {
 }
 
 impl<V: Version> TypeRepr<V> {
-    /// The definition's members that have a body.
-    pub fn members(&self) -> &[Member<V>] {
+    /// What the definition holds after its fields or cases, in order.
+    pub fn members(&self) -> &[TypeMember<V>] {
         match self {
             TypeRepr::Abbrev(_) | TypeRepr::Slots(_) => &[],
             TypeRepr::Record { members, .. } | TypeRepr::Union { members, .. } => members,
         }
     }
 
+    /// The interfaces the definition implements, in order.
+    fn interfaces(&self) -> impl Iterator<Item = &NamedType> {
+        self.members().iter().filter_map(|m| match m {
+            TypeMember::Interface(i) => Some(&i.interface),
+            TypeMember::Member(_) => None,
+        })
+    }
+
     /// The type variables the definition must declare: those the fields',
-    /// cases' or abbreviated types use. F# makes one that only a member or a
-    /// method's slot uses its own, and reports one a property's slot uses.
+    /// cases', abbreviated or implemented types use. F# makes one that only a
+    /// member or a method's slot uses its own, and reports one a property's
+    /// slot uses.
     fn typars(&self) -> Vec<TyparName> {
         let mut used = Vec::new();
         match self {
@@ -1537,19 +1629,104 @@ impl<V: Version> TypeRepr<V> {
                 .for_each(|f| f.ty.typars(&mut used)),
             TypeRepr::Slots(_) => {}
         }
+        self.interfaces()
+            .flat_map(|i| &i.args)
+            .for_each(|arg| arg.typars(&mut used));
         used
     }
 }
 
-/// An abstract slot, `abstract M : a * b -> c -> t`.
+/// What a record or a union holds after its fields or cases.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeMember<V: Version> {
+    /// A member of the type's own.
+    Member(Member<V>),
+    /// `interface I with …`
+    Interface(InterfaceImpl<V>),
+}
+
+/// An interface and the members that implement it, of a type, `interface I<int>
+/// with <members>`, or an object expression, `{ new I<int> with <members> }`.
 ///
-/// `params` is its curried groups of arguments. With none the slot is a
-/// property, and with any a method; one group of `unit` alone is no argument.
+/// A member of one is reached through the interface alone. The tree knows
+/// nothing of the interface's slots, so it checks no member against them, nor
+/// that every slot has one: F# reports each that does not fit (FS0366, FS0856,
+/// FS0859 and others).
 ///
-/// How the arguments are grouped is part of what a slot compiles to, and
-/// [`Type`] does not say it: `a * b -> t` takes two arguments, `(a * b) -> t`
-/// one, `a -> b -> t` two in turn and `a -> (b -> t)` one, for a function. So
-/// `ty`, what the slot gives, is a function only if it is one the slot gives.
+/// The members are an instance's: F# 7's static slots, which a static one
+/// implements, are not in the tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InterfaceImpl<V: Version> {
+    pub interface: NamedType,
+    /// With none, `interface I` or `{ new I }`, for an interface that needs
+    /// nothing implemented. The tree does not hold `interface I with` and no
+    /// members, which F# checks against the slots of `I` where it skips
+    /// `interface I`; in an object expression F# refuses that `with` (FS0010).
+    pub members: Vec<InstanceMember<V>>,
+}
+
+/// A type that is a name, applied to arguments or not, `I` or `G<int>`. An
+/// implementation is of one, as F# takes no other type there (FS0887).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct NamedType {
+    pub name: LongIdent,
+    pub args: Vec<Type>,
+}
+
+/// `type A.T<'a, 'b> with <members>`: members added to a type defined before.
+///
+/// F# makes them the type's own where it is defined in the same file and the
+/// same namespace or module, and otherwise compiles them to functions of the
+/// module the extension is in. The tree does not say which, as the text does
+/// not, and checks nothing of the type: F# reports one it does not find, one
+/// with another number of parameters (FS0957), one it does not extend, such as
+/// an abbreviation (FS0964), and one defined elsewhere than the namespace the
+/// extension stands directly in (FS0644). A parameter named twice F# refuses
+/// whatever the type is (FS0037), so [`TypeExtension::new`] does. It takes no
+/// attributes (FS3246).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeExtension<V: Version> {
+    name: LongIdent,
+    typars: Vec<TyparName>,
+    members: Vec1<Member<V>>,
+}
+
+impl<V: Version> TypeExtension<V> {
+    /// The extension of the type `name` that calls its parameters `typars`, in
+    /// order, or why F#'s checker refuses it.
+    pub fn new(
+        name: LongIdent,
+        typars: Vec<TyparName>,
+        members: Vec1<Member<V>>,
+    ) -> Result<Self, DeclRefusal> {
+        if let Some(t) = first_duplicate(typars.iter()) {
+            return Err(DeclRefusal::DuplicateTypar(t.clone()));
+        }
+        Ok(TypeExtension {
+            name,
+            typars,
+            members,
+        })
+    }
+
+    pub fn name(&self) -> &LongIdent {
+        &self.name
+    }
+
+    /// The names the members use for the type's parameters, in order.
+    pub fn typars(&self) -> &[TyparName] {
+        &self.typars
+    }
+
+    pub fn members(&self) -> &[Member<V>] {
+        self.members.as_slice()
+    }
+}
+
+/// An abstract slot, `abstract M : x : a * ?y : b -> t`.
+///
+/// `ty` is what the slot gives, a function only if it is one the slot gives:
+/// `a -> (b -> t)` takes one argument, and `a -> b -> t` two in turn.
 ///
 /// The tree checks neither the name, which F# reports if it refuses it beside
 /// another slot's, nor the types.
@@ -1557,20 +1734,111 @@ impl<V: Version> TypeRepr<V> {
 pub struct AbstractSlot<V: Version> {
     pub attributes: Vec<Attribute<V>>,
     pub name: Ident,
-    pub params: Vec<Vec1<Type>>,
+    pub params: SlotParams<V>,
     pub ty: Type,
+}
+
+/// A slot's parameters: curried groups, each a list of them. With none the slot
+/// is a property, and with any a method; one group of `unit` alone is no
+/// argument.
+///
+/// How they are grouped is part of what a slot compiles to, and [`Type`] does
+/// not say it: `a * b -> t` takes two arguments and `(a * b) -> t` one.
+///
+/// F# refuses a name two of them have (FS3550), and an optional one in a slot of
+/// two groups or more (FS0440).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotParams<V: Version>(Vec<Vec1<SlotParam<V>>>);
+
+impl<V: Version> SlotParams<V> {
+    /// `groups`, or why F#'s checker refuses them.
+    pub fn new(groups: Vec<Vec1<SlotParam<V>>>) -> Result<Self, DeclRefusal> {
+        let labels = || {
+            let params = groups.iter().flat_map(|group| group.as_slice());
+            params.filter_map(|param| param.label.as_ref())
+        };
+        if let Some(name) = first_duplicate(labels().map(|label| &label.name)) {
+            return Err(DeclRefusal::DuplicateParameter(name.clone()));
+        }
+        if let (2.., Some(label)) = (groups.len(), labels().find(|label| label.is_optional)) {
+            return Err(DeclRefusal::OptionalInCurried(label.name.clone()));
+        }
+        Ok(SlotParams(groups))
+    }
+
+    /// No parameters: a property's.
+    pub fn none() -> Self {
+        SlotParams(Vec::new())
+    }
+
+    pub fn groups(&self) -> &[Vec1<SlotParam<V>>] {
+        &self.0
+    }
+}
+
+/// A parameter of an abstract slot, `int` or `[<A>] ?x : int`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotParam<V: Version> {
+    pub label: Option<ParamLabel<V>>,
+    pub ty: Type,
+}
+
+/// What a slot calls a parameter, `[<A>] ?x`. Only one with a name has
+/// attributes, as F# refuses them of one without (FS0640), or is optional.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParamLabel<V: Version> {
+    /// The tree does not check them: F# reports each it refuses on a parameter.
+    pub attributes: Vec<Attribute<V>>,
+    /// Whether a call may leave it out, `?x`. The parameter's type is that of the
+    /// value it is given, which F# makes an option of.
+    pub is_optional: bool,
+    pub name: Ident,
 }
 
 /// A member of a type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Member<V: Version> {
     /// `static member M … = e`
-    Static(StaticMember<V>),
+    Static(MemberDefn<V>),
+    /// `member this.M … = e`
+    Instance(InstanceMember<V>),
 }
 
-/// `static member M (a, b) (c) : t = e`.
+impl<V: Version> Member<V> {
+    /// What it defines, but for its self identifier.
+    pub fn defn(&self) -> &MemberDefn<V> {
+        match self {
+            Member::Static(member) => member,
+            Member::Instance(of) => &of.member,
+        }
+    }
+}
+
+/// `member this.M … = e`: a member and what it calls the value it is of.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StaticMember<V: Version> {
+pub struct InstanceMember<V: Version> {
+    pub self_id: SelfId<V>,
+    pub member: MemberDefn<V>,
+}
+
+/// What an instance member calls the value it is a member of.
+///
+/// The tree does not check it against the member's parameters. F# reports an
+/// argument of the same name (FS0038), and a pattern that binds the name inside
+/// an argument, `member this.M ((this, x)) = …`, shadows the instance in the
+/// body, as a `let` there would.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelfId<V: Version> {
+    /// `this`, or any other name.
+    Name(Ident),
+    /// `_`, which names nothing (F# 4.7).
+    Underscore(V::SingleUnderscorePattern),
+}
+
+/// `M (a, b) (c) : t = e`: a member but for what makes it static or an
+/// instance's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberDefn<V: Version> {
     pub attributes: Vec<Attribute<V>>,
     pub name: Ident,
     pub params: MemberParams<V>,
@@ -1820,6 +2088,29 @@ impl Float64 {
     }
 }
 
+/// What takes type arguments: F# reads `<` as opening them only straight after
+/// a name, and `(f)<int>` as a comparison.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeAppHead<V: Version> {
+    /// `f` or `A.B.f`.
+    Name(LongIdent),
+    /// `(e).M`, as [`Expr::FieldGet`].
+    Member { expr: Box<Expr<V>>, name: Ident },
+}
+
+impl<V: Version> Expr<V> {
+    /// Whether `self` starts with a [`Expr::TypeApp`], as `C<int>` and
+    /// `C<int>.A.B` do. F# reads a member of one in parentheses as a member of
+    /// a value, and `C<int>` or `C<int>.A` may be a type.
+    pub fn starts_with_type_app(&self) -> bool {
+        let mut e = self;
+        while let Expr::FieldGet { expr, .. } = e {
+            e = expr;
+        }
+        matches!(e, Expr::TypeApp { .. })
+    }
+}
+
 /// An expression.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr<V: Version> {
@@ -1831,18 +2122,25 @@ pub enum Expr<V: Version> {
     /// An operator as a value, `( + )`.
     OpValue(Operator),
     /// `f x`: `func` applied to one argument, passed whole, so `f (a, b)`
-    /// with a tuple argument is printed `f ((a, b))`. A [`Const::Unit`]
-    /// argument is printed `f ()`, which calls a method with no arguments
-    /// rather than with `()`.
+    /// with a tuple argument is printed `f ((a, b))`, and `f ()` with a
+    /// [`Const::Unit`] one `f (())`. The call of a method with no arguments,
+    /// `f ()`, is an [`Expr::MethodApp`].
     App {
         func: Box<Expr<V>>,
         arg: Box<Expr<V>>,
     },
-    /// `f (a, b, x = c)`: `func` applied to an argument list, as a method is
-    /// called.
+    /// `f (a, b, x = c)`, `f ()`: `func` applied to an argument list, as a
+    /// method is called.
     MethodApp {
         func: Box<Expr<V>>,
         args: Args<V>,
+    },
+    /// `new T<int> (a, b)`: an object of the type `T`. A constructor is called
+    /// without the `new` too, as [`Expr::App`] and [`Expr::MethodApp`] of the
+    /// type's name, of which F# warns where the type is disposable (FS0760).
+    New {
+        ty: NamedType,
+        args: Box<ConstructorArgs<V>>,
     },
     /// `-x`: an operator applied before its operand. It applies
     /// [`PrefixOperator::applies`], `~-` for `-`, so it is not
@@ -1874,6 +2172,30 @@ pub enum Expr<V: Version> {
     FieldGet {
         expr: Box<Expr<V>>,
         field: Ident,
+    },
+    /// `(e).[(i)]`: one index into a value, passed whole, so a tuple is one
+    /// index that is a pair, as [`Expr::App`]'s argument is.
+    Index {
+        expr: Box<Expr<V>>,
+        index: Box<Expr<V>>,
+    },
+    /// `(e).[(a) .. (b)]`: a slice of a value, from its start or to its end
+    /// where a bound is left out, and all of it, `(e).[*]`, where both are. A
+    /// range is no expression, so a slice is no [`Expr::Index`].
+    Slice {
+        expr: Box<Expr<V>>,
+        from: Option<Box<Expr<V>>>,
+        to: Option<Box<Expr<V>>>,
+    },
+    /// `{ new I with <members> }`: a value of the interface `I`. As it is no
+    /// type of the program's, the interface may be at a `_` or at a type
+    /// variable nothing declares.
+    Object(Box<InterfaceImpl<V>>),
+    /// `f<int>`, `(e).M<int>`: a name given its type arguments. What it names
+    /// may be a type, as in `C<int> ()` and `C<int>.S`.
+    TypeApp {
+        head: TypeAppHead<V>,
+        args: Vec1<Type>,
     },
     /// `a.b <- v`
     Set {
@@ -2332,6 +2654,11 @@ pub fn needs_parentheses<V: Version, K: Context>(e: &Expr<V>) -> bool {
         | Expr::Array(_)
         | Expr::Record { .. }
         | Expr::FieldGet { .. }
+        | Expr::Index { .. }
+        | Expr::Slice { .. }
+        | Expr::New { .. }
+        | Expr::Object(_)
+        | Expr::TypeApp { .. }
         | Expr::Set { .. }
         | Expr::Lambda { .. }
         | Expr::Function(_)
@@ -3052,7 +3379,7 @@ impl<V: Version> Params<V> {
 }
 
 /// A type.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Type {
     /// A named type, `int` or `System.String`.
     Name(LongIdent),

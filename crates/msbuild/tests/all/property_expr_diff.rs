@@ -102,7 +102,7 @@ fn hand_picked_corners() {
         // --- String bool methods (supported today) ---------------------------
         (
             "$(Foo.StartsWith('a'))",
-            props(&[("Foo", "abc")]),
+            props(&[("Foo", "a1c")]),
             ExpandVerdict::Exact,
         ),
         // A literal `$(` inside a quoted argument is not a (failed) reference —
@@ -200,7 +200,7 @@ fn hand_picked_corners() {
         ),
         (
             "$(Foo.EndsWith('c'))",
-            props(&[("Foo", "abc")]),
+            props(&[("Foo", "a1c")]),
             ExpandVerdict::Exact,
         ),
         // --- TFM-inference intrinsics (supported today) ----------------------
@@ -1387,6 +1387,7 @@ fn functions_over_edge_arguments_are_msbuilds() {
         ".ToUpper()",
         ".ToLowerInvariant()",
         ".IndexOf('/')",
+        ".LastIndexOf('/')",
         "[0]",
         "[1]",
         ".ToString()",

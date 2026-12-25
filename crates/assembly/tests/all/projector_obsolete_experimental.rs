@@ -103,6 +103,34 @@ fn obsolete_on_method_projects_onto_method_like() {
 }
 
 #[test]
+fn obsolete_on_data_members_projects_onto_each() {
+    let entities = load();
+    let obsolete: Vec<(&str, Option<Obsolete>)> = entity(&entities, "ObsoleteOnData")
+        .members
+        .iter()
+        .filter_map(|m| match m {
+            Member::Property(p) => Some((p.name.as_str(), p.obsolete.clone())),
+            Member::Field(f) => Some((f.name.as_str(), f.obsolete.clone())),
+            Member::Method(_) | Member::Event(_) => None,
+        })
+        .filter(|(name, _)| !name.starts_with('<'))
+        .collect();
+    let marked = |message: &str, is_error| {
+        Some(Obsolete {
+            message: Some(message.into()),
+            is_error,
+        })
+    };
+    for want in [
+        ("OldProperty", marked("use New", false)),
+        ("GoneField", marked("gone", true)),
+        ("NewProperty", None),
+    ] {
+        assert!(obsolete.contains(&want), "{want:?} not in {obsolete:?}");
+    }
+}
+
+#[test]
 fn experimental_diagnostic_id_decodes_from_string_ctor() {
     // `[Experimental("DIAG001")]`: the mandatory `(string)` ctor arg lifts
     // to `diagnostic_id`; the optional named properties stay None.

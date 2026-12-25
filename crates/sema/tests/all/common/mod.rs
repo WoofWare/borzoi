@@ -253,7 +253,10 @@ pub fn invoke_fcs_dump_types_project_with_refs(
         "refs": refs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
     })
     .to_string();
-    let line = fcs_file_batch_pool().request(&request);
+    // One request type-checks the whole Compile order, so it gets the project
+    // bound, as the project pools' requests do; the pool's own deadline is the
+    // snippets'.
+    let line = fcs_file_batch_pool().request_within(&request, PROJECT_TIMEOUT);
     reject_batch_error(&line, "types-project");
     let reply: serde_json::Value =
         serde_json::from_str(&line).expect("fcs-dump types-project JSON shape");
@@ -731,6 +734,85 @@ fn one_shot_children_count_against_the_budget() {
     );
 }
 
+/// Set in this binary when [`a_types_project_request_gets_the_project_bound`]
+/// runs it again: that run makes the requests rather than the check.
+const PROJECT_BOUND_PROBE: &str = "BORZOI_TEST_PROJECT_BOUND_PROBE";
+
+/// The stand-in for the oracle in
+/// [`a_types_project_request_gets_the_project_bound`]: a `file-batch` child
+/// that answers each request line, three seconds after reading it, with a
+/// one-file `types-project` reply.
+const SLOW_PROJECT_STAND_IN: &str = r#"#!/bin/sh
+while read -r _; do
+  sleep 3
+  echo '{"Files":[{"Path":"Probe.fs","Exprs":[],"Binders":[],"Errors":[],"Unconverted":[]}]}'
+done
+"#;
+
+/// A `types-project` request is bounded by [`PROJECT_TIMEOUT`], as the other
+/// project requests are, though it goes to the single-file pool; a
+/// single-file request to the same pool keeps [`default_timeout`]. This
+/// binary runs itself again under a one-second default
+/// (`BORZOI_CHILD_TIMEOUT_SECS=1`), the oracle replaced by a stand-in that
+/// takes three seconds over each answer ([`SLOW_PROJECT_STAND_IN`]): the
+/// project request must be answered, and a `types` request must time out.
+#[test]
+fn a_types_project_request_gets_the_project_bound() {
+    if let Some(dir) = std::env::var_os(PROJECT_BOUND_PROBE) {
+        let file = PathBuf::from(dir).join("Probe.fs");
+        std::fs::write(&file, "module Probe\nlet probe = 1\n").expect("write the probe's source");
+        let files = invoke_fcs_dump_types_project(&[&file]);
+        assert_eq!(files.len(), 1, "the project request was not answered");
+        // Silent for the expected panic alone, so that a failure of the checks
+        // after it is shown.
+        let single = borzoi_oracle_harness::panic_silence::catch_unwind_silent(|| {
+            invoke_fcs_dump("types", &file)
+        });
+        let why = single.expect_err("a single-file request outlived the default bound");
+        let why = why
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| why.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+            .unwrap_or_default();
+        assert!(
+            why.contains("no answer within 1s"),
+            "the single-file request failed otherwise than by its bound: {why}"
+        );
+        return;
+    }
+    let dir = tempfile::tempdir().expect("create the probe directory");
+    let dir = dir
+        .path()
+        .canonicalize()
+        .expect("canonicalise the probe directory");
+    let stand_in = dir.join("fcs-dump");
+    std::fs::write(&stand_in, SLOW_PROJECT_STAND_IN).expect("write the stand-in");
+    std::fs::set_permissions(
+        &stand_in,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("make the stand-in executable");
+    let mut cmd = Command::new(std::env::current_exe().expect("this test binary"));
+    cmd.args([
+        "--exact",
+        "common::a_types_project_request_gets_the_project_bound",
+        "--nocapture",
+    ])
+    .env(PROJECT_BOUND_PROBE, &dir)
+    .env("BORZOI_CHILD_TIMEOUT_SECS", "1")
+    .env("BORZOI_FCS_DUMP", &stand_in);
+    let out = BoundedCommand::new(cmd)
+        .timeout(PROJECT_TIMEOUT)
+        .run()
+        .expect("the project-bound probe's run of this binary");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+        "the probe's requests failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// The cap holds however many callers want a child at once, a caller still
 /// gets one under a cap of one while another's child sits idle, and every
 /// count is given back.
@@ -789,10 +871,52 @@ fn the_routing_floor_is_the_harnesses_floor() {
 }
 
 /// One of the two `fcs-dump` builds: the current oracle, or the legacy one.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Oracle {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Oracle {
     Current,
     Legacy,
+}
+
+impl Oracle {
+    /// Both builds.
+    pub const ALL: [Oracle; 2] = [Oracle::Current, Oracle::Legacy];
+}
+
+/// `<oracle>` with no arguments yet: the prebuilt binary its variable names
+/// (`BORZOI_FCS_DUMP`, `BORZOI_FCS_DUMP_LEGACY`), or else `dotnet <the
+/// built .dll>` ([`ensure_built`]).
+fn oracle_command(oracle: Oracle) -> Command {
+    let variable = match oracle {
+        Oracle::Current => "BORZOI_FCS_DUMP",
+        Oracle::Legacy => "BORZOI_FCS_DUMP_LEGACY",
+    };
+    if let Some(bin) = std::env::var_os(variable) {
+        Command::new(bin)
+    } else {
+        let mut c = Command::new("dotnet");
+        c.arg(ensure_built(oracle));
+        c
+    }
+}
+
+/// One `<oracle> <args…>` child, run to its end under the default deadline
+/// and counted against the child budget ([`budgeted`]): `stdin` fed to it a
+/// line at a time, `env` set beside what it inherits. Its whole output,
+/// whatever its exit status.
+pub fn run_oracle_once(
+    oracle: Oracle,
+    args: &[&str],
+    stdin: Vec<String>,
+    env: &[(&str, &OsStr)],
+) -> std::process::Output {
+    let mut cmd = oracle_command(oracle);
+    cmd.args(args).envs(env.iter().copied());
+    budgeted(|| {
+        BoundedCommand::new(cmd)
+            .stdin_lines(stdin)
+            .run()
+            .unwrap_or_else(|e| panic!("{oracle:?} {args:?}: {e}"))
+    })
 }
 
 /// A pool of interchangeable resident `fcs-dump` children driving one
@@ -805,7 +929,8 @@ enum Oracle {
 struct BatchPool {
     oracle: Oracle,
     subcommand: &'static str,
-    /// Per-request deadline for this pool's children. Snippet pools take the
+    /// Per-request deadline for this pool's children, unless a request names
+    /// its own ([`BatchPool::request_within`]). Snippet pools take the
     /// harness default; the whole-project pool keeps [`PROJECT_TIMEOUT`] — a
     /// large compile order (or a loaded machine) legitimately checks for longer
     /// than the per-snippet default, and a bound tight enough to kill a healthy
@@ -840,18 +965,34 @@ impl BatchPool {
     /// Falls back to blocking on a round-robin slot when every child is busy, so
     /// a saturated pool queues rather than spawning without bound.
     fn request(&self, request: &str) -> String {
+        self.request_within(request, self.request_timeout)
+    }
+
+    /// [`BatchPool::request`], with each attempt bounded by `timeout` rather
+    /// than the pool's own deadline: for a request that checks a whole project
+    /// through a pool made for snippets.
+    fn request_within(&self, request: &str, timeout: Duration) -> String {
         for slot in &self.slots {
             if let Some((guard, _)) = try_lock_slot(slot) {
-                return serve(&CHILDREN, guard, |slot| self.round_trip(slot, request));
+                return serve(&CHILDREN, guard, |slot| {
+                    self.round_trip(slot, request, timeout)
+                });
             }
         }
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let i = NEXT.fetch_add(1, Ordering::Relaxed) % self.slots.len();
         let guard = lock_slot(&self.slots[i]);
-        serve(&CHILDREN, guard, |slot| self.round_trip(slot, request))
+        serve(&CHILDREN, guard, |slot| {
+            self.round_trip(slot, request, timeout)
+        })
     }
 
-    fn round_trip(&self, slot: &mut Option<PooledChild>, request: &str) -> String {
+    fn round_trip(
+        &self,
+        slot: &mut Option<PooledChild>,
+        request: &str,
+        timeout: Duration,
+    ) -> String {
         let pooled = match slot {
             Some(pooled) => pooled,
             None => {
@@ -864,7 +1005,7 @@ impl BatchPool {
                 })
             }
         };
-        pooled.child.request(request)
+        pooled.child.request_within(request, timeout)
     }
 }
 
@@ -895,34 +1036,23 @@ fn spawn_fcs_batch_child_with_env(
     env: &[(&'static str, &'static str)],
 ) -> BatchChild {
     let env = env.to_vec();
-    let (variable, tool) = match oracle {
-        Oracle::Current => ("BORZOI_FCS_DUMP", "fcs-dump"),
-        Oracle::Legacy => ("BORZOI_FCS_DUMP_LEGACY", "fcs-dump-legacy"),
+    let tool = match oracle {
+        Oracle::Current => "fcs-dump",
+        Oracle::Legacy => "fcs-dump-legacy",
     };
-    let make: Box<dyn FnMut() -> Command + Send> = if let Some(bin) = std::env::var_os(variable) {
-        Box::new(move || {
-            let mut c = Command::new(&bin);
-            c.arg(subcommand).envs(env.iter().copied());
-            c
-        })
-    } else {
-        let dll = ensure_built(oracle)
-            .to_str()
-            .expect("the oracle's .dll path is UTF-8")
-            .to_owned();
-        Box::new(move || {
-            let mut c = Command::new("dotnet");
-            c.arg(&dll).arg(subcommand).envs(env.iter().copied());
-            c
-        })
-    };
+    let make: Box<dyn FnMut() -> Command + Send> = Box::new(move || {
+        let mut c = oracle_command(oracle);
+        c.arg(subcommand).envs(env.iter().copied());
+        c
+    });
     BatchChild::with_factory(make, format!("{tool} {subcommand}"), timeout, attempts)
 }
 
 /// The resident single-file oracle pool (`fcs-dump file-batch`): `uses`,
 /// `binder-types`, `types`, `attrs`, `overloads`, each carried as a
 /// `{ kind, path, refs }` JSON request. Snippets, so the harness default
-/// per-request deadline is ample.
+/// per-request deadline is ample; the one project request it carries,
+/// `types-project`, names its own ([`invoke_fcs_dump_types_project_with_refs`]).
 fn fcs_file_batch_pool() -> &'static BatchPool {
     static P: OnceLock<&'static BatchPool> = OnceLock::new();
     P.get_or_init(|| {

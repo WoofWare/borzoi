@@ -52,9 +52,9 @@ use common::{
 
 /// A condition MSBuild evaluates to `true` and the walker cannot evaluate.
 const UNDECIDABLE: &str = "'É' == 'é'";
-/// A property body MSBuild evaluates and the walker refuses (`Substring` is
-/// outside the modelled members), so it stores no value.
-const REFUSED_BODY: &str = "$(Configuration.Substring(0,1))";
+/// A property body MSBuild evaluates and the walker refuses (`Copy` is
+/// outside the modelled functions), so it stores no value.
+const REFUSED_BODY: &str = "$([System.String]::Copy('$(Configuration)'))";
 /// The values a refused body's world may hold instead. The refused write's
 /// real value is unknown, so a fact certain under the refusal must be the same
 /// under each of these.
@@ -1196,7 +1196,7 @@ fn a_value_with_two_doubts_keeps_both_through_every_reader() {
 fn a_refused_write_is_not_published_as_never_written() {
     let project = pure_evaluate(
         r#"<Project>
-  <PropertyGroup><TargetName>$(Configuration.Substring(0,1))</TargetName></PropertyGroup>
+  <PropertyGroup><TargetName>$([System.String]::Copy('$(Configuration)'))</TargetName></PropertyGroup>
 </Project>"#,
     );
     assert_eq!(
@@ -1215,7 +1215,7 @@ fn a_refused_write_is_not_published_as_never_written() {
 #[test]
 fn a_project_reference_gated_on_a_refused_name_is_not_certain() {
     for refused in [
-        "$(Configuration.Substring(0,1))",
+        "$([System.String]::Copy('$(Configuration)'))",
         "$([System.String]::Copy('D'))",
     ] {
         for comparison in ["==", "!="] {
@@ -1337,7 +1337,7 @@ fn a_project_reference_reading_a_twice_refused_name_is_not_dropped() {
 fn a_project_reference_gated_on_a_rewritten_refused_name_is_certain() {
     let project = pure_evaluate(
         r#"<Project>
-  <PropertyGroup><Bar>$(Configuration.Substring(0,1))</Bar></PropertyGroup>
+  <PropertyGroup><Bar>$([System.String]::Copy('$(Configuration)'))</Bar></PropertyGroup>
   <PropertyGroup><Bar>x</Bar></PropertyGroup>
   <ItemGroup Condition="'$(Bar)' == 'x'"><ProjectReference Include="x.fsproj" /></ItemGroup>
 </Project>"#,
@@ -1428,7 +1428,7 @@ fn a_compile_item_reading_a_stale_value_declines() {
 fn a_copied_define_constants_root_does_not_hide_a_gate() {
     let project = pure_evaluate(
         r#"<Project>
-  <PropertyGroup><TargetName>$(Configuration.Substring(0,1))</TargetName></PropertyGroup>
+  <PropertyGroup><TargetName>$([System.String]::Copy('$(Configuration)'))</TargetName></PropertyGroup>
   <PropertyGroup>
     <P1 Condition="'$(TargetName)' == ''">$(DefineConstants.Length)</P1>
   </PropertyGroup>
@@ -1449,7 +1449,7 @@ fn a_copied_define_constants_root_does_not_hide_a_gate() {
 fn the_self_append_read_does_not_stand_for_a_copied_root() {
     let project = pure_evaluate(
         r#"<Project>
-  <PropertyGroup><TargetName>$(Configuration.Substring(0,1))</TargetName></PropertyGroup>
+  <PropertyGroup><TargetName>$([System.String]::Copy('$(Configuration)'))</TargetName></PropertyGroup>
   <PropertyGroup>
     <P1 Condition="'$(TargetName)' == ''">$(DefineConstants.Length)</P1>
   </PropertyGroup>

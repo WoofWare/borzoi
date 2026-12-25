@@ -18,6 +18,7 @@
 //! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
 
 use crate::common::host_fs::HostPath as _;
+use borzoi::observed::Unobserved;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -108,7 +109,7 @@ fn fsproj_to_csharp_metadata_e2e() {
     let project_tfms = resolve_transitive_project_tfms(
         fixture.csproj_path(),
         "net10.0",
-        &borzoi_msbuild::observed::Observer::new(),
+        &Unobserved::Harness.msbuild_observer(),
     )
     .expect("resolve closure-wide TFM map for sidecar fixture");
     let result = handle

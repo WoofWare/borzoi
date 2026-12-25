@@ -13,6 +13,7 @@
 //! Unix only: the helper is.
 #![cfg(unix)]
 
+use borzoi::observed::Unobserved;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -22,7 +23,7 @@ use borzoi::sdk_discovery::{HostfxrHelper, SdkDiscovery, SdkDiscoveryEnv};
 use borzoi::sdk_host::{HostfxrAnswer, HostfxrAsker, Recorder, ResultKey, ask_hostfxr};
 use borzoi::vfs::Nanos;
 use borzoi::workspace::Workspace;
-use borzoi_msbuild::observed::{Observation, Observer};
+use borzoi_msbuild::observed::Observation;
 use borzoi_msbuild::{SdkResolution, SdkResolveError};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
@@ -30,7 +31,7 @@ use proptest::test_runner::TestRunner;
 
 use crate::common::host_fs;
 use crate::common::hostfxr::{
-    helper, host, host_fxr, hostfxr_path, own_launcher, real_hostfxr, stand_in,
+    grading_set, helper, host, host_fxr, hostfxr_path, own_launcher, real_hostfxr, stand_in,
 };
 
 /// `path` gone, whatever it is (a link is removed, not followed).
@@ -899,7 +900,7 @@ fn env(root: &Path, asker: &HostfxrAsker) -> SdkDiscoveryEnv {
 /// (three levels above the SDK root it names), or the error (a discovery
 /// that fails, as a decline).
 fn resolve(project: &Path, env: &SdkDiscoveryEnv) -> Result<PathBuf, SdkResolveError> {
-    let observer = Observer::new();
+    let observer = Unobserved::Harness.msbuild_observer();
     let discovery = SdkDiscovery::for_project(project, env, &observer).map_err(|failure| {
         SdkResolveError::UnsupportedLayout {
             reason: format!("discovery fails: {failure}"),
@@ -1163,9 +1164,26 @@ fn the_launcher_runs_under(
     tree: &Tree,
     variables: &[(&str, &str)],
 ) -> Result<Option<Runs>, String> {
-    let trace = tree.scratch.join("host-trace.txt");
-    let mut cmd = std::process::Command::new(tree.root().join("dotnet"));
-    cmd.current_dir(host_fs::canonicalize(tree.project_dir()).unwrap())
+    a_launcher_runs(
+        &tree.root().join("dotnet"),
+        &tree.project_dir(),
+        &tree.scratch,
+        variables,
+    )
+}
+
+/// What `launcher` runs when started in the real path of `project_dir`, with
+/// `variables` set, as [`the_launcher_runs`] has it. Its trace is written in
+/// `scratch`.
+fn a_launcher_runs(
+    launcher: &Path,
+    project_dir: &Path,
+    scratch: &Path,
+    variables: &[(&str, &str)],
+) -> Result<Option<Runs>, String> {
+    let trace = scratch.join("host-trace.txt");
+    let mut cmd = std::process::Command::new(launcher);
+    cmd.current_dir(host_fs::canonicalize(project_dir).unwrap())
         .env_clear()
         .envs(std::env::vars_os().filter(|(name, _)| {
             ["PATH", "HOME", "TMPDIR"]
@@ -1576,6 +1594,149 @@ fn only_a_success_naming_exactly_the_pick_commits() {
     }
 }
 
+/// How many links the kernel follows on the way through one path.
+const LINKS_FOLLOWED: usize = if cfg!(target_os = "macos") { 32 } else { 40 };
+
+/// How an install of [`a_linked_host_root_changes_no_pick_under_any_graded_hostfxr`]
+/// holds its `10.0.200`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Held {
+    /// As a directory of its own.
+    Plainly,
+    /// Through [`LINKS_FOLLOWED`] links: any other link in the install's name
+    /// puts it out of reach.
+    AtTheLinkLimit,
+    /// Through one link, in an `sdk` that is a link within the install.
+    InALinkedSdk,
+}
+
+/// Under every hostfxr of the grading set, discovery commits only the SDK the
+/// install's launcher runs, whether the environment names the install by its
+/// real path or through a link: over an install that holds its newest SDK in
+/// each way of [`Held`], and with an `alt` holding the same version listed
+/// before it in `sdk.paths`, which hostfxr 8 and 9 ignore. It declines where
+/// - the link in the install's name hides the newest SDK from discovery, which
+///   picks the older one;
+/// - hostfxr 8 or 9 is asked, and discovery picks `alt`'s SDK;
+/// - hostfxr 8 or 9 is asked, and `sdk` is a link, which they leave in the
+///   answer.
+///
+/// Every other pick commits.
+#[test]
+fn a_linked_host_root_changes_no_pick_under_any_graded_hostfxr() {
+    let (_dir, scratch) = scratch();
+    let (app, listing) = (scratch.join("app"), scratch.join("listing"));
+    let alt = listing.join("alt");
+    sdk_dir(&alt.join("sdk"), "10.0.200");
+    borzoi_msbuild::test_support::install_runtime(&alt, RUNTIME);
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(
+        listing.join("global.json"),
+        r#"{"sdk":{"paths":["alt","$host$"]}}"#,
+    )
+    .unwrap();
+    let outside = scratch.join("outside/sdk");
+    sdk_dir(&outside, "10.0.200");
+    let symlink = |target: &Path, link: &Path| {
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(target, link).unwrap();
+    };
+    let installs = [Held::Plainly, Held::AtTheLinkLimit, Held::InALinkedSdk].map(|held| {
+        let root = scratch.join(format!("{held:?}"));
+        let link = scratch.join(format!("{held:?}-link"));
+        symlink(&root, &link);
+        let sdk = root.join("sdk");
+        let newest = sdk.join("10.0.200");
+        match held {
+            Held::Plainly => sdk_dir(&sdk, "10.0.200"),
+            Held::AtTheLinkLimit => {
+                // The entry is the last link.
+                let mut target = outside.join("10.0.200");
+                for index in 1..LINKS_FOLLOWED {
+                    let next = scratch.join("chain").join(index.to_string());
+                    symlink(&target, &next);
+                    target = next;
+                }
+                symlink(&target, &newest);
+            }
+            Held::InALinkedSdk => {
+                symlink(
+                    &outside.join("10.0.200"),
+                    &root.join("sdk-real").join("10.0.200"),
+                );
+                symlink(&root.join("sdk-real"), &sdk);
+            }
+        }
+        sdk_dir(&sdk, "10.0.100");
+        own_launcher(&root.join("dotnet"));
+        let dll = "sdk/10.0.200/dotnet.dll";
+        host_fs::metadata(root.join(dll)).unwrap();
+        assert_eq!(
+            host_fs::metadata(link.join(dll)).is_err(),
+            held == Held::AtTheLinkLimit,
+            "{held:?}"
+        );
+        (held, root, link)
+    });
+    let asker = HostfxrAsker::new(helper().to_path_buf());
+    let mut wrong = Vec::new();
+    let mut declines = std::collections::BTreeSet::new();
+    for (version, library) in grading_set() {
+        let resolves = !version.starts_with("8.") && !version.starts_with("9.");
+        for (held, root, link) in &installs {
+            let fxr = root.join("host/fxr");
+            remove(&fxr);
+            symlink(
+                &library,
+                &fxr.join(&version).join(library.file_name().unwrap()),
+            );
+            for (host, linked) in [(root, false), (link, true)] {
+                for (project_dir, in_alt) in [(&app, false), (&listing, true)] {
+                    let hidden = linked && *held == Held::AtTheLinkLimit && !in_alt;
+                    let pick = if in_alt {
+                        alt.join("sdk/10.0.200")
+                    } else if hidden {
+                        root.join("sdk/10.0.100")
+                    } else {
+                        host_fs::canonicalize(root.join("sdk/10.0.200")).unwrap()
+                    };
+                    let declined = hidden || !resolves && (in_alt || *held == Held::InALinkedSdk);
+                    let expected = if declined {
+                        "declined: another answer"
+                    } else {
+                        "committed"
+                    };
+                    let resolved = resolve(&project_dir.join("App.fsproj"), &env(host, &asker));
+                    let runs = a_launcher_runs(&host.join("dotnet"), project_dir, &scratch, &[])
+                        .unwrap()
+                        .map(|runs| runs.sdk);
+                    if verdict(&resolved) != expected
+                        || resolved.as_ref().is_ok_and(|dir| *dir != pick)
+                        || resolved
+                            .as_ref()
+                            .is_ok_and(|dir| runs.as_ref() != Some(dir))
+                    {
+                        wrong.push(format!(
+                            "hostfxr {version}, {held:?}, linked: {linked}, in alt: {in_alt}: \
+                             {resolved:?}, not {expected} {}; the launcher runs {runs:?}",
+                            pick.display()
+                        ));
+                    }
+                    if declined {
+                        declines.insert((resolves, *held, linked, in_alt));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(
+        declines.contains(&(true, Held::AtTheLinkLimit, true, false))
+            && declines.contains(&(false, Held::Plainly, true, true)),
+        "the grading set holds hostfxrs of both kinds: {declines:?}"
+    );
+}
+
 /// Where discovery picks another SDK than hostfxr resolves, it declines: a
 /// host that filters prereleases (the Visual Studio host's policy) picks the
 /// highest release, while hostfxr asked with flags 0 resolves the
@@ -1943,7 +2104,7 @@ fn a_committed_pick_records_hostfxr_s_answer() {
 fn records_the_answer(layout: &Layout, version: &std::ffi::OsStr) {
     let tree = Tree::build(layout);
     let asker = HostfxrAsker::new(helper().to_path_buf());
-    let observer = Observer::new();
+    let observer = Unobserved::Harness.msbuild_observer();
     let discovery =
         SdkDiscovery::for_project(&tree.project(), &env(&tree.root(), &asker), &observer).unwrap();
     assert!(discovery.resolve("Microsoft.NET.Sdk", &observer).is_ok());
@@ -2205,7 +2366,7 @@ fn two_spellings_of_a_question_are_two_questions() {
         .join(real_hostfxr().parent().unwrap().file_name().unwrap())
         .join(real_hostfxr().file_name().unwrap());
     let working = host_fs::canonicalize(tree.project_dir()).unwrap();
-    let observer = Observer::new();
+    let observer = Unobserved::Harness.msbuild_observer();
     for exe_dir in [tree.root(), tree.root().join(".")] {
         borzoi_msbuild::observed::hostfxr(&observer, &library, &exe_dir, &working, || {
             asker.ask(

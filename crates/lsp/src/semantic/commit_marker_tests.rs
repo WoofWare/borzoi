@@ -1,9 +1,10 @@
 //! A package version's contents are trusted (exempt from confirmation) only
 //! on its commit marker, the `.nupkg.metadata` NuGet writes last, and none
 //! of its DLLs is served from the assembly cache. Held here at the seam an
-//! env build crosses: [`Workspace::installed_dlls`], then the build's reads
-//! of the DLLs one at a time, then [`Workspace::contents_checks`], which
-//! takes the verdict on each version after the reads.
+//! env build crosses: [`Workspace::installed_dlls`] and
+//! [`Workspace::package_dirs`], which looks at each version before the
+//! reads, then the build's reads of the DLLs one at a time, then
+//! [`Workspace::contents_checks`], which looks at each version again.
 //!
 //! Over generated cases on the host file system: two package versions, each
 //! with a marker op (none, removed, rewritten, removed and put back with its
@@ -20,15 +21,15 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use borzoi_msbuild::observed::{Observer, ReadSet};
+use borzoi_msbuild::observed::ReadCounts;
 use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
 use tempfile::TempDir;
 
-use super::{DllCache, ProjectId, build_env_from_dll_paths};
+use super::{DllCache, ProjectId, ReferenceSet, SemanticState, build_env_through};
 use crate::assembly_cache::AssemblyCache;
 use crate::vfs::Nanos;
-use crate::workspace::Workspace;
+use crate::workspace::{ReadThrough, Workspace};
 
 /// What the adversary does to a version's marker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +73,7 @@ fn version(dlls: usize) -> impl Strategy<Value = Version> {
 }
 
 /// The bytes of a real assembly: the reference pack's `System.Runtime.dll`.
-fn system_runtime() -> Vec<u8> {
+pub(super) fn system_runtime() -> Vec<u8> {
     use crate::observed::host_fs::HostPath as _;
     let root = std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT unset: run under `nix develop`");
     let packs = PathBuf::from(root).join("packs/Microsoft.NETCore.App.Ref");
@@ -198,42 +199,54 @@ fn run(case: &[Version; 2], fixture: &Fixture, cache_dir: &Path) -> HashSet<Path
 
     let mut ws = Workspace::default();
     ws.begin_generation(now());
-    let began = ws.reads_begin();
+    // The build's reads: each DLL's join them, dated by when they all began.
+    let reads = ws.reads_begin();
     let installed = ws.installed_dlls(&project, None, std::slice::from_ref(&fixture.nuget), &dlls);
     assert!(
         installed.dlls().is_empty(),
         "a package's DLL may be served from the cache: {:?}; {case:?}",
         installed.dlls()
     );
-    let mut reads = ReadSet::default();
+    let packages = ws.package_dirs(
+        &project,
+        None,
+        std::slice::from_ref(&fixture.nuget),
+        &dlls,
+        reads.began(),
+    );
+    let mut through = ReadThrough::default();
     for (i, (dll, _, present)) in fixture.dlls.iter().enumerate() {
         make_ops_at(i);
-        let observer = Observer::new();
-        build_env_from_dll_paths(
+        let observer = reads.began().observer();
+        let (.., one) = build_env_through(
             std::iter::once(dll.as_path()),
             DllCache::Installed {
                 cache: &cache,
                 installed: installed.dlls(),
             },
+            &packages,
             &observer,
         );
+        through.absorb(one);
         let (read, counts) = observer.finish();
         assert!(
             !*present || counts.opens == 1,
             "{} was served from the cache; {case:?}",
             dll.display()
         );
-        reads = reads.union(read);
+        reads.absorb((read, counts));
     }
     make_ops_at(READS);
+    let (reads, _) = reads.finish();
     let exempt: HashSet<PathBuf> = ws
         .contents_checks(
             &project,
             None,
             std::slice::from_ref(&fixture.nuget),
             &reads,
-            began,
             &installed,
+            &packages,
+            &through,
         )
         .exempt_paths()
         .collect();
@@ -361,4 +374,66 @@ fn a_marker_put_back_with_its_old_mtime_after_the_reads_is_not_trusted() {
         .map(|(dll, ..)| dll.clone())
         .collect();
     assert_eq!(exempt, expected);
+}
+
+/// What reading a build's DLLs through their versions' directories costs is
+/// counted once, whether the env is kept or, its resolution having failed in
+/// passing, is not; an env kept pays for the look after the reads besides.
+#[cfg(unix)]
+#[test]
+fn a_builds_reads_are_counted_once_whether_or_not_its_env_is_kept() {
+    let tmp = TempDir::new().unwrap();
+    let nuget = crate::observed::host_fs::canonicalize(tmp.path())
+        .unwrap()
+        .join("nuget");
+    let version = nuget.join("pkga/1.0.0");
+    std::fs::create_dir_all(&version).unwrap();
+    std::fs::write(version.join(".nupkg.metadata"), "{}").unwrap();
+    let dll = version.join("A.dll");
+    std::fs::write(&dll, system_runtime()).unwrap();
+    std::thread::sleep(crate::vfs::RACY_WINDOW + std::time::Duration::from_millis(200));
+
+    let counted = |retryable: bool| {
+        let mut ws = Workspace::default();
+        let mut state = SemanticState::new();
+        let app = tmp.path().join("App/App.fsproj");
+        ws.begin_generation(now());
+        let key = (ProjectId::new(&app), None, ws.served_tfm_for_project(&app));
+        let before = ws.end_generation().envs;
+        assert_eq!(before, ReadCounts::default(), "precondition");
+        ws.begin_generation(now());
+        let refs = ReferenceSet {
+            dlls: vec![dll.clone()],
+            edges: Vec::new(),
+            retryable,
+            unrecorded: Vec::new(),
+            package_folders: vec![nuget.clone()],
+            declined: None,
+        };
+        let (reads, counts) = ws.reads_begin().finish();
+        let (env, again) = state.build_and_cache(key, None, &refs, reads, counts, &ws);
+        assert_eq!(env.dlls.as_ref(), std::slice::from_ref(&dll));
+        assert_eq!(
+            (again, state.assembly_envs.is_empty()),
+            (retryable, retryable)
+        );
+        ws.end_generation().envs
+    };
+    // The version's directory and marker opened, the marker's kind asked for;
+    // then for the DLL, which its observer counts the open of, the directory
+    // opened, its kind asked for and its path looked at.
+    let build = ReadCounts {
+        opens: 2 + 1,
+        stats: 1 + 2,
+        ..ReadCounts::default()
+    };
+    assert_eq!(counted(true), build, "not kept");
+    // The marker's stamp by its path, then the directory and marker opened
+    // again, the marker's kind asked for.
+    let after = ReadCounts {
+        opens: 2,
+        stats: 1 + 1,
+        ..ReadCounts::default()
+    };
+    assert_eq!(counted(false), build + after, "kept");
 }

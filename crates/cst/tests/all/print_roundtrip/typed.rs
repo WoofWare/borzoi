@@ -43,17 +43,20 @@ use borzoi_print::names::{
     UnionCaseName, ValueName, VarName,
 };
 use borzoi_print::tree::{
-    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
-    Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ExprArg,
-    ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings, LinearPat,
-    ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
-    ModuleDecls, NestedModule, Params, Pat, Range, RecDecls, RecordField, Stmt, StmtExpr, Type,
+    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, Binding,
+    BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, ExceptionDefn, Expr,
+    ExprArg, ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings,
+    LinearPat, ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody,
+    ModuleDecl, ModuleDecls, NamedArg, NamedArgs, NamedType, NestedModule, ParamLabel, Params, Pat,
+    Range, RecDecls, RecordField, SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead,
     TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, LanguageVersion, Version};
 use proptest::prelude::*;
 use proptest::strategy::{BoxedStrategy, Union};
+
+use super::called;
 
 /// The types the generator draws expressions of.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1426,11 +1429,7 @@ fn simplest<V: Version>(ty: &Ty, sc: &Sc) -> BoxedStrategy<Expr<V>> {
                 fields: Vec1::new((path("A"), a), vec![(path("C"), c)]),
             })
             .boxed(),
-        Ty::Builder => Just(Expr::App {
-            func: bx(name("B")),
-            arg: bx(Expr::Const(Const::Unit)),
-        })
-        .boxed(),
+        Ty::Builder => Just(called(name("B"))).boxed(),
         Ty::List(t) => prop_oneof![
             Just(Expr::List(None)),
             simple(t).prop_map(|e| Expr::List(Some(Box::new(ListBody::Elements(Vec1::new(
@@ -1531,6 +1530,12 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                 func: bx(func),
                 arg: bx(arg),
             })
+            .boxed()
+    }));
+    alts.push(rule(1, ty, sc, d, |ty, sc, d| {
+        // `f ()`: a function of `()` applied to no argument, which passes it.
+        expr::<V>(&Ty::fun(Ty::Unit, ty.clone()), sc, d)
+            .prop_map(called)
             .boxed()
     }));
     alts.push(rule(1, ty, sc, d, |ty, sc, d| {
@@ -1727,6 +1732,90 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
             })
             .boxed()
     }));
+    // `id<ty> (e)`, and `Unchecked.defaultof<ty>`.
+    alts.push(rule(1, ty, sc, d, |ty, sc, d| {
+        let t = ty.clone();
+        let applied = |name, ty| Expr::TypeApp {
+            head: TypeAppHead::Name(path(name)),
+            args: Vec1::new(ty, Vec::new()),
+        };
+        (expr::<V>(ty, sc, d), 0..4)
+            .prop_map(move |(e, form)| match form {
+                0 => applied("Unchecked.defaultof", type_of(&t)),
+                _ => Expr::App {
+                    func: bx(applied(
+                        "id",
+                        if form == 1 { Type::Anon } else { type_of(&t) },
+                    )),
+                    arg: bx(e),
+                },
+            })
+            .boxed()
+    }));
+    alts.push(rule(1, ty, sc, d, |ty, sc, d| {
+        let element = Box::new(ty.clone());
+        (
+            prop_oneof![Just(Ty::List(element.clone())), Just(Ty::Array(element))].prop_flat_map({
+                let sc = sc.clone();
+                move |of| expr::<V>(&of, &sc, d).prop_map(move |e| (e, type_of(&of)))
+            }),
+            expr::<V>(&Ty::Int, sc, d),
+        )
+            // Annotated, as an index needs its object's type fixed (FS0752).
+            .prop_map(|((e, ty), index)| Expr::Index {
+                expr: bx(Expr::Typed { expr: bx(e), ty }),
+                index: bx(index),
+            })
+            .boxed()
+    }));
+    if let Ty::Obj | Ty::Str = ty {
+        // `new BAttribute (n)`, an object of the prelude's class, and `new
+        // System.String (c, n)`, whose constructors overload its two arguments.
+        alts.push(rule(1, ty, sc, d, |ty, sc, d| {
+            let is_obj = *ty == Ty::Obj;
+            let new = move |n| {
+                let (name, args) = if is_obj {
+                    ("BAttribute", ConstructorArgs::Value(n))
+                } else {
+                    let c = Expr::Const(Const::Char('c' as u16));
+                    let args = Args::Positional(Vec2::new(c, n, Vec::new()));
+                    ("System.String", ConstructorArgs::List(args))
+                };
+                let new = Expr::New {
+                    ty: NamedType {
+                        name: path(name),
+                        args: Vec::new(),
+                    },
+                    args: Box::new(args),
+                };
+                if is_obj {
+                    Expr::Upcast {
+                        expr: bx(new),
+                        ty: named("obj"),
+                    }
+                } else {
+                    new
+                }
+            };
+            expr::<V>(&Ty::Int, sc, d).prop_map(new).boxed()
+        }));
+    }
+    if matches!(ty, Ty::List(_) | Ty::Array(_)) {
+        alts.push(rule(1, ty, sc, d, |ty, sc, d| {
+            let t = type_of(ty);
+            let bound = || prop::option::of(expr::<V>(&Ty::Int, sc, d));
+            (expr::<V>(ty, sc, d), bound(), bound())
+                .prop_map(move |(e, from, to)| Expr::Slice {
+                    expr: bx(Expr::Typed {
+                        expr: bx(e),
+                        ty: t.clone(),
+                    }),
+                    from: from.map(bx),
+                    to: to.map(bx),
+                })
+                .boxed()
+        }));
+    }
     if !matches!(ty, Ty::Obj) {
         alts.push(rule(1, ty, sc, d, |ty, sc, d| {
             let t = type_of(ty);
@@ -1767,7 +1856,7 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                     })
                     .boxed()
             }));
-            alts.push(rule(2, ty, sc, d, |_, sc, d| method_call::<V>(sc, d)));
+            alts.push(rule(4, ty, sc, d, |_, sc, d| method_call::<V>(sc, d)));
             alts.push(rule(5, ty, sc, d, |_, sc, d| {
                 overloaded_by_arity::<V>(sc, d)
             }));
@@ -1928,12 +2017,11 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
             // `e.ToString ()`: a method called with no arguments.
             alts.push(rule(1, ty, sc, d, |_, sc, d| {
                 expr::<V>(&Ty::Int, sc, d)
-                    .prop_map(|e| Expr::App {
-                        func: bx(Expr::FieldGet {
+                    .prop_map(|e| {
+                        called(Expr::FieldGet {
                             expr: bx(e),
                             field: ident("ToString"),
-                        }),
-                        arg: bx(Expr::Const(Const::Unit)),
+                        })
                     })
                     .boxed()
             }));
@@ -1956,7 +2044,7 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                     .boxed()
             }));
             if V::LANGUAGE >= LanguageVersion::V5_0 {
-                alts.push(rule(6, ty, sc, d, |_, sc, _| nameof::<V>(sc)));
+                alts.push(rule(10, ty, sc, d, |_, sc, _| nameof::<V>(sc)));
             }
         }
         Ty::Obj => {
@@ -2248,7 +2336,8 @@ fn exn_clauses<V: Version>(result: &Ty, sc: &Sc, d: u32) -> BoxedStrategy<Vec1<M
 }
 
 /// `Meth.F (…)`: a method with two parameters and an optional third, called
-/// with an argument list, some of it by name, in any order.
+/// with an argument list, some of it by name, in any order, and the third given
+/// as a value or as an option.
 fn method_call<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
     let int = || expr::<V>(&Ty::Int, sc, d);
     prop_oneof![
@@ -2256,25 +2345,35 @@ fn method_call<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
             func: bx(name("Meth.F")),
             args: Args::Positional(Vec2::new(x, y, z.into_iter().collect())),
         }),
-        (0..=2usize, any::<bool>(), prop::collection::vec(int(), 3),)
-            .prop_filter("no named argument", |(k, opt, _)| *k < 2 || *opt)
-            .prop_flat_map(|(k, opt, values)| {
-                let mut names: Vec<&str> = ["a", "b"][k..].to_vec();
-                if opt {
-                    names.push("c");
-                }
-                (Just(k), Just(values), Just(names).prop_shuffle())
+        (
+            0..=2usize,
+            prop::collection::vec(int(), 2),
+            prop::option::of(prop_oneof![
+                int().prop_map(|c| (false, c)),
+                expr::<V>(&Ty::Option(Box::new(Ty::Int)), sc, d).prop_map(|c| (true, c)),
+            ]),
+        )
+            .prop_filter("no named argument", |(k, _, c)| *k < 2 || c.is_some())
+            .prop_flat_map(|(k, mut positional, c)| {
+                let by_name = |name: &str, as_option, value| NamedArg {
+                    name: ident(name),
+                    as_option,
+                    value,
+                };
+                let required = ["a", "b"].into_iter().skip(k).zip(positional.split_off(k));
+                let named: Vec<NamedArg<V>> = required
+                    .map(|(name, value)| by_name(name, false, value))
+                    .chain(c.map(|(as_option, value)| by_name("c", as_option, value)))
+                    .collect();
+                (Just(positional), Just(named).prop_shuffle())
             })
-            .prop_map(|(k, values, names)| {
-                let mut values = values.into_iter();
-                let positional: Vec<Expr<V>> = values.by_ref().take(k).collect();
-                let named: Vec<(Ident, Expr<V>)> =
-                    names.into_iter().map(ident).zip(values).collect();
+            .prop_map(|(positional, named)| {
                 Expr::MethodApp {
                     func: bx(name("Meth.F")),
                     args: Args::Named {
                         positional,
-                        named: Vec1::from_vec(named).expect("non-empty"),
+                        named: NamedArgs::new(Vec1::from_vec(named).expect("non-empty"))
+                            .expect("each parameter once"),
                     },
                 }
             }),
@@ -2282,12 +2381,9 @@ fn method_call<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
             func: bx(name("Meth.G")),
             arg: bx(x),
         }),
-        // `Meth.H ()`, the overload taking nothing; `Meth.H (())` would pass
-        // `()` to the one taking `obj`, which returns a `string`.
-        Just(Expr::App {
-            func: bx(name("Meth.H")),
-            arg: bx(Expr::Const(Const::Unit)),
-        }),
+        // `Meth.H ()`, the overload taking nothing; `Meth.H (())` passes `()`
+        // to the one taking `obj`, which returns a `string`.
+        Just(called(name("Meth.H"))),
     ]
     .boxed()
 }
@@ -2447,7 +2543,7 @@ fn computation<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
     (
         prop_oneof![
             3 => expr::<V>(&Ty::Builder, sc, 0),
-            1 => Just(Expr::App { func: bx(name("B")), arg: bx(Expr::Const(Const::Unit)) }),
+            1 => Just(called(name("B"))),
         ],
         comp::<V, InBuilder>(None, &inner, d),
     )
@@ -2997,15 +3093,15 @@ fn attributes<V: Version>() -> BoxedStrategy<Vec<Attribute<V>>> {
     let attribute = prop_oneof![
         Just(Attribute {
             name: path("A"),
-            args: AttributeArgs::Value(Expr::Const(Const::Unit)),
+            args: ConstructorArgs::List(Args::Empty),
         }),
         Just(Attribute {
             name: path("AAttribute"),
-            args: AttributeArgs::Value(Expr::Const(Const::Unit)),
+            args: ConstructorArgs::List(Args::Empty),
         }),
         int_const::<V>().prop_map(|n| Attribute {
             name: path("B"),
-            args: AttributeArgs::Value(n),
+            args: ConstructorArgs::Value(n),
         }),
     ];
     prop_oneof![
@@ -3038,12 +3134,12 @@ fn binding_attributes<V: Version>() -> BoxedStrategy<Vec<Attribute<V>>> {
             Attribute {
                 name: path(spelling),
                 args: if by_name {
-                    AttributeArgs::List(Args::Named {
+                    ConstructorArgs::List(Args::Named {
                         positional: Vec::new(),
-                        named: Vec1::new((ident("compiledName"), arg), Vec::new()),
+                        named: NamedArgs::one(ident("compiledName"), arg),
                     })
                 } else {
-                    AttributeArgs::Value(arg)
+                    ConstructorArgs::Value(arg)
                 },
             }
         });
@@ -3765,7 +3861,13 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
                     (
                         attributes::<V>(),
                         prop::collection::vec(
-                            prop::collection::vec(declared_type(tp.clone()), 1..=2),
+                            prop::collection::vec(
+                                (
+                                    prop::option::of((attributes::<V>(), any::<bool>())),
+                                    declared_type(tp.clone())
+                                ),
+                                1..=2
+                            ),
                             0..=2
                         ),
                         declared_type(tp.clone())
@@ -3776,14 +3878,28 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
                     // Names of their own, and types F# takes: the tree checks
                     // neither, and `super::slots` holds what F# makes of each.
                     let slots = slots.into_iter().enumerate();
-                    let slots = slots.map(|(i, (attributes, params, ty))| AbstractSlot {
-                        attributes,
-                        name: ident(&format!("Slot{i}")),
-                        params: params
-                            .into_iter()
-                            .map(|group| Vec1::from_vec(group).expect("non-empty"))
-                            .collect(),
-                        ty,
+                    let slots = slots.map(|(i, (attributes, groups, ty))| {
+                        let one_group = groups.len() == 1;
+                        let mut names = (0..).map(|n| ident(&format!("p{n}")));
+                        let mut param = |(label, ty): (Option<_>, _)| SlotParam {
+                            label: label.map(|(attributes, is_optional)| ParamLabel {
+                                attributes,
+                                is_optional: is_optional && one_group,
+                                name: names.next().expect("a name"),
+                            }),
+                            ty,
+                        };
+                        let mut group = |group: Vec<_>| {
+                            Vec1::from_vec(group.into_iter().map(&mut param).collect())
+                                .expect("non-empty")
+                        };
+                        let groups = groups.into_iter().map(&mut group).collect();
+                        AbstractSlot {
+                            attributes,
+                            name: ident(&format!("Slot{i}")),
+                            params: SlotParams::new(groups).expect("names of their own"),
+                            ty,
+                        }
                     });
                     TypeRepr::Slots(Vec1::from_vec(slots.collect()).expect("non-empty"))
                 }),

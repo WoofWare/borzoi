@@ -2,25 +2,25 @@
 //! only F#'s checker reads.
 //!
 //! The printer parenthesises every expression and pattern, with exceptions.
-//! Eleven of them are spellings whose parentheses F#'s parser reads as nothing
+//! Ten of them are spellings whose parentheses F#'s parser reads as nothing
 //! and its checker as a difference, so a printer that wrote the parentheses
 //! would print a file that parses back to the tree it was given and means
-//! something else. Eight differ in what type-checks ([`Site`]), and are this
-//! module's. The ninth is a unit parameter, whose two spellings both check
+//! something else. Seven differ in what type-checks ([`Site`]), and are this
+//! module's. The eighth is a unit parameter, whose two spellings both check
 //! and differ in what is compiled, so no error shows it and no generated
 //! file grades it: [`super::unit_parameter`] holds a closed table of it to
-//! FCS's typed tree. The tenth, the name of the record a copy-and-update
-//! copies, and the eleventh, a lambda a `let` binds, differ in what is
+//! FCS's typed tree. The ninth, the name of the record a copy-and-update
+//! copies, and the tenth, a lambda a `let` binds, differ in what is
 //! compiled too: [`super::check_level`] holds both to FCS on pairs of texts
 //! and on the corpus. [`super::lower`] refuses each parenthesised spelling,
 //! which shows the round trip a printer that writes one; but that refusal is
-//! this oracle's own transcription of the checker's rule, and the eleven are
+//! this oracle's own transcription of the checker's rule, and the ten are
 //! all of its refusals of a spelling in parentheses but a computation
 //! expression's statement, which [`super::statements`] grades exhaustively.
 //!
 //! FCS's checker itself grades a site only where a typed tree holds it, and
-//! only where its two spellings differ in what type-checks: `ignore (Meth.H
-//! (()))` checks, as `H` has an overload taking an `obj`. Whether they differ
+//! only where its two spellings differ in what type-checks: `ignore ((Meth.H)
+//! ())` checks, as `H` has an overload taking an `obj`. Whether they differ
 //! is the checker's to say, by the types around the site. [`sites`] reads a
 //! closed list of shapes in which the site's own text says it, so what it
 //! counts is a lower bound: a file it counts is one the checker rejects once
@@ -63,10 +63,11 @@ use std::sync::LazyLock;
 use borzoi_print::names::{EntityName, Ident, InfixOperator, LongIdent, Operator, VarName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AliasPat, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp, CompClause,
-    CompItem, Const, Context, Expr, ExprArg, ForDirection, ForSource, ImplFile, InBuilder,
-    LetBindings, ListBody, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
-    NestedModule, Pat, Range, RecDecls, Stmt, StmtExpr, Type, TypeRepr,
+    AliasPat, Args, AsAlias, Attribute, Binding, BindingHead, Comp, CompClause, CompItem, Const,
+    ConstructorArgs, Context, Expr, ExprArg, ForDirection, ForSource, ImplFile, InBuilder,
+    InstanceMember, LetBindings, ListBody, LocalBindings, MatchClause, ModuleBindings, ModuleBody,
+    ModuleDecl, NamedArgs, NestedModule, Pat, Range, RecDecls, Stmt, StmtExpr, Type, TypeAppHead,
+    TypeRepr,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -78,7 +79,7 @@ use super::typed::run::{LANGUAGES, default_files};
 use super::typed::{
     Active, BINDERS, TYPE_NAMES, arg_uses, last_is_expression, pat_names, pat_uses,
 };
-use super::{binding, linear_pat, one_list, parameters};
+use super::{binding, called, linear_pat, one_list, parameters};
 use crate::common::par_map;
 
 /// A spelling the printer writes bare because F#'s checker reads its
@@ -86,10 +87,6 @@ use crate::common::par_map;
 /// what type-checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Site {
-    /// `B ()` and `e.ToString ()`: a constructor or a method taking nothing.
-    /// `B (())` gives it an argument (FS0501; FS0041 where `ToString` has
-    /// overloads to choose among).
-    UnitArgument,
     /// `Meth.F (…)` given its optional third parameter or an argument by
     /// name. `(Meth.F) (…)` makes the method a function value first, which
     /// has no optional or named parameter (FS0001).
@@ -144,8 +141,7 @@ pub enum Annotated {
 }
 
 impl Site {
-    const ALL: [Site; 11] = [
-        Site::UnitArgument,
+    const ALL: [Site; 10] = [
         Site::Callee,
         Site::ApplicationHead,
         Site::LambdaBody(Nested::Lambda),
@@ -164,8 +160,7 @@ impl Site {
             Site::VariableAlias => V::NonVariablePatternsToRightOfAsPatterns::WITNESS.is_none(),
             Site::LambdaBody(Nested::Accessor) => V::AccessorFunctionShorthand::WITNESS.is_some(),
             Site::AnnotatedName(_) => has_nameof::<V>(),
-            Site::UnitArgument
-            | Site::Callee
+            Site::Callee
             | Site::ApplicationHead
             | Site::LambdaBody(Nested::Lambda | Nested::Function)
             | Site::TypeTestAlias
@@ -216,10 +211,14 @@ fn each_node<'a, V: Version>(file: &'a ImplFile<V>, f: Visit<'a, '_, V>) {
 
 fn attributes_nodes<'a, V: Version>(attributes: &'a [Attribute<V>], f: Visit<'a, '_, V>) {
     for a in attributes {
-        match &a.args {
-            AttributeArgs::Value(e) => expr_nodes(e, f),
-            AttributeArgs::List(args) => args_nodes(args, f),
-        }
+        constructor_nodes(&a.args, f);
+    }
+}
+
+fn constructor_nodes<'a, V: Version>(args: &'a ConstructorArgs<V>, f: Visit<'a, '_, V>) {
+    match args {
+        ConstructorArgs::Value(e) => expr_nodes(e, f),
+        ConstructorArgs::List(args) => args_nodes(args, f),
     }
 }
 
@@ -246,13 +245,22 @@ fn decls_nodes<'a, V: Version>(decls: &'a [ModuleDecl<V>], in_rec: bool, f: Visi
                         TypeRepr::Slots(slots) => {
                             for slot in slots.as_slice() {
                                 attributes_nodes(&slot.attributes, f);
+                                let params = slot.params.groups().iter();
+                                for param in params.flat_map(|group| group.as_slice()) {
+                                    if let Some(label) = &param.label {
+                                        attributes_nodes(&label.attributes, f);
+                                    }
+                                }
                             }
                         }
                         TypeRepr::Abbrev(_) | TypeRepr::Union { .. } => {}
                     }
                 }
             }
-            ModuleDecl::Open(_) | ModuleDecl::ModuleAbbrev { .. } | ModuleDecl::Exception(_) => {}
+            ModuleDecl::Open(_)
+            | ModuleDecl::ModuleAbbrev { .. }
+            | ModuleDecl::Extension(_)
+            | ModuleDecl::Exception(_) => {}
         }
     }
 }
@@ -276,6 +284,7 @@ fn let_nodes<'a, V: Version>(group: &'a LetBindings<V>, in_rec: bool, f: Visit<'
 
 fn args_nodes<'a, V: Version>(args: &'a Args<V>, f: Visit<'a, '_, V>) {
     match args {
+        Args::Empty => {}
         Args::Positional(items) => {
             for e in items.as_slice() {
                 expr_nodes(e, f);
@@ -285,8 +294,8 @@ fn args_nodes<'a, V: Version>(args: &'a Args<V>, f: Visit<'a, '_, V>) {
             for e in positional {
                 expr_nodes(e, f);
             }
-            for (_, e) in named.as_slice() {
-                expr_nodes(e, f);
+            for arg in named.as_slice() {
+                expr_nodes(&arg.value, f);
             }
         }
     }
@@ -363,7 +372,15 @@ fn expr_nodes<'a, V: Version>(e: &'a Expr<V>, f: Visit<'a, '_, V>) {
                 expr_nodes(e, f);
             }
         }
-        Expr::FieldGet { expr, .. }
+        Expr::TypeApp {
+            head: TypeAppHead::Name(_),
+            ..
+        } => {}
+        Expr::TypeApp {
+            head: TypeAppHead::Member { expr, .. },
+            ..
+        }
+        | Expr::FieldGet { expr, .. }
         | Expr::Typed { expr, .. }
         | Expr::TypeTest { expr, .. }
         | Expr::Upcast { expr, .. }
@@ -398,6 +415,26 @@ fn expr_nodes<'a, V: Version>(e: &'a Expr<V>, f: Visit<'a, '_, V>) {
         Expr::Sequential(a, b) => {
             expr_nodes(a, f);
             expr_nodes(b, f);
+        }
+        Expr::Index { expr, index } => {
+            expr_nodes(expr, f);
+            expr_nodes(index, f);
+        }
+        Expr::New { args, .. } => constructor_nodes(args, f),
+        Expr::Slice { expr, from, to } => {
+            expr_nodes(expr, f);
+            for bound in [from, to].into_iter().flatten() {
+                expr_nodes(bound, f);
+            }
+        }
+        Expr::Object(object) => {
+            for InstanceMember { member, .. } in &object.members {
+                attributes_nodes(&member.attributes, f);
+                for group in member.params.groups() {
+                    group.args().iter().for_each(|p| pat_nodes(p, f));
+                }
+                expr_nodes(&member.body, f);
+            }
         }
         Expr::Cons { head, tail } => {
             expr_nodes(head, f);
@@ -614,12 +651,22 @@ fn annotates<V: Version>(e: &Expr<V>, name: &Ident, ty: &Type) -> bool {
         Expr::MethodApp { func, args } => {
             at(func)
                 || match args {
+                    Args::Empty => false,
                     Args::Positional(items) => items.as_slice().iter().any(at),
                     Args::Named { positional, named } => {
-                        positional.iter().any(at) || named.as_slice().iter().any(|(_, e)| at(e))
+                        positional.iter().any(at)
+                            || named.as_slice().iter().any(|arg| at(&arg.value))
                     }
                 }
         }
+        Expr::New { args, .. } => match &**args {
+            ConstructorArgs::Value(e) => at(e),
+            ConstructorArgs::List(Args::Empty) => false,
+            ConstructorArgs::List(Args::Positional(items)) => items.as_slice().iter().any(at),
+            ConstructorArgs::List(Args::Named { positional, named }) => {
+                positional.iter().any(at) || named.as_slice().iter().any(|arg| at(&arg.value))
+            }
+        },
         Expr::Infix { lhs, rhs, .. } => at(lhs) || at(rhs),
         Expr::Tuple(items) => items.as_slice().iter().any(at),
         Expr::List(body) | Expr::Array(body) => match body.as_deref() {
@@ -630,7 +677,15 @@ fn annotates<V: Version>(e: &Expr<V>, name: &Ident, ty: &Type) -> bool {
         Expr::Record { copy, fields } => {
             copy.as_deref().is_some_and(at) || fields.as_slice().iter().any(|(_, e)| at(e))
         }
-        Expr::FieldGet { expr, .. }
+        Expr::TypeApp {
+            head: TypeAppHead::Name(_),
+            ..
+        } => false,
+        Expr::TypeApp {
+            head: TypeAppHead::Member { expr, .. },
+            ..
+        }
+        | Expr::FieldGet { expr, .. }
         | Expr::TypeTest { expr, .. }
         | Expr::Upcast { expr, .. }
         | Expr::Downcast { expr, .. } => at(expr),
@@ -642,6 +697,10 @@ fn annotates<V: Version>(e: &Expr<V>, name: &Ident, ty: &Type) -> bool {
         } => at(cond) || at(then_branch) || else_branch.as_deref().is_some_and(at),
         Expr::Sequential(a, b) => at(a) || at(b),
         Expr::Cons { head, tail } => at(head) || at(tail),
+        Expr::Index { expr, index } => at(expr) || at(index),
+        Expr::Slice { expr, from, to } => {
+            at(expr) || [from, to].into_iter().flatten().any(|bound| at(bound))
+        }
         Expr::TryFinally { body, finally } => at(body) || at(finally),
         Expr::While { cond, body } => at(cond) || at(body),
         Expr::Lazy(e) | Expr::Assert(e) | Expr::Do(e) => at(e),
@@ -653,6 +712,7 @@ fn annotates<V: Version>(e: &Expr<V>, name: &Ident, ty: &Type) -> bool {
         | Expr::TryWith { .. }
         | Expr::For { .. }
         | Expr::ForEach { .. }
+        | Expr::Object(_)
         | Expr::Computation { .. } => false,
     }
 }
@@ -723,17 +783,6 @@ fn nested_function<V: Version>(arg: &Expr<V>) -> Option<Nested> {
 pub fn sites<V: Version>(file: &ImplFile<V>) -> BTreeSet<Site> {
     let mut out = BTreeSet::new();
     each_node(file, &mut |node| match node {
-        Node::Expr(Expr::App { func, arg }) if matches!(**arg, Expr::Const(Const::Unit)) => {
-            match &**func {
-                Expr::FieldGet { field, .. } if field.as_str() == "ToString" => {
-                    out.insert(Site::UnitArgument);
-                }
-                func if names(func, "B") => {
-                    out.insert(Site::UnitArgument);
-                }
-                _ => {}
-            }
-        }
         Node::Expr(Expr::App { func, .. }) if matches!(&**func, Expr::App { func, .. } if names(func, "pick")) =>
         {
             out.insert(Site::ApplicationHead);
@@ -756,6 +805,7 @@ pub fn sites<V: Version>(file: &ImplFile<V>) -> BTreeSet<Site> {
         }
         Node::Expr(Expr::MethodApp { func, args }) if names(func, "Meth.F") => {
             let third = match args {
+                Args::Empty => false,
                 Args::Positional(items) => items.as_slice().len() == 3,
                 Args::Named { .. } => true,
             };
@@ -1057,15 +1107,12 @@ fn rows<V: Version>() -> Vec<Row<V>> {
         }))
     };
     let to_string = |of: &str| {
-        expr_file(ignore(apply(
-            Expr::FieldGet {
-                expr: Box::new(name(of)),
-                field: ident("ToString"),
-            },
-            unit(),
-        )))
+        expr_file(ignore(called(Expr::FieldGet {
+            expr: Box::new(name(of)),
+            field: ident("ToString"),
+        })))
     };
-    let meth_h = || apply(name("Meth.H"), unit());
+    let meth_h = || called(name("Meth.H"));
     let meth_l = |f| expr_file(ignore(apply(name("Meth.L"), f)));
     let counted_down_from = |from| {
         expr_file(Expr::For {
@@ -1093,45 +1140,9 @@ fn rows<V: Version>() -> Vec<Row<V>> {
         )
     };
     let mut rows = vec![
-        row(
-            Site::UnitArgument,
-            Counted(&[501]),
-            expr_file(ignore(apply(name("B"), unit()))),
-            "B ()",
-            "B (())",
-        ),
-        row(
-            Site::UnitArgument,
-            Counted(&[41]),
-            to_string("a"),
-            "ToString ()",
-            "ToString (())",
-        ),
-        row(
-            Site::UnitArgument,
-            Counted(&[501]),
-            to_string("e"),
-            "ToString ()",
-            "ToString (())",
-        ),
-        // `Meth.H (())` is `H`'s overload taking an `obj`, which returns a
+        // `(Meth.H) ()` is `H`'s overload taking an `obj`, which returns a
         // `string`: the spellings differ only where an `int` is wanted, as a
         // loop's bound is.
-        row(
-            Site::UnitArgument,
-            Alike,
-            expr_file(ignore(meth_h())),
-            "Meth.H ()",
-            "Meth.H (())",
-        ),
-        row(
-            Site::UnitArgument,
-            LeftOut(&[1]),
-            counted_down_from(meth_h()),
-            "Meth.H ()",
-            "Meth.H (())",
-        ),
-        // Likewise `(Meth.H) ()`, which returns a `string` too.
         row(
             Site::Callee,
             Alike,
@@ -1178,7 +1189,7 @@ fn rows<V: Version>() -> Vec<Row<V>> {
             Counted(&[1]),
             meth_f(Args::Named {
                 positional: vec![name("a")],
-                named: Vec1::new((ident("b"), name("b")), Vec::new()),
+                named: NamedArgs::one(ident("b"), name("b")),
             }),
             "Meth.F",
             "(Meth.F)",
@@ -1898,11 +1909,6 @@ mod default_run {
         .flatten()
         .collect();
         assert!(unrejected.is_empty(), "{}", unrejected.join("\n"));
-    }
-
-    #[test]
-    fn unit_argument() {
-        assert_reach(Site::UnitArgument);
     }
 
     #[test]

@@ -43,12 +43,9 @@ pub(super) struct Scope {
     /// that may *not* be quantified — FCS's dropped relation could have
     /// grounded them.
     pub(super) poison: Vec<TyVid>,
-    /// The simple named parameters of the binding as `(DefId, slot)` pairs, in
-    /// head order (Stage 3.2c-2c); drives the slot=binder reunification on a
-    /// complete function binding.
-    pub(super) params: Vec<(DefId, TyVid)>,
-    /// The binding's parameters, as registered: what
-    /// [`Gen::withhold_if_not_rigid`] withholds with the function.
+    /// The binding's named parameters, as registered, in head order: what
+    /// [`Gen::function_type`] owns and [`Gen::withhold_if_not_rigid`]
+    /// withholds with the function.
     pub(super) binding_params: Vec<DefId>,
     /// The names the binding's `match` patterns and lambda parameters bind.
     /// FCS never generalises either, so each is this binding's own
@@ -133,13 +130,13 @@ impl Scope {
     }
 
     /// Whether `def` is a **parameter of the binding** — one collected by
-    /// [`Gen::param_var`] into [`Self::params`] for this function head. A use
+    /// [`Gen::param_var`] into [`Self::binding_params`] for this function head. A use
     /// of such a parameter is generalisable (its variable is a genuine local of
     /// this binding); a use of any *other* in-file binder is an environment
     /// reference this stage must not quantify (Stage 3.2c-2c). The list is one
     /// entry per simple parameter, so the linear scan is cheap.
     pub(super) fn is_param(&self, def: DefId) -> bool {
-        self.params.iter().any(|(d, _)| *d == def)
+        self.binding_params.contains(&def)
     }
 }
 
@@ -155,7 +152,6 @@ impl<'a> Gen<'a> {
             complete: true,
             reasons: Vec::new(),
             poison: Vec::new(),
-            params: Vec::new(),
             binding_params: Vec::new(),
             pattern_locals: HashSet::default(),
             typar_params: HashSet::default(),

@@ -213,5 +213,7 @@ gain.
 ### Residual (documented in `docs/fcs-divergences.md`)
 
 The augmentation flag is pickle-driven, so an assembly whose pickle does not
-decode (`ExtensionMembers::Unknowable`) falls back to the projector's dot-name
-heuristic, which misses a `[<CompiledName>]`-renamed augmentation.
+decode (`ExtensionMembers::Unknowable`) falls back to the projector's IL
+reading, which cannot tell an augmentation from an ordinary `let` whose
+`[<CompiledName>]` looks like one: a dotted or renamed module method there is
+`Augmentation::Possible`, and name resolution declines on it.

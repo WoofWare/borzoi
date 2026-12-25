@@ -50,6 +50,13 @@ disallowed-methods = [
     { path = "std::path::Path::canonicalize", reason = "observe the file system through borzoi::observed — see crates/lsp/clippy.toml" },
     { path = "std::path::Path::read_dir", reason = "observe the file system through borzoi::observed — see crates/lsp/clippy.toml" },
     { path = "std::path::Path::read_link", reason = "observe the file system through borzoi::observed — see crates/lsp/clippy.toml" },
+    # A read set the server makes checks of is dated by when its reads began,
+    # and the date comes from its observer (`borzoi::dated_reads`):
+    # `Workspace::reads_begin` for a reader whose reads are confirmed, and
+    # `Unobserved::msbuild_observer`, on the variant that names the reader, for
+    # one whose reads are not.
+    { path = "borzoi_msbuild::observed::Observer::new", reason = "observe through Workspace::reads_begin, or name the reader nothing confirms with Unobserved::msbuild_observer — see crates/lsp/clippy.toml" },
+    { path = "borzoi_msbuild::observed::Observer::with_documents", reason = "observe through Workspace::reads_begin, or name the reader nothing confirms with Unobserved::msbuild_observer — see crates/lsp/clippy.toml" },
     # A token's range in what the LSP serves is FCS's, as in sema: the glued
     # `(*)` is three tokens FCS names as one, so a raw `text_range` keys its
     # `*` apart from sema's definition and use ranges (see

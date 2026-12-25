@@ -10,7 +10,8 @@
 //! - **The reserved list** ([`test_support::MSBUILD_RESERVED_NAMES`]) is the
 //!   MSBuild's own, read by reflection (the oracle's `reservedNames` op), in
 //!   both directions, for the MSBuild `dotnet` resolves and for each SDK of
-//!   the devshell's dotnet root.
+//!   the devshell's default and SDK 11 dotnet roots, SDK 11's prerelease and
+//!   its release among them.
 //! - **Each name** of a candidate set is put to both sides as the only global:
 //!   every reserved name in several spellings, near misses of each (one
 //!   character added, dropped, swapped, or replaced by a non-ASCII letter whose
@@ -21,6 +22,7 @@
 //!   MSBuild accepts would only be a decline, but nothing here needs one.
 
 use crate::common;
+use crate::workload_locator_diff::{SDK11_RELEASE_ROOT_VAR, SDK11_ROOT_VAR};
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -199,28 +201,41 @@ fn our_reserved_names_are_msbuilds() {
     );
 }
 
-/// Every SDK under the devshell's dotnet root, each `<root>/sdk/<version>`
-/// holding an MSBuild, by its real path (as the muxer reaches it).
-///
-/// The corpus root's SDK 11 is not among them: its MSBuild needs the .NET 11
-/// runtime, and the oracle runs on .NET 10.
+/// Every SDK under the devshell's default dotnet root and its two SDK 11 roots
+/// ([`SDK11_ROOT_VAR`], which holds the prerelease, and
+/// [`SDK11_RELEASE_ROOT_VAR`]), each `<root>/sdk/<version>` holding an MSBuild,
+/// by its real path (as the muxer reaches it). An SDK 11 root that is unset, or
+/// holds no SDK 11, panics. The SDK 8 roots are not read.
 fn installed_sdks() -> Vec<PathBuf> {
-    let root = common::dotnet_root_from_env();
-    let mut sdks: Vec<PathBuf> = host_fs::read_dir(root.join("sdk"))
-        .expect("the dotnet root has an sdk directory")
-        .map(|entry| entry.expect("sdk directory entry").path())
-        .filter(|path| path.join("MSBuild.dll").host_is_file())
-        .map(|path| host_fs::canonicalize(&path).expect("an installed SDK resolves"))
-        .collect();
+    let sdks_of = |root: PathBuf| -> Vec<PathBuf> {
+        host_fs::read_dir(root.join("sdk"))
+            .unwrap_or_else(|e| panic!("{} has no sdk directory: {e}", root.display()))
+            .map(|entry| entry.expect("sdk directory entry").path())
+            .filter(|path| path.join("MSBuild.dll").host_is_file())
+            .map(|path| host_fs::canonicalize(&path).expect("an installed SDK resolves"))
+            .collect()
+    };
+    let mut sdks = sdks_of(common::dotnet_root_from_env());
+    for var in [SDK11_ROOT_VAR, SDK11_RELEASE_ROOT_VAR] {
+        let root = std::env::var_os(var)
+            .unwrap_or_else(|| panic!("{var} is not set; run under nix develop"));
+        let found = sdks_of(PathBuf::from(root));
+        assert!(
+            found.iter().any(|sdk| common::sdk_major(sdk) == 11),
+            "{var} must hold an SDK 11: {found:?}"
+        );
+        sdks.extend(found);
+    }
     sdks.sort();
+    sdks.dedup();
     sdks
 }
 
 #[test]
 fn every_installed_msbuild_reserves_our_names() {
     // An MSBuild that reserves a name we do not would refuse a global we
-    // commit. Each SDK of the devshell is asked, so an SDK added to it that
-    // reserves a new name fails here.
+    // commit. Each SDK of the default and SDK 11 roots is asked, so an SDK
+    // added to one that reserves a new name fails here.
     let ours: BTreeSet<String> = test_support::MSBUILD_RESERVED_NAMES
         .iter()
         .map(|n| n.to_ascii_lowercase())

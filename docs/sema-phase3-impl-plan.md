@@ -758,17 +758,18 @@ three type parameters equated, no prefix `-` — measured +16, and admitting
 FSharp.Core's generic abbreviations in pattern annotations (`int list`,
 `int array`), the next candidate the census suggested, +3.
 
-**Parameter types.** A function parameter's own type is published where it is
-known for certain, and never from the parameter's binder variable (which on an
-incomplete binding is decoupled from the function type's slot, and can be
-grounded by a use the binding's unmodelled constraints contradict):
+**Parameter types.** A function parameter has one inference variable, its
+binder's, and its function's type is built from it. Its own type is published
+where it is known for certain:
 
 - its **annotation**, exact in F# — subsumption applies at a call, never at the
   binder — and kept on the binder even where FCS rejects the body;
-- otherwise its **slot** in a function type `Gen::finish` publishes, when the
-  slot is ground: the published function type's domains are the parameters'
-  types, a tuple parameter's elements its elements', so this claims nothing
-  the function type has not.
+- otherwise its **variable**, when ground, where `Gen::finish` publishes its
+  function's type: the published function type's domains are the parameters'
+  variables, a tuple parameter's elements its elements', so this claims
+  nothing the function type has not. A ground type read off the table is
+  FCS's whether or not the binding is complete (the faithful prefix, in
+  `infer/mod.rs`).
 
 A generic parameter stays silent: FCS's binder rendering renumbers a
 parameter's type on its own (`'a` for `y` in `let k x y = x`, whose type is
@@ -962,7 +963,7 @@ inference variable — the body may fix it (FS0064, a warning, and the binder
 then has the fixed type) and what is left generalises. So the head's
 annotations, its parameters' and its return annotation, now read each name as
 one fresh variable (`Gen::open_head_typars`); a parameter so annotated is an
-unannotated one whose binder and slot are tied to that structure, and a return
+unannotated one whose variable is tied to that structure, and a return
 annotation's check discharges as the equality FCS tries first (an unbound
 variable is a no-subsumption domain, as a scheme instantiation's is).
 
@@ -1148,9 +1149,8 @@ brute-force enumeration over generated types and clause lists (sound always,
 exact when every constant is canonical), and generated clause sets over nine
 scrutinee types hold it to FCS.
 
-A condition on a parameter fixes the parameter's private slot, which FCS has
-as one variable with the parameter, so the pattern probe replays each
-slot-binder pair too: `let f x = if x then (match x with 1 -> x | _ -> x)
+A condition on a parameter fixes the parameter's variable, which the pattern
+probe reads like any other: `let f x = if x then (match x with 1 -> x | _ -> x)
 else false` declines, where FCS rejects the pattern and keeps `bool -> bool`.
 
 Still declining: `function`; `try … with`;

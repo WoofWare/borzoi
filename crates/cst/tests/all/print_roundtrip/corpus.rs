@@ -271,14 +271,15 @@ fn every_generated_tree_round_trips() {
 /// constructs share a reason.
 #[test]
 fn a_dropped_type_definition_is_counted_under_its_construct() {
-    let table: [(&str, &[&str]); 33] = [
+    let table: [(&str, &[&str]); 36] = [
+        ("type extension: no members", &["type T with\n    end\n"]),
         (
-            "type extension",
-            &[
-                "type T with\n    static member A = 1\n",
-                "type T with\n    member _.A = 1\n",
-                "type A.B with\n    member _.A = 1\n",
-            ],
+            "type extension: access",
+            &["type internal T with\n    member _.A = 1\n"],
+        ),
+        (
+            "type extension: in a group",
+            &["type T with\n    member _.A = 1\nand U with\n    member _.A = 1\n"],
         ),
         (
             "type member: static",
@@ -290,25 +291,24 @@ fn a_dropped_type_definition_is_counted_under_its_construct() {
         (
             "type member: instance",
             &[
-                "type T =\n    { X : int }\n    member _.A = 1\n",
-                "type T =\n    | X\n    member _.A = 1\n    static member B () = 1\n",
-                "type T =\n    | X\n    static member A () = 1\n    member _.B = 1\n",
+                "type T =\n    member _.A = 1\n",
+                "type T =\n    abstract A : int\n    member _.B = 1\n",
             ],
         ),
         (
-            "static member: inline",
+            "member: inline",
             &["type T =\n    { X : int }\n    static member inline A () = 1\n"],
         ),
         (
-            "static member: access",
+            "member: access",
             &["type T =\n    | X\n    static member private A = 1\n"],
         ),
         (
-            "static member: type parameters",
+            "member: type parameters",
             &["type T =\n    { X : int }\n    static member A<'a> (x : 'a) = x\n"],
         ),
         (
-            "static member: named by an operator",
+            "member: named by an operator",
             &["type T =\n    { X : int }\n    static member (+) (a : T, b : T) = a\n"],
         ),
         (
@@ -362,7 +362,14 @@ fn a_dropped_type_definition_is_counted_under_its_construct() {
         ),
         (
             "type member: interface implementation",
-            &["type T =\n    { X : int }\n    interface I with\n        member _.A = 1\n"],
+            &[
+                "type T =\n    abstract A : int\n    interface I with\n        member _.A = 1\n",
+                "type T with\n    interface I with\n        member _.A = 1\n",
+            ],
+        ),
+        (
+            "interface implementation: static member",
+            &["type T =\n    { X : int }\n    interface I with\n        static member A = 1\n"],
         ),
         (
             "type member: property with accessors",
@@ -406,8 +413,8 @@ fn a_dropped_type_definition_is_counted_under_its_construct() {
             &["type T =\n    abstract (+) : int -> int\n"],
         ),
         (
-            "abstract slot: named, optional or attributed parameter",
-            &["type T =\n    abstract A : a: int -> int\n"],
+            "abstract slot: named or attributed result",
+            &["type T =\n    abstract A : int -> [<A>] int\n"],
         ),
         (
             "abstract slot: constraints",

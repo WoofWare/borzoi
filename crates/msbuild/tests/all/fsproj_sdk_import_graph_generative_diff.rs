@@ -693,8 +693,8 @@ fn render_gated(case: &Case, site: GatedSite) -> String {
     };
     // `'$(GateX)É' == '$(GateX)é'` is true to MSBuild, which folds case outside
     // ASCII, and throws on nothing; the walk does not fold it. A body of
-    // `$(GateX.Substring(0,1))` is `a` to MSBuild; the walk computes no
-    // `Substring`.
+    // `$([System.String]::Copy('a'))` is `a` to MSBuild; the walk computes no
+    // `Copy`.
     let writes = match g.input {
         GateInput::UnderUndecidedCondition => "  <PropertyGroup>\n    <GateX>abc</GateX>\n    \
              <GateIn>off</GateIn>\n    \
@@ -709,7 +709,7 @@ fn render_gated(case: &Case, site: GatedSite) -> String {
                 .to_owned()
         }
         GateInput::RefusedThenOverwritten => "  <PropertyGroup>\n    <GateX>abc</GateX>\n    \
-             <GateIn>$(GateX.Substring(0,1))</GateIn>\n    <GateIn>on</GateIn>\n  \
+             <GateIn>$([System.String]::Copy('a'))</GateIn>\n    <GateIn>on</GateIn>\n  \
              </PropertyGroup>\n"
             .to_owned(),
         GateInput::HiddenRewrite => "  <PropertyGroup>\n    <GateX>abc</GateX>\n    \
@@ -872,7 +872,7 @@ fn doubt_point(case: &Case, text: String) -> String {
             text.replace(
                 &combine,
                 &format!(
-                    "$([System.IO.Path]::Combine('$({base})', '$({file})'))$(UndecidedX.Substring(0,0))</{name}>"
+                    "$([System.IO.Path]::Combine('$({base})', '$({file})'))$([System.String]::Copy(''))</{name}>"
                 ),
             )
             .replacen(
@@ -929,17 +929,17 @@ fn render_undecided(case: &Case, site: UndecidedSite) -> String {
     let (name, value, _) = undecided_write(u);
     // `'$(UndecidedX)É' == '$(UndecidedX)é'` is true to MSBuild, which folds
     // case outside ASCII, and throws on nothing; the walk does not fold it. A
-    // body of `$(UndecidedX.Substring(0,1))` is `a` to MSBuild; the walk
-    // computes no `Substring`.
+    // body of `$([System.String]::Copy('a'))` is `a` to MSBuild; the walk
+    // computes no `Copy`.
     let write = match u.how {
         UndecidedHow::UnderUndecidedCondition => format!(
             "    <{name} Condition=\"'$(UndecidedX)É' == '$(UndecidedX)é'\">{value}</{name}>\n"
         ),
         UndecidedHow::RefusedThenOverwritten => format!(
-            "    <{name}>$(UndecidedX.Substring(0,1))</{name}>\n    <{name}>{value}</{name}>\n"
+            "    <{name}>$([System.String]::Copy('a'))</{name}>\n    <{name}>{value}</{name}>\n"
         ),
         UndecidedHow::RefusedThenStale => format!(
-            "    <{name}>$(UndecidedX.Substring(0,1))</{name}>\n    <{name}>$(UndecidedStale)</{name}>\n"
+            "    <{name}>$([System.String]::Copy('a'))</{name}>\n    <{name}>$(UndecidedStale)</{name}>\n"
         ),
     };
     format!("  <PropertyGroup>\n    <UndecidedX>abc</UndecidedX>\n{write}  </PropertyGroup>\n")

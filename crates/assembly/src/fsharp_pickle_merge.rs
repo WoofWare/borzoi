@@ -608,8 +608,10 @@ fn entity_source_name(entity: &PickledEntity) -> Option<String> {
 /// *resolution* asks a different question — no augmentation of
 /// either kind is bare- or qualified-resolvable — and reads the per-member
 /// [`MethodLike::augmentation`](crate::MethodLike::augmentation)
-/// fact, which is exact per projected member rather than keyed by name (a module
-/// may hold both a `let M` and an augmentation `M`; only the latter is hidden).
+/// fact, which is per projected member rather than keyed by name (a module
+/// may hold both a `let M` and an augmentation `M`; only the latter is hidden),
+/// and which reads [`Augmentation::Possible`] where the vals claiming one
+/// method disagree on being an augmentation.
 ///
 /// Scoped to the declaring module exactly as the other overlays are: each
 /// module's row is the one [`PickleJoin`] certifies as its own. A module whose
@@ -2121,13 +2123,18 @@ fn rebuild_module_member_list(
                     m.is_extension_method = true;
                 }
                 // The augmentation fact (instance *or* static) name resolution
-                // hides on — authoritative here, since the val itself says so. A
-                // conflicted group under-sets it like the others, and so the
-                // target's arity.
-                if facts.fsharp_extension == Some(true) {
-                    m.augmentation = Augmentation::Certain {
-                        target_typars: facts.target_typars.flatten(),
-                    };
+                // hides on — authoritative here, since the val itself says so.
+                // A group whose vals disagree cannot say which of its methods
+                // is the augmentation, so each method it claims possibly is
+                // one; the target's arity is then unknown too.
+                match facts.fsharp_extension {
+                    Some(true) => {
+                        m.augmentation = Augmentation::Certain {
+                            target_typars: facts.target_typars.flatten(),
+                        };
+                    }
+                    Some(false) => {}
+                    None => m.augmentation = Augmentation::Possible,
                 }
                 members.push(Member::Method(m));
             }
@@ -6305,6 +6312,7 @@ mod tests {
             is_volatile: false,
             is_required: false,
             compiler_feature_required: Vec::new(),
+            obsolete: None,
             nullability: crate::model::Nullability::Oblivious,
             custom_attrs: Vec::new(),
         })
@@ -6956,6 +6964,17 @@ mod tests {
         let_arg_groups: &[usize],
         ecma_arities: [usize; 2],
     ) -> Vec<Entity> {
+        run_in_module_collision_of(true, ext_arg_groups, let_arg_groups, ecma_arities)
+    }
+
+    /// [`run_in_module_collision`] with the extension val an instance
+    /// (`ext_instance`) or a static augmentation.
+    fn run_in_module_collision_of(
+        ext_instance: bool,
+        ext_arg_groups: &[usize],
+        let_arg_groups: &[usize],
+        ecma_arities: [usize; 2],
+    ) -> Vec<Entity> {
         let ext = VAL_FLAGS_IS_EXTENSION_MEMBER;
         // tycons: root(0) → namespace NS(1) → module Extensions(2, vals 0,1)
         let module_ext = make_entity(
@@ -6972,7 +6991,12 @@ mod tests {
         let ccu = make_ccu(
             vec![root, ns, module_ext],
             vec![
-                ext_test_val_arity(Some("Counter.Tripled"), ext, Some(true), ext_arg_groups),
+                ext_test_val_arity(
+                    Some("Counter.Tripled"),
+                    ext,
+                    Some(ext_instance),
+                    ext_arg_groups,
+                ),
                 ext_test_val_arity(Some("Counter.Tripled"), 0, None, let_arg_groups),
             ],
             0,
@@ -7034,6 +7058,40 @@ mod tests {
         assert!(
             !method_is_extension(&entities[0].members[1]),
             "same-arity collision under-flags: neither method is flagged"
+        );
+    }
+
+    fn method_augmentation(member: &Member) -> Augmentation {
+        match member {
+            Member::Method(m) => m.augmentation,
+            other => panic!("module members here are methods: {other:?}"),
+        }
+    }
+
+    /// A claim group whose vals disagree on being an F# extension cannot say
+    /// which method is the augmentation, so every method it claims is possibly
+    /// one; a group whose vals agree keeps its certain answer (#1406).
+    #[test]
+    fn disagreeing_claim_group_marks_augmentation_possible() {
+        let entities = run_in_module_collision(&[1, 1], &[1, 1], [2, 2]);
+        for member in &entities[0].members {
+            assert_eq!(method_augmentation(member), Augmentation::Possible);
+        }
+        // A static augmentation beside a `let`: the vals agree on not being
+        // instance extensions, and disagree on being augmentations.
+        let entities = run_in_module_collision_of(false, &[2], &[1, 1], [2, 2]);
+        for member in &entities[0].members {
+            assert_eq!(method_augmentation(member), Augmentation::Possible);
+        }
+
+        let entities = run_in_module_collision(&[1, 0], &[1, 1], [1, 2]);
+        assert!(matches!(
+            method_augmentation(&entities[0].members[0]),
+            Augmentation::Certain { .. }
+        ));
+        assert_eq!(
+            method_augmentation(&entities[0].members[1]),
+            Augmentation::No
         );
     }
 

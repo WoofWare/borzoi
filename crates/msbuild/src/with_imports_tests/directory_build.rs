@@ -1379,7 +1379,7 @@ fn an_untrusted_gate_write_declines_and_a_clean_overwrite_never_lies() {
         }),
         ("an unevaluable expression in the value", |name| {
             format!(
-                "  <PropertyGroup>\n    <{name}>$(X.Substring(0,1))</{name}>\n  </PropertyGroup>"
+                "  <PropertyGroup>\n    <{name}>$([System.String]::Copy('x'))</{name}>\n  </PropertyGroup>"
             )
         }),
         ("an item reference in the value", |name| {
@@ -1471,7 +1471,7 @@ fn an_overwrite_under_sdk_opacity_does_not_discharge_a_refusal() {
         "Demo.fsproj",
         r#"<Project Sdk="MySdk">
   <PropertyGroup>
-    <ImportDirectoryBuildTargets>$(X.Substring(0,1))</ImportDirectoryBuildTargets>
+    <ImportDirectoryBuildTargets>$([System.String]::Copy('x'))</ImportDirectoryBuildTargets>
     <ImportDirectoryBuildTargets>$(ThatProperty)</ImportDirectoryBuildTargets>
   </PropertyGroup>
   <ItemGroup><Compile Include="Main.fs" /></ItemGroup>
@@ -1568,12 +1568,12 @@ fn a_self_default_after_a_refused_write_cannot_certify_the_gate() {
     // of the very condition the exemption declared deterministic.
     //
     // Probed (dotnet 10.0.301, 2026-08-02): with `Y=false`, MSBuild evaluates
-    // `$(Y.Substring(0,5))` to `false`, so the default does not fire and it
+    // `$([System.String]::Copy('$(Y)'))` to `false`, so the default does not fire and it
     // reports `ImportDirectoryBuildTargets = false` — it skips
     // `Directory.Build.targets` where we would import it.
     let result = parse_with_body(
         "  <PropertyGroup>\n    <Y>false</Y>\n    \
-         <ImportDirectoryBuildTargets>$(Y.Substring(0,5))</ImportDirectoryBuildTargets>\n    \
+         <ImportDirectoryBuildTargets>$([System.String]::Copy('$(Y)'))</ImportDirectoryBuildTargets>\n    \
          <ImportDirectoryBuildTargets Condition=\"'$(ImportDirectoryBuildTargets)' == ''\">\
          true</ImportDirectoryBuildTargets>\n  </PropertyGroup>",
     );

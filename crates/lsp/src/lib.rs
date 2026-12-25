@@ -2,6 +2,7 @@ pub mod assembly_cache;
 pub mod batch;
 pub mod csharp_sidecar;
 pub mod cst_panic_safe;
+pub mod dated_reads;
 pub mod diagnostics;
 pub mod disk_text;
 pub mod fsproj_diagnostics;
@@ -39,6 +40,8 @@ pub mod xml_doc;
 mod test_subscriber;
 #[cfg(test)]
 mod test_trace;
+#[cfg(test)]
+mod work;
 
 /// The `$(Configuration)` the LSP serves everything under
 /// (`docs/completed/fsproj-tfm-selection-plan.md` E4). One policy value, four

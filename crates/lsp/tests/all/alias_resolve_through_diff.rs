@@ -64,6 +64,7 @@
 //! projection failure leaves the env in (`SkipCause::UnknownIdentity`), with
 //! the oracle still able to read what we could not.
 
+use borzoi::observed::Unobserved;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -996,7 +997,7 @@ const KNOWN_WRONG: &[(&str, &str)] = &[
 /// The fold input, each file carrying its parse's [`SyntaxRecovery`] as the
 /// LSP's does: inference reads it before trusting an annotation, so without
 /// it an instance member through an annotated parameter is never inferred.
-fn project_files(written: &[(PathBuf, String)]) -> Vec<ProjectFile> {
+pub(crate) fn project_files(written: &[(PathBuf, String)]) -> Vec<ProjectFile> {
     let parsed: Vec<(SourceFile, SyntaxRecovery)> = written
         .iter()
         .map(|(_, src)| {
@@ -1027,7 +1028,7 @@ fn project_files(written: &[(PathBuf, String)]) -> Vec<ProjectFile> {
 /// starts with, as a real project's does. A thinner framework leaves FCS
 /// unable to check FSharp.Core itself (`BigInteger` lives in
 /// `System.Runtime.Numerics`).
-fn base_refs() -> Vec<PathBuf> {
+pub(crate) fn base_refs() -> Vec<PathBuf> {
     let runtime = ensure_system_runtime_dll();
     let pack = runtime
         .parent()
@@ -1090,7 +1091,7 @@ fn every_alias_use_agrees_with_fcs_under_every_reference_set() {
                 cache: &cache,
                 installed: &installed,
             },
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.dated_observer(),
         );
         // FCS reads exactly what the env was built from, plus what the chain
         // could not read, in reference order.

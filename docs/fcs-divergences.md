@@ -72,6 +72,29 @@ exists.
   (`LexFilter.fs:1577-1636`) are not modelled — they map to
   `FSharpTokenKind.None` and are filtered from the diffed stream anyway.
   (`7282b20`, `de65b90`)
+- **`>]` does not reset a sequence block to its first item** — FCS's
+  `CtxtSeqBlock(NotFirstInSeqBlock, …)` arm for `GREATER_RBRACK`
+  (`LexFilter.fs:1881`) replaces the head with `FirstInSeqBlock`, so the
+  token after an attribute list's `>]` gets no `OBLOCKSEP`. We have no such
+  arm. It matters only when `>]` starts its own line at the block's column
+  (`[<\n  A\n>]\nlet x = 1\n`): we emit an `OBLOCKSEP` before `>]` and
+  another before `let`, FCS neither. The parser absorbs both, so no tree or
+  verdict changes. After `[<A>]` on one line the head context is the
+  attribute's `Vanilla`, FCS's arm does not fire, and both emit the
+  `OBLOCKSEP`. (#114)
+- **Mid-line `#if`, `#elif`, `#else` and `#endif` in active code** — our
+  directive recogniser fires only at the start of a line. FCS's lexer also
+  matches these after other tokens on the line, reports the directive's
+  "must appear as the first non-whitespace character on a line" error
+  (FS1163 for `#if`; `shouldStartLine`, `lex.fsl`) and still processes the
+  directive, so a mid-line `#else` starts skipping where we lex a `#` token.
+  Such input is malformed on both sides, so only its recovery differs. (#114)
+- **`BAR_JUST_BEFORE_NULL` is not relabelled** — from F# 9
+  (`NullnessChecking`) FCS turns a `|` followed by `null` into
+  `BAR_JUST_BEFORE_NULL` (`LexFilter.fs:2626`) for its grammar's
+  nullness-union types. We pass the `|` through as `BAR` and the parser tests
+  the `| null` adjacency itself. No tree or verdict depends on the token's
+  name. (#114)
 
 ## Parser
 
@@ -314,9 +337,12 @@ recovering ~36 members per framework. It was never a feature gap. (`#711`)
   IL alone**, and rather than guess (both guesses are wrong resolutions — hide a
   value FCS resolves, or surface a member FCS hides) the name enters scope but
   resolves to nothing (a deferral, D5):
-  - an image whose pickle does not decode: fsc mangles an augmentation to
-    `Type.Member`, but `[<CompiledName("A.B")>]` on an ordinary `let` is legal and
-    yields the same IL name (`Augmentation::Possible`);
+  - an image whose pickle does not decode or is not authoritative: fsc mangles
+    an augmentation to `Type.Member`, but `[<CompiledName("A.B")>]` on an
+    ordinary `let` is legal and yields the same IL name; and a
+    `[<CompiledName>]` rename removes the mangling, so a renamed augmentation
+    and a renamed `let` (both carry a `CompilationSourceNameAttribute`) look
+    the same (`Augmentation::Possible` for both);
   - a *curried* `[<Extension>] static member M x y` in an **F#** assembly: FCS
     keeps it in scope (its predicate needs exactly one argument group), but an F#
     assembly's flattened IL signature cannot distinguish curried from tupled
@@ -830,12 +856,25 @@ Documented early, since closed — listed so readers don't chase ghosts.
   the overlay runs only when the host pickle describes the whole image (a
   single-CCU assembly); when no host pickle decodes, **or** the image is an
   `fsc --standalone` build embedding foreign CCU pickles, projection keeps the
-  IL-name heuristic (`foreign_signature_data_present` is the gate). One narrow
+  IL-name heuristic (`foreign_signature_data_present` is the gate), under which
+  a dotted module method, and a `[<CompiledName>]`-renamed one (it carries a
+  `CompilationSourceNameAttribute`, and the rename removes the dots), reads
+  `Augmentation::Possible`: IL cannot tell either from an ordinary `let`, so
+  name resolution declines on it (#52). One narrow
   residual remains and is out of scope: when an in-module compiled-name collision
   is *also* an arity collision whose vals *disagree* (an instance extension and a
   non-extension `let` sharing both `[<CompiledName>]` and compiled arity), the
-  pass **under-sets** (declines to assert the bit) rather than over-flag; an
-  all-extension same-arity overload set keeps its unanimous flag. Closing it needs
+  pass **under-sets** the instance-extension bit (declines to assert it) rather
+  than over-flag, and marks each method the group claims
+  `Augmentation::Possible`, so name resolution declines on the name the
+  method is listed under (its source name where the group's vals agree on
+  one, else its compiled name) rather than committing to a module function FCS may
+  hide. When the group's vals also differ in source name (a `let foo` renamed
+  `[<CompiledName("String.Foo")>]` beside `member x.Foo`), the group keeps no
+  source name, so the `let`'s own F# name (`foo`) is not listed at all and an
+  earlier open's `foo` still answers it where FCS binds the later one; that
+  wrong answer stays open under #1406. An all-extension
+  same-arity overload set keeps its unanimous flag. Closing it needs
   signature-level (not just arity) matching, the `PickledType → model` bridge the
   deferred merge work will build anyway. (`6215f4c`, arity-disambiguation slice)
 - **Assembly (`typeof<…>` attribute-argument decode):** the `u_expr` decoder

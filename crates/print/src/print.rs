@@ -14,7 +14,7 @@
 //! * Every expression is on one line, so the only columns the offside rule sees
 //!   are the starts of declaration lines. A construct that pushes an offside
 //!   context at its own column (`|`, `when`, `{ f =`, `[`) never has a second
-//!   line to be offside on. Two constructs break lines, in an expression too:
+//!   line to be offside on. Three constructs break lines, in an expression too:
 //!   `let rec … and …` (and `let! … and! …`), whose `and` F# accepts only at the
 //!   start of a line in its `let`'s column; and a computation expression's
 //!   body, whose statements F# separates only by layout, one per line in the
@@ -23,7 +23,11 @@
 //!   line in the statement's column. A break's column is always past every
 //!   context pushed earlier on its line, so only the contexts the break is
 //!   meant to end see it, and every line of a body starts at the body's
-//!   column, so the output grows linearly with the tree.
+//!   column. A list's elements that break lines start at one column too, so a
+//!   list prints in space linear in its elements. Other siblings that break
+//!   lines do not: in a tuple, or an application's arguments, each starts to the
+//!   right of the last line of the one before, so the space grows with the
+//!   square of their number (#2040).
 //! * Expressions use the verbose forms (`let … in`, `do … done`), which need no
 //!   layout.
 //!
@@ -32,10 +36,12 @@
 
 use crate::names::{EntityPath, Ident, LongIdent, Operator, PrefixOperator, TyparName, ValueName};
 use crate::tree::{
-    AbstractSlot, Access, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp,
-    CompClause, CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, LetBindings,
-    ListBody, MatchClause, Member, ModuleDecl, NamespaceName, NestedModule, ParamGroup, Pat, Range,
-    Stmt, Type, TypeDefn, TypeRepr, UnionField, UseName, needs_parentheses,
+    AbstractSlot, Access, Args, AsAlias, Attribute, Binding, BindingHead, Comp, CompClause,
+    CompItem, Const, ConstructorArgs, Context, Expr, ForDirection, ForSource, ImplFile,
+    InstanceMember, InterfaceImpl, LetBindings, ListBody, MatchClause, Member, MemberDefn,
+    ModuleDecl, NamedType, NamespaceName, NestedModule, ParamGroup, Pat, Range, SelfId, SlotParam,
+    Stmt, Type, TypeAppHead, TypeDefn, TypeMember, TypeRepr, UnionField, UseName,
+    needs_parentheses,
 };
 use crate::version::{Gate, Version};
 
@@ -153,6 +159,12 @@ impl Printer {
                     }
                     self.type_defn(defn, depth);
                 }
+            }
+            ModuleDecl::Extension(e) => {
+                self.out.push_str("type ");
+                self.long_ident(e.name());
+                self.typars(e.typars());
+                self.members(e.members(), depth, |p, m, _| p.member(m));
             }
             ModuleDecl::Exception(exn) => {
                 self.out.push_str("exception ");
@@ -276,25 +288,53 @@ impl Printer {
         }
     }
 
-    /// A definition after its `type`/`and` keyword. Its members, if it has
-    /// any, are on lines of their own between `with` and `end`: without them,
-    /// F# places a member by the column of the definition's first field or
-    /// case (FS0010).
+    /// `<'a, 'b>`, or nothing.
+    fn typars(&mut self, typars: &[TyparName]) {
+        if typars.is_empty() {
+            return;
+        }
+        self.out.push('<');
+        for (i, t) in typars.iter().enumerate() {
+            if i > 0 {
+                self.out.push_str(", ");
+            }
+            self.typar(t);
+        }
+        self.out.push('>');
+    }
+
+    /// The members of a type at `depth`, if it has any, on lines of their own
+    /// between `with` and `end`: without them, F# places a member by the column
+    /// of the definition's first field or case (FS0010). `member` writes one at
+    /// the depth it is given.
+    fn members<M>(
+        &mut self,
+        members: &[M],
+        depth: usize,
+        mut member: impl FnMut(&mut Self, &M, usize),
+    ) {
+        if members.is_empty() {
+            return;
+        }
+        self.out.push('\n');
+        self.indent(depth + 1);
+        self.out.push_str("with\n");
+        for m in members {
+            self.indent(depth + 2);
+            member(self, m, depth + 2);
+            self.out.push('\n');
+        }
+        self.indent(depth + 1);
+        self.out.push_str("end");
+    }
+
+    /// A definition after its `type`/`and` keyword.
     fn type_defn<V: Version>(&mut self, d: &TypeDefn<V>, depth: usize) {
         self.attributes(d.attributes());
         self.access(d.access());
         self.out.push(' ');
         self.ident(d.name().ident());
-        if !d.typars().is_empty() {
-            self.out.push('<');
-            for (i, t) in d.typars().iter().enumerate() {
-                if i > 0 {
-                    self.out.push_str(", ");
-                }
-                self.typar(t);
-            }
-            self.out.push('>');
-        }
+        self.typars(d.typars());
         self.out.push_str(" =");
         match d.repr() {
             TypeRepr::Abbrev(ty) => {
@@ -331,18 +371,10 @@ impl Printer {
                 }
             }
         }
-        if !d.repr().members().is_empty() {
-            self.out.push('\n');
-            self.indent(depth + 1);
-            self.out.push_str("with\n");
-            for member in d.repr().members() {
-                self.indent(depth + 2);
-                self.member(member);
-                self.out.push('\n');
-            }
-            self.indent(depth + 1);
-            self.out.push_str("end");
-        }
+        self.members(d.repr().members(), depth, |p, m, depth| match m {
+            TypeMember::Member(m) => p.member(m),
+            TypeMember::Interface(i) => p.interface_impl(i, depth),
+        });
     }
 
     /// An abstract slot. Each argument of a group, and the type the slot
@@ -353,17 +385,77 @@ impl Printer {
         self.out.push_str("abstract ");
         self.ident(&slot.name);
         self.out.push_str(" : ");
-        for group in &slot.params {
-            self.separated(group.as_slice(), " * ", Self::ty);
+        for group in slot.params.groups() {
+            self.separated(group.as_slice(), " * ", Self::slot_param);
             self.out.push_str(" -> ");
         }
         self.ty(&slot.ty);
     }
 
+    fn slot_param<V: Version>(&mut self, param: &SlotParam<V>) {
+        if let Some(label) = &param.label {
+            self.leading_attributes(&label.attributes);
+            if label.is_optional {
+                self.out.push('?');
+            }
+            self.ident(&label.name);
+            self.out.push_str(" : ");
+        }
+        self.ty(&param.ty);
+    }
+
     fn member<V: Version>(&mut self, member: &Member<V>) {
-        let Member::Static(m) = member;
-        self.leading_attributes(&m.attributes);
-        self.out.push_str("static member ");
+        match member {
+            Member::Static(m) => {
+                self.leading_attributes(&m.attributes);
+                self.out.push_str("static member ");
+                self.member_defn(m);
+            }
+            Member::Instance(m) => self.instance_member(m),
+        }
+    }
+
+    fn instance_member<V: Version>(
+        &mut self,
+        InstanceMember { self_id, member }: &InstanceMember<V>,
+    ) {
+        self.leading_attributes(&member.attributes);
+        self.out.push_str("member ");
+        match self_id {
+            SelfId::Name(name) => self.ident(name),
+            SelfId::Underscore(_) => self.out.push('_'),
+        }
+        self.out.push('.');
+        self.member_defn(member);
+    }
+
+    /// An implementation at `depth`, its members between `with` and `end`. One
+    /// of none has neither, as F# takes no `with end`.
+    fn interface_impl<V: Version>(&mut self, i: &InterfaceImpl<V>, depth: usize) {
+        self.out.push_str("interface ");
+        self.named_type(&i.interface);
+        if i.members.is_empty() {
+            return;
+        }
+        self.out.push_str(" with\n");
+        for member in &i.members {
+            self.indent(depth + 1);
+            self.instance_member(member);
+            self.out.push('\n');
+        }
+        self.indent(depth);
+        self.out.push_str("end");
+    }
+
+    fn named_type(&mut self, i: &NamedType) {
+        self.long_ident(&i.name);
+        if !i.args.is_empty() {
+            self.type_args(&i.args);
+        }
+    }
+
+    /// A member from its name on.
+    fn member_defn<V: Version>(&mut self, m: &MemberDefn<V>) {
         self.ident(&m.name);
         for group in m.params.groups() {
             self.out.push(' ');
@@ -443,10 +535,10 @@ impl Printer {
             }
             self.long_ident(&a.name);
             match &a.args {
-                AttributeArgs::Value(Expr::Const(Const::Unit)) => {}
+                ConstructorArgs::List(Args::Empty) => {}
                 // `argument` parenthesises, so this is `A(arg)`.
-                AttributeArgs::Value(e) => self.argument(e),
-                AttributeArgs::List(args) => self.args(args),
+                ConstructorArgs::Value(e) => self.argument(e),
+                ConstructorArgs::List(args) => self.args(args),
             }
         }
         self.out.push_str(">]");
@@ -520,10 +612,70 @@ impl Printer {
                 }
                 self.out.push_str(" }");
             }
-            Expr::FieldGet { expr, field } => {
+            Expr::FieldGet { expr, field } => self.member_of(expr, field),
+            Expr::TypeApp { head, args } => {
+                match head {
+                    TypeAppHead::Name(name) => self.long_ident(name),
+                    TypeAppHead::Member { expr, name } => self.member_of(expr, name),
+                }
+                // The `<` must touch the name, or it is a less-than.
+                self.out.push('<');
+                self.separated(args.as_slice(), ", ", Self::type_argument);
+                self.out.push('>');
+            }
+            // The index in parentheses, or F# reads a tuple's elements as an
+            // index each and `x = e` as the argument named `x`. The dot, as
+            // `(e)[i]` is an index only from F# 6.0.
+            Expr::Index { expr, index } => {
                 self.expr(expr);
-                self.out.push('.');
-                self.ident(field);
+                self.out.push_str(".[");
+                self.expr(index);
+                self.out.push(']');
+            }
+            Expr::New { ty, args } => {
+                self.out.push_str("new ");
+                self.named_type(ty);
+                self.out.push(' ');
+                match &**args {
+                    ConstructorArgs::Value(e) => self.argument(e),
+                    ConstructorArgs::List(args) => self.args(args),
+                }
+            }
+            Expr::Slice { expr, from, to } => {
+                self.expr(expr);
+                self.out.push_str(".[");
+                match (from, to) {
+                    // F# reads no range of no bounds written `..`.
+                    (None, None) => self.out.push('*'),
+                    (from, to) => {
+                        if let Some(from) = from {
+                            self.expr(from);
+                            self.out.push(' ');
+                        }
+                        self.out.push_str("..");
+                        if let Some(to) = to {
+                            self.out.push(' ');
+                            self.expr(to);
+                        }
+                    }
+                }
+                self.out.push(']');
+            }
+            // F# separates members only by layout, and refuses an attribute on
+            // one that follows `with` on its line, so each has a line of its
+            // own.
+            Expr::Object(object) => {
+                let column = self.column() + 4;
+                self.out.push_str("{ new ");
+                self.named_type(&object.interface);
+                for (i, member) in object.members.iter().enumerate() {
+                    if i == 0 {
+                        self.out.push_str(" with");
+                    }
+                    self.newline_at(column);
+                    self.instance_member(member);
+                }
+                self.out.push_str(" }");
             }
             Expr::Set { target, value } => {
                 self.long_ident(target);
@@ -677,24 +829,65 @@ impl Printer {
         }
     }
 
-    /// What an annotation annotates. A name or an operator's value is bare:
-    /// F#'s checker looks for the name `nameof (x : t)` gives through
-    /// parentheses only until it meets the annotation, so `nameof ((x) : t)`
-    /// has none. Each is atomic, an operator's value in its own parentheses.
+    /// What an annotation annotates. A name, an operator's value, a type
+    /// application or a member of one is bare: F#'s checker looks for the name
+    /// `nameof (x : t)` gives through parentheses only until it meets the
+    /// annotation, so `nameof ((x) : t)` has none. Each is atomic, an
+    /// operator's value in its own parentheses.
     fn annotated<V: Version>(&mut self, e: &Expr<V>) {
         match e {
             Expr::Name(_) | Expr::OpValue(_) => self.expr_bare(e),
+            _ if e.starts_with_type_app() => self.expr_bare(e),
             _ => self.expr(e),
         }
     }
 
-    /// What an application applies. A name, a member access or another
-    /// application is bare: in parentheses, F#'s checker makes a method a
+    /// `(e).name`. A type application, and a member of one, is bare: in
+    /// parentheses it is a value, and `C<(int)>` may be a type, whose member
+    /// this is, or `C<(int)>.A` one nested in it. Which it is is by the root of
+    /// the whole chain `((r).a).b`, so the chain is written in one go.
+    fn member_of<V: Version>(&mut self, e: &Expr<V>, name: &Ident) {
+        let mut root = e;
+        let mut names = vec![name];
+        while let Expr::FieldGet { expr, field } = root {
+            root = expr;
+            names.push(field);
+        }
+        let bare = matches!(root, Expr::TypeApp { .. });
+        if bare {
+            self.expr_bare(root);
+        } else {
+            for _ in 1..names.len() {
+                self.out.push('(');
+            }
+            self.expr(root);
+        }
+        for (i, name) in names.into_iter().rev().enumerate() {
+            if i > 0 && !bare {
+                self.out.push(')');
+            }
+            self.out.push('.');
+            self.ident(name);
+        }
+    }
+
+    /// A type argument of an expression. A variable is bare: F# takes `'T` in
+    /// `nameof<'T>` and refuses `('T)` (FS3250).
+    fn type_argument(&mut self, t: &Type) {
+        match t {
+            Type::Var(name) => self.typar(name),
+            _ => self.ty(t),
+        }
+    }
+
+    /// What an application applies. A name, a member access, either with type
+    /// arguments, or another application is bare: in parentheses, F#'s checker makes a method a
     /// function value before applying it, which loses its named and optional
     /// arguments and its overloads, and checks an application without the
     /// arguments that follow it, so that a custom operation (`pick (1) (2)`)
-    /// is none and a function's arity is not met. Each stays the head without
-    /// parentheses: the first two are atomic, and application associates to
+    /// is none and a function's arity is not met; and a type's name in
+    /// parentheses, `(C<(int)>) ()`, constructs nothing. Each stays the head
+    /// without parentheses: the first three are atomic, and application associates to
     /// the left. An operator that is only ever prefix is another application,
     /// and binds tighter than the one it heads (`!(f) (a)`); one that is also
     /// infix binds looser (`-(f) (a)` negates `f a`), so F# takes it as a head
@@ -703,12 +896,9 @@ impl Printer {
     fn head<V: Version>(&mut self, func: &Expr<V>) {
         match func {
             Expr::Name(name) => self.long_ident(name),
-            Expr::FieldGet { expr, field } => {
-                self.expr(expr);
-                self.out.push('.');
-                self.ident(field);
-            }
-            Expr::App { .. }
+            Expr::FieldGet { .. }
+            | Expr::TypeApp { .. }
+            | Expr::App { .. }
             | Expr::MethodApp { .. }
             | Expr::Prefix {
                 op: PrefixOperator::PrefixOnly(_),
@@ -720,13 +910,8 @@ impl Printer {
 
     /// One argument, passed whole. A tuple takes a second pair of parentheses,
     /// or F#'s checker reads its elements as an argument list.
-    /// An argument: a tuple in parentheses of its own, and `()` bare, as F#'s
-    /// checker reads `M (())` as a method given one argument and `M ()` as
-    /// one given none.
     fn argument<V: Version>(&mut self, e: &Expr<V>) {
-        if let Expr::Const(Const::Unit) = e {
-            self.out.push_str("()");
-        } else if let Expr::Tuple(_) = e {
+        if let Expr::Tuple(_) = e {
             self.out.push('(');
             self.expr(e);
             self.out.push(')');
@@ -740,19 +925,23 @@ impl Printer {
     fn args<V: Version>(&mut self, args: &Args<V>) {
         self.out.push('(');
         match args {
+            Args::Empty => {}
             Args::Positional(items) => self.separated(items.as_slice(), ", ", Self::expr),
             Args::Named { positional, named } => {
                 for e in positional {
                     self.expr(e);
                     self.out.push_str(", ");
                 }
-                for (i, (name, value)) in named.as_slice().iter().enumerate() {
+                for (i, arg) in named.as_slice().iter().enumerate() {
                     if i > 0 {
                         self.out.push_str(", ");
                     }
-                    self.ident(name);
+                    if arg.as_option {
+                        self.out.push('?');
+                    }
+                    self.ident(&arg.name);
                     self.out.push_str(" = ");
-                    self.expr(value);
+                    self.expr(&arg.value);
                 }
             }
         }
@@ -1126,16 +1315,21 @@ impl Printer {
 
     // ---- types: each `(…)` ----
 
+    /// A type's arguments, `<(int), (string)>`. The `<` must touch the name
+    /// before it, or it is a less-than.
+    fn type_args(&mut self, args: &[Type]) {
+        self.out.push('<');
+        self.separated(args, ", ", Self::ty);
+        self.out.push('>');
+    }
+
     fn ty(&mut self, t: &Type) {
         self.out.push('(');
         match t {
             Type::Name(name) => self.long_ident(name),
             Type::App { head, args } => {
-                // The `<` must touch the name, or it is a less-than.
                 self.long_ident(head);
-                self.out.push('<');
-                self.separated(args.as_slice(), ", ", Self::ty);
-                self.out.push('>');
+                self.type_args(args.as_slice());
             }
             Type::Var(name) => self.typar(name),
             Type::Fun { arg, ret } => {
@@ -1294,6 +1488,16 @@ fn prints_on_one_line<V: Version>(e: &Expr<V>) -> bool {
     one_line(e, &mut budget)
 }
 
+/// The arguments of a list, in the order they are written.
+fn arg_values<V: Version>(args: &Args<V>) -> impl Iterator<Item = &Expr<V>> {
+    let (positional, named) = match args {
+        Args::Empty => (&[][..], &[][..]),
+        Args::Positional(items) => (items.as_slice(), &[][..]),
+        Args::Named { positional, named } => (positional.as_slice(), named.as_slice()),
+    };
+    positional.iter().chain(named.iter().map(|arg| &arg.value))
+}
+
 fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
     if *budget == 0 {
         return false;
@@ -1322,6 +1526,15 @@ fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
             LetBindings::NonRec(b) => all(&mut [b.body(), &**body].into_iter()),
             LetBindings::Rec(_) => false,
         },
+        Expr::Object(object) => object.members.is_empty(),
+        Expr::New { args, .. } => match &**args {
+            ConstructorArgs::Value(e) => one_line(e, budget),
+            ConstructorArgs::List(args) => all(&mut arg_values(args)),
+        },
+        Expr::Slice { expr, from, to } => {
+            let bounds = [from, to].into_iter().flatten();
+            all(&mut std::iter::once(&**expr).chain(bounds.map(|bound| &**bound)))
+        }
         Expr::Const(_)
         | Expr::Null
         | Expr::Name(_)
@@ -1330,19 +1543,24 @@ fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
         | Expr::Array(None)
         | Expr::DotLambda { .. } => true,
         Expr::App { func, arg } => all(&mut [&**func, &**arg].into_iter()),
-        Expr::MethodApp { func, args } => match args {
-            Args::Positional(items) => all(&mut std::iter::once(&**func).chain(items.as_slice())),
-            Args::Named { positional, named } => all(&mut std::iter::once(&**func)
-                .chain(positional)
-                .chain(named.as_slice().iter().map(|(_, e)| e))),
-        },
+        Expr::MethodApp { func, args } => {
+            all(&mut std::iter::once(&**func).chain(arg_values(args)))
+        }
         Expr::Infix { lhs, rhs, .. } => all(&mut [&**lhs, &**rhs].into_iter()),
         Expr::Tuple(items) => all(&mut items.as_slice().iter()),
         Expr::Record { copy, fields } => all(&mut copy
             .as_deref()
             .into_iter()
             .chain(fields.as_slice().iter().map(|(_, e)| e))),
-        Expr::FieldGet { expr, .. }
+        Expr::TypeApp {
+            head: TypeAppHead::Name(_),
+            ..
+        } => true,
+        Expr::TypeApp {
+            head: TypeAppHead::Member { expr, .. },
+            ..
+        }
+        | Expr::FieldGet { expr, .. }
         | Expr::Typed { expr, .. }
         | Expr::TypeTest { expr, .. }
         | Expr::Upcast { expr, .. }
@@ -1366,6 +1584,7 @@ fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
             .chain(else_branch.as_deref())),
         Expr::Sequential(a, b)
         | Expr::Cons { head: a, tail: b }
+        | Expr::Index { expr: a, index: b }
         | Expr::TryFinally {
             body: a,
             finally: b,
@@ -1403,12 +1622,16 @@ fn clauses_one_line<V: Version>(
 mod tests {
     use super::print_impl_file;
     use crate::names::{Ident, LongIdent, Operator, ValueName};
-    use crate::tree::{Const, InBuilder, InCollection, ListBody};
+    use crate::tree::{
+        Const, ConstructorArgs, InBuilder, InCollection, InstanceMember, InterfaceImpl, ListBody,
+        MemberDefn, MemberParams, NamedArgs, NamedType, SelfId,
+    };
     type ForSource = crate::tree::ForSource<DefaultVersion>;
     use crate::vec::{Vec1, Vec2};
     use crate::version::{Available, DefaultVersion};
 
     type Args = crate::tree::Args<DefaultVersion>;
+    type NamedArg = crate::tree::NamedArg<DefaultVersion>;
     type Binding = crate::tree::Binding<DefaultVersion>;
     type BindingHead = crate::tree::BindingHead<DefaultVersion>;
     type Pat = crate::tree::Pat<DefaultVersion>;
@@ -1681,6 +1904,124 @@ mod tests {
     }
 
     #[test]
+    fn a_constructor_reads_its_arguments_as_a_call_does() {
+        let new = |args| Expr::New {
+            ty: NamedType {
+                name: LongIdent(Vec1::new(id("A"), vec![id("T")])),
+                args: Vec::new(),
+            },
+            args: Box::new(args),
+        };
+        let pair = || Vec2::new(name("a"), name("b"), Vec::new());
+        for (args, text) in [
+            (ConstructorArgs::List(Args::Empty), "()"),
+            (ConstructorArgs::Value(Expr::Const(Const::Unit)), "(())"),
+            (ConstructorArgs::Value(name("a")), "(a)"),
+            (ConstructorArgs::Value(Expr::Tuple(pair())), "(((a), (b)))"),
+            (
+                ConstructorArgs::List(Args::Positional(pair())),
+                "((a), (b))",
+            ),
+            (
+                ConstructorArgs::List(Args::Named {
+                    positional: vec![name("a")],
+                    named: NamedArgs::one(id("X"), name("b")),
+                }),
+                "((a), X = (b))",
+            ),
+        ] {
+            assert_eq!(let_x(new(args)), format!("let x = (new A.T {text})\n"));
+        }
+    }
+
+    #[test]
+    fn each_bound_of_a_slice_is_in_parentheses_and_the_range_in_none() {
+        let slice = |from: Option<&str>, to: Option<&str>| Expr::Slice {
+            expr: Box::new(name("e")),
+            from: from.map(|bound| Box::new(name(bound))),
+            to: to.map(|bound| Box::new(name(bound))),
+        };
+        for (e, text) in [
+            (slice(Some("a"), Some("b")), "(e).[(a) .. (b)]"),
+            (slice(Some("a"), None), "(e).[(a) ..]"),
+            (slice(None, Some("b")), "(e).[.. (b)]"),
+            (slice(None, None), "(e).[*]"),
+        ] {
+            assert_eq!(let_x(e), format!("let x = ({text})\n"));
+        }
+    }
+
+    #[test]
+    fn an_index_is_in_parentheses_inside_its_brackets() {
+        let index = |expr, index| Expr::Index {
+            expr: Box::new(expr),
+            index: Box::new(index),
+        };
+        assert_eq!(
+            let_x(index(index(name("a"), name("b")), name("c"))),
+            "let x = (((a).[(b)]).[(c)])\n"
+        );
+        // A pair is one index, and a comparison no named argument.
+        let pair = Expr::Tuple(Vec2::new(name("b"), name("c"), Vec::new()));
+        assert_eq!(
+            let_x(index(name("a"), pair)),
+            "let x = ((a).[((b), (c))])\n"
+        );
+        // As an application's head, in parentheses.
+        let call = Expr::App {
+            func: Box::new(index(name("a"), name("b"))),
+            arg: Box::new(name("c")),
+        };
+        assert_eq!(let_x(call), "let x = (((a).[(b)]) (c))\n");
+    }
+
+    #[test]
+    fn a_type_application_is_bare_before_a_member_and_an_argument() {
+        use crate::tree::{Type, TypeAppHead};
+        let int = || Vec1::new(Type::Name(LongIdent::single(id("int"))), Vec::new());
+        let applied = |head| Expr::TypeApp { head, args: int() };
+        let c = || applied(TypeAppHead::Name(LongIdent::single(id("C"))));
+        let get = |e, f: &str| Expr::FieldGet {
+            expr: Box::new(e),
+            field: id(f),
+        };
+        let unit = |func| Expr::MethodApp {
+            func: Box::new(func),
+            args: Args::Empty,
+        };
+        assert_eq!(let_x(c()), "let x = (C<(int)>)\n");
+        assert_eq!(let_x(unit(c())), "let x = (C<(int)> ())\n");
+        assert_eq!(let_x(get(get(c(), "A"), "B")), "let x = (C<(int)>.A.B)\n");
+        let method = |e| {
+            applied(TypeAppHead::Member {
+                expr: Box::new(e),
+                name: id("M"),
+            })
+        };
+        assert_eq!(
+            let_x(unit(method(name("c")))),
+            "let x = ((c).M<(int)> ())\n"
+        );
+        assert_eq!(
+            let_x(unit(method(get(c(), "S")))),
+            "let x = (C<(int)>.S.M<(int)> ())\n"
+        );
+        // A call of one is a value, in parentheses as every other.
+        assert_eq!(let_x(get(unit(c()), "A")), "let x = ((C<(int)> ()).A)\n");
+        let var = Vec1::new(
+            Type::Var(crate::names::TyparName::new("T").unwrap()),
+            vec![Type::Anon],
+        );
+        assert_eq!(
+            let_x(Expr::TypeApp {
+                head: TypeAppHead::Name(LongIdent::single(id("f"))),
+                args: var
+            }),
+            "let x = (f<'T, (_)>)\n"
+        );
+    }
+
+    #[test]
     fn an_application_that_heads_an_application_is_bare() {
         let app = |func, arg| Expr::App {
             func: Box::new(func),
@@ -1690,11 +2031,19 @@ mod tests {
             func: Box::new(func),
             args: Args::Positional(Vec2::new(name("a"), name("b"), Vec::new())),
         };
+        let empty = |func| Expr::MethodApp {
+            func: Box::new(func),
+            args: Args::Empty,
+        };
         let unit = || Expr::Const(Const::Unit);
         for (e, printed) in [
             (app(app(name("f"), name("a")), name("b")), "f (a) (b)"),
             (
                 app(app(app(name("f"), name("a")), unit()), name("b")),
+                "f (a) (()) (b)",
+            ),
+            (
+                app(empty(app(name("f"), name("a"))), name("b")),
                 "f (a) () (b)",
             ),
             (app(list(name("f")), name("c")), "f ((a), (b)) (c)"),
@@ -1925,13 +2274,45 @@ mod tests {
         assert_eq!(let_x(two_args), "let x = (M ((a), (b)))\n");
     }
 
+    /// `x = value`, the value a name.
+    fn named_arg(x: &str, value: &str) -> NamedArg {
+        NamedArg {
+            name: id(x),
+            as_option: false,
+            value: name(value),
+        }
+    }
+
+    #[test]
+    fn an_argument_given_as_an_option_is_marked_before_its_name() {
+        let option = |x: &str, value: &str| NamedArg {
+            as_option: true,
+            ..named_arg(x, value)
+        };
+        let e = Expr::MethodApp {
+            func: Box::new(name("M")),
+            args: Args::Named {
+                positional: vec![name("a")],
+                named: NamedArgs::new(Vec1::new(
+                    option("type", "b"),
+                    vec![named_arg("c", "d"), option("e", "f")],
+                ))
+                .expect("three names"),
+            },
+        };
+        assert_eq!(
+            let_x(e),
+            "let x = (M ((a), ?``type`` = (b), c = (d), ?e = (f)))\n"
+        );
+    }
+
     #[test]
     fn a_named_arguments_name_is_bare() {
         let e = Expr::MethodApp {
             func: Box::new(name("M")),
             args: Args::Named {
                 positional: vec![name("a")],
-                named: Vec1::new((id("type"), name("b")), Vec::new()),
+                named: NamedArgs::one(id("type"), name("b")),
             },
         };
         assert_eq!(let_x(e), "let x = (M ((a), ``type`` = (b)))\n");
@@ -1939,7 +2320,10 @@ mod tests {
 
     #[test]
     fn each_named_argument_is_given_its_own_name() {
-        let named = || Vec1::new((id("type"), name("b")), vec![(id("c"), name("d"))]);
+        let named = || {
+            NamedArgs::new(Vec1::new(named_arg("type", "b"), vec![named_arg("c", "d")]))
+                .expect("two names")
+        };
         let call = |positional| Expr::MethodApp {
             func: Box::new(name("M")),
             args: Args::Named {
@@ -1955,6 +2339,18 @@ mod tests {
             let_x(call(vec![name("a"), name("e")])),
             "let x = (M ((a), (e), ``type`` = (b), c = (d)))\n"
         );
+    }
+
+    #[test]
+    fn a_list_that_names_an_argument_twice_is_handed_back() {
+        for as_option in [false, true] {
+            let x = NamedArg {
+                as_option,
+                ..named_arg("x", "c")
+            };
+            let twice = Vec1::new(named_arg("x", "a"), vec![named_arg("y", "b"), x]);
+            assert_eq!(NamedArgs::new(twice.clone()), Err(twice));
+        }
     }
 
     fn ret(s: &str) -> Comp {
@@ -2664,25 +3060,47 @@ mod tests {
         )))))
     }
 
-    /// A list literal of `n` two-line computation expressions.
-    fn list_of_computations(n: usize) -> Expr {
-        let element = || {
-            computation(Comp {
-                init: vec![CompItem::Stmt(Stmt::DoBang {
-                    gate: Available,
-                    expr: name("a"),
-                })],
-                last: Stmt::Return {
-                    gate: Available,
-                    expr: name("b"),
-                },
-            })
-        };
-        let items = (1..n).map(|_| element()).collect();
+    /// A list literal of `n` copies of `element`.
+    fn list_of(n: usize, element: &Expr) -> Expr {
+        let items = vec![element.clone(); n - 1];
         Expr::List(Some(Box::new(ListBody::Elements(Vec1::new(
-            element(),
+            element.clone(),
             items,
         )))))
+    }
+
+    /// A computation expression of two lines.
+    fn two_statements() -> Expr {
+        computation(Comp {
+            init: vec![CompItem::Stmt(Stmt::DoBang {
+                gate: Available,
+                expr: name("a"),
+            })],
+            last: Stmt::Return {
+                gate: Available,
+                expr: name("b"),
+            },
+        })
+    }
+
+    /// `{ new I with member this.M = (a) }`, on two lines.
+    fn one_member() -> Expr {
+        Expr::Object(Box::new(InterfaceImpl {
+            interface: NamedType {
+                name: LongIdent::single(id("I")),
+                args: Vec::new(),
+            },
+            members: vec![InstanceMember {
+                self_id: SelfId::Name(id("this")),
+                member: MemberDefn {
+                    attributes: Vec::new(),
+                    name: id("M"),
+                    params: MemberParams::new(Vec::new()).expect("no parameter"),
+                    return_type: None,
+                    body: name("a"),
+                },
+            }],
+        }))
     }
 
     #[test]
@@ -2706,12 +3124,15 @@ mod tests {
 
     #[test]
     fn a_list_of_multiline_elements_prints_in_linear_space() {
-        let small = let_x(list_of_computations(100)).len();
-        let large = let_x(list_of_computations(1000)).len();
-        assert!(
-            large <= 11 * small,
-            "{small} bytes for 100, {large} for 1000"
-        );
+        for element in [two_statements(), one_member()] {
+            assert!(let_x(element.clone()).lines().count() > 1);
+            let small = let_x(list_of(100, &element)).len();
+            let large = let_x(list_of(1000, &element)).len();
+            assert!(
+                large <= 11 * small,
+                "{small} bytes for 100, {large} for 1000 of {element:?}"
+            );
+        }
     }
 
     #[test]
@@ -2755,12 +3176,41 @@ mod tests {
     }
 
     #[test]
-    fn a_unit_argument_is_bare() {
-        let call = Expr::App {
+    fn a_unit_argument_is_in_parentheses_and_no_argument_is_not() {
+        let unit = || Expr::Const(Const::Unit);
+        let given = Expr::App {
             func: Box::new(name("f")),
-            arg: Box::new(Expr::Const(Const::Unit)),
+            arg: Box::new(unit()),
         };
-        assert_eq!(let_x(call), "let x = (f ())\n");
+        assert_eq!(let_x(given), "let x = (f (()))\n");
+        let call = |args| Expr::MethodApp {
+            func: Box::new(name("f")),
+            args,
+        };
+        assert_eq!(let_x(call(Args::Empty)), "let x = (f ())\n");
+        let pair = Args::Positional(Vec2::new(unit(), name("a"), Vec::new()));
+        assert_eq!(let_x(call(pair)), "let x = (f ((()), (a)))\n");
+    }
+
+    #[test]
+    fn an_attribute_given_nothing_has_no_parentheses() {
+        let marked = |args| {
+            file(vec![ModuleDecl::NestedModule(NestedModule {
+                attributes: vec![crate::tree::Attribute {
+                    name: LongIdent::single(id("A")),
+                    args,
+                }],
+                access: None,
+                name: EntityName::new(id("M")).unwrap(),
+                body: ModuleBody::NonRec(crate::tree::ModuleDecls::default()),
+            })])
+        };
+        let unit = ConstructorArgs::Value(Expr::Const(Const::Unit));
+        assert_eq!(
+            marked(ConstructorArgs::List(Args::Empty)),
+            "[<A>]\nmodule M = begin end\n"
+        );
+        assert_eq!(marked(unit), "[<A(())>]\nmodule M = begin end\n");
     }
 
     #[test]
@@ -2826,7 +3276,7 @@ mod tests {
             let attributes = if with_attribute {
                 vec![crate::tree::Attribute {
                     name: LongIdent::single(id("T")),
-                    args: crate::tree::AttributeArgs::Value(Expr::Const(Const::Unit)),
+                    args: ConstructorArgs::List(Args::Empty),
                 }]
             } else {
                 Vec::new()

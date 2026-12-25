@@ -53,6 +53,7 @@ use borzoi_print::names::{Ident, LongIdent, PrefixOperator, PrefixOperatorError}
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     Comp, CompItem, Const, Expr, Float64, ImplFile, ListBody, ListComp, ModuleDecl, Stmt, StmtExpr,
+    Type, TypeAppHead,
 };
 use borzoi_print::version::{
     DefaultVersion, LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0,
@@ -677,6 +678,7 @@ fn contexts<V: Version>(op: &PrefixOperator) -> Vec<(&'static str, Expr<V>)> {
             "an application to unit",
             prefix(op, app(name("f"), Expr::Const(Const::Unit))),
         ),
+        ("a call", prefix(op, super::called(name("f")))),
         (
             "a dotted name",
             prefix(
@@ -699,6 +701,43 @@ fn contexts<V: Version>(op: &PrefixOperator) -> Vec<(&'static str, Expr<V>)> {
                     field: Ident::new("y").expect("an identifier"),
                 },
             ),
+        ),
+        (
+            "a type application",
+            prefix(
+                op,
+                Expr::TypeApp {
+                    head: TypeAppHead::Name(LongIdent::single(
+                        Ident::new("g").expect("an identifier"),
+                    )),
+                    args: borzoi_print::vec::Vec1::new(Type::Anon, Vec::new()),
+                },
+            ),
+        ),
+        (
+            "an indexed value",
+            prefix(
+                op,
+                Expr::Index {
+                    expr: Box::new(p()),
+                    index: Box::new(p()),
+                },
+            ),
+        ),
+        (
+            "an index",
+            Expr::Index {
+                expr: Box::new(p()),
+                index: Box::new(prefix(op, p())),
+            },
+        ),
+        (
+            "a slice's bounds",
+            Expr::Slice {
+                expr: Box::new(p()),
+                from: Some(Box::new(prefix(op, p()))),
+                to: Some(Box::new(prefix(op, p()))),
+            },
         ),
         ("an argument", app(name("f"), prefix(op, p()))),
         ("the function applied", app(prefix(op, name("f")), p())),

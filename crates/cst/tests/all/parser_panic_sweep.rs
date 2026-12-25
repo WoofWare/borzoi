@@ -298,8 +298,11 @@ const LAYOUT: &[&str] = &[
 struct Failure {
     /// `file:line` of the assertion that fired, or the round-trip marker.
     cause: String,
-    /// The first source that produced it, and the setting it produced it under.
+    /// The shortest source seen to produce it (the first of that length), and
+    /// the setting it produced it under.
     witness: String,
+    /// The length of that source.
+    source_len: usize,
 }
 
 /// What a run of [`probe`] observed.
@@ -316,8 +319,31 @@ pub(crate) struct Census {
     /// specific arm the known regression reached. Tracked separately because
     /// only sources long enough to strand a token there can reach it.
     reached_const_recovery: usize,
-    /// First witness of each distinct failure cause.
+    /// Shortest witness of each distinct failure cause.
     failures: BTreeMap<String, Failure>,
+}
+
+impl Census {
+    /// Record a failure under its cause, unless a source no longer than its own
+    /// already witnesses that cause.
+    fn record(&mut self, failure: Failure) {
+        match self.failures.get(&failure.cause) {
+            Some(known) if known.source_len <= failure.source_len => {}
+            _ => {
+                self.failures.insert(failure.cause.clone(), failure);
+            }
+        }
+    }
+
+    /// Fold in what another run observed.
+    pub(crate) fn absorb(&mut self, other: Census) {
+        self.checked += other.checked;
+        self.with_errors += other.with_errors;
+        self.reached_const_recovery += other.reached_const_recovery;
+        for failure in other.failures.into_values() {
+            self.record(failure);
+        }
+    }
 }
 
 /// The message `Parser::parse_const_payload`'s recovery arm reports. Spelled
@@ -327,7 +353,16 @@ const CONST_RECOVERY_MESSAGE: &str = "expected a constant literal";
 
 /// Parse `src` under every setting, folding what happened into `census`.
 pub(crate) fn probe(src: &str, census: &mut Census) {
-    for (file_kind, lang) in every_parse_setting() {
+    probe_at(src, every_parse_setting(), census);
+}
+
+/// Parse `src` under each of `settings`, folding what happened into `census`.
+pub(crate) fn probe_at(
+    src: &str,
+    settings: impl IntoIterator<Item = (FileKind, LanguageVersion)>,
+    census: &mut Census,
+) {
+    for (file_kind, lang) in settings {
         census.checked += 1;
         let symbols = HashSet::new();
         let parsed = catch_unwind_silent(|| {
@@ -369,13 +404,11 @@ pub(crate) fn probe(src: &str, census: &mut Census) {
                 "lossless round-trip violated (root.text() != source)".to_string()
             }
         };
-        census
-            .failures
-            .entry(cause.clone())
-            .or_insert_with(|| Failure {
-                cause,
-                witness: format!("{src:?} as {file_kind:?} at {lang}"),
-            });
+        census.record(Failure {
+            cause,
+            witness: format!("{src:?} as {file_kind:?} at {lang}"),
+            source_len: src.len(),
+        });
     }
 }
 
@@ -405,7 +438,10 @@ pub(crate) fn assert_no_failures(what: &str, census: &Census) {
         census.checked
     );
     for f in census.failures.values() {
-        report.push_str(&format!("  {}\n    first seen: {}\n", f.cause, f.witness));
+        report.push_str(&format!(
+            "  {}\n    shortest seen: {}\n",
+            f.cause, f.witness
+        ));
     }
     panic!("{report}");
 }
