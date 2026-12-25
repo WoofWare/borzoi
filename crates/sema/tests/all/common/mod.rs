@@ -871,10 +871,52 @@ fn the_routing_floor_is_the_harnesses_floor() {
 }
 
 /// One of the two `fcs-dump` builds: the current oracle, or the legacy one.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Oracle {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Oracle {
     Current,
     Legacy,
+}
+
+impl Oracle {
+    /// Both builds.
+    pub const ALL: [Oracle; 2] = [Oracle::Current, Oracle::Legacy];
+}
+
+/// `<oracle>` with no arguments yet: the prebuilt binary its variable names
+/// (`BORZOI_FCS_DUMP`, `BORZOI_FCS_DUMP_LEGACY`), or else `dotnet <the
+/// built .dll>` ([`ensure_built`]).
+fn oracle_command(oracle: Oracle) -> Command {
+    let variable = match oracle {
+        Oracle::Current => "BORZOI_FCS_DUMP",
+        Oracle::Legacy => "BORZOI_FCS_DUMP_LEGACY",
+    };
+    if let Some(bin) = std::env::var_os(variable) {
+        Command::new(bin)
+    } else {
+        let mut c = Command::new("dotnet");
+        c.arg(ensure_built(oracle));
+        c
+    }
+}
+
+/// One `<oracle> <args…>` child, run to its end under the default deadline
+/// and counted against the child budget ([`budgeted`]): `stdin` fed to it a
+/// line at a time, `env` set beside what it inherits. Its whole output,
+/// whatever its exit status.
+pub fn run_oracle_once(
+    oracle: Oracle,
+    args: &[&str],
+    stdin: Vec<String>,
+    env: &[(&str, &OsStr)],
+) -> std::process::Output {
+    let mut cmd = oracle_command(oracle);
+    cmd.args(args).envs(env.iter().copied());
+    budgeted(|| {
+        BoundedCommand::new(cmd)
+            .stdin_lines(stdin)
+            .run()
+            .unwrap_or_else(|e| panic!("{oracle:?} {args:?}: {e}"))
+    })
 }
 
 /// A pool of interchangeable resident `fcs-dump` children driving one
@@ -994,27 +1036,15 @@ fn spawn_fcs_batch_child_with_env(
     env: &[(&'static str, &'static str)],
 ) -> BatchChild {
     let env = env.to_vec();
-    let (variable, tool) = match oracle {
-        Oracle::Current => ("BORZOI_FCS_DUMP", "fcs-dump"),
-        Oracle::Legacy => ("BORZOI_FCS_DUMP_LEGACY", "fcs-dump-legacy"),
+    let tool = match oracle {
+        Oracle::Current => "fcs-dump",
+        Oracle::Legacy => "fcs-dump-legacy",
     };
-    let make: Box<dyn FnMut() -> Command + Send> = if let Some(bin) = std::env::var_os(variable) {
-        Box::new(move || {
-            let mut c = Command::new(&bin);
-            c.arg(subcommand).envs(env.iter().copied());
-            c
-        })
-    } else {
-        let dll = ensure_built(oracle)
-            .to_str()
-            .expect("the oracle's .dll path is UTF-8")
-            .to_owned();
-        Box::new(move || {
-            let mut c = Command::new("dotnet");
-            c.arg(&dll).arg(subcommand).envs(env.iter().copied());
-            c
-        })
-    };
+    let make: Box<dyn FnMut() -> Command + Send> = Box::new(move || {
+        let mut c = oracle_command(oracle);
+        c.arg(subcommand).envs(env.iter().copied());
+        c
+    });
     BatchChild::with_factory(make, format!("{tool} {subcommand}"), timeout, attempts)
 }
 
