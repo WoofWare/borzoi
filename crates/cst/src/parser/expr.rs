@@ -1359,11 +1359,15 @@ impl<'src> Parser<'src> {
     }
 
     /// `true` if the current token heads a keyword construct that FCS's grammar
-    /// has only at `declExpr` level ([`decl_expr_keyword`]). Each is dispatched
-    /// from [`Self::parse_minus_expr`], so the Pratt loop would otherwise take
-    /// it as a `minusExpr` LHS.
+    /// has only at `declExpr` level ([`decl_expr_keyword`], and `do` / `do!`,
+    /// `ODO` / `ODO_BANG`). Each is dispatched from [`Self::parse_minus_expr`],
+    /// so the Pratt loop would otherwise take it as a `minusExpr` LHS: `a + do f
+    /// done <- g` would assign to the `do`.
     pub(super) fn at_decl_expr_construct_head(&self) -> bool {
-        matches!(self.peek(), Some((Ok(tok), _)) if decl_expr_keyword(tok).is_some())
+        matches!(
+            self.peek(),
+            Some((Ok(FilteredToken::Virtual(Virtual::Do | Virtual::DoBang)), _))
+        ) || matches!(self.peek(), Some((Ok(tok), _)) if decl_expr_keyword(tok).is_some())
     }
 
     /// `true` if the current filtered token can lead a fresh expression
@@ -1386,7 +1390,7 @@ impl<'src> Parser<'src> {
     /// `fun`/… — i.e. exactly what [`Self::parse_seq_block_body`] would accept as
     /// a leading expression. It is deliberately *wider* than the infix-RHS
     /// [`Self::is_expr_start_at`] (which excludes `declExpr`-only leaves like a
-    /// leading `..` or `do`). Used by the module let-in dispatch
+    /// leading `..`). Used by the module let-in dispatch
     /// ([`Self::parse_module_let`]) to decide whether a body follows the `in`.
     pub(super) fn expr_start_at(&self, offset: usize) -> bool {
         match self.filtered.tokens().get(offset) {
@@ -1466,10 +1470,12 @@ impl<'src> Parser<'src> {
             // the virtual surfaces, so recognise `do e` as an expression starter
             // (a module-level decl via `EXPR_DECL`, a sequence/CE-body element,
             // a paren body). Dispatched in `parse_minus_expr`. The `do` of a
-            // `while`/`for` loop never reaches this predicate: that condition is
+            // `while`/`for` loop does not reach this predicate: that condition is
             // parsed by `parse_expr`, which terminates *before* the `do` (the
-            // `do` is no tuple/range/infix/app-arg continuation), and the loop's
-            // own `parse_do_block_body` then claims the `Virtual::Do`.
+            // `do` is no tuple/range/app-arg continuation), and the loop's own
+            // `parse_do_block_body` then claims the `Virtual::Do`. Only a
+            // condition ending in an infix operator takes it, as that operator's
+            // operand ([`Self::is_expr_start_at`]).
             Some((Ok(FilteredToken::Virtual(Virtual::Do)), _)) => true,
             // `Virtual::Binder` — LexFilter's rewrite of `Token::LetBang`/
             // `UseBang` in a block-let `CtxtLetDecl`. Like `do!`, only the

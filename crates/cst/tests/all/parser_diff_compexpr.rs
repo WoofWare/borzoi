@@ -1134,3 +1134,78 @@ fn diff_ast_ce_ident_body_left_of_equality() {
     assert_asts_match("let x = f (builder { a }) = b\n");
     assert_asts_match("let x = builder { a } = b\n");
 }
+
+/// `do e` and `do! e` as an infix operator's right operand, and `do! e` in
+/// parentheses (issue 1394): FCS's `declExpr` takes `ODO`/`ODO_BANG`
+/// (`pars.fsy:4694`) there, building `Do`/`DoBang`.
+#[test]
+fn diff_ast_do_and_do_bang_operands() {
+    for source in [
+        "let v = a + do x\n",
+        "let v = a + do! x\n",
+        "let v = f (do! x)\n",
+        "let v = (do! x)\n",
+        "let v = a + do x\nlet after = 2\n",
+        "let v = a + do! x\nlet after = 2\n",
+    ] {
+        crate::common::assert_asts_match(source);
+    }
+}
+
+/// A loop whose condition ends in an operator: the infix gate takes the loop's
+/// own `do` as the operand, which leaves the loop without one, so FCS rejects
+/// every source. The recovered tree is held to FCS's, with a declaration after.
+#[test]
+fn diff_loop_condition_ending_in_operator_before_do() {
+    for source in [
+        "while a + do () do ()\nlet after = 2\n",
+        "while a + do ()\nlet after = 2\n",
+        "for x in a + do () do ()\nlet after = 2\n",
+        "for x in a + do ()\nlet after = 2\n",
+        "let f () =\n    while a + do ()\n    1\nlet after = 2\n",
+    ] {
+        assert!(
+            !crate::common::assert_parse_verdicts_and_recovery_match(source),
+            "FCS accepts {source:?}"
+        );
+    }
+}
+
+/// A `do e` or `do! e` operand is a `declExpr`, not a `minusExpr`, so a `<-`
+/// after its `done` has nothing to assign to and FCS rejects it; a `<-` in its
+/// body is the body's own assignment, which FCS accepts.
+#[test]
+fn diff_do_operand_is_no_assignment_target() {
+    for source in [
+        "let x = a + do f done <- g\n",
+        "let x = a + do! f done <- g\n",
+    ] {
+        assert!(
+            !crate::common::assert_parse_verdicts_and_recovery_match(source),
+            "FCS accepts {source:?}"
+        );
+    }
+    for source in ["let x = a + do f <- g\n", "let x = a + do! f <- g\n"] {
+        crate::common::assert_asts_match(source);
+    }
+}
+
+/// `(do! f⏎ + 1)` with the `+` right of the `(` and left of the body: the
+/// lex-filter closes the body's block before the `+` but ends the `do!` only
+/// at the `)`, so the `+` stands where FCS's `ODECLEND` must, and FCS rejects
+/// it. With the `+` left of the `(` the paren's context is popped too, and FCS
+/// accepts `(do! f) + 1`.
+#[test]
+fn diff_do_bang_body_closed_before_an_operator() {
+    for source in [
+        "let v =\n    (do! f\n      + 1)\n",
+        "let v =\n    g (do! f\n        , 1)\n",
+        "let v =\n    (do f\n      ; 1)\n",
+    ] {
+        assert!(
+            !crate::common::assert_parse_verdicts_and_recovery_match(source),
+            "FCS accepts {source:?}"
+        );
+    }
+    crate::common::assert_asts_match("let v = (do! f\n  + 1)\n");
+}

@@ -661,7 +661,7 @@ impl<'src> Parser<'src> {
         // ERROR (raw stays put so a swallowed enclosing `}` still reaches
         // `bump_swallowed_closer`), while an explicit `done` terminator
         // (`do! f done`) is claimed as `DONE_TOK`.
-        self.consume_block_decl_end();
+        self.consume_do_decl_end("do!");
 
         self.builder.finish_node();
     }
@@ -717,9 +717,31 @@ impl<'src> Parser<'src> {
         // `do!` / `while … do …`: a synthetic offside close is consumed as a
         // zero-width ERROR, an explicit `done` terminator (`do f done`) claimed
         // as `DONE_TOK`.
-        self.consume_block_decl_end();
+        self.consume_do_decl_end("do");
 
         self.builder.finish_node();
+    }
+
+    /// The `ODECLEND` that ends a `do e` / `do! e` (`ODO typedSequentialExprBlock
+    /// hardwhiteDefnBindingsTerminator`, `ODO_BANG typedSequentialExprBlock
+    /// ODECLEND`), consumed by [`Self::consume_block_decl_end`]. The lex-filter
+    /// can close the body's block before a token that it does not let the
+    /// `do`'s own context end at (in `let v =⏎    (do! f⏎      + 1)`, with the
+    /// `+` right of the `(` and left of `f`, the `BlockEnd` comes before the `+`
+    /// and the `DeclEnd` only at the `)`), so the token after the block is
+    /// not the terminator; FCS reports that token, and so does this.
+    fn consume_do_decl_end(&mut self, keyword: &str) {
+        match self.peek() {
+            Some((Ok(FilteredToken::Virtual(Virtual::DeclEnd)), _)) | None => {}
+            Some((_, span)) => {
+                let span = span.clone();
+                self.errors.push(ParseError {
+                    message: format!("unexpected token after the body of `{keyword}`"),
+                    span,
+                });
+            }
+        }
+        self.consume_block_decl_end();
     }
 
     /// Emit the keyword backing a CE-binder virtual (`Virtual::Binder` for
