@@ -330,3 +330,29 @@ fn finish_of_an_unspawned_child_is_none() {
     );
     assert_eq!(child.finish(Duration::from_secs(1)), None);
 }
+
+/// A request given a longer bound than its child's own is answered by a child
+/// that takes longer than the child's bound and less than the request's, and
+/// the bound is the request's alone: the next request, put to the same slow
+/// child under the child's own bound, is reported wedged after that bound.
+#[test]
+fn a_request_given_a_longer_bound_than_its_childs_is_answered() {
+    let child_bound = Duration::from_millis(300);
+    let factory = || {
+        let mut c = Command::new("sh");
+        c.arg("-c")
+            .arg(r#"while IFS= read -r line; do sleep 1; printf 'ok:%s\n' "$line"; done"#);
+        c
+    };
+    let mut child = BatchChild::with_factory(Box::new(factory), "slow-oracle", child_bound, 1);
+    assert_eq!(
+        child
+            .request_within("/tmp/slow.fs", Duration::from_secs(30))
+            .trim_end(),
+        "ok:/tmp/slow.fs"
+    );
+    match child.try_request("/tmp/slow.fs") {
+        Err(BatchFailure::Wedged { after }) => assert_eq!(after, child_bound),
+        other => panic!("the child's own bound no longer held, got {other:?}"),
+    }
+}
