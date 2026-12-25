@@ -1,0 +1,234 @@
+//! Which cached answers the paths a watch event names put in doubt: the one
+//! relation every cache that confirms its answers by stamps judges a hint by
+//! ([`crate::read_checks::ReadChecks::hint`], [`crate::vfs::DiskCache::hint`];
+//! `docs/incremental-lsp-plan.md`, "A hint, not a drop").
+//!
+//! An event says that something changed at a path. On a file system whose
+//! stamps do not move (D1's "not covered") nothing else says so, so a cache
+//! must ask again whatever the change can have moved: every answer whose
+//! resolution passes through the entry named, or through one below it (a
+//! directory moved into place moves everything below it, and its event names
+//! only the directory). The event spells the path its watcher's way, and a
+//! cached answer its reader's, so an entry is matched by spelling and by
+//! device and inode ([`Named::names`]).
+//!
+//! What a cache can say about its answer's resolution decides which question
+//! it asks:
+//!
+//! - A [`crate::read_checks::ReadChecks`] witness holds every step of the
+//!   walk to its answer, so it asks of each step whether it is named
+//!   ([`Named::names`]), or is a directory an entry of which is
+//!   ([`Named::names_entry_of`]).
+//! - A [`crate::vfs::DiskCache`] entry holds the path asked and the file it
+//!   led to, and nothing between: a symlink on the way is not in it. It asks
+//!   whether the event can have moved what the path leads to
+//!   ([`Named::may_move`]): whether the path or the file is named, or a named
+//!   path is one others may lead on through, a directory or a symlink to one,
+//!   in which case nothing the entry holds rules it out.
+//!
+//! Why the second question is enough. Suppose a cached text is served though
+//! the file its path leads to holds other bytes. Its stamp was found
+//! unchanged, so that file has the device and inode of the one read. Either
+//! it was written in place, by an event that names it, or it was put there
+//! (made, or moved) with an inode given out again, by an event that names it
+//! or a directory above it. The look at the named path found the file, whose
+//! device and inode are the entry's, or found a directory; both put the text
+//! in doubt. A path at which the look finds nothing leads nowhere, and what
+//! is put there later has an event of its own.
+//!
+//! The looks are taken once for an event, whichever caches are then judged
+//! by them, and after the change, which the event follows. A change no event
+//! names, or a named path moved again before the look by a change no event
+//! names, is outside the guarantee, as D1 says.
+
+use std::collections::HashSet;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::paths::{PathKey, lexically_normalize, path_dedup_key};
+use crate::read_checks::{Kind, Probe};
+use crate::vfs::Stamp;
+
+/// The device and inode of a directory entry: which entry it is, whatever
+/// path names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct EntryId {
+    dev: u64,
+    ino: u64,
+}
+
+impl EntryId {
+    pub fn of(stamp: &Stamp) -> EntryId {
+        EntryId {
+            dev: stamp.dev,
+            ino: stamp.ino,
+        }
+    }
+}
+
+/// What a path that passes through a named one comes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeadsTo {
+    /// Nothing: no such path leads anywhere.
+    Nothing,
+    /// This file, which nothing lies below.
+    File(EntryId),
+    /// A directory, below which paths go on; or what is there could not be
+    /// told.
+    Further,
+}
+
+/// What a look at one named path found.
+#[derive(Clone, Copy, Debug)]
+pub struct Look {
+    /// The entry there, not following a symlink: an event names what
+    /// changed, a symlink and not its target.
+    pub entry: Option<EntryId>,
+    /// Where it leads, following symlinks.
+    pub leads_to: LeadsTo,
+    /// The directory holding it, following symlinks.
+    pub holding: Option<EntryId>,
+}
+
+impl Look {
+    /// Look at `path` on `disk`: an `lstat` of it and a `stat` of the
+    /// directory holding it, and for a symlink as many as two more, each
+    /// counted by `count`.
+    fn at(disk: &impl Probe, path: &Path, count: &impl Fn()) -> Look {
+        let nowhere = |err: &io::Error| {
+            matches!(
+                err.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            )
+        };
+        let failed = |err: io::Error| {
+            if nowhere(&err) {
+                LeadsTo::Nothing
+            } else {
+                LeadsTo::Further
+            }
+        };
+        count();
+        let found = disk.lstat(path);
+        let entry = found.as_ref().ok().map(|found| EntryId::of(&found.stamp));
+        let leads_to = match found {
+            Ok(found) => match found.kind {
+                Kind::Dir => LeadsTo::Further,
+                Kind::Other => LeadsTo::File(EntryId::of(&found.stamp)),
+                Kind::Link => {
+                    // With a separator after it, an `lstat` follows the
+                    // link, and fails so where it leads to a file.
+                    let mut as_directory = path.as_os_str().to_owned();
+                    as_directory.push("/");
+                    count();
+                    match disk.lstat(Path::new(&as_directory)) {
+                        Err(err) if err.kind() == io::ErrorKind::NotADirectory => {
+                            count();
+                            disk.stat(path)
+                                .map_or_else(failed, |stamp| LeadsTo::File(EntryId::of(&stamp)))
+                        }
+                        Err(err) => failed(err),
+                        Ok(_) => LeadsTo::Further,
+                    }
+                }
+            },
+            Err(err) => failed(err),
+        };
+        let holding = path.parent().and_then(|parent| {
+            count();
+            disk.stat(parent).ok()
+        });
+        Look {
+            entry,
+            leads_to,
+            holding: holding.as_ref().map(EntryId::of),
+        }
+    }
+}
+
+/// The paths one watch event names, as a look at each found them: what a
+/// cached answer is judged by (see the module docs).
+#[derive(Debug, Default)]
+pub struct Named {
+    /// The [`PathKey`]s of the paths named, lexically normalised, as paths:
+    /// what a cached path's ancestors are looked up in.
+    paths: HashSet<PathBuf>,
+    /// The entries at them.
+    entries: HashSet<EntryId>,
+    /// The files they lead to.
+    files: HashSet<EntryId>,
+    /// Whether a path may lead on through one of them.
+    further: bool,
+    /// The directories holding them, as their paths spell them.
+    holding_paths: HashSet<PathKey>,
+    /// The directories holding them.
+    holding: HashSet<EntryId>,
+}
+
+impl Named {
+    /// Look at each of `paths` on `disk` now, counting each call by `count`.
+    pub fn look<'a>(
+        disk: &impl Probe,
+        paths: impl IntoIterator<Item = &'a Path>,
+        count: impl Fn(),
+    ) -> Named {
+        Named::of(paths.into_iter().map(|path| {
+            let path = lexically_normalize(path);
+            let look = Look::at(disk, &path, &count);
+            (path, look)
+        }))
+    }
+
+    /// The event whose paths, lexically normalised, a look found so.
+    pub fn of(looks: impl IntoIterator<Item = (PathBuf, Look)>) -> Named {
+        let mut named = Named::default();
+        for (path, look) in looks {
+            named
+                .paths
+                .insert(path_dedup_key(&path).as_path().to_path_buf());
+            named.entries.extend(look.entry);
+            match look.leads_to {
+                LeadsTo::Nothing => {}
+                LeadsTo::File(file) => {
+                    named.files.insert(file);
+                }
+                LeadsTo::Further => named.further = true,
+            }
+            named
+                .holding_paths
+                .extend(path.parent().map(path_dedup_key));
+            named.holding.extend(look.holding);
+        }
+        named
+    }
+
+    /// Whether the event names no path.
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty()
+    }
+
+    /// Whether the event names the entry `path` reaches, one of `entries`,
+    /// or one above it by spelling. A batch of events costs `path` a lookup
+    /// for each of its ancestors, not one for each path named.
+    pub fn names(&self, path: &PathKey, entries: impl IntoIterator<Item = EntryId>) -> bool {
+        path.as_path()
+            .ancestors()
+            .any(|ancestor| self.paths.contains(ancestor))
+            || entries.into_iter().any(|id| self.entries.contains(&id))
+    }
+
+    /// Whether the event names an entry of the directory `path` spells, or
+    /// of `directory`.
+    pub fn names_entry_of(&self, path: &PathKey, directory: Option<EntryId>) -> bool {
+        self.holding_paths.contains(path) || directory.is_some_and(|id| self.holding.contains(&id))
+    }
+
+    /// Whether the change the event reports can have moved what `path` leads
+    /// to, `file` when it was read (`None` if it led to no file), by a
+    /// resolution whose steps are not known.
+    pub fn may_move(&self, path: &PathKey, file: Option<EntryId>) -> bool {
+        self.further
+            || self.names(path, file)
+            || file.is_some_and(|file| self.files.contains(&file))
+    }
+}

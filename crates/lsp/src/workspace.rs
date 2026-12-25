@@ -45,6 +45,7 @@
 
 use crate::dated_reads::{CheckedReads, DatedObserver, DatedReads, ReadsBegan};
 use crate::inbox::{Superseded, Watch, never_superseded};
+use crate::named::Named;
 use crate::observed::Calls;
 use crate::observed::EvaluationCounts;
 use crate::read_checks::{Basis, Check, Epoch, ReadChecks, a_fact};
@@ -1704,13 +1705,14 @@ impl Workspace {
     /// The watch event `event` named `paths`: ask what the evaluations, the
     /// envs and the ownership walks read at each again, whatever the stamps
     /// say ([`ReadChecks::hint`]). That covers, for the paths an event
-    /// names, a file system whose stamps do not move.
-    pub fn hint<'a>(&self, event: &WatchEvent, paths: impl IntoIterator<Item = &'a Path>) {
-        let paths: Vec<&Path> = paths.into_iter().collect();
-        self.checker.hint(&event.checker, paths.iter().copied());
-        self.dir_listings
-            .checks
-            .hint(&event.listings, paths.iter().copied());
+    /// names, a file system whose stamps do not move. Returns what the look
+    /// at the paths found, for the other caches of what the disk holds to be
+    /// judged by ([`crate::vfs::Vfs::hint`]).
+    pub fn hint<'a>(&self, event: &WatchEvent, paths: impl IntoIterator<Item = &'a Path>) -> Named {
+        let named = self.checker.look(paths);
+        self.checker.hint(&event.checker, &named);
+        self.dir_listings.checks.hint(&event.listings, &named);
+        named
     }
 
     /// The identity of the evaluation of `project` the workspace serves now,

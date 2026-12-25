@@ -521,9 +521,10 @@ impl State {
             .iter()
             .filter_map(|change| change.uri.to_file_path().ok())
             .collect();
-        self.docs.hint(hinted.iter().map(PathBuf::as_path));
-        self.workspace
+        let named = self
+            .workspace
             .hint(&event, hinted.iter().map(PathBuf::as_path));
+        self.docs.hint(&named);
         self.semantic.hint_assembly_paths(&hinted);
         for change in changes {
             match classify_change(&change.uri, change.typ) {

@@ -98,7 +98,8 @@
 //! ([`ReadChecks::ask_hostfxr_in`]). A checker with none confirms none.
 //!
 //! Whole-file reads are confirmed by the file's own stamp
-//! ([`DiskCache::text_answer`]). A read that failed for any reason but
+//! ([`DiskCache::text_answer`]), unless a watch event can have moved what
+//! its path leads to since it was read ([`Named::may_move`]). A read that failed for any reason but
 //! absence is asked again in every generation, as is one whose resolution
 //! met anything but an answer the walk understands.
 //!
@@ -167,8 +168,9 @@ use borzoi_msbuild::observed::{
     StampedRead,
 };
 
+use crate::named::{EntryId, Named};
 use crate::observed::HostDisk;
-use crate::paths::lexically_normalize;
+use crate::paths::{lexically_normalize, path_dedup_key};
 use crate::sdk_host::{HostfxrAsker, HostfxrPath};
 use crate::vfs::{Disk, DiskCache, Nanos, Stamp};
 
@@ -764,15 +766,22 @@ impl<D: Probe> ReadChecks<D> {
         }
     }
 
-    /// The watch event `event` named `paths`: forget what the files there held, so the
-    /// next check reads them again whatever their stamps say, and stop
-    /// trusting every witness taken before now that holds anything of one of
-    /// the paths or a path below one (a directory moved into place moves
-    /// everything below it), or the stamp of a directory holding one, so the
-    /// next check of each such read asks its query again. The identity of a
-    /// directory, or the stamp of a symlink, is not distrusted by an event
-    /// that names a sibling: the directory holding them does not decide what
-    /// they say.
+    /// Look at the paths a watch event names, on the checker's disk, now:
+    /// what every cache judges its answers by ([`Self::hint`],
+    /// [`DiskCache::hint`]).
+    pub fn look<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) -> Named {
+        Named::look(self.files.disk(), paths, || self.count_stat())
+    }
+
+    /// The watch event `event` named `named`: read again each text it can
+    /// have moved ([`DiskCache::hint`]), whatever its file's stamp says, and
+    /// stop trusting every witness taken before now that holds anything of
+    /// one of the paths or a path below one (a directory moved into place
+    /// moves everything below it), or the stamp of a directory holding one,
+    /// so the next check of each such read asks its query again. The
+    /// identity of a directory, or the stamp of a symlink, is not distrusted
+    /// by an event that names a sibling: the directory holding them does not
+    /// decide what they say.
     ///
     /// That is what covers a file system whose stamps do not move (D1's "not
     /// covered") for the paths an event names: a file there is read again
@@ -780,88 +789,34 @@ impl<D: Probe> ReadChecks<D> {
     /// canonical spelling and its directory's listing are asked again. A
     /// witness names a path by the spelling its walk reached it by, and a
     /// listing's by the spelling its read used, which may lead through a
-    /// symlink, so a named path is matched by spelling
-    /// ([`crate::paths::path_dedup_key`]) and by identity: the device and
-    /// inode an `lstat` of it finds now (a `stat`, for the directory holding
-    /// it), against those its last look found there or, through a final
-    /// symlink, where it leads. A path that can no longer be
+    /// symlink, so a path is matched by the device and inode its last look
+    /// found there or, through a final symlink, where it leads, as well as
+    /// by spelling ([`Named::names`]). A path that can no longer be
     /// looked at under a witness's spelling fails that witness anyway.
-    pub fn hint<'a>(&self, event: &Event, paths: impl IntoIterator<Item = &'a Path>) {
+    pub fn hint(&self, event: &Event, named: &Named) {
         assert_eq!(
             event.checker, self.id,
             "a path was hinted under another checker's event"
         );
-        let paths: Vec<&Path> = paths.into_iter().collect();
-        self.files.hint(paths.iter().copied());
-        let named: Vec<PathBuf> = paths.iter().map(|path| lexically_normalize(path)).collect();
         if named.is_empty() {
             return;
         }
-        let holding: Vec<PathBuf> = named
-            .iter()
-            .filter_map(|path| path.parent().map(Path::to_path_buf))
-            .collect();
-        let spellings = |paths: &[PathBuf]| -> std::collections::HashSet<crate::paths::PathKey> {
-            paths
-                .iter()
-                .map(|path| crate::paths::path_dedup_key(path))
-                .collect()
-        };
-        let (named_spellings, holding_spellings) = (spellings(&named), spellings(&holding));
-        let named_keys: std::collections::HashSet<&Path> = named_spellings
-            .iter()
-            .map(crate::paths::PathKey::as_path)
-            .collect();
-        // What a named path names, not following it: an event names what
-        // changed, a symlink and not its target.
-        let named_identities: std::collections::HashSet<(u64, u64)> = named
-            .iter()
-            .filter_map(|path| {
-                self.count_stat();
-                self.files.disk().lstat(path).ok()
-            })
-            .map(|lstat| (lstat.stamp.dev, lstat.stamp.ino))
-            .collect();
-        let holding_identities: std::collections::HashSet<(u64, u64)> = holding
-            .iter()
-            .filter_map(|path| {
-                self.count_stat();
-                self.files.disk().stat(path).ok()
-            })
-            .map(|stamp| (stamp.dev, stamp.ino))
-            .collect();
-        let hints = event.count;
+        self.files.hint(named);
         for entry in self.entries.borrow_mut().iter_mut() {
             let lstat = entry.lstat.ok();
-            let itself = lstat.map(|lstat| (lstat.stamp.dev, lstat.stamp.ino));
+            let itself = lstat.map(|lstat| EntryId::of(&lstat.stamp));
             let followed = match lstat {
                 Some(Lstat {
                     kind: Kind::Link, ..
-                }) => entry.followed,
-                _ => lstat.map(|lstat| lstat.stamp),
+                }) => entry.followed.as_ref().map(EntryId::of),
+                _ => itself,
+            };
+            let key = path_dedup_key(&entry.path);
+            if named.names(&key, itself.into_iter().chain(followed)) {
+                entry.hinted = event.count;
             }
-            .map(|stamp| (stamp.dev, stamp.ino));
-            let key = crate::paths::path_dedup_key(&entry.path);
-            // A path named, or below one: a directory moved into place moves
-            // everything below it, which no other event may name. A path
-            // that leads to a named one through a final symlink (a listing's
-            // spelling) is matched by where it leads. Each of the path's
-            // ancestors is looked up, so a batch of events costs the cached
-            // paths' depth, not their count times the batch's.
-            let below_named = key
-                .as_path()
-                .ancestors()
-                .any(|ancestor| named_keys.contains(ancestor));
-            if below_named
-                || itself.is_some_and(|id| named_identities.contains(&id))
-                || followed.is_some_and(|id| named_identities.contains(&id))
-            {
-                entry.hinted = hints;
-            }
-            if holding_spellings.contains(&key)
-                || followed.is_some_and(|id| holding_identities.contains(&id))
-            {
-                entry.hinted_entries = hints;
+            if named.names_entry_of(&key, followed) {
+                entry.hinted_entries = event.count;
             }
         }
     }

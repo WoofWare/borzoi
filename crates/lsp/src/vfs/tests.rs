@@ -11,6 +11,7 @@ use std::rc::Rc;
 use proptest::prelude::*;
 
 use super::*;
+use crate::named::{LeadsTo, Look};
 
 const SECOND: i128 = 1_000_000_000;
 const WINDOW: i128 = RACY_WINDOW.as_nanos() as i128;
@@ -520,9 +521,10 @@ fn a_disk_read_drops_a_leading_mark() {
 }
 
 /// A watch event's hint makes the next read re-read, even in the same
-/// generation and behind an unchanged stamp.
+/// generation and behind an unchanged stamp, and unchanged text keeps its
+/// allocation.
 #[test]
-fn a_hint_forgets_what_was_read() {
+fn a_hint_reads_a_text_again() {
     let model = Rc::new(RefCell::new(Model::new(1)));
     let a = path(0);
     model.borrow_mut().write(&a, b"let a = 1\n");
@@ -532,8 +534,22 @@ fn a_hint_forgets_what_was_read() {
     // Rewritten behind an identical stamp, as a remote clock could.
     model.borrow_mut().files.get_mut(&a).unwrap().bytes = b"let b = 1\n".to_vec();
     assert_eq!(vfs.text_of(&a).as_deref(), Some("let a = 1\n"));
-    vfs.hint([Path::new("/w/./A.fs")]);
-    assert_eq!(vfs.text_of(&a).as_deref(), Some("let b = 1\n"));
+    let file = EntryId::of(&model.stat(&a).unwrap());
+    let named = Named::of([(
+        a.clone(),
+        Look {
+            entry: Some(file),
+            leads_to: LeadsTo::File(file),
+            holding: None,
+        },
+    )]);
+    vfs.hint(&named);
+    let reread = vfs.text_of(&a).unwrap();
+    assert_eq!(&*reread, "let b = 1\n");
+    vfs.hint(&named);
+    let opens = vfs.generation_counts().opens;
+    assert!(Arc::ptr_eq(&vfs.text_of(&a).unwrap(), &reread));
+    assert_eq!(vfs.generation_counts().opens, opens + 1);
 }
 
 /// A file open under two spellings reads the first-opened buffer, and

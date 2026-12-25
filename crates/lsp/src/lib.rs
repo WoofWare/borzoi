@@ -10,6 +10,7 @@ pub mod goto_source;
 pub mod handlers;
 pub mod inbox;
 pub mod logging;
+pub mod named;
 pub mod observed;
 pub mod parses;
 pub mod paths;
