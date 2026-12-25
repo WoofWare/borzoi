@@ -47,8 +47,9 @@ use borzoi_print::tree::{
     Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ExprArg,
     ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings, LinearPat,
     ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
-    ModuleDecls, NestedModule, Params, Pat, Range, RecDecls, RecordField, Stmt, StmtExpr, Type,
-    TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    ModuleDecls, NestedModule, ParamLabel, Params, Pat, Range, RecDecls, RecordField, SlotParam,
+    SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField,
+    UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, LanguageVersion, Version};
@@ -3801,7 +3802,13 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
                     (
                         attributes::<V>(),
                         prop::collection::vec(
-                            prop::collection::vec(declared_type(tp.clone()), 1..=2),
+                            prop::collection::vec(
+                                (
+                                    prop::option::of((attributes::<V>(), any::<bool>())),
+                                    declared_type(tp.clone())
+                                ),
+                                1..=2
+                            ),
                             0..=2
                         ),
                         declared_type(tp.clone())
@@ -3812,14 +3819,28 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
                     // Names of their own, and types F# takes: the tree checks
                     // neither, and `super::slots` holds what F# makes of each.
                     let slots = slots.into_iter().enumerate();
-                    let slots = slots.map(|(i, (attributes, params, ty))| AbstractSlot {
-                        attributes,
-                        name: ident(&format!("Slot{i}")),
-                        params: params
-                            .into_iter()
-                            .map(|group| Vec1::from_vec(group).expect("non-empty"))
-                            .collect(),
-                        ty,
+                    let slots = slots.map(|(i, (attributes, groups, ty))| {
+                        let one_group = groups.len() == 1;
+                        let mut names = (0..).map(|n| ident(&format!("p{n}")));
+                        let mut param = |(label, ty): (Option<_>, _)| SlotParam {
+                            label: label.map(|(attributes, is_optional)| ParamLabel {
+                                attributes,
+                                is_optional: is_optional && one_group,
+                                name: names.next().expect("a name"),
+                            }),
+                            ty,
+                        };
+                        let mut group = |group: Vec<_>| {
+                            Vec1::from_vec(group.into_iter().map(&mut param).collect())
+                                .expect("non-empty")
+                        };
+                        let groups = groups.into_iter().map(&mut group).collect();
+                        AbstractSlot {
+                            attributes,
+                            name: ident(&format!("Slot{i}")),
+                            params: SlotParams::new(groups).expect("names of their own"),
+                            ty,
+                        }
                     });
                     TypeRepr::Slots(Vec1::from_vec(slots.collect()).expect("non-empty"))
                 }),

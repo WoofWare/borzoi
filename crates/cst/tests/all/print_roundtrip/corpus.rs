@@ -413,8 +413,8 @@ fn a_dropped_type_definition_is_counted_under_its_construct() {
             &["type T =\n    abstract (+) : int -> int\n"],
         ),
         (
-            "abstract slot: named, optional or attributed parameter",
-            &["type T =\n    abstract A : a: int -> int\n"],
+            "abstract slot: named or attributed result",
+            &["type T =\n    abstract A : int -> [<A>] int\n"],
         ),
         (
             "abstract slot: constraints",

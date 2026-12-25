@@ -9,8 +9,8 @@ use borzoi_print::names::{
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AbstractSlot, Const, ExceptionDefn, ForDirection, InstanceMember, InterfaceImpl, InterfaceType,
-    Member, MemberDefn, MemberParams, ModuleBody, ParamGroup, RecordField, SelfId, Type,
-    TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField,
+    Member, MemberDefn, MemberParams, ModuleBody, ParamGroup, ParamLabel, RecordField, SelfId,
+    SlotParam, SlotParams, Type, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{DefaultVersion, Version};
@@ -372,7 +372,18 @@ fn member_positions(id: &Ident) -> ImplFile {
         AbstractSlot {
             attributes: Vec::new(),
             name: id.clone(),
-            params: vec![Vec1::new(Type::Name(single(id)), Vec::new())],
+            params: SlotParams::new(vec![Vec1::new(
+                SlotParam {
+                    label: Some(ParamLabel {
+                        attributes: Vec::new(),
+                        is_optional: true,
+                        name: id.clone(),
+                    }),
+                    ty: Type::Name(single(id)),
+                },
+                Vec::new(),
+            )])
+            .expect("one parameter"),
             ty: Type::Name(single(id)),
         },
         Vec::new(),

@@ -39,7 +39,7 @@ use crate::tree::{
     AbstractSlot, Access, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp,
     CompClause, CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, InstanceMember,
     InterfaceImpl, InterfaceType, LetBindings, ListBody, MatchClause, Member, MemberDefn,
-    ModuleDecl, NamespaceName, NestedModule, ParamGroup, Pat, Range, SelfId, Stmt, Type,
+    ModuleDecl, NamespaceName, NestedModule, ParamGroup, Pat, Range, SelfId, SlotParam, Stmt, Type,
     TypeAppHead, TypeDefn, TypeMember, TypeRepr, UnionField, UseName, needs_parentheses,
 };
 use crate::version::{Gate, Version};
@@ -384,11 +384,23 @@ impl Printer {
         self.out.push_str("abstract ");
         self.ident(&slot.name);
         self.out.push_str(" : ");
-        for group in &slot.params {
-            self.separated(group.as_slice(), " * ", Self::ty);
+        for group in slot.params.groups() {
+            self.separated(group.as_slice(), " * ", Self::slot_param);
             self.out.push_str(" -> ");
         }
         self.ty(&slot.ty);
+    }
+
+    fn slot_param<V: Version>(&mut self, param: &SlotParam<V>) {
+        if let Some(label) = &param.label {
+            self.leading_attributes(&label.attributes);
+            if label.is_optional {
+                self.out.push('?');
+            }
+            self.ident(&label.name);
+            self.out.push_str(" : ");
+        }
+        self.ty(&param.ty);
     }
 
     fn member<V: Version>(&mut self, member: &Member<V>) {
