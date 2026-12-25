@@ -4738,17 +4738,24 @@ fn is_fsharp_project(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("fsproj"))
 }
 
-/// The compiler's *unified* reference set among same-named candidate assemblies.
+/// The env's *unified* reference set among same-named candidate assemblies.
 ///
-/// The CLR binder and `fsc`'s metadata importer unify assemblies that share an
-/// identity's `(name, public-key token)` to the **highest version**. A
-/// lower-versioned duplicate still lands on the compiler's reference path (RAR
-/// leaves both there, emitting only the MSB3243 "choosing … arbitrarily"
-/// warning), but the importer resolves every type through the highest version,
-/// so a type unique to the lower one is *unresolvable* (`fsc` reports FS0039) —
-/// verified with a same-name/different-version probe. Dropping the lower
-/// duplicate here models exactly that: it can only make unreachable what `fsc`
-/// already treats as unreachable, never hide a type `fsc` would resolve.
+/// Keeps, for each identity's `(name, public-key token)`, the **highest
+/// version**. A lower-versioned duplicate still lands on the compiler's
+/// reference path (RAR leaves both there, emitting only the MSB3243 "choosing
+/// … arbitrarily" warning).
+///
+/// This is **not** what FCS does with that path (`fsc` itself is not
+/// graded). `same_name_unification_diff` grades the env against FCS given the
+/// raw reference list: FCS binds a simple name to the *first* DLL of that name in
+/// the list, whatever the versions and tokens, and reports FS0039 for a type
+/// only a later one declares. So where the higher version comes first the
+/// mask agrees; where the lower comes first, or where both are kept (equal
+/// versions, differing tokens), the env serves a type of the second DLL that
+/// the compiler cannot see. Those cells are pinned there as wrong (#1530).
+/// Fixing it is not reversing the mask: the order of the list the env is built
+/// from is not the compiler's (package DLLs, then framework DLLs, then
+/// project outputs).
 ///
 /// The motivating case: a project that transitively references the legacy
 /// `System.Runtime` 4.x package restores its `ref/…/System.Runtime.dll` contract
@@ -4757,7 +4764,8 @@ fn is_fsharp_project(path: &Path) -> bool {
 /// `System.String` (the 4.x one is a reference/contract assembly, not a pure
 /// forwarder), so the abbreviation-target chase for a bare `string` cannot pin a
 /// unique `System.Runtime` and declines; unifying to the framework's 6.0.0.0
-/// removes the ambiguity, matching what `fsc` imports.
+/// removes the ambiguity. That matches `fsc` only where the framework's DLL
+/// precedes the package's on `fsc`'s reference list, which no test here checks.
 ///
 /// borzoi assembles its closure straight from restore output (`package_dlls`) ∪
 /// the framework pack ∪ project-reference outputs, without MSBuild's conflict
@@ -4975,10 +4983,9 @@ fn build_env_through<'a>(
         .enumerate()
         .filter_map(|(i, (outcome, path))| Some((i, path.to_path_buf(), outcome?.ok()?)))
         .collect();
-    // MSBuild's conflict resolution / the CLR binder unify same-named assemblies
-    // to the highest version before the compiler sees them; borzoi builds its
-    // closure without that pass, so apply it now (see
-    // [`unified_reference_keep_mask`]).
+    // Keep the highest version of same-named, same-token assemblies, which
+    // FCS does not always do: [`unified_reference_keep_mask`] says where it
+    // disagrees (#1530).
     {
         let identities: Vec<Option<AssemblyIdentity>> = indexed
             .iter()
@@ -5016,13 +5023,14 @@ fn build_env_through<'a>(
         .collect();
     // The set the env is actually built from — the caller's list minus the
     // unified-away duplicates. A caller that hands these references on (the
-    // differential harnesses hand them to FCS) must pass *this* list: a
-    // reference we dropped is one the compiler's importer never resolves
-    // through, so passing the raw list makes the other side read an assembly we
-    // do not have. The measured shape: a legacy `system.runtime/4.3.1` contract
-    // assembly beside the framework pack's 8.0 — with both in FCS's `-r:` set,
+    // differential harnesses hand them to FCS) must pass *this* list. The
+    // measured reason: a legacy `system.runtime/4.3.1` contract assembly
+    // beside the framework pack's 8.0 — with both in FCS's `-r:` set,
     // type-checking `WoofWare.PawPrint`'s main library never terminates
-    // (100%+ CPU, RSS past 21 GB in five minutes).
+    // (100%+ CPU, RSS past 21 GB in five minutes). A harness that passes this
+    // list cannot see a wrong drop, since the other side never reads the
+    // dropped assembly; `same_name_unification_diff` grades the drop against
+    // FCS given the raw list.
     let kept: Vec<PathBuf> = indexed.iter().map(|(_, path, _)| path.clone()).collect();
     let assemblies = indexed
         .into_iter()
