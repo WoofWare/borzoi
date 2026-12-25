@@ -19,6 +19,7 @@
 pub mod accessor_coverage;
 pub mod corpus_manifest;
 pub mod fcs_record;
+pub mod kept_declarations;
 pub mod normalised_ast;
 pub mod oracle;
 mod range_audit;
