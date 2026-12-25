@@ -159,12 +159,12 @@ pub enum Access {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attribute<V: Version> {
     pub name: LongIdent,
-    pub args: AttributeArgs<V>,
+    pub args: ConstructorArgs<V>,
 }
 
-/// What an attribute is applied to.
+/// What a type's constructor is given, by an attribute.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AttributeArgs<V: Version> {
+pub enum ConstructorArgs<V: Version> {
     /// `[<A(e)>]`: one argument, passed whole, so a tuple is one argument.
     /// [`Const::Unit`] is an attribute written without one, which is how F#
     /// reads `[<A>]` and `[<A()>]` alike.
@@ -816,15 +816,15 @@ impl FileScope {
 fn renaming_args<V: Version>(a: &Attribute<V>) -> Vec<&Expr<V>> {
     let renaming = |name: &Ident| ["compiledName", "flags"].contains(&name.as_str());
     match &a.args {
-        AttributeArgs::Value(e) => vec![e],
-        AttributeArgs::List(Args::Positional(_)) => Vec::new(),
-        AttributeArgs::List(Args::Named { positional, named }) if positional.is_empty() => named
+        ConstructorArgs::Value(e) => vec![e],
+        ConstructorArgs::List(Args::Positional(_)) => Vec::new(),
+        ConstructorArgs::List(Args::Named { positional, named }) if positional.is_empty() => named
             .as_slice()
             .iter()
             .filter(|(n, _)| renaming(n))
             .map(|(_, e)| e)
             .collect(),
-        AttributeArgs::List(Args::Named { .. }) => Vec::new(),
+        ConstructorArgs::List(Args::Named { .. }) => Vec::new(),
     }
 }
 
@@ -1337,7 +1337,7 @@ pub enum DeclRefusal {
     /// A union case is declared twice.
     DuplicateCase(Ident),
     /// A type implements an interface twice (FS0888).
-    DuplicateInterface(InterfaceType),
+    DuplicateInterface(NamedType),
     /// A type implements this generic interface at two types, which F# takes
     /// from 5.0 (FS3350).
     InterfaceAtTwoTypes(LongIdent),
@@ -1438,7 +1438,7 @@ impl<V: Version> TypeDefn<V> {
         if !V::LANGUAGE.supports(LanguageFeature::InterfacesWithMultipleGenericInstantiation) {
             // Two of one name and as many arguments differ in the arguments.
             let mut generic = HashSet::new();
-            for InterfaceType { name, args } in repr.interfaces() {
+            for NamedType { name, args } in repr.interfaces() {
                 if !generic.insert((name, args.len())) {
                     return Err(DeclRefusal::InterfaceAtTwoTypes(name.clone()));
                 }
@@ -1553,7 +1553,7 @@ impl<V: Version> TypeRepr<V> {
     }
 
     /// The interfaces the definition implements, in order.
-    fn interfaces(&self) -> impl Iterator<Item = &InterfaceType> {
+    fn interfaces(&self) -> impl Iterator<Item = &NamedType> {
         self.members().iter().filter_map(|m| match m {
             TypeMember::Interface(i) => Some(&i.interface),
             TypeMember::Member(_) => None,
@@ -1607,7 +1607,7 @@ pub enum TypeMember<V: Version> {
 /// implements, are not in the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceImpl<V: Version> {
-    pub interface: InterfaceType,
+    pub interface: NamedType,
     /// With none, `interface I` or `{ new I }`, for an interface that needs
     /// nothing implemented. The tree does not hold `interface I with` and no
     /// members, which F# checks against the slots of `I` where it skips
@@ -1615,10 +1615,10 @@ pub struct InterfaceImpl<V: Version> {
     pub members: Vec<InstanceMember<V>>,
 }
 
-/// The interface an implementation is of, `I` or `G<int>`: a name, applied to
-/// arguments or not, as F# takes no other type there (FS0887).
+/// A type that is a name, applied to arguments or not, `I` or `G<int>`. An
+/// implementation is of one, as F# takes no other type there (FS0887).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct InterfaceType {
+pub struct NamedType {
     pub name: LongIdent,
     pub args: Vec<Type>,
 }

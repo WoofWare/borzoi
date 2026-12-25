@@ -624,12 +624,12 @@ fn the_domain_beyond_every_site_size_is_refused_exactly() {
 fn a_local_binding_takes_no_attribute() {
     use borzoi_print::names::{Ident, LongIdent};
     use borzoi_print::tree::{
-        Attribute, AttributeArgs, BindingHead, Const, Expr, LetBindings, Pat,
+        Attribute, BindingHead, Const, ConstructorArgs, Expr, LetBindings, Pat,
     };
     type V = DefaultVersion;
     let attribute = Attribute::<V> {
         name: LongIdent::single(Ident::new("CompiledName").expect("an identifier")),
-        args: AttributeArgs::Value(Expr::Const(Const::String("Q".to_owned()))),
+        args: ConstructorArgs::Value(Expr::Const(Const::String("Q".to_owned()))),
     };
     let binding = Binding::new(
         vec![attribute],

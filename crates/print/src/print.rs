@@ -36,11 +36,12 @@
 
 use crate::names::{EntityPath, Ident, LongIdent, Operator, PrefixOperator, TyparName, ValueName};
 use crate::tree::{
-    AbstractSlot, Access, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp,
-    CompClause, CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, InstanceMember,
-    InterfaceImpl, InterfaceType, LetBindings, ListBody, MatchClause, Member, MemberDefn,
-    ModuleDecl, NamespaceName, NestedModule, ParamGroup, Pat, Range, SelfId, SlotParam, Stmt, Type,
-    TypeAppHead, TypeDefn, TypeMember, TypeRepr, UnionField, UseName, needs_parentheses,
+    AbstractSlot, Access, Args, AsAlias, Attribute, Binding, BindingHead, Comp, CompClause,
+    CompItem, Const, ConstructorArgs, Context, Expr, ForDirection, ForSource, ImplFile,
+    InstanceMember, InterfaceImpl, LetBindings, ListBody, MatchClause, Member, MemberDefn,
+    ModuleDecl, NamedType, NamespaceName, NestedModule, ParamGroup, Pat, Range, SelfId, SlotParam,
+    Stmt, Type, TypeAppHead, TypeDefn, TypeMember, TypeRepr, UnionField, UseName,
+    needs_parentheses,
 };
 use crate::version::{Gate, Version};
 
@@ -446,7 +447,7 @@ impl Printer {
         self.out.push_str("end");
     }
 
-    fn interface_type(&mut self, i: &InterfaceType) {
+    fn interface_type(&mut self, i: &NamedType) {
         self.long_ident(&i.name);
         if !i.args.is_empty() {
             self.type_args(&i.args);
@@ -534,10 +535,10 @@ impl Printer {
             }
             self.long_ident(&a.name);
             match &a.args {
-                AttributeArgs::Value(Expr::Const(Const::Unit)) => {}
+                ConstructorArgs::Value(Expr::Const(Const::Unit)) => {}
                 // `argument` parenthesises, so this is `A(arg)`.
-                AttributeArgs::Value(e) => self.argument(e),
-                AttributeArgs::List(args) => self.args(args),
+                ConstructorArgs::Value(e) => self.argument(e),
+                ConstructorArgs::List(args) => self.args(args),
             }
         }
         self.out.push_str(">]");
@@ -1603,8 +1604,8 @@ mod tests {
     use super::print_impl_file;
     use crate::names::{Ident, LongIdent, Operator, ValueName};
     use crate::tree::{
-        Const, InBuilder, InCollection, InstanceMember, InterfaceImpl, InterfaceType, ListBody,
-        MemberDefn, MemberParams, SelfId,
+        Const, InBuilder, InCollection, InstanceMember, InterfaceImpl, ListBody, MemberDefn,
+        MemberParams, NamedType, SelfId,
     };
     type ForSource = crate::tree::ForSource<DefaultVersion>;
     use crate::vec::{Vec1, Vec2};
@@ -2979,7 +2980,7 @@ mod tests {
     /// `{ new I with member this.M = (a) }`, on two lines.
     fn one_member() -> Expr {
         Expr::Object(Box::new(InterfaceImpl {
-            interface: InterfaceType {
+            interface: NamedType {
                 name: LongIdent::single(id("I")),
                 args: Vec::new(),
             },
@@ -3140,7 +3141,7 @@ mod tests {
             let attributes = if with_attribute {
                 vec![crate::tree::Attribute {
                     name: LongIdent::single(id("T")),
-                    args: crate::tree::AttributeArgs::Value(Expr::Const(Const::Unit)),
+                    args: crate::tree::ConstructorArgs::Value(Expr::Const(Const::Unit)),
                 }]
             } else {
                 Vec::new()

@@ -43,13 +43,13 @@ use borzoi_print::names::{
     UnionCaseName, ValueName, VarName,
 };
 use borzoi_print::tree::{
-    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
-    Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ExprArg,
-    ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings, LinearPat,
-    ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
-    ModuleDecls, NestedModule, ParamLabel, Params, Pat, Range, RecDecls, RecordField, SlotParam,
-    SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField,
-    UseBang, UseBinding, UseName,
+    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, Binding,
+    BindingHead, Comp, CompClause, CompItem, Const, ConstructorArgs, Context, ExceptionDefn, Expr,
+    ExprArg, ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings,
+    LinearPat, ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody,
+    ModuleDecl, ModuleDecls, NestedModule, ParamLabel, Params, Pat, Range, RecDecls, RecordField,
+    SlotParam, SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase,
+    UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, LanguageVersion, Version};
@@ -3050,15 +3050,15 @@ fn attributes<V: Version>() -> BoxedStrategy<Vec<Attribute<V>>> {
     let attribute = prop_oneof![
         Just(Attribute {
             name: path("A"),
-            args: AttributeArgs::Value(Expr::Const(Const::Unit)),
+            args: ConstructorArgs::Value(Expr::Const(Const::Unit)),
         }),
         Just(Attribute {
             name: path("AAttribute"),
-            args: AttributeArgs::Value(Expr::Const(Const::Unit)),
+            args: ConstructorArgs::Value(Expr::Const(Const::Unit)),
         }),
         int_const::<V>().prop_map(|n| Attribute {
             name: path("B"),
-            args: AttributeArgs::Value(n),
+            args: ConstructorArgs::Value(n),
         }),
     ];
     prop_oneof![
@@ -3091,12 +3091,12 @@ fn binding_attributes<V: Version>() -> BoxedStrategy<Vec<Attribute<V>>> {
             Attribute {
                 name: path(spelling),
                 args: if by_name {
-                    AttributeArgs::List(Args::Named {
+                    ConstructorArgs::List(Args::Named {
                         positional: Vec::new(),
                         named: Vec1::new((ident("compiledName"), arg), Vec::new()),
                     })
                 } else {
-                    AttributeArgs::Value(arg)
+                    ConstructorArgs::Value(arg)
                 },
             }
         });
