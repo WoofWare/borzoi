@@ -47,7 +47,10 @@ filter_prefixes() {
     # cone census read NuGet's settings and write its restore graph through
     # crates/nuget, so that crate is in this filter as well as nuget's.
     msbuild)   echo "crates/msbuild tools/msbuild-condition-oracle tools/workload-oracle crates/nuget" ;;
-    assembly)  echo "crates/assembly" ;;
+    # crates/assembly's `pdb_build_documents` reads fsc's arguments through
+    # the condition oracle, so the oracle is under this filter as well as
+    # msbuild's.
+    assembly)  echo "crates/assembly tools/msbuild-condition-oracle" ;;
     # The inheritdoc oracle exists solely for crates/lsp's differential
     # tests, so both live under one filter (mirrors nuget). crates/lsp's
     # restore-graph fixtures grade crates/nuget's dgspec resolver against the

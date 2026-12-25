@@ -23,7 +23,7 @@
 //! the separate `.pdb` on disk and confirm it belongs to the DLL.
 
 mod metadata;
-pub use metadata::{PortablePdb, SequencePoint};
+pub use metadata::{PortablePdb, SequencePoint, SourceChecksum};
 
 use crate::fsharp_resource::{MAX_DEFLATE_OUTPUT_BYTES, decompress_deflate_limited};
 use crate::reader::{Cursor, Section, rva_to_slice};
@@ -63,6 +63,10 @@ pub enum PdbError {
     /// A `Document` row's name blob doesn't decode under the portable-PDB
     /// path-compression codec (truncated parts, or non-UTF-8 content).
     MalformedDocumentName,
+    /// A `Document` row's checksum names an algorithm other than SHA-1 and
+    /// SHA-256, holds a hash of another length than its algorithm's, or holds
+    /// a hash with no algorithm.
+    MalformedDocumentChecksum,
     /// A method's sequence-points blob is truncated or otherwise doesn't decode
     /// under the portable-PDB sequence-points delta codec.
     MalformedSequencePoints,
@@ -88,6 +92,9 @@ impl std::fmt::Display for PdbError {
             }
             PdbError::TableIndexOutOfRange => write!(f, "portable-PDB table index out of range"),
             PdbError::MalformedDocumentName => write!(f, "malformed portable-PDB document name"),
+            PdbError::MalformedDocumentChecksum => {
+                write!(f, "malformed portable-PDB document checksum")
+            }
             PdbError::MalformedSequencePoints => {
                 write!(f, "malformed portable-PDB sequence-points blob")
             }
