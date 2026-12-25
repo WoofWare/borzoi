@@ -33,6 +33,7 @@ impl<'src> Parser<'src> {
             last_binding_owns_close: false,
             rhs_closed_cleanly: false,
             in_place_recoveries: 0,
+            missing_prefix_operand: None,
             warnings: Vec::new(),
             interp_nest: Vec::new(),
             obj_brace_base_new: None,
@@ -374,6 +375,7 @@ impl<'src> Parser<'src> {
     /// surrounding `APP_EXPR` / `ADDRESS_OF_EXPR` still closes cleanly.
     pub(super) fn push_missing_operand_error(&mut self) {
         self.push_missing_operand_error_with("expected operand after prefix operator");
+        self.missing_prefix_operand = Some(self.filtered.pos());
     }
 
     /// As [`Self::push_missing_operand_error`] but with a caller-supplied

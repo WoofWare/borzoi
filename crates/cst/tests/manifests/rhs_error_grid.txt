@@ -8829,7 +8829,6 @@ nested | if 0 then ) | same-line (*c*) module B =⏎    let w = 1 | loses `let w
 nested | if 0 then ) | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 nested | if 0 then ) | same-line (*c*) type T = int | loses `type T = int`
 nested | if 0 then ) | same-line ; module B = List | loses `module B = List`
-nested | if 0 then ) | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 nested | if 0 then ) | same-line ; module B =⏎    let w = 1 | loses `module B =`
 nested | if 0 then ) | same-line ; type T = int | loses `type T = int`
 nested | if 0 then ) | same-line [<A>] module B = List | loses `module B = List`
@@ -9472,7 +9471,6 @@ nested | if 0 then } | same-line (*c*) module B =⏎    let w = 1 | loses `let w
 nested | if 0 then } | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 nested | if 0 then } | same-line (*c*) type T = int | loses `type T = int`
 nested | if 0 then } | same-line ; module B = List | loses `module B = List`
-nested | if 0 then } | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 nested | if 0 then } | same-line ; module B =⏎    let w = 1 | loses `module B =`
 nested | if 0 then } | same-line ; type T = int | loses `type T = int`
 nested | if 0 then } | same-line [<A>] module B = List | loses `module B = List`
@@ -15817,7 +15815,6 @@ top | if 0 then ) | same-line (*c*) module B =⏎    let w = 1 | loses `let w = 
 top | if 0 then ) | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 top | if 0 then ) | same-line (*c*) type T = int | loses `type T = int`
 top | if 0 then ) | same-line ; module B = List | loses `module B = List`
-top | if 0 then ) | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 top | if 0 then ) | same-line ; module B =⏎    let w = 1 | loses `module B =`
 top | if 0 then ) | same-line ; type T = int | loses `type T = int`
 top | if 0 then ) | same-line [<A>] module B = List | loses `module B = List`
@@ -16009,7 +16006,6 @@ top | if 0 then } | same-line (*c*) module B =⏎    let w = 1 | loses `let w = 
 top | if 0 then } | same-line (*c*) module B =⏎    let w = 1 | loses `module B =`
 top | if 0 then } | same-line (*c*) type T = int | loses `type T = int`
 top | if 0 then } | same-line ; module B = List | loses `module B = List`
-top | if 0 then } | same-line ; module B =⏎    let w = 1 | loses `let w = 1`
 top | if 0 then } | same-line ; module B =⏎    let w = 1 | loses `module B =`
 top | if 0 then } | same-line ; type T = int | loses `type T = int`
 top | if 0 then } | same-line [<A>] module B = List | loses `module B = List`

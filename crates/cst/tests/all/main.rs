@@ -106,6 +106,7 @@ mod parser_diff_raw_keyword_grid;
 mod parser_diff_record_spreads;
 mod parser_diff_recovery;
 mod parser_diff_reserved_idents;
+mod parser_diff_semicolon_line_recovery;
 mod parser_diff_seq_separators;
 mod parser_diff_sig_files;
 mod parser_diff_slot_grid;
