@@ -1,7 +1,7 @@
 # Report: #1180, "a discarded inner build says why"
 
 - Branch: `claude/discarded-inner-build-says-why-1180`
-- Commit: `95934c4922ee84cd7dfc0fa936fcd55a8724d231`, the only commit on top of `origin/main` at `1460b3c5` (still `main`'s head when last fetched, after the mutation runs)
+- Commit: `95934c4922ee84cd7dfc0fa936fcd55a8724d231`, the only commit on top of `origin/main` at `1460b3c5` (`main` has since gained `7e422d8e`, which touches only `crates/print` and `crates/cst`'s tests; the branch merges with it cleanly, and I did not rebase)
 - Ported from: `5dd3a6fa3` on `claude/night/lsp-served-build`
 - Result: ported, and every check run passes. Three things need a reviewer's eye: see the next section.
 
@@ -66,7 +66,7 @@ All through `nix develop --command`, except `project-load.sh`, which enters the 
 | `S cargo test -p borzoi --lib project_deferral` | 42 passed |
 | `S cargo test -p borzoi --test all --` with the groups below | 49 passed |
 | `S cargo test -p borzoi --test all` | 763 passed, 28 ignored |
-| `S cargo test -p borzoi --doc`, and `--bins` | pass (no tests in either) |
+| `S cargo test -p borzoi --doc`, and `--bins` | pass (one doctest; no tests in the binary) |
 | `S cargo test -p borzoi-corpus-diff` (depends on `borzoi`) | pass |
 | `bash tools/ci/project-load.sh` | pass: every project loads, manifest unmoved |
 
