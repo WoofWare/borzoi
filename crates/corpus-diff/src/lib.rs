@@ -609,6 +609,9 @@ fn structural_compile_item_uncertainty_message(kind: &StructuralCompileItemUncer
         StructuralCompileItemUncertainty::DirectoryBuildImportUndecided { project, .. } => {
             format!("the import of {project} could not be decided and may hide Compile items")
         }
+        StructuralCompileItemUncertainty::GlobalOptOutUndecided { attribute } => {
+            format!("TreatAsLocalProperty=\"{attribute}\" could not be decided")
+        }
     }
 }
 
