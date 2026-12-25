@@ -11,9 +11,8 @@
 //!
 //! ## Keying
 //!
-//! The cache serves only installed contents, the reference-pack DLLs under a
-//! dotnet root that an env's checks trust by D3's axiom
-//! (`semantic::DllCache`); every other DLL is read, parsed and projected on
+//! The cache serves NuGet packages' DLLs and the reference packs' under a dotnet
+//! root (`semantic::DllCache`); every other DLL is read, parsed and projected on
 //! every build. An entry is found by the DLL's **path, by its exact bytes as
 //! the build spells it**, and serves only the file it was read from: it carries
 //! that file's **whole stamp** ([`SettledStamp`]: device, inode, size,
@@ -28,6 +27,12 @@
 //! A change that leaves the bytes alone (a `chmod`, a copy, another device
 //! number once a volume is mounted again) costs a projection, never an answer.
 //! Two spellings of one DLL have an entry each.
+//!
+//! So a hit is what a read of the DLL would give, and its reader records that
+//! read: the stamp, and the digest of the bytes the entry was computed from.
+//! What that rests on is a settled stamp standing for a file's bytes, from one
+//! server to the next. A watch event is what covers a change no stamp shows, and
+//! the DLLs it puts in doubt are served no entry again ([`DoubtedDlls`]).
 //!
 //! The invalidation that *does* matter is a **projector change**: a stale entry
 //! would then misrepresent the DLL. That is covered by the validity `tag` —
@@ -46,6 +51,9 @@
 //! a read-only deployment can leave it entirely untouched.
 
 use crate::observed::Unobserved;
+use crate::paths::PathKey;
+use crate::workspace::path_key;
+use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -166,6 +174,49 @@ impl<T> Served<T> {
     }
 }
 
+/// The DLLs whose entries are served no more, for as long as a server runs: a
+/// watch event named the DLL, or an env that confirmed it by its bytes is gone
+/// and does so no longer. An entry stands on the DLL's stamp, and an event is
+/// what covers a change its stamp does not show
+/// (`docs/incremental-lsp-plan.md`, D3), so such a DLL is read.
+///
+/// A path is kept folded as an env's own match of an event's path is
+/// ([`crate::workspace::EnvChecks::named_by`]), so the event's spelling and
+/// case are not the DLL's to share.
+///
+/// None is ever removed: storing the entry of a DLL read again can fail (a
+/// read-only cache), and leaves the old one there. The set is bounded by the
+/// distinct files that events name and the DLLs that envs confirm so.
+#[derive(Debug, Default)]
+pub struct DoubtedDlls {
+    named: HashSet<PathKey>,
+}
+
+impl DoubtedDlls {
+    /// Serve no entry of `path` from now on.
+    pub fn doubt(&mut self, path: &Path) {
+        if is_compile_asset(path) {
+            self.named.insert(path_key(path));
+        }
+    }
+
+    /// Whether `dll` is to be read, whatever entry it has. A file not named as
+    /// a compile asset is always in doubt: an assets file can name any file as
+    /// one, and [`Self::doubt`] keeps no event that names such a file.
+    pub fn holds(&self, dll: &Path) -> bool {
+        !is_compile_asset(dll) || self.named.contains(&path_key(dll))
+    }
+}
+
+/// Whether `path` is named as NuGet names a compile asset.
+fn is_compile_asset(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        ["dll", "exe", "winmd"]
+            .iter()
+            .any(|asset| extension.eq_ignore_ascii_case(asset))
+    })
+}
+
 impl Default for AssemblyCache {
     /// Disabled — so a `#[derive(Default)]` holder (e.g. `SemanticState`) stays
     /// off-disk until the server explicitly opts in via [`Self::from_env`].
@@ -250,6 +301,17 @@ impl AssemblyCache {
             tracing::debug!(dll = %dll.display(), "assembly-cache hit");
             return Some(Served::Cached { value, digest });
         }
+        self.populate(dll, compute)
+    }
+
+    /// [`Self::get_or_populate`] of a DLL whose entry, if it has one, is not to
+    /// be served ([`DoubtedDlls`]): what `compute` produces, which takes that
+    /// entry's place.
+    pub fn populate<T: Serialize>(
+        &self,
+        dll: &Path,
+        compute: impl FnOnce() -> Option<ComputedFrom<T>>,
+    ) -> Option<Served<T>> {
         let computed = compute()?;
         if let Some(read) = SettledStamp::of(&computed.stamp) {
             self.write_entry(dll, read, &computed.value, computed.digest);
@@ -502,6 +564,41 @@ mod tests {
     /// disabled cache on such a host.
     fn enabled_cache(dir: PathBuf) -> AssemblyCache {
         AssemblyCache::enabled_when(dir, true)
+    }
+
+    /// A DLL is doubted once an event has named it, however the event spells the
+    /// path, and no other is with it; and a file not named as a compile asset,
+    /// which an event leaves no trace of, always is.
+    #[test]
+    fn a_dll_is_doubted_under_every_spelling_of_its_path() {
+        let dlls = ["/p/foo/1.0.0/F.dll", "/p/foo/1.0.0/F.EXE", "/p/f.winmd"];
+        let mut spellings = vec![
+            "/p/foo/1.0.0/F.dll",
+            "/p/./foo//1.0.0/F.dll",
+            "/p/bar/../foo/1.0.0/F.dll",
+        ];
+        if crate::paths::paths_equal(Path::new("a"), Path::new("A")) {
+            spellings.push("/P/FOO/1.0.0/f.DLL");
+        }
+        for spelling in &spellings {
+            let mut doubted = DoubtedDlls::default();
+            assert_eq!(dlls.map(|dll| doubted.holds(Path::new(dll))), [false; 3]);
+            doubted.doubt(Path::new(spelling));
+            assert_eq!(
+                dlls.map(|dll| doubted.holds(Path::new(dll))),
+                [true, false, false],
+                "{spelling}"
+            );
+            for of_dll in &spellings {
+                assert!(doubted.holds(Path::new(of_dll)), "{spelling} {of_dll}");
+            }
+        }
+        let mut doubted = DoubtedDlls::default();
+        for path in ["/p/foo/1.0.0/F.bin", "/p/foo/1.0.0/F", "/p/foo/1.0.0/.dll"] {
+            assert!(doubted.holds(Path::new(path)), "{path}");
+            doubted.doubt(Path::new(path));
+        }
+        assert!(doubted.named.is_empty());
     }
 
     #[test]
