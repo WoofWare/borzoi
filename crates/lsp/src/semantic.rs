@@ -25,13 +25,13 @@ use borzoi_assembly::{AssemblyIdentity, Ecma335Assembly, EcmaView, Entity, Impor
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
 use borzoi_msbuild::ItemKind;
-use borzoi_msbuild::observed::{self as msbuild_observed, EntryKind, Observer, ReadSet};
+use borzoi_msbuild::observed::{self as msbuild_observed, EntryKind, FileStamp, Observer, ReadSet};
 use borzoi_sema::{
     AbbreviationVisibility, AssemblyEnv, InferredFile, InferredProject, ItemId, PrecedingGap,
     ProjectFile, ResolvedProject, SourceFile, SyntaxRecovery, Ty,
 };
 
-use crate::assembly_cache::{AssemblyCache, ComputedFrom, Served, SettledStamp};
+use crate::assembly_cache::{AssemblyCache, ComputedFrom, DoubtedDlls, Served, SettledStamp};
 use crate::dated_reads::{DatedObserver, DatedReads};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::tfm::split_platform;
@@ -58,6 +58,8 @@ pub(crate) mod build_points;
 #[cfg(test)]
 mod commit_marker_tests;
 mod file_folds;
+#[cfg(all(test, unix))]
+mod package_cache_tests;
 #[cfg(test)]
 mod package_swap_tests;
 #[cfg(all(test, unix))]
@@ -624,9 +626,12 @@ pub struct SemanticState {
     /// **Disabled by default** (so tests and un-opted consumers stay off-disk);
     /// the server enables it from the environment via
     /// [`Self::set_assembly_cache`]. Consulted by `build_env_from_dll_paths`
-    /// for installed DLLs only ([`DllCache`]); orthogonal to the in-memory
+    /// for packages' and packs' DLLs ([`DllCache`]); orthogonal to the in-memory
     /// `assembly_envs` memoisation (which it feeds on the first, cold build).
     assembly_cache: AssemblyCache,
+    /// The DLLs the assembly cache serves no more
+    /// ([`Self::hint_assembly_paths`], [`Self::forget_envs`]).
+    doubted: DoubtedDlls,
     /// The single reused C# sidecar process, lazily spawned the first time a
     /// project's assembly env needs a `.csproj` reference's metadata (see
     /// `build_assembly_env`). Never spawned unless
@@ -859,8 +864,8 @@ impl SemanticState {
     /// recorded is not touched: what it read is confirmed before it is
     /// served again, and an event naming a DLL whose stamp it read drops it
     /// already ([`Self::hint_assembly_paths`]). The on-disk [`AssemblyCache`]
-    /// needs no invalidation — each entry serves only a DLL with the whole
-    /// stamp it was read under.
+    /// needs no invalidation: each entry serves only a DLL with the whole
+    /// stamp it was read under, and none that is doubted ([`DoubtedDlls`]).
     pub fn invalidate_assembly_state(&mut self) {
         let unrecorded: Vec<Arc<AssemblyEnv>> = self
             .assembly_envs
@@ -887,7 +892,15 @@ impl SemanticState {
     /// in-place change to an installed version (D3); and that confirmation
     /// reads every DLL outside them, an event being what covers a rewrite
     /// its stamp does not show.
+    ///
+    /// No DLL so named is served from the assembly cache again
+    /// ([`DoubtedDlls`]), whether or not any env has read it: the event is
+    /// what covers a change its stamp does not show, and an entry stands on
+    /// that stamp.
     pub fn hint_assembly_paths(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            self.doubted.doubt(path);
+        }
         let named: Vec<Arc<AssemblyEnv>> = self
             .assembly_envs
             .values()
@@ -910,8 +923,7 @@ impl SemanticState {
     /// A dropped env may have answered what an open buffer's tokens show, so
     /// a workspace refresh is owed.
     fn drop_env(&mut self, env: &Arc<AssemblyEnv>) {
-        self.assembly_envs
-            .retain(|_, entry| !Arc::ptr_eq(&entry.cached.env, env));
+        self.forget_envs(|cached| Arc::ptr_eq(cached, env));
         self.resolved_projects
             .retain(|_, prefix| !Arc::ptr_eq(&prefix.env, env));
         self.inferred_projects
@@ -921,13 +933,39 @@ impl SemanticState {
         self.wants_refresh = true;
     }
 
+    /// Remove each cached env that is `gone`: the one way an entry leaves
+    /// [`Self::assembly_envs`].
+    ///
+    /// The DLLs it confirmed by their bytes are served from the assembly cache
+    /// no more ([`DoubtedDlls`]). A watch event, whatever it names, has those
+    /// read again before the env is served, which covers a change their stamps
+    /// do not show; with the env gone they are not, and the env built in its
+    /// place would take the same entries. Whether one of them failed that
+    /// check, or another reason came first (the event named another of the
+    /// env's DLLs), is not asked: reading one that is as it was costs a build
+    /// that read, and never an answer.
+    fn forget_envs(&mut self, gone: impl Fn(&Arc<AssemblyEnv>) -> bool) {
+        let doubted = &mut self.doubted;
+        self.assembly_envs.retain(|_, entry| {
+            let gone = gone(&entry.cached.env);
+            if gone {
+                for read in entry.contents.reads() {
+                    if matches!(read.observation, msbuild_observed::Observation::Stamp(_)) {
+                        doubted.doubt(&read.path);
+                    }
+                }
+            }
+            !gone
+        });
+    }
+
     /// Drop every assembly env and every fold against one: for a change of
     /// a setting the envs are not keyed on.
     pub fn drop_every_env(&mut self) {
         self.resolved_projects.clear();
         self.inferred_projects.clear();
         self.prev_resolved.clear();
-        self.assembly_envs.clear();
+        self.forget_envs(|_| true);
         self.wants_refresh = true;
     }
 
@@ -1449,9 +1487,10 @@ impl SemanticState {
             began,
         );
         let contents = began.observer();
-        let cache = DllCache::Installed {
+        let cache = DllCache::Used {
             cache: &self.assembly_cache,
             installed: installed.dlls(),
+            doubted: &self.doubted,
         };
         let (env, shortfall, dlls, through) =
             build_assembly_env(project, refs, cache, &packages, &contents);
@@ -2089,8 +2128,7 @@ impl SemanticState {
             cap = self.name_table_cap.0,
             "dropping an assembly env whose tables are past their cap"
         );
-        self.assembly_envs
-            .retain(|_, entry| !Arc::ptr_eq(&entry.cached.env, env));
+        self.forget_envs(|cached| Arc::ptr_eq(cached, env));
         self.resolved_projects.remove(key);
         self.inferred_projects.remove(key);
         self.prev_resolved.remove(key);
@@ -5079,20 +5117,67 @@ fn build_env_through<'a>(
 pub enum DllCache<'a> {
     /// No DLL is served from a cache: each is read, parsed and projected.
     Unused,
-    /// `cache` serves the DLLs in `installed`, and only those: installed
-    /// contents, whose checks trust their stamps by D3's axiom
-    /// ([`Workspace::installed_dlls`]), so an entry found by the stamp is as
-    /// good as the stamp. Every other DLL is read, parsed and projected, and
-    /// touches no cache: its read is confirmed by its bytes after a watch
-    /// event, and an entry found by the stamp cannot stand for them.
-    Installed {
+    /// `cache` serves two kinds of DLL, and no other:
+    ///
+    /// - a package version's, opened through a handle on its directory
+    ///   ([`PackageReader::open`]);
+    /// - one in `installed`, a reference pack's, found by its path
+    ///   ([`Workspace::installed_dlls`]).
+    ///
+    /// Of those, it serves none that is `doubted`. Every other DLL (a project
+    /// reference's output, a package's that no handle reaches) is read, parsed
+    /// and projected, and touches no cache.
+    Used {
         cache: &'a AssemblyCache,
         installed: &'a HashSet<PathBuf>,
+        doubted: &'a DoubtedDlls,
     },
 }
 
-/// One referenced DLL's projection: read through a handle on its package
-/// version's directory where `packages` can, and otherwise by its path
+impl DllCache<'_> {
+    /// The projection of the DLL at `path`, a file whose stamp is `stamp`, that
+    /// this cache may serve: an entry's, or the one `compute` makes of a read of
+    /// that DLL, which is then stored. The one place an entry is asked for.
+    ///
+    /// An entry was computed from a read of a file with this whole stamp. A
+    /// settled one stands for the file's bytes (D1), so the entry is what a read
+    /// of the file would compute, and the caller records it as that read
+    /// ([`Served::Cached`]'s digest). What the env then makes of the read, to
+    /// trust it or to confirm it by its bytes, is
+    /// [`Workspace::contents_checks`]' to say, and does not depend on which it
+    /// was. A racy stamp stands for no bytes, so under one the cache is neither
+    /// asked nor written. A doubted DLL's entry is written over and not served.
+    ///
+    /// Only a projection is stored, so a failure is always `compute`'s own.
+    fn serve<T: serde::Serialize + serde::de::DeserializeOwned, E>(
+        self,
+        path: &Path,
+        stamp: &FileStamp,
+        compute: impl FnOnce() -> Result<ComputedFrom<T>, E>,
+    ) -> Result<Served<T>, E> {
+        let (DllCache::Used { cache, doubted, .. }, Some(settled)) =
+            (self, SettledStamp::of(stamp))
+        else {
+            return compute().map(|computed| Served::Computed(computed.value));
+        };
+        let mut failure = None;
+        let compute = || compute().map_err(|why| failure = Some(why)).ok();
+        let served = if doubted.holds(path) {
+            cache.populate(path, compute)
+        } else {
+            cache.get_or_populate(path, settled, compute)
+        };
+        #[cfg(test)]
+        if let Some(Served::Cached { .. }) = served {
+            build_points::at(build_points::BuildPoint::Served(path));
+        }
+        // An entry is `Some`, and so is what `compute` made.
+        served.ok_or_else(|| failure.expect("a computation that made nothing failed"))
+    }
+}
+
+/// One referenced DLL's projection: from a handle on its package version's
+/// directory where `packages` can open it so, and otherwise by its path
 /// ([`enumerate_dll_type_defs_cached`]).
 fn referenced_type_defs(
     cache: DllCache<'_>,
@@ -5100,79 +5185,53 @@ fn referenced_type_defs(
     path: &Path,
     observer: &Observer,
 ) -> Result<ReferencedAssemblyProjection, SkipCause> {
-    match packages.read(path, observer) {
-        Some((bytes, _)) => project_dll(path, &bytes),
-        None => enumerate_dll_type_defs_cached(cache, path, observer),
+    if let Some(mut opened) = packages.open(path, observer) {
+        let stamp = *opened.stamp();
+        // `Err(None)` where the file opened cannot be read.
+        let served = cache.serve(path, &stamp, || {
+            let read = opened.read().ok_or(None)?;
+            project_read(path, read).map_err(Some)
+        });
+        match served {
+            Ok(Served::Cached { value, digest }) => {
+                opened.record_cached_read(digest);
+                return Ok(value);
+            }
+            Ok(Served::Computed(value)) => return Ok(value),
+            Err(Some(why)) => return Err(why),
+            Err(None) => {}
+        }
     }
+    enumerate_dll_type_defs_cached(cache, path, observer)
 }
 
-/// One referenced DLL's projection: through `cache` for an installed DLL
-/// ([`installed_dll_type_defs`]), and otherwise read, parsed and projected
-/// ([`enumerate_dll_type_defs`]).
+/// One referenced DLL's projection by its path: through `cache` for an
+/// installed DLL, and otherwise read, parsed and projected
+/// ([`enumerate_dll_type_defs`]). The env is byte-identical either way.
 fn enumerate_dll_type_defs_cached(
     cache: DllCache<'_>,
     path: &Path,
     observer: &Observer,
 ) -> Result<ReferencedAssemblyProjection, SkipCause> {
-    match cache {
-        DllCache::Installed { cache, installed } if installed.contains(path) => {
-            installed_dll_type_defs(cache, path, observer)
+    // The stamp is taken before the cache is asked, so a write after it moves
+    // the stamp a hit records. A miss reads the DLL, and records its own stamp
+    // and digest; the stamp taken here was a `stat` all the same.
+    let stat = match cache {
+        DllCache::Used { installed, .. } if installed.contains(path) => {
+            msbuild_observed::stat_for_cache(observer, path).ok()
         }
-        DllCache::Installed { .. } | DllCache::Unused => {
-            enumerate_dll_type_defs(path, observer).map(|computed| computed.value)
-        }
-    }
-}
-
-/// [`enumerate_dll_type_defs`] of an installed DLL through the on-disk
-/// cache: a hit returns the stored projection (skipping the
-/// read+parse+project); a miss computes it and (best-effort) stores the
-/// result for the next warm start. A disabled cache always misses and never
-/// writes. The cached value is identical to a fresh computation, so the env
-/// is byte-identical either way.
-///
-/// Only a *projection* is cached, so a cache hit is always a success and the
-/// [`SkipCause`] is only ever produced by a live computation.
-fn installed_dll_type_defs(
-    cache: &AssemblyCache,
-    path: &Path,
-    observer: &Observer,
-) -> Result<ReferencedAssemblyProjection, SkipCause> {
-    // A cache hit stands for the bytes the read that computed it saw, as of
-    // this stamp, taken before the cache is asked: the hit is the projection
-    // of the DLL at the stamp the cache checks, and a write after this one
-    // moves the stamp recorded. It is recorded as that read, with the digest
-    // the entry kept. A miss reads the DLL, and records its own stamp and
-    // digest; the stamp taken here was a `stat` all the same.
-    //
-    // A racy stamp speaks for the DLL only when it was taken, so the cache is
-    // not asked under one: the DLL is read.
-    let stat = msbuild_observed::stat_for_cache(observer, path).ok();
-    let Some((stat, settled)) = stat.and_then(|stat| {
-        let settled = SettledStamp::of(stat.stamp())?;
-        Some((stat, settled))
-    }) else {
+        DllCache::Used { .. } | DllCache::Unused => None,
+    };
+    let Some(stat) = stat else {
         return enumerate_dll_type_defs(path, observer).map(|computed| computed.value);
     };
-    let mut cause = None;
-    let served = cache.get_or_populate(path, settled, || {
-        match enumerate_dll_type_defs(path, observer) {
-            Ok(computed) => Some(computed),
-            Err(why) => {
-                cause = Some(why);
-                None
-            }
-        }
-    });
-    match served {
-        Some(Served::Cached { value, digest }) => {
+    let stamp = *stat.stamp();
+    match cache.serve(path, &stamp, || enumerate_dll_type_defs(path, observer))? {
+        Served::Cached { value, digest } => {
             stat.record_cached_read(digest);
             Ok(value)
         }
-        Some(Served::Computed(value)) => Ok(value),
-        // A miss runs the closure, which sets `cause` on every failing path; a
-        // hit returns `Some`. So `None` here implies the closure ran and failed.
-        None => Err(cause.expect("a cache miss runs the computation")),
+        Served::Computed(value) => Ok(value),
     }
 }
 
@@ -5183,7 +5242,14 @@ fn enumerate_dll_type_defs(
     path: &Path,
     observer: &Observer,
 ) -> Result<ComputedFrom<ReferencedAssemblyProjection>, SkipCause> {
-    let read = read_dll(path, observer)?;
+    project_read(path, read_dll(path, observer)?)
+}
+
+/// [`project_dll`] of `read`, a read of the DLL at `path`.
+fn project_read(
+    path: &Path,
+    read: msbuild_observed::WholeRead,
+) -> Result<ComputedFrom<ReferencedAssemblyProjection>, SkipCause> {
     Ok(ComputedFrom {
         value: project_dll(path, &read.bytes)?,
         stamp: read.stamp,
@@ -10552,9 +10618,9 @@ mod tests {
         );
     }
 
-    /// The assembly cache serves installed DLLs only. An installed DLL's
-    /// warm hit opens nothing. A DLL not installed is read, parsed and
-    /// projected with the cache neither asked nor written: rewritten with
+    /// Of the DLLs read by their paths, the assembly cache serves installed ones
+    /// only. An installed DLL's warm hit opens nothing. A DLL not installed is
+    /// read, parsed and projected with the cache neither asked nor written: rewritten with
     /// other bytes and read once its stamp has settled, it is projected
     /// afresh, though the cache holds an entry of its earlier bytes under the
     /// stamp it has now (planted, since a rewrite moves the stamp).
@@ -10604,9 +10670,11 @@ mod tests {
         };
         let all = HashSet::from([dll.clone()]);
         let none = HashSet::new();
-        let through = |installed| DllCache::Installed {
+        let doubted = DoubtedDlls::default();
+        let through = |installed| DllCache::Used {
             cache: &cache,
             installed,
+            doubted: &doubted,
         };
         settle();
         let cold = enumerate_dll_type_defs_cached(
@@ -10738,9 +10806,10 @@ mod tests {
             "precondition: the entry is there"
         );
         let installed = HashSet::from([dll.clone()]);
-        let through = DllCache::Installed {
+        let through = DllCache::Used {
             cache: &cache,
             installed: &installed,
+            doubted: &DoubtedDlls::default(),
         };
         let observer = Unobserved::Harness.msbuild_observer();
         assert!(
@@ -10788,9 +10857,10 @@ mod tests {
         // The letter the DLL's projection names, and how many files were opened.
         let served = |dll: &Path| {
             let observer = Unobserved::Harness.msbuild_observer();
-            let through = DllCache::Installed {
+            let through = DllCache::Used {
                 cache: &cache,
                 installed: &installed,
+                doubted: &DoubtedDlls::default(),
             };
             let projection = enumerate_dll_type_defs_cached(through, dll, &observer).unwrap();
             let projection = format!("{:?}", projection.entities);

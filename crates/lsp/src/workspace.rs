@@ -850,15 +850,13 @@ pub struct CacheChecks {
     checks: Vec<Check>,
 }
 
-/// The DLLs an env build may serve from the assembly cache
+/// The DLLs an env build may serve from the assembly cache by their paths
 /// ([`Workspace::installed_dlls`]): those inside an installed version under
 /// the dotnet root, whose contents the env's checks trust (D3's axiom)
 /// whenever a read shows the version, with no verdict to take. A package
-/// version's DLLs are never among them: NuGet extracts it in place, and its
-/// contents are trusted only once its commit marker shows the extraction
-/// was complete, which the checks decide after the reads
-/// ([`Workspace::contents_checks`]), too late for a hit the build already
-/// served.
+/// version's DLLs are never among them: those are served as the files a handle
+/// on the version's directory opens (`semantic::DllCache`), and trusted or
+/// confirmed by their contents as reads of those files are.
 #[derive(Debug)]
 pub struct InstalledDlls {
     dlls: HashSet<PathBuf>,
@@ -908,7 +906,7 @@ fn cache_eligible(roots: &EnvRoots, dlls: &[PathBuf]) -> HashSet<PathBuf> {
 
 /// `path` as [`EnvChecks`] compares paths: lexically normal, and folded
 /// where the platform folds case ([`crate::vfs`]'s buffer key).
-fn path_key(path: &Path) -> crate::paths::PathKey {
+pub(crate) fn path_key(path: &Path) -> crate::paths::PathKey {
     crate::paths::path_dedup_key(&lexically_normalize(path))
 }
 
@@ -1957,9 +1955,9 @@ impl Workspace {
     ///
     /// A DLL in a version under the dotnet root is trusted as
     /// [`Self::env_checks`] trusts it. A settled read of one of `installed`'s
-    /// must be, since the build may have served it from the assembly cache,
-    /// which no check by content can stand for; such a version needs no
-    /// verdict to be, so it is.
+    /// must be: such a version needs no verdict to be, so it is. A package's DLL
+    /// served from the assembly cache is recorded as the read it stands for, and
+    /// is trusted, or confirmed by its contents, as that read is.
     #[allow(clippy::too_many_arguments)]
     pub fn contents_checks(
         &self,
@@ -2012,9 +2010,8 @@ impl Workspace {
             .collect();
         // What a hit records: a settled stamp the read answered. A DLL the
         // build could not read shows nothing of its version, as it does in
-        // the partition. Asserted in every build: a DLL the cache served
-        // and the checks confirm by its bytes is a hit that outlives a
-        // rewrite.
+        // the partition. Asserted in every build: eligibility and the partition
+        // are two rules, which must place a DLL alike.
         let exempt: HashSet<&Path> = checks
             .exempt
             .iter()
@@ -4351,7 +4348,7 @@ fn project_contains(items: &[ResolvedItem], file: &Path) -> bool {
 }
 
 mod package_dirs;
-pub use package_dirs::{PackageDirs, PackageReader, ReadThrough};
+pub use package_dirs::{OpenedDll, PackageDirs, PackageReader, ReadThrough};
 #[cfg(test)]
 mod installed_dlls_tests;
 

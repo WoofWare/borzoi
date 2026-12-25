@@ -15,22 +15,32 @@
 //! answers what stands on disk when it is made, so each of its DLLs must be
 //! the one that stood at its path at its read.
 //!
+//! Each cell is run with no assembly cache; with one that a server which saw A
+//! alone has filled; and with one filled from B ([`Warm`]). What is served is the
+//! same in all three. Every DLL of the fixture has one size and one modification
+//! time, so only its device, inode and change time tell an entry's file from
+//! another. And whichever it is, a build records of each DLL the read of what
+//! stood at its path, stamp and digest, and gives the env of those files.
+//!
 //! No env of ordinary packages is served wrongly. One of a framework package,
 //! whose DLLs the resolution lists, is in some cells: the resolution's own
 //! reads are trusted by one look at the commit marker, after them (#1800). Each
 //! such cell is named in a manifest.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use borzoi_msbuild::observed::Observation;
 use borzoi_oracle_harness::manifest::{self, Manifest};
 use borzoi_sema::AssemblyEnv;
 use tempfile::TempDir;
 
 use super::SemanticState;
 use super::build_points::{self, BuildPoint};
+use crate::assembly_cache::AssemblyCache;
 use crate::sdk_discovery::SdkDiscoveryEnv;
 use crate::vfs::Nanos;
 use crate::workspace::Workspace;
@@ -39,7 +49,7 @@ const TFM: &str = "net10.0";
 
 /// Which references the project has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Kind {
+pub(super) enum Kind {
     /// Two packages of two DLLs each, named by the assets file.
     Packages,
     /// A framework package, whose DLLs the resolution lists.
@@ -52,7 +62,7 @@ enum Kind {
 
 /// What changes hands at a swap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Level {
+pub(super) enum Level {
     Version,
     Id,
     Folder,
@@ -60,7 +70,7 @@ enum Level {
 
 /// How.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Op {
+pub(super) enum Op {
     /// The directory itself is moved away and the other moved in.
     Rename(Level),
     /// The directory is a link, led to the other.
@@ -87,7 +97,7 @@ const OPS: [Op; 8] = [
 
 /// When a swap is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Point {
+pub(super) enum Point {
     BeforeResolution,
     Resolved,
     /// Before the directory of the version at this index is opened.
@@ -143,8 +153,8 @@ impl Kind {
 }
 
 #[derive(Clone, Debug)]
-struct Cell {
-    kind: Kind,
+pub(super) struct Cell {
+    pub(super) kind: Kind,
     op: Op,
     /// Whether B has a commit marker.
     b_committed: bool,
@@ -216,7 +226,7 @@ fn schedules(points: &[Point], most: usize) -> Vec<Vec<Point>> {
     all
 }
 
-fn cells(most: usize) -> Vec<Cell> {
+pub(super) fn cells(most: usize) -> Vec<Cell> {
     let mut cells = Vec::new();
     for kind in [Kind::Packages, Kind::Framework, Kind::Twice] {
         for op in OPS {
@@ -240,7 +250,7 @@ fn cells(most: usize) -> Vec<Cell> {
 
 /// A real assembly of one type, whose assembly's and type's names end in
 /// `tag`.
-fn assembly(template: &[u8], tag: &str) -> Vec<u8> {
+pub(super) fn assembly(template: &[u8], tag: &str) -> Vec<u8> {
     assert_eq!(tag.len(), 4);
     let name = b"FileVersionInfo";
     let mut bytes = template.to_vec();
@@ -255,7 +265,7 @@ fn assembly(template: &[u8], tag: &str) -> Vec<u8> {
     bytes
 }
 
-fn template() -> Vec<u8> {
+pub(super) fn template() -> Vec<u8> {
     use crate::observed::host_fs::HostPath as _;
     let root = std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT unset: run under `nix develop`");
     let packs = PathBuf::from(root).join("packs/Microsoft.NETCore.App.Ref");
@@ -283,14 +293,24 @@ fn tag_at(path: &Path) -> Option<String> {
     Some(String::from_utf8(bytes[at + name.len()..at + name.len() + 4].to_vec()).unwrap())
 }
 
-fn write(path: &Path, bytes: &[u8]) {
+pub(super) fn write(path: &Path, bytes: &[u8]) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, bytes).unwrap();
 }
 
+/// [`write`], with the one modification time every DLL here has, as an archive
+/// gives its files theirs.
+pub(super) fn write_dll(path: &Path, bytes: &[u8]) {
+    write(path, bytes);
+    crate::observed::host_fs::open_with(std::fs::File::options().write(true), path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))
+        .unwrap();
+}
+
 /// The packages of a folder, on side `side` (`A` or `B`).
 fn lay_folder(folder: &Path, kind: Kind, side: char, committed: bool, template: &[u8]) {
-    let dll = |path: PathBuf, tag: &str| write(&folder.join(path), &assembly(template, tag));
+    let dll = |path: PathBuf, tag: &str| write_dll(&folder.join(path), &assembly(template, tag));
     let version = |id: &str| PathBuf::from(id).join("1.0.0");
     let ids: &[&str] = match kind {
         Kind::Packages => {
@@ -336,10 +356,10 @@ fn lay_folder(folder: &Path, kind: Kind, side: char, committed: bool, template: 
 }
 
 #[derive(Clone)]
-struct Fixture {
-    root: PathBuf,
+pub(super) struct Fixture {
+    pub(super) root: PathBuf,
     /// The package folder as the assets file spells it.
-    folder: PathBuf,
+    pub(super) folder: PathBuf,
     /// What a swap exchanges: the path that leads to a side, and where the
     /// other side waits. For a link, the sides it leads to.
     live: PathBuf,
@@ -392,7 +412,7 @@ fn link(to: &Path, at: &Path) {
 }
 
 impl Fixture {
-    fn lay(root: &Path, cell: &Cell, template: &[u8]) -> Fixture {
+    pub(super) fn lay(root: &Path, cell: &Cell, template: &[u8]) -> Fixture {
         let (a, b) = (root.join("a/nuget"), root.join("b/nuget"));
         lay_folder(&a, cell.kind, 'A', true, template);
         lay_folder(&b, cell.kind, 'B', cell.b_committed, template);
@@ -466,7 +486,7 @@ impl Fixture {
     fn lay_project(&self, kind: Kind, template: &[u8]) {
         std::fs::create_dir_all(self.root.join("home")).unwrap();
         if kind == Kind::Packages {
-            write(
+            write_dll(
                 &self.root.join(format!(
                     "dotnet/packs/Microsoft.NETCore.App.Ref/10.0.0/ref/{TFM}/Fwk.dll"
                 )),
@@ -543,6 +563,11 @@ impl Fixture {
         }
     }
 
+    /// Where its assembly cache is.
+    pub(super) fn cache(&self) -> PathBuf {
+        self.root.join("cache")
+    }
+
     fn workspace(&self) -> Workspace {
         Workspace::with_env(crate::sdk_host::hosted::checked(SdkDiscoveryEnv {
             dotnet_root: Some(self.root.join("dotnet")),
@@ -558,25 +583,45 @@ fn now() -> Nanos {
 }
 
 /// What an env is compared by: the DLLs it kept, and the assembly each was.
-type Contents = (Vec<PathBuf>, Vec<String>);
+pub(super) type Contents = (Vec<PathBuf>, Vec<String>);
+
+/// What an assembly cache holds when a cell begins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Warm {
+    /// There is none.
+    Off,
+    /// The entries of a server's build with A at the packages' paths.
+    WithA,
+    /// Those of one with B there.
+    WithB,
+}
 
 /// One server's state over a fixture.
-struct Server {
-    workspace: Workspace,
-    state: SemanticState,
+pub(super) struct Server {
+    pub(super) workspace: Workspace,
+    pub(super) state: SemanticState,
 }
 
 impl Server {
-    fn new(fixture: &Fixture) -> Server {
+    pub(super) fn new(fixture: &Fixture) -> Server {
         Server {
             workspace: fixture.workspace(),
             state: SemanticState::new(),
         }
     }
 
+    /// One with the fixture's assembly cache.
+    pub(super) fn cached(fixture: &Fixture) -> Server {
+        let mut server = Server::new(fixture);
+        server
+            .state
+            .set_assembly_cache(AssemblyCache::at(fixture.cache()));
+        server
+    }
+
     /// The env served in one generation, `first` run before it is asked for,
     /// and the points of a build of it told to `hook`.
-    fn generation(
+    pub(super) fn generation(
         &mut self,
         fixture: &Fixture,
         first: impl FnOnce(),
@@ -626,6 +671,17 @@ impl Server {
         (env, (dlls, tags), built)
     }
 
+    /// The reads the one env cached was built from.
+    fn contents_reads(&self) -> BTreeSet<(PathBuf, Observation)> {
+        let entry = self.state.assembly_envs.values().next().expect("one env");
+        entry
+            .contents_reads
+            .reads()
+            .iter()
+            .map(|read| (read.path.clone(), read.observation.clone()))
+            .collect()
+    }
+
     /// The reads the one env cached trusts.
     fn trusted(&self) -> Trusted {
         let entry = self.state.assembly_envs.values().next().expect("one env");
@@ -650,7 +706,7 @@ struct Trusted {
     resolution: Vec<PathBuf>,
 }
 
-fn twin(fixture: &Fixture) -> Contents {
+pub(super) fn twin(fixture: &Fixture) -> Contents {
     Server::new(fixture)
         .generation(fixture, || {}, |_| {}, false)
         .1
@@ -671,6 +727,11 @@ struct Outcome {
     later: [Verdict; 2],
     /// Whether each DLL of the env returned stood at its path at its read.
     returned_stood: bool,
+    /// Whether what the build recorded is, of each DLL, a read of what stood
+    /// there then.
+    recorded_stood: bool,
+    /// How many DLLs the assembly cache served, over the three generations.
+    served: usize,
     /// The DLLs of the env returned.
     dlls: Vec<PathBuf>,
     /// What the env served in each generation trusts.
@@ -683,9 +744,37 @@ struct Outcome {
     trace: Vec<Point>,
 }
 
+/// A DLL as it stood at its path at one moment.
+struct Stood {
+    path: PathBuf,
+    /// What a read of the path records.
+    read: Observation,
+    /// The tag of the assembly there, or `None` where there is none.
+    tag: Option<String>,
+}
+
+impl Stood {
+    fn now(path: &Path) -> Stood {
+        Stood {
+            path: path.to_path_buf(),
+            read: borzoi_msbuild::observed::read_stamped_now(path),
+            tag: tag_at(path),
+        }
+    }
+}
+
 fn run(fixture: &Fixture, cell: &Cell, pooled: bool) -> Outcome {
+    run_warm(fixture, cell, pooled, Warm::Off)
+}
+
+/// [`run`], by a server whose assembly cache [`warm_all`] has filled so.
+fn run_warm(fixture: &Fixture, cell: &Cell, pooled: bool, warm: Warm) -> Outcome {
     let op = cell.op;
-    run_with(fixture, cell, pooled, move |fixture, to_b| {
+    let server = match warm {
+        Warm::Off => Server::new(fixture),
+        Warm::WithA | Warm::WithB => Server::cached(fixture),
+    };
+    run_server(server, fixture, cell, pooled, move |fixture, to_b| {
         fixture.swap(op, to_b);
     })
 }
@@ -693,6 +782,17 @@ fn run(fixture: &Fixture, cell: &Cell, pooled: bool) -> Outcome {
 /// A server's three generations over `fixture`, `act` run at each of `cell`'s
 /// points, and told whether it is an odd one.
 fn run_with(
+    fixture: &Fixture,
+    cell: &Cell,
+    pooled: bool,
+    act: impl Fn(&Fixture, bool) + 'static,
+) -> Outcome {
+    run_server(Server::new(fixture), fixture, cell, pooled, act)
+}
+
+/// [`run_with`], by `server`, which has served nothing yet.
+fn run_server(
+    mut server: Server,
     fixture: &Fixture,
     cell: &Cell,
     pooled: bool,
@@ -713,11 +813,22 @@ fn run_with(
             }
         })
     };
-    let stood: Rc<RefCell<Vec<(PathBuf, String)>>> = Rc::default();
-    let mut server = Server::new(&fixture);
+    // Each DLL as it was read, or served: what a read of its path would have
+    // recorded then, and which assembly it was.
+    let stood: Rc<RefCell<Vec<Stood>>> = Rc::default();
+    let served = Rc::new(std::cell::Cell::new(0));
+    let count_served = {
+        let served = Rc::clone(&served);
+        move |point: BuildPoint<'_>| {
+            if matches!(point, BuildPoint::Served(_)) {
+                served.set(served.get() + 1);
+            }
+        }
+    };
     let hook = {
         let (at, stood) = (Rc::clone(&at), Rc::clone(&stood));
         let (versions, reads) = (cell.kind.versions(cell.op), cell.kind.reads());
+        let count_served = count_served.clone();
         let mut opened = 0;
         // The DLL being read.
         let mut reading: Option<PathBuf> = None;
@@ -727,9 +838,7 @@ fn run_with(
                 if i < reads {
                     at(Point::BeforeRead(i));
                 }
-                if let Some(tag) = tag_at(path) {
-                    stood.borrow_mut().push((path.to_path_buf(), tag));
-                }
+                stood.borrow_mut().push(Stood::now(path));
                 reading = Some(path.to_path_buf());
             }
             BuildPoint::BeforeLook(i) if i < versions => at(Point::BeforeLook(i)),
@@ -741,13 +850,10 @@ fn run_with(
                 // Nothing of the DLL is read yet: what it is, is what stands
                 // there now.
                 if let Some(path) = &reading {
-                    let mut stood = stood.borrow_mut();
-                    if stood.last().is_some_and(|(dll, _)| dll == path) {
-                        stood.pop();
-                    }
-                    stood.extend(tag_at(path).map(|tag| (path.clone(), tag)));
+                    *stood.borrow_mut().last_mut().unwrap() = Stood::now(path);
                 }
             }
+            BuildPoint::Served(_) => count_served(point),
             BuildPoint::ContentsRead => {
                 reading = None;
                 at(Point::ContentsRead);
@@ -756,16 +862,27 @@ fn run_with(
     };
     let (_, (dlls, tags), mut built) =
         server.generation(&fixture, || at(Point::BeforeResolution), hook, pooled);
-    let returned_stood = {
+    let (returned_stood, recorded_stood) = {
         let stood = stood.borrow();
-        dlls == stood.iter().map(|(dll, _)| dll.clone()).collect::<Vec<_>>()
-            && tags == stood.iter().map(|(_, tag)| tag.clone()).collect::<Vec<_>>()
+        let there = || {
+            stood
+                .iter()
+                .filter_map(|dll| Some((&dll.path, dll.tag.as_ref()?)))
+        };
+        (
+            there().map(|(dll, _)| dll).eq(&dlls) && there().map(|(_, tag)| tag).eq(&tags),
+            server.contents_reads()
+                == stood
+                    .iter()
+                    .map(|dll| (dll.path.clone(), dll.read.clone()))
+                    .collect(),
+        )
     };
     let mut trusted = vec![server.trusted()];
     let later = [2, 3].map(|generation| {
         at(Point::BeforeGeneration(generation));
         let twin = twin(&fixture);
-        let (_, served, again) = server.generation(&fixture, || {}, |_| {}, pooled);
+        let (_, served, again) = server.generation(&fixture, || {}, count_served.clone(), pooled);
         built += again;
         trusted.push(server.trusted());
         if served == twin {
@@ -786,6 +903,8 @@ fn run_with(
     Outcome {
         later,
         returned_stood,
+        recorded_stood,
+        served: served.get(),
         dlls,
         trusted,
         built,
@@ -833,33 +952,97 @@ fn lay_all(root: &Path, cells: &[Cell]) -> Vec<Fixture> {
         // are no other fixture's.
         Fixture::lay(&root.join(i.to_string()).join("in"), cell, &template)
     });
-    std::thread::sleep(
-        borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
-    );
+    settle();
     fixtures
 }
 
-fn temporary() -> (TempDir, PathBuf) {
+/// Sleep until every file written so far has settled.
+pub(super) fn settle() {
+    std::thread::sleep(
+        borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+    );
+}
+
+/// Fill the assembly cache of each of `fixtures` as `warm` says, by a server of
+/// its own, and leave everything else as it was, and settled.
+fn warm_all(fixtures: &[Fixture], cells: &[Cell], warm: Warm) {
+    let swap = |to_b: bool| {
+        // DLLs always racy have no entry, whichever side's they are.
+        if warm == Warm::WithB {
+            on_threads(cells, |i, cell| {
+                if cell.op != Op::RewriteRacy {
+                    fixtures[i].swap(cell.op, to_b);
+                }
+            });
+            settle();
+        }
+    };
+    if warm == Warm::Off {
+        return;
+    }
+    swap(true);
+    on_threads(fixtures, |_, fixture| {
+        Server::cached(fixture).generation(fixture, || {}, |_| {}, false);
+    });
+    swap(false);
+}
+
+pub(super) fn temporary() -> (TempDir, PathBuf) {
     let tmp = TempDir::new().unwrap();
     let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
     (tmp, root)
 }
 
-/// Run `cells`, and hold those served wrongly to the manifest `name`.
+/// Run `cells` with each cache, and hold those served wrongly with none to the
+/// manifest `name`, and with one to those.
 fn assert_wrong_cells_are_pinned(cells: &[Cell], name: &str, test: &str) {
+    let wrong = wrong_cells(cells, Warm::Off);
+    for warm in [Warm::WithA, Warm::WithB] {
+        assert_eq!(wrong_cells(cells, warm), wrong, "{warm:?}");
+    }
+    manifest::check(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/manifests")
+            .join(name),
+        &Manifest::from_keyed(wrong).unwrap(),
+        &format!(
+            "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib \
+             package_swap_tests::{test} -- --include-ignored"
+        ),
+    );
+}
+
+/// Those of `cells` served wrongly by a server with this cache, and how.
+fn wrong_cells(cells: &[Cell], warm: Warm) -> Vec<(String, String)> {
     let (_tmp, root) = temporary();
     let fixtures = lay_all(&root, cells);
-    let outcomes = on_threads(cells, |i, cell| run(&fixtures[i], cell, false));
+    warm_all(&fixtures, cells, warm);
+    let outcomes = on_threads(cells, |i, cell| run_warm(&fixtures[i], cell, false, warm));
     for (cell, outcome) in cells.iter().zip(&outcomes) {
         assert_eq!(
             outcome.reached,
             cell.kind.points(cell.op),
-            "points reached; {cell}"
+            "points reached; {warm:?} {cell}"
         );
         assert!(
             outcome.returned_stood,
-            "the env returned holds a DLL that did not stand at its path at its read; {cell}"
+            "the env returned holds a DLL that did not stand at its path at its read; \
+             {warm:?} {cell}"
         );
+        assert!(
+            outcome.recorded_stood,
+            "a build recorded other than a read of what stood at each path; {warm:?} {cell}"
+        );
+    }
+    // A package's DLL is served in most cells, its pack's aside.
+    let served: usize = outcomes.iter().map(|outcome| outcome.served).sum();
+    println!("{warm:?}: {} cells, {served} hits", cells.len());
+    if warm == Warm::Off {
+        assert_eq!(served, 0);
+    } else {
+        let packs = cells.iter().filter(|cell| cell.kind == Kind::Packages);
+        let floor = 3 * packs.count() + cells.len();
+        assert!(served > floor, "{warm:?}: {served} hits of {floor}");
     }
     let wrong = cells.iter().zip(&outcomes).filter_map(|(cell, outcome)| {
         let served = |verdict| match verdict {
@@ -880,16 +1063,7 @@ fn assert_wrong_cells_are_pinned(cells: &[Cell], name: &str, test: &str) {
             )
         })
     });
-    manifest::check(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/manifests")
-            .join(name),
-        &Manifest::from_keyed(wrong).unwrap(),
-        &format!(
-            "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib \
-             package_swap_tests::{test} -- --include-ignored"
-        ),
-    );
+    wrong.collect()
 }
 
 /// Every cell of at most two swaps.
@@ -923,9 +1097,16 @@ fn deep_an_env_served_later_is_the_one_a_fresh_server_gives() {
 /// openings there are depends on the swaps before them, so a schedule is
 /// lengthened by each point that running it reached after its last. No env is
 /// served wrongly, and the build's own holds the DLLs that stood at their paths
-/// once the directory they were looked for in was open.
+/// once the directory they were looked for in was open. With each assembly
+/// cache ([`Warm`]).
 #[test]
 fn a_swap_once_a_directory_is_open_serves_no_wrong_env() {
+    for warm in [Warm::Off, Warm::WithA, Warm::WithB] {
+        assert_a_swap_at_an_opening_serves_no_wrong_env(warm);
+    }
+}
+
+fn assert_a_swap_at_an_opening_serves_no_wrong_env(warm: Warm) {
     let opened = |point: &Point| matches!(point, Point::Opened(_));
     let mut cells = Vec::new();
     for op in [
@@ -946,12 +1127,14 @@ fn a_swap_once_a_directory_is_open_serves_no_wrong_env() {
     for swaps in 0..=2 {
         let (_tmp, root) = temporary();
         let fixtures = lay_all(&root, &cells);
+        warm_all(&fixtures, &cells, warm);
         // `run` asserts that each of a cell's swaps was made.
         let traces = on_threads(&cells, |i, cell| {
-            let outcome = run(&fixtures[i], cell, false);
-            assert!(outcome.returned_stood, "{cell}");
+            let outcome = run_warm(&fixtures[i], cell, false, warm);
+            assert!(outcome.returned_stood, "{warm:?} {cell}");
+            assert!(outcome.recorded_stood, "{warm:?} {cell}");
             if cell.swaps.iter().any(opened) {
-                assert_eq!(outcome.later, [Verdict::Right; 2], "{cell}");
+                assert_eq!(outcome.later, [Verdict::Right; 2], "{warm:?} {cell}");
             }
             outcome.trace
         });

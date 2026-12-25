@@ -50,7 +50,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use borzoi::assembly_cache::AssemblyCache;
+use borzoi::assembly_cache::{AssemblyCache, DoubtedDlls};
 use borzoi::handlers::served_resolution_with_range;
 use borzoi::observed::Unobserved;
 use borzoi::semantic::{DllCache, build_env_from_dll_paths};
@@ -464,9 +464,10 @@ fn same_named_references_agree_with_fcs_given_the_raw_list() {
         let installed: std::collections::HashSet<PathBuf> = refs.iter().cloned().collect();
         build_env_from_dll_paths(
             refs.iter().map(PathBuf::as_path),
-            DllCache::Installed {
+            DllCache::Used {
                 cache: &cache,
                 installed: &installed,
+                doubted: &DoubtedDlls::default(),
             },
             &observer,
         )

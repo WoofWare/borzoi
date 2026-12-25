@@ -8,18 +8,16 @@
 //! unification leaves whole (no same-named assembly dropped for a higher
 //! version), so that every DLL the env keeps is one its resolution named
 //! from an installed version. The test asserts both and fails on a project
-//! outside that shape. It also asks that no package folder its assets file
-//! names lies in the dotnet root or holds it. The DLLs the cache may serve
+//! outside that shape. It also asks that the package folders its assets file
+//! names and the dotnet root all lie apart. The DLLs the cache may serve
 //! are then found on disk: every `.dll` under a `packs/<pack>/<version>` of
-//! the dotnet root, met with the reference set. Over such a project the
-//! cold build writes one entry per such DLL and opens every DLL; the warm
-//! build opens exactly the others and rewrites no entry, and produces the
-//! same-sized env, faster where it served any; and probed one DLL at a
-//! time, the entries serve exactly those. A project whose reference pack is
-//! a NuGet package, as one targeting a framework the installed SDK does not
-//! ship, has none: the test asserts that nothing is cached and every build
-//! opens every DLL, and claims no speed-up. It claims nothing of a project
-//! of another shape.
+//! the dotnet root, met with the reference set, and every one of the
+//! reference set under an `<id>/<version>` of a package folder that holds a
+//! commit marker. Over such a project the cold build writes one entry per
+//! such DLL and reads every DLL; the warm build reads exactly the others
+//! and rewrites no entry, and produces the same-sized env, faster where it
+//! served any; and probed one DLL at a time, the entries serve exactly
+//! those. It claims nothing of a project of another shape.
 //!
 //! `#[ignore]`d; drive with `MEASURE_FSPROJ=/abs/path/to/restored.fsproj
 //! cargo test --release -p borzoi --test all assembly_cache_project_e2e:: --
@@ -49,12 +47,12 @@
 #![cfg(unix)]
 
 use borzoi::observed::Unobserved;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
-use borzoi::assembly_cache::AssemblyCache;
+use borzoi::assembly_cache::{AssemblyCache, DoubtedDlls};
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::{DllCache, SemanticState, build_env_from_dll_paths};
 use borzoi_assembly::Entity;
@@ -151,32 +149,45 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
     assert_no_racy_stamp(&dlls);
     let (len_warm, warm_ms, warm_opens, _, _) = build_env_len(&project, &cache_dir);
     let dotnet_root = dotnet_root.expect("precondition: the project resolved a dotnet root");
-    assert_no_package_folder_overlaps(&project, &dotnet_root);
-    // The DLLs the cache may serve, found on disk: the reference packs'.
+    let folders = package_folders_apart(&project, &dotnet_root);
+    // The DLLs the cache may serve, found on disk: the reference packs' and
+    // the committed packages'.
     let on_disk = pack_dlls(&dotnet_root);
-    let expected: HashSet<&PathBuf> = dlls.iter().filter(|dll| on_disk.contains(*dll)).collect();
-    let packs = expected.len();
+    let packages: HashMap<&PathBuf, PathBuf> = dlls
+        .iter()
+        .filter_map(|dll| Some((dll, committed_version(dll, &folders)?)))
+        .collect();
+    let expected: HashSet<&PathBuf> = dlls
+        .iter()
+        .filter(|dll| on_disk.contains(*dll) || packages.contains_key(dll))
+        .collect();
+    let installed = expected.len();
+    assert_no_racy_stamp(
+        &packages
+            .values()
+            .map(|version| version.join(".nupkg.metadata"))
+            .collect::<Vec<_>>(),
+    );
 
     println!(
         "{}: env types cold={len_cold} warm={len_warm} | DLLs {} opened cold={cold_opens} \
-         warm={warm_opens} | entries {} | build cold {cold_ms:.1}ms → warm {warm_ms:.1}ms | {:.1}x",
+         warm={warm_opens} | entries {} ({} packages') | build cold {cold_ms:.1}ms → warm {warm_ms:.1}ms | {:.1}x",
         project.display(),
         dlls.len(),
         written.len(),
+        packages.len(),
         cold_ms / warm_ms.max(0.001),
     );
     assert_eq!(len_cold, len_warm, "warm env differs in size from cold");
     assert!(len_cold > 0, "empty env — project not restored?");
     // Every DLL of the reference set in a reference pack under the dotnet
-    // root is installed contents, so each has an entry, and the warm build
+    // root or in a committed package version has an entry, and the warm build
     // serves each from it, rewriting nothing; any other DLL has none, and is
-    // opened by every build. A project whose reference pack is a package (a
-    // target framework the SDK does not ship) reads no DLL under the dotnet
-    // root, so nothing is cached and the warm build is no faster.
+    // read by every build.
     assert_eq!(
         written.len(),
-        packs,
-        "the cold build wrote an entry for other than every pack DLL: {dlls:#?}"
+        installed,
+        "the cold build wrote an entry for other than every installed DLL: {dlls:#?}"
     );
     assert_eq!(
         cold_opens,
@@ -185,8 +196,8 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
     );
     assert_eq!(
         warm_opens,
-        (dlls.len() - packs) as u64,
-        "a warm build opens exactly the DLLs outside the reference packs"
+        (dlls.len() - installed) as u64,
+        "a warm build reads exactly the DLLs not installed"
     );
     assert_eq!(
         entries(&cache_dir),
@@ -206,9 +217,10 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
             let observer = Unobserved::Harness.dated_observer();
             build_env_from_dll_paths(
                 std::iter::once(dll.as_path()),
-                DllCache::Installed {
+                DllCache::Used {
                     cache: &probe,
                     installed: &installed,
+                    doubted: &DoubtedDlls::default(),
                 },
                 &observer,
             );
@@ -217,9 +229,9 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
         .collect();
     assert_eq!(
         served, expected,
-        "the entries serve other DLLs than the reference packs'"
+        "the entries serve other DLLs than the installed ones"
     );
-    if packs > 0 {
+    if installed > 0 {
         assert!(
             warm_ms < cold_ms,
             "warm build ({warm_ms:.1}ms) should beat cold ({cold_ms:.1}ms)"
@@ -283,32 +295,54 @@ fn pack_dlls(dotnet_root: &Path) -> HashSet<PathBuf> {
     out
 }
 
-/// The measurement's precondition on the package folders `project`'s
-/// assets file names: none lies inside the dotnet root or holds it, so the
-/// packs found on disk are the DLLs the cache may serve.
-fn assert_no_package_folder_overlaps(project: &Path, dotnet_root: &Path) {
+/// The package folders `project`'s assets file names, under the
+/// measurement's precondition on them: they and the dotnet root all lie
+/// apart, none inside another, so the DLLs found on disk are those the cache
+/// may serve.
+fn package_folders_apart(project: &Path, dotnet_root: &Path) -> Vec<PathBuf> {
     let assets = project.parent().unwrap().join("obj/project.assets.json");
     let text = crate::common::host_fs::read_to_string(&assets)
         .unwrap_or_else(|e| panic!("precondition: {} is readable: {e}", assets.display()));
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
-    let folders = json["packageFolders"]
+    let folders: Vec<PathBuf> = json["packageFolders"]
         .as_object()
-        .expect("precondition: the assets file names its package folders");
+        .expect("precondition: the assets file names its package folders")
+        .keys()
+        .map(|folder| borzoi::paths::lexically_normalize(Path::new(folder)))
+        .collect();
     let key = |path: &Path| {
         borzoi::paths::path_dedup_key(&borzoi::paths::lexically_normalize(path))
             .as_path()
             .to_path_buf()
     };
-    let root = key(dotnet_root);
-    for folder in folders.keys() {
-        let folder = key(Path::new(folder));
-        assert!(
-            !folder.starts_with(&root) && !root.starts_with(&folder),
-            "precondition: the package folder {} overlaps the dotnet root {}",
-            folder.display(),
-            root.display()
-        );
+    let roots: Vec<PathBuf> = folders
+        .iter()
+        .map(PathBuf::as_path)
+        .chain([dotnet_root])
+        .map(key)
+        .collect();
+    for (i, a) in roots.iter().enumerate() {
+        for (j, b) in roots.iter().enumerate() {
+            assert!(
+                i == j || !a.starts_with(b),
+                "precondition: {} lies in {}",
+                a.display(),
+                b.display()
+            );
+        }
     }
+    folders
+}
+
+/// The `<id>/<version>` directory of one of `folders` that `dll` lies in,
+/// where it holds a commit marker.
+fn committed_version(dll: &Path, folders: &[PathBuf]) -> Option<PathBuf> {
+    let folder = folders.iter().find(|folder| dll.starts_with(folder))?;
+    let mut below = dll.strip_prefix(folder).unwrap().components();
+    let version = folder.join(below.next()?).join(below.next()?);
+    crate::common::host_fs::metadata(version.join(".nupkg.metadata"))
+        .is_ok_and(|marker| marker.is_file())
+        .then_some(version)
 }
 
 /// The cache's entry files under `dir`, each with its inode and mtime: a
@@ -362,9 +396,10 @@ fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>,
     let installed: HashSet<PathBuf> = dlls.iter().cloned().collect();
     let (env, kept) = build_env_from_dll_paths(
         dlls.iter().map(PathBuf::as_path),
-        DllCache::Installed {
+        DllCache::Used {
             cache,
             installed: &installed,
+            doubted: &DoubtedDlls::default(),
         },
         &observer,
     );

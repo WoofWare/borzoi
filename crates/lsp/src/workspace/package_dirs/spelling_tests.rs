@@ -2,7 +2,8 @@
 //! the path is spelt and whatever links it goes through, and is one whose
 //! contents the rule for every other read would trust too
 //! ([`partition_reads`](super::super::partition_reads), by the commit marker);
-//! or it is not read through a handle.
+//! or it is not read through a handle. One opened through a handle and served
+//! from the assembly cache instead is recorded as that same read.
 //!
 //! One DLL, `<tree>/nuget/foo/1.0.0-rc/lib/F.dll`. Every hostile spelling
 //! ([`borzoi_oracle_harness::hostile::spelling`]) is written at each
@@ -25,6 +26,8 @@ use super::tests::{now, settle};
 use super::*;
 use borzoi_msbuild::observed::Read;
 
+use crate::assembly_cache::{AssemblyCache, ComputedFrom, Served, SettledStamp};
+use crate::dated_reads::{DatedReads, ReadsBegan};
 use crate::observed::host_fs;
 use crate::semantic::ProjectId;
 
@@ -172,6 +175,36 @@ fn lay(root: &Path, layout: &Layout, marker: Marker) -> PathBuf {
     tree
 }
 
+/// What is recorded of `dll`, opened through `dirs` again and served from
+/// `cache` the entry of `read`, an earlier read of it: `None` where it is not
+/// served so.
+fn cached_read(
+    cache: &AssemblyCache,
+    dirs: &PackageDirs,
+    dll: &Path,
+    (bytes, digest): &(Vec<u8>, u128),
+    began: ReadsBegan,
+) -> Option<DatedReads> {
+    let observer = began.observer();
+    let mut reader = dirs.reader();
+    let opened = reader.open(dll, observer.observer())?;
+    let stamp = SettledStamp::of(opened.stamp())?;
+    cache.populate(dll, || {
+        Some(ComputedFrom {
+            value: bytes.clone(),
+            stamp: *opened.stamp(),
+            digest: *digest,
+        })
+    });
+    let Served::Cached { value, digest } =
+        cache.get_or_populate(dll, stamp, || None::<ComputedFrom<Vec<u8>>>)?
+    else {
+        return None;
+    };
+    opened.record_cached_read(digest);
+    (value == *bytes && reader.finish().holds(dll)).then(|| observer.finish().0)
+}
+
 /// Every spelling at every cut over every layout: a read through a handle
 /// gives the bytes and records the stamp that a read of the path does, or it
 /// is refused; what is trusted, an env's checks being made of the read, the
@@ -209,6 +242,8 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
     // failure hides no other.
     let mut failures: BTreeMap<_, Vec<String>> = BTreeMap::new();
     let mut refused_by_the_kernel = 0;
+    let cache = AssemblyCache::at(root.join("cache"));
+    let mut served = 0;
     // What the checks trust and what the marker rule does, of the reads that
     // got the DLL.
     let mut trusts: BTreeMap<(Marker, bool, bool), usize> = BTreeMap::new();
@@ -237,6 +272,10 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                 let mut reader = dirs.reader();
                 let through = reader.read(&dll, observer.observer());
                 let through = through.map(|read| (read, observer.finish().0));
+                let cached = through.as_ref().and_then(|(read, _)| {
+                    served += 1;
+                    cached_read(&cache, &dirs, &dll, read, began)
+                });
                 let observer = began.observer();
                 let by_path = msbuild_observed::read_stamped_whole(observer.observer(), &dll).ok();
                 let recorded = observer.finish().0;
@@ -297,7 +336,9 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                     });
                 refused_by_the_kernel += usize::from(ordinary && by_path.is_none());
                 let shown: String = dll.to_string_lossy().chars().take(200).collect();
-                let wrong = if through.is_some() && by_path.is_none() {
+                let wrong = if cached != through.as_ref().map(|(_, reads)| reads.clone()) {
+                    "not recorded as the read it stands for where served from the cache"
+                } else if through.is_some() && by_path.is_none() {
                     "read through a handle, and not by its path"
                 } else if through.is_some() && through != by_path {
                     "not read through a handle as by its path"
@@ -357,6 +398,7 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
             "{marker:?}: {trusts:?}"
         );
     }
+    assert!(served > 1000, "{served} DLLs served from the cache");
     assert!(
         refused_by_the_kernel > 0,
         "no layout has more links than the kernel follows"
