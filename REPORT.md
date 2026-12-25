@@ -1,5 +1,76 @@
 # Port report: #1151 (runs of PackageReference Updates graded)
 
+**Round 2 (after the coordinator's review) is first below; round 1's report follows unchanged, except that its commit `bf24a73` is superseded.**
+
+## Round 2: the two review gaps
+
+- Ported commit: `90c8842628ddf1c46a98c9e417650c9445e0ebf3` on `claude/runs-of-updates-graded-1151`. It starts from the coordinator's `90902c9b7` (its message and its `value()` comment fix), rebased onto `origin/main` at `a447db0` without conflict, then amended. It is one commit.
+- Result: both gaps are closed and every check below passes. The new comparison of escaped spellings found no product fault: every claimed spelling matches MSBuild's in both evaluations, and the pinned manifest did not move.
+
+### Gap 1: the hazard check on a captured `Include`
+
+- **What changed:** new test `a_hazardous_identity_withdraws_the_package_set` (pure Rust, empty environment).
+  - It covers the eight corners the deleted harness expected to decline: `WITHDRAWN_CORNERS = 6..14` in `corners()`. These are an `Update` spelt `./Alpha`, `Alpha%20`, `Alpha.`, `.\Alpha` or with a non-ASCII case, the repeated `Alpha;Alpha`, and plain `Update`s after `Include="./Alpha"` and `Include="Sub/../Alpha"`.
+  - For each it asserts that the probe's `PackageReference` read is `tainted`. That flag is `!package_references_uncertain`, the flag the deleted harness checked.
+  - It also asserts that each of those corners still holds a hazard identity or a repeated fragment, so an edit to `corners()` that shifts the range fails loudly rather than silently testing other cases.
+- **The coordinator's mutation (delete the captured-Include arm of `has_hazard`) survives, and on today's `main` it is equivalent.**
+  - `resolve_dependency_identity_sources` (`item_pass.rs`) calls `note_identity_outside_package_id_shape` on every identity of every `Include` and `Update` it resolves, whether a literal fragment or an `@(…)` item. That function marks the set uncertain, through the same `note_package_uncertain`, for any identity outside `is_package_id_shape`, the same predicate `has_hazard` uses.
+  - The flag is cleared later only when no cause is left; the CPM pass removes only version causes.
+  - So a hazardous `Include` has already withdrawn the set when it is captured. Checked: `<PackageReference Include="./Alpha" Version="1.0.0" />` alone, with no `Update`, gives `package_references_uncertain = true` with cause `UnevaluableIdentity { value: "./Alpha" }`.
+  - The deleted harness checked only that flag, so it could not have caught this mutation on today's `main` either. Only the list of causes changes: one `UnevaluableIdentity` fewer.
+- **What the new test does catch:**
+  - Making `note_identity_outside_package_id_shape` a no-op alone: **survives**, because both arms of `has_hazard` still withdraw the set.
+  - Making it a no-op **and** deleting the captured-Include arm: **caught**, by `a_hazardous_identity_withdraws_the_package_set` alone ("the walk does not withdraw the package set of" the `Include="./Alpha"` corner). The other four tests pass under that mutation, because the probe's `spelled_as_written` keeps the list `not exact`. So the new assertion watches the captured-Include guard where nothing else does.
+  - The two guards are redundant with each other on `main`. A reviewer may want one removed, or an `equivalent.tsv`-style note; I did neither (product change, out of scope).
+
+### Gap 2: escaped identities are compared
+
+- **Oracle (`tools/msbuild-condition-oracle/Program.fs`):** the design-time `itemsMeta` now reports `Project.GetEvaluatedItemIncludeEscaped item` where it reported null. The op's doc says so. The build side already reported `EvaluatedIncludeEscaped`.
+- **Wrapper (`tests/all/common/mod.rs`):**
+  - `items_meta_design_time` (which dropped the spelling and asserted it null) is gone.
+  - `items_meta_spelled` and the new `items_meta_spelled_design_time` share one `items_meta_request(…, design_time)`, which sends `"designTime": <bool>`. The oracle reads only `true` as design-time.
+  - `items_meta` is unchanged for its other callers.
+- **Test:** `grade` takes `OracleItem`s and, for each row whose `escaped_identity` the probe claims, asserts it equals MSBuild's `escaped`, in both modes. This is as `fsproj_generic_items_generative_diff` does.
+- **Showing the `designTime` flag is taken:** new test `the_oracle_takes_the_design_time_flag`. The project has `<Helper Include="a%2Eb" />`, plus `<Helper Include="c" Condition="(" />` under a group gate `'x' == 'y'`. A build gives `[("a.b", "a%2Eb")]`, and a design-time evaluation rejects, because it reads the gated item's illegal condition.
+
+### Mutations (round 2)
+
+| Mutation | Result |
+|---|---|
+| m1: delete the captured-Include arm of `has_hazard` | **survives** (equivalent on `main`, see above) |
+| m1b: `note_identity_outside_package_id_shape` a no-op | survives (the arms of `has_hazard` cover it) |
+| m1c: m1b + m1 | **caught** by `a_hazardous_identity_withdraws_the_package_set` only |
+| m2: oracle, build mode reports `EvaluatedInclude` as the escaped spelling | caught: `exact_lists_match_msbuild_in_both_evaluations` (`Helper: item "Alpha " is spelt "Alpha%20", by MSBuild "Alpha "`) and `the_oracle_takes_the_design_time_flag` |
+| m3: oracle, design-time mode reports `EvaluatedInclude` as the escaped spelling | caught: `exact_lists_match_msbuild_in_both_evaluations`, same message (only the design-time comparison can see it) |
+| m4: the probe claims the decoded identity as its escaped spelling | caught: `exact_lists_match_msbuild_in_both_evaluations` (`… is spelt "Alpha ", by MSBuild "Alpha%20"`) |
+| m5: oracle ignores `"designTime": true` | caught: `the_oracle_takes_the_design_time_flag` |
+
+Each mutation was applied by a script that restored the file after its run; the tree was clean before the gate.
+
+### Commands (round 2; all under `nix develop --command`, tests under `setpriv --bounding-set=-dac_override,-dac_read_search`)
+
+| Command | Result |
+|---|---|
+| `cargo fmt --check` | pass |
+| `cargo test -p borzoi-msbuild --test all -- fsproj_item_update_generative_diff:: fsproj_generic_items_generative_diff:: computed_metadata_diff:: condition_diff:: fsproj_packageref_generative_diff:: fsproj_project_reference_read_diff:: fsproj_property_table_diff:: path_fixup_expansion_diff:: all_case_groups_are_declared` (the new group, every other group that calls `itemsMeta`, and the declared-groups check) | pass: 81 passed, 8 ignored, 0 failed |
+| `cargo test -p borzoi-oracle-harness` | pass |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | pass |
+| `cargo clippy -p borzoi-msbuild --lib -- -D warnings` | pass |
+| `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi-msbuild -p borzoi-oracle-harness` | pass |
+| `RUSTDOCFLAGS="-D warnings" cargo doc -p borzoi-msbuild --no-deps --document-private-items` | pass |
+| `bash tools/ci/corpus-sweeps.sh msbuild` | pass |
+| the new group alone, before the mutations | pass (5 tests) |
+
+Not rerun in round 2: the whole `borzoi-msbuild` suite (round 1 ran it). Round 2 changes only the `itemsMeta` op and its wrapper, whose callers are all in the groups above, plus the new test file.
+
+### Commit message
+
+I kept the coordinator's message and replaced its `designTime` paragraph, which no longer held. The new text says the escaped spelling is reported in both evaluations and compared where claimed, and how the flag is shown to be taken. I added a paragraph on the withdrawn corners. The trailer stays as the coordinator wrote it (`Claude Opus 5.6`).
+
+---
+
+# Round 1
+
 - Source commit: `f65782db0` on `origin/claude/night/train-msbuild` (`8ab341a5e` ignored as superseded).
 - Ported commit: `bf24a7322345b9dcc2ff3e6820a2e2e6ac266b2f` on `claude/runs-of-updates-graded-1151`, one commit on top of `origin/main` at `4358708`.
 - Status: ported. All checks below pass. The pinned manifest moved by 12 lines, every one traced to a `main` change (fe97f7e, #1779). No product fault found.
