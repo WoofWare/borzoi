@@ -1341,6 +1341,11 @@ pub enum DeclRefusal {
     /// A type implements this generic interface at two types, which F# takes
     /// from 5.0 (FS3350).
     InterfaceAtTwoTypes(LongIdent),
+    /// Two parameters of an abstract slot have this name (FS3550).
+    DuplicateParameter(Ident),
+    /// This parameter is optional, in an abstract slot that takes its arguments
+    /// in two groups or more (FS0440).
+    OptionalInCurried(Ident),
     /// A union case is named `Tags`, the name of the type F# generates for
     /// the cases' tags (FS1219).
     CaseNamedTags,
@@ -1668,15 +1673,10 @@ impl<V: Version> TypeExtension<V> {
     }
 }
 
-/// An abstract slot, `abstract M : a * b -> c -> t`.
+/// An abstract slot, `abstract M : x : a * ?y : b -> t`.
 ///
-/// `params` is its curried groups of arguments. With none the slot is a
-/// property, and with any a method; one group of `unit` alone is no argument.
-///
-/// How the arguments are grouped is part of what a slot compiles to, and
-/// [`Type`] does not say it: `a * b -> t` takes two arguments, `(a * b) -> t`
-/// one, `a -> b -> t` two in turn and `a -> (b -> t)` one, for a function. So
-/// `ty`, what the slot gives, is a function only if it is one the slot gives.
+/// `ty` is what the slot gives, a function only if it is one the slot gives:
+/// `a -> (b -> t)` takes one argument, and `a -> b -> t` two in turn.
 ///
 /// The tree checks neither the name, which F# reports if it refuses it beside
 /// another slot's, nor the types.
@@ -1684,8 +1684,65 @@ impl<V: Version> TypeExtension<V> {
 pub struct AbstractSlot<V: Version> {
     pub attributes: Vec<Attribute<V>>,
     pub name: Ident,
-    pub params: Vec<Vec1<Type>>,
+    pub params: SlotParams<V>,
     pub ty: Type,
+}
+
+/// A slot's parameters: curried groups, each a list of them. With none the slot
+/// is a property, and with any a method; one group of `unit` alone is no
+/// argument.
+///
+/// How they are grouped is part of what a slot compiles to, and [`Type`] does
+/// not say it: `a * b -> t` takes two arguments and `(a * b) -> t` one.
+///
+/// F# refuses a name two of them have (FS3550), and an optional one in a slot of
+/// two groups or more (FS0440).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotParams<V: Version>(Vec<Vec1<SlotParam<V>>>);
+
+impl<V: Version> SlotParams<V> {
+    /// `groups`, or why F#'s checker refuses them.
+    pub fn new(groups: Vec<Vec1<SlotParam<V>>>) -> Result<Self, DeclRefusal> {
+        let labels = || {
+            let params = groups.iter().flat_map(|group| group.as_slice());
+            params.filter_map(|param| param.label.as_ref())
+        };
+        if let Some(name) = first_duplicate(labels().map(|label| &label.name)) {
+            return Err(DeclRefusal::DuplicateParameter(name.clone()));
+        }
+        if let (2.., Some(label)) = (groups.len(), labels().find(|label| label.is_optional)) {
+            return Err(DeclRefusal::OptionalInCurried(label.name.clone()));
+        }
+        Ok(SlotParams(groups))
+    }
+
+    /// No parameters: a property's.
+    pub fn none() -> Self {
+        SlotParams(Vec::new())
+    }
+
+    pub fn groups(&self) -> &[Vec1<SlotParam<V>>] {
+        &self.0
+    }
+}
+
+/// A parameter of an abstract slot, `int` or `[<A>] ?x : int`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotParam<V: Version> {
+    pub label: Option<ParamLabel<V>>,
+    pub ty: Type,
+}
+
+/// What a slot calls a parameter, `[<A>] ?x`. Only one with a name has
+/// attributes, as F# refuses them of one without (FS0640), or is optional.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParamLabel<V: Version> {
+    /// The tree does not check them: F# reports each it refuses on a parameter.
+    pub attributes: Vec<Attribute<V>>,
+    /// Whether a call may leave it out, `?x`. The parameter's type is that of the
+    /// value it is given, which F# makes an option of.
+    pub is_optional: bool,
+    pub name: Ident,
 }
 
 /// A member of a type.

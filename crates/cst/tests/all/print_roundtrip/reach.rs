@@ -246,6 +246,12 @@ fn decls_nodes<'a, V: Version>(decls: &'a [ModuleDecl<V>], in_rec: bool, f: Visi
                         TypeRepr::Slots(slots) => {
                             for slot in slots.as_slice() {
                                 attributes_nodes(&slot.attributes, f);
+                                let params = slot.params.groups().iter();
+                                for param in params.flat_map(|group| group.as_slice()) {
+                                    if let Some(label) = &param.label {
+                                        attributes_nodes(&label.attributes, f);
+                                    }
+                                }
                             }
                         }
                         TypeRepr::Abbrev(_) | TypeRepr::Union { .. } => {}

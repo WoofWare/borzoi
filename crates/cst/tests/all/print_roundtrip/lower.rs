@@ -31,9 +31,9 @@ use borzoi_print::tree::{
     InterfaceImpl, InterfaceType, LetBang, LetBindings, LinearPat, ListBody, ListComp,
     LocalBindings, MatchClause, Member, MemberDefn, MemberParams, ModuleBindings, ModuleBody,
     ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup,
-    Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections, SelfId, Stmt, StmtExpr, Type,
-    TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang,
-    UseBinding, UseName,
+    ParamLabel, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections, SelfId, SlotParam,
+    SlotParams, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr,
+    UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -896,27 +896,30 @@ fn abstract_slot<V: Version>(m: &NormalisedMember) -> L<AbstractSlot<V>> {
         params.push(slot_group(arg)?);
         rest = ret;
     }
+    if let NormalisedType::SignatureParameter { .. } = rest {
+        return decline("abstract slot: named or attributed result");
+    }
     Ok(AbstractSlot {
         attributes: attributes_of(attributes)?,
         name,
-        params,
+        params: SlotParams::new(params).map_err(refused)?,
         ty: slot_type(rest)?,
     })
 }
 
 /// One group of a slot's arguments.
-fn slot_group(t: &NormalisedType) -> L<Vec1<Type>> {
+fn slot_group<V: Version>(t: &NormalisedType) -> L<Vec1<SlotParam<V>>> {
     let NormalisedType::Tuple {
         is_struct: false,
         path,
     } = t
     else {
-        return Ok(Vec1::new(slot_type(t)?, Vec::new()));
+        return Ok(Vec1::new(slot_param(t)?, Vec::new()));
     };
     let mut args = Vec::new();
     for (i, segment) in path.iter().enumerate() {
         match (i % 2, segment) {
-            (0, NormalisedTupleSegment::Type(t)) => args.push(slot_type(t)?),
+            (0, NormalisedTupleSegment::Type(t)) => args.push(slot_param(t)?),
             (1, NormalisedTupleSegment::Star) => {}
             _ => return decline("type: measure tuple"),
         }
@@ -924,12 +927,37 @@ fn slot_group(t: &NormalisedType) -> L<Vec1<Type>> {
     Vec1::from_vec(args).ok_or(Decline("type: tuple arity"))
 }
 
+/// One of a slot's arguments.
+fn slot_param<V: Version>(t: &NormalisedType) -> L<SlotParam<V>> {
+    let NormalisedType::SignatureParameter {
+        attributes,
+        is_optional,
+        id,
+        used_type,
+    } = t
+    else {
+        return Ok(SlotParam {
+            label: None,
+            ty: slot_type(t)?,
+        });
+    };
+    // F# refuses the attributes of one with no name (FS0640).
+    let Some(id) = id else {
+        return decline("abstract slot: attributed parameter with no name");
+    };
+    Ok(SlotParam {
+        label: Some(ParamLabel {
+            attributes: attributes_of(attributes)?,
+            is_optional: *is_optional,
+            name: ident(id)?,
+        }),
+        ty: slot_type(used_type)?,
+    })
+}
+
 /// The type of a slot's argument, or of what it gives.
 fn slot_type(t: &NormalisedType) -> L<Type> {
     match t {
-        NormalisedType::SignatureParameter { .. } => {
-            decline("abstract slot: named, optional or attributed parameter")
-        }
         NormalisedType::WithGlobalConstraints { .. } => decline("abstract slot: constraints"),
         t => ty(t),
     }
@@ -972,6 +1000,8 @@ fn refused(r: DeclRefusal) -> Decline {
         DeclRefusal::DuplicateCase(_) => "type: a union case twice",
         DeclRefusal::DuplicateInterface(_) => "type: an interface twice",
         DeclRefusal::InterfaceAtTwoTypes(_) => "type: an interface at two types",
+        DeclRefusal::DuplicateParameter(_) => "abstract slot: a parameter's name twice",
+        DeclRefusal::OptionalInCurried(_) => "abstract slot: an optional parameter among groups",
         DeclRefusal::CaseNamedTags => "type: a union case named Tags",
         DeclRefusal::FieldNamedAsGenerated(_) => "type: a field named as an unnamed one",
         DeclRefusal::AnonymousType => "type: `_` in a declaration",

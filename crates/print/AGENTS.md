@@ -91,14 +91,17 @@ member on a line of its own, as F# separates two by layout alone and refuses an
 attribute on one that follows the `with`. One of a class, of several interfaces, or
 with a binding for a member is declined. `print_roundtrip::objects` holds it to FCS as
 `interfaces` holds a type's, with what may stand before and after it.
-An abstract slot's arguments are grouped too (`tree::AbstractSlot`), by the
-parentheses in its type, and the tree checks neither its name nor its types, as
-F# reports what it refuses of either. `print_roundtrip::slots` holds a type of
-slots alone to FCS: a table of slot types to the method or property F# compiles
-each to; every small type, with parentheses at any position, and a list of
-programs that declare and call such types, to the check-level
-comparison; and every slot one or two spellings away from a plain one, as a
-member's head is held (`print_roundtrip::head`, which both share).
+An abstract slot's parameters are grouped too (`tree::SlotParams`), by the
+parentheses in its type. Each may have a name, and one with a name may have
+attributes and be optional (`?x`); F# refuses attributes with no name, a name twice
+in one slot, and an optional parameter among curried ones, and so does the tree. It
+checks neither the slot's name nor its types, as F# reports what it refuses of either.
+`print_roundtrip::slots` holds a type of slots alone to FCS: a table of slot types to
+the method or property F# compiles each to; every small type, with parentheses at any
+position, and a list of programs that declare, call and implement such types, to the
+check-level comparison; every slot, and every parameter of one, one or two spellings
+away from a plain one, as a member's head is held (`print_roundtrip::head`, which both
+share); and what the tree refuses of the parameters to the checker at every version.
 A record field's attributes are held by a closed list of what may stand before a
 field's name (`print_roundtrip::record_fields`), at the first and the last of a
 record's fields: which field each is on, and the check-level comparison below.

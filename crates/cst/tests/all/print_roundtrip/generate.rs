@@ -19,9 +19,10 @@ use borzoi_print::tree::{
     Float32, Float64, ForDirection, ForSource, ImplFile, InstanceMember, InterfaceImpl,
     InterfaceType, LetBang, LetBindings, LinearPat, ListBody, ListComp, LocalBindings, MatchClause,
     Member, MemberDefn, MemberParams, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls,
-    NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup, Params, Pat, Range, RecDecls,
-    RecordField, Sections, SelfId, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension,
-    TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup, ParamLabel, Params, Pat,
+    Range, RecDecls, RecordField, Sections, SelfId, SlotParam, SlotParams, Stmt, StmtExpr, Type,
+    TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang,
+    UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -1022,15 +1023,32 @@ fn type_extension<V: Version>() -> BoxedStrategy<TypeExtension<V>> {
         .boxed()
 }
 
+/// A slot's parameters, up to three groups of up to three.
+fn slot_params<V: Version>() -> BoxedStrategy<SlotParams<V>> {
+    let label = (attributes(expr()), any::<bool>(), ident());
+    let group = prop::collection::vec((prop::option::of(label), ty()), 1..=3);
+    prop::collection::vec(group, 0..=3)
+        .prop_filter_map("a parameter's name twice", |groups| {
+            // F# refuses an optional one in a slot of several groups.
+            let one_group = groups.len() == 1;
+            let param = |(label, ty): (Option<_>, _)| SlotParam {
+                label: label.map(|(attributes, is_optional, name)| ParamLabel {
+                    attributes,
+                    is_optional: is_optional && one_group,
+                    name,
+                }),
+                ty,
+            };
+            let groups = groups.into_iter().map(|group| {
+                Vec1::from_vec(group.into_iter().map(param).collect()).expect("non-empty")
+            });
+            SlotParams::new(groups.collect()).ok()
+        })
+        .boxed()
+}
+
 fn abstract_slot<V: Version>() -> BoxedStrategy<AbstractSlot<V>> {
-    let group = prop::collection::vec(ty(), 1..=3)
-        .prop_map(|args| Vec1::from_vec(args).expect("non-empty"));
-    (
-        attributes(expr()),
-        ident(),
-        prop::collection::vec(group, 0..=3),
-        ty(),
-    )
+    (attributes(expr()), ident(), slot_params(), ty())
         .prop_map(|(attributes, name, params, ty)| AbstractSlot {
             attributes,
             name,
