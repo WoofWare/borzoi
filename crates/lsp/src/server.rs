@@ -2494,6 +2494,7 @@ pub(crate) fn grouped_for_uri_linked(
                 workspace.env(),
                 &build_properties,
                 reads.began(),
+                workspace.import_documents(),
             );
             let mut diagnostics = buffer.diagnostics;
             reads.absorb((buffer.reads, Default::default()));
