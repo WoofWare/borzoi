@@ -71,6 +71,9 @@ const EVERY_CONSTRUCT: &str = r#"<Project Sdk="Microsoft.NET.Sdk" DefaultTargets
     <CallTarget Targets="Y" />
     <OnError ExecuteTargets="Z" />
   </Target>
+  <Target Name="AddImplicitDefineConstants" AfterTargets="PrepareForBuild">
+    <PropertyGroup><DefineConstants><In>d</In></DefineConstants></PropertyGroup>
+  </Target>
   <ProjectExtensions><VisualStudio><Any><Xml>here</Xml></Any></VisualStudio></ProjectExtensions>
 </Project>
 "#;

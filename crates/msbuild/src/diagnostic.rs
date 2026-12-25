@@ -592,6 +592,31 @@ pub enum DefineConstantsUncertaintyCauseKind {
     /// SDK's targets then take `TRACE` out of the list before the compile, and
     /// may rewrite the rest of it.
     DiagnosticTracingDisabled,
+    /// The targets by which the SDK adds the framework's symbols to the list
+    /// (`NET8_0_OR_GREATER`) are not ones whose work is modelled: another
+    /// release's, or replaced.
+    DefineTargetsUnread,
+    /// A document outside the SDK names `name`, a target, property or item
+    /// type of those targets, where the build would act on it.
+    DefineInputInTarget { name: String },
+}
+
+/// Why the symbols the SDK's targets add for the framework (`NET8_0`,
+/// `NET8_0_OR_GREATER`) are not known. Those targets only add to the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrameworkDefinesUnknown {
+    /// The project targets a platform (`net8.0-windows`), whose symbols are not
+    /// modelled.
+    TargetPlatform,
+    /// The SDK is one before SDK 10, whose symbols are not modelled.
+    OlderSdk,
+    /// The project may start the compile, or another of the SDK's targets,
+    /// before the SDK does, so whether they are in the list the compiler is
+    /// handed is not known.
+    CompileOrder,
+    /// The value of `name`, a property or an item type, is one the walk does
+    /// not vouch for, or not of a shape whose symbols are modelled.
+    Input { name: String },
 }
 
 /// One concrete reason the captured package/framework reference set is not
