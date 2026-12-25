@@ -445,6 +445,21 @@ impl<'src> Parser<'src> {
         allow_typed: bool,
         body: SeqBody,
     ) -> u32 {
+        // A separator follows an expression (`sequentialExpr: declExpr seps
+        // sequentialExpr`, pars.fsy), so where the first one is missing the
+        // separator is not this sequence's: FCS's parser errors on it and pops
+        // out to a production that recovers, and what encloses that takes it.
+        if count == 0 && self.at_statement_separator() {
+            return 0;
+        }
+        // The first statement stops at a prefix operator with no operand, which
+        // no production recovers: the error is the whole of a `let`'s body
+        // (`hardwhiteLetBindings error`), and a separator after it is the
+        // enclosing sequence's (`let v = a⏎&&⏎;⏎let b = 1`, whose `&&` at the
+        // `let`'s column starts the body).
+        if body == SeqBody::Bare && self.missing_prefix_operand == Some(self.filtered.pos()) {
+            return count;
+        }
         // Count of `then` RHS offside blocks opened (see the `Virtual::Then`
         // separator arm); their matching `OBLOCKEND`s are drained after the loop.
         let mut then_blocks = 0u32;
@@ -613,6 +628,17 @@ impl<'src> Parser<'src> {
         count
     }
 
+    /// Whether the cursor is at one of FCS's `seps`: an `OBLOCKSEP` or a `;`.
+    fn at_statement_separator(&self) -> bool {
+        matches!(
+            self.peek(),
+            Some((
+                Ok(FilteredToken::Virtual(Virtual::BlockSep) | FilteredToken::Raw(Token::Semi)),
+                _
+            ))
+        )
+    }
+
     /// `true` when a real `: T` annotation colon is the immediate next token —
     /// the discriminator for the `typedSequentialExpr: sequentialExpr COLON typ`
     /// body wrap and the `YIELD declExpr COLON typ` yield wrap.
@@ -713,9 +739,21 @@ impl<'src> Parser<'src> {
         // offside block (`has_block == false`, the single-line `then`/`else`
         // form) no `BlockSep` follows, so the gatherer parses exactly one
         // statement — equivalent to the former single-expression path.
-        self.parse_seq_block_body(&format!("expected expression after `{branch}`"));
+        let statements =
+            self.parse_seq_block_body(&format!("expected expression after `{branch}`"));
 
         if !has_block {
+            return;
+        }
+
+        // A block that opens on a separator holds no expression. Neither
+        // `typedSequentialExprBlock` nor `declExprBlock` has an error production
+        // after its `OBLOCKBEGIN`, so FCS's parser gives the block up, and the
+        // separator goes to the sequence or the module around it. (A token that
+        // nothing around it takes is discarded instead, as the drain below
+        // does.) The lex filter opens the block at whatever token comes next,
+        // so `a && lazy⏎;⏎let b = 1` has the rest of the file inside it.
+        if statements == 0 && self.at_statement_separator() {
             return;
         }
 

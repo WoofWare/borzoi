@@ -392,7 +392,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Directives/dummy2.fsx@87 token	outside-damage 1/1/1
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Directives/multiple_nowarn02.fsx@115 token	divergent 0/0/3 beyond-fcs:2 at:module[0]/Attributes@113
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/IdentifiersAndKeywords/E_QuotedTypeModuleNames01.fs@3051 token	outside-damage 18/18/19 beyond-fcs:2
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/ByteString02.fs@147 token	divergent 1/8/11 beyond-fcs:1 at:module[0]/Expr@149,module[0]/Expr@155,module[0]/Expr@161,module[0]/Expr@167,module[0]/Expr@173,module[0]/Expr@179,module[0]/Expr@185,module[0]/Expr@191
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/ByteString02.fs@147 token	outside-damage 8/8/11 beyond-fcs:1
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/CharLiterals03.fs@113 token	exact 5/5/6
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/UnicodeString01.fs@161 token	exact 8/8/9
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/SymbolicKeywords/GreaterThanClosedParenthesis01.fs@236 token	exact 4/4/4

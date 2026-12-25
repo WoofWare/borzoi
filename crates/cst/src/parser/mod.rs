@@ -1457,6 +1457,10 @@ struct Parser<'src> {
     /// keeps it, its body and the declarations after it; elsewhere (`e, let x
     /// = 1⏎ x`) FCS drops it, and we keep it and read on as if it were clean.
     in_place_recoveries: usize,
+    /// The filtered position of the last prefix operator found to have no
+    /// operand. The cursor still being there means that nothing has been parsed
+    /// since.
+    missing_prefix_operand: Option<usize>,
     /// Warning-severity diagnostics (FCS `warning(...)` cases that leave
     /// `hadErrors` false). Kept separate from `errors` — see [`Parse`].
     warnings: Vec<ParseError>,
