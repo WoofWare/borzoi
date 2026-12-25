@@ -90,15 +90,20 @@ mod directory_build;
 pub(crate) mod executor;
 #[cfg(test)]
 pub(crate) use directory_build::DirectoryBuildFile;
+pub(crate) mod framework_defines;
 mod item_pass;
 mod item_spec;
 pub(crate) mod loader;
 pub(crate) use loader::is_valid_name;
+pub(crate) mod outer_build;
+mod own_files;
 pub(crate) mod property_reads;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod reads;
 mod rejection;
+pub(crate) mod target_order;
 mod untaken;
+use framework_defines::FrameworkDefines;
 use item_pass::{
     CapturedPackageReference, CurrentFile, DeferredGroupKind, DeferredItemGroup,
     RetainedImportedFile, item_key, replay_deferred_item_groups,
@@ -796,6 +801,9 @@ fn opt_out_globals(root: Node<'_, '_>, state: &mut State<'_>) {
 /// `walk_doc_body` is also invoked on external files via
 /// [`walk_external_file`].
 fn walk_doc_body(root: Node<'_, '_>, current_file_dir: &Path, state: &mut State<'_>) {
+    state
+        .target_order
+        .record_document(root, !state.in_entry_sdk);
     // The executor does not run `InitialTargets` yet; it declines a project
     // any of whose files names some.
     #[cfg(any(test, feature = "test-support"))]
@@ -1260,6 +1268,8 @@ struct State<'r> {
     /// imports from outside the install. Writes made here are checked into
     /// [`Self::foreign_write_failures`].
     in_foreign_document: bool,
+    /// Whether the walk is in a file of the entry .NET SDK's version directory.
+    in_entry_sdk: bool,
     /// Surfaced on [`ParsedProject::foreign_write_failures`].
     foreign_write_failures: std::collections::BTreeMap<String, Option<String>>,
     /// Surfaced on [`ParsedProject::workload_manifests_outside_install`].
@@ -1358,15 +1368,24 @@ struct State<'r> {
     /// kept so the item pass can re-parse them. Indexed by
     /// [`CurrentFile::Imported::retained`].
     retained_imported_files: Vec<RetainedImportedFile>,
-    /// The entry project's path, as the caller spelt it: the file a
-    /// [`Self::target_definitions`] entry of the entry project names.
-    #[cfg(any(test, feature = "test-support"))]
+    /// The entry project's path, as the caller spelt it: the file that a
+    /// definition of the entry project's names.
     entry_project_path: PathBuf,
     /// Every `<Target>` element the walk reached, with its `Name` attribute,
     /// in the order it reached them. Only the probe reads these
     /// ([`reads`]); the walk itself runs no target.
     #[cfg(any(test, feature = "test-support"))]
     target_definitions: Vec<(String, reads::TargetDefinition)>,
+    /// The definitions the walk met of the targets that add the framework's
+    /// symbols to the define list ([`framework_defines`]).
+    define_targets: framework_defines::DefineTargets,
+    /// The definitions the walk met of the targets that build a project for each of
+    /// its frameworks ([`outer_build`]).
+    dispatch_targets: framework_defines::Definitions<4>,
+    /// When each `<Target>` the walk met runs ([`target_order`]).
+    target_order: target_order::TargetOrder,
+    /// The files the walk met outside the SDK ([`own_files`]).
+    outside_files: own_files::OutsideFiles,
     /// Whether a file the walk reached names `InitialTargets`, which MSBuild
     /// runs before any target a build asks for.
     #[cfg(any(test, feature = "test-support"))]
@@ -1863,6 +1882,7 @@ impl<'r> State<'r> {
             compile_context: false,
             in_sdk_subtree: false,
             in_foreign_document: true,
+            in_entry_sdk: false,
             foreign_write_failures: std::collections::BTreeMap::new(),
             workload_manifests_outside_install: BTreeSet::new(),
             imported_sdk_files: BTreeSet::new(),
@@ -1885,10 +1905,13 @@ impl<'r> State<'r> {
             current_file: CurrentFile::Entry,
             deferred_item_groups: Vec::new(),
             retained_imported_files: Vec::new(),
-            #[cfg(any(test, feature = "test-support"))]
             entry_project_path: project_path.to_path_buf(),
             #[cfg(any(test, feature = "test-support"))]
             target_definitions: Vec::new(),
+            define_targets: framework_defines::Definitions::of(&framework_defines::TARGETS),
+            dispatch_targets: framework_defines::Definitions::of(&outer_build::TARGETS),
+            target_order: target_order::TargetOrder::default(),
+            outside_files: own_files::OutsideFiles::of(project_path),
             #[cfg(any(test, feature = "test-support"))]
             initial_targets_named: false,
             #[cfg(any(test, feature = "test-support"))]
@@ -2295,6 +2318,8 @@ impl<'r> State<'r> {
         // compute them before the destructure below consumes it.
         let target_name = self.target_name_verdict();
         let property_reads = self.property_reads();
+        let framework_defines = self.framework_defines(&property_reads);
+        let outer_build = self.outer_build(&property_reads);
         let hidden_content = self
             .walk_opaque
             .as_ref()
@@ -2381,6 +2406,7 @@ impl<'r> State<'r> {
             compile_context: _,
             in_sdk_subtree: _,
             in_foreign_document: _,
+            in_entry_sdk: _,
             foreign_write_failures,
             workload_manifests_outside_install,
             imported_sdk_files,
@@ -2403,10 +2429,13 @@ impl<'r> State<'r> {
             current_file: _,
             deferred_item_groups: _,
             retained_imported_files: _,
-            #[cfg(any(test, feature = "test-support"))]
-                entry_project_path: _,
+            entry_project_path,
             #[cfg(any(test, feature = "test-support"))]
                 target_definitions: _,
+            define_targets: _,
+            dispatch_targets: _,
+            target_order,
+            outside_files: _,
             #[cfg(any(test, feature = "test-support"))]
                 initial_targets_named: _,
             #[cfg(any(test, feature = "test-support"))]
@@ -2489,16 +2518,17 @@ impl<'r> State<'r> {
         let mut define_constants_uncertainties = define_constants_uncertainties;
         let mut project_references_uncertain = project_references_uncertain;
         let mut hidden_content = hidden_content;
+        #[cfg(any(test, feature = "test-support"))]
+        let evaluated_list_uncertain = define_constants_uncertain || rejection.is_some();
         // `_DisableDiagnosticTracing` rewrites the list before the compile where
         // this is on, through an item include and a `Remove` of `TRACE` in any
         // case: a wildcard in the list becomes the files it matches. The walk
         // runs no target, so what it holds is not what fsc is handed.
-        let rewritten = match property_reads.read("DisableDiagnosticTracing") {
-            PropertyRead::Unset => false,
-            PropertyRead::Value(value) => is_msbuild_true(&value),
+        let rewritten = match property_reads.in_a_target("DisableDiagnosticTracing") {
+            Some(value) => is_msbuild_true(&value),
             // What keeps the switch from being read has mostly doubted the
             // list already, by its own name.
-            _ => !define_constants_uncertain,
+            None => !define_constants_uncertain,
         };
         // A rejection withdraws every read, this one's with them, and is the
         // cause recorded below.
@@ -2509,6 +2539,49 @@ impl<'r> State<'r> {
                 span: 0..0,
                 origin: DiagnosticOrigin::Buffer,
             });
+        }
+        // A target, and the compiler's task, expand an item reference in the list,
+        // which only a global or environment property can hold.
+        if let PropertyRead::Value(reference) = property_reads.read("DefineConstants")
+            && contains_item_reference(&reference)
+        {
+            define_constants_uncertain = true;
+            define_constants_uncertainties.push(DefineConstantsUncertaintyCause {
+                kind: DefineConstantsUncertaintyCauseKind::Diagnostic(
+                    DiagnosticKind::UnresolvedItemReference { reference },
+                ),
+                span: 0..0,
+                origin: DiagnosticOrigin::Buffer,
+            });
+        }
+        // What the SDK's targets add for the framework. A list doubted already
+        // stays so for its own causes, and a rejection withdraws every read this
+        // rests on.
+        let mut added_defines = Vec::new();
+        let mut framework_defines_unknown = None;
+        if !define_constants_uncertain && rejection.is_none() {
+            match framework_defines {
+                FrameworkDefines::Added(symbols) => added_defines = symbols,
+                FrameworkDefines::Unknown(why) => framework_defines_unknown = Some(why),
+                FrameworkDefines::Doubted(kind) => {
+                    use DefineConstantsUncertaintyCauseKind as Kind;
+                    let origin = match &kind {
+                        Kind::DefineInputInTarget { file, .. }
+                        | Kind::CompilerRunOutsideSdk { file }
+                            if *file == entry_project_path =>
+                        {
+                            DiagnosticOrigin::Buffer
+                        }
+                        _ => DiagnosticOrigin::Imported,
+                    };
+                    define_constants_uncertain = true;
+                    define_constants_uncertainties.push(DefineConstantsUncertaintyCause {
+                        kind,
+                        span: 0..0,
+                        origin,
+                    });
+                }
+            }
         }
         if let Some(rejection) = &rejection {
             let kind = rejection.diagnostic_kind();
@@ -2583,10 +2656,14 @@ impl<'r> State<'r> {
         // (oracle-pinned 2026-07-12). Decoding first would split it in two.
         // Its trust is `define_constants_uncertain`, a consequence-side flag
         // raised where a user-authored write could diverge.
-        let define_constants = lookup
+        let mut define_constants = lookup
             .get_ignoring_trust("DefineConstants")
             .map(crate::define_constants_from_escaped)
             .unwrap_or_default();
+        #[cfg(any(test, feature = "test-support"))]
+        let evaluated_define_constants =
+            (!evaluated_list_uncertain).then(|| define_constants.clone());
+        define_constants.extend(added_defines);
         // Same rule, same reason: split the escaped value, decode each fragment.
         // The plural is consumed as a declared list whose TFM-invariant
         // intersection trusts no single branch (the `msbuild-trust-audit`
@@ -2629,6 +2706,11 @@ impl<'r> State<'r> {
             framework_references,
             properties,
             define_constants,
+            #[cfg(any(test, feature = "test-support"))]
+            evaluated_define_constants,
+            framework_defines_unknown,
+            outer_build,
+            target_names: target_order.into_names(),
             lang_version,
             lang_version_untrimmed,
             other_flags,
@@ -3920,10 +4002,8 @@ impl<'r> State<'r> {
     /// ([`Self::target_definitions`]).
     #[cfg(any(test, feature = "test-support"))]
     fn record_target_definition(&mut self, node: Node<'_, '_>) {
-        let file = match &self.current_file {
-            CurrentFile::Entry => self.entry_project_path.clone(),
-            CurrentFile::Imported { path, .. } => path.clone(),
-        };
+        let file = self.current_file.path(&self.entry_project_path);
+        let file = file.to_path_buf();
         let name = attribute(node, "Name").unwrap_or_default().into_owned();
         self.target_definitions.push((
             name,
@@ -4303,10 +4383,17 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
             // Neither contributes to the *static* Compile item set —
             // `<Target>` items are build-time, `<UsingTask>` declares a
             // task. They flip `is_partial` only.
-            #[cfg(any(test, feature = "test-support"))]
             if node.tag_name().name() == "Target" {
+                let name = attribute(node, "Name").unwrap_or_default();
+                state.define_targets.record(&name, node);
+                state.dispatch_targets.record(&name, node);
+                let file = state.current_file.path(&state.entry_project_path);
+                let outside = (!state.in_entry_sdk).then_some(file);
+                state.target_order.record(&name, node, outside);
+                #[cfg(any(test, feature = "test-support"))]
                 state.record_target_definition(node);
             } else {
+                #[cfg(any(test, feature = "test-support"))]
                 state.record_using_task(node);
             }
             state.push(
@@ -7724,14 +7811,19 @@ fn walk_import_file(path: &Path, span: Range<usize>, collapse: bool, state: &mut
     }
     let saved_in_foreign_document = state.in_foreign_document;
     state.in_foreign_document = !in_entry_sdk && !workload_manifest;
+    let saved_in_entry_sdk = std::mem::replace(&mut state.in_entry_sdk, in_entry_sdk);
     if workload_manifest && !in_entry_sdk {
         state
             .workload_definitions
             .record_document(doc.root_element(), path);
-    } else if !in_entry_sdk {
+    } else if in_entry_sdk {
+        let importer = saved_current_file.path(&state.entry_project_path);
+        state.outside_files.record_sdk_import(importer, path);
+    } else {
         state
             .foreign_definitions
             .record_document(doc.root_element(), path);
+        state.outside_files.record(path);
     }
     // Pin `import_site_span` on the *first* descent (when it's None)
     // and preserve it on nested descents. All diagnostics and items
@@ -7783,6 +7875,7 @@ fn walk_import_file(path: &Path, span: Range<usize>, collapse: bool, state: &mut
     state.import_site_span = saved_import_site_span;
     state.in_sdk_subtree = saved_in_sdk_subtree;
     state.in_foreign_document = saved_in_foreign_document;
+    state.in_entry_sdk = saved_in_entry_sdk;
     state.depth -= 1;
     state.current_file = saved_current_file;
     state.exit_this_file(frame);

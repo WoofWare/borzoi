@@ -11,7 +11,10 @@
 
 use std::collections::HashMap;
 
-use super::{State, is_build_process_environment_name, is_toolset_initial_property_name};
+use super::{
+    State, contains_item_reference, is_build_process_environment_name,
+    is_toolset_initial_property_name,
+};
 use crate::UntrustedCause;
 
 /// A read of one property at the end of the walk.
@@ -144,6 +147,18 @@ impl PropertyReads {
             return PropertyRead::UnsetInexact(InexactUnset::Environment);
         }
         self.otherwise.clone()
+    }
+
+    /// The text a target reads for `$(name)`, empty where it is undefined, or
+    /// `None` where the walk does not know it. An item reference in the value of a
+    /// global or environment property is one: a target expands it to the items it
+    /// has by then.
+    pub(super) fn in_a_target(&self, name: &str) -> Option<String> {
+        match self.read(name) {
+            PropertyRead::Unset => Some(String::new()),
+            PropertyRead::Value(value) => (!contains_item_reference(&value)).then_some(value),
+            _ => None,
+        }
     }
 }
 

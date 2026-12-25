@@ -144,6 +144,16 @@ pub(super) enum CurrentFile {
     },
 }
 
+impl CurrentFile {
+    /// The file's path, `entry` being the entry project's.
+    pub(super) fn path<'a>(&'a self, entry: &'a Path) -> &'a Path {
+        match self {
+            CurrentFile::Entry => entry,
+            CurrentFile::Imported { path, .. } => path,
+        }
+    }
+}
+
 /// An imported file whose document is kept so its deferred `<ItemGroup>`s
 /// can be replayed in the item pass: the document the property pass walked,
 /// so every node id and byte range a deferred group recorded names the same
