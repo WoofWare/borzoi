@@ -11015,6 +11015,107 @@ mod tests {
             assert!(after.contains("PKG_B"), "{after:?}");
         }
 
+        /// What a parse configuration can be, from the grid of
+        /// [`parse_configuration_moves_are_seen_without_an_event`].
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum ParseConfiguration {
+            Absent,
+            /// One naming the project's prefixed element.
+            Naming,
+            /// One naming something else.
+            Other,
+        }
+
+        /// A `Directory.Parse.config` beside the project and one above it,
+        /// each set from one [`ParseConfiguration`] to another with no watch
+        /// event between two generations: the warm workspace's evaluation of
+        /// the project is a fresh workspace's. The project holds an element
+        /// a configuration may skip, so whether one may apply decides whether
+        /// the walk enters it (#1128): with none, MSBuild refuses it, and the
+        /// walk claims so. Each transition is made on its own, from the
+        /// world's start.
+        #[test]
+        fn parse_configuration_moves_are_seen_without_an_event() {
+            let configurations = [
+                ParseConfiguration::Absent,
+                ParseConfiguration::Naming,
+                ParseConfiguration::Other,
+            ];
+            let set = |root: &Path, file: &str, configuration: ParseConfiguration| {
+                let path = root.join(file);
+                let named = match configuration {
+                    ParseConfiguration::Absent => {
+                        let _ = fs::remove_file(&path);
+                        return;
+                    }
+                    ParseConfiguration::Naming => "ext:PropertyGroup",
+                    ParseConfiguration::Other => "ext:Other",
+                };
+                write_file(
+                    &path,
+                    &format!(
+                        "<ParseConfig><IgnoreChildren><Ignore Element=\"Project\" Name=\"{named}\" /></IgnoreChildren></ParseConfig>"
+                    ),
+                );
+            };
+            let answer = |workspace: &mut Workspace, project: &Path| {
+                let parsed = workspace.project(project).expect("the project evaluates");
+                format!(
+                    "rejection {:?}, hidden {:?}, P {:?}",
+                    parsed.rejection,
+                    parsed.hidden_content,
+                    parsed.property("P")
+                )
+            };
+            let mut moved = 0;
+            let mut cases = 0;
+            for file in [
+                "repo/App/Directory.Parse.config",
+                "repo/Directory.Parse.config",
+            ] {
+                for from in configurations {
+                    for to in configurations {
+                        if from == to {
+                            continue;
+                        }
+                        let tmp = TempDir::new().unwrap();
+                        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+                        let project = root.join("repo/App/App.fsproj");
+                        write_file(
+                            &project,
+                            r#"<Project xmlns:ext="urn:x"><PropertyGroup><P>right</P></PropertyGroup><ext:PropertyGroup><P>wrong</P></ext:PropertyGroup><ItemGroup><Compile Include="A.fs" /></ItemGroup></Project>"#,
+                        );
+                        write_file(&root.join("repo/App/A.fs"), "module A\n");
+                        set(&root, file, from);
+                        let mut warm = Workspace::with_env(SdkDiscoveryEnv::default());
+                        warm.begin_generation(Nanos(i128::MAX / 2));
+                        let before = answer(&mut warm, &project);
+                        warm.end_generation();
+                        set(&root, file, to);
+                        warm.begin_generation(Nanos(i128::MAX / 2 + 1));
+                        let after = answer(&mut warm, &project);
+                        warm.end_generation();
+                        let mut fresh = Workspace::with_env(SdkDiscoveryEnv::default());
+                        fresh.begin_generation(Nanos(i128::MAX / 2 + 1));
+                        let want = answer(&mut fresh, &project);
+                        fresh.end_generation();
+                        assert_eq!(
+                            after, want,
+                            "{file}: {from:?} to {to:?} with no event left the warm workspace \
+                             on {before}"
+                        );
+                        cases += 1;
+                        moved += usize::from(before != after);
+                    }
+                }
+            }
+            // Non-vacuity: a configuration appearing or going away moves the
+            // answer (four transitions of each file), and one changing what
+            // it names does not, since the walk reads only whether one is
+            // there.
+            assert_eq!((moved, cases), (8, 12));
+        }
+
         /// The read-set soundness sweep over [`nuget_world`]: every file
         /// under the root rewritten, deleted, and created under every name in
         /// every directory (`nuget.config` and `NuGet.Config` among them, in

@@ -612,6 +612,12 @@ fn structural_compile_item_uncertainty_message(kind: &StructuralCompileItemUncer
         StructuralCompileItemUncertainty::GlobalOptOutUndecided { attribute } => {
             format!("TreatAsLocalProperty=\"{attribute}\" could not be decided")
         }
+        StructuralCompileItemUncertainty::FileNotEntered { file } => {
+            format!(
+                "{} was not entered, as a parse configuration may have MSBuild skip some of it, and may hide Compile items",
+                file.display()
+            )
+        }
     }
 }
 

@@ -1169,6 +1169,12 @@ pub(crate) fn render_structural(structural: &StructuralCompileItemUncertainty) -
             "a `TreatAsLocalProperty=\"{attribute}\"` I couldn't decide, which may let the \
              project change a property I evaluate it under"
         ),
+        StructuralCompileItemUncertainty::FileNotEntered { file } => format!(
+            "`{}`, which holds an element or attribute that isn't MSBuild's own. MSBuild skips \
+             those that a `Directory.Parse.config` or `MSBUILD_PARSE_CONFIG` lists, and I don't \
+             read that list, so I didn't read the file",
+            file.display()
+        ),
     }
 }
 

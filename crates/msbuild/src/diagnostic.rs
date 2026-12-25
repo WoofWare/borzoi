@@ -532,6 +532,10 @@ pub enum StructuralCompileItemUncertainty {
     /// expand it, or does not know that MSBuild enters the file. Such a write may
     /// be anywhere after it.
     GlobalOptOutUndecided { attribute: String },
+    /// A file the walk did not enter: it holds elements or attributes MSBuild
+    /// does not recognise, and a parse configuration may apply, by which SDK
+    /// 11's MSBuild loads the file and skips those the configuration lists.
+    FileNotEntered { file: PathBuf },
 }
 
 impl StructuralCompileItemUncertainty {
@@ -699,6 +703,9 @@ pub enum StructuralPackageReferenceUncertainty {
     /// [`StructuralCompileItemUncertainty::GlobalOptOutUndecided`]: a property
     /// that says how packages are versioned may be one the caller gave.
     GlobalOptOutUndecided { attribute: String },
+    /// A file the walk did not enter, as
+    /// [`StructuralCompileItemUncertainty::FileNotEntered`] says.
+    FileNotEntered { file: PathBuf },
 }
 
 /// Which MSBuild-implicit file was discovered. The three are distinct
