@@ -58,9 +58,9 @@ use std::path::{Component, Path, PathBuf};
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_msbuild::{
-    GlobResolver, ParsedProject, ProjectFile, ProjectReferencesUnknown, ResolvedItem,
-    SdkResolution, SdkResolveError, SdkResolver, SdkVersion, parse_fsproj_with_imports_reusing,
-    target_frameworks,
+    DefineConstantsUnknown, GlobResolver, ParsedProject, ProjectFile, ProjectReferencesUnknown,
+    ResolvedItem, SdkResolution, SdkResolveError, SdkResolver, SdkVersion,
+    parse_fsproj_with_imports_reusing, target_frameworks,
 };
 
 use crate::paths::{lexically_normalize, paths_equal};
@@ -100,7 +100,7 @@ pub fn implicit_symbols(is_script: bool) -> HashSet<String> {
 pub struct FileSymbols {
     /// The set the single-file paths parse under: the implicit symbols, and
     /// a `Certain` verdict's `DefineConstants`. Where the verdict decides
-    /// less, the implicit symbols alone: a parse that asked only about
+    /// less, the symbols the build is known to define alone: a parse that asked only about
     /// [`Self::decided`] names is the same under every set the verdict
     /// admits, and one that asked about another is declined whatever it was
     /// parsed under.
@@ -116,15 +116,14 @@ pub enum DecidedSymbols {
     /// Every name the evaluation decides: the file has no project, so its set
     /// is its kind's implicit one, or the project's served defines are
     /// `Certain`, read as the project fold reads them
-    /// (`semantic::ParseInputs::of`). Not claimed: the symbols the SDK's
-    /// targets add at build time (`DEBUG`, `TRACE`, `NET8_0_OR_GREATER`),
-    /// which a `Certain` list does not cover and neither reader models
-    /// (#1250).
+    /// (`semantic::ParseInputs::of`). Not claimed: `TRACE`, and what the
+    /// compiler's task adds of its own (`NULLABLE`), which a `Certain` list does
+    /// not cover and neither reader models (#1250).
     Every,
-    /// Only these names, the file kind's implicit symbols, which the build
-    /// defines whatever its `DefineConstants` hold: the served defines are
-    /// unknown, or the project does not evaluate, so the build may define any
-    /// other name or not.
+    /// Only these names, each of which the build defines: the file kind's
+    /// implicit symbols, and those an incomplete list keeps. The rest of the
+    /// served defines are unknown, or the project does not evaluate, so the
+    /// build may define any other name or not.
     Only(HashSet<String>),
 }
 
@@ -352,13 +351,16 @@ struct EvaluatedProject {
 /// input, held to the raw-flag formula the decisions read before the verdicts
 /// existed by `served_verdicts_decide_as_the_flags_did`.
 fn served_defines<'a>(
-    evaluated: Verdict<&'a [String], &'a [borzoi_msbuild::DefineConstantsUncertaintyCause]>,
+    evaluated: Verdict<&'a [String], DefineConstantsUnknown<'a>>,
     inner_build_discarded: bool,
 ) -> Verdict<&'a [String], DefinesUnknown<'a>> {
     match evaluated {
-        Verdict::Unknown(causes) => Verdict::Unknown(DefinesUnknown::Evaluation(causes)),
-        Verdict::Certain(_) if inner_build_discarded => {
-            Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded)
+        Verdict::Unknown(DefineConstantsUnknown::Uncertain(causes)) => {
+            Verdict::Unknown(DefinesUnknown::Evaluation(causes))
+        }
+        _ if inner_build_discarded => Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded),
+        Verdict::Unknown(DefineConstantsUnknown::Incomplete { retained, cause }) => {
+            Verdict::Unknown(DefinesUnknown::Incomplete { retained, cause })
         }
         Verdict::Certain(defines) => Verdict::Certain(defines),
     }
@@ -401,7 +403,7 @@ pub(crate) struct ServedFacts {
 /// in.
 fn form_evaluation<'a>(
     parsed: &'a ParsedProject,
-    defines: Verdict<&'a [String], &'a [borzoi_msbuild::DefineConstantsUncertaintyCause]>,
+    defines: Verdict<&'a [String], DefineConstantsUnknown<'a>>,
     references: Verdict<&'a [ResolvedItem], ProjectReferencesUnknown<'a>>,
     facts: ServedFacts,
 ) -> ProjectEvaluation<'a> {
@@ -2508,7 +2510,8 @@ impl Workspace {
     /// is the non-script implicit set.
     ///
     /// Used by the single-file paths, which parse under the implicit symbols
-    /// alone where the verdict is unknown, and answer only for a parse that
+    /// alone where nothing is known of the defines, with those the build is known
+    /// to define where only what the SDK adds is not, and answer only for a parse that
     /// asked about no name the verdict leaves undecided
     /// ([`Self::file_symbols_for_project`]), as the project fold does
     /// (`semantic::ParseInputs::of`).
@@ -2518,7 +2521,7 @@ impl Workspace {
 
     /// [`Self::symbols_for_project`], with which names it decides: every name
     /// where the served defines are `Certain`, and otherwise only the implicit
-    /// ones ([`DecidedSymbols`]).
+    /// ones and any the build is known to define ([`DecidedSymbols`]).
     pub fn file_symbols_for_project(&mut self, project_path: &Path) -> FileSymbols {
         let mut symbols = implicit_symbols(false);
         let decided = match self.project_evaluation(project_path) {
@@ -2530,7 +2533,17 @@ impl Workspace {
                 DecidedSymbols::Every
             }
             ProjectEvaluation::Evaluated {
-                defines: Verdict::Unknown(_),
+                defines: Verdict::Unknown(DefinesUnknown::Incomplete { retained, .. }),
+                ..
+            } => {
+                symbols.extend(retained.iter().cloned());
+                DecidedSymbols::Only(symbols.clone())
+            }
+            ProjectEvaluation::Evaluated {
+                defines:
+                    Verdict::Unknown(
+                        DefinesUnknown::Evaluation(_) | DefinesUnknown::InnerBuildDiscarded,
+                    ),
                 ..
             }
             | ProjectEvaluation::Failed => DecidedSymbols::Only(implicit_symbols(false)),
@@ -4046,7 +4059,9 @@ pub(crate) fn served_evaluation_for_tests<'a>(
         (parsed.define_constants(), parsed.project_references());
     form_evaluation(
         parsed,
-        defines_doubt.map_or(evaluated_defines, Verdict::Unknown),
+        defines_doubt.map_or(evaluated_defines, |causes| {
+            Verdict::Unknown(DefineConstantsUnknown::Uncertain(causes))
+        }),
         references.unwrap_or(evaluated_references),
         build.facts(),
     )

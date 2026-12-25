@@ -185,6 +185,30 @@ arguments of real builds, on SDK 10 and SDK 8, over a closed table of projects,
 and pins each outcome in `tests/manifests/fsc_defines_grid.txt`. A `wrong` line
 there is a defect on record (#1250, `docs/sdk-implicit-defines-plan.md`), which
 no change may add to.
+The framework's symbols in that list (`NET8_0_OR_GREATER`) come from
+`evaluator::framework_defines`, a model of the SDK's define targets keyed by
+their text (`evaluator/define_targets/`). `framework_defines_diff` runs the
+targets of each installed SDK but SDK 11, which has SDK 10's text, and holds the
+model to them; SDK 9 is graded by
+hand, by naming its directory in `BORZOI_FRAMEWORK_DEFINES_SDKS`. A text joins
+the graded ones only with its grading. The symbols are worked out from SDK 10 on;
+of an older SDK's targets only that they add to the list is claimed. Whether a
+project may change the order in which the SDK runs its targets before then is
+`evaluator::target_order`'s. It takes the SDK's own order as given, which
+`sdk_running_order` holds each installed SDK's text to, and declines a project
+that may start one of the SDK's targets sooner; `target_order_diff` holds the
+answer to the symbols real builds compile with. It does not predict what an SDK
+target started early would do, nor interpret what a target outside the SDK says:
+a list there that is not literal names declines, and so must any new reading.
+Where MSBuild's command line adds the switches of a `Directory.Build.rsp` or a
+`MSBuild.rsp` to the build, the define list declines whatever the file holds;
+`auto_response_file_diff` holds the search for one to `dotnet msbuild`.
+Three gaps are
+accepted (`ParsedProject::define_constants`'s documentation), so a review finding
+of any of these kinds is closed: a property whose name the build works out is not
+looked for, nor is a build of this project by another one that a target outside
+the SDK builds with an `MSBuild` task, nor is a build of this project under other
+global properties than those it was evaluated under.
 The workload locator SDKs (`sdk_resolver/workloads.rs`) have their own
 test-only oracle, `tools/workload-oracle`, which loads each installed SDK's
 workload resolver by reflection (on that SDK's runtime, so SDK 11's

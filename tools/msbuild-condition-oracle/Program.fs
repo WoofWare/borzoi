@@ -120,14 +120,23 @@
 ///     definition it keeps is, or null.
 ///     `{"ok":false}` when MSBuild rejects the project.
 ///
-///   {"op":"runTargets","path":s,"targets":[..],"properties":[..],"items":[..]}
+///   {"op":"runTargets","path":s,"targets":[..],"properties":[..],"items":[..],
+///    "globals":{..}?}
 ///     -> {"ok":true,"succeeded":b,"errors":[..],"targets":[name, ..],
 ///         "properties":{name:value|null, ..},
 ///         "items":{type:[{"identity":s,"escaped":s,"metadata":{..}}, ..], ..}}
 ///      | {"ok":false}                           // MSBuild rejects the project
-///     Evaluates the project file at `path`, builds `targets` on it in-process,
+///     Evaluates the project file at `path` under `globals`, builds `targets` on it in-process,
 ///     and reads back every target that started, in order, and the properties
 ///     and items the build leaves. A₁.3c's executor is held to it.
+///
+///   {"op":"buildProject","path":s,"targets":[..]}
+///     -> {"succeeded":b}
+///     Builds `targets` of the project file at `path` in-process, as the
+///     command line does: by path, so that an `<MSBuild>` task of the project's
+///     that names it again joins the same build of it. (`runTargets` builds an
+///     evaluation of its own, which such a task does not find.) What the build
+///     does is for the project to write down.
 ///
 ///   {"op":"targetItems","path":s,"target":s,"itemType":s,"globals":{..}?}
 ///     -> {"ok":true,"succeeded":b,"errors":[..],"items":[fullPath, ..]}
@@ -1520,6 +1529,7 @@ let private respondTargetItems (root: JsonElement) : string =
 /// generated targets.
 let private runTargets
     (path: string)
+    (globals: Collections.Generic.IDictionary<string, string>)
     (targets: string list)
     (properties: string list)
     (itemTypes: string list)
@@ -1527,8 +1537,7 @@ let private runTargets
     use collection = new ProjectCollection()
 
     try
-        let instance =
-            ProjectInstance(path, Collections.Generic.Dictionary<string, string>(), null, collection)
+        let instance = ProjectInstance(path, globalTable globals, null, collection)
 
         let logger = ConeLogger()
 
@@ -1567,11 +1576,38 @@ let private runTargets
     with :? InvalidProjectFileException ->
         None
 
+let private respondBuildProject (root: JsonElement) : string =
+    use collection = new ProjectCollection()
+
+    let parameters =
+        BuildParameters(collection, EnableNodeReuse = false, MaxNodeCount = 1)
+
+    let targets =
+        root.GetProperty("targets").EnumerateArray()
+        |> Seq.map (fun e -> e.GetString())
+        |> Array.ofSeq
+
+    let request =
+        BuildRequestData(
+            root.GetProperty("path").GetString(),
+            Collections.Generic.Dictionary<string, string>(),
+            null,
+            targets,
+            null
+        )
+
+    let result = BuildManager.DefaultBuildManager.Build(parameters, request)
+
+    JsonSerializer.Serialize
+        {| succeeded = (result.OverallResult = BuildResultCode.Success) |}
+
 let private respondRunTargets (root: JsonElement) : string =
     let names (field: string) =
         root.GetProperty(field).EnumerateArray() |> Seq.map (fun e -> e.GetString()) |> List.ofSeq
 
-    match runTargets (root.GetProperty("path").GetString()) (names "targets") (names "properties") (names "items") with
+    let path = root.GetProperty("path").GetString()
+
+    match runTargets path (readGlobals root) (names "targets") (names "properties") (names "items") with
     | Some answer -> JsonSerializer.Serialize answer
     | None -> JsonSerializer.Serialize {| ok = false |}
 
@@ -1934,6 +1970,7 @@ let main argv =
                     | "evaluated" -> respondEvaluated root
                     | "targetItems" -> respondTargetItems root
                     | "runTargets" -> respondRunTargets root
+                    | "buildProject" -> respondBuildProject root
                     | "globalName" -> respondGlobalName root
                     | "reservedNames" -> respondReservedNames ()
                     | "bench" -> respondBench root
