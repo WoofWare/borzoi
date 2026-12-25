@@ -3383,7 +3383,10 @@ pub fn ensure_companion_corpus_built() -> &'static Path {
             let mut builds = lock_fixture_builds();
             std::fs::write(
                 project.join("Generated.fs"),
-                companion_corpus::fixture_source(&companion_corpus::corpus()),
+                companion_corpus::fixture_source(
+                    &companion_corpus::corpus(),
+                    &companion_corpus::carriers(),
+                ),
             )
             .expect("write companion Generated.fs");
             builds.dotnet_build(&project, "dotnet build companion fixture");

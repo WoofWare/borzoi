@@ -12,9 +12,16 @@
 //! `open System.Reflection`'s equally-partial reading won by tier.
 //!
 //! [`crate::common::companion_corpus`] plants one name per cell — holder shape ×
-//! type arity × where the tail lives × what the type contributes it as ×
-//! expression/pattern/**terminal** × with and without an outranking decoy — so a
+//! type arity × whether a pair's module suffix is written or implied × where
+//! the tail lives × what the type contributes it as ×
+//! expression/pattern/**terminal**, or a pair below the head (under the
+//! namespace or under a module, in expression or type position) × with and
+//! without an outranking decoy × whether a static extension or an inherited
+//! overload also supplies the leaf — so a
 //! cell varies exactly one thing and the fixture cannot drift from the matrix.
+//! Beside them, [`CarrierCell`]s write one path through two `open`ed
+//! namespaces, the later of which reaches a union at some depth, whose
+//! field-carrying case fsc compiles to a nested class of the leaf's name.
 //! The terminal position (a head with no tail at all) is the shape where every
 //! candidate trivially "supplies" the path and the choice falls entirely to the
 //! candidate order.
@@ -33,9 +40,12 @@
 //!   enclosing generic type as `Foo<_>.Tail` and our full names carry no marker
 //!   (corpus-diff faces the same rendering difference, and — having no separate
 //!   head comparison to lean on — resolves it from the oracle's *structural*
-//!   declaring-entity fields instead of by reading the rendering). The head
-//!   comparison already pins *which* container the leaf came from, so the
-//!   stripping cannot launder a container mix-up.
+//!   declaring-entity fields instead of by reading the rendering). A type's
+//!   member and its companion module's render the same stripped name, so the
+//!   leaf comparison also carries the **declaring entity** — its compiled
+//!   name and generic arity, from the oracle's structural `declaring_path`
+//!   and from the entity our member or case belongs to — and a head that
+//!   defers cannot launder a leaf taken from the wrong one of the pair.
 //!
 //! [`the_oracle_names_a_declaring_entity_structurally`] pins those fields here,
 //! where a real oracle is already running, since that harness depends on them.
@@ -49,12 +59,14 @@
 //! too, so a fix lands with its row removed and a regression cannot be absorbed.
 //!
 //! A cell whose probe does not type-check ([`Plant::path_type_checks`]) makes no
-//! head claim in either direction: FCS reports no symbol for an erroneous path,
-//! so there is nothing for a commit there to contradict.
+//! claim FCS's silence contradicts: FCS reports no symbol at the leaf of an
+//! erroneous path, nor in expression position at its head. Where FCS does
+//! report a symbol for one (the head of a type-position path, which it reads
+//! before rejecting the rest), a commit there is compared as anywhere else.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::common::companion_corpus::{self, Plant};
+use crate::common::companion_corpus::{self, CarrierCell, Plant};
 use crate::common::{
     ensure_companion_corpus_built, fixture_file, invoke_fcs_dump_with_refs, parse_fcs_uses,
 };
@@ -69,7 +81,8 @@ use borzoi_sema::{AssemblyEnv, ProjectItems, Resolution, SyntaxRecovery, resolve
 enum Site {
     /// The head segment — the candidate-set choice.
     Head,
-    /// The whole path — the leaf the chosen candidate supplied.
+    /// The leaf the chosen candidate supplied: the whole path for a value,
+    /// the last segment for a type name.
     Leaf,
 }
 
@@ -100,6 +113,96 @@ const PATTERN_DECOY: &str = "the case-pattern walk declines at a prefix holding 
 const QUALIFIED_BOTH: &str = "a written namespace qualifier makes FCS search the type before the module, and the walk \
      defers between the two owners rather than pick the type";
 
+/// Below the head — under a module, or in type position — a segment naming a
+/// non-generic type (a record or a class) and its companion module. The
+/// descent takes the type without asking which of the two supplies the rest
+/// of the path, and FCS, searching types first, binds the module when the
+/// type does not supply it (#1336). In type position FCS reports the module
+/// at the head even where neither holds the leaf and the path is rejected.
+const MODULE_BELOW_HEAD: &str = "below the head the descent takes the companion type without asking whether it supplies \
+     the rest; FCS binds the module (#1336)";
+
+/// Under a module, a segment naming a generic type and its companion module.
+/// The descent looks the segment up at arity 0, which finds only the module,
+/// and FCS binds the type, which supplies the rest: the head names the module
+/// and, where both hold the leaf, the leaf is the module's member, which the
+/// leaf comparison tells from the type's by the entity it is declared in.
+/// The mirror of #1336 (the type taken for the module), filed under it as the
+/// same question: which of a pair below the head the segment names.
+const GENERIC_BELOW_HEAD: &str = "below the head the descent looks the segment up at arity 0 and finds the companion \
+     module, never the generic type FCS binds (the mirror of #1336)";
+
+/// The leaf below a segment [`MODULE_BELOW_HEAD`] committed to the type: the
+/// type lacks it, so the path declines where FCS binds the module's leaf.
+const MODULE_LEAF_BELOW_TYPE: &str = "the segment above committed the companion type, which lacks the leaf the module holds \
+     (#1336)";
+
+/// The leaf below a segment [`GENERIC_BELOW_HEAD`] committed to the module:
+/// the module lacks it, so the path declines where FCS binds the type's.
+const TYPE_LEAF_BELOW_MODULE: &str = "the segment above committed the companion module, which lacks the leaf the generic type \
+     holds (#1336)";
+
+/// Under a module, a segment naming a generic type with no module beside it:
+/// the descent's arity-0 lookup finds nothing, and the path declines.
+const GENERIC_ALONE_BELOW_HEAD: &str =
+    "below the head the descent looks the segment up at arity 0, which never finds a generic type";
+
+/// A [`companion_corpus::Hazard::Extension`] cell's leaf where the type's own members lack it
+/// or the walk declines the pair: the walk reads no static extension member,
+/// so a leaf only an extension supplies is not found.
+const EXTENSION_UNREAD: &str =
+    "the walk reads no static extension member, so a leaf an extension supplies declines";
+
+/// A [`companion_corpus::Hazard::Inherited`] cell where only the base, or the base beside the
+/// type's own overload, supplies the leaf, and the walk declines.
+const INHERITED_UNREAD: &str =
+    "a static method inherited from a base class is not taken as the leaf, and the walk declines";
+
+/// An expression path written through two `open`ed namespaces that both hold
+/// its head, one of them reaching a union on the way down: the walk declines.
+const UNION_OPENS_DECLINE: &str =
+    "an expression path through two opens that both hold its head, one reaching a union, declines";
+
+/// A [`companion_corpus::Hazard::Extension`] cell's leaf: the type declares `Tail (arg : int)`,
+/// an extension in scope `Tail (arg : string)`, and the probe passes a
+/// string. FCS's overload resolution takes the extension; the walk commits
+/// the type's own member without reading the extensions in scope.
+const EXTENSION_OVERLOAD: &str = "a static member path commits the type's own member without the static extensions in scope, \
+     one of which FCS's overload resolution selects";
+
+/// A [`companion_corpus::Hazard::Extension`] cell's head: the extension on the type supplies
+/// the leaf the module lacks, so FCS binds the type, and the head's choice
+/// between the pair, which does not count the extension, takes the module.
+const EXTENSION_HEAD: &str = "the head's choice between a type and its module does not count a static extension on the \
+     type as supplying the leaf, and takes the module";
+
+/// A [`companion_corpus::Hazard::Inherited`] cell's leaf: the type declares `Tail (arg : int)`,
+/// its base `Tail (arg : string)`, and the probe passes a string. FCS's
+/// overload resolution takes the base's; the walk commits the type's own.
+const INHERITED_OVERLOAD: &str = "a static member path commits the type's own method without the overloads it inherits, one \
+     of which FCS's overload resolution selects";
+
+/// A [`CarrierCell`] in type position whose later `open` reaches a union
+/// where the earlier one has modules down to a real type: the walk takes the
+/// union, or the class fsc compiles a field-carrying case to, which is not an
+/// F# type; FCS skips that reading and takes the earlier open's type.
+const UNION_CARRIER: &str = "a type path through the later open reaches a union, and the walk takes it or its case's \
+     compiled carrier class, which FCS skips for the earlier open's real type";
+
+/// A [`CarrierCell`] in expression position whose head is a union in the
+/// later `open` and a module in the earlier: FCS searches modules first at an
+/// unqualified head and binds the module's class; the walk takes the union's
+/// case.
+const UNION_HEAD_OVER_MODULE: &str = "an unqualified head naming a union in the later open and a module in the earlier: FCS takes \
+     the module, the walk the union's case";
+
+/// A [`CarrierCell`] in type position whose later `open` pairs each module
+/// below the head with a class: the walk reads the path in the earlier open,
+/// as FCS does, but FCS reports the head in the later open, where its search
+/// began.
+const CARRIER_HEAD_REPORT: &str = "FCS reports the head in the later open, whose reading it abandoned below a union, and \
+     the walk reports the earlier open's head, whose reading it took";
+
 /// The cells where FCS resolves and we decline to name a target, each with the
 /// modelling reason. Keyed `"<plant>/<site>"`.
 ///
@@ -107,6 +210,32 @@ const QUALIFIED_BOTH: &str = "a written namespace qualifier makes FCS search the
 /// losses, not wrong answers. The ratchet is two-sided so that fixing one fails
 /// this test until its row goes.
 const KNOWN_GAPS: &[(&str, &str)] = &[
+    ("CT1TFMX/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TFMX/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TRMX/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TRMX/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TSMX/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TSMX/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TUMX/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TUMX/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CB0MCMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MCYX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MCZX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MFMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MRMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MSMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MSYX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MSZX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MUMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMCMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMCYX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMCZX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMFMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMRMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMSMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMSYX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMSZX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMUMX/leaf", MODULE_LEAF_BELOW_TYPE),
     ("CB0BFPD/head", PATTERN_DECOY),
     ("CB0BFPD/leaf", PATTERN_DECOY),
     ("CB0BUPD/head", PATTERN_DECOY),
@@ -115,6 +244,14 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("CB0TFPD/leaf", PATTERN_DECOY),
     ("CB0TUPD/head", PATTERN_DECOY),
     ("CB0TUPD/leaf", PATTERN_DECOY),
+    ("CB0iBFPD/head", PATTERN_DECOY),
+    ("CB0iBFPD/leaf", PATTERN_DECOY),
+    ("CB0iBUPD/head", PATTERN_DECOY),
+    ("CB0iBUPD/leaf", PATTERN_DECOY),
+    ("CB0iTFPD/head", PATTERN_DECOY),
+    ("CB0iTFPD/leaf", PATTERN_DECOY),
+    ("CB0iTUPD/head", PATTERN_DECOY),
+    ("CB0iTUPD/leaf", PATTERN_DECOY),
     ("CB1BFPD/head", PATTERN_DECOY),
     ("CB1BFPD/leaf", PATTERN_DECOY),
     ("CB1BUPD/head", PATTERN_DECOY),
@@ -123,6 +260,14 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("CB1TFPD/leaf", PATTERN_DECOY),
     ("CB1TUPD/head", PATTERN_DECOY),
     ("CB1TUPD/leaf", PATTERN_DECOY),
+    ("CB1eBFPD/head", PATTERN_DECOY),
+    ("CB1eBFPD/leaf", PATTERN_DECOY),
+    ("CB1eBUPD/head", PATTERN_DECOY),
+    ("CB1eBUPD/leaf", PATTERN_DECOY),
+    ("CB1eTFPD/head", PATTERN_DECOY),
+    ("CB1eTFPD/leaf", PATTERN_DECOY),
+    ("CB1eTUPD/head", PATTERN_DECOY),
+    ("CB1eTUPD/leaf", PATTERN_DECOY),
     ("CT0TFPD/head", PATTERN_DECOY),
     ("CT0TFPD/leaf", PATTERN_DECOY),
     ("CT0TUPD/head", PATTERN_DECOY),
@@ -147,6 +292,22 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("CB0BUQD/leaf", QUALIFIED_BOTH),
     ("CB0BUQX/head", QUALIFIED_BOTH),
     ("CB0BUQX/leaf", QUALIFIED_BOTH),
+    ("CB0iBFQD/head", QUALIFIED_BOTH),
+    ("CB0iBFQD/leaf", QUALIFIED_BOTH),
+    ("CB0iBFQX/head", QUALIFIED_BOTH),
+    ("CB0iBFQX/leaf", QUALIFIED_BOTH),
+    ("CB0iBRQD/head", QUALIFIED_BOTH),
+    ("CB0iBRQD/leaf", QUALIFIED_BOTH),
+    ("CB0iBRQX/head", QUALIFIED_BOTH),
+    ("CB0iBRQX/leaf", QUALIFIED_BOTH),
+    ("CB0iBSQD/head", QUALIFIED_BOTH),
+    ("CB0iBSQD/leaf", QUALIFIED_BOTH),
+    ("CB0iBSQX/head", QUALIFIED_BOTH),
+    ("CB0iBSQX/leaf", QUALIFIED_BOTH),
+    ("CB0iBUQD/head", QUALIFIED_BOTH),
+    ("CB0iBUQD/leaf", QUALIFIED_BOTH),
+    ("CB0iBUQX/head", QUALIFIED_BOTH),
+    ("CB0iBUQX/leaf", QUALIFIED_BOTH),
     ("CB1BFQD/head", QUALIFIED_BOTH),
     ("CB1BFQD/leaf", QUALIFIED_BOTH),
     ("CB1BFQX/head", QUALIFIED_BOTH),
@@ -163,13 +324,344 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("CB1BUQD/leaf", QUALIFIED_BOTH),
     ("CB1BUQX/head", QUALIFIED_BOTH),
     ("CB1BUQX/leaf", QUALIFIED_BOTH),
+    ("CB1eBFQD/head", QUALIFIED_BOTH),
+    ("CB1eBFQD/leaf", QUALIFIED_BOTH),
+    ("CB1eBFQX/head", QUALIFIED_BOTH),
+    ("CB1eBFQX/leaf", QUALIFIED_BOTH),
+    ("CB1eBRQD/head", QUALIFIED_BOTH),
+    ("CB1eBRQD/leaf", QUALIFIED_BOTH),
+    ("CB1eBRQX/head", QUALIFIED_BOTH),
+    ("CB1eBRQX/leaf", QUALIFIED_BOTH),
+    ("CB1eBSQD/head", QUALIFIED_BOTH),
+    ("CB1eBSQD/leaf", QUALIFIED_BOTH),
+    ("CB1eBSQX/head", QUALIFIED_BOTH),
+    ("CB1eBSQX/leaf", QUALIFIED_BOTH),
+    ("CB1eBUQD/head", QUALIFIED_BOTH),
+    ("CB1eBUQD/leaf", QUALIFIED_BOTH),
+    ("CB1eBUQX/head", QUALIFIED_BOTH),
+    ("CB1eBUQX/leaf", QUALIFIED_BOTH),
+    ("CB1TFMX/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1TRMX/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1TSMX/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1TUMX/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1eTFMX/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1eTRMX/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1eTSMX/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1eTUMX/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB0MCMX_x/leaf", EXTENSION_UNREAD),
+    ("CB0MSMX_x/leaf", EXTENSION_UNREAD),
+    ("CB0NCEX_x/leaf", EXTENSION_UNREAD),
+    ("CB0NCMX_x/leaf", EXTENSION_UNREAD),
+    ("CB0NCQX_x/leaf", EXTENSION_UNREAD),
+    ("CB0NSEX_x/leaf", EXTENSION_UNREAD),
+    ("CB0NSMX_x/leaf", EXTENSION_UNREAD),
+    ("CB0NSQX_x/leaf", EXTENSION_UNREAD),
+    ("CB0iMCMX_x/leaf", EXTENSION_UNREAD),
+    ("CB0iMSMX_x/leaf", EXTENSION_UNREAD),
+    ("CB0iNCEX_x/leaf", EXTENSION_UNREAD),
+    ("CB0iNCMX_x/leaf", EXTENSION_UNREAD),
+    ("CB0iNCQX_x/leaf", EXTENSION_UNREAD),
+    ("CB0iNSEX_x/leaf", EXTENSION_UNREAD),
+    ("CB0iNSMX_x/leaf", EXTENSION_UNREAD),
+    ("CB0iNSQX_x/leaf", EXTENSION_UNREAD),
+    ("CB1NCEX_x/leaf", EXTENSION_UNREAD),
+    ("CB1NCQX_x/leaf", EXTENSION_UNREAD),
+    ("CB1NSEX_x/leaf", EXTENSION_UNREAD),
+    ("CB1NSQX_x/leaf", EXTENSION_UNREAD),
+    ("CB1eNCEX_x/leaf", EXTENSION_UNREAD),
+    ("CB1eNCQX_x/leaf", EXTENSION_UNREAD),
+    ("CB1eNSEX_x/leaf", EXTENSION_UNREAD),
+    ("CB1eNSQX_x/leaf", EXTENSION_UNREAD),
+    ("CT0NCEX_x/leaf", EXTENSION_UNREAD),
+    ("CT0NCMX_x/leaf", EXTENSION_UNREAD),
+    ("CT0NCQX_x/leaf", EXTENSION_UNREAD),
+    ("CT0NSEX_x/leaf", EXTENSION_UNREAD),
+    ("CT0NSMX_x/leaf", EXTENSION_UNREAD),
+    ("CT0NSQX_x/leaf", EXTENSION_UNREAD),
+    ("CT1NCEX_x/leaf", EXTENSION_UNREAD),
+    ("CT1NCQX_x/leaf", EXTENSION_UNREAD),
+    ("CT1NSEX_x/leaf", EXTENSION_UNREAD),
+    ("CT1NSQX_x/leaf", EXTENSION_UNREAD),
+    ("CT1NCMX_h/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1NCMX_h/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1NCMX_x/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1NCMX_x/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1NSMX_h/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1NSMX_h/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1NSMX_x/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1NSMX_x/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TSMX_h/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TSMX_h/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TSMX_x/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TSMX_x/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CB0MCMX_h/leaf", INHERITED_UNREAD),
+    ("CB0MCQX_h/head", INHERITED_UNREAD),
+    ("CB0MCQX_h/leaf", INHERITED_UNREAD),
+    ("CB0MSMX_h/leaf", INHERITED_UNREAD),
+    ("CB0MSQX_h/head", INHERITED_UNREAD),
+    ("CB0MSQX_h/leaf", INHERITED_UNREAD),
+    ("CB0NCEX_h/leaf", INHERITED_UNREAD),
+    ("CB0NCMX_h/leaf", INHERITED_UNREAD),
+    ("CB0NCQX_h/leaf", INHERITED_UNREAD),
+    ("CB0NSEX_h/leaf", INHERITED_UNREAD),
+    ("CB0NSMX_h/leaf", INHERITED_UNREAD),
+    ("CB0NSQX_h/leaf", INHERITED_UNREAD),
+    ("CB0iMCMX_h/leaf", INHERITED_UNREAD),
+    ("CB0iMCQX_h/head", INHERITED_UNREAD),
+    ("CB0iMCQX_h/leaf", INHERITED_UNREAD),
+    ("CB0iMSMX_h/leaf", INHERITED_UNREAD),
+    ("CB0iMSQX_h/head", INHERITED_UNREAD),
+    ("CB0iMSQX_h/leaf", INHERITED_UNREAD),
+    ("CB0iNCEX_h/leaf", INHERITED_UNREAD),
+    ("CB0iNCMX_h/leaf", INHERITED_UNREAD),
+    ("CB0iNCQX_h/leaf", INHERITED_UNREAD),
+    ("CB0iNSEX_h/leaf", INHERITED_UNREAD),
+    ("CB0iNSMX_h/leaf", INHERITED_UNREAD),
+    ("CB0iNSQX_h/leaf", INHERITED_UNREAD),
+    ("CB1MCQX_h/head", INHERITED_UNREAD),
+    ("CB1MCQX_h/leaf", INHERITED_UNREAD),
+    ("CB1MSQX_h/head", INHERITED_UNREAD),
+    ("CB1MSQX_h/leaf", INHERITED_UNREAD),
+    ("CB1NCEX_h/leaf", INHERITED_UNREAD),
+    ("CB1NCQX_h/leaf", INHERITED_UNREAD),
+    ("CB1NSEX_h/leaf", INHERITED_UNREAD),
+    ("CB1NSQX_h/leaf", INHERITED_UNREAD),
+    ("CB1eMCQX_h/head", INHERITED_UNREAD),
+    ("CB1eMCQX_h/leaf", INHERITED_UNREAD),
+    ("CB1eMSQX_h/head", INHERITED_UNREAD),
+    ("CB1eMSQX_h/leaf", INHERITED_UNREAD),
+    ("CB1eNCEX_h/leaf", INHERITED_UNREAD),
+    ("CB1eNCQX_h/leaf", INHERITED_UNREAD),
+    ("CB1eNSEX_h/leaf", INHERITED_UNREAD),
+    ("CB1eNSQX_h/leaf", INHERITED_UNREAD),
+    ("CT0NCEX_h/leaf", INHERITED_UNREAD),
+    ("CT0NCMX_h/leaf", INHERITED_UNREAD),
+    ("CT0NCQX_h/leaf", INHERITED_UNREAD),
+    ("CT0NSEX_h/leaf", INHERITED_UNREAD),
+    ("CT0NSMX_h/leaf", INHERITED_UNREAD),
+    ("CT0NSQX_h/leaf", INHERITED_UNREAD),
+    ("CT1NCEX_h/leaf", INHERITED_UNREAD),
+    ("CT1NCQX_h/leaf", INHERITED_UNREAD),
+    ("CT1NSEX_h/leaf", INHERITED_UNREAD),
+    ("CT1NSQX_h/leaf", INHERITED_UNREAD),
+    ("CB0BSQX_h/head", QUALIFIED_BOTH),
+    ("CB0BSQX_h/leaf", QUALIFIED_BOTH),
+    ("CB0BSQX_x/head", QUALIFIED_BOTH),
+    ("CB0BSQX_x/leaf", QUALIFIED_BOTH),
+    ("CB0iBSQX_h/head", QUALIFIED_BOTH),
+    ("CB0iBSQX_h/leaf", QUALIFIED_BOTH),
+    ("CB0iBSQX_x/head", QUALIFIED_BOTH),
+    ("CB0iBSQX_x/leaf", QUALIFIED_BOTH),
+    ("CB1BSQX_h/head", QUALIFIED_BOTH),
+    ("CB1BSQX_h/leaf", QUALIFIED_BOTH),
+    ("CB1BSQX_x/head", QUALIFIED_BOTH),
+    ("CB1BSQX_x/leaf", QUALIFIED_BOTH),
+    ("CB1eBSQX_h/head", QUALIFIED_BOTH),
+    ("CB1eBSQX_h/leaf", QUALIFIED_BOTH),
+    ("CB1eBSQX_x/head", QUALIFIED_BOTH),
+    ("CB1eBSQX_x/leaf", QUALIFIED_BOTH),
+    ("CB1NCMX_h/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1NCMX_x/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1NSMX_h/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1NSMX_x/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1TSMX_h/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1TSMX_x/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1eNCMX_h/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1eNCMX_x/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1eNSMX_h/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1eNSMX_x/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1eTSMX_h/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1eTSMX_x/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("K0slE/leaf", UNION_OPENS_DECLINE),
+    ("K1shE/head", UNION_OPENS_DECLINE),
+    ("K1shE/leaf", UNION_OPENS_DECLINE),
+    ("K1slE/head", UNION_OPENS_DECLINE),
+    ("K1slE/leaf", UNION_OPENS_DECLINE),
+    ("K2phE/head", UNION_OPENS_DECLINE),
+    ("K2phE/leaf", UNION_OPENS_DECLINE),
+    ("K2plE/head", UNION_OPENS_DECLINE),
+    ("K2plE/leaf", UNION_OPENS_DECLINE),
+    ("K2shE/head", UNION_OPENS_DECLINE),
+    ("K2shE/leaf", UNION_OPENS_DECLINE),
+    ("K2slE/head", UNION_OPENS_DECLINE),
+    ("K2slE/leaf", UNION_OPENS_DECLINE),
+    ("K3phE/head", UNION_OPENS_DECLINE),
+    ("K3phE/leaf", UNION_OPENS_DECLINE),
+    ("K3plE/head", UNION_OPENS_DECLINE),
+    ("K3plE/leaf", UNION_OPENS_DECLINE),
+    ("K3shE/head", UNION_OPENS_DECLINE),
+    ("K3shE/leaf", UNION_OPENS_DECLINE),
+    ("K3slE/head", UNION_OPENS_DECLINE),
+    ("K3slE/leaf", UNION_OPENS_DECLINE),
 ];
 
 /// The cells where we name the **wrong** target, each with the defect it is a
 /// symptom of. Same two-sided ratchet as [`KNOWN_GAPS`], and deliberately a
 /// separate table: a wrong answer is a different kind of debt from a deferral,
 /// and it must be impossible to add one by relaxing a gap row.
-const KNOWN_WRONG_TARGETS: &[(&str, &str)] = &[];
+const KNOWN_WRONG_TARGETS: &[(&str, &str)] = &[
+    ("CB1BFMX/head", GENERIC_BELOW_HEAD),
+    ("CB1BFMX/leaf", GENERIC_BELOW_HEAD),
+    ("CB1BRMX/head", GENERIC_BELOW_HEAD),
+    ("CB1BRMX/leaf", GENERIC_BELOW_HEAD),
+    ("CB1BSMX/head", GENERIC_BELOW_HEAD),
+    ("CB1BSMX/leaf", GENERIC_BELOW_HEAD),
+    ("CB1BUMX/head", GENERIC_BELOW_HEAD),
+    ("CB1BUMX/leaf", GENERIC_BELOW_HEAD),
+    ("CB1TFMX/head", GENERIC_BELOW_HEAD),
+    ("CB1TRMX/head", GENERIC_BELOW_HEAD),
+    ("CB1TSMX/head", GENERIC_BELOW_HEAD),
+    ("CB1TUMX/head", GENERIC_BELOW_HEAD),
+    ("CB1eBFMX/head", GENERIC_BELOW_HEAD),
+    ("CB1eBFMX/leaf", GENERIC_BELOW_HEAD),
+    ("CB1eBRMX/head", GENERIC_BELOW_HEAD),
+    ("CB1eBRMX/leaf", GENERIC_BELOW_HEAD),
+    ("CB1eBSMX/head", GENERIC_BELOW_HEAD),
+    ("CB1eBSMX/leaf", GENERIC_BELOW_HEAD),
+    ("CB1eBUMX/head", GENERIC_BELOW_HEAD),
+    ("CB1eBUMX/leaf", GENERIC_BELOW_HEAD),
+    ("CB1eTFMX/head", GENERIC_BELOW_HEAD),
+    ("CB1eTRMX/head", GENERIC_BELOW_HEAD),
+    ("CB1eTSMX/head", GENERIC_BELOW_HEAD),
+    ("CB1eTUMX/head", GENERIC_BELOW_HEAD),
+    ("CB0MCMX/head", MODULE_BELOW_HEAD),
+    ("CB0MCYX/head", MODULE_BELOW_HEAD),
+    ("CB0MCZX/head", MODULE_BELOW_HEAD),
+    ("CB0MFMX/head", MODULE_BELOW_HEAD),
+    ("CB0MRMX/head", MODULE_BELOW_HEAD),
+    ("CB0MSMX/head", MODULE_BELOW_HEAD),
+    ("CB0MSYX/head", MODULE_BELOW_HEAD),
+    ("CB0MSZX/head", MODULE_BELOW_HEAD),
+    ("CB0MUMX/head", MODULE_BELOW_HEAD),
+    ("CB0NCYX/head", MODULE_BELOW_HEAD),
+    ("CB0NCZX/head", MODULE_BELOW_HEAD),
+    ("CB0NSYX/head", MODULE_BELOW_HEAD),
+    ("CB0NSZX/head", MODULE_BELOW_HEAD),
+    ("CB0iMCMX/head", MODULE_BELOW_HEAD),
+    ("CB0iMCYX/head", MODULE_BELOW_HEAD),
+    ("CB0iMCZX/head", MODULE_BELOW_HEAD),
+    ("CB0iMFMX/head", MODULE_BELOW_HEAD),
+    ("CB0iMRMX/head", MODULE_BELOW_HEAD),
+    ("CB0iMSMX/head", MODULE_BELOW_HEAD),
+    ("CB0iMSYX/head", MODULE_BELOW_HEAD),
+    ("CB0iMSZX/head", MODULE_BELOW_HEAD),
+    ("CB0iMUMX/head", MODULE_BELOW_HEAD),
+    ("CB0iNCYX/head", MODULE_BELOW_HEAD),
+    ("CB0iNCZX/head", MODULE_BELOW_HEAD),
+    ("CB0iNSYX/head", MODULE_BELOW_HEAD),
+    ("CB0iNSZX/head", MODULE_BELOW_HEAD),
+    ("K2phY/head", CARRIER_HEAD_REPORT),
+    ("K3phY/head", CARRIER_HEAD_REPORT),
+    ("CB0MCQX_x/head", EXTENSION_HEAD),
+    ("CB0MSQX_x/head", EXTENSION_HEAD),
+    ("CB0NCEX_x/head", EXTENSION_HEAD),
+    ("CB0NCQX_x/head", EXTENSION_HEAD),
+    ("CB0NSEX_x/head", EXTENSION_HEAD),
+    ("CB0NSQX_x/head", EXTENSION_HEAD),
+    ("CB0iMCQX_x/head", EXTENSION_HEAD),
+    ("CB0iMSQX_x/head", EXTENSION_HEAD),
+    ("CB0iNCEX_x/head", EXTENSION_HEAD),
+    ("CB0iNCQX_x/head", EXTENSION_HEAD),
+    ("CB0iNSEX_x/head", EXTENSION_HEAD),
+    ("CB0iNSQX_x/head", EXTENSION_HEAD),
+    ("CB1MCQX_x/head", EXTENSION_HEAD),
+    ("CB1MSQX_x/head", EXTENSION_HEAD),
+    ("CB1NCEX_x/head", EXTENSION_HEAD),
+    ("CB1NCQX_x/head", EXTENSION_HEAD),
+    ("CB1NSEX_x/head", EXTENSION_HEAD),
+    ("CB1NSQX_x/head", EXTENSION_HEAD),
+    ("CB1eMCQX_x/head", EXTENSION_HEAD),
+    ("CB1eMSQX_x/head", EXTENSION_HEAD),
+    ("CB1eNCEX_x/head", EXTENSION_HEAD),
+    ("CB1eNCQX_x/head", EXTENSION_HEAD),
+    ("CB1eNSEX_x/head", EXTENSION_HEAD),
+    ("CB1eNSQX_x/head", EXTENSION_HEAD),
+    ("CB0BSMX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0MCQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0MSQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0TSEX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0TSMX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0TSQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0iBSMX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0iMCQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0iMSQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0iTSEX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0iTSMX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0iTSQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1BSMX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1MCMX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1MCQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1MSMX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1MSQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1TSEX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1TSQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1eBSMX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1eMCMX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1eMCQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1eMSMX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1eMSQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1eTSEX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1eTSQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CT0TSEX_x/leaf", EXTENSION_OVERLOAD),
+    ("CT0TSMX_x/leaf", EXTENSION_OVERLOAD),
+    ("CT0TSQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CT1TSEX_x/leaf", EXTENSION_OVERLOAD),
+    ("CT1TSQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1BSMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1BSMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1MCMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1MCMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1MSMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1MSMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1NCMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1NCMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1NSMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1NSMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1TSMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1TSMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1eBSMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1eBSMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1eMCMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1eMCMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1eMSMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1eMSMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1eNCMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1eNCMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1eNSMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1eNSMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1eTSMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1eTSMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB0BSMX_h/leaf", INHERITED_OVERLOAD),
+    ("CB0TSEX_h/leaf", INHERITED_OVERLOAD),
+    ("CB0TSMX_h/leaf", INHERITED_OVERLOAD),
+    ("CB0TSQX_h/leaf", INHERITED_OVERLOAD),
+    ("CB0iBSMX_h/leaf", INHERITED_OVERLOAD),
+    ("CB0iTSEX_h/leaf", INHERITED_OVERLOAD),
+    ("CB0iTSMX_h/leaf", INHERITED_OVERLOAD),
+    ("CB0iTSQX_h/leaf", INHERITED_OVERLOAD),
+    ("CB1BSMX_h/leaf", INHERITED_OVERLOAD),
+    ("CB1MCMX_h/leaf", INHERITED_OVERLOAD),
+    ("CB1MSMX_h/leaf", INHERITED_OVERLOAD),
+    ("CB1TSEX_h/leaf", INHERITED_OVERLOAD),
+    ("CB1TSQX_h/leaf", INHERITED_OVERLOAD),
+    ("CB1eBSMX_h/leaf", INHERITED_OVERLOAD),
+    ("CB1eMCMX_h/leaf", INHERITED_OVERLOAD),
+    ("CB1eMSMX_h/leaf", INHERITED_OVERLOAD),
+    ("CB1eTSEX_h/leaf", INHERITED_OVERLOAD),
+    ("CB1eTSQX_h/leaf", INHERITED_OVERLOAD),
+    ("CT0TSEX_h/leaf", INHERITED_OVERLOAD),
+    ("CT0TSMX_h/leaf", INHERITED_OVERLOAD),
+    ("CT0TSQX_h/leaf", INHERITED_OVERLOAD),
+    ("CT1TSEX_h/leaf", INHERITED_OVERLOAD),
+    ("CT1TSQX_h/leaf", INHERITED_OVERLOAD),
+    ("K0shY/head", UNION_CARRIER),
+    ("K0shY/leaf", UNION_CARRIER),
+    ("K1shY/leaf", UNION_CARRIER),
+    ("K2shY/leaf", UNION_CARRIER),
+    ("K3shY/leaf", UNION_CARRIER),
+    ("K0shE/head", UNION_HEAD_OVER_MODULE),
+    ("K0shE/leaf", UNION_HEAD_OVER_MODULE),
+];
 
 /// The currency both oracles report in: the declaring assembly, the symbol's
 /// full name, and — at the **head** — *which* same-named entity it is.
@@ -180,12 +672,18 @@ const KNOWN_WRONG_TARGETS: &[(&str, &str)] = &[];
 /// the candidate set reads as agreement (codex review). `fcs-dump` therefore
 /// emits `SymbolKind`/`GenericArity` per use, and the head comparison carries
 /// them: `Some(("module", 0))` versus `Some(("type", 1))` is exactly the choice
-/// under test. The **leaf** is a member either way, so it stays `None` there.
+/// under test. The leaf's own kind is not compared: in expression position it
+/// is a member or a case, and `declaring` names the entity it belongs to; in
+/// type position only a module can hold a nested type.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Target {
     assembly: String,
     full_name: String,
     entity: Option<(String, usize)>,
+    /// At the leaf, the compiled name (generic arity suffix dropped) and the
+    /// arity of the entity a member or case is declared in: what tells a
+    /// type's `Tail` from its companion module's, which render alike.
+    declaring: Option<(String, usize)>,
 }
 
 impl std::fmt::Display for Target {
@@ -193,6 +691,9 @@ impl std::fmt::Display for Target {
         write!(f, "{}/{}", self.assembly, self.full_name)?;
         if let Some((kind, arity)) = &self.entity {
             write!(f, " [{kind}`{arity}]")?;
+        }
+        if let Some((name, arity)) = &self.declaring {
+            write!(f, " (in {name}`{arity})")?;
         }
         Ok(())
     }
@@ -222,6 +723,15 @@ fn strip_arity(full: &str) -> String {
     out
 }
 
+/// A compiled name without its ECMA-335 generic arity suffix (``Foo`1`` →
+/// `Foo`), the spelling our projection keeps.
+fn strip_arity_suffix(name: &str) -> &str {
+    match name.rsplit_once('`') {
+        Some((head, tail)) if tail.parse::<usize>().is_ok() => head,
+        _ => name,
+    }
+}
+
 /// Our verdict at one site.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Ours {
@@ -234,18 +744,67 @@ enum Ours {
     NoClaim,
 }
 
+/// One probe, from a [`Plant`] or a [`CarrierCell`]: what both oracles are
+/// asked about it.
+struct Probe {
+    key: String,
+    src: String,
+    /// The head segment's name, which FCS's head use carries.
+    head: String,
+    /// The name FCS's leaf use carries.
+    leaf: &'static str,
+    head_span: (usize, usize),
+    leaf_span: (usize, usize),
+    type_checks: bool,
+}
+
+impl Probe {
+    fn of_plant(plant: &Plant) -> Probe {
+        let src = plant.probe_source();
+        Probe {
+            key: plant.key().to_string(),
+            head: plant.name.clone(),
+            leaf: companion_corpus::TAIL,
+            head_span: plant.head_span(&src),
+            leaf_span: plant.leaf_span(&src),
+            type_checks: plant.path_type_checks(),
+            src,
+        }
+    }
+
+    /// Every carrier path type-checks: [`companion_corpus::LOW_NS`] always
+    /// supplies it.
+    fn of_carrier(cell: &CarrierCell) -> Probe {
+        let src = cell.probe_source();
+        Probe {
+            key: cell.name.clone(),
+            head: cell.name.clone(),
+            leaf: companion_corpus::CARRIER_LEAF,
+            head_span: cell.head_span(&src),
+            leaf_span: cell.leaf_span(&src),
+            type_checks: true,
+            src,
+        }
+    }
+}
+
 /// Our verdicts for one cell, by site.
-fn our_targets(env: &AssemblyEnv, src: &str, plant: &Plant) -> BTreeMap<Site, Ours> {
+fn our_targets(env: &AssemblyEnv, probe: &Probe) -> BTreeMap<Site, Ours> {
+    let src = probe.src.as_str();
     let parsed = parse(src);
     assert!(
         parsed.errors.is_empty(),
         "companion probe {} does not parse: {:?}",
-        plant.name,
+        probe.key,
         parsed.errors
     );
     let recovery = SyntaxRecovery::of(&parsed);
     let file = ImplFile::cast(parsed.root).expect("probe is an impl file");
     let rf = resolve_file(&file, &ProjectItems::default(), env, &recovery);
+    let declaring = |h| {
+        let e = env.entity(h);
+        (e.name.clone(), e.generic_parameters.len())
+    };
     let render = |res: Option<Resolution>| match res {
         Some(Resolution::Entity(h)) => Ours::Committed(Target {
             assembly: env.entity(h).assembly.name.clone(),
@@ -254,6 +813,7 @@ fn our_targets(env: &AssemblyEnv, src: &str, plant: &Plant) -> BTreeMap<Site, Ou
                 if env.is_module(h) { "module" } else { "type" }.to_string(),
                 env.entity(h).generic_parameters.len(),
             )),
+            declaring: None,
         }),
         Some(Resolution::Member { parent, idx }) => Ours::Committed(Target {
             assembly: env.entity(parent).assembly.name.clone(),
@@ -263,6 +823,7 @@ fn our_targets(env: &AssemblyEnv, src: &str, plant: &Plant) -> BTreeMap<Site, Ou
                 env.member_display_name(parent, idx)
             ),
             entity: None,
+            declaring: Some(declaring(parent)),
         }),
         // A union case, like a member, is never the head's entity: at the head
         // it disagrees with any oracle kind, and at the leaf it is compared by
@@ -275,6 +836,7 @@ fn our_targets(env: &AssemblyEnv, src: &str, plant: &Plant) -> BTreeMap<Site, Ou
                 env.union_case_name(union, case)
             ),
             entity: None,
+            declaring: Some(declaring(union)),
         }),
         None | Some(Resolution::Deferred(_)) | Some(Resolution::Unresolved) => Ours::NoClaim,
         // The probe declares nothing of the plant's name, folds no preceding
@@ -285,11 +847,11 @@ fn our_targets(env: &AssemblyEnv, src: &str, plant: &Plant) -> BTreeMap<Site, Ou
             res @ (Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileType { .. }),
         ) => panic!(
             "companion probe {}: assembly path resolved to {res:?}",
-            plant.name
+            probe.key
         ),
     };
-    let (hs, he) = plant.head_span(src);
-    let (ps, pe) = plant.path_span(src);
+    let (hs, he) = probe.head_span;
+    let (ps, pe) = probe.leaf_span;
     BTreeMap::from([
         (Site::Head, render(rf.resolution_at(span(hs, he)))),
         (Site::Leaf, render(rf.resolution_at(span(ps, pe)))),
@@ -300,15 +862,12 @@ fn our_targets(env: &AssemblyEnv, src: &str, plant: &Plant) -> BTreeMap<Site, Ou
 /// the head *segment*; the leaf use is the one whose name is the probed leaf.
 /// Matching on the reported name rather than on an exact span keeps the pairing
 /// robust against FCS's choice of range for each half of a long identifier.
-fn fcs_targets(
-    refs: &[&std::path::Path],
-    src: &str,
-    plant: &Plant,
-) -> BTreeMap<Site, Option<Target>> {
+fn fcs_targets(refs: &[&std::path::Path], probe: &Probe) -> BTreeMap<Site, Option<Target>> {
+    let src = probe.src.as_str();
     let path = fixture_file("companion_head", src);
     let json = invoke_fcs_dump_with_refs("uses", &path, refs);
     let uses = parse_fcs_uses(&json, src);
-    let (hs, he) = plant.head_span(src);
+    let (hs, he) = probe.head_span;
     let pick = |want: &str, start: usize, end: usize, site: Site| -> Option<Target> {
         uses.iter()
             .find(|u| !u.is_from_definition && u.name == want && u.start <= start && end <= u.end)
@@ -326,13 +885,21 @@ fn fcs_targets(
                         Site::Head => Some((u.kind.clone()?, u.generic_arity.unwrap_or(0))),
                         Site::Leaf => None,
                     },
+                    declaring: match site {
+                        Site::Head => None,
+                        Site::Leaf => u
+                            .declaring_path
+                            .as_ref()
+                            .and_then(|path| path.last())
+                            .map(|(name, arity)| (strip_arity_suffix(name).to_string(), *arity)),
+                    },
                 })
             })
     };
-    let (ps, pe) = plant.path_span(src);
+    let (ps, pe) = probe.leaf_span;
     BTreeMap::from([
-        (Site::Head, pick(&plant.name, hs, he, Site::Head)),
-        (Site::Leaf, pick(companion_corpus::TAIL, ps, pe, Site::Leaf)),
+        (Site::Head, pick(&probe.head, hs, he, Site::Head)),
+        (Site::Leaf, pick(probe.leaf, ps, pe, Site::Leaf)),
     ])
 }
 
@@ -357,18 +924,23 @@ fn observe() -> BTreeMap<String, Observation> {
     let refs = vec![fixture];
 
     let mut out = BTreeMap::new();
-    for plant in companion_corpus::corpus() {
-        let src = plant.probe_source();
-        let ours = our_targets(&env, &src, &plant);
-        let fcs = fcs_targets(&refs, &src, &plant);
+    let plants = companion_corpus::corpus();
+    let carriers = companion_corpus::carriers();
+    let probes = plants
+        .iter()
+        .map(Probe::of_plant)
+        .chain(carriers.iter().map(Probe::of_carrier));
+    for probe in probes {
+        let ours = our_targets(&env, &probe);
+        let fcs = fcs_targets(&refs, &probe);
         for site in Site::ALL {
             out.insert(
-                format!("{}/{}", plant.key(), site.label()),
+                format!("{}/{}", probe.key, site.label()),
                 Observation {
                     site,
                     ours: ours[&site].clone(),
                     fcs: fcs[&site].clone(),
-                    type_checks: plant.path_type_checks(),
+                    type_checks: probe.type_checks,
                 },
             );
         }
@@ -406,6 +978,10 @@ fn agrees(site: Site, ours: &Target, fcs: &Target) -> bool {
         Site::Leaf => {
             ours.assembly == fcs.assembly
                 && strip_arity(&ours.full_name) == strip_arity(&fcs.full_name)
+                && match (&ours.declaring, &fcs.declaring) {
+                    (Some(o), Some(f)) => o == f,
+                    _ => true,
+                }
         }
     }
 }
@@ -533,7 +1109,12 @@ fn the_oracle_names_a_declaring_entity_structurally() {
         // that does not depend on the oracle: the module half's compiled name
         // depends on whether fsc needed the `Module` suffix, which is the
         // fixture's business rather than this assertion's.
-        if plant.tail != companion_corpus::Tail::Type || !plant.path_type_checks() {
+        // A hazard's `Tail` may be declared elsewhere, which is the hazard's
+        // question, not this one's.
+        if plant.tail != companion_corpus::Tail::Type
+            || !plant.path_type_checks()
+            || plant.hazard != companion_corpus::Hazard::Plain
+        {
             continue;
         }
         let src = plant.probe_source();
