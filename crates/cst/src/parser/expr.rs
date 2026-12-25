@@ -870,13 +870,22 @@ impl<'src> Parser<'src> {
                 // element. The comma is the explicit separator; the
                 // BlockSep is offside scaffolding the tuple loop should
                 // step over before deciding whether an element follows.
-                while matches!(
-                    self.peek(),
-                    Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _))
-                ) {
+                //
+                // Not where the tuple's bracket closes on this comma: LexFilter
+                // swallows the `)`, so the next filtered token is past it, and a
+                // BlockSep there separates what encloses the bracket (`(f⏎ ,)⏎let
+                // a = 1`). FCS reads the closer and recovers the element in place
+                // (`declExpr COMMA ends_coming_soon_or_recover`, pars.fsy).
+                let closed = self.at_swallowed_seq_closer();
+                while !closed
+                    && matches!(
+                        self.peek(),
+                        Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _))
+                    )
+                {
                     self.bump_into(SyntaxKind::ERROR);
                 }
-                if self.peek_is_expr_start() {
+                if !closed && self.peek_is_expr_start() {
                     self.parse_range_expr();
                 } else {
                     let span = self

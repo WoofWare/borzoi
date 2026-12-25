@@ -83,6 +83,7 @@ crates/cst/tests/all/parser_diff_app_nesting.rs	pending	3
 crates/cst/tests/all/parser_diff_arg_name_generator.rs	pending	3
 crates/cst/tests/all/parser_diff_bare_member_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_brace_body_grid.rs	pending	3
+crates/cst/tests/all/parser_diff_closed_bracket_recovery.rs	not-applicable	a closed table of the declaration a bracket is in, the bracket, what it holds, the token its contents break off at and that token's column, and the declarations after it, each source held to FCS's recovery and to `main`'s; the token sequences are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_decl_sequence_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_dot_access.rs	not-applicable	pinned single cases, and a closed table of the numbers a cons-field access is written with (each spelling of an F# int, under each sign), in its get and its set form, each held to FCS; the number's spelling is the dimension and is listed whole, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_dot_dot_grid.rs	pending	3

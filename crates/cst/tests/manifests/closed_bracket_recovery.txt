@@ -1,0 +1,307 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_closed_bracket_recovery::
+"(a , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(a , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(a, b , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(a, b , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(a, b\n            , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(a, b\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(a, b\n , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(a, b\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(a, b\n, ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(a, b\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(a\n            , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(a\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(a\n , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(a\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(a\n, ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(a\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(f x , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(f x , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(f x\n            , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(f x\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(f x\n , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(f x\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(f x\n, ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(f x\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(fun x -> x\n , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(fun x -> x\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(fun x -> x\n, ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(fun x -> x\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(if c then d\n , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(if c then d\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(if c then d\n, ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(if c then d\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(lazy f , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(lazy f , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(lazy f\n            , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(lazy f\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(lazy f\n , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(lazy f\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"(lazy f\n, ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"(lazy f\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (a , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (a , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (a, b , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (a, b , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (a, b\n            , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (a, b\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (a, b\n , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (a, b\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (a, b\n, ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (a, b\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (a\n            , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (a\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (a\n , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (a\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (a\n, ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (a\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (f x , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (f x , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (f x\n            , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (f x\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (f x\n , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (f x\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (f x\n, ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (f x\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (fun x -> x\n , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (fun x -> x\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (fun x -> x\n, ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (fun x -> x\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (if c then d\n            , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (if c then d\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (if c then d\n , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (if c then d\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (if c then d\n, ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (if c then d\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (lazy f , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (lazy f , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (lazy f\n            , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (lazy f\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (lazy f\n , ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (lazy f\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && (lazy f\n, ,)\nmodule M = List\nlet last = 0\n" | `module M = List`: FCS ModuleAbbrev depth 1, ours nowhere
+"a && (lazy f\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { a , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { a, b , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { a, b\n            , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { a, b\n , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { a, b\n, , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { a\n            , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { a\n , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { a\n, , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { f x , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { f x\n            , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { f x\n , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { f x\n, , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { fun x -> x\n , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { fun x -> x\n, , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { if c then d\n            , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { if c then d\n , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { if c then d\n, , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { lazy f , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { lazy f\n            , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { lazy f\n , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && b { lazy f\n, , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (a , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (a, b , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (a, b\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (a, b\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (a, b\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (a\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (a\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (a\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (f x , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (f x\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (f x\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (f x\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (fun x -> x\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (fun x -> x\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (if c then d\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (if c then d\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (if c then d\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (lazy f , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (lazy f\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (lazy f\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"a && g (lazy f\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { a , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { a, b , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { a, b\n            , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { a, b\n , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { a, b\n, , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { a\n            , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { a\n , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { a\n, , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { f x , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { f x\n            , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { f x\n , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { f x\n, , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { fun x -> x\n , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { fun x -> x\n, , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { if c then d\n , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { if c then d\n, , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { lazy f , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { lazy f\n            , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { lazy f\n , , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"b { lazy f\n, , }\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"begin a , , end\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a , , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a , , end\ndo ()\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a , , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a , , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a , , end\ntype T = int\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b , , end\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b , , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b , , end\ndo ()\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b , , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b , , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b , , end\ntype T = int\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n            , , end\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n            , , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n            , , end\ndo ()\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n            , , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n            , , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n            , , end\ntype T = int\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n , , end\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n , , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n , , end\ndo ()\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n , , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n , , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n , , end\ntype T = int\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n, , end\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n, , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n, , end\ndo ()\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n, , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n, , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a, b\n, , end\ntype T = int\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n            , , end\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n            , , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n            , , end\ndo ()\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n            , , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n            , , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n            , , end\ntype T = int\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n , , end\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n , , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n , , end\ndo ()\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n , , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n , , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n , , end\ntype T = int\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n, , end\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n, , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n, , end\ndo ()\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n, , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n, , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin a\n, , end\ntype T = int\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x , , end\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x , , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x , , end\ndo ()\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x , , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x , , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x , , end\ntype T = int\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n            , , end\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n            , , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n            , , end\ndo ()\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n            , , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n            , , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n            , , end\ntype T = int\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n , , end\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n , , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n , , end\ndo ()\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n , , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n , , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n , , end\ntype T = int\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n, , end\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n, , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n, , end\ndo ()\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n, , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n, , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin f x\n, , end\ntype T = int\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            , , end\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            , , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            , , end\ndo ()\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            , , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            , , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            , , end\ntype T = int\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            , end\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            , end\ndo ()\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            , end\ntype T = int\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            : end\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            : end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            : end\ndo ()\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            : end\nlet after = 2\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            : end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n            : end\ntype T = int\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n <- end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n <- end\ndo ()\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n <- end\nlet after = 2\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n <- end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n <- end\ntype T = int\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n<- end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n<- end\ndo ()\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n<- end\nlet after = 2\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n<- end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin fun x -> x\n<- end\ntype T = int\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin if c then d\n            <- end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin if c then d\n            <- end\ndo ()\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin if c then d\n            <- end\nlet after = 2\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin if c then d\n            <- end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin if c then d\n            <- end\ntype T = int\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin if c then d\n <- end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin if c then d\n <- end\ndo ()\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin if c then d\n <- end\nlet after = 2\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin if c then d\n <- end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin if c then d\n <- end\ntype T = int\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin if c then d\n<- end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin if c then d\n<- end\ndo ()\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin if c then d\n<- end\nlet after = 2\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin if c then d\n<- end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin if c then d\n<- end\ntype T = int\nlet last = 0\n" | the first declaration, at 6: FCS Expr depth 1, ours nowhere
+"begin lazy f , , end\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f , , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f , , end\ndo ()\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f , , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f , , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f , , end\ntype T = int\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n            , , end\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n            , , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n            , , end\ndo ()\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n            , , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n            , , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n            , , end\ntype T = int\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n , , end\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n , , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n , , end\ndo ()\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n , , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n , , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n , , end\ntype T = int\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n, , end\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n, , end\n;\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n, , end\ndo ()\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n, , end\nlet after = 2\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n, , end\nprintfn \"x\"\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"begin lazy f\n, , end\ntype T = int\nlet last = 0\n" | the first declaration, at 0: FCS Expr depth 1, ours nowhere
+"g (a , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (a, b , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (a, b\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (a, b\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (a, b\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (a\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (a\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (a\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (f x , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (f x\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (f x\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (f x\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (fun x -> x\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (fun x -> x\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (if c then d\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (if c then d\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (lazy f , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (lazy f\n            , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (lazy f\n , ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+"g (lazy f\n, ,)\ntype T = int\nlet last = 0\n" | `type T = int`: FCS Types depth 1, ours nowhere
+(grid) sources=46512
