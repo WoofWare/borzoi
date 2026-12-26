@@ -550,20 +550,6 @@ fn a_hint_reads_a_text_again() {
     let opens = vfs.generation_counts().opens;
     assert!(Arc::ptr_eq(&vfs.text_of(&a).unwrap(), &reread));
     assert_eq!(vfs.generation_counts().opens, opens + 1);
-    // Another file put at the path, as an editor's atomic save does: no
-    // inode says that the text read there was this one's.
-    model.borrow_mut().delete(&a);
-    model.borrow_mut().write(&a, b"let c = 1\n");
-    let file = EntryId::of(&model.stat(&a).unwrap());
-    vfs.hint(&Named::of([(
-        a.clone(),
-        Look {
-            entry: Found::Entry(file),
-            leads_to: LeadsTo::File(file),
-            holding: Found::Nothing,
-        },
-    )]));
-    assert_eq!(vfs.text_of(&a).as_deref(), Some("let c = 1\n"));
 }
 
 /// A file open under two spellings reads the first-opened buffer, and

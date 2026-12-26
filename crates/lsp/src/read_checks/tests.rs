@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use borzoi_msbuild::observed::{BytesDigest, EntryKind, Failure, Listed, TextDigest, text_digest};
+use borzoi_msbuild::observed::{EntryKind, Failure, Listed, TextDigest, text_digest};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
 
@@ -431,16 +431,7 @@ impl Model {
             Observation::Stamp(_) | Observation::Identity(_) => {
                 unreachable!("an evaluation records no stamps")
             }
-            Observation::Prefix { limit, .. } => Observation::Prefix {
-                limit: *limit,
-                answer: self
-                    .bytes(path)
-                    .map_err(|err| Failure::of(&err))
-                    .map(|bytes| {
-                        let len = bytes.len().min(usize::try_from(*limit).unwrap());
-                        BytesDigest::of(&bytes[..len])
-                    }),
-            },
+            Observation::Prefix { .. } => unreachable!("the model's evaluations read no prefixes"),
             Observation::Hostfxr { .. } => unreachable!("a checker asks hostfxr, never the disk"),
             Observation::Kind(_) => {
                 Observation::Kind(at(true).map(|p| Model::kind_of(&self.entries[&p].node)))
@@ -884,17 +875,13 @@ struct Seen {
 
 /// Every query a checker confirms by asking the model, or by the text cache
 /// over it, with an answer that does not matter.
-fn queries() -> [Observation; 6] {
+fn queries() -> [Observation; 5] {
     [
         Observation::Kind(Ok(EntryKind::File)),
         Observation::LinkKind(Ok(EntryKind::File)),
         Observation::Listing(Ok(Vec::new())),
         Observation::Canonical(Ok(PathBuf::new())),
         Observation::Text(Ok(TextDigest::of(""))),
-        Observation::Prefix {
-            limit: 1,
-            answer: Ok(BytesDigest::of(b"")),
-        },
     ]
 }
 
@@ -916,11 +903,11 @@ fn checks(model: &Model) -> Vec<Check> {
 /// `checker`'s look at the paths of an event for `change`, and whether a
 /// change no event names landed while it looked ([`Op::InterleaveAtStat`]).
 /// Such a change can take the file an event reports away from its path
-/// before the look and put it back after, which is outside the guarantee
-/// (`crate::named`'s module docs). A witness holds the walk to its answer,
+/// before the look and put it back after, and a text read by another name is
+/// then matched by nothing (#2127). A witness holds the walk to its answer,
 /// and knows a path spelt by no symlink by its spelling, whatever the look
 /// finds there, so it is owed the truth all the same. A text holds only the
-/// file it read, so a run asserts nothing more of its texts; and nothing but
+/// path asked and the file it led to, so a run asserts nothing more of its texts; and nothing but
 /// the look says what a path spelt through a symlink named, so a run whose
 /// event was spelt so ends there.
 fn look_at(
@@ -1421,8 +1408,8 @@ fn linked_tree() -> Rc<RefCell<Model>> {
     Rc::new(RefCell::new(model))
 }
 
-/// Whatever a hint puts a text in doubt by beside its spelling, one row each,
-/// on a file system whose stamps do not move: the text is read again after the
+/// What a hint puts a text in doubt by, a row for each way, on a file system
+/// whose stamps do not move: the text is read again after the
 /// event, and a `Vfs` the event does not reach still serves it as it was, so
 /// nothing but the event showed the change.
 #[test]
@@ -1441,7 +1428,7 @@ fn a_text_changed_behind_its_stamp_is_read_again_after_its_event() {
         Option<usize>,
         &'a str,
     );
-    let rows: [Row<'_>; 14] = [
+    let rows: [Row<'_>; 12] = [
         // By its file's device and inode: read through a symlink to a
         // directory, through one to the file, by a hard link; and the event
         // naming one.
@@ -1515,24 +1502,8 @@ fn a_text_changed_behind_its_stamp_is_read_again_after_its_event() {
             Some(2),
             "a failed look at the file",
         ),
-        // By a `..` in the event, which leads from where a symlink does:
-        // `/l/../x` is `/w/x`, and there is no `/x`.
-        (
-            "/w/x",
-            &rewrite(&["/w/x"]),
-            "/l/../x",
-            None,
-            "a `..` after a symlink",
-        ),
-        (
-            "/l/../x",
-            &rewrite(&["/w/x"]),
-            "/l/../x",
-            None,
-            "the same `..`",
-        ),
-        // By its spelling, normalised as an event's URI is: no look finds
-        // anything at `/x`. (Main's match.)
+        // By its spelling, normalised as an event's URI is: `/l/../x` is
+        // `/w/x`, and a look finds nothing at `/x`.
         (
             "/l/../x",
             &rewrite(&["/w/x"]),
@@ -1601,22 +1572,20 @@ fn a_witness_is_distrusted_by_a_path_the_look_finds_nothing_at() {
 /// what the look finds there, no spelling saying which step it names: here a
 /// directory replaced by one with an entry less, or an entry of it removed.
 /// Where the call that would say so fails, what the event named is unknown,
-/// and every witness is in doubt (Codex, round 1); and so it is where the
-/// path holds a `..`. A checker the event does not reach still holds each.
+/// and every witness is in doubt. (Codex, round 1.) A checker the event does
+/// not reach still holds each.
 #[test]
 fn a_witness_is_distrusted_by_an_event_spelt_through_a_symlink() {
     let [dir, file] = ["/w/a/b", "/w/a/b/x"].map(Path::new);
     let replaced = |model: &mut Model| model.replace(dir, file);
     let removed = |model: &mut Model| model.remove(file);
     type Row<'a> = (&'a dyn Fn(&mut Model), &'a str, Option<usize>);
-    let rows: [Row<'_>; 5] = [
+    let rows: [Row<'_>; 4] = [
         (&replaced, "/l/b", None),
         (&removed, "/l/b/x", None),
         // The `lstat` of the path, and the `stat` of the directory holding it.
         (&replaced, "/l/b", Some(0)),
         (&removed, "/l/b/x", Some(1)),
-        // `/l/../a/b` is `/w/a/b`, and there is no `/a`.
-        (&replaced, "/l/../a/b", None),
     ];
     for (change, event, fails) in rows {
         let model = linked_tree();
@@ -1881,8 +1850,6 @@ fn an_event_opens_the_texts_it_can_have_moved() {
     let mut opens = |named: &[&str]| opens_after(named, None);
     assert_eq!(opens(&[]), 0);
     assert_eq!(opens(&["/w/a/b/x"]), 3);
-    // Where a `..` leads depends on what stands before it.
-    assert_eq!(opens(&["/l/b/../b/x"]), 5);
     assert_eq!(opens(&["/w/x"]), 2);
     assert_eq!(opens(&["/w/s"]), 2);
     assert_eq!(opens(&["/w/x", "/w/a/b/x"]), 5);

@@ -5,10 +5,10 @@
 //!
 //! An event says that something changed at a path. On a file system whose
 //! stamps do not move (D1's "not covered") nothing else says so, so a cache
-//! must ask again what the change can have moved. The event spells the path
-//! its watcher's way, and a cached answer its reader's, so they are matched
-//! by spelling, which needs no look at the disk, and by the device and inode
-//! the look finds.
+//! asks again what the event's paths match, whatever the stamps say. The
+//! event spells a path its watcher's way, and a cached answer its reader's,
+//! so they are matched by spelling, which needs no look at the disk, and by
+//! the device and inode the look finds.
 //!
 //! The caches share the look and ask it two questions, by what each holds of
 //! its answers:
@@ -20,26 +20,25 @@
 //! - A [`crate::vfs::DiskCache`] entry holds the path asked and the file it
 //!   led to, and nothing between: a symlink on the way is not in it. It asks
 //!   whether that path is named, or that file is where a named path leads, or
-//!   a named path is one that others lead on through, a directory or a symlink
-//!   to one, below which any text may be ([`Named::may_move`]). Every other
-//!   text is confirmed by its stamp again, in the generation that had
-//!   confirmed it too, so that a file gone, or another in its place, is seen.
+//!   a named path is a directory or a symlink to one, through which any path
+//!   may lead on ([`Named::may_move`]).
 //!
-//! Where a call of the look fails, but not for want of an entry there, what
-//! the event names is unknown; and so it is where the path holds a `..`,
-//! which leads from where the path before it does, not from its spelling.
-//! Everything is then in doubt.
+//! Where the look cannot tell which entry is at a named path, or which
+//! directory holds it (a call failed, and not for want of an entry there),
+//! what the event names is unknown, and everything is in doubt. Where it
+//! cannot tell only what a named symlink leads to, every text is.
 //!
-//! What this does not claim: that nothing else can have moved. A match by
-//! device and inode rests on the look finding what the event named, so a
-//! change no event names that comes between the two can hide it, and a
-//! witness's step is known by its last look, which need not be the one the
-//! witness rests on (#2100). An event that names a symlink to a directory
-//! names the symlink, not the directory's steps (#2117).
+//! Where stamps do not move, a change these do not match is not seen. The
+//! device and inode are those the look finds at the named path when the event is handled: a
+//! path gone or replaced by then is matched by its spelling alone, whether or
+//! not an event named that change too (#2127). A witness's step is known by
+//! its last look, which need not be the one the witness rests on (#2100). An
+//! event that names a symlink to a directory names the symlink, not the steps
+//! that hold the directory (#2117).
 
 use std::collections::HashSet;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use crate::paths::{PathKey, lexically_normalize, path_dedup_key};
 use crate::read_checks::{Kind, Probe};
@@ -187,30 +186,28 @@ pub struct Named {
     /// The directories holding them.
     holding: HashSet<EntryId>,
     /// Whether some call could not tell which entry is at a named path, or
-    /// which directory holds it, or a named path holds a `..`: any entry may
-    /// be the one.
+    /// which directory holds it: any may be the one.
     unknown: bool,
 }
 
 impl Named {
     /// Look at each of `paths`, lexically normalised, on `disk` now, counting
-    /// each call by `count`. Where one holds a `..`, which normalising takes
-    /// from its spelling and the kernel from where a symlink before it leads,
-    /// what the event names is unknown.
+    /// each call by `count`.
+    ///
+    /// The path of a client's event holds no `.` or `..` by then:
+    /// `UriExt::to_file_path` resolves them from the URI's spelling (`uri`'s
+    /// property `client_file_uri_denotes_one_component_per_segment`). So a
+    /// `..` after a symlink names another file than the kernel would (#2117).
     pub fn look<'a>(
         disk: &impl Probe,
         paths: impl IntoIterator<Item = &'a Path>,
         count: impl Fn(),
     ) -> Named {
-        let mut respelt = false;
-        let mut named = Named::of(paths.into_iter().map(|path| {
-            respelt |= path.components().any(|step| step == Component::ParentDir);
+        Named::of(paths.into_iter().map(|path| {
             let path = lexically_normalize(path);
             let look = Look::at(disk, &path, &count);
             (path, look)
-        }));
-        named.unknown |= respelt;
-        named
+        }))
     }
 
     /// The event whose paths, lexically normalised, a look found so.
@@ -271,12 +268,11 @@ impl Named {
         self.holding_paths.contains(path) || directory.is_some_and(|id| self.holding.contains(&id))
     }
 
-    /// Whether the event may have changed the text read at `path`, the key of
-    /// its normalised spelling, from `file` (`None` if it led to no file), by
-    /// a resolution whose steps are not known: it names that path, or a path
-    /// that leads to that file, or one that others lead on through, or what
-    /// it names is unknown. A path below a named one is not looked up: where a
-    /// directory is there, others lead on through it.
+    /// Whether the event puts in doubt the text read at `path`, the key of
+    /// its normalised spelling, from `file` (`None` if it led to no file): it
+    /// names that path, or one that leads to that file, or one that others
+    /// lead on through, or what it names is unknown. A named directory above
+    /// `path` is not looked up by spelling: others lead on through it.
     pub fn may_move(&self, path: &PathKey, file: Option<EntryId>) -> bool {
         self.unknown
             || self.further
@@ -288,7 +284,6 @@ impl Named {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::observed::HostDisk;
 
     /// What the hint matched before it took a [`Named`], each term as it was
     /// (`ReadChecks::hint` and `DiskCache::hint` at f34fcc4b0): the least a
@@ -444,22 +439,6 @@ mod tests {
                     }
                 }
             }
-        }
-    }
-
-    /// A `..` in a path an event names puts everything in doubt, whatever a
-    /// look finds: here nothing, which alone puts nothing in doubt.
-    #[test]
-    fn a_named_path_with_a_parent_component_puts_everything_in_doubt() {
-        let elsewhere = path_dedup_key(Path::new("/elsewhere"));
-        for (path, doubt) in [
-            ("/borzoi-no-such-directory/x", false),
-            ("/borzoi-no-such-directory/../borzoi-no-such-file", true),
-            ("/borzoi-no-such-directory/..", true),
-        ] {
-            let named = Named::look(&HostDisk, [Path::new(path)], || {});
-            assert_eq!(named.names(&elsewhere, None), doubt, "{path}");
-            assert_eq!(named.may_move(&elsewhere, None), doubt, "{path}");
         }
     }
 }

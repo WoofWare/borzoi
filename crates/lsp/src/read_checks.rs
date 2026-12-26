@@ -98,9 +98,9 @@
 //! ([`ReadChecks::ask_hostfxr_in`]). A checker with none confirms none.
 //!
 //! Whole-file reads are confirmed by the file's own stamp
-//! ([`DiskCache::text_answer`]), unless a watch event may have changed
-//! the text since it was read ([`Named::may_move`]). A read that failed for any reason but
-//! absence is asked again in every generation, as is one whose resolution
+//! ([`DiskCache::text_answer`]), or by reading the file again after a watch
+//! event that put its text in doubt ([`Named::may_move`]). A read that failed
+//! for any reason but absence is asked again in every generation, as is one whose resolution
 //! met anything but an answer the walk understands.
 //!
 //! **Whole-file reads recorded as stamps** ([`Observation::Stamp`], the
@@ -773,8 +773,8 @@ impl<D: Probe> ReadChecks<D> {
         Named::look(self.files.disk(), paths, || self.count_stat())
     }
 
-    /// The watch event `event` named `named`: read again each text it may
-    /// have changed ([`DiskCache::hint`]), whatever its file's stamp says, and
+    /// The watch event `event` named `named`: read again each text it puts
+    /// in doubt ([`DiskCache::hint`]), whatever its file's stamp says, and
     /// stop trusting every witness taken before now that holds anything of
     /// one of the paths or a path below one (a directory moved into place
     /// moves everything below it), or the stamp of a directory holding one,

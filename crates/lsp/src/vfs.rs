@@ -40,9 +40,8 @@
 //! is at most [`RACY_WINDOW`] and which move `ctime` on every write (Linux's
 //! ext4, xfs, btrfs and tmpfs; APFS and HFS+; NTFS). It does not hold where
 //! timestamps come from another machine's clock (NFS or SMB with skew past the
-//! window), or where `ctime` is not maintained; there a watch event, which
-//! puts in doubt the texts it may have changed ([`Vfs::hint`]), still covers a
-//! write it names.
+//! window), or where `ctime` is not maintained; there a watch event puts in
+//! doubt the texts its paths match ([`Vfs::hint`]), whatever their stamps say.
 //!
 //! Every disk call is counted per generation ([`ReadCounts`]), and
 //! [`Vfs::end_generation`] sends the ended [`Generation`] to the log a caller
@@ -195,8 +194,8 @@ enum Confirmed {
     /// ([`DiskCache::hint`]): the next read confirms it by its stamp, in any
     /// generation.
     ByStamp,
-    /// Not since a watch event that may have changed it ([`DiskCache::hint`]):
-    /// its stamp does not speak for it, and the file is read again.
+    /// Not since a watch event that put it in doubt ([`DiskCache::hint`]): its
+    /// stamp does not speak for it, and the file is read again.
     InDoubt,
 }
 
@@ -401,8 +400,8 @@ impl<D: Disk> DiskCache<D> {
     }
 
     /// A watch event named `named`: put in doubt what the disk held at every
-    /// path the event may have changed the text of ([`Named::may_move`]), so
-    /// the next read of each reads the file, even in the same generation and
+    /// path that `named` matches ([`Named::may_move`]), so the next read of
+    /// each reads the file, even in the same generation and
     /// whatever its stamp says. The next read of every other confirms it by
     /// its stamp, in the same generation too: its file may be gone, or
     /// another there.
@@ -650,9 +649,8 @@ impl<D: Disk> Vfs<D> {
     }
 
     /// A watch event named `named`: put in doubt what the disk held at every
-    /// path the event may have changed the text of, so the next read re-reads it
-    /// whatever its stamp says ([`DiskCache::hint`]). That covers a write the
-    /// stamp cannot see (see the module docs).
+    /// path that `named` matches, so the next read re-reads it whatever its
+    /// stamp says ([`DiskCache::hint`]).
     pub fn hint(&self, named: &Named) {
         self.disk.hint(named);
     }
