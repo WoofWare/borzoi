@@ -1,0 +1,17 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_glued_ident_suffix_grid::glued_suffixes_keep
+let x = f x! (1⏎do ()⏎let z = 2⏎ | loses `let x = f x! (1`
+let x = f x! (1⏎do ()⏎let z = 2⏎ | loses `let z = 2`
+let x = seq { yield! s ⏎do ()⏎let z = 2⏎ | loses `let x = seq { yield! s `
+let x = seq { yield! s ⏎do ()⏎let z = 2⏎ | loses `let z = 2`
+let x = seq { yield! s⏎do ()⏎let z = 2⏎ | loses `let x = seq { yield! s`
+let x = seq { yield! s⏎do ()⏎let z = 2⏎ | loses `let z = 2`
+let x = seq { yiel⏎do ()⏎let z = 2⏎ | loses `let x = seq { yiel`
+let x = seq { yiel⏎do ()⏎let z = 2⏎ | loses `let z = 2`
+let x = seq { yie⏎do ()⏎let z = 2⏎ | loses `let x = seq { yie`
+let x = seq { yie⏎do ()⏎let z = 2⏎ | loses `let z = 2`
+let x = seq { yi⏎do ()⏎let z = 2⏎ | loses `let x = seq { yi`
+let x = seq { yi⏎do ()⏎let z = 2⏎ | loses `let z = 2`
+let x = seq { y⏎do ()⏎let z = 2⏎ | loses `let x = seq { y`
+let x = seq { y⏎do ()⏎let z = 2⏎ | loses `let z = 2`
