@@ -11,7 +11,11 @@
 //! label position of a call argument shaped `name = value` or `?name = value`
 //! is omitted when `name` is a bare identifier. The former could also be an
 //! ordinary Boolean equality; the latter is unambiguously a label, but its
-//! parameter cannot be identified without the callee's type. For
+//! parameter cannot be identified without the callee's type. In a file the
+//! project's folds serve, the left of `name = value` is kept where the
+//! application's head is one bare identifier the resolver records as a
+//! function or a value (`ProjectLabels::proves`): FCS applies such a head
+//! as a function, so the argument is an equality and `name` a use. For
 //! [`Resolution::Local`] only the cursor's file can contain references —
 //! locals are file-scoped by definition — so the iteration short-circuits.
 //!
@@ -29,14 +33,14 @@
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
 use borzoi_sema::FcsRange as _;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
 use borzoi_sema::{
-    InferredFile, ProjectItems, Resolution, ResolvedFile, ResolvedProject, SyntaxRecovery,
-    resolve_file,
+    DefKind, InferredFile, ItemId, ProjectItems, Resolution, ResolvedFile, ResolvedProject,
+    SyntaxRecovery, resolve_file,
 };
 use lsp_types::{Location, ReferenceParams, Uri};
 
@@ -74,6 +78,8 @@ pub fn handle_watched(
         project_files = tracing::field::Empty,
         files_scanned = tracing::field::Empty,
         resolutions_scanned = tracing::field::Empty,
+        label_head_steps = tracing::field::Empty,
+        label_export_entries = tracing::field::Empty,
         result_count = tracing::field::Empty,
     );
     let _guard = span.enter();
@@ -109,6 +115,11 @@ pub fn handle_watched(
         answer.scan.resolutions_scanned as i64,
     );
     span.record("result_count", answer.scan.locations.len() as i64);
+    span.record("label_head_steps", answer.label_cost.head_steps as i64);
+    span.record(
+        "label_export_entries",
+        answer.label_cost.export_entries as i64,
+    );
     Ok(Some(answer.scan.locations))
 }
 
@@ -117,6 +128,8 @@ struct ReferencesAnswer {
     target_kind: &'static str,
     project_files: usize,
     scan: ReferenceScan,
+    /// What the project's label filter cost; nothing where it did not run.
+    label_cost: LabelCost,
 }
 
 struct ReferenceScan {
@@ -271,29 +284,34 @@ fn project_references(
         target_kind: resolution_kind(target_res),
         project_files,
         scan: ReferenceScan::empty(),
+        label_cost: LabelCost::default(),
     };
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
         return Ok(Some(declined));
     }
-    if ambiguous_argument_label_ranges(fold.parses.files()[idx].file.syntax())
-        .contains(&target_range)
-    {
-        return Ok(Some(declined));
+    let mut labels = ProjectLabels::new(&fold);
+    if labels.of(idx).contains(&target_range) {
+        return Ok(Some(ReferencesAnswer {
+            label_cost: labels.cost,
+            ..declined
+        }));
     }
     let decl_anchor = declaration_anchor(&fold.resolved, target_res, idx);
+    let scan = collect_locations(
+        &mut labels,
+        uri,
+        target_res,
+        decl_anchor,
+        include_declaration,
+        docs,
+        watch,
+    )?;
     Ok(Some(ReferencesAnswer {
         mode: "project",
         target_kind: resolution_kind(target_res),
         project_files,
-        scan: collect_locations(
-            &fold,
-            uri,
-            target_res,
-            decl_anchor,
-            include_declaration,
-            docs,
-            watch,
-        )?,
+        scan,
+        label_cost: labels.cost,
     }))
 }
 
@@ -326,7 +344,7 @@ fn declaration_anchor(
 /// iteration is bounded to one file in that case. Each file starts at a
 /// checkpoint of `watch`.
 fn collect_locations(
-    fold: &ProjectFold,
+    labels: &mut ProjectLabels<'_>,
     request_uri: &Uri,
     target_res: Resolution,
     decl_anchor: Option<(usize, TextRange)>,
@@ -334,6 +352,7 @@ fn collect_locations(
     docs: &Vfs,
     watch: &Watch,
 ) -> Result<ReferenceScan, Superseded> {
+    let fold = labels.fold;
     let ProjectFold {
         resolved, parses, ..
     } = fold;
@@ -403,8 +422,7 @@ fn collect_locations(
         resolutions_scanned += file.resolutions().len()
             + file.attribute_resolutions().len()
             + inferred.map_or(0, |inferred| inferred.member_resolutions().len());
-        let ambiguous_labels =
-            ambiguous_argument_label_ranges(parses.files()[file_idx].file.syntax());
+        let ambiguous_labels = labels.of(file_idx);
         let is_target = |res| occurrence_key(file, file_idx, res) == target_key;
         for range in matching_in_file(file, inferred, &parses.texts()[file_idx], is_target) {
             if ambiguous_labels.contains(&range) {
@@ -538,6 +556,7 @@ fn single_file_references(
         target_kind,
         project_files: 1,
         scan: ReferenceScan::empty(),
+        label_cost: LabelCost::default(),
     };
     // A parse the defines verdict does not decide declines (#1246).
     let Some(source) = state.parse_buffer(uri, text, FileKind::Impl) else {
@@ -565,7 +584,7 @@ fn single_file_references(
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
         return empty(resolution_kind(target_res));
     }
-    let ambiguous_labels = ambiguous_argument_label_ranges(file.syntax());
+    let ambiguous_labels = ambiguous_argument_label_ranges(file.syntax(), &mut 0, |_| false);
     if ambiguous_labels.contains(&target_range) {
         return empty(resolution_kind(target_res));
     }
@@ -612,6 +631,7 @@ fn single_file_references(
             files_scanned,
             resolutions_scanned,
         },
+        label_cost: LabelCost::default(),
     }
 }
 
@@ -626,35 +646,191 @@ fn single_file_references(
 /// these label ranges. The resolver already leaves a label unresolved unless the
 /// callee is provably a function, where `name = value` is an equality and both
 /// operands resolve (`Resolver::resolve_method_args` in `borzoi-sema`); this
-/// filter is coarser, dropping the left operand of such an equality too.
-fn ambiguous_argument_label_ranges(root: &SyntaxNode) -> HashSet<TextRange> {
+/// filter is coarser, dropping the left operand of such an equality too,
+/// except in an application whose head `keep` accepts.
+///
+/// Each application spine (`f a b c`, nested `App`s down its function) is
+/// walked once, from its outermost application, so the walk takes one step
+/// per application (`steps`). `keep` is asked about a spine's head, once,
+/// and only where some level of the spine has a possible label `name =
+/// value` (an optional label, `?name = value`, is left out whatever the
+/// head): the
+/// expression past every argument, which is never itself a non-infix
+/// application, or `None` where the spine ends at an infix one.
+fn ambiguous_argument_label_ranges(
+    root: &SyntaxNode,
+    steps: &mut usize,
+    mut keep: impl FnMut(Option<&Expr>) -> bool,
+) -> HashSet<TextRange> {
     let mut ranges = HashSet::new();
     for expression in root.descendants_of::<Expr>() {
         let argument = match expression {
             Expr::App(application) => {
-                if application.is_infix() {
+                // A spine is walked from its outermost application.
+                if let Some(Expr::App(parent)) = application.syntax().parent().and_then(Expr::cast)
+                    && parent
+                        .func()
+                        .is_some_and(|func| func.syntax() == application.syntax())
+                {
                     continue;
                 }
-                if is_query_join_on_wrapper(&application) {
-                    continue;
+                let mut labels = HashSet::new();
+                let mut optional = HashSet::new();
+                let mut level = Some(application);
+                let mut head = None;
+                while let Some(application) = level.take() {
+                    *steps += 1;
+                    if application.is_infix() {
+                        break;
+                    }
+                    let func = application.func();
+                    // FCS lowers every completed infix expression to a non-infix
+                    // outer `App` whose function is the inner infix `App`. Its
+                    // argument is the operator's RHS, not a call argument list.
+                    let after_infix = matches!(&func, Some(Expr::App(inner)) if inner.is_infix());
+                    if !after_infix
+                        && !is_query_join_on_wrapper(&application)
+                        && let Some(argument) = application.arg()
+                    {
+                        collect_ambiguous_argument_labels(&argument, &mut labels, &mut optional);
+                    }
+                    match func {
+                        Some(Expr::App(inner)) if !inner.is_infix() => level = Some(inner),
+                        Some(Expr::App(_)) => {}
+                        other => head = other,
+                    }
                 }
-                // FCS lowers every completed infix expression to a non-infix outer
-                // `App` whose function is the inner infix `App`. Its argument is the
-                // operator's RHS, not a call argument list.
-                if matches!(application.func(), Some(Expr::App(inner)) if inner.is_infix()) {
-                    continue;
+                // An optional label (`?x = v`) is a label whatever the head.
+                ranges.extend(optional);
+                if !labels.is_empty() && !keep(head.as_ref()) {
+                    ranges.extend(labels);
                 }
-                application.arg()
+                continue;
             }
             Expr::New(construction) => construction.arg(),
             Expr::ObjExpr(object_expression) => object_expression.arg(),
             _ => continue,
         };
         if let Some(argument) = argument {
-            collect_ambiguous_argument_labels(&argument, &mut ranges);
+            let mut optional = HashSet::new();
+            collect_ambiguous_argument_labels(&argument, &mut ranges, &mut optional);
+            ranges.extend(optional);
         }
     }
     ranges
+}
+
+/// What the label filter costs one request, recorded on its span
+/// (`label_head_steps`, `label_export_entries`): the steps its walks take
+/// ([`ambiguous_argument_label_ranges`]), and the exported items visited to
+/// build the map of other files' items ([`ProjectLabels::exported`]).
+#[derive(Default)]
+struct LabelCost {
+    head_steps: usize,
+    export_entries: usize,
+}
+
+/// The label filter over a project's fold, for one request: each file's
+/// ranges are computed once, a head is decided only for a spine with a
+/// possible label, and a head declared in another file is read from one map
+/// of every file's exports.
+struct ProjectLabels<'a> {
+    fold: &'a ProjectFold,
+    ranges: HashMap<usize, HashSet<TextRange>>,
+    /// Whether each exported item whose def is its own file's is a function
+    /// or value, built the first time a head from another file has a label.
+    exported: Option<HashMap<ItemId, bool>>,
+    cost: LabelCost,
+}
+
+impl<'a> ProjectLabels<'a> {
+    fn new(fold: &'a ProjectFold) -> Self {
+        ProjectLabels {
+            fold,
+            ranges: HashMap::new(),
+            exported: None,
+            cost: LabelCost::default(),
+        }
+    }
+
+    /// [`ambiguous_argument_label_ranges`] for item `idx`, keeping the
+    /// arguments of every spine whose head [`Self::proves`] a function or a
+    /// value.
+    fn of(&mut self, idx: usize) -> &HashSet<TextRange> {
+        if !self.ranges.contains_key(&idx) {
+            let fold = self.fold;
+            let mut steps = 0;
+            let ranges = ambiguous_argument_label_ranges(
+                fold.parses.files()[idx].file.syntax(),
+                &mut steps,
+                |head| self.proves(idx, head),
+            );
+            self.cost.head_steps += steps;
+            self.ranges.insert(idx, ranges);
+        }
+        &self.ranges[&idx]
+    }
+
+    /// Whether FCS applies `head` as a function, so that an argument shaped
+    /// `name = value` is an equality: `head` is one bare identifier which the
+    /// resolver records in item `idx` as a local or module-level function or
+    /// value ([`DefKind::Value`], a parameter or a pattern's local), never a
+    /// union case, a type, a member or a deferral. An item declared in
+    /// another file is read from [`Self::exported`]; one exported through a
+    /// signature, whose def is the signature's, is not in it, so is not
+    /// proved.
+    fn proves(&mut self, idx: usize, head: Option<&Expr>) -> bool {
+        let range = match head {
+            Some(Expr::Ident(ident)) => ident.ident().map(|token| token.fcs_range()),
+            Some(Expr::LongIdent(long)) => long.long_ident().and_then(|path| {
+                let mut idents = path.idents();
+                let only = idents.next()?;
+                idents.next().is_none().then(|| only.fcs_range())
+            }),
+            _ => None,
+        };
+        let Some(range) = range else {
+            return false;
+        };
+        let file = self.fold.resolved.file(idx);
+        match file.resolution_at(range) {
+            Some(Resolution::Local(id)) => is_function_or_value(file.def(id).kind),
+            Some(res @ Resolution::Item(id)) => match file.resolved_def(res) {
+                Some(def) => is_function_or_value(def.kind),
+                None => self.exported().get(&id).copied().unwrap_or(false),
+            },
+            _ => false,
+        }
+    }
+
+    /// Every file's exported items whose def is in the file's own arena, by
+    /// whether it is a function or value: one pass over the exports, made
+    /// once per request, the first time it is asked.
+    fn exported(&mut self) -> &HashMap<ItemId, bool> {
+        let resolved = &self.fold.resolved;
+        let cost = &mut self.cost;
+        self.exported.get_or_insert_with(|| {
+            let mut exported = HashMap::new();
+            for idx in 0..resolved.len() {
+                let file = resolved.file(idx);
+                for item in file.exports().iter() {
+                    cost.export_entries += 1;
+                    if let Some(def) = item.def() {
+                        exported.insert(item.id(), is_function_or_value(file.def(def).kind));
+                    }
+                }
+            }
+            exported
+        })
+    }
+}
+
+/// Whether a def of `kind` is a function or a value FCS applies as one.
+fn is_function_or_value(kind: DefKind) -> bool {
+    matches!(
+        kind,
+        DefKind::Value { .. } | DefKind::Parameter | DefKind::PatternLocal
+    )
 }
 
 /// Whether this is the synthetic `xs on (a = b)` application on a query
@@ -683,7 +859,11 @@ fn is_query_join_on_wrapper(application: &AppExpr) -> bool {
 /// Inspect only the direct elements of one application argument list. An
 /// equality nested inside a record, lambda, or other expression is an ordinary
 /// sub-expression rather than a possible label.
-fn collect_ambiguous_argument_labels(argument: &Expr, ranges: &mut HashSet<TextRange>) {
+fn collect_ambiguous_argument_labels(
+    argument: &Expr,
+    ranges: &mut HashSet<TextRange>,
+    optional: &mut HashSet<TextRange>,
+) {
     let Some(inner) = (match argument {
         Expr::Paren(paren) => paren.inner(),
         other => Some(other.clone()),
@@ -695,18 +875,24 @@ fn collect_ambiguous_argument_labels(argument: &Expr, ranges: &mut HashSet<TextR
         && !tuple.is_struct()
     {
         for element in tuple.elements() {
-            if let Some(range) = ambiguous_argument_label(&element) {
-                ranges.insert(range);
+            match ambiguous_argument_label(&element) {
+                Some((range, false)) => _ = ranges.insert(range),
+                Some((range, true)) => _ = optional.insert(range),
+                None => {}
             }
         }
-    } else if let Some(range) = ambiguous_argument_label(&inner) {
-        ranges.insert(range);
+    } else {
+        match ambiguous_argument_label(&inner) {
+            Some((range, false)) => _ = ranges.insert(range),
+            Some((range, true)) => _ = optional.insert(range),
+            None => {}
+        }
     }
 }
 
 /// The possible label range of a direct argument element shaped
-/// `App[InfixApp[label, "="], value]`.
-fn ambiguous_argument_label(element: &Expr) -> Option<TextRange> {
+/// `App[InfixApp[label, "="], value]`, and whether it is optional (`?label`).
+fn ambiguous_argument_label(element: &Expr) -> Option<(TextRange, bool)> {
     let Expr::App(outer) = element else {
         return None;
     };
@@ -729,7 +915,7 @@ fn ambiguous_argument_label(element: &Expr) -> Option<TextRange> {
     }
     let label = equals.arg()?;
     match label {
-        Expr::Ident(_) => Some(label.syntax().text_range()),
+        Expr::Ident(_) => Some((label.syntax().text_range(), false)),
         Expr::LongIdent(optional)
             if optional
                 .syntax()
@@ -740,7 +926,7 @@ fn ambiguous_argument_label(element: &Expr) -> Option<TextRange> {
             let path = optional.long_ident()?;
             let mut idents = path.idents();
             let ident = idents.next()?;
-            idents.next().is_none().then(|| ident.fcs_range())
+            idents.next().is_none().then(|| (ident.fcs_range(), true))
         }
         _ => None,
     }
@@ -846,6 +1032,174 @@ mod tests {
         assert!(locations.is_none());
         let request = trace.only_span("find_references");
         assert_eq!(request.field("mode"), Some("no_request_text"));
+    }
+
+    /// A project of `files`, `(name, text)` in Compile order, in a temporary
+    /// directory, with every buffer open.
+    fn project_state(files: &[(String, String)]) -> (TempDir, State, Vec<Uri>) {
+        let tmp = TempDir::new().unwrap();
+        let items: String = files
+            .iter()
+            .map(|(name, _)| format!("<Compile Include=\"{name}\" />"))
+            .collect();
+        fs::write(
+            tmp.path().join("P.fsproj"),
+            format!("<Project><ItemGroup>{items}</ItemGroup></Project>"),
+        )
+        .unwrap();
+        let mut state = State::default();
+        state
+            .workspace
+            .ask_hostfxr_in(crate::sdk_host::HostfxrAsker::new(
+                crate::sdk_host::hosted::helper(),
+            ));
+        let mut uris = Vec::new();
+        for (name, text) in files {
+            let path = tmp.path().join(name);
+            fs::write(&path, text).unwrap();
+            let uri = Uri::from_file_path(path).unwrap();
+            state.docs.insert(uri.clone(), text.clone());
+            uris.push(uri);
+        }
+        (tmp, state, uris)
+    }
+
+    /// The label filter's cost, `(head steps, export entries visited)`, of
+    /// find-references at `position` of the first file, which must answer
+    /// from the project.
+    fn label_cost(files: &[(String, String)], position: Position) -> (i64, i64) {
+        label_cost_at(files, 0, position)
+    }
+
+    /// [`label_cost`] at `position` of file `cursor`.
+    fn label_cost_at(files: &[(String, String)], cursor: usize, position: Position) -> (i64, i64) {
+        let (_tmp, mut state, uris) = project_state(files);
+        let mut params = params(uris[cursor].clone(), true);
+        params.text_document_position.position = position;
+        let (locations, trace) = capture(|| handle(&mut state, params));
+        assert!(locations.is_some_and(|l| !l.is_empty()), "a list");
+        let request = trace.only_span("find_references");
+        assert_eq!(request.field("mode"), Some("project"));
+        let field = |name| request.i64_field(name).unwrap_or_else(|| panic!("{name}"));
+        (field("label_head_steps"), field("label_export_entries"))
+    }
+
+    /// One call of `f` to `n` arguments, each `(x = x)` or `true`: the label
+    /// filter takes one step per application (`n` of the call's, and the
+    /// `n` equalities' own, `(=) x` applied to `x`), once per request however
+    /// many arguments the spine has, and visits no export, `f` being the
+    /// file's own. Asked from `x`'s binder, an item, so the scan reads the
+    /// file too.
+    #[test]
+    fn a_curried_call_costs_one_step_per_application() {
+        for n in [8, 64] {
+            for labelled in [true, false] {
+                let params: String = (0..n).map(|i| format!(" (a{i}: bool)")).collect();
+                let argument = if labelled { " (x = x)" } else { " true" };
+                let text = format!(
+                    "module A\nlet f{params} = true\nlet x = true\nlet r = f{}\n",
+                    argument.repeat(n)
+                );
+                let cost = label_cost(
+                    &[("A.fs".to_string(), text)],
+                    Position {
+                        line: 2,
+                        character: 4,
+                    },
+                );
+                let applications = if labelled { 2 * n } else { n };
+                assert_eq!(
+                    cost,
+                    (applications as i64, 0),
+                    "n = {n}, labelled = {labelled}"
+                );
+            }
+        }
+    }
+
+    /// A chain of `n` implementation files, each with a signature file or
+    /// without, each calling the previous one's `g` through an `open`, as
+    /// `g (x = true)` or `g true`. Every implementation file exports `g`, `x`
+    /// and `r` (the first, `g` alone), and every signature file `g`.
+    fn chain(n: usize, labelled: bool, signatures: bool) -> Vec<(String, String)> {
+        let argument = if labelled { "(x = true)" } else { "true" };
+        let mut files = Vec::new();
+        for k in 0..n {
+            if signatures {
+                files.push((
+                    format!("F{k}.fsi"),
+                    format!("module F{k}\nval g: bool -> bool\n"),
+                ));
+            }
+            let text = if k == 0 {
+                "module F0\nlet g (x: bool) = x\n".to_string()
+            } else {
+                format!(
+                    "module F{k}\nopen F{}\nlet x = true\nlet r = g {argument}\nlet g (x: bool) = x\n",
+                    k - 1
+                )
+            };
+            files.push((format!("F{k}.fs"), text));
+        }
+        files
+    }
+
+    /// [`chain`] of `n` and `8n` files: the label filter takes one step per
+    /// application, and visits every export once, to build the map of other
+    /// files' items, where a call has a label, and none where none does.
+    /// Asked from `F0.fs`'s `g`, so the scan reads every file.
+    /// In [`chain`], from `F1.fs`'s `x`: the left of `g (x = true)` is listed
+    /// where `g` is `F0.fs`'s own export, and left out, as before, where it
+    /// is exported through `F0.fsi`, whose def the map does not follow.
+    #[test]
+    fn a_head_exported_through_a_signature_is_not_proved() {
+        for signatures in [false, true] {
+            let files = chain(2, true, signatures);
+            let cursor = files.iter().position(|(name, _)| name == "F1.fs").unwrap();
+            let (_tmp, mut state, uris) = project_state(&files);
+            let mut params = params(uris[cursor].clone(), false);
+            params.text_document_position.position = Position {
+                line: 2,
+                character: 4,
+            };
+            let locations = handle(&mut state, params).unwrap();
+            let label = Position {
+                line: 3,
+                character: 11,
+            };
+            assert_eq!(
+                locations.iter().any(|l| l.range.start == label),
+                !signatures,
+                "signatures = {signatures}: {locations:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_files_heads_cost_one_pass_over_the_exports() {
+        for n in [4_usize, 32] {
+            for signatures in [false, true] {
+                for labelled in [true, false] {
+                    let files = chain(n, labelled, signatures);
+                    let cursor = files.iter().position(|(name, _)| name == "F0.fs").unwrap();
+                    let (steps, entries) = label_cost_at(
+                        &files,
+                        cursor,
+                        Position {
+                            line: 1,
+                            character: 4,
+                        },
+                    );
+                    let calls = (n - 1) as i64;
+                    // Each call, and each call's equality.
+                    let applications = if labelled { 2 * calls } else { calls };
+                    let exports = (1 + 3 * (n - 1) + if signatures { n } else { 0 }) as i64;
+                    let what = format!("n = {n}, signatures = {signatures}, labelled = {labelled}");
+                    assert_eq!(steps, applications, "{what}");
+                    assert_eq!(entries, if labelled { exports } else { 0 }, "{what}");
+                }
+            }
+        }
     }
 
     #[test]
