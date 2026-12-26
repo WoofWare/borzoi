@@ -1,130 +1,167 @@
-# Port of #1128: report, round 4 (the second review's three findings)
+# #1128, restarted: a prefixed element is never read as MSBuild's own
 
-**Outcome: pushed. All three findings are fixed, and every requested check passes (see "Checks"). Codex hasn't reviewed this round; that is the coordinator's.**
+**Outcome: pushed. The new claim holds in every cell of the grid, and every requested check passes (see "Checks"). #2099 is not covered (see "#2099"). Codex hasn't reviewed it; that is the coordinator's.**
 
 ## Commit
 
-- Branch `claude/uncertain-file-is-not-entered-1128`, force-pushed with a lease over `a4e73fb`.
-- Commit `04c06a6ff3a6143781a1db3c24c0c616124549b5`, one commit on top of `origin/main` `a143e354ddf273ecf9ac191cb14035c14333f3bd`.
-- Started, as asked, from the coordinator's `c8def4c`, the parent of `refs/reviews/claude/uncertain-file-is-not-entered-1128/2`. `git range-diff` shows it is identical to my `a4e73fb` rebased.
-- I amended it, so the author line is still the coordinator's. The amend was made here, so it may not carry the coordinator's signature.
-- The message is updated for the three fixes. It ends with the `Co-Authored-By: Claude Opus 5.6` line and has no `Claude-Session` line.
-- No conflicts.
+- Branch `claude/prefixed-elements-are-not-msbuilds-1128`. I pushed it empty first, then pushed one commit.
+- Commit `c30119a7f2f588b447ee75a741d54bf8d830e6c1`, one commit on top of `origin/main` `a143e354ddf273ecf9ac191cb14035c14333f3bd`.
+- The message ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, the model this session runs as, and has no `Claude-Session` line.
+- No conflicts: cut from today's `main`.
+- `claude/uncertain-file-is-not-entered-1128` was left alone at `04c06a6`.
 
-## 1. A possible override is said to be possible (P2, `evaluator.rs:806`)
+**Nothing from the earlier design came over:** no `FileEntry`, no `FileNotEntered` of either kind, no `opt_outs_undecided_by`, `SeedOverride`, `first_skippable`, `past_unsure`, pass counter or `MaySkipUnderParseConfiguration`. Nothing in `crates/lsp` or `crates/corpus-diff` changes. `rejection.rs` is untouched, so when a rejection is claimed is as on `main`.
 
-**The new state, in `borzoi-msbuild`.** A file the walk doesn't enter no longer puts every global on `locally_overridable_properties`.
+## What MSBuild compares: probed first
 
-- That set again names only what a document's `TreatAsLocalProperty` holds.
-- The first such file is published instead as a new field, `ParsedProject::opt_outs_undecided_by: Option<PathBuf>`. It is recorded only where the evaluation had a global the document could opt out, and only where `MSBUILDIGNORETREATASLOCALPROPERTY` is unset, as `opt_out_globals` does.
-- The `locally_overridable_properties` doc paragraph that round 3 added is removed; the new field's doc says a consumer must take it as a possible yes.
-- `directory_build.rs`'s list of `State` fields names the new one among the over-approximations.
+Each probe is a `dotnet msbuild -t:Nop -getProperty:P -getItem:Compile` build, with node reuse and the server off, on SDK 11.0.100 and 10.0.401. Files are in the scratchpad's `pfx/`.
 
-**The new state, in the LSP.** It carries the reason as a value, not as text rebuilt from other fields:
+| Case | SDK 11 | SDK 10 |
+|---|---|---|
+| `<m:PropertyGroup>`, `m` bound to `http://schemas.microsoft.com/developer/msbuild/2003`, no configuration | MSB4067 unrecognised | MSB4067 |
+| the same, listed in `Directory.Parse.config` | loads, skips it (`P=right`) | MSB4067 |
+| `<m:Project …>` as the root | MSB4041 | MSB4041 |
+| `<ext:Import>` under `ImportGroup`, listed / not | loads, skips / MSB4067 | MSB4067 |
+| `<ext:When>` as the only `When`, listed | MSB4085 (no `When`) | MSB4067 |
+| `<ext:Otherwise>`, `<ext:PropertyGroup>` under `When`, `<ext:ItemGroup>` under `Otherwise`, listed | loads, skips | MSB4067 |
+| `<ext:Message>` in a target that doesn't run | loads | loads |
+| `<ext:PropertyGroup><P>…` in a target, listed | MSB4067 (`P` beneath `ext:PropertyGroup`: a task's child) | MSB4067 |
+| `<ext:Compile>` under `ItemDefinitionGroup`, listed or not | loads, and `Compile` gets no `M` | loads, the same |
+| `<ext:P>` under `PropertyGroup`, `<ext:Compile>` under `ItemGroup`, `<ext:M>` metadata, listed or not | MSB5016 (`:` in a name) | MSB5016 |
+| `<ext:Sdk>`, `<ext:Import>` under `Project`, listed | loads, skips | MSB4067 |
 
-- `project_deferral::SeedOverride` has three variants:
-  - `OptsOut`: a document names `TargetFramework`;
-  - `UnexpandedOptOut { attribute }`: an attribute the walk couldn't expand, which is `reseed_outcome`'s existing `$(` branch;
-  - `UnreadFile { file }`: `opt_outs_undecided_by`.
-- `tfm_policy::ReseedOutcome::Overridable(SeedOverride)` carries it.
-- So do `ServedBuild::Discarded { not_an_inner_build: Option<SeedOverride> }` and `EvaluatedProject::not_an_inner_build`.
-- `ProjectEvaluation::Evaluated { not_an_inner_build: Option<&SeedOverride> }` holds it at the end. `outer_build_cause` phrases each variant (`seed_override_text`).
-- Every decline is the same as before: only the reason changed, and `.is_some()` replaced the bool at the four places it decided anything (three in `workspace.rs`'s node and reference logic, and `tfm_untrusted`).
+**So the qualified name is what MSBuild compares,** a prefix bound to its own namespace included. Nothing needed an exception.
 
-**The text the user sees, pinned word for word** by `project_deferral::tests::each_cause_of_an_evaluation_that_is_no_inner_build_is_said_as_known`:
+- A prefixed element is either refused, or skipped where a configuration lists it.
+- Under `ItemDefinitionGroup` it names another item type, `ext:Compile`, which no item can have (MSB5016), and that loads on every SDK with no configuration.
+- Under a `Target` it is a task.
 
-| Cause | Text |
+## The code
+
+**`document::element_name`** (public) gives an element's qualified name as written. It is the loader's `qname` moved, and `loader::qname` now calls it. It takes a `Node` or a `&Node`. A node that is not an element (text, comment, processing instruction, the root) has the empty name, as `tag_name().name()` gives it, because some sites compare the name of every child, elements or not. A unit test, `an_element_is_named_as_written_and_other_nodes_have_no_name`, pins this.
+
+**Every** `tag_name().name()` and `has_tag_name` in `crates/msbuild` now goes through it. That is the 66 single-line sites, 3 written over several lines and 5 `has_tag_name` in `src`, plus 21 in the crate's tests, which read SDK files that have no prefixes.
+
+**The crate's `clippy.toml` bans `roxmltree::ExpandedName::name` and `roxmltree::Node::has_tag_name`,** so a comparison by local name can't be written by accident. The crate already does the same for `Node::attribute`. This is one helper at every site, with no restructuring.
+
+**One behavioural addition: `is_prefixed`.** `choose_shape_is_valid_at` takes a prefixed child of `Choose`, `When` or `Otherwise` as not there. Before, it was a malformed shape and so a decline. That is exact where MSBuild loads the file (it skipped the child), and where MSBuild refuses the file there is no answer to match. Without it, every `Choose` cell of the grid declined, as the grid showed.
+
+`loader.rs`'s module comment is corrected, as before: it said no SDK reads a configuration.
+
+**Attributes were already right.** `document::attribute` takes only an attribute with no namespace. The grid's attribute rows pass with no change: a prefixed condition on a property group, a property and a target, a prefixed `Exclude`, and a case variant (`condition`).
+
+## Every site on `main`
+
+"Today" is `main` with a prefixed element at that site. "MSBuild" is SDK 11 with a configuration listing it, otherwise a refusal, except where noted. Every site is changed to `element_name`. The last column says whether that changes an answer where MSBuild gives one.
+
+| Site (`main`) | What it reads | Today, for a prefixed element | MSBuild | In domain? Effect of the change |
+|---|---|---|---|---|
+| `evaluator.rs:4053` `walk_top_level` | top-level element kind | `ext:PropertyGroup`, `ext:ItemGroup`, `ext:Import`, `ext:ImportGroup`, `ext:Choose`, `ext:ItemDefinitionGroup` walked as MSBuild's | skips | yes: the fix. Now the `_` arm ignores it |
+| `evaluator.rs:824` `walk_doc_body` `<Sdk>` pre-scan | top-level `Sdk` element | `ext:Sdk` taken as an SDK the walk didn't see, so it degrades | skips | yes: a decline becomes a commit (grid row "a prefixed Sdk element") |
+| `evaluator.rs:685` `canonical_sdk_import` | `Import` of an SDK's props or targets | `ext:Import` could count as the canonical import | skips | yes |
+| `evaluator.rs:4253`, `:4276` | `Import` under `ImportGroup` (taken, and stale gate) | `ext:Import` followed | skips | yes: the fix. Now a non-`Import` child, which only pushes `UnsupportedConstruct` (grid passes) |
+| `evaluator.rs:4258` | diagnostic text for an `ImportGroup` child | local name shown | — | text only: shows `ext:Import` |
+| `evaluator.rs:4307`, `:4314` | `Target` vs `UsingTask`, and diagnostic text | only reached from the `Target` / `UsingTask` arm, which a prefixed name no longer reaches | — | no answer changes |
+| `evaluator.rs:3363`, `:3387`, `:4393`, `:4398`; `untaken.rs:129`, `:141`, `:240` (`has_tag_name`) | `When` / `Otherwise` under `Choose` | `ext:When` taken as a branch | skips | yes: the fix |
+| `evaluator.rs:4678`, `:4701` `choose_shape_is_valid_at` | `Choose`, `When`, `Otherwise` children | `ext:When`, `ext:Otherwise` accepted as branches; `ext:PropertyGroup` and `ext:ItemGroup` in a branch accepted | skips | yes: now skipped (`is_prefixed`), so the walk commits |
+| `evaluator.rs:3328` (Choose property pass), `:4722` `choose_branch_writes`, `:4790` undecided-branch marking; `untaken.rs:97` `visit` | `PropertyGroup` / `ItemGroup` / `Choose` in a branch | prefixed group read as MSBuild's | skips | yes: the fix |
+| `evaluator.rs:4752`, `:4766-4767` `is_the_sdk_choose_of_trace` | the SDK's `TRACE` `Choose` shape | could recognise a prefixed copy of it | skips | yes, though only the SDK's own file is matched |
+| `evaluator.rs:3333`, `:4078`, `:4190`, `:4816`, `:5215`, `:5431`, `:6104`, `:6115`, `:6189`; `untaken.rs:100` | a property's name (child of `PropertyGroup`) | `ext:P` read as `P` | MSB5016 on every SDK, listed or not | no: out of domain. Now named `ext:P`, as MSBuild names it before refusing |
+| `item_pass.rs:4630`, `:4648`, `:4677`, `:912`, `:1337`, `:1524`, `:4764` | an item's type (child of `ItemGroup`) | `ext:Compile` read as `Compile` | MSB5016 on every SDK | no: out of domain |
+| the same item-kind sites, reached from `ItemDefinitionGroup` (`evaluate_item_definition_group`, `record_helper_item_definition_defaults`) | an item definition's type | `<ext:Compile>`, `<ext:ProjectReference>`, `<ext:PackageReference>` taken as the modelled types | loads on every SDK, no configuration needed; defines type `ext:…`, so `Compile` gets nothing | yes (the review's guess was right): on `main` that only added declines (a `CompileOrder` default untrusts the order; a `ProjectReference` or package definition marks those uncertain), since definition defaults aren't carried onto items. Now no decline. Grid row "a prefixed item type under ItemDefinitionGroup" |
+| `item_pass.rs:538`, `:602`, `:1310`, `:1941`, `:2816`, `:3429`, `:3901`, `:4850`, `:4966`, the three written over several lines (`item_pass.rs:232`, `:4607`; `untaken.rs:184` `holds_a_reference`) | a metadatum's name, or an item named by type in a branch | `ext:CompileOrder` read as `CompileOrder` | MSB5016 | no: out of domain |
+| `item_pass.rs:2516`, `:4764` (test support) | metadata names for the item table's rows | local name | MSB5016 | no: tests only |
+| `item_pass.rs:365` | assert that the deferred node is the group recorded | — | — | no: the node is a group the walk matched by `element_name` |
+| `item_pass.rs:392` | diagnostic text | local name | — | text only |
+| `executor.rs:525` `body` | a target's child: `PropertyGroup`, `ItemGroup`, `Message`, `RemoveDuplicates`, or another task | `<ext:PropertyGroup />` in a running target run as a property group; `<ext:Message>` run as `Message` | a task named `ext:PropertyGroup` or `ext:Message`. With children MSB4067 at load (probed); otherwise it loads (probed for `ext:Message` in a target that didn't run; running one was not probed) | yes where the target runs: now an unknown task, which the executor declines (`target … runs ext:…`) |
+| `executor.rs:747`, `:762`, `:834` | a property, item type or metadatum in a target | local name | MSB5016 | no: out of domain |
+| `executor.rs:1331`, `:1599`, `:1611`, `:1614` | decline text, task name, a task's `Output` child | `ext:Output` read as `Output` | a task's unrecognised child (MSB4067) | no: out of domain |
+| `lib.rs:1122`, `:1124`, `:1126`, `:1151` `nuget_shaped` | whether a foreign element is shaped as NuGet writes it | `ext:PropertyGroup` judged as a NuGet group | — | yes: now never NuGet-shaped, so recorded on `ForeignDefinitions`, which only moves toward declining |
+| `directory_build.rs:765` (`has_tag_name`) | root is `Project` | `<m:Project>` taken as a project | MSB4041 on every SDK | no: out of domain |
+| the root element itself | — | the loader reads the root by `qname` already | MSB4041 for a prefixed root | no change |
+| `test_support.rs:346` | test-only element lookup by name | local name | — | tests only |
+| `observed.rs:1910`, `:1916`; `document.rs:576` | unit tests' root names | — | — | tests only |
+
+## Tests: `parse_configuration_diff`, made stricter
+
+**528 cells:** 22 kinds × in the project or an import × 6 placements × SDK 11 and 10.
+
+The placements are: beside, above, named by `MSBUILD_PARSE_CONFIG`, naming something else, a directory of that name, and none.
+
+**The rows:**
+- a prefixed element under `Project`, `ImportGroup`, `Choose` (`When`, `Otherwise`), `When`, `Otherwise`, `Target` and `ItemDefinitionGroup`;
+- `m:PropertyGroup` and `m:Import`, with `m` bound to MSBuild's namespace;
+- listed elements holding an import (`ext:ImportGroup`), an `Sdk` element (`ext:Sdk`), and an import of a file that opts the global `P` out (`ext:Import` of `local.props`, under `-p:P=right`);
+- the five attribute rows;
+- `ext:P` and `ext:Compile` under `PropertyGroup` and `ItemGroup`, which every MSBuild refuses.
+
+**Wherever MSBuild loads the project, the walk must commit.** `P`, `After` and `Last` must be exact (a decline fails), the Compile list must be exact (a decline fails), no rejection may be claimed, and `wrong.fs` must not be compiled. MSBuild's load verdict is pinned for each cell too.
+
+All 528 pass.
+
+## #2099: not covered
+
+`a_project_a_build_reaches_reads_the_configuration_of_the_build` sets up this layout:
+
+- `lib/Lib.proj` holds `<ext:PropertyGroup>` and `<ext:Import>`;
+- `app/Directory.Parse.config` lists both;
+- `app/start/App.proj` builds `Lib.proj` with the `MSBuild` task, as a `ProjectReference` is built.
+
+What MSBuild does:
+- SDK 11 building `App.proj` loads `Lib.proj` and skips both: `Lib.proj`'s `P` is `right`.
+- A build that starts from `Lib.proj` is refused by both SDKs, since no configuration is above it.
+
+The walk evaluates `Lib.proj` on its own. It commits nothing wrong, but it still claims the loader's `UnrecognizedChild` rejection: `rejection::judge_load_time` looks for a configuration only above `Lib.proj`. That claim is wrong for the build of `App.proj`, which is in domain ("Where MSBuild rejects from one directory and evaluates from another, the second is graded").
+
+Fixing it means changing when a rejection is claimed, which this change was told to leave as on `main`. So the test pins the claim, and its fix will fail that assertion, which says to hold `Lib.proj` to `shortfalls` instead.
+
+## Checks (head `c30119a7f2f588b447ee75a741d54bf8d830e6c1`)
+
+Run on `c30119a`, in `nix develop`, with tests under `setpriv --bounding-set=-dac_override,-dac_read_search`. After the run `git status` was clean, so no manifest moved.
+
+| Command | Result |
 |---|---|
-| A real opt-out (unchanged from `main`) | this project opts `TargetFramework` out of the build globals (`TreatAsLocalProperty`), so it overwrites the target framework I select and no evaluation of it is the build that actually runs |
-| An undecided one: an attribute the walk couldn't expand | this project's `TreatAsLocalProperty` holds `$(optouts)`, which I could not expand and which may name `TargetFramework`, so it may overwrite the target framework I select, and I don't know that any evaluation of it is the build that actually runs |
-| A file not read | I didn't read `/w/i.props` (a parse configuration may have MSBuild skip some of it), and a file it imports may opt `TargetFramework` out of the build globals and overwrite the target framework I select, so I don't know that any evaluation of this project is the build that actually runs |
+| `cargo fmt --check` | ok |
+| `cargo test -p borzoi-msbuild -- --nocapture` | ok: lib 1659 passed; `all` 447 passed, 45 ignored (1579 s) |
+| `cargo test -p borzoi` | ok: lib 1161 passed, 2 ignored; `all` 770 passed, 28 ignored |
+| `cargo test -p borzoi-oracle-harness --lib` (for `boundaries.tsv`) | ok: 255 passed, 4 ignored |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | ok |
+| `cargo clippy -p borzoi-msbuild --lib -- -D warnings` | ok |
+| `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi-msbuild -p borzoi-oracle-harness` | ok |
+| `RUSTDOCFLAGS="-D warnings" cargo doc -p borzoi-msbuild --no-deps --document-private-items` | ok |
+| `bash tools/ci/corpus-sweeps.sh msbuild lsp` | ok, every step (msbuild-corpus, sdk-chain-attribution, path-equal-buffers, element-contents, definitions and hostile-text soaks, lsp-parser-corpus, inheritdoc, xml-doc-source, xml-doc-shipped) |
 
-Other tests:
+The census lines are the same as on all four earlier rounds' branch (the old design). I did not run them on `main` itself:
+- metadata grid: 6728 orders exact, 664 projects MSBuild rejects;
+- xml:space: 465 loaded by MSBuild, 760 values committed;
+- load-time errors: 417 rejected by MSBuild, 406 of them claimed; 635 evaluated, 2589 values committed;
+- loader schema: 7918 cases; 5168 rejected by MSBuild, 5160 claimed; 2750 evaluated.
 
-- `workspace::tests::a_seeded_pass_with_a_file_it_does_not_enter_is_not_served_as_its_seed` (Codex's round-1 repro) now also asserts that the workspace serves `SeedOverride::UnreadFile` naming `i.props`.
-- `served_build_decides_every_reachable_point` runs every outcome, each cause included, and checks that the cause served is the one that decided.
 
-**`GlobalOptOutUndecided` on `main`: partly fixed.** One state didn't fix both cases, and I kept to the message, as asked:
-
-- **Fixed:** the `$(` entry (an attribute the walk couldn't expand) had its own branch in `reseed_outcome` already. It now says "may".
-- **Not fixed:** an attribute the walk *did* expand to `TargetFramework`, in a file whose entry is in doubt (`opt_out_globals`'s `is_read && !is_reached`), still reads as `OptsOut`, "opts … out … so it overwrites".
-  - The walk puts those names in `locally_overridable_properties` beside the decided ones, so the LSP can't tell them apart without guessing.
-  - The fix would be to split decided from undecided names in the evaluator, which changes `treat_as_local_diff`'s reading too.
-  - I haven't built an example that reaches this path. An undecided import gate (round 3's `'É' == 'é'`) hides the file entirely, so it never gets to `opt_out_globals`. The path is whatever enters a root whose reach `rejection::reach_is_certain` doubts, such as the fallback walks `directory_build.rs` describes.
-- **Also unchanged:** the real opt-out's own text still says "overwrites" when the document only opts out and may never write.
-
-## 2. The grid exercises the seeded build (P2, `parse_configuration_served_diff.rs:276`)
-
-Each of the 16 cells now also builds the project as the inner build of the first framework it declares, `net11.0`, independently of what the LSP serves. It uses the workspace's `build_properties()` plus `-p:TargetFramework=net11.0`. It asserts what the nested file does there (`Nested::shows_in`):
-
-- opt-out: `TargetFramework` ends at `net10.0`;
-- property: `NESTED` is defined;
-- item: `Nested.fs` is compiled;
-- SDK: `TRACE` is defined. An SDK-less project defines nothing.
-
-Every cell also asserts that the configured-away `<ext:PropertyGroup>`'s `WRONG` define is absent. The decline pin (`Untrusted`, no defines, no fold) and the comparison against the served build stay as they were.
-
-**A cell fails when its nested file has no effect in the real build.** With `nested.props` written as `<Project />`, all 16 cells failed, each with "MSBuild's inner build shows nothing of the nested …". I then restored the file.
-
-## 3. Each cell holds its own `TempDir` (P3, `parse_configuration_served_diff.rs:108`)
-
-`write_cell` now makes a `tempfile::TempDir` and returns its guard, which `cell` holds until it returns. The clock-named `scratch_dir` and the `remove_dir_all` are gone.
-
-`crates/msbuild/tests/all/parse_configuration_diff.rs` already held a `tempfile::TempDir` in each cell's tree (`_tmp`), so it needed no change.
-
-## Checks (head `04c06a6`)
-
-All ran through `nix develop --command`, with tests under `setpriv --bounding-set=-dac_override,-dac_read_search`. Logs are in the session scratchpad (`run4/`).
-
-The first background run was stopped at its 30-minute limit during `cargo test -p borzoi`, after fmt and the msbuild tests had passed. I ran the remaining steps again from `cargo test -p borzoi` on the same head.
-
-| Check | Result |
-|---|---|
-| `cargo fmt --check` | pass |
-| `cargo test -p borzoi-msbuild -- --nocapture` | pass: 2109 passed, 0 failed, 45 ignored (1540 s). The metadata grid printed `6728 orders exact, 664 projects MSBuild rejects`, and xml:space printed `465 loaded by MSBuild, 760 values committed`, both unchanged |
-| `cargo test -p borzoi` | pass: 1940 passed, 0 failed, 32 ignored (975 s) |
-| `cargo test -p borzoi-corpus-diff --lib` | pass: 103 passed, 1 ignored |
-| `cargo test -p borzoi-oracle-harness --lib` | pass: 255 passed, 4 ignored |
-| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | pass |
-| `cargo clippy -p borzoi-msbuild --lib -- -D warnings` (featureless) | pass |
-| `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi-msbuild -p borzoi -p borzoi-corpus-diff -p borzoi-oracle-harness` | pass |
-| `RUSTDOCFLAGS="-D warnings" cargo doc -p borzoi-msbuild --no-deps --document-private-items` (featureless) | pass |
-| `bash tools/ci/corpus-sweeps.sh msbuild lsp` | pass (1044 s). Steps: msbuild-corpus, sdk-chain-attribution, hostile-text-soak, element-contents-soak, definitions-soak, lsp-parser-corpus, path-equal-buffers, xml-doc-shipped, xml-doc-source, inheritdoc. I ran the msbuild sweeps too, since the evaluator now publishes the undecided state on a field of its own |
-
-No manifest moved, and `git status` was clean after the run.
 
 ## Mutations
 
-The script is in the scratchpad (`mut4.sh`). Each mutation was put in, run, and then restored, and `git status` was clean after each. Each ran:
+Each mutation was applied to `c30119a`, followed by `cargo test -p borzoi-msbuild --test all parse_configuration_diff::`, after which the file was restored. `git status` was clean after each.
 
-- the msbuild lib tests matching `rejection`, and `import_group_with_unknown_child`;
-- msbuild's `parse_configuration_diff::` and `treat_as_local_diff::`;
-- the LSP unit tests: `project_deferral`, `served_build`, and this change's three;
-- the LSP's `parse_configuration_served_diff::`.
+| Mutation | Result | Caught by |
+|---|---|---|
+| (a) `element_name` returns `tag_name().name()`, the local name: the product change undone | 2 of 2 tests fail; 169 of 528 cells | `a_prefixed_element_is_never_read_as_msbuilds_own`: on SDK 11, `P` reads `wrong` where MSBuild's is `right` for every prefixed `PropertyGroup`, `Import`, `ImportGroup`, `When` (and the opt-out import), both prefix spellings included; a prefixed `Sdk` makes the walk decline. `a_project_a_build_reaches_reads_the_configuration_of_the_build` fails as well. |
+| (b) the `_ if is_prefixed(child) => continue` arm removed from `choose_shape_is_valid_at` | 1 test fails; 42 cells | the grid: a prefixed `When` or `Otherwise` under `Choose` declines with `UnsupportedChoose` where MSBuild loads |
+| (c) the grandchild `is_prefixed` arm removed | 1 test fails; 42 cells | the grid: a prefixed property group under `When` and item group under `Otherwise` decline with `UnsupportedChoose` |
 
-The script passed two filters to one `cargo test` for the msbuild integration step, which cargo refuses. So I ran that step again by hand, one filter at a time, for (a) and (c), the two mutations on the msbuild side.
+On (b) and (c) a decline counts as a failure, because the grid requires the walk to commit wherever SDK 11 loads the project.
 
-| Mutation | Caught by |
-|---|---|
-| (a) The not-entered branch is disabled (`if false && …`): `main`'s behaviour | 4 msbuild unit tests; `parse_configuration_diff`; `fsproj_diagnostics::…says_why_it_was_not_read`; `workspace::…a_seeded_pass_with_a_file_it_does_not_enter…`; `parse_configuration_served_diff`. `treat_as_local_diff` passes |
-| (c) `leave_opt_outs_undecided` is not called (no `opt_outs_undecided_by`) | `a_file_the_walk_does_not_enter_leaves_every_globals_opt_out_undecided`; `workspace::…a_seeded_pass_with_a_file_it_does_not_enter…`; `parse_configuration_served_diff`. `parse_configuration_diff` and `treat_as_local_diff` pass, as both grade the walk and not what is served |
-| (e) `reseed_outcome` ignores `opt_outs_undecided_by` | `workspace::…a_seeded_pass_with_a_file_it_does_not_enter…`; `parse_configuration_served_diff` |
-| (f) `reseed_outcome` gives `OptsOut` for an unread file (the decline kept, the reason wrong) | only `workspace::…a_seeded_pass_with_a_file_it_does_not_enter…`, which asserts the `UnreadFile` cause. The grid only pins the decline |
-| (g) The deferral says the `OptsOut` text for an unread file | only `project_deferral::tests::each_cause_of_an_evaluation_that_is_no_inner_build_is_said_as_known` |
-| Grid: `nested.props` written as `<Project />` (the nested file has no effect) | `parse_configuration_served_diff`, in all 16 cells ("MSBuild's inner build shows nothing of the nested …") |
-
-Round 3's (b) (`first_skippable` stops at an unsure violation) and (d) (the skippable search first, for every file) were not rerun this round: their code didn't change. They were caught by `a_file_a_parse_configuration_may_skip_some_of_is_not_entered` and by the pass-count test (6 passes against 3).
 
 ## Not checked
 
 - `bash tools/ci/project-corpus-gate.sh`.
-- `MSBUILD_PARSE_CONFIG` placement in the LSP grid (as in round 3).
-- The `is_read && !is_reached` opt-out's wording (see section 1).
-- SDK 11.0.100-rc.1, a solution or traversal build (#2099), and macOS.
+- SDK 8 and SDK 11.0.100-rc.1 in the grid. They are in the probed comment from the earlier round, not in this grid.
+- An unprefixed unrecognised child of `Choose`, `When` or `Otherwise` that a configuration lists. MSBuild skips it, and the walk still declines. That is sound, and outside this claim.
+- macOS.
 
 ## Reviewer notes
 
-1. **The split of decided from undecided opt-out names is the one piece left** of "make the reason true" for `main`'s `GlobalOptOutUndecided`. I have no concrete example of it (section 1).
-2. **`SeedOverride` lives in `project_deferral`,** not `tfm_policy`, because `ProjectEvaluation` is public and carries it.
-3. **`project_deferral/tests.rs`'s `evaluated_as` leaks its `ServedBuild` (`Box::leak`)** so that the `ProjectEvaluation` it returns can borrow the cause, as production's borrows the `EvaluatedProject`. This is test-only and leaks a few bytes for each call.
-4. **The served-build grid still declines in every cell.** The seeded builds are what grade it now; the served-side comparisons are kept for when a cell commits.
+1. **The first full run failed, on the first push (`bd83409`).** `fsproj_hostile_text_generative_diff::hostile_texts_commit_only_msbuilds_values` panicked in `element_name`: `start byte index 593 is not a char boundary; it is inside 'É'`. `element_name` sliced the source text from one byte past the start of a text node, as if it were a tag. Some site compares the name of a node that is not an element, and `tag_name().name()` gives such a node the empty name. `element_name` now does the same, and the unit test above pins it. The commit was amended to `c30119a7f2f588b447ee75a741d54bf8d830e6c1` and every check below was rerun on it. The first run's other steps had all passed.
+2. **`is_prefixed` is the one rule added beyond the comparison.** It is a skip, not an exception to qualified-name matching. The same argument would let the shape check skip any unrecognised child, prefixed or not, which I didn't do: the claim is about prefixed elements.
+3. **The clippy ban touches 21 test sites.** They now read SDK files by qualified name. Those files have no prefixes, so nothing they test moves.
+4. **`ImportGroup` still pushes `UnsupportedConstruct` for a prefixed child.** That is a diagnostic only, and the grid shows the walk still commits.
