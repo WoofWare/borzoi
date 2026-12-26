@@ -27,9 +27,11 @@
 //! which caches nothing past an event would serve
 //! ([`Case::assert_an_event_could_show`]).
 //!
-//! **On known mounts** no answer is stale, with the events or without them. A
-//! generation begins long after every change here, so no stamp is racy: that
-//! rule has its own tests.
+//! **On known mounts** no answer is stale, with the events or without them,
+//! while a case runs or once it is over. A generation begins long after every
+//! change here, so no stamp is racy: that rule has its own tests.
+//!
+//! The model's changes are held to the host's file system ([`host`]).
 //!
 //! The caches are the two this model holds: texts, a [`Vfs`]'s and a
 //! [`ReadChecks`]', and witnesses. DLLs, envs and the assembly cache (#2132)
@@ -209,8 +211,8 @@ enum Change {
     Write(At),
     /// Rename a new file over the entry, as an editor's atomic save does.
     Save(At),
-    /// Move a directory into the place of the one there, with every inode it
-    /// had given out again.
+    /// Move a directory into the place of the one there, with every inode
+    /// that frees given out again. At `/c`, another mount.
     Replace(At, Differs),
     /// Rename the first path to the second, over what is there.
     Rename(At, At),
@@ -257,6 +259,9 @@ impl Model {
     /// The own path of the entry `path` spells, not following it, whether or
     /// not one is there; `None` if the way there leads nowhere.
     fn own_path(&self, path: &Path) -> Option<PathBuf> {
+        if path == p("/") {
+            return Some(path.to_path_buf());
+        }
         let parent = self.resolve(path.parent()?, true).ok()?;
         matches!(self.entries[&parent].node, Node::Dir)
             .then(|| parent.join(path.file_name().unwrap()))
@@ -290,6 +295,27 @@ impl Model {
             }
         }
         walked
+    }
+
+    /// Move the entry at `path`, and what is below it, out of the model.
+    fn take_away(&mut self, path: &Path) -> Vec<(PathBuf, Entry)> {
+        let below = |(at, _): &(&PathBuf, &Entry)| at.starts_with(path);
+        let away: Vec<(PathBuf, Entry)> = self
+            .entries
+            .iter()
+            .filter(below)
+            .map(|(at, entry)| (at.clone(), entry.clone()))
+            .collect();
+        self.entries.retain(|at, _| !at.starts_with(path));
+        self.touch(path.parent().unwrap());
+        away
+    }
+
+    /// Move what [`Model::take_away`] took from `path` back.
+    fn put_back(&mut self, path: &Path, away: Vec<(PathBuf, Entry)>) {
+        assert!(!self.entries.contains_key(path));
+        self.entries.extend(away);
+        self.touch(path.parent().unwrap());
     }
 
     fn id(&self, path: &Path) -> Option<(u64, u64)> {
@@ -328,6 +354,15 @@ impl Model {
                     .cloned()
                     .collect();
                 for path in &below {
+                    // The file moved in is no hard link of the one there.
+                    let links = self.links(path);
+                    if links.len() > 1 {
+                        let (now, ino) = (self.tick(), self.fresh_ino(self.entries[path].dev));
+                        for link in &links {
+                            self.entries.get_mut(link).unwrap().ctime = now;
+                        }
+                        self.entries.get_mut(path).unwrap().ino = ino;
+                    }
                     let file = path.join("x");
                     match (&self.entries[path].node, differs) {
                         (Node::File(_), Differs::Rewritten) => {
@@ -645,25 +680,35 @@ impl Case {
                     }
                 }
                 Step::Generation(asked, wrong) => {
-                    let (at, aside) = (Path::new(self.tree.watched()), Path::new("/aside"));
+                    let at = p(self.tree.watched());
+                    let mut away = None;
                     match wrong {
                         Some(Wrong::Fails) => {
                             disk.borrow_mut().unlookable = Some(at.to_path_buf());
                         }
                         Some(Wrong::Another) => {
-                            disk.borrow_mut().rename(at, aside);
+                            away = Some(disk.borrow_mut().take_away(at));
                             disk.borrow_mut().create(at, Node::Dir);
                             pass();
                         }
                         None => {}
                     }
-                    server.ask(&disk, asked);
-                    twin.ask(&disk, asked);
+                    for server in [&mut server, &mut twin] {
+                        let right = server.ask(&disk, asked);
+                        // Between a change and its event, only a stamp can
+                        // show the change.
+                        if self.tree.quiet == Quiet::Neither {
+                            assert!(
+                                right.iter().all(|right| *right),
+                                "an answer between is stale, of {asked:?}: {right:?}, {self:?}"
+                            );
+                        }
+                    }
                     pass();
                     disk.borrow_mut().unlookable = None;
-                    if *wrong == Some(Wrong::Another) {
+                    if let Some(away) = away {
                         disk.borrow_mut().remove(at);
-                        disk.borrow_mut().rename(aside, at);
+                        disk.borrow_mut().put_back(at, away);
                     }
                 }
             }
@@ -1411,7 +1456,8 @@ fn what_events_leave_stale_on_a_quiet_mount_is_pinned() {
 }
 
 /// No answer of `cases`, on mounts whose stamps show every change, is stale,
-/// with the events or without them.
+/// with the events or without them, when a case is over or, where it asks some
+/// reads before that, then ([`Case::run_with`]).
 fn assert_stamps_suffice(cases: &[Case]) {
     for (case, graded) in cases.iter().zip(run_all(cases)) {
         assert!(matches!(case.tree.quiet, Quiet::Neither));
@@ -1437,20 +1483,39 @@ fn stamps_that_show_every_change_need_no_event() {
 const SAMPLES: usize = 20_000;
 const SEED: u64 = 1;
 
+/// Numbers below each given, the same from one `seed` on every host
+/// (splitmix64).
+fn numbers(mut seed: u64) -> impl FnMut(usize) -> usize {
+    move |below| {
+        seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = seed;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        usize::try_from((z ^ (z >> 31)) % below as u64).unwrap()
+    }
+}
+
+/// A change that can be made now: a kind of one first, as there are more
+/// renames than all others.
+fn draw_change(model: &Model, tree: Tree, below: &mut impl FnMut(usize) -> usize) -> Change {
+    let mut changes = model.changes(tree.paths());
+    let mut kinds = Vec::new();
+    for kind in changes.iter().map(std::mem::discriminant) {
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    let kind = kinds[below(kinds.len())];
+    changes.retain(|change| std::mem::discriminant(change) == kind);
+    changes[below(changes.len())]
+}
+
 /// `n` cases of up to three changes among up to nine steps, on trees with one
 /// of `quiet`: batches split anywhere, calls of their looks that fail,
 /// and generations between that ask some of the reads, whose own looks may
 /// go wrong.
 fn sampled(quiet: &[Quiet], n: usize, seed: u64) -> Vec<Case> {
-    let mut state = seed;
-    // splitmix64.
-    let mut below = |n: usize| {
-        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        usize::try_from((z ^ (z >> 31)) % n as u64).unwrap()
-    };
+    let mut below = numbers(seed);
     let trees = trees(quiet);
     let mut cases = Vec::new();
     while cases.len() < n {
@@ -1463,20 +1528,7 @@ fn sampled(quiet: &[Quiet], n: usize, seed: u64) -> Vec<Case> {
         for _ in 0..2 + below(8) {
             match below(20) {
                 0..11 if made < 3 => {
-                    // A kind of change first, or renames would be most.
-                    let changes = model.changes(tree.paths());
-                    let mut kinds = Vec::new();
-                    for kind in changes.iter().map(std::mem::discriminant) {
-                        if !kinds.contains(&kind) {
-                            kinds.push(kind);
-                        }
-                    }
-                    let kind = kinds[below(kinds.len())];
-                    let of_kind: Vec<Change> = changes
-                        .into_iter()
-                        .filter(|change| std::mem::discriminant(change) == kind)
-                        .collect();
-                    let change = of_kind[below(of_kind.len())];
+                    let change = draw_change(&model, tree, &mut below);
                     let reports = model.reports(tree.paths(), change);
                     let report = reports[below(reports.len())].clone();
                     model.change(change);
@@ -1550,4 +1602,203 @@ fn deep_stamps_that_show_every_change_need_no_event() {
     let known = &[Quiet::Neither];
     assert_stamps_suffice(&enumerate_two(known));
     assert_stamps_suffice(&sampled(known, SAMPLES, SEED));
+}
+
+/// The model's changes, held to the host's file system: the same changes,
+/// made with its calls, leave the same entries at the same paths, the same
+/// bytes in them, and the same paths hard links of one another.
+#[cfg(unix)]
+mod host {
+    use std::os::unix::fs::MetadataExt as _;
+
+    use super::*;
+    use crate::observed::host_fs;
+
+    /// What is at a path: a directory, a symlink and where it leads, or a file,
+    /// its bytes, and the first path that is a hard link of it.
+    #[derive(Debug, PartialEq)]
+    enum There {
+        Dir,
+        Link(PathBuf),
+        File(Vec<u8>, PathBuf),
+    }
+
+    type State = BTreeMap<PathBuf, There>;
+
+    fn of_model(model: &Model) -> State {
+        let there = |path: &PathBuf, entry: &Entry| match &entry.node {
+            Node::Dir => There::Dir,
+            Node::Link(to) => There::Link(to.clone()),
+            Node::File(bytes) => There::File(bytes.clone(), model.links(path)[0].clone()),
+        };
+        model
+            .entries
+            .iter()
+            .map(|(path, entry)| (path.clone(), there(path, entry)))
+            .collect()
+    }
+
+    /// The model's root on the host.
+    struct Host {
+        root: PathBuf,
+        /// Beside the root, for what is not in the model.
+        beside: PathBuf,
+    }
+
+    impl Host {
+        fn at(&self, path: &Path) -> PathBuf {
+            self.root.join(path.strip_prefix("/").unwrap())
+        }
+
+        /// What is in the root, its paths and links spelt as the model's.
+        fn state(&self) -> State {
+            let spelt = |path: &Path| Path::new("/").join(path.strip_prefix(&self.root).unwrap());
+            let mut state = State::new();
+            let mut first: BTreeMap<u64, PathBuf> = BTreeMap::new();
+            let mut left = vec![self.root.clone()];
+            let mut files = Vec::new();
+            while let Some(path) = left.pop() {
+                let meta = host_fs::symlink_metadata(&path).unwrap();
+                if meta.is_dir() {
+                    left.extend(host_fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+                    state.insert(spelt(&path), There::Dir);
+                } else if meta.is_symlink() {
+                    let to = host_fs::read_link(&path).unwrap();
+                    state.insert(spelt(&path), There::Link(spelt(&to)));
+                } else {
+                    files.push((spelt(&path), meta.ino(), host_fs::read(&path).unwrap()));
+                }
+            }
+            files.sort();
+            for (path, ino, bytes) in files {
+                let link = first.entry(ino).or_insert_with(|| path.clone()).clone();
+                state.insert(path, There::File(bytes, link));
+            }
+            state
+        }
+
+        /// Put what `model` holds in an empty root.
+        fn lay(&self, model: &Model) {
+            for (path, there) in of_model(model) {
+                let at = self.at(&path);
+                match there {
+                    There::Dir if path == p("/") => {}
+                    There::Dir => std::fs::create_dir(&at).unwrap(),
+                    There::Link(to) => std::os::unix::fs::symlink(self.at(&to), &at).unwrap(),
+                    There::File(bytes, first) if first == path => {
+                        std::fs::write(&at, bytes).unwrap();
+                    }
+                    There::File(_, first) => std::fs::hard_link(self.at(&first), &at).unwrap(),
+                }
+            }
+        }
+
+        /// A copy at `to` of the directory at `from`, as `differs` has it. The
+        /// bytes new to it are those `after` holds.
+        fn copy(&self, from: &Path, to: &Path, differs: Differs, after: &Model) {
+            std::fs::create_dir(to).unwrap();
+            let own = |path: &Path| Path::new("/").join(path.strip_prefix(&self.root).unwrap());
+            let new = |path: &Path| match &after.entries[&own(path)].node {
+                Node::File(bytes) => bytes.clone(),
+                node => panic!("{path:?} is {node:?}"),
+            };
+            for entry in host_fs::read_dir(from).unwrap() {
+                let (from, name) = {
+                    let entry = entry.unwrap();
+                    (entry.path(), entry.file_name())
+                };
+                let (to, meta) = (to.join(&name), host_fs::symlink_metadata(&from).unwrap());
+                if meta.is_dir() {
+                    self.copy(&from, &to, differs, after);
+                } else if meta.is_symlink() {
+                    std::os::unix::fs::symlink(host_fs::read_link(&from).unwrap(), &to).unwrap();
+                } else {
+                    match differs {
+                        Differs::Less => {}
+                        Differs::Rewritten => std::fs::write(&to, new(&from)).unwrap(),
+                        Differs::More => {
+                            std::fs::write(&to, host_fs::read(&from).unwrap()).unwrap();
+                        }
+                    }
+                }
+            }
+            let file = from.join("x");
+            if differs == Differs::More && host_fs::symlink_metadata(&file).is_err() {
+                std::fs::write(to.join("x"), new(&file)).unwrap();
+            }
+        }
+
+        /// Make `change`, which left the model as `after`.
+        fn change(&self, change: Change, after: &Model) {
+            let bytes = |path: At| match &after.entries[p(path)].node {
+                Node::File(bytes) => bytes.clone(),
+                node => panic!("{path} is {node:?}"),
+            };
+            let at = |path: At| self.at(p(path));
+            match change {
+                Change::Create(path) | Change::Write(path) => {
+                    std::fs::write(at(path), bytes(path)).unwrap();
+                }
+                Change::Symlink(path, to) => {
+                    std::os::unix::fs::symlink(at(to), at(path)).unwrap();
+                }
+                Change::Link(from, to) => std::fs::hard_link(at(from), at(to)).unwrap(),
+                Change::Remove(path) => {
+                    if host_fs::symlink_metadata(at(path)).unwrap().is_dir() {
+                        std::fs::remove_dir_all(at(path)).unwrap();
+                    } else {
+                        std::fs::remove_file(at(path)).unwrap();
+                    }
+                }
+                Change::Save(path) => {
+                    let new = self.beside.join("new");
+                    std::fs::write(&new, bytes(path)).unwrap();
+                    std::fs::rename(&new, at(path)).unwrap();
+                }
+                Change::Rename(from, to) => std::fs::rename(at(from), at(to)).unwrap(),
+                Change::Replace(path, differs) => {
+                    let [new, old] = ["new", "old"].map(|name| self.beside.join(name));
+                    self.copy(&at(path), &new, differs, after);
+                    std::fs::rename(at(path), &old).unwrap();
+                    std::fs::rename(&new, at(path)).unwrap();
+                    std::fs::remove_dir_all(&old).unwrap();
+                }
+            }
+        }
+    }
+
+    /// Over runs of changes from every tree, each drawn as the sweep's are.
+    #[test]
+    fn the_models_changes_are_the_hosts() {
+        let mut below = numbers(SEED);
+        for (i, tree) in trees(&[Quiet::Neither])
+            .into_iter()
+            .cycle()
+            .take(270)
+            .enumerate()
+        {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let beside = host_fs::canonicalize(tmp.path()).unwrap();
+            let host = Host {
+                root: beside.join("root"),
+                beside,
+            };
+            std::fs::create_dir(&host.root).unwrap();
+            let mut model = tree.model();
+            host.lay(&model);
+            assert_eq!(host.state(), of_model(&model), "{tree:?}");
+            let mut made = Vec::new();
+            for _ in 0..8 {
+                let change = draw_change(&model, tree, &mut below);
+                model.change(change);
+                host.change(change, &model);
+                made.push(change);
+                assert_eq!(
+                    host.state(),
+                    of_model(&model),
+                    "run {i}: {tree:?}, {made:?}"
+                );
+            }
+        }
+    }
 }
