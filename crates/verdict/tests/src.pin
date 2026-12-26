@@ -1,4 +1,0 @@
-# Every file crates/verdict is compiled from (Cargo.toml and each file under src):
-# path, SHA-1 of its bytes, length. Regenerate with BORZOI_UPDATE_MANIFESTS=1 (see tests/pin.rs).
-Cargo.toml	9b57237300e8db5d3fc47495c316f1f3a10a2b0d	274
-src/lib.rs	ebdacdf8ff5ceac29661082cae25a98529485856	16764

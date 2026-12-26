@@ -1,3 +1,0 @@
-# Generated; do not edit by hand. One line per graded item, sorted.
-# Regenerate with:
-#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all lexer_numeric_glued_grid::non_ascii_digit_literals_keep
