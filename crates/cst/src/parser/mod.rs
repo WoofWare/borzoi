@@ -1484,6 +1484,11 @@ struct Parser<'src> {
     /// to the `OBJ_EXPR` arm. Distinct from the parenthesised `{ new T() }`,
     /// which keeps its argument and stays a computation expression.
     obj_brace_base_no_arg: bool,
+    /// The indentation of the line holding the `type` (or `and`) keyword of
+    /// the type definition whose body is being parsed, or `None` outside one
+    /// (and inside an object expression's braces, whose members belong to no
+    /// type definition). Read by [`Parser::parse_member_defn_at`].
+    type_line_indent: Option<usize>,
     /// Current recursion depth across the mutually-recursive expression / type /
     /// pattern productions, maintained by [`Parser::with_depth`] /
     /// [`Parser::with_depth_bool`] around the recursion chokepoints. Bounds the

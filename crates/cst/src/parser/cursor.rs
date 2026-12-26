@@ -37,6 +37,7 @@ impl<'src> Parser<'src> {
             interp_nest: Vec::new(),
             obj_brace_base_new: None,
             obj_brace_base_no_arg: false,
+            type_line_indent: None,
             depth: 0,
             depth_limit_hit: false,
             depth_limit_span: None,
