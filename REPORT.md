@@ -1,4 +1,83 @@
-# Report: #1189, round 3, first half (one reference at a time, nothing new followed)
+# Report: #1189, round 3b, first half (third review)
+
+- **Commit:** `eb1822d` on `claude/reference-contribution-is-the-builds-1189`, one commit on `origin/main` `3811aca`. It started from your `57fa082` (the same tree as my `8837cc3`) and keeps its two credit lines.
+- **Points 2 and 3 are fixed.** **Point 1 is large: I have not changed code for it, and I ask for the independent design review you offered.** The evidence and the options are below.
+- **1189b:** points 2 and 3 are carried into it. Its state is in `claude/cloud-report/1189b`.
+
+## Point 1: restore and the build evaluate different metadata
+
+### Shown real (SDK 10.0.401)
+
+Each probe is App → Lib → Deep, all F#, built with `dotnet msbuild -restore -t:Build -getItem:ReferencePath`. The column on the right is what the first half answers.
+
+| Probe | Setting on App's reference to Lib (or App's property) | `ReferencePath` | first half |
+|---|---|---|---|
+| P | nothing | Lib, Deep | `Full`, exact: right |
+| A | `<ReferenceOutputAssembly Condition="'$(ExcludeRestorePackageImports)' != 'true'">on</…>` | Lib, Deep | `OutputOnly`, exact: **wrong, a regression** (`main` is right) |
+| A2 | the same under `'$(MSBuildIsRestoring)' != 'true'` | Lib, Deep | **wrong, a regression** |
+| B | `ReferenceOutputAssembly="$(Roa)"`, with `Roa=on` set under A's condition | Lib, Deep | **wrong, a regression** |
+| C | `DisableTransitiveProjectReferences=true` under A's condition | Lib | `OutputOnly`, exact: right (the build reads it, not restore) |
+| E | a target before `ResolveProjectReferences` sets `ReferenceOutputAssembly=on` | Lib, Deep | `Full`, exact: right by luck |
+| F | a target before `ResolvePackageAssets` sets `DisableTransitiveProjectReferences=true` | Lib | was `Full`, exact, wrong (`main` too); **fixed by point 2** |
+| G | a target before `_GenerateProjectRestoreGraphPerFramework` sets `ReferenceOutputAssembly=false` | Lib | `Full`, exact: wrong, as on `main` |
+| T | `<IncludeAssets Condition="'$(TargetFramework)' == ''">none</…>` | Lib, Deep | right: restore's per-framework evaluation sets the framework too |
+
+### Every way the two evaluations differ
+
+I read `NuGet.targets`, the SDK's targets and the probes:
+
+1. **Restore's global properties:** `ExcludeRestorePackageImports=true`, `MSBuildIsRestoring=true`, `MSBuildRestoreSessionId` (a fresh GUID), and those of `restore.rs`'s own command line when the LSP restores. Any condition or value that reads one evaluates differently (A, A2, B).
+2. **Package `build/` imports.** `obj/*.nuget.g.props` and `.targets` import packages' `build/*.props` and `*.targets` only under `'$(ExcludeRestorePackageImports)' != 'true'`, so restore never sees what they add: an `ItemDefinitionGroup` default, an `Update`, a property a reference's metadata reads. This is item 1's mechanism (not probed with a real package here).
+3. **Target-time writes.** The build runs targets before `ResolveProjectReferences` and `ResolvePackageAssets` (E, F). Restore runs targets before its graph targets (G). Neither is in any evaluation. This is also true on `main`.
+4. **`TargetFramework`.** Restore evaluates each framework with the framework as a global property, as the LSP's served inner build does. They part only where a project body writes `TargetFramework` itself and a global outranks it. Not seen in the probes.
+5. **The referenced projects.** Restore evaluates every project of the graph under the same globals, so items 1 to 4 apply to a non-entry project's references too.
+
+### What the evaluator already records, and why it doesn't suffice
+
+- A metadatum is `Unknown` when its value or gate reads a name the walk doesn't trust (`condition_reads_untrusted_value`, `unpinned_root`, `raw_uses_sdk_package_taint`). But restore's globals are names the build leaves *undefined*, which the environment model reads exactly. So probe A's metadatum is `Known("on")`, correctly for the build.
+- `ForeignDefinitions` records which documents hold conditions and expansions and which metadata names they define, but not *which names* a given reference's metadata read. `unlike_nuget` is about the shape of `nuget.g.props`, not about restore's view.
+- `ForeignDefinitions` records target-time writes of properties (`build_time_properties`; point 2 uses it), not of items, so E and G have no record.
+
+So a sound rule needs one of three new things:
+
+1. **A second evaluation of each walked project under restore's globals,** comparing each reference's presence and its four NuGet-read metadata (`ReferenceOutputAssembly`, `IncludeAssets`, `ExcludeAssets`, `PrivateAssets`), and declining NuGet's reading where they differ. This covers items 1, 2, 4 and 5 with the existing evaluator and no new tracker. It costs one more evaluation per F# node of the compile walk. Item 3 also needs a new `ForeignDefinitions` record of `ProjectReference` writes inside targets, graded by `definitions_diff`. `MSBuildRestoreSessionId` has no value to evaluate with, so a read of it must count as untrusted.
+2. **A record, per reference, of the names its metadata and gates read,** declining where any is a restore global or came from a package import. This is a second provenance tracker, which you asked me not to add.
+3. **Reading restore's own answer: the entry's `obj/project.assets.json`.** The SDK takes `_TransitiveProjectReferences` from it, and the LSP already reads that file for packages (assuming it is fresh, #1044). Its `targets` section lists, per framework, the project libraries that flow and their compile assets. In the probes it is right where we were wrong: in A it lists Lib and Deep, as restore saw the default; in G it lists neither project, as the target removed the reference from restore's graph. With it, the transitive half of `ReferencePath` is restore's own record instead of a model of NuGet. That would drop NuGet's `ReferenceOutputAssembly` reading, the escapes, the empty-list rule, and most of 1189b (the first-of-duplicates and direct-over-transitive rules are NuGet's, already applied in the file). The direct half would stay with the common targets' reading of the build's evaluation, plus `DisableTransitiveProjectReferences` and `OutputItemType`. **This is a structural redesign,** which `CLAUDE.md` sends to an independent review before any code.
+
+Options 1 and 2 grow the model; option 3 replaces most of it with an artefact restore already wrote. My guess is that option 3 is the right one. But it changes the claim's foundation (freshness of the assets file, multi-framework entries, entries the LSP restores itself), so I am stopping here, as you asked, rather than growing the code.
+
+**What a decline would cost ordinary projects:** not measured, because no rule is implemented. By construction, options 1 and 3 decline nothing on a project whose references read no restore global, no package import and no target, which is what plain projects have. Option 2 depends on how precisely names are recorded.
+
+### The grid dimension you asked for
+
+I haven't added it. Every setting written plainly, under a restore-only condition, by a package's props and rewritten by a target is the right dimension for whichever option the review picks; the probes above are its first nine cells. A package's props needs a local package feed in the fixture, which I have not built.
+
+## Point 2: a target may write `DisableTransitiveProjectReferences` (done)
+
+`ProjectEvaluation::edge_owner` reads the policy as `Unknown` wherever `foreign_definitions` or `workload_definitions` says a target may write the property. That matches computed and escaped names, as `sdk_language.rs` does for compiler switches. The explainer says so: "… which borzoi cannot read as the build does (a value it does not trust or that is no MSBuild boolean, or a target that may write it before the build reads it)". Probe F is the real-build evidence.
+
+The test `a_target_that_may_write_the_transitive_policy_leaves_it_unknown` covers four spellings: plain, lower-case, escaped through a task's `Output PropertyName`, and computed (`$(N)`). A target writing another property leaves the policy as evaluated. With the check removed, the test fails.
+
+## Point 3: `IncludeAssets=";"` named (done)
+
+`IncludeAssets=";"` (any list naming no asset kind) now reads "IncludeAssets=";", which names no asset kind: NuGet's restore reads it as its default, every asset, so what flows through the reference may be more than borzoi follows". Pinned by `an_include_assets_naming_nothing_is_reported_as_itself`.
+
+## Commands run (round 3b)
+
+1. `git fetch origin refs/reviews/claude/reference-contribution-is-the-builds-1189/3`; `57fa082` has the same tree as `8837cc3`. `git checkout -B … 57fa082`.
+2. Nine probe builds by hand (table above), and their assets files read.
+3. Points 2 and 3:
+   - `cargo test -p borzoi --lib -- project_deferral workspace::tests` **failed** first: XML refuses `%` in an element name, so I moved the escaped and computed cases to a task's `Output PropertyName`. A type error followed, which I fixed. Then 214 passed.
+   - The mutation removing the build-time check fails the new test.
+4. Gate on the amended commit (base `5041286`):
+   - passed: `cargo fmt --check`; `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi`; `cargo test -p borzoi` (1170 unit, 2 ignored; 772 integration, 29 ignored); `edge_grid_matches_msbuild` (1920 cells, 896 exact, unchanged); `bash tools/ci/corpus-sweeps.sh lsp` (all steps).
+   - **Workspace clippy failed** on a needless borrow in the new test. I fixed it and reran clippy clean. The change is test-only and moves no behaviour, so I didn't rerun the suite for it.
+   - Only `crates/lsp` changed since round 3's full run, so `cargo test -p borzoi-msbuild` and the `msbuild` sweeps were not rerun; they last passed on `5041286`.
+5. `origin/main` moved one commit (`3811aca`, one `borzoi` test file), and the rebase was clean. On `eb1822d` these passed: workspace clippy, `cargo test -p borzoi --lib` (1170), and `reference_set_msbuild_diff::` together with the changed `fcs_bridge::` (27 passed).
+
+---
+
+# Round 3, first half (one reference at a time, nothing new followed)
 
 - **Commit:** `8837cc3` on `claude/reference-contribution-is-the-builds-1189`, one commit on `origin/main` `5041286`. It replaces `5f8388a` there (pushed with a lease pinned to it).
 - **The second half** (two references to one project, with the pair grid) is a separate change on `claude/shared-project-references-decline-1189b`, reported on `claude/cloud-report/1189b`.
