@@ -1,0 +1,62 @@
+Nb auto_open=false [Function, OpenModule, OpenType] "B («x» = ‹x›)"	binder:99..100	label:
+Nb auto_open=false [Function, OpenModule, OpenType] "B(«x» = ‹x›)"	binder:98..99	label:
+Nb auto_open=false [Function, OpenModule] "B («x» = ‹x›)"	binder:81..82	label:
+Nb auto_open=false [Function, OpenModule] "B(«x» = ‹x›)"	binder:80..81	label:
+Nb auto_open=false [Function, OpenType, OpenModule] "B («x» = ‹x›)"	binder:99..100	label:
+Nb auto_open=false [Function, OpenType, OpenModule] "B(«x» = ‹x›)"	binder:98..99	label:
+Nb auto_open=false [Function, OpenType] "B («x» = ‹x›)"	binder:84..85	label:
+Nb auto_open=false [Function, OpenType] "B(«x» = ‹x›)"	binder:83..84	label:
+Nb auto_open=false [Function] "B («x» = ‹x›)"	binder:66..67	label:
+Nb auto_open=false [Function] "B(«x» = ‹x›)"	binder:65..66	label:
+Nb auto_open=false [OpenModule, Function, OpenType] "B («x» = ‹x›)"	binder:99..100	label:
+Nb auto_open=false [OpenModule, Function, OpenType] "B(«x» = ‹x›)"	binder:98..99	label:
+Nb auto_open=false [OpenModule, Function] "B («x» = ‹x›)"	binder:81..82	label:
+Nb auto_open=false [OpenModule, Function] "B(«x» = ‹x›)"	binder:80..81	label:
+Nb auto_open=false [OpenModule, OpenType, Function] "B («x» = ‹x›)"	binder:99..100	label:
+Nb auto_open=false [OpenModule, OpenType, Function] "B(«x» = ‹x›)"	binder:98..99	label:
+Nb auto_open=false [OpenModule, OpenType] "B («x» = ‹x›)"	binder:79..80	label:
+Nb auto_open=false [OpenModule, OpenType] "B(«x» = ‹x›)"	binder:78..79	label:
+Nb auto_open=false [OpenModule] "B («x» = ‹x›)"	binder:61..62	label:
+Nb auto_open=false [OpenModule] "B(«x» = ‹x›)"	binder:60..61	label:
+Nb auto_open=false [OpenType, Function, OpenModule] "B («x» = ‹x›)"	binder:99..100	label:
+Nb auto_open=false [OpenType, Function, OpenModule] "B(«x» = ‹x›)"	binder:98..99	label:
+Nb auto_open=false [OpenType, Function] "B («x» = ‹x›)"	binder:84..85	label:
+Nb auto_open=false [OpenType, Function] "B(«x» = ‹x›)"	binder:83..84	label:
+Nb auto_open=false [OpenType, OpenModule, Function] "B («x» = ‹x›)"	binder:99..100	label:
+Nb auto_open=false [OpenType, OpenModule, Function] "B(«x» = ‹x›)"	binder:98..99	label:
+Nb auto_open=false [OpenType, OpenModule] "B («x» = ‹x›)"	binder:79..80	label:
+Nb auto_open=false [OpenType, OpenModule] "B(«x» = ‹x›)"	binder:78..79	label:
+Nb auto_open=false [OpenType] "B («x» = ‹x›)"	binder:64..65	label:
+Nb auto_open=false [OpenType] "B(«x» = ‹x›)"	binder:63..64	label:
+Nb auto_open=true [Function, OpenModule, OpenType] "B («x» = ‹x›)"	binder:99..100	label:
+Nb auto_open=true [Function, OpenModule, OpenType] "B(«x» = ‹x›)"	binder:98..99	label:
+Nb auto_open=true [Function, OpenModule] "B («x» = ‹x›)"	binder:81..82	label:
+Nb auto_open=true [Function, OpenModule] "B(«x» = ‹x›)"	binder:80..81	label:
+Nb auto_open=true [Function, OpenType, OpenModule] "B («x» = ‹x›)"	binder:99..100	label:
+Nb auto_open=true [Function, OpenType, OpenModule] "B(«x» = ‹x›)"	binder:98..99	label:
+Nb auto_open=true [Function, OpenType] "B («x» = ‹x›)"	binder:84..85	label:
+Nb auto_open=true [Function, OpenType] "B(«x» = ‹x›)"	binder:83..84	label:
+Nb auto_open=true [Function] "B («x» = ‹x›)"	binder:66..67	label:
+Nb auto_open=true [Function] "B(«x» = ‹x›)"	binder:65..66	label:
+Nb auto_open=true [OpenModule, Function, OpenType] "B («x» = ‹x›)"	binder:99..100	label:
+Nb auto_open=true [OpenModule, Function, OpenType] "B(«x» = ‹x›)"	binder:98..99	label:
+Nb auto_open=true [OpenModule, Function] "B («x» = ‹x›)"	binder:81..82	label:
+Nb auto_open=true [OpenModule, Function] "B(«x» = ‹x›)"	binder:80..81	label:
+Nb auto_open=true [OpenModule, OpenType, Function] "B («x» = ‹x›)"	binder:99..100	label:
+Nb auto_open=true [OpenModule, OpenType, Function] "B(«x» = ‹x›)"	binder:98..99	label:
+Nb auto_open=true [OpenModule, OpenType] "B («x» = ‹x›)"	binder:79..80	label:
+Nb auto_open=true [OpenModule, OpenType] "B(«x» = ‹x›)"	binder:78..79	label:
+Nb auto_open=true [OpenModule] "B («x» = ‹x›)"	binder:61..62	label:
+Nb auto_open=true [OpenModule] "B(«x» = ‹x›)"	binder:60..61	label:
+Nb auto_open=true [OpenType, Function, OpenModule] "B («x» = ‹x›)"	binder:99..100	label:
+Nb auto_open=true [OpenType, Function, OpenModule] "B(«x» = ‹x›)"	binder:98..99	label:
+Nb auto_open=true [OpenType, Function] "B («x» = ‹x›)"	binder:84..85	label:
+Nb auto_open=true [OpenType, Function] "B(«x» = ‹x›)"	binder:83..84	label:
+Nb auto_open=true [OpenType, OpenModule, Function] "B («x» = ‹x›)"	binder:99..100	label:
+Nb auto_open=true [OpenType, OpenModule, Function] "B(«x» = ‹x›)"	binder:98..99	label:
+Nb auto_open=true [OpenType, OpenModule] "B («x» = ‹x›)"	binder:79..80	label:
+Nb auto_open=true [OpenType, OpenModule] "B(«x» = ‹x›)"	binder:78..79	label:
+Nb auto_open=true [OpenType] "B («x» = ‹x›)"	binder:64..65	label:
+Nb auto_open=true [OpenType] "B(«x» = ‹x›)"	binder:63..64	label:
+Nb auto_open=true [] "B («x» = ‹x›)"	binder:46..47	label:
+Nb auto_open=true [] "B(«x» = ‹x›)"	binder:45..46	label:
