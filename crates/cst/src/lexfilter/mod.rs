@@ -38,6 +38,8 @@ mod typars_close_op;
 #[cfg(test)]
 mod position_tests;
 #[cfg(test)]
+mod swallowed_tests;
+#[cfg(test)]
 mod undentation_tests;
 
 use continuators::kind_is_infix;
@@ -825,6 +827,54 @@ pub fn filter_collect<'src>(tokens: &RawTokens<'src>, lang: LanguageVersion) -> 
     }
 }
 
+/// [`filter_collect`], and each `)`, `}`, `type` and `module` the filter
+/// dropped from the stream, in the order it dropped them. FCS's parser reads
+/// six `*_COMING_SOON` copies and an `*_IS_HERE` in each one's place
+/// (LexFilter.fs's outer `GetToken` for `)` and `}`, and
+/// `insertComingSoonTokens` for `type` and `module`). The parser does not
+/// read them, so only this records them.
+pub fn filter_collect_swallowed<'src>(
+    tokens: &RawTokens<'src>,
+    lang: LanguageVersion,
+) -> (FilterRun<'src>, Vec<Swallowed>) {
+    let (run, log) = filter_collect_logged(tokens, lang);
+    (run, log.swallowed)
+}
+
+/// [`filter_collect_swallowed`], with the work its [`SwallowLog`] did.
+fn filter_collect_logged<'src>(
+    tokens: &RawTokens<'src>,
+    lang: LanguageVersion,
+) -> (FilterRun<'src>, SwallowLog) {
+    let lines = LineStarts::new(tokens.source());
+    let mut f = Filter::new(tokens, &lines, lang);
+    f.swallowed = Some(SwallowLog::default());
+    let mut table = FilteredTokens::new(tokens.source());
+    while let Some((kind, span)) = f.next_filtered() {
+        table.push_kind(kind, span);
+    }
+    let log = f.swallowed.take().expect("set above");
+    let run = FilterRun {
+        tokens: table,
+        diagnostics: f.diagnostics,
+        gates: f.gates,
+        shape_depends_on_language_version: f.shape_depends_on_language_version,
+    };
+    (run, log)
+}
+
+/// The tokens a filter run has dropped, for [`filter_collect_swallowed`].
+#[derive(Debug, Default)]
+struct SwallowLog {
+    swallowed: Vec<Swallowed>,
+    /// The raw index the next dropped token is looked for from. The filter
+    /// drops tokens in source order, so it only moves forward, and the run
+    /// reads each raw token once to place them all.
+    cursor: usize,
+    /// How many raw tokens the cursor has stepped over.
+    steps: usize,
+}
+
 /// Run the offside filter over the active code of `tokens` to completion and
 /// return every context it pushed, in push order (see [`ContextPush`]). A
 /// diagnostic view of the filter's layout decisions, for callers that must
@@ -933,6 +983,33 @@ pub struct FilterRun<'a> {
     pub shape_depends_on_language_version: bool,
 }
 
+/// The kinds of token [`filter_collect_swallowed`] records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwallowedKind {
+    /// `)`: FCS's parser reads `RPAREN_COMING_SOON` ×6, `RPAREN_IS_HERE`.
+    RParen,
+    /// `}`: `RBRACE_COMING_SOON` ×6, `RBRACE_IS_HERE`.
+    RBrace,
+    /// `type`: `TYPE_COMING_SOON` ×6, `TYPE_IS_HERE`.
+    Type,
+    /// `module` (with a context open): `MODULE_COMING_SOON` ×6,
+    /// `MODULE_IS_HERE`.
+    Module,
+}
+
+/// A token the lex filter drops from its stream, and where FCS's parser
+/// reads the token's copies instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Swallowed {
+    pub kind: SwallowedKind,
+    /// The token's index in the raw token table the filter read.
+    pub raw_index: usize,
+    /// The index in [`FilterRun::tokens`] before which FCS's parser reads the
+    /// token's copies: how many filtered tokens the filter had emitted when
+    /// it dropped the token.
+    pub filtered_index: usize,
+}
+
 /// Severity of a lex-filter offside/indentation diagnostic. FCS reports every
 /// one of these as **FS0058** (they funnel through its `IndentationProblem`),
 /// but with either warning or (recoverable) error severity depending on the
@@ -970,6 +1047,12 @@ struct Filter<'a> {
     /// LIFO stack of tokens to consume before pulling from `raw`. FCS's
     /// `delayedStack`.
     delayed: Vec<TokenTup>,
+    /// How many tokens [`Self::next_filtered`] has returned.
+    emitted: usize,
+    /// Each token dropped where FCS's parser reads its `*_COMING_SOON`
+    /// copies, when the caller asked for them ([`filter_collect_swallowed`]);
+    /// `None` otherwise, and nothing is recorded.
+    swallowed: Option<SwallowLog>,
     offside_stack: Vec<Context>,
     /// Parallel to `offside_stack`: `undentation_skip[i]` is the index of the
     /// nearest context at-or-below `i` that is *not* "pure-skip" — i.e. the one
@@ -1195,6 +1278,8 @@ impl<'a> Filter<'a> {
             next_raw: 0,
             source,
             delayed: Vec::new(),
+            emitted: 0,
+            swallowed: None,
             offside_stack: Vec::new(),
             undentation_skip: Vec::new(),
             nesting_marks: pushes::NestingMarks::default(),
@@ -1328,6 +1413,36 @@ impl<'a> Filter<'a> {
         let fresh = self.pull_raw()?;
         self.delayed.push(fresh);
         Some(fresh)
+    }
+
+    /// Drop `tt`, a `)`, `}`, `type` or `module`, from the stream, recording
+    /// it in [`Self::swallowed`] when that is kept.
+    fn swallow(&mut self, kind: SwallowedKind, tt: &TokenTup) {
+        self.last_real_end = tt.span.end;
+        let raw = self.raw;
+        let Some(log) = &mut self.swallowed else {
+            return;
+        };
+        // The raw table is in source order, but a zero-width entry (an
+        // unknown character's `Err`, say) can start where the dropped token
+        // does, so the cursor stops at the entry with the dropped token's span.
+        let span = tt.span.range();
+        while log.cursor < raw.len()
+            && raw.span(log.cursor) != span
+            && raw.span(log.cursor).start <= span.start
+        {
+            log.cursor += 1;
+            log.steps += 1;
+        }
+        assert!(
+            log.cursor < raw.len() && raw.span(log.cursor) == span,
+            "a swallowed token is one raw token, dropped in source order"
+        );
+        log.swallowed.push(Swallowed {
+            kind,
+            raw_index: log.cursor,
+            filtered_index: self.emitted,
+        });
     }
 
     fn delay_token(&mut self, tt: TokenTup) {
@@ -3120,6 +3235,9 @@ impl Filter<'_> {
             self.peek_initial();
         }
         let tt = self.hw_token_fetch(true)?;
+        if !matches!(tt.token, TokenContent::Eof) {
+            self.emitted += 1;
+        }
         let span = tt.span.range();
         // FCS's `returnToken`: the lexbuf now holds the token handed over.
         self.lexbuf_range = span.clone();
