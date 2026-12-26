@@ -6,6 +6,28 @@ It is `02380770f`, with round 2's finding fixed. Fixes #2084.
 **Best merged with 2081b and 2081c, or just before them.** On its own it makes #2081's hole
 reachable from one more place, in programs FCS rejects. See "What it uncovers".
 
+## Round 3: the second option costs answers, so it is not taken
+
+Walking a case's fields only where the relation was decided and held costs **9 answers with
+each file alone and 6 by directory** (25426 to 25417, and 20283 to 20277), against
+`295da2522`. Each is a member or a receiver. No type and no binder is lost.
+
+```
+src/Compiler/Checking/infos.fs:2692 [receiver] List.choose (fun pinfo -> if pinfo.HasSetter then Some(pinfo.SetterMethod, Some pinfo) ...
+src/Compiler/Checking/infos.fs:2694 [receiver] the same, with GetterMethod
+src/Compiler/SyntaxTree/PrettyNaming.fs:884 [member] Some(s.Substring(4, s.Length - 4))
+src/FSharp.Core/reflect.fs:839 [receiver] typ.GetProperties(instancePropertyFlags ||| BindingFlags.Public)
+tests/fsharp/regression/4715/date.fs:12 [member] Interlocked.Exchange(&_today, Some (T dt.Date))
+```
+
+Declining as well where nothing is known of the expected type costs 2 more with each file
+alone (25415), and none more by directory.
+
+2081c loses the first two and the last as well, so I expect no form of this rule to be free.
+As asked, I am restacking instead: 2081b, then 2081c, then this. **Until that is pushed,
+`claude/case-arguments-2084a` is still the version of round 2**, and the rest of this report
+describes it.
+
 ## Round 2's three points
 
 **1. The wrong type in valid programs: confirmed, and fixed.** With
