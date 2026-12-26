@@ -748,14 +748,57 @@ mod reference {
         }
     }
 
+    /// Whether `lexeme`, one line of a source, matches as the regex does. One
+    /// holding no `#` matches no directive (the regex needs one), so it is
+    /// held to that without the backtracking reference, which is quadratic
+    /// in a long run of blanks.
+    fn lexeme_agrees(lexeme: &str) -> Result<(), String> {
+        if lexeme.contains('#') {
+            agrees(lexeme)
+        } else if match_directive(lexeme).is_some() {
+            Err(format!("{lexeme:?} holds no `#`, and it matched"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// A directive of up to 16 [`PIECES`].
+    fn arb_directive() -> impl Strategy<Value = String> {
+        proptest::collection::vec(proptest::sample::select(PIECES), 0..16)
+            .prop_map(|pieces| pieces.concat())
+    }
+
+    /// The matcher agrees with the regex over hostile source text
+    /// (`hostile::source`, the `warn_directive_source` census), on each line
+    /// of a text: a few fixed directives under every mutation, then
+    /// [`arb_directive`]'s, a mutation mixed into one in `hostile::RATE`. The
+    /// lines are cut at line feeds only: the recogniser ends a directive at a
+    /// carriage return too, but the matcher and the regex reference both say
+    /// what one does, so it is left for them to read.
+    #[test]
+    fn match_directive_is_the_regex_over_hostile_source() {
+        use borzoi_oracle_harness::hostile::{coverage, source};
+        let census = coverage::open(file!(), "warn_directive_source", &[]);
+        source::sweep_lines(
+            census,
+            "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-cst --lib \
+             parser::warn_directives::reference::match_directive_is_the_regex_over_hostile_source",
+            &[
+                "",
+                "#nowarn 40",
+                "  #warnon \"FS3370\";; // x",
+                "#nowarn\u{a0}\"43\"",
+            ],
+            arb_directive(),
+            |lexeme| lexeme_agrees(lexeme).map(|()| "agrees"),
+        );
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(4096))]
         /// A directive of up to 16 [`PIECES`] matches as the regex does.
         #[test]
-        fn match_directive_is_the_regex(
-            pieces in proptest::collection::vec(proptest::sample::select(PIECES), 0..16),
-        ) {
-            let text = pieces.concat();
+        fn match_directive_is_the_regex(text in arb_directive()) {
             prop_assert_eq!(agrees(&text), Ok(()));
         }
     }

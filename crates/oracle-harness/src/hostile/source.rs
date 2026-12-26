@@ -214,9 +214,174 @@ pub fn alphabet() -> &'static Alphabet<Mutation> {
     })
 }
 
+/// How many texts of a harness's own generator [`sweep`] draws.
+pub const GENERATED_TEXTS: usize = 256;
+
+/// `mutation` applied to `base`, when it changes it and leaves UTF-8 text: a
+/// mutation that changes nothing is no draw of its dimension, and a subject
+/// that takes a `&str` cannot be handed bytes that are not text (the
+/// not-text dimension reaches it through its NUL).
+pub fn mutated(mutation: &Mutation, base: &str) -> Option<String> {
+    if !mutation.varies(base) {
+        return None;
+    }
+    String::from_utf8(mutation.apply(base)).ok()
+}
+
+/// Hold `check` over hostile source text, for a harness whose subject reads
+/// one text: each of `fixed` as it is and under every mutation of the
+/// alphabet that [`mutated`] makes of it, then [`GENERATED_TEXTS`] texts of
+/// the harness's own `generated`, a mutation applied to one in
+/// [`RATE`](super::RATE). Each text that holds is recorded in `census`,
+/// under the mutation's dimension or as the harness's own, with the outcome
+/// `check` names (which properties held, say), and
+/// the census is finished against its manifest (`regenerate` names the
+/// command that rewrites it). The census must exclude nothing: a harness
+/// whose subject cannot take a dimension draws by hand, so that a value of
+/// the dimension reaching the subject still fails its census.
+///
+/// # Panics
+///
+/// If the census excludes a dimension; on the first text `check` refuses,
+/// naming it, its dimension and why; if
+/// the generated pass, not only the fixed texts, did not reach every owed
+/// dimension; and as [`Census::finish`](super::census::Census::finish) does.
+pub fn sweep(
+    census: super::census::Census,
+    regenerate: &str,
+    fixed: &[&str],
+    generated: impl proptest::strategy::Strategy<Value = String>,
+    check: impl FnMut(&str) -> Result<&'static str, String>,
+) {
+    sweep_pieces(
+        census,
+        regenerate,
+        fixed,
+        generated,
+        |text| vec![text],
+        check,
+    );
+}
+
+/// [`sweep`], for a harness whose subject reads one line at a time: `check`
+/// is handed each different line of each text, cut at line feeds only (a
+/// carriage return stays in its line), and a mutation is credited to its
+/// dimension only for a line that carries it: one that is not empty, and is
+/// no line of the text it mutates. The long-run dimension's hundred thousand
+/// empty lines, say, are none, and the harness reaches that dimension by its
+/// long line of blanks.
+///
+/// # Panics
+///
+/// As [`sweep`] does.
+pub fn sweep_lines(
+    census: super::census::Census,
+    regenerate: &str,
+    fixed: &[&str],
+    generated: impl proptest::strategy::Strategy<Value = String>,
+    check: impl FnMut(&str) -> Result<&'static str, String>,
+) {
+    sweep_pieces(census, regenerate, fixed, generated, lines, check);
+}
+
+/// `text` cut at line feeds only.
+fn lines(text: &str) -> Vec<&str> {
+    text.split('\n').collect()
+}
+
+/// The different pieces of `mutated`, each with whether the mutation of
+/// `base` that made it is what put it there: it is not empty, and is no
+/// piece of `base`.
+fn new_pieces<'a>(
+    base: &str,
+    mutated: &'a str,
+    cut: impl Fn(&str) -> Vec<&str>,
+) -> std::collections::BTreeMap<&'a str, bool> {
+    let before: std::collections::BTreeSet<&str> = cut(base).into_iter().collect();
+    cut(mutated)
+        .into_iter()
+        .map(|piece| (piece, !piece.is_empty() && !before.contains(piece)))
+        .collect()
+}
+
+/// [`sweep`] over the pieces that `cut` makes of each text.
+fn sweep_pieces(
+    census: super::census::Census,
+    regenerate: &str,
+    fixed: &[&str],
+    generated: impl proptest::strategy::Strategy<Value = String>,
+    cut: impl Fn(&str) -> Vec<&str>,
+    mut check: impl FnMut(&str) -> Result<&'static str, String>,
+) {
+    use proptest::prelude::Rng as _;
+    use proptest::strategy::ValueTree as _;
+    use std::collections::BTreeSet;
+    let owed = census.owed();
+    assert_eq!(
+        owed,
+        Kind::SourceText.dimensions().collect::<BTreeSet<_>>(),
+        "sweep draws every source dimension, so its census excludes none"
+    );
+    let entries = alphabet().entries();
+    let mut run = |hostile: BTreeSet<Dimension>, piece: &str| match check(piece) {
+        Ok(outcome) => census.reached(&hostile, outcome),
+        Err(why) => panic!("{hostile:?}, {piece:?}: {why}"),
+    };
+    // Hand the subject `base` as it is, or as `drawn` mutates it, and say
+    // whether a piece that the mutation put there reached it.
+    let mut hand = |base: &str, drawn: Option<(Dimension, &str)>| {
+        let mut carried = false;
+        match drawn {
+            Some((dimension, text)) => {
+                for (piece, new) in new_pieces(base, text, &cut) {
+                    run(new.then_some(dimension).into_iter().collect(), piece);
+                    carried |= new;
+                }
+            }
+            None => {
+                for piece in cut(base) {
+                    run(BTreeSet::new(), piece);
+                }
+            }
+        }
+        carried
+    };
+    for base in fixed {
+        hand(base, None);
+        for entry in entries {
+            if let Some(text) = mutated(&entry.value, base) {
+                hand(base, Some((entry.dimension, &text)));
+            }
+        }
+    }
+    let mut runner = proptest::test_runner::TestRunner::deterministic();
+    let mut mixed = BTreeSet::new();
+    for _ in 0..GENERATED_TEXTS {
+        let base = generated
+            .new_tree(&mut runner)
+            .expect("a generated text")
+            .current();
+        let entropy = runner.rng().next_u64();
+        let drawn = super::sample(entries, entropy)
+            .and_then(|entry| Some((entry.dimension, mutated(&entry.value, &base)?)));
+        let drawn = drawn.as_ref().map(|(d, text)| (*d, text.as_str()));
+        if hand(&base, drawn) {
+            mixed.extend(drawn.map(|(dimension, _)| dimension));
+        }
+    }
+    assert_eq!(
+        mixed, owed,
+        "the generated pass reached these of the owed source dimensions"
+    );
+    census.finish(regenerate);
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::census::{Census, Declared};
     use super::*;
+    use proptest::strategy::{Just, NewTree, Strategy};
+    use proptest::test_runner::TestRunner;
     use std::collections::BTreeSet;
 
     /// The alphabet is the table, row for row, so a harness that enumerates
@@ -233,6 +398,104 @@ mod tests {
         assert_eq!(entries, TABLE.to_vec());
         let covered: BTreeSet<_> = entries.iter().map(|(d, _, _)| *d).collect();
         assert_eq!(covered, Kind::SourceText.dimensions().collect());
+    }
+
+    /// A census of source text, excluding `excluded`.
+    fn census(excluded: &[(Dimension, &'static str)]) -> Census {
+        let declared = Declared {
+            harness: "crates/demo/src/x.rs".into(),
+            census: "test".into(),
+            kinds: BTreeSet::from([Kind::SourceText]),
+        };
+        Census::new(declared, excluded)
+    }
+
+    /// A text the check refuses fails the sweep, naming its dimension, the
+    /// text and the reason. The text is one only a mutation makes.
+    #[test]
+    #[should_panic(expected = r#"{LineEnds}, "x\r": no bare carriage return"#)]
+    fn a_sweep_fails_on_a_text_its_check_refuses() {
+        sweep(census(&[]), "regen", &["x"], Just("x".to_owned()), |text| {
+            if text == "x\r" {
+                Err("no bare carriage return".to_owned())
+            } else {
+                Ok("held")
+            }
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "its census excludes none")]
+    fn a_sweep_refuses_a_census_with_an_exclusion() {
+        let excluded = [(Dimension::LineEnds, "the subject reads one line")];
+        sweep(
+            census(&excluded),
+            "regen",
+            &["x"],
+            Just("x".to_owned()),
+            |_| Ok("held"),
+        );
+    }
+
+    /// A strategy of `x` that starts the runner's random numbers over at
+    /// each draw, so that the sweep takes the same number after every one.
+    #[derive(Debug)]
+    struct StartsOver;
+
+    impl Strategy for StartsOver {
+        type Tree = Just<String>;
+        type Value = String;
+
+        fn new_tree(&self, runner: &mut TestRunner) -> NewTree<Self> {
+            *runner = TestRunner::deterministic();
+            Just("x".to_owned()).new_tree(runner)
+        }
+    }
+
+    /// The generated pass must itself reach every dimension: here the fixed
+    /// text reaches them all, and the generated texts at most one.
+    #[test]
+    #[should_panic(expected = "the generated pass reached these")]
+    fn a_sweep_whose_generated_pass_misses_a_dimension_fails() {
+        sweep(census(&[]), "regen", &["x"], StartsOver, |_| Ok("held"));
+    }
+
+    /// Every mutation of the alphabet puts a line there, but the hundred
+    /// thousand empty ones; and what it puts there is no line of its base.
+    #[test]
+    fn only_the_empty_lines_carry_nothing_of_their_mutation() {
+        for base in ["", "x", "x\n", "x\ny"] {
+            for entry in alphabet().entries() {
+                let Some(text) = mutated(&entry.value, base) else {
+                    continue;
+                };
+                let pieces = new_pieces(base, &text, lines);
+                assert_eq!(
+                    pieces.values().any(|new| *new),
+                    !matches!(entry.value, AppendRepeated(b"\n", _)),
+                    "{base:?} under {:?}",
+                    entry.value
+                );
+                for old in lines(base) {
+                    assert_ne!(pieces.get(old), Some(&true), "{base:?}");
+                }
+            }
+        }
+    }
+
+    /// A line sweep hands its check no line feed, and fails on a line that
+    /// only a mutation makes.
+    #[test]
+    #[should_panic(expected = "{LongRun}")]
+    fn a_line_sweep_hands_over_the_long_line() {
+        sweep_lines(census(&[]), "regen", &["x"], Just("x".to_owned()), |line| {
+            assert!(!line.contains('\n'), "{line:?}");
+            if line.len() > 1000 && line.trim().is_empty() {
+                Err("a long line of blanks".to_owned())
+            } else {
+                Ok("held")
+            }
+        });
     }
 
     /// [`Mutation::apply`], spelt another way: line ends are found by a scan
