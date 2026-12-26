@@ -186,6 +186,31 @@ impl<'a> Filter<'a> {
             return Step::Restart;
         }
 
+        // `>]` under a SeqBlock(NotFirst): the block rule is applied neither to
+        // it nor to the token after it, so an attribute list closed on a line of
+        // its own (`[<A⏎>]⏎let x = 1`) is not a statement, and neither is it
+        // separated from what it decorates. (LexFilter.fs:1880)
+        if matches!(&tt.token, TokenContent::Real(TokenKind::GreaterRBrack))
+            && let Some(Context::SeqBlock {
+                first: false,
+                pos,
+                add_block_end,
+            }) = self.head().cloned()
+        {
+            self.pop_ctxt();
+            self.push_ctxt(
+                tt.span,
+                Context::SeqBlock {
+                    first: true,
+                    pos,
+                    add_block_end,
+                },
+            );
+            self.delay_token(tt);
+            *use_block_rule = false;
+            return Step::Restart;
+        }
+
         // SeqBlock(NotFirst) OBLOCKSEP: same column on a different line
         // means a new statement in the same block. Flip back to first=true
         // so the subsequent repull is a clean entry, and emit OBLOCKSEP
