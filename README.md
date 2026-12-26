@@ -29,6 +29,17 @@ Anyway, once NuGet has produced its `obj/project.assets.json` file, we consume i
 Consider setting `BORZOI_LSP_CACHE_DIR="$HOME/.cache/borzoi"`.
 If set, this will speed several things up substantially, most notably the parsing of assemblies your project depends on.
 
+Answers about a referenced F# project come from its last built DLL.
+Once we can tell that one of that project's sources has been saved with other contents since the build, its consumers stop reading the DLL and decline what it would have answered, until it is built again.
+We can tell only where:
+
+- the build left a debug file (a portable PDB, embedded or beside the DLL) which records that source by its real path, so not where a path map such as `DeterministicSourcePaths` rewrites it;
+- we are sure which sources the project compiles;
+- the source is UTF-8, its new contents are those of no source in the last build, and its modification time is later than the DLL's.
+
+An edit that is not yet saved, and a source added to, removed from or renamed in the project since the build, are not seen either.
+In all these cases the answers may be those of the last build, so build the referenced project after you change it.
+
 If your `dotnet` is a shim (asdf, mise, a Nix wrapper, and so on), set `DOTNET_ROOT` to the real install: the LSP never runs `dotnet` to discover the SDK, since that could execute arbitrary user code as specified by `global.json`.
 
 ## Speed

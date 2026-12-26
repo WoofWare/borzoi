@@ -5636,6 +5636,55 @@ and no recorded read of the file (a rewrite of a file the read set does not
 name); a file whose bytes are recorded but whose time is read unrecorded is
 not, since every perturbation of it but a retime moves its bytes too.
 
+### Follow-up: a referenced library's saved sources are checked against its build
+
+An F# project reference is served from its last built DLL, and a source
+saved since that build makes the DLL a build of other sources (#1473). A
+library is left out of its consumers' envs, graded
+`ReferenceOutcome::NotBuilt`, where a source F has changed
+(`crate::built_from`):
+
+1. F is in the `Compile` list of the evaluation that found the output, where
+   that evaluation is sure of the list;
+2. a path the DLL's own debug file records names F, the two compared as
+   the platform compares paths (`paths::path_dedup_key`, so with case folded
+   on macOS and Windows);
+3. F's contents are not those of any checksum the build recorded, under any
+   path, and so not those of the checksum recorded under F's (a target that
+   substitutes a source and maps it back, or a path map that names one file
+   with another's contents, recorded them elsewhere);
+4. F was modified later than the DLL.
+
+The one assumption is that a build leaves its sources as it compiled them.
+An unsaved edit, an edit to a source that is not UTF-8, a source deleted,
+renamed or added since the build, a file rewritten with the bytes it was built from, and a file edited and given a
+time no later than the DLL's are not seen as changes.
+
+The check runs in `fsharp_project_ref_outcome`, on the `Compile` list the
+graph node carries (`FsharpRefTarget::compiled`), and its reads join the
+resolution's read set: the DLL and the debug file, as whole-file reads; the
+DLL's modification time (`Observation::ModifiedAt`); for each recorded
+source it compiles, whether it was modified after that time
+(`Observation::ModifiedAfter`); and, for a source that was, its contents,
+as text (one that is not UTF-8 is no evidence), hashed once for each
+algorithm the debug file uses. Both time reads are asked again in every
+generation, so a source written again with the bytes it held, with no
+event and within the racy window, is seen once it is modified after the
+DLL, and a DLL written again moves its own read. So with nothing changed,
+and every source older than its build, a generation costs one `stat` per
+recorded source, and one for the DLL's time, when it confirms the env, and
+reads no source's contents. A source's
+reads are no input whose watch event drops the env, so a save of a recorded
+source moves the read set at the next confirmation, and the consumer's
+references are resolved again. In the sessions fixture that save, watched
+or not, costs one resolution and no env build (the inputs come out the same
+once the library is left out again, or served again). A further edit to the
+source that left a library out resolves once more; an edit to one of its
+other sources resolves nothing, since the check stopped at the first
+changed source and never read it.
+A consumer with C# references asks the sidecar again on that resolution,
+which answers from its content-addressed cache.
+
 ## Non-goals
 
 - **Semantic diagnostics.** The server publishes syntactic diagnostics only.
