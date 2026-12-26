@@ -29,12 +29,12 @@
 //! cannot tell only what a named symlink leads to, every text is.
 //!
 //! Where stamps do not move, a change these do not match is not seen. The
-//! device and inode are those the look finds at the named path when the event is handled: a
-//! path gone or replaced by then is matched by its spelling alone, whether or
-//! not an event named that change too (#2127). A witness's step is known by
-//! its last look, which need not be the one the witness rests on (#2100). An
-//! event that names a symlink to a directory names the symlink, not the steps
-//! that hold the directory (#2117).
+//! device and inode are those the look finds at the named path when the event
+//! is handled: a path gone or replaced by then is matched by its spelling
+//! alone, whether or not an event named that change too (#2127). A witness's
+//! step is known by its last look, which need not be the one the witness rests
+//! on (#2100). An event that names a symlink to a directory names the symlink,
+//! not the steps that hold the directory (#2117).
 
 use std::collections::HashSet;
 use std::io;
