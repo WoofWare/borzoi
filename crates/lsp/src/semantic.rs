@@ -1235,6 +1235,19 @@ impl SemanticState {
         (cached.dlls.to_vec(), retryable)
     }
 
+    /// The reference DLLs the resolution behind `env` handed it, in fold
+    /// order, including any the env then could not read and dropped; `None`
+    /// for an env this state holds no cache entry for. For tests that tell a
+    /// reference served from one lost: [`Self::env_reference_dlls_for_project`]
+    /// lists only the DLLs the env kept.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn env_input_dlls(&self, env: &Arc<AssemblyEnv>) -> Option<Vec<PathBuf>> {
+        self.assembly_envs
+            .values()
+            .find(|entry| Arc::ptr_eq(&entry.cached.env, env))
+            .map(|entry| entry.inputs.dlls().to_vec())
+    }
+
     /// Why the identity set of the env this state serves for `project` is
     /// incomplete, where it is: its cache entry's [`ReferenceShortfall`],
     /// which a fold against the env carries
