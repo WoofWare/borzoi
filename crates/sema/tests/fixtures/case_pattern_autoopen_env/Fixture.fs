@@ -20,6 +20,10 @@ module Auto =
     module Shade =
         let A = 1
 
+    // An active pattern that every consumer has without an `open`
+    // (`assembly_union_case_table`).
+    let (|AutoSome1|_|) (d: int) (v: int) = if v > d then Some v else None
+
 // A ROOT-namespace union of the same name. The root is the *lowest* reading
 // tier, so this is the one the manifest auto-open can plausibly out-rank — the
 // precedence the review's report turns on, decided by the oracle rather than
