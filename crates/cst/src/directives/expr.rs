@@ -76,10 +76,11 @@ impl Expr {
     }
 
     /// Print the expression in a fully-parenthesised canonical form that
-    /// always round-trips through [`parse_if_expr`]. Not intended for
-    /// diagnostics — every binary op is wrapped in `(...)` and every `!`
-    /// in `(!...)`, which is unambiguous but ugly. Pretty-printing for
-    /// diagnostics is deferred until a consumer needs it.
+    /// round-trips through [`parse_if_expr`], unless it is longer than
+    /// [`MAX_CONDITION_TOKENS`]. Not intended for diagnostics — every binary
+    /// op is wrapped in `(...)` and every `!` in `(!...)`, which is
+    /// unambiguous but ugly. Pretty-printing for diagnostics is deferred until
+    /// a consumer needs it.
     pub fn to_canonical_string(&self) -> String {
         let mut out = String::new();
         self.write_canonical(&mut out);
@@ -112,6 +113,11 @@ impl Expr {
     }
 }
 
+/// The most tokens a condition may have. The parser, and whatever walks, clones or frees
+/// the [`Expr`] it gives, recurses at most once for each, and a stack overflow aborts the
+/// process. In a debug build the parser takes more than 2 KiB of stack for a `(`.
+pub const MAX_CONDITION_TOKENS: usize = 256;
+
 /// An error from [`parse_if_expr`]. `at` is a byte offset into the input.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParseError {
@@ -136,6 +142,8 @@ pub enum ParseErrorKind {
     /// A `(* ... *)` block comment appeared inside the expression. Matches
     /// FCS's `pplexExpectedSingleLineComment` error.
     BlockCommentNotAllowed,
+    /// There are more than [`MAX_CONDITION_TOKENS`] tokens. FCS has no such limit.
+    TooLong,
 }
 
 impl fmt::Display for ParseError {
@@ -152,6 +160,11 @@ impl fmt::Display for ParseError {
             ParseErrorKind::InvalidChar(c) => {
                 write!(f, "invalid character {c:?} at byte {}", self.at)
             }
+            ParseErrorKind::TooLong => write!(
+                f,
+                "a condition of more than {MAX_CONDITION_TOKENS} tokens, at byte {}",
+                self.at
+            ),
             ParseErrorKind::BlockCommentNotAllowed => {
                 write!(
                     f,
@@ -307,6 +320,8 @@ impl<'a> Tokenizer<'a> {
 struct Parser<'a> {
     tok: Tokenizer<'a>,
     peeked: Option<(Tok<'a>, usize)>,
+    /// How many tokens `tok` has given.
+    tokens: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -314,12 +329,25 @@ impl<'a> Parser<'a> {
         Self {
             tok: Tokenizer::new(input),
             peeked: None,
+            tokens: 0,
         }
+    }
+
+    fn next_token(&mut self) -> Result<(Tok<'a>, usize), ParseError> {
+        let (tok, at) = self.tok.next_token()?;
+        if tok != Tok::Eof {
+            if self.tokens == MAX_CONDITION_TOKENS {
+                let kind = ParseErrorKind::TooLong;
+                return Err(ParseError { at, kind });
+            }
+            self.tokens += 1;
+        }
+        Ok((tok, at))
     }
 
     fn peek(&mut self) -> Result<&(Tok<'a>, usize), ParseError> {
         if self.peeked.is_none() {
-            self.peeked = Some(self.tok.next_token()?);
+            self.peeked = Some(self.next_token()?);
         }
         Ok(self.peeked.as_ref().expect("just populated"))
     }
@@ -327,7 +355,7 @@ impl<'a> Parser<'a> {
     fn bump(&mut self) -> Result<(Tok<'a>, usize), ParseError> {
         match self.peeked.take() {
             Some(t) => Ok(t),
-            None => self.tok.next_token(),
+            None => self.next_token(),
         }
     }
 
@@ -422,6 +450,69 @@ mod tests {
     fn eval_with(e: &Expr, symbols: &[&str]) -> bool {
         let set: HashSet<&str> = symbols.iter().copied().collect();
         e.eval(|n| set.contains(n))
+    }
+
+    /// Every way a condition nests or chains: what stands before its last operand for
+    /// each repeat, and what stands after for each.
+    const REPEATED: [(&str, &str); 6] = [
+        ("!", ""),
+        ("(", ")"),
+        ("!(", ")"),
+        ("A && ", ""),
+        ("A || ", ""),
+        ("A && (B || ", ")"),
+    ];
+
+    fn tokens_in(text: &str) -> usize {
+        let mut tokenizer = Tokenizer::new(text);
+        std::iter::from_fn(|| Some(tokenizer.next_token().unwrap().0))
+            .take_while(|tok| *tok != Tok::Eof)
+            .count()
+    }
+
+    /// A condition of any length is answered on half of a thread's default stack: one of
+    /// [`MAX_CONDITION_TOKENS`] is parsed, and may be evaluated, printed, cloned, compared
+    /// and freed; a longer one is refused at its first token too many.
+    #[test]
+    fn a_condition_of_any_length_is_answered() {
+        let answer = |(before, after): (&str, &str), repeats: usize| {
+            let text = format!("{}A{}", before.repeat(repeats), after.repeat(repeats));
+            let parsed = parse_if_expr(&text);
+            if tokens_in(&text) <= MAX_CONDITION_TOKENS {
+                let expr = parsed.unwrap_or_else(|e| panic!("{before:?} x {repeats}: {e}"));
+                assert_eq!(expr.clone(), expr);
+                let not = before.starts_with('!') && repeats % 2 == 1;
+                assert_eq!(expr.eval(|_| true), !not, "{before:?} x {repeats}");
+                let _ = expr.to_canonical_string();
+            } else {
+                let error = parsed.expect_err("too long");
+                assert_eq!(error.kind, ParseErrorKind::TooLong);
+                let within = tokens_in(&text[..error.at]);
+                assert_eq!(within, MAX_CONDITION_TOKENS, "{before:?} x {repeats}");
+            }
+        };
+        let answers = move || {
+            for shape in REPEATED {
+                for repeats in (0..=MAX_CONDITION_TOKENS).chain([300_000]) {
+                    answer(shape, repeats);
+                }
+            }
+        };
+        std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(answers)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// The end of a condition is no token of it, nor is a comment there.
+    #[test]
+    fn the_longest_condition_may_have_a_comment() {
+        let longest = format!("{}A", "!".repeat(MAX_CONDITION_TOKENS - 1));
+        let expr = parse_if_expr(&longest);
+        assert!(expr.is_ok());
+        assert_eq!(parse_if_expr(&format!("{longest} // B")), expr);
     }
 
     // ---- example tests: happy path ----

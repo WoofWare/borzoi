@@ -150,7 +150,8 @@ fn fault(error: &PreprocError) -> Fault {
                 ParseErrorKind::UnexpectedToken
                 | ParseErrorKind::UnexpectedTrailingTokens
                 | ParseErrorKind::InvalidChar(_)
-                | ParseErrorKind::BlockCommentNotAllowed => panic!("no line has one: {error:?}"),
+                | ParseErrorKind::BlockCommentNotAllowed
+                | ParseErrorKind::TooLong => panic!("no line has one: {error:?}"),
             },
             DirectiveErrorKind::MissingExpression | DirectiveErrorKind::MissingSeparator => {
                 panic!("no line has one: {error:?}")

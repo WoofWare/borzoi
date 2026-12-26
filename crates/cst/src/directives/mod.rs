@@ -14,7 +14,7 @@ pub use driver::{
     Driver, FullTriviaDriver, PreprocError, Preprocessed, TriviaToken, lex_with_symbols,
     lex_with_symbols_full_trivia, lex_with_symbols_full_trivia_at, preprocess, preprocess_at,
 };
-pub use expr::{Expr, ParseError, ParseErrorKind, parse_if_expr};
+pub use expr::{Expr, MAX_CONDITION_TOKENS, ParseError, ParseErrorKind, parse_if_expr};
 pub use line::{
     Directive, DirectiveError, DirectiveErrorKind, DirectiveKind, Recognised, WarningArgument,
     WarningNumber, recognise_directive,
