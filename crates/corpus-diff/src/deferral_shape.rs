@@ -389,9 +389,11 @@ fn is_named_argument_name(ident_expr: &SyntaxNode) -> bool {
     let mut operands = infix.children();
     if infix.kind() != SyntaxKind::INFIX_APP_EXPR
         || operands.next().as_ref() != Some(ident_expr)
-        || !operands
-            .next()
-            .is_some_and(|op| op.text().to_string().trim() == "=")
+        || !operands.next().is_some_and(|op| {
+            // The operator's one token, whatever trivia sits beside it.
+            let mut tokens = op.tokens_where(|k| !k.is_trivia());
+            matches!(tokens.next(), Some(t) if t.text() == "=") && tokens.next().is_none()
+        })
     {
         return false;
     }

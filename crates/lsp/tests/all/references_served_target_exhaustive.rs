@@ -12,8 +12,7 @@
 //!   `Unresolved`, references answers `[]` in both declaration modes.
 //! - **The target is the served answer.** Where the served answer is a target
 //!   (`(range, resolution)`, any other resolution), a location holds the
-//!   cursor's own `range` — none of the fixtures holds a named-argument
-//!   label, the one place the handler declines a target.
+//!   cursor's own `range`, with no exception.
 //! - **An occurrence is listed once.** No two locations of an answer
 //!   overlap.
 //! - **Every location is served as the target.** Each location `(file, R)`
