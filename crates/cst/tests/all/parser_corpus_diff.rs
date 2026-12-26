@@ -555,3 +555,48 @@ fn is_script_path(path: &Path) -> bool {
         .and_then(|s| s.to_str())
         .is_some_and(|s| s.eq_ignore_ascii_case("fsx"))
 }
+
+/// Every corpus file's terminal stream, rebuilt from ours, against the one
+/// FCS's parser reads (`crate::fsyacc_terminals`), both under the symbols the
+/// `ast-batch` oracle parses that kind of file with, so the verdict pinned
+/// with a stream is FCS's on the same program. A file whose streams
+/// differ is pinned in `tests/manifests/fsyacc_terminals_corpus.txt` with its
+/// first differing terminal and FCS's verdict on it (`fcs-error` where
+/// `ast-batch` gives none).
+#[cfg(feature = "fsyacc-terminals")]
+#[test]
+#[ignore = "full-corpus terminal streams (us + FCS); run with --ignored under nix develop"]
+fn fsyacc_terminals_over_the_corpus() {
+    use crate::common::{fcs_parse_symbols, fcs_parse_verdict, terminal_divergence};
+    let root = corpus_root();
+    let mut files = collect_fsharp_corpus_files(&root)
+        .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
+    assert!(!files.is_empty(), "no .fs/.fsi/.fsx files under {root:?}");
+    sort_by_corpus_key(&root, &mut files);
+    let pinned: Vec<(String, String)> = par_map(files.len(), |i| {
+        let path = &files[i];
+        let src = match read_corpus_source(path) {
+            Ok(src) => src,
+            Err(err) if err.is_non_utf8() => return None,
+            Err(err) => panic!("{err}"),
+        };
+        let how = terminal_divergence(&src, &fcs_parse_symbols(path))?;
+        // `ast-batch` answers a file it cannot parse at all (a few of the
+        // corpus's) with an `Error` record and no verdict.
+        let verdict = match fcs_parse_verdict(&fcs_ast_batch(path)) {
+            None => "fcs-error",
+            Some(true) => "fcs-rejects",
+            Some(false) => "fcs-accepts",
+        };
+        Some((corpus_relative(&root, path), format!("{how} {verdict}")))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    let actual = Manifest::from_keyed(pinned).expect("one entry per file");
+    check_manifest(
+        "fsyacc_terminals_corpus",
+        &actual,
+        &regenerate_ignored("parser_corpus_diff"),
+    );
+}
