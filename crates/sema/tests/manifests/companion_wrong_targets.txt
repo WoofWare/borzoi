@@ -1,0 +1,155 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all companion_head_diff::companion_head_choice_is_sound_against_fcs
+CB0BSMX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB0BSMX_h.CB0BSMX_h.Tail (in CB0BSMX_h`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0BSMX_h.BaseCB0BSMX_h.Tail [member`0] (in BaseCB0BSMX_h`0)
+CB0BSMX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB0BSMX_x.CB0BSMX_x.Tail (in CB0BSMX_x`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB0BSMX_x.Tail [member`0] (in ExtCB0BSMX_x`0)
+CB0MCMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0MCMX.CB0MCMX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0MCMX.CB0MCMX [module`0]
+CB0MCQX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0MCQX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0MCQX_x [type`0]
+CB0MCQX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB0MCQX_x.Tail (in CB0MCQX_xModule`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB0MCQX_x.Tail [member`0] (in ExtCB0MCQX_x`0)
+CB0MCYX/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0MCYX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0MCYX [module`0]
+CB0MCZX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0MCZX.CB0MCZX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0MCZX.CB0MCZX [module`0]
+CB0MFMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0MFMX.CB0MFMX [type`0] (Union) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0MFMX.CB0MFMX [module`0]
+CB0MRMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0MRMX.CB0MRMX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0MRMX.CB0MRMX [module`0]
+CB0MSMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0MSMX.CB0MSMX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0MSMX.CB0MSMX [module`0]
+CB0MSQX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0MSQX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0MSQX_x [type`0]
+CB0MSQX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB0MSQX_x.Tail (in CB0MSQX_xModule`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB0MSQX_x.Tail [member`0] (in ExtCB0MSQX_x`0)
+CB0MSYX/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0MSYX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0MSYX [module`0]
+CB0MSZX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0MSZX.CB0MSZX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0MSZX.CB0MSZX [module`0]
+CB0MUMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0MUMX.CB0MUMX [type`0] (Union) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0MUMX.CB0MUMX [module`0]
+CB0NCEX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0NCEX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0NCEX_x [type`0]
+CB0NCQX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0NCQX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0NCQX_x [type`0]
+CB0NCYX/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0NCYX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0NCYX [module`0]
+CB0NCZX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0NCZX.CB0NCZX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0NCZX.CB0NCZX [module`0]
+CB0NSEX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0NSEX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0NSEX_x [type`0]
+CB0NSQX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0NSQX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0NSQX_x [type`0]
+CB0NSYX/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0NSYX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0NSYX [module`0]
+CB0NSZX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0NSZX.CB0NSZX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0NSZX.CB0NSZX [module`0]
+CB0TSEX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB0TSEX_h.Tail (in CB0TSEX_h`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.BaseCB0TSEX_h.Tail [member`0] (in BaseCB0TSEX_h`0)
+CB0TSEX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB0TSEX_x.Tail (in CB0TSEX_x`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB0TSEX_x.Tail [member`0] (in ExtCB0TSEX_x`0)
+CB0TSMX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB0TSMX_h.CB0TSMX_h.Tail (in CB0TSMX_h`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0TSMX_h.BaseCB0TSMX_h.Tail [member`0] (in BaseCB0TSMX_h`0)
+CB0TSMX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB0TSMX_x.CB0TSMX_x.Tail (in CB0TSMX_x`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB0TSMX_x.Tail [member`0] (in ExtCB0TSMX_x`0)
+CB0TSQX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB0TSQX_h.Tail (in CB0TSQX_h`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.BaseCB0TSQX_h.Tail [member`0] (in BaseCB0TSQX_h`0)
+CB0TSQX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB0TSQX_x.Tail (in CB0TSQX_x`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB0TSQX_x.Tail [member`0] (in ExtCB0TSQX_x`0)
+CB0iBSMX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB0iBSMX_h.CB0iBSMX_h.Tail (in CB0iBSMX_h`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0iBSMX_h.BaseCB0iBSMX_h.Tail [member`0] (in BaseCB0iBSMX_h`0)
+CB0iBSMX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB0iBSMX_x.CB0iBSMX_x.Tail (in CB0iBSMX_x`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB0iBSMX_x.Tail [member`0] (in ExtCB0iBSMX_x`0)
+CB0iMCMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0iMCMX.CB0iMCMX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0iMCMX.CB0iMCMX [module`0]
+CB0iMCQX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0iMCQX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0iMCQX_x [type`0]
+CB0iMCQX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB0iMCQX_x.Tail (in CB0iMCQX_xModule`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB0iMCQX_x.Tail [member`0] (in ExtCB0iMCQX_x`0)
+CB0iMCYX/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0iMCYX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0iMCYX [module`0]
+CB0iMCZX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0iMCZX.CB0iMCZX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0iMCZX.CB0iMCZX [module`0]
+CB0iMFMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0iMFMX.CB0iMFMX [type`0] (Union) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0iMFMX.CB0iMFMX [module`0]
+CB0iMRMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0iMRMX.CB0iMRMX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0iMRMX.CB0iMRMX [module`0]
+CB0iMSMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0iMSMX.CB0iMSMX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0iMSMX.CB0iMSMX [module`0]
+CB0iMSQX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0iMSQX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0iMSQX_x [type`0]
+CB0iMSQX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB0iMSQX_x.Tail (in CB0iMSQX_xModule`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB0iMSQX_x.Tail [member`0] (in ExtCB0iMSQX_x`0)
+CB0iMSYX/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0iMSYX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0iMSYX [module`0]
+CB0iMSZX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0iMSZX.CB0iMSZX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0iMSZX.CB0iMSZX [module`0]
+CB0iMUMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0iMUMX.CB0iMUMX [type`0] (Union) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0iMUMX.CB0iMUMX [module`0]
+CB0iNCEX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0iNCEX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0iNCEX_x [type`0]
+CB0iNCQX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0iNCQX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0iNCQX_x [type`0]
+CB0iNCYX/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0iNCYX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0iNCYX [module`0]
+CB0iNCZX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0iNCZX.CB0iNCZX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0iNCZX.CB0iNCZX [module`0]
+CB0iNSEX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0iNSEX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0iNSEX_x [type`0]
+CB0iNSQX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0iNSQX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0iNSQX_x [type`0]
+CB0iNSYX/head	we bound SemaCompanionFixture/Companion.Enclosing.CB0iNSYX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB0iNSYX [module`0]
+CB0iNSZX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB0iNSZX.CB0iNSZX [type`0] (Type) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0iNSZX.CB0iNSZX [module`0]
+CB0iTSEX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB0iTSEX_h.Tail (in CB0iTSEX_h`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.BaseCB0iTSEX_h.Tail [member`0] (in BaseCB0iTSEX_h`0)
+CB0iTSEX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB0iTSEX_x.Tail (in CB0iTSEX_x`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB0iTSEX_x.Tail [member`0] (in ExtCB0iTSEX_x`0)
+CB0iTSMX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB0iTSMX_h.CB0iTSMX_h.Tail (in CB0iTSMX_h`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB0iTSMX_h.BaseCB0iTSMX_h.Tail [member`0] (in BaseCB0iTSMX_h`0)
+CB0iTSMX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB0iTSMX_x.CB0iTSMX_x.Tail (in CB0iTSMX_x`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB0iTSMX_x.Tail [member`0] (in ExtCB0iTSMX_x`0)
+CB0iTSQX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB0iTSQX_h.Tail (in CB0iTSQX_h`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.BaseCB0iTSQX_h.Tail [member`0] (in BaseCB0iTSQX_h`0)
+CB0iTSQX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB0iTSQX_x.Tail (in CB0iTSQX_x`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB0iTSQX_x.Tail [member`0] (in ExtCB0iTSQX_x`0)
+CB1BFMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1BFMX.CB1BFMX [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1BFMX.CB1BFMX [type`1]
+CB1BFMX/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1BFMX.CB1BFMX.Tail (in CB1BFMX`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1BFMX.CB1BFMX<_>.Tail [unioncase`0] (in CB1BFMX`1)
+CB1BRMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1BRMX.CB1BRMX [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1BRMX.CB1BRMX [type`1]
+CB1BRMX/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1BRMX.CB1BRMX.Tail (in CB1BRMX`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1BRMX.CB1BRMX.Tail [member`0] (in CB1BRMX`1)
+CB1BSMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1BSMX.CB1BSMX [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1BSMX.CB1BSMX [type`1]
+CB1BSMX/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1BSMX.CB1BSMX.Tail (in CB1BSMX`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1BSMX.CB1BSMX.Tail [member`0] (in CB1BSMX`1)
+CB1BSMX_h/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1BSMX_h.CB1BSMX_h [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1BSMX_h.CB1BSMX_h [type`1]
+CB1BSMX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1BSMX_h.CB1BSMX_h.Tail (in CB1BSMX_h`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1BSMX_h.BaseCB1BSMX_h.Tail [member`0] (in BaseCB1BSMX_h`0)
+CB1BSMX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1BSMX_x.CB1BSMX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1BSMX_x.CB1BSMX_x [type`1]
+CB1BSMX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1BSMX_x.CB1BSMX_x.Tail (in CB1BSMX_x`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB1BSMX_x.Tail [member`0] (in ExtCB1BSMX_x`0)
+CB1BUMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1BUMX.CB1BUMX [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1BUMX.CB1BUMX [type`1]
+CB1BUMX/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1BUMX.CB1BUMX.Tail (in CB1BUMX`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1BUMX.CB1BUMX<_>.Tail [unioncase`0] (in CB1BUMX`1)
+CB1MCMX_h/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1MCMX_h.CB1MCMX_h [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1MCMX_h.CB1MCMX_h [type`1]
+CB1MCMX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1MCMX_h.CB1MCMX_h.Tail (in CB1MCMX_h`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1MCMX_h.BaseCB1MCMX_h.Tail [member`0] (in BaseCB1MCMX_h`0)
+CB1MCMX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1MCMX_x.CB1MCMX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1MCMX_x.CB1MCMX_x [type`1]
+CB1MCMX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1MCMX_x.CB1MCMX_x.Tail (in CB1MCMX_x`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB1MCMX_x.Tail [member`0] (in ExtCB1MCMX_x`0)
+CB1MCQX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB1MCQX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB1MCQX_x [type`1]
+CB1MCQX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB1MCQX_x.Tail (in CB1MCQX_x`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB1MCQX_x.Tail [member`0] (in ExtCB1MCQX_x`0)
+CB1MSMX_h/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1MSMX_h.CB1MSMX_h [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1MSMX_h.CB1MSMX_h [type`1]
+CB1MSMX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1MSMX_h.CB1MSMX_h.Tail (in CB1MSMX_h`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1MSMX_h.BaseCB1MSMX_h.Tail [member`0] (in BaseCB1MSMX_h`0)
+CB1MSMX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1MSMX_x.CB1MSMX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1MSMX_x.CB1MSMX_x [type`1]
+CB1MSMX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1MSMX_x.CB1MSMX_x.Tail (in CB1MSMX_x`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB1MSMX_x.Tail [member`0] (in ExtCB1MSMX_x`0)
+CB1MSQX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB1MSQX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB1MSQX_x [type`1]
+CB1MSQX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB1MSQX_x.Tail (in CB1MSQX_x`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB1MSQX_x.Tail [member`0] (in ExtCB1MSQX_x`0)
+CB1NCEX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB1NCEX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB1NCEX_x [type`1]
+CB1NCMX_h/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1NCMX_h.CB1NCMX_h [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1NCMX_h.CB1NCMX_h [type`1]
+CB1NCMX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1NCMX_x.CB1NCMX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1NCMX_x.CB1NCMX_x [type`1]
+CB1NCQX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB1NCQX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB1NCQX_x [type`1]
+CB1NSEX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB1NSEX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB1NSEX_x [type`1]
+CB1NSMX_h/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1NSMX_h.CB1NSMX_h [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1NSMX_h.CB1NSMX_h [type`1]
+CB1NSMX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1NSMX_x.CB1NSMX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1NSMX_x.CB1NSMX_x [type`1]
+CB1NSQX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB1NSQX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB1NSQX_x [type`1]
+CB1TFMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1TFMX.CB1TFMX [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1TFMX.CB1TFMX [type`1]
+CB1TRMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1TRMX.CB1TRMX [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1TRMX.CB1TRMX [type`1]
+CB1TSEX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB1TSEX_h.Tail (in CB1TSEX_h`1) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.BaseCB1TSEX_h.Tail [member`0] (in BaseCB1TSEX_h`0)
+CB1TSEX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB1TSEX_x.Tail (in CB1TSEX_x`1) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB1TSEX_x.Tail [member`0] (in ExtCB1TSEX_x`0)
+CB1TSMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1TSMX.CB1TSMX [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1TSMX.CB1TSMX [type`1]
+CB1TSMX_h/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1TSMX_h.CB1TSMX_h [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1TSMX_h.CB1TSMX_h [type`1]
+CB1TSMX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1TSMX_x.CB1TSMX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1TSMX_x.CB1TSMX_x [type`1]
+CB1TSQX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB1TSQX_h.Tail (in CB1TSQX_h`1) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.BaseCB1TSQX_h.Tail [member`0] (in BaseCB1TSQX_h`0)
+CB1TSQX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB1TSQX_x.Tail (in CB1TSQX_x`1) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB1TSQX_x.Tail [member`0] (in ExtCB1TSQX_x`0)
+CB1TUMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1TUMX.CB1TUMX [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1TUMX.CB1TUMX [type`1]
+CB1eBFMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eBFMX.CB1eBFMX [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eBFMX.CB1eBFMX [type`1]
+CB1eBFMX/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eBFMX.CB1eBFMX.Tail (in CB1eBFMXModule`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eBFMX.CB1eBFMX<_>.Tail [unioncase`0] (in CB1eBFMX`1)
+CB1eBRMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eBRMX.CB1eBRMX [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eBRMX.CB1eBRMX [type`1]
+CB1eBRMX/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eBRMX.CB1eBRMX.Tail (in CB1eBRMXModule`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eBRMX.CB1eBRMX.Tail [member`0] (in CB1eBRMX`1)
+CB1eBSMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX.CB1eBSMX [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX.CB1eBSMX [type`1]
+CB1eBSMX/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX.CB1eBSMX.Tail (in CB1eBSMXModule`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX.CB1eBSMX.Tail [member`0] (in CB1eBSMX`1)
+CB1eBSMX_h/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX_h.CB1eBSMX_h [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX_h.CB1eBSMX_h [type`1]
+CB1eBSMX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX_h.CB1eBSMX_h.Tail (in CB1eBSMX_hModule`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX_h.BaseCB1eBSMX_h.Tail [member`0] (in BaseCB1eBSMX_h`0)
+CB1eBSMX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX_x.CB1eBSMX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX_x.CB1eBSMX_x [type`1]
+CB1eBSMX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX_x.CB1eBSMX_x.Tail (in CB1eBSMX_xModule`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB1eBSMX_x.Tail [member`0] (in ExtCB1eBSMX_x`0)
+CB1eBUMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eBUMX.CB1eBUMX [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eBUMX.CB1eBUMX [type`1]
+CB1eBUMX/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eBUMX.CB1eBUMX.Tail (in CB1eBUMXModule`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eBUMX.CB1eBUMX<_>.Tail [unioncase`0] (in CB1eBUMX`1)
+CB1eMCMX_h/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX_h.CB1eMCMX_h [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX_h.CB1eMCMX_h [type`1]
+CB1eMCMX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX_h.CB1eMCMX_h.Tail (in CB1eMCMX_hModule`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX_h.BaseCB1eMCMX_h.Tail [member`0] (in BaseCB1eMCMX_h`0)
+CB1eMCMX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX_x.CB1eMCMX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX_x.CB1eMCMX_x [type`1]
+CB1eMCMX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX_x.CB1eMCMX_x.Tail (in CB1eMCMX_xModule`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB1eMCMX_x.Tail [member`0] (in ExtCB1eMCMX_x`0)
+CB1eMCQX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB1eMCQX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB1eMCQX_x [type`1]
+CB1eMCQX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB1eMCQX_x.Tail (in CB1eMCQX_xModule`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB1eMCQX_x.Tail [member`0] (in ExtCB1eMCQX_x`0)
+CB1eMSMX_h/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX_h.CB1eMSMX_h [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX_h.CB1eMSMX_h [type`1]
+CB1eMSMX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX_h.CB1eMSMX_h.Tail (in CB1eMSMX_hModule`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX_h.BaseCB1eMSMX_h.Tail [member`0] (in BaseCB1eMSMX_h`0)
+CB1eMSMX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX_x.CB1eMSMX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX_x.CB1eMSMX_x [type`1]
+CB1eMSMX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX_x.CB1eMSMX_x.Tail (in CB1eMSMX_xModule`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB1eMSMX_x.Tail [member`0] (in ExtCB1eMSMX_x`0)
+CB1eMSQX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB1eMSQX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB1eMSQX_x [type`1]
+CB1eMSQX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB1eMSQX_x.Tail (in CB1eMSQX_xModule`0) (ModuleMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB1eMSQX_x.Tail [member`0] (in ExtCB1eMSQX_x`0)
+CB1eNCEX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB1eNCEX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB1eNCEX_x [type`1]
+CB1eNCMX_h/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eNCMX_h.CB1eNCMX_h [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eNCMX_h.CB1eNCMX_h [type`1]
+CB1eNCMX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eNCMX_x.CB1eNCMX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eNCMX_x.CB1eNCMX_x [type`1]
+CB1eNCQX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB1eNCQX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB1eNCQX_x [type`1]
+CB1eNSEX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB1eNSEX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB1eNSEX_x [type`1]
+CB1eNSMX_h/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eNSMX_h.CB1eNSMX_h [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eNSMX_h.CB1eNSMX_h [type`1]
+CB1eNSMX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eNSMX_x.CB1eNSMX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eNSMX_x.CB1eNSMX_x [type`1]
+CB1eNSQX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.CB1eNSQX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.CB1eNSQX_x [type`1]
+CB1eTFMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eTFMX.CB1eTFMX [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eTFMX.CB1eTFMX [type`1]
+CB1eTRMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eTRMX.CB1eTRMX [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eTRMX.CB1eTRMX [type`1]
+CB1eTSEX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB1eTSEX_h.Tail (in CB1eTSEX_h`1) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.BaseCB1eTSEX_h.Tail [member`0] (in BaseCB1eTSEX_h`0)
+CB1eTSEX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB1eTSEX_x.Tail (in CB1eTSEX_x`1) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB1eTSEX_x.Tail [member`0] (in ExtCB1eTSEX_x`0)
+CB1eTSMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eTSMX.CB1eTSMX [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eTSMX.CB1eTSMX [type`1]
+CB1eTSMX_h/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eTSMX_h.CB1eTSMX_h [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eTSMX_h.CB1eTSMX_h [type`1]
+CB1eTSMX_x/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eTSMX_x.CB1eTSMX_x [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eTSMX_x.CB1eTSMX_x [type`1]
+CB1eTSQX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB1eTSQX_h.Tail (in CB1eTSQX_h`1) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.BaseCB1eTSQX_h.Tail [member`0] (in BaseCB1eTSQX_h`0)
+CB1eTSQX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CB1eTSQX_x.Tail (in CB1eTSQX_x`1) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCB1eTSQX_x.Tail [member`0] (in ExtCB1eTSQX_x`0)
+CB1eTUMX/head	we bound SemaCompanionFixture/Companion.Enclosing.OCB1eTUMX.CB1eTUMX [module`0] (Module) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCB1eTUMX.CB1eTUMX [type`1]
+CT0TSEX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CT0TSEX_h.Tail (in CT0TSEX_h`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.BaseCT0TSEX_h.Tail [member`0] (in BaseCT0TSEX_h`0)
+CT0TSEX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CT0TSEX_x.Tail (in CT0TSEX_x`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCT0TSEX_x.Tail [member`0] (in ExtCT0TSEX_x`0)
+CT0TSMX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCT0TSMX_h.CT0TSMX_h.Tail (in CT0TSMX_h`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.OCT0TSMX_h.BaseCT0TSMX_h.Tail [member`0] (in BaseCT0TSMX_h`0)
+CT0TSMX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.OCT0TSMX_x.CT0TSMX_x.Tail (in CT0TSMX_x`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCT0TSMX_x.Tail [member`0] (in ExtCT0TSMX_x`0)
+CT0TSQX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CT0TSQX_h.Tail (in CT0TSQX_h`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.BaseCT0TSQX_h.Tail [member`0] (in BaseCT0TSQX_h`0)
+CT0TSQX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CT0TSQX_x.Tail (in CT0TSQX_x`0) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCT0TSQX_x.Tail [member`0] (in ExtCT0TSQX_x`0)
+CT1TSEX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CT1TSEX_h.Tail (in CT1TSEX_h`1) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.BaseCT1TSEX_h.Tail [member`0] (in BaseCT1TSEX_h`0)
+CT1TSEX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CT1TSEX_x.Tail (in CT1TSEX_x`1) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCT1TSEX_x.Tail [member`0] (in ExtCT1TSEX_x`0)
+CT1TSQX_h/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CT1TSQX_h.Tail (in CT1TSQX_h`1) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Enclosing.BaseCT1TSQX_h.Tail [member`0] (in BaseCT1TSQX_h`0)
+CT1TSQX_x/leaf	we bound SemaCompanionFixture/Companion.Enclosing.CT1TSQX_x.Tail (in CT1TSQX_x`1) (TypeMember) but FCS binds SemaCompanionFixture/Companion.Ext.ExtCT1TSQX_x.Tail [member`0] (in ExtCT1TSQX_x`0)

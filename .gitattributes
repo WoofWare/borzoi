@@ -29,6 +29,7 @@ crates/sema/tests/manifests/referenced_oracle.txt merge=borzoi-manifest
 crates/sema/tests/manifests/resolve_corpus_diff.txt merge=borzoi-manifest
 crates/sema/tests/manifests/walk_stack_bound.txt merge=borzoi-manifest
 crates/sema/tests/manifests/case_head_grid.txt merge=borzoi-manifest
+crates/sema/tests/manifests/companion_wrong_targets.txt merge=borzoi-manifest
 crates/sema/tests/manifests/infer_assembly_extension_grid.txt merge=borzoi-manifest
 crates/sema/tests/manifests/fold_field_census.txt merge=borzoi-manifest
 crates/sema/tests/manifests/tier_order.txt merge=borzoi-manifest
