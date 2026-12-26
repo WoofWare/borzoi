@@ -371,10 +371,10 @@ tests/service/data/SyntaxTree/Expression/Match - When 03.fs	both-reject exact 1/
 tests/service/data/SyntaxTree/Expression/Match - When 04.fs	both-reject exact 2/2/3
 tests/service/data/SyntaxTree/Expression/Object - Class 04.fs	both-reject outside-damage 2/2/3
 tests/service/data/SyntaxTree/Expression/Object - Class 05.fs	both-reject outside-damage 2/2/3
-tests/service/data/SyntaxTree/Expression/Object - Class 06.fs	both-reject outside-damage 1/1/3
-tests/service/data/SyntaxTree/Expression/Object - Class 07.fs	both-reject outside-damage 1/1/3
-tests/service/data/SyntaxTree/Expression/Object - Class 08.fs	both-reject outside-damage 1/1/3
-tests/service/data/SyntaxTree/Expression/Object - Class 09.fs	both-reject outside-damage 1/1/3
+tests/service/data/SyntaxTree/Expression/Object - Class 06.fs	both-reject outside-damage 2/2/3
+tests/service/data/SyntaxTree/Expression/Object - Class 07.fs	both-reject outside-damage 2/2/3
+tests/service/data/SyntaxTree/Expression/Object - Class 08.fs	both-reject exact 2/2/3
+tests/service/data/SyntaxTree/Expression/Object - Class 09.fs	both-reject exact 2/2/3
 tests/service/data/SyntaxTree/Expression/Object - Class 10.fs	both-reject exact 2/2/3
 tests/service/data/SyntaxTree/Expression/Object - Class 11.fs	both-reject exact 2/2/3
 tests/service/data/SyntaxTree/Expression/Object - Class 12.fs	both-reject exact 2/2/3
@@ -549,8 +549,8 @@ tests/service/data/SyntaxTree/Member/Member 08.fs	both-reject exact 1/1/2
 tests/service/data/SyntaxTree/Member/Member 09.fs	both-reject outside-damage 1/1/2
 tests/service/data/SyntaxTree/Member/Member 10.fs	both-reject outside-damage 1/1/2
 tests/service/data/SyntaxTree/Member/Member 11.fs	both-reject exact 1/1/2
-tests/service/data/SyntaxTree/Member/Member 12.fs	both-reject outside-damage 1/1/3
-tests/service/data/SyntaxTree/Member/Member 13.fs	both-reject outside-damage 2/2/4
+tests/service/data/SyntaxTree/Member/Member 12.fs	both-reject exact 1/1/3
+tests/service/data/SyntaxTree/Member/Member 13.fs	both-reject exact 2/2/4
 tests/service/data/SyntaxTree/Member/MemberMispelledToMeme.fs	both-reject outside-damage 1/1/2
 tests/service/data/SyntaxTree/Member/Static 01.fs	both-reject outside-damage 1/1/2
 tests/service/data/SyntaxTree/Member/Static 02.fs	both-reject outside-damage 1/1/2

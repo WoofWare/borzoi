@@ -624,7 +624,8 @@ impl<'src> Parser<'src> {
                     // A regular `member …` has an offside `= <expr>` RHS block; a
                     // get/set property (9.14) instead consumes its own `OEND`
                     // close, so it takes the no-RHS-block terminator (like a `val`
-                    // field). `parse_member_defn_at` returns which form it parsed.
+                    // field), and so does a regular member whose `=` is missing.
+                    // `parse_member_defn_at` says which it was.
                     !self.parse_member_defn_at(member_cp)
                 }
                 Some(ObjectModelItem::ClassLet) => {
@@ -1212,9 +1213,12 @@ impl<'src> Parser<'src> {
     /// then branch on the next token: a `Virtual::With` (OWITH) opens the get/set
     /// clause (retro-wrap as `GET_SET_MEMBER`), anything else is the regular
     /// `= <expr>` RHS (retro-wrap leading-kw under `MEMBER_DEFN`, head under
-    /// `BINDING`). Returns `true` iff a get/set member was parsed — it consumes
-    /// its own close (the clause's `OEND`), so the caller takes the no-RHS-block
-    /// terminator. Caller has verified [`Self::peek_is_object_model_start`].
+    /// `BINDING`). Returns `true` iff the member left no RHS-close `OBLOCKEND`
+    /// for the caller: a get/set member consumes its own close (the clause's
+    /// `OEND`), and a regular member whose `=` is missing opens no RHS block
+    /// (but for a stray line after it, below).
+    /// The caller then takes the no-RHS-block terminator. Caller has verified
+    /// [`Self::peek_is_object_model_start`].
     ///
     /// With `outer_cp = Some(checkpoint)` the caller has already emitted one or
     /// more leading `ATTRIBUTE_LIST`s (phase 10.7f) after the checkpoint; the
@@ -1335,10 +1339,27 @@ impl<'src> Parser<'src> {
             // `parse_let_equals_rhs`'s "expected `=`" recovery) rather than
             // parsing as a divergent `GET_SET_MEMBER`.
             self.parse_binding_return_info();
+            // With no `=` (a head cut short, `member this.M x` at the end of its
+            // line) no RHS block opened, so the `OBLOCKEND` at the cursor may be
+            // the type body's own: the terminator must not take it as the RHS's
+            // (#2137). The exception is a raw token after that `OBLOCKEND`: a
+            // line indented past the type's column that starts no declaration
+            // (`type T = member⏎ let q = 9`). The enclosing module loop drains
+            // it token by token, and would read the close of the block its `=`
+            // opens as the module's own; letting the member take the type's
+            // close instead keeps the two in step.
+            let has_equals = matches!(
+                self.peek(),
+                Some((Ok(FilteredToken::Raw(Token::Equals)), _))
+            );
             self.parse_let_equals_rhs(false);
             self.builder.finish_node(); // BINDING
             self.builder.finish_node(); // MEMBER_DEFN
-            false
+            let stray_line_follows = matches!(
+                self.filtered.tokens().get(self.filtered.pos() + 1),
+                Some((Ok(FilteredToken::Raw(_)), _))
+            );
+            !has_equals && !stray_line_follows
         }
     }
 

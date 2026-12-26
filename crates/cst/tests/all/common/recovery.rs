@@ -1355,3 +1355,72 @@ pub fn crlf_units_differ(source: &str) -> Option<String> {
         format!("LF: [{}]\nCRLF: [{}]", show(&want), show(&got))
     })
 }
+
+/// Grades a recovery grid: `cases` are `(name, source)` pairs, each parsed by
+/// us and by FCS. Every declaration FCS keeps that we do not (matched by start
+/// and kind; the file's header unit is not graded, its first declaration is)
+/// is a line `{name} | loses {kind} `{first line}``. The lines are pinned in
+/// `tests/manifests/{grid}.txt`, and each must be one the parser on `main`
+/// loses too (`{grid}.base.txt`, from `tools/cst-grid-base.sh`). Where FCS
+/// accepts a source, we must accept it with FCS's tree.
+///
+/// `update` is the command that regenerates the manifest, for the failure
+/// message.
+pub fn check_recovery_grid_loses_no_declaration(
+    grid: &str,
+    update: &str,
+    cases: &[(String, String)],
+) {
+    use super::{fcs_ast_batch, fcs_parse_had_errors, par_map};
+    use borzoi_oracle_harness::manifest::Manifest;
+    use std::io::Write;
+
+    let graded = par_map(cases.len(), |i| {
+        let (name, source) = &cases[i];
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        tmp.write_all(source.as_bytes()).expect("write source");
+        let json = fcs_ast_batch(tmp.path());
+        let parse = borzoi_cst::parser::parse(source);
+        let mut lost = Vec::new();
+        let mut wrong = None;
+        if !fcs_parse_had_errors(&json) {
+            if !parse.errors.is_empty() {
+                wrong = Some(format!(
+                    "{source:?}: FCS accepts, we report {:?}",
+                    parse.errors
+                ));
+            } else if normalise_parse(&parse) != normalise_fcs_dump(&json) {
+                wrong = Some(format!("{source:?}: both accept, with different trees"));
+            }
+        }
+        let ours = our_units(&parse);
+        for unit in fcs_units(&json, source) {
+            if unit.key.kind == "Module" && unit.key.scope.is_empty() {
+                continue;
+            }
+            let kept = ours
+                .iter()
+                .any(|o| o.key.start == unit.key.start && o.key.kind == unit.key.kind);
+            if !kept {
+                let line = source[unit.key.start..].lines().next().unwrap_or("");
+                lost.push(format!("{name} | loses {} `{line}`", unit.key.kind));
+            }
+        }
+        (lost, wrong)
+    });
+    let lost: std::collections::BTreeSet<String> =
+        graded.iter().flat_map(|(l, _)| l.iter().cloned()).collect();
+    let lost: Vec<String> = lost.into_iter().collect();
+    // First, so that `tools/cst-grid-base.sh` writes the base over a parser
+    // that fails the assertions below.
+    super::corpus_manifest::check_no_worse_than_base(grid, &lost, &[]);
+    let actual = Manifest::from_entries(lost).expect("one line per case and declaration");
+    super::corpus_manifest::check_manifest(grid, &actual, update);
+    let wrong: Vec<&str> = graded.iter().filter_map(|(_, w)| w.as_deref()).collect();
+    assert!(
+        wrong.is_empty(),
+        "{} sources FCS accepts differ from FCS:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
