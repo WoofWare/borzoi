@@ -20,15 +20,6 @@ use crate::common::{
 /// Combinations that fail to parse on *both* sides are skipped (they are not
 /// range questions); a combination that parses cleanly on exactly one side is
 /// reported as a failure, so acceptance parity is checked for free.
-///
-/// Known divergence, excluded via [`is_known_semi_chain_divergence`]: for an
-/// inline `;`-chained member tail with no closing `end` and a following
-/// declaration (`type T with member _.M = 1; member _.N = 2\nlet x = 1`), our
-/// lex-filter emits two `BlockEnd`s FCS does not (FCS pops the member-body
-/// seq-block silently), so the parser keeps the member list open and swallows
-/// the `let` into the type declaration. That is a lex-filter bug, not a range
-/// rule; the exclusion asserts the divergence is still present so fixing the
-/// lex-filter forces this list to be retired.
 #[test]
 fn diff_ast_ranges_generated_type_decl_tails() {
     let reprs: &[&str] = &[
@@ -54,10 +45,6 @@ fn diff_ast_ranges_generated_type_decl_tails() {
         "\n    with\n        member _.M = 1\n        member _.N = 2\n    end",
     ];
     let followers: &[&str] = &["", "let x = 1\n"];
-
-    let is_known_semi_chain_divergence = |tail: &str, follower: &str| {
-        tail == " with member _.M = 1; member _.N = 2" && !follower.is_empty()
-    };
 
     let mut failures = Vec::new();
     let mut compared = 0usize;
@@ -86,15 +73,7 @@ fn diff_ast_ranges_generated_type_decl_tails() {
                     }
                     (false, false) => {
                         compared += 1;
-                        let result = ast_ranges_match(&parse, &json, &source);
-                        if is_known_semi_chain_divergence(tail, follower) {
-                            if result.is_ok() {
-                                failures.push(format!(
-                                    "known lex-filter divergence now matches — \
-                                     retire the exclusion: {source:?}"
-                                ));
-                            }
-                        } else if let Err(message) = result {
+                        if let Err(message) = ast_ranges_match(&parse, &json, &source) {
                             failures.push(format!("range divergence for {source:?}\n{message}"));
                         }
                     }
