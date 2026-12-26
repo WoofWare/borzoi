@@ -38,6 +38,7 @@ mod companion_head_diff;
 mod companion_module_case_matrix;
 mod contributor_name_oracle;
 mod decline_cause;
+mod declined_pattern_heads;
 mod dotted_head_order_grid;
 mod entity_placement;
 mod explicit_impl_unreachable;

@@ -3919,6 +3919,8 @@ impl<'a> Resolver<'a> {
                 // it resolves to a case whose attributes FCS may reject, or to an
                 // active pattern whose arguments the walk cannot split.
                 let mut undecided = false;
+                // Set where the walk committed a bare head to nothing.
+                let mut unfound = false;
                 if let Some(head) = p.head().filter(|_| !head_names_active_pat) {
                     let segs: Vec<SyntaxToken> = head.idents().collect();
                     let applied = p.args().next().is_some() || p.name_pat_pairs().is_some();
@@ -4037,9 +4039,9 @@ impl<'a> Resolver<'a> {
                     }
                     // A bare applied head the walk committed to nothing may
                     // still be, to FCS, a case or exception whose attributes it
-                    // rejects, abandoning the pattern under the head.
+                    // rejects, abandoning the pattern under the head, or an
+                    // active pattern that reads an argument as an expression.
                     if applied
-                        && !undecided
                         && let [single] = segs.as_slice()
                         && self
                             .out
@@ -4048,24 +4050,28 @@ impl<'a> Resolver<'a> {
                             .is_none_or(|r| {
                                 matches!(r, Resolution::Deferred(_) | Resolution::Unresolved)
                             })
-                        && self.case_named_may_reject_use(&id_text(single))
                     {
-                        undecided = true;
+                        undecided |= self.case_named_may_reject_use(&id_text(single));
+                        unfound = true;
                     }
                 }
-                // An enclosing undecided head has marked this whole subtree
-                // already; marking it again at every level would make a nest of
-                // them quadratic.
-                if undecided && self.index.undecided_pattern_depth == 0 {
-                    self.mark_undecided_pattern_args(p);
-                }
-                if !split_applied {
-                    // A constructor / function-head application (`Some (x : T)`,
-                    // `f (x : T)`): the head names a value, but the argument patterns
-                    // — curried and named-field-group alike — may carry annotations.
-                    self.index.undecided_pattern_depth += u32::from(undecided);
-                    self.resolve_applied_arg_patterns(p);
-                    self.index.undecided_pattern_depth -= u32::from(undecided);
+                let curried = p.args().count();
+                for (i, arg) in applied_arg_patterns(p).iter().enumerate() {
+                    let undecided = undecided || unfound && can_only_be_a_parameter(i, curried);
+                    // An enclosing undecided head has marked this whole subtree
+                    // already; marking it again at every level would make a nest of
+                    // them quadratic.
+                    if undecided && self.index.undecided_pattern_depth == 0 {
+                        self.mark_undecided_pattern(arg);
+                    }
+                    if !split_applied {
+                        // A constructor / function-head application (`Some (x : T)`,
+                        // `f (x : T)`): the head names a value, but the argument
+                        // patterns may carry annotations.
+                        self.index.undecided_pattern_depth += u32::from(undecided);
+                        self.resolve_pat_types(arg);
+                        self.index.undecided_pattern_depth -= u32::from(undecided);
+                    }
                 }
             }
             Pat::Quote(q) => {
@@ -4111,7 +4117,7 @@ impl<'a> Resolver<'a> {
             .filter(|res| !matches!(res, Resolution::Deferred(_) | Resolution::Unresolved))
     }
 
-    /// Record every binder name in an applied pattern's arguments as
+    /// Record every binder name in `arg`, an argument of an applied pattern, as
     /// [undecided](crate::resolve::indexes::Indexes::undecided_pattern_binders):
     /// the head is qualified, the walk committed no resolution for it, and
     /// it is not certain to resolve to a union case whichever reading FCS
@@ -4122,35 +4128,30 @@ impl<'a> Resolver<'a> {
     /// walk cannot tell from its result ([`ApArgs::Unknown`], or an opened
     /// tag whose shape is [withheld](OpenedApShape::Withheld) or shadowed by a
     /// same-named value), so FCS may read any name argument as a use of an
-    /// outer value.
+    /// outer value; or the walk found nothing for a bare head, and FCS reads
+    /// `arg` as a parameter if the program is right ([`can_only_be_a_parameter`]).
     ///
     /// FCS binds an applied pattern's arguments only once it has resolved the
     /// head. A qualified head it cannot resolve is an error that abandons the
     /// whole sub-pattern, so nothing under it binds (`Q.R(x) as y` binds `y`
     /// alone). A *single-segment* head it cannot resolve is a new definition
     /// instead (`TcPatLongIdentNewDef`), which reports FS0039 and still binds
-    /// the arguments, so that form is not marked. Whether a qualified head the
-    /// walk declines would resolve is otherwise unknown, so the binders under
-    /// it are declined rather than committed.
+    /// the arguments, so that form is not marked for it. Whether a qualified
+    /// head the walk declines would resolve is otherwise unknown, so the
+    /// binders under it are declined rather than committed.
     ///
     /// A nested applied head under it (`DivBy (Foo 3)`) is not a binder and is
     /// not marked: it still resolves as a pattern head, through the
     /// constructor namespace, although FCS may read it as part of a parameter
     /// expression, through the value namespace.
-    fn mark_undecided_pattern_args(&mut self, p: &LongIdentPat) {
-        let mut args: Vec<Pat> = p.args().collect();
-        if let Some(group) = p.name_pat_pairs() {
-            args.extend(group.pairs().filter_map(|pair| pair.pat()));
-        }
-        for arg in &args {
-            for name in pattern_names(
-                arg,
-                BinderRole::Pattern,
-                &HashSet::default(),
-                self.assemblies,
-            ) {
-                self.index.undecided_pattern_binders.insert(name.range());
-            }
+    pub(super) fn mark_undecided_pattern(&mut self, arg: &Pat) {
+        for name in pattern_names(
+            arg,
+            BinderRole::Pattern,
+            &HashSet::default(),
+            self.assemblies,
+        ) {
+            self.index.undecided_pattern_binders.insert(name.range());
         }
     }
 
@@ -4161,15 +4162,8 @@ impl<'a> Resolver<'a> {
     /// [`Self::resolve_pat_types`]) and for a direct `let` function-binding head
     /// (see [`Self::resolve_let_head_pat_types`]).
     fn resolve_applied_arg_patterns(&mut self, p: &LongIdentPat) {
-        for arg in p.args() {
+        for arg in applied_arg_patterns(p) {
             self.resolve_pat_types(&arg);
-        }
-        if let Some(group) = p.name_pat_pairs() {
-            for pair in group.pairs() {
-                if let Some(value) = pair.pat() {
-                    self.resolve_pat_types(&value);
-                }
-            }
         }
     }
 
@@ -4786,6 +4780,23 @@ fn node_has_access_modifier(node: Option<&borzoi_cst::syntax::SyntaxNode>) -> bo
             .filter_map(|el| el.into_token())
             .any(|t| t.kind() == SyntaxKind::ACCESS_TOK)
     })
+}
+
+/// The argument patterns of an applied [`Pat::LongIdent`]: the curried ones, or
+/// those of its named-field group.
+fn applied_arg_patterns(p: &LongIdentPat) -> Vec<Pat> {
+    let group = p.name_pat_pairs().into_iter();
+    let named = group.flat_map(|g| g.pairs().filter_map(|pair| pair.pat()).collect::<Vec<_>>());
+    p.args().chain(named).collect()
+}
+
+/// Whether the argument at `index` of the `curried` ones that a pattern's head has
+/// can only be a parameter, whatever the head names. In a program FCS accepts, only
+/// an active pattern takes more than one, and it reads each but the last as an
+/// expression: a name in it is a use of a value in scope, and no new one. The last
+/// may be a parameter too, which only the active pattern's type says (#2172).
+pub(super) fn can_only_be_a_parameter(index: usize, curried: usize) -> bool {
+    index + 1 < curried
 }
 
 /// How [`Resolver::split_active_pattern_args`] dealt with an applied
