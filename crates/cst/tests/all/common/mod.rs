@@ -23,6 +23,7 @@ pub mod normalised_ast;
 pub mod oracle;
 mod range_audit;
 pub mod recovery;
+pub mod swallowed;
 
 #[allow(unused_imports)]
 pub use range_audit::{assert_ast_ranges_match, assert_sig_ast_ranges_match, ast_ranges_match};
@@ -37,7 +38,7 @@ use std::time::Duration;
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::lexer::Token;
-use borzoi_cst::lexfilter::{FilteredToken, OffsideSeverity, Virtual, filter_collect};
+use borzoi_cst::lexfilter::{FilteredToken, OffsideSeverity, Virtual, filter_collect_swallowed};
 use borzoi_cst::parser::{
     FileKind, Parse, ParseOptions, parse, parse_sig, parse_with_options, parse_with_symbols,
 };
@@ -909,11 +910,12 @@ pub fn fcs_all_diagnostics(
 /// FCS's `LexFilter` replaces each `OBLOCKEND` with six `OBLOCKEND_COMING_SOON`
 /// and one `OBLOCKEND_IS_HERE` at the same position, so the `_IS_HERE` token
 /// is the block end, and is named as one (`OffsideBlockEnd`); the look-ahead
-/// copies are dropped. It does the same to `)`, `}`, and to the `type` and
-/// `module` keywords in some contexts. Our filter emits none of those (the
-/// parser reads them off the raw stream), so their `_IS_HERE` tokens are
-/// dropped too, as is the stream's `EOF`. `OAND_BANG` has no public kind; ours
-/// is named `OffsideAndBang`.
+/// copies are dropped. It does the same to the `)`, `}`, `type` and `module`
+/// tokens it swallows. Our filter drops those from its stream and records
+/// where ([`borzoi_cst::lexfilter::filter_collect_swallowed`]), so their
+/// `_IS_HERE` tokens are kept, to be compared with that record put back into
+/// our stream ([`swallowed::with_swallowed`]). The stream's `EOF` is dropped.
+/// `OAND_BANG` has no public kind; ours is named `OffsideAndBang`.
 pub fn parse_fcs_parser_stream(json: &str, source: &str) -> Vec<NormalisedToken> {
     parse_fcs_dump(json, source)
         .into_iter()
@@ -921,7 +923,12 @@ pub fn parse_fcs_parser_stream(json: &str, source: &str) -> Vec<NormalisedToken>
             let kind = match t.kind.as_str() {
                 k if k.ends_with("_COMING_SOON") => return None,
                 "OBLOCKEND_IS_HERE" => "OffsideBlockEnd",
-                k if k.ends_with("_IS_HERE") => return None,
+                "RPAREN_IS_HERE" | "RBRACE_IS_HERE" | "TYPE_IS_HERE" | "MODULE_IS_HERE" => {
+                    return Some(t);
+                }
+                k if k.ends_with("_IS_HERE") => {
+                    panic!("FCS's parser stream holds a {k}, which no swallow of ours stands for")
+                }
                 "EOF" => return None,
                 "OAND_BANG" => "OffsideAndBang",
                 _ => return Some(t),
@@ -1909,7 +1916,10 @@ pub const LEXFILTER_VERSION_BANDS: &[(LanguageVersion, &str)] = &[
 
 /// Assert our lex-filter output matches the token stream FCS's parser reads
 /// for `source`, block ends (`OBLOCKEND`) and `OAND_BANG` included (see
-/// [`parse_fcs_parser_stream`]), at every [`LEXFILTER_VERSION_BANDS`] version.
+/// [`parse_fcs_parser_stream`]), and with each token our filter drops at the
+/// place, in the order and at the span of the `*_IS_HERE` FCS's parser reads
+/// for it ([`swallowed::with_swallowed`]), at every [`LEXFILTER_VERSION_BANDS`]
+/// version.
 /// At each version the lex-filter's offside diagnostics (FS0058: span,
 /// severity, message) must also match the FS0058s FCS's parse reports, which
 /// is what grades the warning-only version gates (the undentation limits).
@@ -1998,6 +2008,9 @@ fn filtered_streams_at(
     (Vec<NormalisedToken>, Offside),
     (Vec<NormalisedToken>, Offside),
 ) {
+    if let Err(failures) = swallowed::swallowed_partition(source, lang) {
+        panic!("the swallowed tokens of {source:?} at {lang_text}:\n{failures}");
+    }
     let fcs_json = fcs_tokens_parser_stream_batch_at(path, lang_text);
     let fcs_tokens = parse_fcs_parser_stream(&fcs_json, source);
 
@@ -2006,10 +2019,8 @@ fn filtered_streams_at(
     // inactive `#if` region are trivia, as FCS's lexer skips them. The
     // filter consumes trivia internally (for offside line/column tracking)
     // and never emits it, so no trivia filter is needed on the output.
-    let run = filter_collect(
-        &lex_full_trivia_at(source, &HashSet::new(), lang).tokens,
-        lang,
-    );
+    let raw = lex_full_trivia_at(source, &HashSet::new(), lang).tokens;
+    let (run, swallowed) = filter_collect_swallowed(&raw, lang);
     let rust_offside: Offside = run
         .diagnostics
         .iter()
@@ -2033,6 +2044,7 @@ fn filtered_streams_at(
             }
         })
         .collect();
+    let rust_tokens = swallowed::with_swallowed(rust_tokens, &raw, &swallowed);
 
     let fcs_offside: Offside =
         fcs_diagnostics_with_severity(&fcs_ast_batch_at(path, lang_text), source, 58)
@@ -2043,8 +2055,10 @@ fn filtered_streams_at(
 }
 
 /// How our lex-filter's output at [`LanguageVersion::DEFAULT`] first differs
-/// from FCS's for `source`: `stream@<i>` at the first differing token, else
-/// `fs0058` when the offside diagnostics differ, else `None`. For a sweep that
+/// from FCS's for `source` ([`swallowed::parting`]): `stream@<i>` where the
+/// filtered streams first part, `dropped@<i>` where only the place of a
+/// dropped token differs (each counting filtered tokens only), else `fs0058`
+/// when the offside diagnostics differ, else `None`. For a sweep that
 /// pins each divergent cell rather than stopping at the first, as
 /// [`assert_filtered_streams_match`] does.
 pub fn filtered_stream_divergence(source: &str) -> Option<String> {
@@ -2056,15 +2070,11 @@ pub fn filtered_stream_divergence(source: &str) -> Option<String> {
         LanguageVersion::DEFAULT,
         &LanguageVersion::DEFAULT.to_string(),
     );
-    if rust_tokens != fcs_tokens {
-        let at = rust_tokens
-            .iter()
-            .zip(&fcs_tokens)
-            .position(|(r, f)| r != f)
-            .unwrap_or(rust_tokens.len().min(fcs_tokens.len()));
-        return Some(format!("stream@{at}"));
+    match swallowed::parting(&rust_tokens, &fcs_tokens) {
+        Some(swallowed::Parting::Filtered(at)) => Some(format!("stream@{at}")),
+        Some(swallowed::Parting::Dropped { filtered, .. }) => Some(format!("dropped@{filtered}")),
+        None => (rust_offside != fcs_offside).then(|| "fs0058".to_string()),
     }
-    (rust_offside != fcs_offside).then(|| "fs0058".to_string())
 }
 
 fn filtered_streams_match(source: &str, parser: ParserFs0058) {

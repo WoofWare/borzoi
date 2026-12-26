@@ -2,7 +2,7 @@
 
 use super::{
     AddBlockEnd, Context, Filter, ModuleHeadPrev, NamespacePrev, PushStrictness, Step,
-    TokenContent, TokenTup, Virtual,
+    SwallowedKind, TokenContent, TokenTup, Virtual,
 };
 use crate::lexer::TokenKind;
 
@@ -100,9 +100,9 @@ impl<'a> Filter<'a> {
             // RPAREN/RBRACE inside attrs are swallowed: FCS's outer
             // wrapper (LexFilter.fs:2834) unconditionally rewrites them
             // to *_COMING_SOON / *_IS_HERE faux tokens that the public
-            // API filters as `FSharpTokenKind.None`. We don't model
-            // those faux tokens — we just drop the closer, matching the
-            // existing CtxtParen-balancing swallow at the catch-all.
+            // API filters as `FSharpTokenKind.None`. We drop the closer
+            // through `Filter::swallow`, as the
+            // CtxtParen-balancing swallow at the catch-all does.
             if attrs && head_col_lt {
                 if matches!(&tt.token, TokenContent::Real(TokenKind::GreaterRBrack)) {
                     self.pop_ctxt();
@@ -117,11 +117,15 @@ impl<'a> Filter<'a> {
                     );
                     return Step::Emit(tt);
                 }
-                if matches!(
-                    &tt.token,
-                    TokenContent::Real(TokenKind::RParen | TokenKind::RBrace)
-                ) {
-                    self.last_real_end = tt.span.end;
+                if let TokenContent::Real(closer @ (TokenKind::RParen | TokenKind::RBrace)) =
+                    tt.token
+                {
+                    let kind = if closer == TokenKind::RParen {
+                        SwallowedKind::RParen
+                    } else {
+                        SwallowedKind::RBrace
+                    };
+                    self.swallow(kind, &tt);
                     return Step::Restart;
                 }
                 return Step::Emit(tt);
