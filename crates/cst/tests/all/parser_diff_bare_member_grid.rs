@@ -167,14 +167,8 @@ fn known(cell: &Cell) -> Option<&'static str> {
         (Item::Let, Equal) if matches!(cell.shape, Shape::LoneCase | Shape::InlineIl) => {
             Some("#647")
         }
-        // An item indented deeper than (or on the line of) an object model's
-        // last member, before a module-level declaration. On its line a `do`
-        // agrees.
-        (Item::Member | Item::Override, Greater)
-            if cell.trailer && cell.shape == Shape::ObjectModel =>
-        {
-            Some("#647")
-        }
+        // A `do` indented deeper than an object model's last member, before a
+        // module-level declaration.
         (Item::Do, Greater)
             if cell.trailer && cell.shape == Shape::ObjectModel && !cell.same_line =>
         {
@@ -291,5 +285,68 @@ fn bare_members_after_every_representation() {
     assert!(
         accepted > 0 && accepted < total,
         "{accepted} of {total} cells accepted: the grid has degenerated"
+    );
+}
+
+/// Members with a right-hand side.
+const RHS_MEMBERS: &[&str] = &[
+    "member _.M = 1",
+    "member _.M() = 1",
+    "static member S = 1",
+    "override _.ToString() = \"\"",
+    "member val P = 1",
+    "member val P = 1 with get, set",
+];
+
+/// Where members stand: a type's body, and the `with` of each definition that
+/// takes one.
+const CARRIERS: &[&str] = &[
+    "type T(a: int) =\n    ",
+    "type T with ",
+    "type T with\n    ",
+    "type T = { A: int } with ",
+    "exception E with ",
+];
+
+/// Two members with no line of the second's own between them: on one line, with
+/// or without a `;`, or the second on a line indented past the first. The lex
+/// filter opens a block for the first's right-hand side and none for the
+/// second's, so the `OBLOCKEND` after the second is its carrier's: taking it for
+/// the member's own would put what follows in the wrong place. A module-level
+/// declaration after the two pins that.
+#[test]
+fn a_second_member_with_no_line_of_its_own() {
+    let mut total = 0;
+    let mut accepted = 0;
+    let mut failures = Vec::new();
+    for carrier in CARRIERS {
+        for first in RHS_MEMBERS {
+            for second in RHS_MEMBERS.iter().chain(&["member _.G with get () = 1"]) {
+                for between in ["; ", " ", "\n        "] {
+                    for trailer in ["", "\nlet z = 0"] {
+                        let source = format!("{carrier}{first}{between}{second}{trailer}\n");
+                        total += 1;
+                        match catch_unwind_silent(|| assert_parse_verdicts_match(&source)) {
+                            Ok(verdict) => accepted += usize::from(verdict),
+                            Err(_) => failures.push(
+                                take_silenced_panic()
+                                    .and_then(|p| p.message.lines().next().map(str::to_owned))
+                                    .unwrap_or(source),
+                            ),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {total} sources diverge from FCS:\n{}",
+        failures.len(),
+        failures.join("\n"),
+    );
+    assert!(
+        accepted > 0 && accepted < total,
+        "{accepted} of {total} sources accepted: the grid has degenerated"
     );
 }
