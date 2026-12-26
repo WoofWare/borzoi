@@ -482,14 +482,23 @@ impl<'a> Row<'_, 'a> {
         self.uint(col)
     }
 
-    /// Column `col` resolved through `#Strings`.
-    pub(crate) fn string(&self, col: usize) -> Result<&'a str, Error> {
+    /// Column `col` resolved through `#Strings` and copied, charged to the
+    /// parse's copy budget ([`MetadataFile::owned_string`]).
+    pub(crate) fn string(&self, col: usize) -> Result<String, Error> {
+        self.tables.md.owned_string(self.uint(col))
+    }
+
+    /// Column `col` resolved through `#Strings`, uncharged: only to compare
+    /// it ([`MetadataFile::string_at`]).
+    pub(crate) fn peek_string(&self, col: usize) -> Result<&'a str, Error> {
         self.tables.md.string_at(self.uint(col))
     }
 
-    /// Column `col` resolved through `#Blob`. An index of 0 yields the empty blob.
+    /// Column `col` resolved through `#Blob`, for a caller that copies or
+    /// decodes it, charged to the parse's copy budget
+    /// ([`MetadataFile::charged_blob`]). An index of 0 yields the empty blob.
     pub(crate) fn blob(&self, col: usize) -> Result<&'a [u8], Error> {
-        self.tables.md.blob_at(self.uint(col))
+        self.tables.md.charged_blob(self.uint(col))
     }
 }
 

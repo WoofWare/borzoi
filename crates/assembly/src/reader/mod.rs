@@ -43,6 +43,8 @@ pub(crate) use image::{Image, parse};
 pub(crate) use manifest::AssemblyIdentity;
 #[cfg(test)]
 pub(crate) use manifest::ManifestResource;
+#[cfg(feature = "test-support")]
+pub(crate) use metadata::copy_budget;
 // The custom-attribute value model `Image::decode_attribute` produces, which the
 // projector classifies into `Entity`-level facts.
 pub(crate) use attributes::{DecodedAttribute, EnumWidths, FixedArg, IntegralParam, IntegralWidth};
@@ -135,6 +137,11 @@ pub enum Error {
     /// data directory (unbacked RVA, short section, or a length/offset past the
     /// declared region).
     ResourceDataOutOfRange,
+    /// The parse would copy or decode more out of the heaps and the embedded
+    /// resources than [`metadata::copy_budget`] allows for the file: many
+    /// rows naming one heap entry or resource each take a copy of it, so a
+    /// small file could otherwise make the parse hold far more than itself.
+    CopyBudgetExceeded,
 }
 
 impl fmt::Display for Error {
@@ -152,6 +159,12 @@ impl fmt::Display for Error {
                 write!(f, "manifest resource is not embedded in this file")
             }
             Error::ResourceDataOutOfRange => write!(f, "manifest resource data out of range"),
+            Error::CopyBudgetExceeded => {
+                write!(
+                    f,
+                    "copies out of the heaps and resources exceed the file's budget"
+                )
+            }
         }
     }
 }
