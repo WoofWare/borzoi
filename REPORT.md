@@ -25,6 +25,23 @@ members, made for this work. *Corpus* is 6,761 of its files.
 No source is wrongly accepted now that `main` rejects, in any of these sets.
 The 20 grid sources are all one thing, `extern` in a class body (below).
 
+## Declarations kept, whole stack against `main`
+
+For every source FCS rejects: the declarations FCS keeps, by kind and place, and whether we keep them.
+
+| | lost that `main` keeps | kept that `main` loses |
+|---|---|---|
+| corpus, filter stack alone | 279 in 11 files | 0 |
+| corpus, with these branches | **1 in 1 file** | **26 in 25 files** |
+| suite, filter stack alone | 9,425 in 5,139 sources | 1,929 in 1,558 |
+| suite, with these branches | 5,716 in 2,879 sources | 10,923 in 8,387 |
+
+The one corpus file is `tests/service/data/SyntaxTree/Type/Module Inside Nested Type 01.fs`.
+Most of the grid losses are one shape: a broken attributed `let` in a nested module
+(`[<A>] let w =`, then `let x = 1`). I've written no recovery rule for it, as asked.
+
+Being measured now: each branch alone on `main`, and each prefix of the stack.
+
 ## Branches
 
 On the rebased filter stack (`…-r2`, seven branches, no conflicts, patches unchanged):
@@ -39,7 +56,7 @@ On the rebased filter stack (`…-r2`, seven branches, no conflicts, patches unc
 The class body went below the loop on purpose: the loop alone would have wrongly accepted 24 sources
 that `main` rejects only by accident.
 
-## A question for you
+| `claude/valid-code-inline-il` | (not pushed yet) FSharp.Core's inline IL keeps its brackets open |
 
-`extern` in a class body is valid to FCS's parser. Representing it means a new variant on `MemberDefn`,
-an enum of the published, frozen facades. I've left it rejected and haven't touched the facades.
+`extern` in a class body stays rejected, as you decided; the 20 grid sources will be pinned as that one
+known difference.
