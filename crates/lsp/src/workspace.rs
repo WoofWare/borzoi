@@ -3694,12 +3694,13 @@ fn edges_of(evaluated: &EvaluatedProject, purpose: GraphWalkPurpose, is_entry: b
     let Some(items) = evaluated.evaluation().kept_references() else {
         return Vec::new();
     };
+    let owner = evaluated.evaluation().edge_owner(is_entry);
     items
         .iter()
         .filter_map(|item| {
             let kind = match purpose {
                 GraphWalkPurpose::DeclaredStructure => EdgeKind::Full,
-                GraphWalkPurpose::CompileClosure => compile_edge_kind(item, is_entry).edge?,
+                GraphWalkPurpose::CompileClosure => compile_edge_kind(item, owner).edge?,
             };
             Some(Edge {
                 target: lexically_normalize(&item.include),
@@ -3786,7 +3787,42 @@ fn edges_of(evaluated: &EvaluatedProject, purpose: GraphWalkPurpose, is_entry: b
 /// too (the common targets' `ReferenceOutputAssembly`, asset lists read as
 /// written, no `OutputItemType`), and every answer follows no more than that
 /// reading does.
-pub(crate) fn compile_edge_kind(item: &ResolvedItem, is_entry: bool) -> CompileContribution {
+///
+/// The entry's transitive-reference policy only takes away what flows. A
+/// reference whose own settings leave its answer in doubt under the default
+/// policy keeps that doubt under any other: the common targets read its
+/// metadata on more routes than this models (a design-time build's
+/// `ResolveProjectReferences` keeps the output whatever
+/// `ReferenceOutputAssembly` says, probed, SDK 10.0.401, with
+/// `DesignTimeBuild=true` and `BuildProjectReferences=true`), and a doubt
+/// about the flow alone, which the policy would settle, cannot be told from
+/// those. So an answer is exact under any policy only where it is exact
+/// under the default one.
+pub(crate) fn compile_edge_kind(item: &ResolvedItem, owner: EdgeOwner) -> CompileContribution {
+    let ours = contribution_under(item, owner);
+    match owner {
+        EdgeOwner::Entry(policy) if policy != TransitiveReferences::Included && ours.exact => {
+            let included =
+                contribution_under(item, EdgeOwner::Entry(TransitiveReferences::Included));
+            CompileContribution {
+                exact: included.exact,
+                ..ours
+            }
+        }
+        _ => ours,
+    }
+}
+
+/// [`compile_edge_kind`] under `owner`'s policy alone, its exactness not yet
+/// held to the default policy's.
+fn contribution_under(item: &ResolvedItem, owner: EdgeOwner) -> CompileContribution {
+    let is_entry = matches!(owner, EdgeOwner::Entry(_));
+    // Whether the SDK adds the entry's transitive references, in each world.
+    let transitive_worlds: &[bool] = match owner {
+        EdgeOwner::Entry(TransitiveReferences::Included) | EdgeOwner::Transitive => &[true],
+        EdgeOwner::Entry(TransitiveReferences::Disabled) => &[false],
+        EdgeOwner::Entry(TransitiveReferences::Unknown) => &[true, false],
+    };
     // Each world: (the build references the direct output, the flow).
     let roa_worlds: Vec<(bool, bool)> = match &item.reference_output_assembly {
         ItemMetadataValue::Unknown => {
@@ -3837,14 +3873,16 @@ pub(crate) fn compile_edge_kind(item: &ResolvedItem, is_entry: bool) -> CompileC
     let mut reaches = Vec::new();
     for &(direct, restored) in &roa_worlds {
         for &flow in &flows {
-            let through = restored && flow;
-            // Off the entry's own edge only the restore graph reaches the
-            // entry, and it carries the target with its subtree.
-            reaches.push(if is_entry {
-                (direct, through)
-            } else {
-                (through, through)
-            });
+            for &transitive in transitive_worlds {
+                let through = restored && flow && transitive;
+                // Off the entry's own edge only the restore graph reaches the
+                // entry, and it carries the target with its subtree.
+                reaches.push(if is_entry {
+                    (direct, through)
+                } else {
+                    (through, through)
+                });
+            }
         }
     }
     let nothing_reaches = reaches.iter().all(|&r| r == (false, false));
@@ -3950,6 +3988,55 @@ pub(crate) fn holds_escape(value: &str) -> bool {
         .as_bytes()
         .windows(3)
         .any(|w| w[0] == b'%' && w[1].is_ascii_hexdigit() && w[2].is_ascii_hexdigit())
+}
+
+/// Whose `<ProjectReference>` an edge of the compile closure is, which decides
+/// what reaches the entry through it ([`compile_edge_kind`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EdgeOwner {
+    /// The entry's own reference, under the entry's transitive-reference
+    /// policy.
+    Entry(TransitiveReferences),
+    /// A reference of a project the entry reaches: what flows through it
+    /// reaches the entry only through the entry's restore graph, which the
+    /// entry's own edges have already decided to follow.
+    Transitive,
+}
+
+/// Whether the SDK adds the projects the entry's restore graph reaches
+/// through its references to the entry's own `<ProjectReference>` items:
+/// `IncludeTransitiveProjectReferences` does, unless the entry's
+/// `DisableTransitiveProjectReferences` compares `true` (and
+/// `ResolvePackageAssets`, given the same property as a boolean, then lists
+/// none). With them disabled the entry's `ReferencePath` holds only its own
+/// references' outputs (probed, SDK 10.0.401).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TransitiveReferences {
+    /// The property is unset, empty, or compares `false`.
+    Included,
+    /// The property compares `true`.
+    Disabled,
+    /// The walk does not trust the property, or it is no MSBuild boolean (the
+    /// target's `!= 'true'` and the task's boolean parameter read it apart).
+    Unknown,
+}
+
+impl TransitiveReferences {
+    /// The policy of an evaluation whose `DisableTransitiveProjectReferences`
+    /// read is `read`.
+    pub(crate) fn of(read: &borzoi_msbuild::PropertyRead) -> Self {
+        use borzoi_msbuild::PropertyRead;
+        match read {
+            PropertyRead::Unset => Self::Included,
+            PropertyRead::Value(v) if v.is_empty() => Self::Included,
+            PropertyRead::Value(v) => match borzoi_msbuild::msbuild_boolean(v) {
+                Some(true) => Self::Disabled,
+                Some(false) => Self::Included,
+                None => Self::Unknown,
+            },
+            PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => Self::Unknown,
+        }
+    }
 }
 
 /// Whether an `OutputItemType` is known to put nothing on `ReferencePath`:
@@ -8237,6 +8324,16 @@ mod tests {
     /// An entry edge whose project adds its transitive references, as most do.
     const ENTRY: bool = true;
 
+    /// The owner of a reference on the entry's own edge, under a policy that
+    /// adds the entry's transitive references, or one step in.
+    fn owner_of(is_entry: bool) -> EdgeOwner {
+        if is_entry {
+            EdgeOwner::Entry(TransitiveReferences::Included)
+        } else {
+            EdgeOwner::Transitive
+        }
+    }
+
     fn project_reference_item(reference_output_assembly: Option<&str>) -> ResolvedItem {
         ResolvedItem {
             kind: ItemKind::ProjectReference,
@@ -8463,7 +8560,7 @@ mod tests {
                                             unmodelled_reference_metadata: unmodelled,
                                             ..project_reference_item(None)
                                         };
-                                        let got = compile_edge_kind(&item, is_entry);
+                                        let got = compile_edge_kind(&item, owner_of(is_entry));
                                         let ours = followed(got.edge);
                                         let mut reaches = Vec::new();
                                         for &transitive in transitive_worlds {
@@ -8701,7 +8798,7 @@ mod tests {
                                             unmodelled_reference_metadata: unmodelled,
                                             ..project_reference_item(None)
                                         };
-                                        let ours = compile_edge_kind(&item, is_entry);
+                                        let ours = compile_edge_kind(&item, owner_of(is_entry));
                                         let literal = literal_compile_edge_kind(&item, is_entry);
                                         let more = meet(ours.edge, literal.edge) != ours.edge;
                                         let exact_but_not_literal = ours.exact && ours != literal;
@@ -8742,7 +8839,7 @@ mod tests {
         let with = |f: &dyn Fn(&mut ResolvedItem), is_entry: bool| {
             let mut item = project_reference_item(None);
             f(&mut item);
-            compile_edge_kind(&item, is_entry)
+            compile_edge_kind(&item, owner_of(is_entry))
         };
         for is_entry in [true, false] {
             assert_eq!(
@@ -8801,6 +8898,227 @@ mod tests {
         }
     }
 
+    /// The entry's `DisableTransitiveProjectReferences` as the SDK reads it:
+    /// its target runs unless the value compares `true` (an MSBuild `!=`,
+    /// boolean-aware), and `ResolvePackageAssets` takes it as a boolean. A
+    /// value that is no MSBuild boolean is read apart by the two, and one the
+    /// walk does not hold for certain may be anything.
+    #[test]
+    fn transitive_policy_reads_the_property_as_msbuild_does() {
+        use borzoi_msbuild::{InexactUnset, PropertyRead};
+        let of = |read: PropertyRead| TransitiveReferences::of(&read);
+        let value = |v: &str| of(PropertyRead::Value(v.to_string()));
+        assert_eq!(of(PropertyRead::Unset), TransitiveReferences::Included);
+        for v in ["", "false", "FALSE", "off", "no", "!true"] {
+            assert_eq!(value(v), TransitiveReferences::Included, "{v:?}");
+        }
+        for v in ["true", "True", "on", "yes", "!false"] {
+            assert_eq!(value(v), TransitiveReferences::Disabled, "{v:?}");
+        }
+        for v in [" true ", "1", "0", "maybe", "%74rue"] {
+            assert_eq!(value(v), TransitiveReferences::Unknown, "{v:?}");
+        }
+        assert_eq!(
+            of(PropertyRead::UnsetInexact(InexactUnset::Refused)),
+            TransitiveReferences::Unknown
+        );
+    }
+    /// With the entry's transitive references disabled only its own
+    /// references' outputs reach it: an F# reference is exactly its output,
+    /// and a C# one, which the env can follow only with its subtree, is
+    /// followed not at all and inexact. Under an unknown policy an edge is
+    /// what both policies reference. A non-entry edge is not the entry's, and
+    /// the walk reaches one only through a `Full` entry edge.
+    #[test]
+    fn the_entrys_transitive_policy_bounds_its_edges() {
+        let fsharp = project_reference_item(None);
+        let csharp = ResolvedItem {
+            include: PathBuf::from("/proj/C/C.csproj"),
+            ..project_reference_item(None)
+        };
+        let exact = CompileContribution::exact;
+        let entry = |policy| EdgeOwner::Entry(policy);
+        assert_eq!(
+            compile_edge_kind(&fsharp, entry(TransitiveReferences::Disabled)),
+            exact(Some(EdgeKind::OutputOnly))
+        );
+        assert_eq!(
+            compile_edge_kind(&csharp, entry(TransitiveReferences::Disabled)),
+            CompileContribution::UNKNOWN
+        );
+        assert_eq!(
+            compile_edge_kind(&fsharp, entry(TransitiveReferences::Unknown)),
+            CompileContribution {
+                edge: Some(EdgeKind::OutputOnly),
+                exact: false
+            }
+        );
+        assert_eq!(
+            compile_edge_kind(&csharp, entry(TransitiveReferences::Unknown)),
+            CompileContribution::UNKNOWN
+        );
+        for item in [&fsharp, &csharp] {
+            assert_eq!(
+                compile_edge_kind(item, owner_of(ENTRY)),
+                exact(Some(EdgeKind::Full))
+            );
+        }
+        // Nothing flows through a blocked edge, whatever the policy.
+        let blocked = ResolvedItem {
+            exclude_assets: ItemMetadataValue::known("compile"),
+            ..project_reference_item(None)
+        };
+        assert_eq!(
+            compile_edge_kind(&blocked, entry(TransitiveReferences::Unknown)),
+            exact(Some(EdgeKind::OutputOnly))
+        );
+    }
+    /// The entry's transitive-reference policy only ever narrows what the walk
+    /// follows: under a disabled or unknown policy no edge exceeds the one an
+    /// included policy follows. With transitive references disabled the build
+    /// references only the entry's own references' outputs, decided by the
+    /// common targets' `ReferenceOutputAssembly` and an `OutputItemType`, so
+    /// the answer is exact exactly where those are known: the output alone on
+    /// an F# project, nothing where the common targets refuse it, and a
+    /// decline for a C# project's output or anything unread. Under an unknown
+    /// policy an exact answer is one both policies give exactly. And the
+    /// policy only takes away what flows: an answer exact under either is
+    /// exact under the default policy too, so a reference in doubt there
+    /// (`" true "`, read apart by the build and the restore) keeps its edge
+    /// and stays in doubt.
+    #[test]
+    fn the_transitive_policy_narrows_and_is_exact_only_where_the_output_is_known() {
+        let roas = [
+            ItemMetadataValue::ABSENT,
+            ItemMetadataValue::known("true"),
+            ItemMetadataValue::known("false"),
+            ItemMetadataValue::known("on"),
+            ItemMetadataValue::known(" true "),
+            ItemMetadataValue::known("%74rue"),
+            ItemMetadataValue::Unknown,
+        ];
+        let filters = [
+            ItemMetadataValue::ABSENT,
+            ItemMetadataValue::known("compile"),
+            ItemMetadataValue::known("none"),
+            ItemMetadataValue::known(";"),
+            ItemMetadataValue::known("co%6dpile"),
+            ItemMetadataValue::Unknown,
+        ];
+        let output_item_types = [
+            ItemMetadataValue::ABSENT,
+            ItemMetadataValue::known("Content"),
+            ItemMetadataValue::known("Reference"),
+            ItemMetadataValue::Unknown,
+        ];
+        let included = EdgeOwner::Entry(TransitiveReferences::Included);
+        let disabled = EdgeOwner::Entry(TransitiveReferences::Disabled);
+        let unknown = EdgeOwner::Entry(TransitiveReferences::Unknown);
+        let mut failures = Vec::new();
+        let mut cases = 0;
+        for target in ["/proj/B/B.fsproj", "/proj/C/C.csproj"] {
+            let fsharp = target.ends_with(".fsproj");
+            for unmodelled in [false, true] {
+                for roa in &roas {
+                    for include in &filters {
+                        for exclude in &filters {
+                            for private in &filters {
+                                for oit in &output_item_types {
+                                    cases += 1;
+                                    let item = ResolvedItem {
+                                        include: PathBuf::from(target),
+                                        reference_output_assembly: roa.clone(),
+                                        include_assets: include.clone(),
+                                        exclude_assets: exclude.clone(),
+                                        private_assets: private.clone(),
+                                        output_item_type: oit.clone(),
+                                        unmodelled_reference_metadata: unmodelled,
+                                        ..project_reference_item(None)
+                                    };
+                                    let inc = compile_edge_kind(&item, included);
+                                    let dis = compile_edge_kind(&item, disabled);
+                                    let unk = compile_edge_kind(&item, unknown);
+                                    // What the build references with transitive
+                                    // references disabled, where it is known.
+                                    let inert = match oit {
+                                        ItemMetadataValue::Known(None) => true,
+                                        ItemMetadataValue::Known(Some(v)) => {
+                                            output_item_type_is_inert(v)
+                                        }
+                                        ItemMetadataValue::Unknown => false,
+                                    };
+                                    let direct = match roa {
+                                        ItemMetadataValue::Unknown => None,
+                                        ItemMetadataValue::Known(None) => Some(true),
+                                        ItemMetadataValue::Known(Some(v)) => {
+                                            Some(borzoi_msbuild::msbuild_boolean(v) == Some(true))
+                                        }
+                                    };
+                                    let expected = match (inert, direct) {
+                                        (true, Some(false)) => {
+                                            Some(CompileContribution::exact(None))
+                                        }
+                                        (true, Some(true)) if fsharp && !unmodelled => Some(
+                                            CompileContribution::exact(Some(EdgeKind::OutputOnly)),
+                                        ),
+                                        _ => None,
+                                    };
+                                    let case = format!(
+                                        "{target} unmodelled={unmodelled} roa={roa:?} \
+                                         include={include:?} exclude={exclude:?} \
+                                         private={private:?} oit={oit:?}: included {inc:?}, \
+                                         disabled {dis:?}, unknown {unk:?}"
+                                    );
+                                    if meet(dis.edge, inc.edge) != dis.edge
+                                        || meet(unk.edge, inc.edge) != unk.edge
+                                    {
+                                        failures.push(format!("follows more: {case}"));
+                                    }
+                                    // The policy only takes away what flows: what is in
+                                    // doubt under the default policy stays so.
+                                    if (dis.exact || unk.exact) && !inc.exact {
+                                        failures.push(format!(
+                                            "exact under a policy, in doubt under the default: {case}"
+                                        ));
+                                    }
+                                    if dis.exact && Some(dis) != expected {
+                                        failures
+                                            .push(format!("disabled, exact but not known: {case}"));
+                                    }
+                                    match expected {
+                                        Some(known) if inc.exact && dis != known => failures
+                                            .push(format!("disabled, known but not exact: {case}")),
+                                        Some(known)
+                                            if !inc.exact && (dis.exact || dis.edge != known.edge) =>
+                                        {
+                                            failures.push(format!(
+                                                "disabled, in doubt by default but not kept so: {case}"
+                                            ))
+                                        }
+                                        _ => {}
+                                    }
+                                    if unk.exact
+                                        && !(inc.exact && dis.exact && inc == dis && unk == inc)
+                                    {
+                                        failures
+                                            .push(format!("unknown, exact but not both: {case}"));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(cases, 2 * 2 * 7 * 6 * 6 * 6 * 4);
+        assert!(
+            failures.is_empty(),
+            "{} of {cases}:\n{}",
+            failures.len(),
+            failures[..failures.len().min(30)].join("\n")
+        );
+    }
+
     /// `ReferenceOutputAssembly` decides the direct output by the common
     /// targets' MSBuild `==` (untrimmed) and the transitive flow by NuGet's
     /// trimmed test, so the two disagree on a spelling one accepts and the
@@ -8815,9 +9133,12 @@ mod tests {
     /// ([`literal_ceiling`]): it follows nothing there and is inexact.
     #[test]
     fn reference_output_assembly_splits_direct_output_from_transitive_flow() {
-        let entry = |value: Option<&str>| compile_edge_kind(&project_reference_item(value), ENTRY);
-        let non_entry =
-            |value: Option<&str>| compile_edge_kind(&project_reference_item(value), false);
+        let entry = |value: Option<&str>| {
+            compile_edge_kind(&project_reference_item(value), owner_of(ENTRY))
+        };
+        let non_entry = |value: Option<&str>| {
+            compile_edge_kind(&project_reference_item(value), owner_of(false))
+        };
         let exact = CompileContribution::exact;
         for v in [None, Some("true"), Some("TRUE")] {
             assert_eq!(entry(v), exact(Some(EdgeKind::Full)), "{v:?}");
@@ -8860,7 +9181,7 @@ mod tests {
     #[test]
     fn spellings_nuget_may_read_otherwise_are_inexact() {
         for v in ["true\0", "\0true", "true\t", "tru\u{0130}"] {
-            let got = compile_edge_kind(&project_reference_item(Some(v)), false);
+            let got = compile_edge_kind(&project_reference_item(Some(v)), owner_of(false));
             assert!(!got.exact, "{v:?}: {got:?}");
             assert_eq!(got.edge, None, "{v:?}");
         }
@@ -8871,7 +9192,7 @@ mod tests {
                 "exclude" => item.exclude_assets = value,
                 _ => item.include_assets = value,
             }
-            let got = compile_edge_kind(&item, entry);
+            let got = compile_edge_kind(&item, owner_of(entry));
             assert!(!got.exact, "{field} {entry:?}: {got:?}");
             assert_ne!(got.edge, Some(EdgeKind::Full), "{field} {entry:?}");
         }
@@ -8899,7 +9220,7 @@ mod tests {
                     "exclude" => item.exclude_assets = value,
                     _ => item.private_assets = value,
                 }
-                let got = compile_edge_kind(&item, owner);
+                let got = compile_edge_kind(&item, owner_of(owner));
                 assert!(!got.exact, "{field}={v:?} {owner:?}: {got:?}");
                 assert_ne!(got.edge, Some(EdgeKind::Full), "{field}={v:?} {owner:?}");
             }
@@ -8907,14 +9228,14 @@ mod tests {
         // `ReferenceOutputAssembly` is read as evaluated: `%74rue` is no
         // `true` to the common targets or to the restore.
         for owner in [ENTRY, false] {
-            let got = compile_edge_kind(&project_reference_item(Some("%74rue")), owner);
+            let got = compile_edge_kind(&project_reference_item(Some("%74rue")), owner_of(owner));
             assert_eq!(got, CompileContribution::exact(None), "{owner:?}");
         }
         // A `%` that is no escape is read as written.
         let mut item = project_reference_item(None);
         item.exclude_assets = ItemMetadataValue::known("runtime;%zz");
         assert_eq!(
-            compile_edge_kind(&item, ENTRY),
+            compile_edge_kind(&item, owner_of(ENTRY)),
             CompileContribution::exact(Some(EdgeKind::Full))
         );
     }
@@ -8932,7 +9253,7 @@ mod tests {
         let with = |f: &dyn Fn(&mut ResolvedItem)| {
             let mut item = project_reference_item(None);
             f(&mut item);
-            compile_edge_kind(&item, ENTRY)
+            compile_edge_kind(&item, owner_of(ENTRY))
         };
         let exact = CompileContribution::exact;
         assert_eq!(
