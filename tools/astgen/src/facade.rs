@@ -47,6 +47,7 @@ use crate::consumer;
 use crate::features::{self, FeatureRow};
 use crate::lock::{self, Line, Lock, Payload};
 use crate::shape::{Elem, Names, Shape};
+use crate::wire;
 use crate::{CATEGORIES, reformat};
 
 /// One `LanguageVersion` and its facade module.
@@ -752,8 +753,9 @@ pub fn checked_in_fixtures() -> Vec<String> {
     out
 }
 
-/// The fixtures, repo-relative, of the modules in `present` that are no
-/// distinct published facade in `generation`: a re-baseline that turns a
+/// The fixtures and the files of the wire form ([`wire::paths_of`]), repo-relative,
+/// of the modules in `present` that are no distinct published facade in
+/// `generation`: a re-baseline that turns a
 /// head into an alias, or withdraws it, leaves them behind, and the generator
 /// removes them. (Removing a frozen fixture outside a re-baseline is what
 /// `tools/ci/facade-lock-check.sh` refuses.)
@@ -770,7 +772,7 @@ pub fn obsolete_fixtures(generation: &Generation, present: &[String]) -> Vec<Str
     present
         .iter()
         .filter(|m| !heads.contains(*m))
-        .map(|m| consumer::fixture_path(m))
+        .flat_map(|m| std::iter::once(consumer::fixture_path(m)).chain(wire::paths_of(m)))
         .collect()
 }
 
@@ -857,7 +859,28 @@ pub fn outputs_from(inputs: &Inputs<'_>) -> Result<Vec<(String, String)>, String
             &exemptions(&locks, inputs.union, &accepted),
         ),
     ));
+    out.extend(wire_outputs(&locks, &standings)?);
     Ok(out)
+}
+
+/// The published facades' wire form ([`wire::outputs`]).
+fn wire_outputs(
+    locks: &[(Version, Lock)],
+    standings: &[Standing],
+) -> Result<Vec<(String, String)>, String> {
+    let heads: Vec<wire::Head<'_>> = locks
+        .iter()
+        .zip(standings)
+        .filter(|((_, lock), standing)| {
+            **standing != Standing::Derived && lock.alias_of().is_none()
+        })
+        .map(|((version, lock), _)| wire::Head {
+            module: version.module(),
+            lock,
+            serves: served_versions(&version.module(), locks),
+        })
+        .collect();
+    wire::outputs(&heads)
 }
 
 /// What the property suite holds a distinct facade to less strictly, because
@@ -2405,7 +2428,11 @@ mod tests {
         );
         assert_eq!(
             obsolete_fixtures(&g, &present),
-            [consumer::fixture_path("v9")]
+            [
+                "crates/cst/tests/all/facade_consumers/v9.rs",
+                "crates/syntax-wire/schemas/v9.txt",
+                "crates/syntax-wire/src/generated/v9.rs",
+            ]
         );
     }
 
