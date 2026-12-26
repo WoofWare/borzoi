@@ -1,0 +1,1505 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_member_without_equals_grid::
+module A = begin⏎    type T() =⏎        default⏎          ;⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎          do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎          interface J with⏎              member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎          member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎          type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎         ;⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎         do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎         interface J with⏎             member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎         member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎         type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎        ;⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎        do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎        interface J with⏎            member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎        member this.N = 2⏎let z = 3 | keeps 1 of FCS's 3 members
+module A = begin⏎    type T() =⏎        default⏎        member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎        type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        default⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        default⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        default⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎       member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module A = begin⏎    type T() =⏎        default⏎       type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        default⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        default⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        default⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎      member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module A = begin⏎    type T() =⏎        default⏎      type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        default⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        default⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        default⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎     member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module A = begin⏎    type T() =⏎        default⏎     type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        default⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        default⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        default⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎    member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module A = begin⏎    type T() =⏎        default⏎    type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        default⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        default⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎   member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module A = begin⏎    type T() =⏎        default⏎   type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        default⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        default⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        default⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎  member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module A = begin⏎    type T() =⏎        default⏎  type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        default⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        default⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        default⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎ member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module A = begin⏎    type T() =⏎        default⏎ type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        default⏎;⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        default⏎;⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        default⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module A = begin⏎    type T() =⏎        default⏎type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        default⏎type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎          ;⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎          do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎          interface J with⏎              member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎          member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎          type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎          type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎         ;⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎         do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎         interface J with⏎             member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎         member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎         type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎         type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎        ;⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎        do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎        interface J with⏎            member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎        member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎        type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎       type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎      type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎     type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎    type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎   type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎  type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎ type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎;⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎;⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M (x)⏎type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M : int⏎          ;⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎          do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎          interface J with⏎              member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎          member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎          type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎          type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M : int⏎         ;⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎         do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎         interface J with⏎             member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎         member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎         type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎         type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M : int⏎        ;⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎        do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎        interface J with⏎            member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎        member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎        type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M : int⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M : int⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M : int⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎       type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M : int⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M : int⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M : int⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎      type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M : int⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M : int⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M : int⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎     type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M : int⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M : int⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M : int⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎    type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M : int⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M : int⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎   type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M : int⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M : int⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M : int⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎  type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M : int⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M : int⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M : int⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎ type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M : int⏎;⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M : int⏎;⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M : int⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M : int⏎type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎          ;⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎          do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎          interface J with⏎              member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎          member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎          type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎          type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎         ;⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎         do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎         interface J with⏎             member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎         member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎         type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎         type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎        ;⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎        do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎        interface J with⏎            member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎        member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎        type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎       type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎      type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎     type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎    type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎   type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎  type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎ type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎;⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎;⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M [x]⏎type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M x⏎          ;⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎          do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎          interface J with⏎              member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎          member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎          type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎          type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M x⏎         ;⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎         do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎         interface J with⏎             member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎         member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎         type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎         type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M x⏎        ;⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎        do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎        interface J with⏎            member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎        member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎        type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M x⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M x⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M x⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎       type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M x⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M x⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M x⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎      type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M x⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M x⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M x⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎     type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M x⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M x⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M x⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎    module B = begin⏎        let v = 3⏎    end⏎let z = 3⏎end⏎let z2 = 4 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎    type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M x⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M x⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎   type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M x⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M x⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M x⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎  type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M x⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M x⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M x⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎ type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M x⏎;⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M x⏎;⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M x⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M x⏎type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M⏎          ;⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎          do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎          interface J with⏎              member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎          member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎          type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎          type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M⏎         ;⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎         do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎         interface J with⏎             member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎         member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎         type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎         type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M⏎        ;⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎        do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎        interface J with⏎            member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎        member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎        type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎       type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎      type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎     type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎    type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎   type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎  type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎ type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.M⏎;⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M⏎;⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.M⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.M⏎type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.⏎          ;⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎          do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎          interface J with⏎              member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎          member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎          type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎          type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.⏎         ;⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎         do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎         interface J with⏎             member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎         member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎         type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎         type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.⏎        ;⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎        do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎        interface J with⏎            member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎        member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎        type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎       type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎      type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎     type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎    type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎   type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎  type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎ type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member this.⏎;⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.⏎;⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member this.⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member this.⏎type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member⏎          ;⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎          do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎          interface J with⏎              member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎          member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎          type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎         ;⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎         do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎         interface J with⏎             member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎         member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎         type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎        ;⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎        do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎        interface J with⏎            member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎        member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎        type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎       type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎      type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎     type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎    type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎   type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎  type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎ type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        member⏎;⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member⏎;⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        member⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        member⏎type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        override⏎          ;⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎          do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎          interface J with⏎              member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎          member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎          type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎         ;⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎         do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎         interface J with⏎             member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎         member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎         type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎        ;⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎        do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎        interface J with⏎            member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎        member this.N = 2⏎let z = 3 | keeps 1 of FCS's 3 members
+module A = begin⏎    type T() =⏎        override⏎        member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎        type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        override⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        override⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        override⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎       member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module A = begin⏎    type T() =⏎        override⏎       type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        override⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        override⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        override⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎      member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module A = begin⏎    type T() =⏎        override⏎      type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        override⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        override⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        override⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎     member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module A = begin⏎    type T() =⏎        override⏎     type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        override⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        override⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        override⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎    member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module A = begin⏎    type T() =⏎        override⏎    type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        override⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        override⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎   member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module A = begin⏎    type T() =⏎        override⏎   type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        override⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        override⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        override⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎  member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module A = begin⏎    type T() =⏎        override⏎  type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        override⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        override⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        override⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎ member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module A = begin⏎    type T() =⏎        override⏎ type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        override⏎;⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        override⏎;⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        override⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module A = begin⏎    type T() =⏎        override⏎type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        override⏎type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        static member⏎          ;⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎          do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎          interface J with⏎              member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎          let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎          member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎          type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎         ;⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎         do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎         interface J with⏎             member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎         let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎         member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎         type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎        ;⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎        do ()⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎        interface J with⏎            member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎        let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎        member this.N = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎        type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        static member⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        static member⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        static member⏎       let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎       type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        static member⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        static member⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        static member⏎      let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎      type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        static member⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        static member⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        static member⏎     let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎     type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        static member⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        static member⏎    ;⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎    let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        static member⏎    let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎    type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        static member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        static member⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎   type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        static member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        static member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        static member⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎  type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        static member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        static member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        static member⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎ type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module A = begin⏎    type T() =⏎        static member⏎;⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        static member⏎;⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎let after = 2⏎let z = 3 | loses Let `let after = 2`
+module A = begin⏎    type T() =⏎        static member⏎let after = 2⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎type B = int⏎let z = 3 | loses Let `let z = 3`
+module A = begin⏎    type T() =⏎        static member⏎type B = int⏎let z = 3 | loses Types `type B = int`
+module A =⏎    let make () =⏎        { new I with⏎                let⏎            member _.M() = () }⏎    let after = 2⏎    type T = int⏎let z = 3 | has members that are not compared
+module A =⏎    type T() =⏎        member _.M⏎ type B = int⏎    let z = 2⏎    type W = int | loses Let `let z = 2`
+module A =⏎    type T() =⏎        member _.M⏎ type B = int⏎    let z = 2⏎    type W = int | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        default⏎        member this.N = 2⏎let z = 3 | keeps 1 of FCS's 3 members
+module M⏎module A =⏎    type T() =⏎        default⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        default⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        default⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        default⏎       member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module M⏎module A =⏎    type T() =⏎        default⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        default⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        default⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        default⏎      member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module M⏎module A =⏎    type T() =⏎        default⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        default⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        default⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        default⏎     member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module M⏎module A =⏎    type T() =⏎        default⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        default⏎    member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module M⏎module A =⏎    type T() =⏎        default⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        default⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        default⏎   member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module M⏎module A =⏎    type T() =⏎        default⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        default⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        default⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        default⏎  member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module M⏎module A =⏎    type T() =⏎        default⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        default⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        default⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        default⏎ member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module M⏎module A =⏎    type T() =⏎        default⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        default⏎member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎          type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎         type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M (x)⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎          type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎         type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M : int⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎          type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎         type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M [x]⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎          type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎         type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M x⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎          type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎         type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.M⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.⏎          type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.⏎         type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member this.⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member this.⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        member⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        override⏎        member this.N = 2⏎let z = 3 | keeps 1 of FCS's 3 members
+module M⏎module A =⏎    type T() =⏎        override⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        override⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        override⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        override⏎       member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module M⏎module A =⏎    type T() =⏎        override⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        override⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        override⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        override⏎      member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module M⏎module A =⏎    type T() =⏎        override⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        override⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        override⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        override⏎     member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module M⏎module A =⏎    type T() =⏎        override⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        override⏎    member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module M⏎module A =⏎    type T() =⏎        override⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        override⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        override⏎   member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module M⏎module A =⏎    type T() =⏎        override⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        override⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        override⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        override⏎  member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module M⏎module A =⏎    type T() =⏎        override⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        override⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        override⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        override⏎ member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module M⏎module A =⏎    type T() =⏎        override⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        override⏎member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+module M⏎module A =⏎    type T() =⏎        static member⏎        type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        static member⏎       ;⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        static member⏎       let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        static member⏎       type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        static member⏎      ;⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        static member⏎      let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        static member⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        static member⏎     ;⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        static member⏎     let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        static member⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        static member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        static member⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        static member⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        static member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        static member⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        static member⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+module M⏎module A =⏎    type T() =⏎        static member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        static member⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+module M⏎module A =⏎    type T() =⏎        static member⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    default⏎    member this.N = 2⏎let z = 3 | keeps 0 of FCS's 2 members
+type T =⏎    default⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    default⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    default⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    default⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    default⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    default⏎   member this.N = 2⏎let z = 3 | keeps 0 of FCS's 1 members
+type T =⏎    default⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    default⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    default⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    default⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    default⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    default⏎  member this.N = 2⏎let z = 3 | keeps 0 of FCS's 1 members
+type T =⏎    default⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    default⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    default⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    default⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    default⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    default⏎ member this.N = 2⏎let z = 3 | keeps 0 of FCS's 1 members
+type T =⏎    default⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    default⏎member this.N = 2⏎let z = 3 | keeps 0 of FCS's 1 members
+type T =⏎    member this.M (x)⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M (x)⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M (x)⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M (x)⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M (x)⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M (x)⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M (x)⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M (x)⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M (x)⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M (x)⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M (x)⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M (x)⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M (x)⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M (x)⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M (x)⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M (x)⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M (x)⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M (x)⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M : int⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M : int⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M : int⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M : int⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M : int⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M : int⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M : int⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M : int⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M : int⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M : int⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M : int⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M : int⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M : int⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M : int⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M : int⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M : int⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M : int⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M : int⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M [x]⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M [x]⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M [x]⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M [x]⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M [x]⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M [x]⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M [x]⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M [x]⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M [x]⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M [x]⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M [x]⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M [x]⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M [x]⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M [x]⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M [x]⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M [x]⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M [x]⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M [x]⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M x⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M x⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M x⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M x⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M x⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M x⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M x⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M x⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M x⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M x⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M x⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M x⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M x⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M x⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M x⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M x⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M x⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M x⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.M⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.M⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.M⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member this.⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member this.⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member this.⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    member⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    member⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    override⏎    member this.N = 2⏎let z = 3 | keeps 0 of FCS's 2 members
+type T =⏎    override⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    override⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    override⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    override⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    override⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    override⏎   member this.N = 2⏎let z = 3 | keeps 0 of FCS's 1 members
+type T =⏎    override⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    override⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    override⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    override⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    override⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    override⏎  member this.N = 2⏎let z = 3 | keeps 0 of FCS's 1 members
+type T =⏎    override⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    override⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    override⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    override⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    override⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    override⏎ member this.N = 2⏎let z = 3 | keeps 0 of FCS's 1 members
+type T =⏎    override⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    override⏎member this.N = 2⏎let z = 3 | keeps 0 of FCS's 1 members
+type T =⏎    static member⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    static member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    static member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    static member⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    static member⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    static member⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    static member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    static member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    static member⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    static member⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    static member⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T =⏎    static member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    static member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    static member⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T =⏎    static member⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T =⏎    static member⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T with⏎    default⏎    member this.N = 2⏎let z = 3 | keeps 0 of FCS's 2 members
+type T with⏎    default⏎   do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    default⏎   interface J with⏎       member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    default⏎   member this.N = 2⏎let z = 3 | keeps 0 of FCS's 1 members
+type T with⏎    default⏎  do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    default⏎  interface J with⏎      member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    default⏎  member this.N = 2⏎let z = 3 | keeps 0 of FCS's 1 members
+type T with⏎    default⏎ do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    default⏎ interface J with⏎     member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    default⏎ member this.N = 2⏎let z = 3 | keeps 0 of FCS's 1 members
+type T with⏎    default⏎member this.N = 2⏎let z = 3 | keeps 0 of FCS's 1 members
+type T with⏎    member this.M (x)⏎   do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M (x)⏎   interface J with⏎       member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M (x)⏎  do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M (x)⏎  interface J with⏎      member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M (x)⏎ do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M (x)⏎ interface J with⏎     member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M : int⏎   do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M : int⏎   interface J with⏎       member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M : int⏎  do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M : int⏎  interface J with⏎      member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M : int⏎ do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M : int⏎ interface J with⏎     member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M [x]⏎   do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M [x]⏎   interface J with⏎       member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M [x]⏎  do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M [x]⏎  interface J with⏎      member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M [x]⏎ do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M [x]⏎ interface J with⏎     member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M x⏎   do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M x⏎   interface J with⏎       member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M x⏎  do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M x⏎  interface J with⏎      member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M x⏎ do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M x⏎ interface J with⏎     member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M⏎   do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M⏎   interface J with⏎       member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M⏎  do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M⏎  interface J with⏎      member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M⏎ do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.M⏎ interface J with⏎     member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.⏎   do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.⏎   interface J with⏎       member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.⏎  do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.⏎  interface J with⏎      member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.⏎ do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member this.⏎ interface J with⏎     member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member⏎   do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member⏎   interface J with⏎       member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member⏎  do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member⏎  interface J with⏎      member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member⏎ do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    member⏎ interface J with⏎     member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    override⏎    member this.N = 2⏎let z = 3 | keeps 0 of FCS's 2 members
+type T with⏎    override⏎   do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    override⏎   interface J with⏎       member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    override⏎   member this.N = 2⏎let z = 3 | keeps 0 of FCS's 1 members
+type T with⏎    override⏎  do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    override⏎  interface J with⏎      member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    override⏎  member this.N = 2⏎let z = 3 | keeps 0 of FCS's 1 members
+type T with⏎    override⏎ do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    override⏎ interface J with⏎     member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    override⏎ member this.N = 2⏎let z = 3 | keeps 0 of FCS's 1 members
+type T with⏎    override⏎member this.N = 2⏎let z = 3 | keeps 0 of FCS's 1 members
+type T with⏎    static member⏎   do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    static member⏎   interface J with⏎       member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    static member⏎  do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    static member⏎  interface J with⏎      member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    static member⏎ do ()⏎let z = 3 | loses Let `let z = 3`
+type T with⏎    static member⏎ interface J with⏎     member _.P = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    default⏎    member this.N = 2⏎let z = 3 | keeps 1 of FCS's 3 members
+type T() =⏎    default⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    default⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    default⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    default⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    default⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    default⏎   member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+type T() =⏎    default⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    default⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    default⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    default⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    default⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    default⏎  member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+type T() =⏎    default⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    default⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    default⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    default⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    default⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    default⏎ member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+type T() =⏎    default⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    default⏎member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+type T() =⏎    interface I with⏎        default⏎    member this.N = 2⏎let z = 3 | keeps 2 of FCS's 3 members
+type T() =⏎    interface I with⏎        member this.M (x)⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M (x)⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M (x)⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M (x)⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M (x)⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M (x)⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M (x)⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M (x)⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M (x)⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M (x)⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M (x)⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M (x)⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M (x)⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M (x)⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M (x)⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M (x)⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M : int⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M : int⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M : int⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M : int⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M : int⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M : int⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M : int⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M : int⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M : int⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M : int⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M : int⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M : int⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M : int⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M : int⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M : int⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M : int⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M [x]⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M [x]⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M [x]⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M [x]⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M [x]⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M [x]⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M [x]⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M [x]⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M [x]⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M [x]⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M [x]⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M [x]⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M [x]⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M [x]⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M [x]⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M [x]⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M x⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M x⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M x⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M x⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M x⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M x⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M x⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M x⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M x⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M x⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M x⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M x⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M x⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M x⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M x⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M x⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.M⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.M⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.M⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member this.⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member this.⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member this.⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        member⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        member⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        override⏎        member this.N = 2⏎let z = 3 | keeps 2 of FCS's 4 members
+type T() =⏎    interface I with⏎        override⏎       member this.N = 2⏎let z = 3 | keeps 2 of FCS's 3 members
+type T() =⏎    interface I with⏎        override⏎      member this.N = 2⏎let z = 3 | keeps 2 of FCS's 3 members
+type T() =⏎    interface I with⏎        override⏎     member this.N = 2⏎let z = 3 | keeps 2 of FCS's 3 members
+type T() =⏎    interface I with⏎        override⏎    member this.N = 2⏎let z = 3 | keeps 2 of FCS's 4 members
+type T() =⏎    interface I with⏎        override⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        override⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        override⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        override⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        override⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        override⏎   member this.N = 2⏎let z = 3 | keeps 2 of FCS's 3 members
+type T() =⏎    interface I with⏎        override⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        override⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        override⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        override⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        override⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        override⏎  member this.N = 2⏎let z = 3 | keeps 2 of FCS's 3 members
+type T() =⏎    interface I with⏎        override⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        override⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        override⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        override⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        override⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        override⏎ member this.N = 2⏎let z = 3 | keeps 2 of FCS's 3 members
+type T() =⏎    interface I with⏎        override⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        override⏎member this.N = 2⏎let z = 3 | keeps 2 of FCS's 3 members
+type T() =⏎    interface I with⏎        static member⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        static member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        static member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        static member⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        static member⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        static member⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        static member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        static member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        static member⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        static member⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        static member⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    interface I with⏎        static member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        static member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        static member⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    interface I with⏎        static member⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    interface I with⏎        static member⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M (x)⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M (x)⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M (x)⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M (x)⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M (x)⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M (x)⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M (x)⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M (x)⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M (x)⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M (x)⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M (x)⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M (x)⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M (x)⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M (x)⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M (x)⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M (x)⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M (x)⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M (x)⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M : int⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M : int⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M : int⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M : int⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M : int⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M : int⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M : int⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M : int⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M : int⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M : int⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M : int⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M : int⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M : int⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M : int⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M : int⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M : int⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M : int⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M : int⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M [x]⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M [x]⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M [x]⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M [x]⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M [x]⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M [x]⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M [x]⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M [x]⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M [x]⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M [x]⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M [x]⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M [x]⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M [x]⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M [x]⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M [x]⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M [x]⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M [x]⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M [x]⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M x⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M x⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M x⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M x⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M x⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M x⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M x⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M x⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M x⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M x⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M x⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M x⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M x⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M x⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M x⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M x⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M x⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M x⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.M⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.M⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.M⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.⏎      type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.⏎     type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member this.⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member this.⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member this.⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    member⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    member⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    override⏎    member this.N = 2⏎let z = 3 | keeps 1 of FCS's 3 members
+type T() =⏎    override⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    override⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    override⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    override⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    override⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    override⏎   member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+type T() =⏎    override⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    override⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    override⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    override⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    override⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    override⏎  member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+type T() =⏎    override⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    override⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    override⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    override⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    override⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    override⏎ member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+type T() =⏎    override⏎ type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    override⏎member this.N = 2⏎let z = 3 | keeps 1 of FCS's 2 members
+type T() =⏎    static member⏎    type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    static member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    static member⏎   ;⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    static member⏎   let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    static member⏎   let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    static member⏎   type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    static member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    static member⏎  ;⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    static member⏎  let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    static member⏎  let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    static member⏎  type B = int⏎let z = 3 | loses Types `type B = int`
+type T() =⏎    static member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    static member⏎ ;⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    static member⏎ let after = 2⏎let z = 3 | loses Let `let after = 2`
+type T() =⏎    static member⏎ let after = 2⏎let z = 3 | loses Let `let z = 3`
+type T() =⏎    static member⏎ type B = int⏎let z = 3 | loses Types `type B = int`

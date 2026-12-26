@@ -70,9 +70,10 @@ use serde_json::Value;
 use super::LineIndex;
 use super::catch_unwind_silent;
 use super::normalised_ast::{
-    NormalisedDecl, NormalisedModule, NormalisedSigDecl, NormalisedSigModule, fcs_impl_decl_unit,
-    fcs_impl_module_header, fcs_sig_decl_unit, fcs_sig_module_header, impl_decl_unit,
-    impl_module_header, normalise_fcs_dump, normalise_parse, sig_decl_unit, sig_module_header,
+    NormalisedDecl, NormalisedMember, NormalisedModule, NormalisedRoot, NormalisedSigDecl,
+    NormalisedSigModule, NormalisedTypeRepr, fcs_impl_decl_unit, fcs_impl_module_header,
+    fcs_sig_decl_unit, fcs_sig_module_header, impl_decl_unit, impl_module_header,
+    normalise_fcs_dump, normalise_parse, sig_decl_unit, sig_module_header,
 };
 use super::range_audit::{
     fcs_byte_range, fcs_impl_decl_range, fcs_sig_decl_range, first_significant_token_from,
@@ -1354,4 +1355,241 @@ pub fn crlf_units_differ(source: &str) -> Option<String> {
         };
         format!("LF: [{}]\nCRLF: [{}]", show(&want), show(&got))
     })
+}
+
+/// Grades a recovery grid: `cases` are `(name, source)` pairs, each parsed by
+/// us and by FCS. Each source yields a line for:
+///
+/// - every declaration FCS keeps that we do not, matched by start and kind
+///   (`{name} | loses {kind} `{first line}``); the file's header unit is not
+///   graded, its first declaration is;
+/// - every declaration we keep in a different module from FCS's
+///   (`{name} | places {kind} `{first line}` in {ours}, FCS in {fcs}`);
+/// - fewer type members in the file than FCS's (`{name} | keeps {ours} of
+///   FCS's {fcs} members`), counting an interface block's members and the
+///   types in nested modules. Where either tree has a node that its normaliser
+///   does not model, the line says that instead.
+///
+/// The lines are pinned in `tests/manifests/{grid}.txt`. What is lost, a
+/// declaration or a member, must be lost by the parser on `main` too
+/// (`{grid}.base.txt`, from `tools/cst-grid-base.sh`); a declaration kept in
+/// another module is pinned and no more (`docs/parser-recovery-oracle.md`,
+/// "What recovery must match"). Members are held one by one, by their number, so
+/// keeping one more is never a regression. Where FCS accepts a source, we must
+/// accept it with FCS's tree, and on none may we panic.
+///
+/// `accepted` names the losses `main` does not have, each with its reason at the
+/// call site. `update` is the command that regenerates the manifest, for the
+/// failure message.
+pub fn check_recovery_grid_against_fcs(
+    grid: &str,
+    update: &str,
+    cases: &[(String, String)],
+    accepted: &[&str],
+) {
+    use super::par_map;
+    use borzoi_oracle_harness::manifest::Manifest;
+
+    let graded = par_map(cases.len(), |i| grade_case(&cases[i].0, &cases[i].1));
+    let mut lines = std::collections::BTreeSet::new();
+    let mut lost = std::collections::BTreeSet::new();
+    let mut wrong = Vec::new();
+    for ((_, source), case) in cases.iter().zip(graded) {
+        lines.extend(case.moved);
+        lines.extend(case.fewer);
+        lines.extend(case.lost.iter().cloned());
+        lost.extend(case.lost);
+        lost.extend(case.lost_members);
+        wrong.extend(case.wrong.map(|w| format!("{source:?}: {w}")));
+    }
+    let lost: Vec<String> = lost.into_iter().collect();
+    // First, so that `tools/cst-grid-base.sh` writes the base over a parser
+    // that fails the assertions below.
+    super::corpus_manifest::check_no_worse_than_base(grid, &lost, accepted);
+    let actual = Manifest::from_entries(lines).expect("one line per case and finding");
+    super::corpus_manifest::check_manifest(grid, &actual, update);
+    assert!(
+        wrong.is_empty(),
+        "{} sources differ from FCS where it accepts them, or panic:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// Grades sources that nobody chose. As [`check_recovery_grid_against_fcs`],
+/// but everything that differs from FCS is held to `main`, and nothing else
+/// is: the verdict, the tree where FCS accepts, a declaration lost or in
+/// another module, and a member lost. Whoever adds a source to a grid has to
+/// answer for how we read it; a random source only shows whether we read it
+/// worse than `main` does.
+///
+/// With `explain`, prints the findings and checks nothing.
+pub fn check_random_sources_against_fcs(
+    sweep: &str,
+    update: &str,
+    cases: &[(String, String)],
+    accepted: &[&str],
+    explain: bool,
+) {
+    use super::par_map;
+    use borzoi_oracle_harness::manifest::Manifest;
+
+    let graded = par_map(cases.len(), |i| grade_case(&cases[i].0, &cases[i].1));
+    let mut lines = std::collections::BTreeSet::new();
+    for ((name, _), case) in cases.iter().zip(graded) {
+        lines.extend(case.moved);
+        lines.extend(case.lost);
+        lines.extend(case.lost_members);
+        lines.extend(case.wrong.map(|w| format!("{name} | {w}")));
+        if case.wrongly_accepts {
+            lines.insert(format!("{name} | FCS rejects, we accept"));
+        }
+    }
+    if explain {
+        for line in lines {
+            println!("{line}");
+        }
+        return;
+    }
+    let all: Vec<String> = lines.iter().cloned().collect();
+    super::corpus_manifest::check_no_worse_than_base(sweep, &all, accepted);
+    let actual = Manifest::from_entries(lines).expect("one line per case and finding");
+    super::corpus_manifest::check_manifest(sweep, &actual, update);
+}
+
+/// How our reading of one source differs from FCS's. Each finding is a line,
+/// with the case's name first, but for a verdict.
+#[derive(Default)]
+struct GradedCase {
+    /// Declarations both keep, in different modules.
+    moved: Vec<String>,
+    /// Declarations FCS keeps and we do not.
+    lost: Vec<String>,
+    /// Fewer type members than FCS's, as one line, or that they are not compared.
+    fewer: Option<String>,
+    /// Each member FCS keeps and we do not, by number.
+    lost_members: Vec<String>,
+    /// We panic, or FCS accepts and we reject or have another tree.
+    wrong: Option<&'static str>,
+    /// FCS rejects, and we accept.
+    wrongly_accepts: bool,
+}
+
+fn grade_case(name: &str, source: &str) -> GradedCase {
+    use super::{fcs_ast_batch, fcs_parse_had_errors};
+    use std::io::Write;
+
+    let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let json = fcs_ast_batch(tmp.path());
+    // A parse that panics keeps nothing.
+    let parse = catch_unwind_silent(|| borzoi_cst::parser::parse(source)).ok();
+    let fcs_accepts = !fcs_parse_had_errors(&json);
+    let mut graded = GradedCase::default();
+    match &parse {
+        None => graded.wrong = Some("we panic"),
+        Some(parse) if fcs_accepts && !parse.errors.is_empty() => {
+            graded.wrong = Some("FCS accepts, we reject");
+        }
+        Some(parse) if fcs_accepts && normalise_parse(parse) != normalise_fcs_dump(&json) => {
+            graded.wrong = Some("both accept, with different trees");
+        }
+        Some(parse) => graded.wrongly_accepts = !fcs_accepts && parse.errors.is_empty(),
+    }
+    let ours = parse.as_ref().map_or_else(Vec::new, our_units);
+    for unit in fcs_units(&json, source) {
+        if unit.key.kind == "Module" && unit.key.scope.is_empty() {
+            continue;
+        }
+        let line = source[unit.key.start..].lines().next().unwrap_or("");
+        let kind = &unit.key.kind;
+        match ours
+            .iter()
+            .find(|o| o.key.start == unit.key.start && o.key.kind == unit.key.kind)
+        {
+            None => graded.lost.push(format!("{name} | loses {kind} `{line}`")),
+            Some(o) if o.key.scope != unit.key.scope => graded.moved.push(format!(
+                "{name} | places {kind} `{line}` in {}, FCS in {}",
+                show_scope(&o.key.scope),
+                show_scope(&unit.key.scope)
+            )),
+            Some(_) => {}
+        }
+    }
+    // `None` for a tree that its normaliser does not model.
+    let count = |f: &dyn Fn() -> NormalisedRoot| {
+        catch_unwind_silent(std::panic::AssertUnwindSafe(f)).map(|root| members(&root))
+    };
+    let fcs = count(&|| normalise_fcs_dump(&json));
+    let ours = parse
+        .as_ref()
+        .map_or(Ok(0), |parse| count(&|| normalise_parse(parse)));
+    graded.fewer = match (ours, fcs) {
+        (Ok(ours), Ok(fcs)) if ours < fcs => {
+            graded.lost_members = (ours..fcs)
+                .map(|n| format!("{name} | loses member {} of {fcs}", n + 1))
+                .collect();
+            Some(format!("{name} | keeps {ours} of FCS's {fcs} members"))
+        }
+        (Ok(_), Ok(_)) => None,
+        _ => Some(format!("{name} | has members that are not compared")),
+    };
+    graded
+}
+
+/// A unit's enclosing modules, outermost first, as `module[0]/nested@12`.
+fn show_scope(scope: &[Scope]) -> String {
+    let parts: Vec<String> = scope
+        .iter()
+        .map(|s| match s {
+            Scope::Module(i) => format!("module[{i}]"),
+            Scope::Nested(at) => format!("nested@{at}"),
+        })
+        .collect();
+    if parts.is_empty() {
+        "the file".to_string()
+    } else {
+        parts.join("/")
+    }
+}
+
+/// How many type members a file holds: each type definition's object-model
+/// and outer members, an interface block's members among them, in every
+/// module and nested module.
+fn members(root: &NormalisedRoot) -> usize {
+    fn in_members(members: &[NormalisedMember]) -> usize {
+        members
+            .iter()
+            .map(|m| match m {
+                NormalisedMember::Interface {
+                    members: Some(inner),
+                    ..
+                } => 1 + in_members(inner),
+                _ => 1,
+            })
+            .sum()
+    }
+    fn in_decls(decls: &[NormalisedDecl]) -> usize {
+        decls
+            .iter()
+            .map(|d| match d {
+                NormalisedDecl::Types(defs) => defs
+                    .iter()
+                    .map(|def| {
+                        let repr = match &def.repr {
+                            NormalisedTypeRepr::ObjectModel { members, .. } => in_members(members),
+                            _ => 0,
+                        };
+                        repr + in_members(&def.members)
+                    })
+                    .sum(),
+                NormalisedDecl::NestedModule { decls, .. } => in_decls(decls),
+                _ => 0,
+            })
+            .sum()
+    }
+    match root {
+        NormalisedRoot::Impl(file) => file.modules.iter().map(|m| in_decls(&m.decls)).sum(),
+        NormalisedRoot::Sig(_) => 0,
+    }
 }

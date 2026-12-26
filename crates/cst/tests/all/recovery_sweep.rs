@@ -48,9 +48,14 @@
 //! `BORZOI_RECOVERY_SOAK=all` runs every token and every member name of every
 //! file instead (a long soak, not a gate).
 //!
+//! [`random_edits`] damages sources at random instead, and holds what is left to
+//! what `main` keeps.
+//!
 //! `BORZOI_RECOVERY_EXPLAIN=<path> … explain_recovered_file -- --ignored
 //! --nocapture` prints one file's units on both sides, which are damaged, and
 //! the verdict: the triage tool for a divergent manifest line.
+
+mod random_edits;
 
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
