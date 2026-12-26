@@ -11,6 +11,7 @@
 //! below, grouped by F# construct. The shared `assert_filtered_streams_match`
 //! harness lives in `tests/all/common/mod.rs`.
 
+mod arrow_blocks;
 mod assignment;
 mod block_end;
 mod closers;

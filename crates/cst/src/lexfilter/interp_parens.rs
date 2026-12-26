@@ -17,8 +17,7 @@ impl<'a> Filter<'a> {
         // not `tokenStartPos`) so the fill body's first token isn't
         // forced to align with the `$"…{` itself, then push CtxtSeqBlock
         // (NoAddBlockEnd — the fill body emits OBLOCKSEPs but no
-        // surrounding OBLOCKBEGIN/OBLOCKEND), then increment paren_depth
-        // and pass through. The bare-string `BeginEnd` / `TripleBeginEnd`
+        // surrounding OBLOCKBEGIN/OBLOCKEND), then pass through. The bare-string `BeginEnd` / `TripleBeginEnd`
         // / `VerbatimBeginEnd` variants are atomic tokens (no body) and
         // not handled here. Triple-quoted (`TripleBegin`) and verbatim
         // (`VerbatimBegin`) opens push the same fill scope as
@@ -45,7 +44,6 @@ impl<'a> Filter<'a> {
                 },
             );
             self.push_ctxt_seq_block(&tt, AddBlockEnd::No);
-            self.paren_depth += 1;
             self.last_real_end = tt.span.end;
             return Step::Emit(tt);
         }
@@ -66,7 +64,6 @@ impl<'a> Filter<'a> {
             let balanced = self.token_balances_head_context(&tt, &self.offside_stack);
             if balanced {
                 self.pop_ctxt();
-                self.paren_depth = self.paren_depth.saturating_sub(1);
                 if kind == TokenKind::InterpPart {
                     self.push_ctxt(
                         tt.span,
@@ -76,7 +73,6 @@ impl<'a> Filter<'a> {
                         },
                     );
                     self.push_ctxt_seq_block(&tt, AddBlockEnd::No);
-                    self.paren_depth += 1;
                 }
             }
             self.last_real_end = tt.span.end;
@@ -121,13 +117,12 @@ impl<'a> Filter<'a> {
                 },
             );
             self.push_ctxt_seq_block(&tt, add_block_end);
-            self.paren_depth += 1;
             return Step::Emit(tt);
         }
 
         // TokenRExprParen closers: inner contexts (SeqBlock/CtxtFun) were
         // force-closed in `tokenForcesHeadContextClosure` above; CtxtParen
-        // is now at the head. Pop it, decrement depth.
+        // is now at the head. Pop it.
         // Swallowed by FCS's outer wrapper (→ drop): RPAREN, RBRACE.
         // Emitted unchanged (→ return): RBRACK, BAR_RBRACK, BAR_RBRACE,
         // RQUOTE, RQUOTERAW, END.
@@ -154,7 +149,6 @@ impl<'a> Filter<'a> {
             let balanced = self.token_balances_head_context(&tt, &self.offside_stack);
             if balanced {
                 self.pop_ctxt();
-                self.paren_depth = self.paren_depth.saturating_sub(1);
                 // FCS queues an ODUMMY at the closer's position
                 // (LexFilter.fs:1712) so any offside rule that applies
                 // to the now-current head (in particular, the
