@@ -424,8 +424,8 @@ fn compare_file(file: &FileCensus, ordinal: usize, tally: &mut Tally) {
             references::handle(&mut state, params(&uri, &source, target.cursor))
         }));
         let locations = match result {
-            Ok(Some(locations)) => locations,
-            Ok(None) => {
+            Ok(Ok(locations)) => locations,
+            Ok(Err(_)) => {
                 tally.declined_targets += 1;
                 continue;
             }
