@@ -29,6 +29,7 @@ mod fcs_record_stack_bound;
 mod filtered_table;
 mod flat_tree_reference;
 mod flat_tree_scans;
+mod fsyacc_engine;
 mod fsyacc_oracle_terminals;
 mod fsyacc_tables;
 mod kind_name_totality;
