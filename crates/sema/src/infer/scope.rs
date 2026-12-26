@@ -79,6 +79,9 @@ pub(super) struct Scope {
     /// than `obj` ([`Gen::loosened`]). In FCS each is a subtype of that type, a
     /// constraint inference does not model.
     pub(super) bounded_flex: Vec<TyVid>,
+    /// Whether an equality ([`Gen::eq`]) has fixed one of
+    /// [`Self::bounded_flex`]. A decision that would is not applied.
+    pub(super) bounded_flex_fixed: bool,
 }
 
 /// Whether a closed [`Scope`]'s census entry is recorded
@@ -101,6 +104,15 @@ impl Scope {
     pub(super) fn mark_incomplete(&mut self, why: Incomplete) {
         self.complete = false;
         self.reasons.push(why);
+    }
+
+    /// End the prefix at a relation that would fix a type variable the
+    /// binding declares ([`Self::rigid_typars`]) or merge two of them. FCS
+    /// reports it there, as an error, and leaves the variable as it was, so
+    /// the relation is not applied.
+    pub(super) fn reject_rigid(&mut self) {
+        self.rigid_rejected = true;
+        self.mark_incomplete(Incomplete::RigidTypeVariable);
     }
 
     /// How many reasons the census entry holds — the mark a sub-walk's
@@ -160,6 +172,7 @@ impl<'a> Gen<'a> {
             rigid_rejected: false,
             eq_failures: 0,
             bounded_flex: Vec::new(),
+            bounded_flex_fixed: false,
         }
     }
 
