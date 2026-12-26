@@ -2192,26 +2192,31 @@ impl<'a> Resolver<'a> {
         // not a type resolution at all: a module can never BE a type, and
         // FCS errors on the annotation without reporting a symbol use
         // (sweep-caught — the walk committed the global `module DirectSub`
-        // for a bare `x: DirectSub`). Every commit below flows through this
-        // filter; such a leaf defers instead. Keyed on `entity_class` (not
-        // `is_module`) because a NON-authoritative `Module` kind is an IL
-        // heuristic FCS does not share — it imports the entity as a plain
-        // type, which the annotation genuinely binds, so that leaf keeps
+        // for a bare `x: DirectSub`). Nor is one whose leaf may be the class
+        // that a union case compiles to, where FCS has the case and no type.
+        // Every commit below flows through this filter; such a leaf defers
+        // instead. Keyed on authority because a NON-authoritative `Module` kind
+        // is an IL heuristic FCS does not share — it imports the entity as a
+        // plain type, which the annotation genuinely binds, so that leaf keeps
         // committing (codex round 7). A module as a dotted QUALIFIER is
         // untouched — only the whole path's leaf is checked.
+        let no_type = |leaf: EntityHandle| -> Option<DeclineCause> {
+            if self.assemblies.is_authoritative_module(leaf) {
+                Some(DeclineCause::AuthoritativeModuleLeaf)
+            } else if self.assemblies.may_be_a_case(leaf) {
+                Some(DeclineCause::UnionCaseLeaf)
+            } else {
+                None
+            }
+        };
         let commit =
             |reading: super::state::TypePathReading, tier: ContributorKind| -> TypePathResolution {
-                if reading.leaf.is_some_and(|leaf| {
-                    self.assemblies.entity_class(leaf) == Some(crate::SemanticClass::Module)
-                }) {
+                if let Some(cause) = reading.leaf.and_then(no_type) {
                     // The tier the walk *resolved* at, not `WholeWalk`: this
                     // reading won its tier and was then post-filtered out, so
                     // recording an exhausted walk would hide the winner moving
                     // between tiers.
-                    return TypePathResolution::Deferred(DeclineSite {
-                        cause: DeclineCause::AuthoritativeModuleLeaf,
-                        tier,
-                    });
+                    return TypePathResolution::Deferred(DeclineSite { cause, tier });
                 }
                 TypePathResolution::Assembly {
                     idx_recs: reading.idx_recs,
@@ -2316,11 +2321,9 @@ impl<'a> Resolver<'a> {
                     payload: reading,
                     tier,
                 } => match reading.leaf {
-                    // The same authority-keyed module test as `commit` (a
-                    // non-authoritative "module" is a plain type to FCS).
+                    // The same test as `commit`.
                     Some(leaf)
-                        if self.assemblies.entity_class(leaf)
-                            != Some(crate::SemanticClass::Module)
+                        if no_type(leaf).is_none()
                             && self.assemblies.entity(leaf).generic_parameters.len() == arity =>
                     {
                         TypePathResolution::Assembly {
