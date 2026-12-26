@@ -13,7 +13,8 @@ use std::sync::LazyLock;
 use proptest::prelude::*;
 use proptest::strategy::Union;
 
-const DOCUMENT: &str = include_str!("../../../../../docs/generator-protocol.md");
+/// The document.
+pub const DOCUMENT: &str = include_str!("../../../../../docs/generator-protocol.md");
 
 /// The document's grammar.
 pub static SCHEMA: LazyLock<Schema> = LazyLock::new(|| Schema::parse(DOCUMENT));

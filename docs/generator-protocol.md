@@ -28,7 +28,10 @@ included. `done` and `refuse` end the run.
   runs from the top each time, and where an answer is missing it gives `need`.
 - **The order of `answers` means nothing.** A host may list them in any.
 - **An answer is always one.** What the host cannot answer ends the run, and `step` is
-  not called to hear of it.
+  not called to hear of it: a file that the project does not declare for this output,
+  or one that does not parse.
+- **A run ends.** A `need` of nothing but what has been answered is refused, and so is
+  one after the 1024th call. A generator that needs many files asks for them together.
 
 ## Values
 
