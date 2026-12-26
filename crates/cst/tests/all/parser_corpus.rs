@@ -232,3 +232,144 @@ fn parse_fsharp_corpus() {
         &regenerate_ignored("parser_corpus"),
     );
 }
+
+/// The lex filter accounts for every significant raw token of every corpus
+/// file, by its filtered stream or by its swallowed list and never both
+/// ([`crate::common::swallowed::swallowed_partition`]), at each version whose
+/// filtered stream can differ in shape.
+#[test]
+#[ignore = "full-corpus lex filter (~1 min); run with --ignored under nix develop"]
+fn swallowed_tokens_partition_the_corpus() {
+    use borzoi_cst::language_version::LanguageVersion;
+
+    use crate::common::swallowed::swallowed_partition;
+
+    let root = corpus_root();
+    let mut files = collect_fsharp_corpus_files(&root)
+        .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
+    assert!(!files.is_empty(), "no .fs/.fsi/.fsx files under {root:?}");
+    sort_by_corpus_key(&root, &mut files);
+    let failures = par_map(files.len(), |i| {
+        let path = &files[i];
+        let src = match read_corpus_source(path) {
+            Ok(src) => src,
+            Err(err) if err.is_non_utf8() => return None,
+            Err(err) => panic!("{err}"),
+        };
+        LanguageVersion::SHAPE_REPRESENTATIVES
+            .iter()
+            .find_map(|&lang| swallowed_partition(&src, lang).err())
+            .map(|failure| format!("{}:\n{failure}", corpus_relative(&root, path)))
+    });
+    let failures: Vec<String> = failures.into_iter().flatten().collect();
+    assert!(
+        failures.is_empty(),
+        "{} corpus files break the swallowed-token partition:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// Each token the lex filter drops sits where FCS's parser reads its
+/// `*_IS_HERE`, over the corpus at the default language version: our filtered
+/// stream with the dropped tokens put back
+/// ([`crate::common::swallowed::with_swallowed`]) against FCS's parser stream
+/// ([`crate::common::parse_fcs_parser_stream`]), kind, place and span, in
+/// order. A file whose streams part is pinned in
+/// `tests/manifests/swallowed_tokens_corpus.txt` with where
+/// ([`crate::common::swallowed::parting`], counting filtered tokens): `dropped`
+/// when only the place of a dropped token differs there, and `filter` when the
+/// filtered streams themselves part, which leaves the dropped tokens after
+/// that point unchecked. FCS's side is one
+/// `tokens-lexfilter-internal-batch` request per file (about 20 ms of CPU).
+#[test]
+#[ignore = "full-corpus lex filter against FCS's parser stream; run with --ignored under nix develop"]
+fn swallowed_tokens_sit_where_fcs_reads_them_over_the_corpus() {
+    use std::collections::HashSet;
+
+    use borzoi_cst::language_version::LanguageVersion;
+    use borzoi_cst::lexfilter::filter_collect_swallowed;
+    use borzoi_cst::tokens::lex_full_trivia_at;
+
+    use crate::common::swallowed::{Parting, parting, with_swallowed};
+    use crate::common::{
+        NormalisedToken, fcs_tokens_parser_stream_batch, filtered_kind_name,
+        parse_fcs_parser_stream,
+    };
+
+    /// Whether a response is a refusal, read without its tokens: one corpus
+    /// file has nearly three million, too many for a `serde_json::Value`.
+    #[derive(serde::Deserialize)]
+    struct Envelope {
+        #[serde(rename = "Error")]
+        error: Option<serde::de::IgnoredAny>,
+    }
+
+    let root = corpus_root();
+    let mut files = collect_fsharp_corpus_files(&root)
+        .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
+    assert!(!files.is_empty(), "no .fs/.fsi/.fsx files under {root:?}");
+    sort_by_corpus_key(&root, &mut files);
+    let lang = LanguageVersion::DEFAULT;
+    let outcomes = par_map(files.len(), |i| {
+        let path = &files[i];
+        let key = corpus_relative(&root, path);
+        let src = match read_corpus_source(path) {
+            Ok(src) => src,
+            Err(err) if err.is_non_utf8() => return Some((key, "non-utf8".to_string())),
+            Err(err) => panic!("{err}"),
+        };
+        let json = fcs_tokens_parser_stream_batch(path);
+        let envelope: Envelope = serde_json::from_str(&json)
+            .unwrap_or_else(|e| panic!("malformed fcs-dump record for {key}: {e}"));
+        if envelope.error.is_some() {
+            return Some((key, "fcs-error".to_string()));
+        }
+        let fcs = parse_fcs_parser_stream(&json, &src);
+        let raw = lex_full_trivia_at(&src, &HashSet::new(), lang).tokens;
+        let (run, swallowed) = filter_collect_swallowed(&raw, lang);
+        let ours: Vec<NormalisedToken> = run
+            .tokens
+            .into_items()
+            .map(|(tok, span)| NormalisedToken {
+                kind: match tok {
+                    Ok(tok) => filtered_kind_name(&tok),
+                    Err(e) => format!("LexError({e:?})"),
+                },
+                start: span.start,
+                end: span.end,
+            })
+            .collect();
+        let ours = with_swallowed(ours, &raw, &swallowed);
+        let describe = |t: Option<&NormalisedToken>| {
+            t.map_or("<end>".to_string(), |t| format!("{}@{}", t.kind, t.start))
+        };
+        let filtered = |s: &[NormalisedToken], i: usize| {
+            s.iter()
+                .filter(|t| !t.kind.ends_with("_IS_HERE"))
+                .nth(i)
+                .cloned()
+        };
+        let line = match parting(&ours, &fcs)? {
+            Parting::Dropped { filtered, at } => format!(
+                "dropped@{filtered} ours {} fcs {}",
+                describe(ours.get(at)),
+                describe(fcs.get(at))
+            ),
+            Parting::Filtered(at) => format!(
+                "filter@{at} ours {} fcs {}",
+                describe(filtered(&ours, at).as_ref()),
+                describe(filtered(&fcs, at).as_ref())
+            ),
+        };
+        Some((key, line))
+    });
+    let entries =
+        std::iter::once(corpus_count_item(files.len())).chain(outcomes.into_iter().flatten());
+    let manifest = Manifest::from_keyed(entries).unwrap_or_else(|e| panic!("manifest entry: {e}"));
+    check_manifest(
+        "swallowed_tokens_corpus",
+        &manifest,
+        &regenerate_ignored("parser_corpus"),
+    );
+}

@@ -2,7 +2,8 @@
 //! (dummy drop, OBLOCKBEGIN passthrough, CtxtVanilla push).
 
 use super::{
-    AddBlockEnd, Context, DummyInner, Filter, Opener, Step, TokenContent, TokenTup, Virtual,
+    AddBlockEnd, Context, DummyInner, Filter, Opener, Step, SwallowedKind, TokenContent, TokenTup,
+    Virtual,
 };
 use crate::lexer::TokenKind;
 
@@ -221,7 +222,12 @@ impl<'a> Filter<'a> {
                 }
             }
             if swallowed {
-                self.last_real_end = tt.span.end;
+                let kind = if matches!(tt.token, TokenContent::Real(TokenKind::RParen)) {
+                    SwallowedKind::RParen
+                } else {
+                    SwallowedKind::RBrace
+                };
+                self.swallow(kind, &tt);
                 return Step::Restart;
             } else {
                 return Step::Emit(tt);
