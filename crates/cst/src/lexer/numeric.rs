@@ -213,7 +213,7 @@ fn digits_end(b: &[u8], i: usize, is_digit: impl Fn(u8) -> bool) -> Option<usize
 mod tests {
     use proptest::prelude::*;
 
-    use super::scan_numeric;
+    use super::{NumericKind, scan_numeric};
 
     /// The scanner [`scan_numeric`] is held to: each rule read as the whole
     /// set of ends its regular expression can reach, and the malformed
@@ -437,6 +437,120 @@ mod tests {
             .take(20)
             .collect();
         assert!(differ.is_empty(), "{}", differ.join("\n"));
+    }
+
+    /// Whether every run of `_` in `text` has a character `is_digit` holds
+    /// on both sides: `lex.fsl`'s rule that a separator stands only between
+    /// digits (`digit ((digit | separator)* digit)?` and its radix forms).
+    fn separators_between_digits(text: &str, is_digit: impl Fn(char) -> bool) -> bool {
+        let chars: Vec<char> = text.chars().collect();
+        chars.iter().enumerate().all(|(i, &c)| {
+            if c != '_' {
+                return true;
+            }
+            let left = chars[..i].iter().rev().find(|&&c| c != '_');
+            let right = chars[i + 1..].iter().find(|&&c| c != '_');
+            left.is_some_and(|&c| is_digit(c)) && right.is_some_and(|&c| is_digit(c))
+        })
+    }
+
+    /// Whether the lexeme [`scan_numeric`] reads at the start of `text`
+    /// places its separators between digits of its radix, or is the
+    /// malformed literal; `None` when it does, else what it read.
+    fn misplaced_separator(text: &str) -> Option<String> {
+        let (kind, len) = scan_numeric(text);
+        let lexeme = &text[..len];
+        let well_placed = match kind {
+            NumericKind::Malformed => true,
+            NumericKind::XInt
+            | NumericKind::XIntSuffixed
+            | NumericKind::XIeee32
+            | NumericKind::XIeee64 => {
+                let radix = match lexeme.as_bytes().get(1) {
+                    Some(b'x' | b'X') => 16,
+                    Some(b'o' | b'O') => 8,
+                    Some(b'b' | b'B') => 2,
+                    _ => panic!("{lexeme:?} lexes {kind:?} without a radix prefix"),
+                };
+                separators_between_digits(&lexeme[2..], |c| c.is_digit(radix))
+            }
+            NumericKind::Int
+            | NumericKind::IntSuffixed
+            | NumericKind::BigNum
+            | NumericKind::Decimal
+            | NumericKind::Float32
+            | NumericKind::Float64
+            | NumericKind::IntDotDot => separators_between_digits(lexeme, |c| c.is_ascii_digit()),
+        };
+        (!well_placed).then(|| format!("{text:?} lexes {kind:?} {lexeme:?}"))
+    }
+
+    /// Every suffix a numeric rule takes after its digits (`scan_numeric`'s
+    /// table).
+    const SUFFIXES: &[&str] = &[
+        "y", "uy", "s", "us", "..", "l", "u", "ul", "L", "uL", "UL", "n", "un", "f", "F", "m", "M",
+        "lf", "LF", "I", "N", "Z", "Q", "R", "G",
+    ];
+
+    /// Every lexeme [`scan_numeric`] gives a kind other than the malformed
+    /// literal places its separators between digits of its radix, so the
+    /// parser need not check where a separator stands. Over every text that
+    /// opens with a digit and continues with up to five characters of a small
+    /// alphabet, or four of a wide one that reaches every rule's separator
+    /// positions (each radix prefix and its digits, `.`, both exponent letters
+    /// and signs, and the letters of every suffix), each built in one buffer
+    /// and checked as it is built; and over literal heads of every radix and
+    /// form, with and without separators in place and out of place, each
+    /// followed by every suffix whole, with a separator before it, and with a
+    /// digit or a letter after it.
+    #[test]
+    fn only_the_malformed_literal_misplaces_a_separator() {
+        const SMALL: &[char] = &['0', '1', '_', '.', 'e', 'x', 'f', 'm', 'I', 'L', 'u'];
+        const WIDE: &[char] = &[
+            '0', '1', '7', '9', '_', '.', 'e', 'E', '+', '-', 'x', 'X', 'o', 'O', 'b', 'B', 'a',
+            'f', 'F', 'm', 'M', 'I', 'G', 'L', 'l', 'u', 'U', 'y', 's', 'n', 'N', 'Z', 'Q', 'R',
+        ];
+        const HEADS: &[&str] = &[
+            "1", "1_0", "1__0", "1_", "0x1", "0x1_f", "0x1_", "0x_1", "0o7", "0o1_7", "0b1_0",
+            "0b1_", "1.5", "1_0.0_1", "1._0", "1.0_", "1e1_0", "1e_1", "1.0e-1_1", "1.0e+_1",
+        ];
+        fn walk(text: &mut String, alphabet: &[char], depth: usize, misplaced: &mut Vec<String>) {
+            misplaced.extend(misplaced_separator(text));
+            if depth == 0 {
+                return;
+            }
+            for &c in alphabet {
+                text.push(c);
+                walk(text, alphabet, depth - 1, misplaced);
+                text.pop();
+            }
+        }
+        let mut misplaced = Vec::new();
+        for (alphabet, tail) in [(SMALL, 5), (WIDE, 4)] {
+            for head in ['0', '1', '9'] {
+                let mut text = String::from(head);
+                walk(&mut text, alphabet, tail, &mut misplaced);
+            }
+        }
+        for head in HEADS {
+            for suffix in SUFFIXES {
+                for text in [
+                    format!("{head}{suffix}"),
+                    format!("{head}_{suffix}"),
+                    format!("{head}{suffix}1"),
+                    format!("{head}{suffix}_"),
+                    format!("{head}{suffix}a"),
+                ] {
+                    misplaced.extend(misplaced_separator(&text));
+                }
+            }
+        }
+        assert!(
+            misplaced.is_empty(),
+            "{} misplaced (first 20): {:?}",
+            misplaced.len(),
+            &misplaced[..misplaced.len().min(20)]
+        );
     }
 
     proptest! {
