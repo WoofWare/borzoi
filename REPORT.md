@@ -251,5 +251,6 @@ The other grids' base files were reverted.
 | `cargo test -p borzoi-cst -p borzoi-print -p borzoi-sema` | cst lib 1349, all 4173 (70 ignored); print 55 + 5; sema lib 370, all 1923 (40 ignored) |
 | `bash tools/ci/corpus-sweeps.sh cst sema` | all 21 steps ok |
 
-Not re-run in round 2: `cargo test -p borzoi` (it passed on `399ddfc`; the
+Not re-run in round 2: `cargo test -p borzoi` (it passed on `212226d`, which
+`399ddfc` amended with one manifest line; the
 rebase changed only tests and 1054's code underneath).
