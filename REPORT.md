@@ -230,3 +230,72 @@ After the second rebase onto `5041286` (#2123, which reads source checksums from
   (operator spellings only, and the `****` placeholder).
 - The grid's "clean input is exact" exemption is by text match on the two
   recorded spellings (`is_recorded_divergence`).
+
+## Round 2: the review of `1839e6f` (the coordinator's copy of `6393b68`)
+
+The branch is now `1839e6f` plus **`0c509c7`**, which fixes the review's
+findings 3 and 4. I force-pushed the branch from `6393b68` to `0c509c7` with a
+lease. I left findings 1 and 2 alone in the parser, as the coordinator asked,
+because `main` already does the same thing with `(+)`.
+
+### Findings 1 and 2: the same as `(+)` on `main`
+
+Our parser, CST nodes for `b`:
+
+| source | `main` | this branch |
+|---|---|---|
+| `module M⏎type T() = static member (<@ @>) (a: T)⏎let b = 2` | `LET_DECL` in the module (the name is an error there) | `MEMBER_LET_BINDINGS` inside `T` |
+| `module M⏎type T() = static member (+) (a: T)⏎let b = 2` | `MEMBER_LET_BINDINGS` inside `T` | the same |
+| `module M⏎let inline f< ^t when ^t : (static member (<@@ @@>) =⏎let b = 2` | its own `LET_DECL` | nested `LET_OR_USE_EXPR` |
+| `module M⏎let inline f< ^t when ^t : (static member (+) =⏎let b = 2` | nested `LET_OR_USE_EXPR` | the same |
+
+Reading the quotation pair as a name makes these sources reach the gap that
+ordinary operator names already have on `main`. Per the coordinator, they wait
+for the parser tables (with #6 and #1394). The `main` rows come from
+`origin/main` at `5041286`, and the branch rows from `6393b68` (the same tree
+as `1839e6f`), each printed by a throwaway example binary in its own worktree
+and build directory.
+
+### Finding 3: the name check compared the decoder with itself; fixed
+
+- `CensusUse::logical_name()` exposes the census's
+  `Identity.LogicalName` (FCS's `m.LogicalName`).
+- The sweep now compares the decoded name with it. A missing logical name
+  counts as a violation.
+- The full sweep then failed 400+ times where FCS recovers a broken operator
+  member as a property, whose logical name is `get_op_…` or `set_op_…`. So
+  the check also accepts the decoded name with an accessor prefix
+  (`ACCESSOR_PREFIXES`); the comparison is still exact.
+- The `****` exemption stays.
+- **Mutation:** with the old whitespace-joining decoder put back, the
+  sampled sweep now fails on the look-alike seed through the name check
+  itself ("the use `<@@>` … reads as `op_Quotation`"), as well as on the
+  mismatched seed. Restored.
+- **Full sweep:** 3 passed.
+
+### Finding 4: cuts at spaces missed `(<@@ @@>`; fixed
+
+- `declarations` cuts after every token `borzoi_cst::lexer::lex` reads in the
+  spelling.
+- The test asserts that every spelling is cut before its `)` in every
+  place. That assertion fails on the old generator ("no cell cuts
+  `(<@ @>)` before its `)`") and passes on the new one.
+- I regenerated the base over `main`. Only its revision line moved.
+- The grid's manifest didn't move either: the new cells lose nothing, on the
+  branch or on `main`.
+
+### Commands (round 2)
+
+| command | result |
+|---|---|
+| example binary over `main` and `6393b68`, the four sources above | the table |
+| `tools/cst-grid-base.sh` (from the 1057 worktree, `CARGO_TARGET_DIR=target/grid-base`) | the new grid's base: only its revision line moved; the other seven base files reverted |
+| `BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-cst --test all -- parser_diff_quotation_op_name_grid::` | ok, manifest unchanged |
+| the same with the old generator and the new assertion | FAILED (the mutation) |
+| `cargo test -p borzoi-sema --test all infer_extension_damage_sweep::` | ok; with the old decoder: FAILED (the mutation) |
+| `… infer_extension_damage_sweep:: -- --include-ignored` | first run FAILED on `get_`/`set_` accessors; after the fix, 3 passed |
+| `cargo fmt --check`; workspace clippy; `cargo clippy -p borzoi-sema --lib`; `cargo doc` (-D warnings) on sema and cst | clean |
+
+Not re-run for round 2: the whole cst and sema suites and the corpus sweeps.
+The round changes only the two test groups above and adds one accessor to
+sema's test `common`.
