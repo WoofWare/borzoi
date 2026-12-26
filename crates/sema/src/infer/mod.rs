@@ -490,11 +490,12 @@ use borzoi_assembly::{
 };
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{
-    AppExpr, AstNode, AttributeList, Binding, ConstExpr, DotGetExpr, Expr, FunExpr, IfThenElseExpr,
-    ImplFile, LetDecl, LetOrUseExpr, LongIdent, LongIdentExpr, LongIdentPat, MatchExpr, MemberDefn,
-    ModuleOrNamespace, ModuleOrNamespaceKind, NamedPat, NestedModuleDecl, ParenPat, Pat,
-    RecordRepr, RecordReprItem, SequentialExpr, SyntaxKind, SyntaxNode, SyntaxToken, TupleSegment,
-    Type, TypeDefn, TypeDefnRepr, UnionRepr, VarType,
+    AppExpr, AstNode, AttributeList, Binding, ConstExpr, DotGetExpr, ExceptionDefnDecl, Expr,
+    FunExpr, IfThenElseExpr, ImplFile, LetDecl, LetOrUseExpr, LongIdent, LongIdentExpr,
+    LongIdentPat, MatchExpr, MemberDefn, ModuleOrNamespace, ModuleOrNamespaceKind, NamedPat,
+    NestedModuleDecl, ParenPat, Pat, RecordRepr, RecordReprItem, SequentialExpr, SyntaxKind,
+    SyntaxNode, SyntaxToken, TupleExpr, TupleSegment, Type, TypeDefn, TypeDefnRepr, UnionRepr,
+    VarType,
 };
 
 use crate::assembly_env::{AssemblyEnv, EntityHandle, MemberIndex};
@@ -921,6 +922,9 @@ pub enum Incomplete {
     /// its domain: FCS reports it and checks nothing further inside the
     /// lambda.
     LambdaParameterMismatch,
+    /// A union case or an `exception` constructor applied to a tuple of the
+    /// wrong number of fields, or to one that may be given by name.
+    CaseArgument,
     /// A `while` loop: its `unit` type is not modelled.
     While,
     /// An `if` without a final `else`, whose result is `unit`.

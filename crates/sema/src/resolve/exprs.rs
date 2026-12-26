@@ -3,8 +3,8 @@
 use crate::FcsRange as _;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{
-    AppExpr, AstNode, Expr, InterpStringPart, MatchClause, Pat, RecordExprItem, SyntaxToken,
-    TypeAppExpr,
+    AppExpr, AstNode, Expr, InterpStringPart, LongIdentExpr, MatchClause, Pat, RecordExprItem,
+    SyntaxToken, TypeAppExpr,
 };
 
 use crate::binders::{BinderRole, PatternName, pattern_names};
@@ -1572,15 +1572,67 @@ pub(crate) fn named_arg_shape(el: &Expr) -> Option<(Option<Expr>, Option<Expr>)>
     Some((op_app.arg(), outer.arg()))
 }
 
+/// Whether FCS may read the element `el` of a union case's argument as a field
+/// given by name (`TryGetNamedArg`): `=` applied to a single name.
+///
+/// FCS compares the applied name with `op_Equality` and asks nothing of how it is
+/// written, so `op_Equality x e` and `(=) x e` name the field `x` as `x = e` does.
+/// This answers `false` only where the shape is certainly another: where nothing
+/// is applied to two arguments, the first is no single name, or what is applied
+/// is no name, a dotted one, or one written as a single token that is not the
+/// operator's.
+pub(crate) fn may_name_a_field(el: &Expr) -> bool {
+    let Expr::App(outer) = el else {
+        return false;
+    };
+    let Some(Expr::App(inner)) = outer.func() else {
+        return false;
+    };
+    let named = match inner.arg() {
+        Some(Expr::Ident(_)) | None => true,
+        Some(Expr::LongIdent(path)) => !is_dotted(&path),
+        Some(_) => false,
+    };
+    let equals = match inner.func() {
+        Some(op @ Expr::Ident(_)) => may_be_equals(&op),
+        Some(Expr::LongIdent(path)) if is_dotted(&path) => false,
+        Some(op @ Expr::LongIdent(_)) => may_be_equals(&op),
+        Some(_) => false,
+        None => true,
+    };
+    named && equals
+}
+
+/// Whether `path` is of more than one name.
+fn is_dotted(path: &LongIdentExpr) -> bool {
+    path.long_ident()
+        .is_some_and(|path| path.idents().nth(1).is_some())
+}
+
+/// Whether the name `op` may be `op_Equality`: it is written as `=`, as itself,
+/// or as anything but one token.
+fn may_be_equals(op: &Expr) -> bool {
+    match sole_token(op) {
+        Some(t) => t.text() == "=" || id_text(&t) == "op_Equality",
+        None => true,
+    }
+}
+
 /// Whether `op` is the operator `=`: its one token, whatever comments and
 /// whitespace stand around it.
 fn is_equals(op: &Expr) -> bool {
-    let mut tokens = op
+    sole_token(op).is_some_and(|t| t.text() == "=")
+}
+
+/// The one token `e` is written as, besides trivia.
+fn sole_token(e: &Expr) -> Option<SyntaxToken> {
+    let mut tokens = e
         .syntax()
         .descendants_with_tokens()
         .filter_map(|el| el.into_token())
         .filter(|t| !t.kind().is_trivia());
-    tokens.next().is_some_and(|t| t.text() == "=") && tokens.next().is_none()
+    let sole = tokens.next()?;
+    tokens.next().is_none().then_some(sole)
 }
 
 /// What an application applies, as far as F#'s reading of an `x = y`
