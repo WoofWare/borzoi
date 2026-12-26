@@ -35,6 +35,17 @@ fn is_simple_param_element(p: &Pat) -> bool {
     }
 }
 
+/// How many elements FCS gives the tuple `t`: one more than its commas, with an
+/// error element where a trailing or doubled comma has none.
+pub(super) fn tuple_width(t: &TupleExpr) -> usize {
+    let commas = t
+        .syntax()
+        .children_with_tokens()
+        .filter(|c| c.kind() == SyntaxKind::COMMA_TOK)
+        .count();
+    commas + 1
+}
+
 /// Whether the named patterns anywhere in `pats` bind some name twice.
 pub(super) fn binds_a_name_twice(pats: &[Pat]) -> bool {
     let mut seen = HashSet::default();

@@ -43,6 +43,9 @@ pub(super) struct FileFacts<'a> {
     /// Every case of the file's own unions, typed or not, that has an item
     /// ([`Self::own_case_at`]; a headerless file's cases have none).
     pub(super) own_union_cases: HashSet<ItemId>,
+    /// How many fields each `exception` constructor the file declares has, by
+    /// the range of its name; `None` for one that abbreviates another.
+    exception_fields: HashMap<TextRange, Option<usize>>,
     /// The project's unions and records inference knows of, by path, each
     /// with its arities: this file's ([`Self::project_cases`],
     /// [`Self::project_records`]) and those earlier files published. F#
@@ -94,6 +97,7 @@ impl<'a> FileFacts<'a> {
             published_constructor_names: HashMap::default(),
             project_records: HashMap::default(),
             own_union_cases: HashSet::default(),
+            exception_fields: exception_fields(file),
             sealed_project_types: HashMap::default(),
             rejected_defs: HashSet::default(),
             rejecting_modules: HashSet::default(),
@@ -436,6 +440,14 @@ impl<'a> FileFacts<'a> {
         }
     }
 
+    /// Whether the resolver reads an `exception` constructor this file declares
+    /// at `at`, and then how many fields it has, where that is known.
+    pub(super) fn exception_fields_at(&self, at: TextRange) -> Option<Option<usize>> {
+        let def = self.resolved.def(self.def_at(at)?);
+        (def.kind == DefKind::ExceptionCase)
+            .then(|| self.exception_fields.get(&def.range).copied().flatten())
+    }
+
     /// Whether the resolver reads a case at `at` whose fields FCS eta-expands
     /// when it is used unapplied (`List.map Some`): FCS's node at the case's
     /// range is then the case built inside the expansion, the union, never
@@ -450,4 +462,17 @@ impl<'a> FileFacts<'a> {
     pub(super) fn node_span(&self, node: &SyntaxNode) -> TextRange {
         self.spans.borrow_mut().span(node)
     }
+}
+
+/// [`FileFacts::exception_fields`] of `file`.
+fn exception_fields(file: &ImplFile) -> HashMap<TextRange, Option<usize>> {
+    file.syntax()
+        .descendants_of::<ExceptionDefnDecl>()
+        .filter_map(|exn| {
+            let case = exn.union_case()?;
+            let fields = (exn.abbrev_path().is_none() && case.full_type().is_none())
+                .then(|| case.fields().count());
+            Some((case.ident()?.fcs_range(), fields))
+        })
+        .collect()
 }
