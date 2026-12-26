@@ -33,7 +33,9 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
-use borzoi_msbuild::observed::{self as msbuild_observed, Observer};
+use borzoi_msbuild::observed::{
+    self as msbuild_observed, FileStamp, Observer, OpenedFile, WholeRead,
+};
 
 use super::VersionDirs;
 use crate::observed::{Calls, Directory, HostDisk, stamp_of};
@@ -81,14 +83,17 @@ pub struct PackageDirs {
 /// What an env build read through handles on package versions' directories.
 #[derive(Debug, Default)]
 pub struct ReadThrough {
-    /// The DLLs some read of was made so.
+    /// The DLLs some read of was made so, or served from the assembly cache in
+    /// the place of one.
     dlls: HashSet<OsString>,
     /// The DLLs of a package version some read of was not. The build's list can
     /// name one twice (a framework package the assets file names as a package
     /// too), and one read of it say nothing of the other.
     by_path: HashSet<OsString>,
-    /// What that cost beyond the opens of the DLLs read, which their observer
-    /// counts.
+    /// Those of `dlls` that the assembly cache served.
+    served: HashSet<OsString>,
+    /// What that cost beyond the opens of the DLLs read whole, which their
+    /// observer counts.
     pub(super) calls: Calls,
 }
 
@@ -98,10 +103,16 @@ impl ReadThrough {
         self.dlls.contains(dll.as_os_str()) && !self.by_path.contains(dll.as_os_str())
     }
 
+    /// Whether the assembly cache served `dll` in the place of some read of it.
+    pub(super) fn served(&self, dll: &Path) -> bool {
+        self.served.contains(dll.as_os_str())
+    }
+
     /// Another thread's reads, or another part of the list's, as this one's.
     pub fn absorb(&mut self, other: ReadThrough) {
         self.dlls.extend(other.dlls);
         self.by_path.extend(other.by_path);
+        self.served.extend(other.served);
         self.calls += other.calls;
     }
 }
@@ -204,34 +215,73 @@ pub struct PackageReader<'d> {
     through: ReadThrough,
 }
 
-impl PackageReader<'_> {
-    /// `dll` read relative to a handle on its version's directory, recorded in
-    /// `observer` as a read of its path, if that directory is the one seen
-    /// before the reads and `dll` leads to the file read: its bytes and their
-    /// digest. `None`, recording nothing, where either is not so or `dll` is in
-    /// no such version.
-    pub fn read(&mut self, dll: &Path, observer: &Observer) -> Option<(Vec<u8>, u128)> {
-        let dirs = self.dirs;
-        let (at, below) = dirs.dlls.get(dll.as_os_str())?;
-        let read = self.read_below(*at, below, dll, observer);
-        let reads = if read.is_some() {
-            &mut self.through.dlls
+/// A DLL opened through a handle on its version's directory
+/// ([`PackageReader::open`]), of which nothing is recorded yet.
+#[derive(Debug)]
+pub struct OpenedDll<'r, 'o> {
+    file: OpenedFile<'o>,
+    dll: &'o Path,
+    through: &'r mut ReadThrough,
+}
+
+impl OpenedDll<'_, '_> {
+    /// The stamp of the file opened, which its path led to once it was open.
+    pub fn stamp(&self) -> &FileStamp {
+        self.file.stamp()
+    }
+
+    /// The DLL read whole, recorded as a read of its path. `None`, recording
+    /// nothing, where it cannot be: what is then read is the file at its path.
+    pub fn read(self) -> Option<WholeRead> {
+        let read = self.file.read();
+        if read.is_some() {
+            // Counted by the observer, which has recorded the read.
+            self.through.calls.opens -= 1;
+            self.through.dlls.insert(self.dll.as_os_str().to_owned());
         } else {
-            &mut self.through.by_path
-        };
-        reads.insert(dll.as_os_str().to_owned());
+            self.through.by_path.insert(self.dll.as_os_str().to_owned());
+        }
         read
     }
 
-    /// [`Self::read`] of `dll`, which lies at `below` in the directory of the
-    /// version at `at`.
-    fn read_below(
+    /// The DLL served from a cache of what a read of it computed, of bytes
+    /// whose digest is `digest`: recorded as that read.
+    pub fn record_cached_read(self, digest: u128) {
+        self.file.record_cached_read(digest);
+        self.through.dlls.insert(self.dll.as_os_str().to_owned());
+        self.through.served.insert(self.dll.as_os_str().to_owned());
+    }
+}
+
+impl PackageReader<'_> {
+    /// `dll` opened relative to a handle on its version's directory, to be
+    /// recorded in `observer` as a read of its path, if that directory is the
+    /// one seen before the reads and `dll` leads to the file opened. `None`
+    /// where either is not so or `dll` is in no such version.
+    pub fn open<'o>(&mut self, dll: &'o Path, observer: &'o Observer) -> Option<OpenedDll<'_, 'o>> {
+        let dirs = self.dirs;
+        let (at, below) = dirs.dlls.get(dll.as_os_str())?;
+        let file = self
+            .open_below(*at, below, dll)
+            .and_then(|opened| msbuild_observed::opened_for_cache(observer, dll, opened));
+        let through = &mut self.through;
+        match file {
+            Some(file) => Some(OpenedDll { file, dll, through }),
+            None => {
+                through.by_path.insert(dll.as_os_str().to_owned());
+                None
+            }
+        }
+    }
+
+    /// The file [`Self::open`] opens for `dll`, which lies at `below` in the
+    /// directory of the version at `at`, with its metadata.
+    fn open_below(
         &mut self,
         at: usize,
         below: &Path,
         dll: &Path,
-        observer: &Observer,
-    ) -> Option<(Vec<u8>, u128)> {
+    ) -> Option<(std::fs::File, std::fs::Metadata)> {
         let (path, committed) = &self.dirs.versions[at];
         let committed = committed.as_ref()?;
         let calls = &mut self.through.calls;
@@ -251,10 +301,14 @@ impl PackageReader<'_> {
             self.held = None;
             return None;
         }
-        let read = msbuild_observed::read_opened_digest(observer, dll, (file, meta))?;
-        // Counted by `observer`, which has recorded the read.
-        calls.opens -= 1;
-        Some(read)
+        Some((file, meta))
+    }
+
+    /// [`Self::open`], and [`OpenedDll::read`]: its bytes and their digest.
+    #[cfg(test)]
+    fn read(&mut self, dll: &Path, observer: &Observer) -> Option<(Vec<u8>, u128)> {
+        let read = self.open(dll, observer)?.read()?;
+        Some((read.bytes, read.digest))
     }
 
     /// Which DLLs were read so.

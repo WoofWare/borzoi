@@ -21,6 +21,8 @@ pub(crate) enum BuildPoint<'a> {
     DirectoryOpened,
     /// The DLL at this index of the build's list, at this path, is read next.
     BeforeRead(usize, &'a Path),
+    /// The DLL at this path has just been served from the assembly cache.
+    Served(&'a Path),
     /// Every DLL is read, and no check of what was read is made.
     ContentsRead,
 }
