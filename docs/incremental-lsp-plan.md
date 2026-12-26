@@ -5421,18 +5421,23 @@ Oracle:
   swapped for others, by a rename or a link at the version, its id or the
   package folder, at every set of up to two points (three in a `deep_` twin
   the sweeps run) before, between and after its reads and between the next two
-  generations. Each is run with no assembly cache, with one filled from the
-  packages as they stand and with one filled from the others, every DLL of one
-  size and modification time, and the verdicts are the same in all three; and
-  what the build records of each DLL is the read of what stood at its path. The
-  env each later generation serves is held to a fresh server's; the cells where it is not are named in
-  `tests/manifests/package_swaps.txt` with their issue (#1800).
+  generations. Beside a swap, a version's extraction is finished in place, or
+  the same directory is reached by a way so long that the kernel resolves all
+  that is in it but the DLLs. Each is run with no assembly cache, with one filled
+  from the packages as they stand and with one filled from the others, every DLL
+  of one size and modification time, and the verdicts are the same in all three;
+  and what the build records of each DLL is the read of what stood at its path.
+  The env each later generation serves is held to a fresh server's. Every cell's
+  verdict is in `tests/manifests/package_swaps.txt`, a wrong one with the issue of
+  its defect: a package folder inside an SDK (#1771), a folder spelt with a `..`
+  after a link (#1798), the reads that list a framework package's DLLs (#1800),
+  a longer way to a package or to the dotnet root (#1951). A cell wrong for no
+  such reason fails.
   The env a build returns is held to less: each DLL is the one that stood at
-  its path when it was read. Every cell of ordinary packages is served
-  rightly, those with a swap between a directory's opening and what is read of
-  it included; the cells pinned wrong are of a framework package, whose DLLs
-  the resolution lists. A swap while the resolution lists them is no point of
-  the grader's, and can leave a wrong list however the package is named (#1800).
+  its path when it was read. Every swap of ordinary packages is served rightly,
+  one between a directory's opening and what is read of it included. A swap while
+  the resolution lists a framework package's DLLs is no point of the grader's, and
+  can leave a wrong list however the package is named (#1800).
   Files, packages and versions made around a package,
   and its ancestors moved away and back, cost no trust; a file made in the
   version's directory costs that version's, and no other's. A pack's
@@ -5450,9 +5455,13 @@ Oracle:
   through a handle gives the bytes and records the stamp that a read of the path
   does, or is refused; a path with a `..` is refused and an ordinary spelling is
   not. Over those and seven kinds of commit marker (behind a link or a chain,
-  behind a long target, missing, a directory, racy), the contents trusted are
-  ones the partition alone trusts, and each check it makes is made or implied.
-  Each DLL opened through a handle, served from the cache instead, is recorded
+  behind a long target, missing, a directory, racy), a DLL's contents are trusted
+  only if the version it lies in is committed, and are where an ordinary spelling
+  has the marker in reach. Which version that is, is read off the DLL's bytes, not
+  worked out from the path. What becomes of the listing of its directory, as a
+  resolution reads it, is in `tests/manifests/package_listing_spellings.txt`: it
+  is trusted wrongly where a `..` leads elsewhere by name (#1798), and where the
+  marker is a directory (#2151). Each DLL opened through a handle, served from the cache instead, is recorded
   as the same read.
 - `semantic::commit_marker_tests`: an env build's seam on the host file
   system, two package versions, each marker removed, rewritten, put back

@@ -1,0 +1,843 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib package_dirs::spelling_tests
+by name, 1.0.0-rc backslash-separator, marker directory	none
+by name, 1.0.0-rc backslash-separator, marker file	none
+by name, 1.0.0-rc backslash-separator, marker links-1	none
+by name, 1.0.0-rc backslash-separator, marker links-25	none
+by name, 1.0.0-rc backslash-separator, marker long-link	none
+by name, 1.0.0-rc backslash-separator, marker missing	none
+by name, 1.0.0-rc backslash-separator, marker racy	none
+by name, 1.0.0-rc curdir, marker directory	wrongly trusted (#2151)
+by name, 1.0.0-rc curdir, marker file	none, trusted
+by name, 1.0.0-rc curdir, marker links-1	trusted
+by name, 1.0.0-rc curdir, marker links-25	confirmed, trusted
+by name, 1.0.0-rc curdir, marker long-link	trusted
+by name, 1.0.0-rc curdir, marker missing	confirmed
+by name, 1.0.0-rc curdir, marker racy	confirmed
+by name, 1.0.0-rc dotdot, marker directory	none, wrongly trusted (#2151)
+by name, 1.0.0-rc dotdot, marker file	none, trusted
+by name, 1.0.0-rc dotdot, marker links-1	none, trusted
+by name, 1.0.0-rc dotdot, marker links-25	none, confirmed, trusted
+by name, 1.0.0-rc dotdot, marker long-link	none, trusted
+by name, 1.0.0-rc dotdot, marker missing	none, confirmed
+by name, 1.0.0-rc dotdot, marker racy	none, confirmed
+by name, 1.0.0-rc dotdot-through-link, marker directory	wrongly trusted (#1798)
+by name, 1.0.0-rc dotdot-through-link, marker file	none, wrongly trusted (#1798)
+by name, 1.0.0-rc dotdot-through-link, marker links-1	wrongly trusted (#1798)
+by name, 1.0.0-rc dotdot-through-link, marker links-25	confirmed, wrongly trusted (#1798)
+by name, 1.0.0-rc dotdot-through-link, marker long-link	wrongly trusted (#1798)
+by name, 1.0.0-rc dotdot-through-link, marker missing	confirmed
+by name, 1.0.0-rc dotdot-through-link, marker racy	confirmed
+by name, 1.0.0-rc dotdot-through-missing, marker directory	none
+by name, 1.0.0-rc dotdot-through-missing, marker file	none
+by name, 1.0.0-rc dotdot-through-missing, marker links-1	none
+by name, 1.0.0-rc dotdot-through-missing, marker links-25	none
+by name, 1.0.0-rc dotdot-through-missing, marker long-link	none
+by name, 1.0.0-rc dotdot-through-missing, marker missing	none
+by name, 1.0.0-rc dotdot-through-missing, marker racy	none
+by name, 1.0.0-rc doubled-separator, marker directory	wrongly trusted (#2151)
+by name, 1.0.0-rc doubled-separator, marker file	none, trusted
+by name, 1.0.0-rc doubled-separator, marker links-1	trusted
+by name, 1.0.0-rc doubled-separator, marker links-25	confirmed, trusted
+by name, 1.0.0-rc doubled-separator, marker long-link	trusted
+by name, 1.0.0-rc doubled-separator, marker missing	confirmed
+by name, 1.0.0-rc doubled-separator, marker racy	confirmed
+by name, 1.0.0-rc escaped-separator, marker directory	none
+by name, 1.0.0-rc escaped-separator, marker file	none
+by name, 1.0.0-rc escaped-separator, marker links-1	none
+by name, 1.0.0-rc escaped-separator, marker links-25	none
+by name, 1.0.0-rc escaped-separator, marker long-link	none
+by name, 1.0.0-rc escaped-separator, marker missing	none
+by name, 1.0.0-rc escaped-separator, marker racy	none
+by name, 1.0.0-rc long-path, marker directory	none
+by name, 1.0.0-rc long-path, marker file	none
+by name, 1.0.0-rc long-path, marker links-1	none
+by name, 1.0.0-rc long-path, marker links-25	none
+by name, 1.0.0-rc long-path, marker long-link	none
+by name, 1.0.0-rc long-path, marker missing	none
+by name, 1.0.0-rc long-path, marker racy	none
+by name, 1.0.0-rc parent-escape, marker directory	none
+by name, 1.0.0-rc parent-escape, marker file	none
+by name, 1.0.0-rc parent-escape, marker links-1	none
+by name, 1.0.0-rc parent-escape, marker links-25	none
+by name, 1.0.0-rc parent-escape, marker long-link	none
+by name, 1.0.0-rc parent-escape, marker missing	none
+by name, 1.0.0-rc parent-escape, marker racy	none
+by name, 1.0.0-rc plain, marker directory	wrongly trusted (#2151)
+by name, 1.0.0-rc plain, marker file	none, trusted
+by name, 1.0.0-rc plain, marker links-1	trusted
+by name, 1.0.0-rc plain, marker links-25	confirmed, trusted
+by name, 1.0.0-rc plain, marker long-link	trusted
+by name, 1.0.0-rc plain, marker missing	confirmed
+by name, 1.0.0-rc plain, marker racy	confirmed
+by name, 1.0.0-rc relative, marker directory	none
+by name, 1.0.0-rc relative, marker file	none
+by name, 1.0.0-rc relative, marker links-1	none
+by name, 1.0.0-rc relative, marker links-25	none
+by name, 1.0.0-rc relative, marker long-link	none
+by name, 1.0.0-rc relative, marker missing	none
+by name, 1.0.0-rc relative, marker racy	none
+by name, 1.0.0-rc rooted, marker directory	none
+by name, 1.0.0-rc rooted, marker file	none
+by name, 1.0.0-rc rooted, marker links-1	none
+by name, 1.0.0-rc rooted, marker links-25	none
+by name, 1.0.0-rc rooted, marker long-link	none
+by name, 1.0.0-rc rooted, marker missing	none
+by name, 1.0.0-rc rooted, marker racy	none
+by name, 1.0.0-rc through-link, marker directory	confirmed
+by name, 1.0.0-rc through-link, marker file	none, confirmed
+by name, 1.0.0-rc through-link, marker links-1	confirmed
+by name, 1.0.0-rc through-link, marker links-25	confirmed
+by name, 1.0.0-rc through-link, marker long-link	confirmed
+by name, 1.0.0-rc through-link, marker missing	confirmed
+by name, 1.0.0-rc through-link, marker racy	confirmed
+by name, 1.0.0-rc trailing-separator, marker directory	wrongly trusted (#2151)
+by name, 1.0.0-rc trailing-separator, marker file	none, trusted
+by name, 1.0.0-rc trailing-separator, marker links-1	trusted
+by name, 1.0.0-rc trailing-separator, marker links-25	confirmed, trusted
+by name, 1.0.0-rc trailing-separator, marker long-link	trusted
+by name, 1.0.0-rc trailing-separator, marker missing	confirmed
+by name, 1.0.0-rc trailing-separator, marker racy	confirmed
+by name, 1.0.0-rc windows-root, marker directory	none
+by name, 1.0.0-rc windows-root, marker file	none
+by name, 1.0.0-rc windows-root, marker links-1	none
+by name, 1.0.0-rc windows-root, marker links-25	none
+by name, 1.0.0-rc windows-root, marker long-link	none
+by name, 1.0.0-rc windows-root, marker missing	none
+by name, 1.0.0-rc windows-root, marker racy	none
+by name, foo backslash-separator, marker directory	none
+by name, foo backslash-separator, marker file	none
+by name, foo backslash-separator, marker links-1	none
+by name, foo backslash-separator, marker links-25	none
+by name, foo backslash-separator, marker long-link	none
+by name, foo backslash-separator, marker missing	none
+by name, foo backslash-separator, marker racy	none
+by name, foo curdir, marker directory	wrongly trusted (#2151)
+by name, foo curdir, marker file	none, trusted
+by name, foo curdir, marker links-1	trusted
+by name, foo curdir, marker links-25	confirmed, trusted
+by name, foo curdir, marker long-link	trusted
+by name, foo curdir, marker missing	confirmed
+by name, foo curdir, marker racy	confirmed
+by name, foo dotdot, marker directory	none, wrongly trusted (#2151)
+by name, foo dotdot, marker file	none, trusted
+by name, foo dotdot, marker links-1	none, trusted
+by name, foo dotdot, marker links-25	none, confirmed, trusted
+by name, foo dotdot, marker long-link	none, trusted
+by name, foo dotdot, marker missing	none, confirmed
+by name, foo dotdot, marker racy	none, confirmed
+by name, foo dotdot-through-link, marker directory	trusted
+by name, foo dotdot-through-link, marker file	none, confirmed, trusted
+by name, foo dotdot-through-link, marker links-1	trusted
+by name, foo dotdot-through-link, marker links-25	confirmed, trusted
+by name, foo dotdot-through-link, marker long-link	trusted
+by name, foo dotdot-through-link, marker missing	confirmed
+by name, foo dotdot-through-link, marker racy	confirmed
+by name, foo dotdot-through-missing, marker directory	none
+by name, foo dotdot-through-missing, marker file	none
+by name, foo dotdot-through-missing, marker links-1	none
+by name, foo dotdot-through-missing, marker links-25	none
+by name, foo dotdot-through-missing, marker long-link	none
+by name, foo dotdot-through-missing, marker missing	none
+by name, foo dotdot-through-missing, marker racy	none
+by name, foo doubled-separator, marker directory	wrongly trusted (#2151)
+by name, foo doubled-separator, marker file	none, trusted
+by name, foo doubled-separator, marker links-1	trusted
+by name, foo doubled-separator, marker links-25	confirmed, trusted
+by name, foo doubled-separator, marker long-link	trusted
+by name, foo doubled-separator, marker missing	confirmed
+by name, foo doubled-separator, marker racy	confirmed
+by name, foo escaped-separator, marker directory	none
+by name, foo escaped-separator, marker file	none
+by name, foo escaped-separator, marker links-1	none
+by name, foo escaped-separator, marker links-25	none
+by name, foo escaped-separator, marker long-link	none
+by name, foo escaped-separator, marker missing	none
+by name, foo escaped-separator, marker racy	none
+by name, foo long-path, marker directory	none
+by name, foo long-path, marker file	none
+by name, foo long-path, marker links-1	none
+by name, foo long-path, marker links-25	none
+by name, foo long-path, marker long-link	none
+by name, foo long-path, marker missing	none
+by name, foo long-path, marker racy	none
+by name, foo parent-escape, marker directory	none
+by name, foo parent-escape, marker file	none
+by name, foo parent-escape, marker links-1	none
+by name, foo parent-escape, marker links-25	none
+by name, foo parent-escape, marker long-link	none
+by name, foo parent-escape, marker missing	none
+by name, foo parent-escape, marker racy	none
+by name, foo plain, marker directory	wrongly trusted (#2151)
+by name, foo plain, marker file	none, trusted
+by name, foo plain, marker links-1	trusted
+by name, foo plain, marker links-25	confirmed, trusted
+by name, foo plain, marker long-link	trusted
+by name, foo plain, marker missing	confirmed
+by name, foo plain, marker racy	confirmed
+by name, foo relative, marker directory	none
+by name, foo relative, marker file	none
+by name, foo relative, marker links-1	none
+by name, foo relative, marker links-25	none
+by name, foo relative, marker long-link	none
+by name, foo relative, marker missing	none
+by name, foo relative, marker racy	none
+by name, foo rooted, marker directory	none
+by name, foo rooted, marker file	none
+by name, foo rooted, marker links-1	none
+by name, foo rooted, marker links-25	none
+by name, foo rooted, marker long-link	none
+by name, foo rooted, marker missing	none
+by name, foo rooted, marker racy	none
+by name, foo through-link, marker directory	wrongly trusted (#2151)
+by name, foo through-link, marker file	none, trusted
+by name, foo through-link, marker links-1	trusted
+by name, foo through-link, marker links-25	confirmed, trusted
+by name, foo through-link, marker long-link	trusted
+by name, foo through-link, marker missing	confirmed
+by name, foo through-link, marker racy	confirmed
+by name, foo trailing-separator, marker directory	wrongly trusted (#2151)
+by name, foo trailing-separator, marker file	none, trusted
+by name, foo trailing-separator, marker links-1	trusted
+by name, foo trailing-separator, marker links-25	confirmed, trusted
+by name, foo trailing-separator, marker long-link	trusted
+by name, foo trailing-separator, marker missing	confirmed
+by name, foo trailing-separator, marker racy	confirmed
+by name, foo windows-root, marker directory	none
+by name, foo windows-root, marker file	none
+by name, foo windows-root, marker links-1	none
+by name, foo windows-root, marker links-25	none
+by name, foo windows-root, marker long-link	none
+by name, foo windows-root, marker missing	none
+by name, foo windows-root, marker racy	none
+by name, lib backslash-separator, marker directory	confirmed, wrongly trusted (#2151)
+by name, lib backslash-separator, marker file	none, confirmed, trusted
+by name, lib backslash-separator, marker links-1	confirmed, trusted
+by name, lib backslash-separator, marker links-25	confirmed, trusted
+by name, lib backslash-separator, marker long-link	confirmed, trusted
+by name, lib backslash-separator, marker missing	confirmed
+by name, lib backslash-separator, marker racy	confirmed
+by name, lib curdir, marker directory	wrongly trusted (#2151)
+by name, lib curdir, marker file	none, trusted
+by name, lib curdir, marker links-1	trusted
+by name, lib curdir, marker links-25	confirmed, trusted
+by name, lib curdir, marker long-link	trusted
+by name, lib curdir, marker missing	confirmed
+by name, lib curdir, marker racy	confirmed
+by name, lib dotdot, marker directory	none, wrongly trusted (#2151)
+by name, lib dotdot, marker file	none, trusted
+by name, lib dotdot, marker links-1	none, trusted
+by name, lib dotdot, marker links-25	none, confirmed, trusted
+by name, lib dotdot, marker long-link	none, trusted
+by name, lib dotdot, marker missing	none, confirmed
+by name, lib dotdot, marker racy	none, confirmed
+by name, lib dotdot-through-link, marker directory	wrongly trusted (#1798)
+by name, lib dotdot-through-link, marker file	none, wrongly trusted (#1798)
+by name, lib dotdot-through-link, marker links-1	wrongly trusted (#1798)
+by name, lib dotdot-through-link, marker links-25	confirmed, wrongly trusted (#1798)
+by name, lib dotdot-through-link, marker long-link	wrongly trusted (#1798)
+by name, lib dotdot-through-link, marker missing	confirmed
+by name, lib dotdot-through-link, marker racy	confirmed
+by name, lib dotdot-through-missing, marker directory	none
+by name, lib dotdot-through-missing, marker file	none
+by name, lib dotdot-through-missing, marker links-1	none
+by name, lib dotdot-through-missing, marker links-25	none
+by name, lib dotdot-through-missing, marker long-link	none
+by name, lib dotdot-through-missing, marker missing	none
+by name, lib dotdot-through-missing, marker racy	none
+by name, lib doubled-separator, marker directory	wrongly trusted (#2151)
+by name, lib doubled-separator, marker file	none, trusted
+by name, lib doubled-separator, marker links-1	trusted
+by name, lib doubled-separator, marker links-25	confirmed, trusted
+by name, lib doubled-separator, marker long-link	trusted
+by name, lib doubled-separator, marker missing	confirmed
+by name, lib doubled-separator, marker racy	confirmed
+by name, lib escaped-separator, marker directory	confirmed
+by name, lib escaped-separator, marker file	none, confirmed
+by name, lib escaped-separator, marker links-1	confirmed
+by name, lib escaped-separator, marker links-25	confirmed
+by name, lib escaped-separator, marker long-link	confirmed
+by name, lib escaped-separator, marker missing	confirmed
+by name, lib escaped-separator, marker racy	confirmed
+by name, lib long-path, marker directory	wrongly trusted (#2151)
+by name, lib long-path, marker file	none, trusted
+by name, lib long-path, marker links-1	trusted
+by name, lib long-path, marker links-25	confirmed, trusted
+by name, lib long-path, marker long-link	trusted
+by name, lib long-path, marker missing	confirmed
+by name, lib long-path, marker racy	confirmed
+by name, lib parent-escape, marker directory	confirmed
+by name, lib parent-escape, marker file	none, confirmed
+by name, lib parent-escape, marker links-1	confirmed
+by name, lib parent-escape, marker links-25	confirmed
+by name, lib parent-escape, marker long-link	confirmed
+by name, lib parent-escape, marker missing	confirmed
+by name, lib parent-escape, marker racy	confirmed
+by name, lib plain, marker directory	wrongly trusted (#2151)
+by name, lib plain, marker file	none, trusted
+by name, lib plain, marker links-1	trusted
+by name, lib plain, marker links-25	confirmed, trusted
+by name, lib plain, marker long-link	trusted
+by name, lib plain, marker missing	confirmed
+by name, lib plain, marker racy	confirmed
+by name, lib relative, marker directory	none
+by name, lib relative, marker file	none
+by name, lib relative, marker links-1	none
+by name, lib relative, marker links-25	none
+by name, lib relative, marker long-link	none
+by name, lib relative, marker missing	none
+by name, lib relative, marker racy	none
+by name, lib rooted, marker directory	none, confirmed
+by name, lib rooted, marker file	none, confirmed
+by name, lib rooted, marker links-1	none, confirmed
+by name, lib rooted, marker links-25	none, confirmed
+by name, lib rooted, marker long-link	none, confirmed
+by name, lib rooted, marker missing	none, confirmed
+by name, lib rooted, marker racy	none, confirmed
+by name, lib through-link, marker directory	wrongly trusted (#2151)
+by name, lib through-link, marker file	none, trusted
+by name, lib through-link, marker links-1	trusted
+by name, lib through-link, marker links-25	confirmed, trusted
+by name, lib through-link, marker long-link	trusted
+by name, lib through-link, marker missing	confirmed
+by name, lib through-link, marker racy	confirmed
+by name, lib trailing-separator, marker directory	wrongly trusted (#2151)
+by name, lib trailing-separator, marker file	none, trusted
+by name, lib trailing-separator, marker links-1	trusted
+by name, lib trailing-separator, marker links-25	confirmed, trusted
+by name, lib trailing-separator, marker long-link	trusted
+by name, lib trailing-separator, marker missing	confirmed
+by name, lib trailing-separator, marker racy	confirmed
+by name, lib windows-root, marker directory	none
+by name, lib windows-root, marker file	none
+by name, lib windows-root, marker links-1	none
+by name, lib windows-root, marker links-25	none
+by name, lib windows-root, marker long-link	none
+by name, lib windows-root, marker missing	none
+by name, lib windows-root, marker racy	none
+by name, nuget backslash-separator, marker directory	none
+by name, nuget backslash-separator, marker file	none
+by name, nuget backslash-separator, marker links-1	none
+by name, nuget backslash-separator, marker links-25	none
+by name, nuget backslash-separator, marker long-link	none
+by name, nuget backslash-separator, marker missing	none
+by name, nuget backslash-separator, marker racy	none
+by name, nuget curdir, marker directory	wrongly trusted (#2151)
+by name, nuget curdir, marker file	none, trusted
+by name, nuget curdir, marker links-1	trusted
+by name, nuget curdir, marker links-25	confirmed, trusted
+by name, nuget curdir, marker long-link	trusted
+by name, nuget curdir, marker missing	confirmed
+by name, nuget curdir, marker racy	confirmed
+by name, nuget dotdot, marker directory	none, wrongly trusted (#2151)
+by name, nuget dotdot, marker file	none, trusted
+by name, nuget dotdot, marker links-1	none, trusted
+by name, nuget dotdot, marker links-25	none, confirmed, trusted
+by name, nuget dotdot, marker long-link	none, trusted
+by name, nuget dotdot, marker missing	none, confirmed
+by name, nuget dotdot, marker racy	none, confirmed
+by name, nuget dotdot-through-link, marker directory	trusted
+by name, nuget dotdot-through-link, marker file	confirmed, trusted
+by name, nuget dotdot-through-link, marker links-1	trusted
+by name, nuget dotdot-through-link, marker links-25	confirmed, trusted
+by name, nuget dotdot-through-link, marker long-link	trusted
+by name, nuget dotdot-through-link, marker missing	confirmed
+by name, nuget dotdot-through-link, marker racy	confirmed
+by name, nuget dotdot-through-missing, marker directory	none
+by name, nuget dotdot-through-missing, marker file	none
+by name, nuget dotdot-through-missing, marker links-1	none
+by name, nuget dotdot-through-missing, marker links-25	none
+by name, nuget dotdot-through-missing, marker long-link	none
+by name, nuget dotdot-through-missing, marker missing	none
+by name, nuget dotdot-through-missing, marker racy	none
+by name, nuget doubled-separator, marker directory	wrongly trusted (#2151)
+by name, nuget doubled-separator, marker file	none, trusted
+by name, nuget doubled-separator, marker links-1	trusted
+by name, nuget doubled-separator, marker links-25	confirmed, trusted
+by name, nuget doubled-separator, marker long-link	trusted
+by name, nuget doubled-separator, marker missing	confirmed
+by name, nuget doubled-separator, marker racy	confirmed
+by name, nuget escaped-separator, marker directory	none
+by name, nuget escaped-separator, marker file	none
+by name, nuget escaped-separator, marker links-1	none
+by name, nuget escaped-separator, marker links-25	none
+by name, nuget escaped-separator, marker long-link	none
+by name, nuget escaped-separator, marker missing	none
+by name, nuget escaped-separator, marker racy	none
+by name, nuget long-path, marker directory	none
+by name, nuget long-path, marker file	none
+by name, nuget long-path, marker links-1	none
+by name, nuget long-path, marker links-25	none
+by name, nuget long-path, marker long-link	none
+by name, nuget long-path, marker missing	none
+by name, nuget long-path, marker racy	none
+by name, nuget parent-escape, marker directory	none
+by name, nuget parent-escape, marker file	none
+by name, nuget parent-escape, marker links-1	none
+by name, nuget parent-escape, marker links-25	none
+by name, nuget parent-escape, marker long-link	none
+by name, nuget parent-escape, marker missing	none
+by name, nuget parent-escape, marker racy	none
+by name, nuget plain, marker directory	wrongly trusted (#2151)
+by name, nuget plain, marker file	none, trusted
+by name, nuget plain, marker links-1	trusted
+by name, nuget plain, marker links-25	confirmed, trusted
+by name, nuget plain, marker long-link	trusted
+by name, nuget plain, marker missing	confirmed
+by name, nuget plain, marker racy	confirmed
+by name, nuget relative, marker directory	none
+by name, nuget relative, marker file	none
+by name, nuget relative, marker links-1	none
+by name, nuget relative, marker links-25	none
+by name, nuget relative, marker long-link	none
+by name, nuget relative, marker missing	none
+by name, nuget relative, marker racy	none
+by name, nuget rooted, marker directory	none
+by name, nuget rooted, marker file	none
+by name, nuget rooted, marker links-1	none
+by name, nuget rooted, marker links-25	none
+by name, nuget rooted, marker long-link	none
+by name, nuget rooted, marker missing	none
+by name, nuget rooted, marker racy	none
+by name, nuget through-link, marker directory	confirmed
+by name, nuget through-link, marker file	none, confirmed
+by name, nuget through-link, marker links-1	confirmed
+by name, nuget through-link, marker links-25	confirmed
+by name, nuget through-link, marker long-link	confirmed
+by name, nuget through-link, marker missing	confirmed
+by name, nuget through-link, marker racy	confirmed
+by name, nuget trailing-separator, marker directory	wrongly trusted (#2151)
+by name, nuget trailing-separator, marker file	none, trusted
+by name, nuget trailing-separator, marker links-1	trusted
+by name, nuget trailing-separator, marker links-25	confirmed, trusted
+by name, nuget trailing-separator, marker long-link	trusted
+by name, nuget trailing-separator, marker missing	confirmed
+by name, nuget trailing-separator, marker racy	confirmed
+by name, nuget windows-root, marker directory	none
+by name, nuget windows-root, marker file	none
+by name, nuget windows-root, marker links-1	none
+by name, nuget windows-root, marker links-25	none
+by name, nuget windows-root, marker long-link	none
+by name, nuget windows-root, marker missing	none
+by name, nuget windows-root, marker racy	none
+through a link, 1.0.0-rc backslash-separator, marker directory	none
+through a link, 1.0.0-rc backslash-separator, marker file	none
+through a link, 1.0.0-rc backslash-separator, marker links-1	none
+through a link, 1.0.0-rc backslash-separator, marker links-25	none
+through a link, 1.0.0-rc backslash-separator, marker long-link	none
+through a link, 1.0.0-rc backslash-separator, marker missing	none
+through a link, 1.0.0-rc backslash-separator, marker racy	none
+through a link, 1.0.0-rc curdir, marker directory	wrongly trusted (#1798)
+through a link, 1.0.0-rc curdir, marker file	none, trusted
+through a link, 1.0.0-rc curdir, marker links-1	trusted
+through a link, 1.0.0-rc curdir, marker links-25	trusted
+through a link, 1.0.0-rc curdir, marker long-link	trusted
+through a link, 1.0.0-rc curdir, marker missing	wrongly trusted (#1798)
+through a link, 1.0.0-rc curdir, marker racy	wrongly trusted (#1798)
+through a link, 1.0.0-rc dotdot, marker directory	none, wrongly trusted (#1798)
+through a link, 1.0.0-rc dotdot, marker file	none, trusted
+through a link, 1.0.0-rc dotdot, marker links-1	none, trusted
+through a link, 1.0.0-rc dotdot, marker links-25	none, trusted
+through a link, 1.0.0-rc dotdot, marker long-link	none, trusted
+through a link, 1.0.0-rc dotdot, marker missing	none, wrongly trusted (#1798)
+through a link, 1.0.0-rc dotdot, marker racy	none, wrongly trusted (#1798)
+through a link, 1.0.0-rc dotdot-through-link, marker directory	wrongly trusted (#1798)
+through a link, 1.0.0-rc dotdot-through-link, marker file	none, wrongly trusted (#1798)
+through a link, 1.0.0-rc dotdot-through-link, marker links-1	wrongly trusted (#1798)
+through a link, 1.0.0-rc dotdot-through-link, marker links-25	wrongly trusted (#1798)
+through a link, 1.0.0-rc dotdot-through-link, marker long-link	wrongly trusted (#1798)
+through a link, 1.0.0-rc dotdot-through-link, marker missing	wrongly trusted (#1798)
+through a link, 1.0.0-rc dotdot-through-link, marker racy	wrongly trusted (#1798)
+through a link, 1.0.0-rc dotdot-through-missing, marker directory	none
+through a link, 1.0.0-rc dotdot-through-missing, marker file	none
+through a link, 1.0.0-rc dotdot-through-missing, marker links-1	none
+through a link, 1.0.0-rc dotdot-through-missing, marker links-25	none
+through a link, 1.0.0-rc dotdot-through-missing, marker long-link	none
+through a link, 1.0.0-rc dotdot-through-missing, marker missing	none
+through a link, 1.0.0-rc dotdot-through-missing, marker racy	none
+through a link, 1.0.0-rc doubled-separator, marker directory	wrongly trusted (#1798)
+through a link, 1.0.0-rc doubled-separator, marker file	none, trusted
+through a link, 1.0.0-rc doubled-separator, marker links-1	trusted
+through a link, 1.0.0-rc doubled-separator, marker links-25	trusted
+through a link, 1.0.0-rc doubled-separator, marker long-link	trusted
+through a link, 1.0.0-rc doubled-separator, marker missing	wrongly trusted (#1798)
+through a link, 1.0.0-rc doubled-separator, marker racy	wrongly trusted (#1798)
+through a link, 1.0.0-rc escaped-separator, marker directory	none
+through a link, 1.0.0-rc escaped-separator, marker file	none
+through a link, 1.0.0-rc escaped-separator, marker links-1	none
+through a link, 1.0.0-rc escaped-separator, marker links-25	none
+through a link, 1.0.0-rc escaped-separator, marker long-link	none
+through a link, 1.0.0-rc escaped-separator, marker missing	none
+through a link, 1.0.0-rc escaped-separator, marker racy	none
+through a link, 1.0.0-rc long-path, marker directory	none
+through a link, 1.0.0-rc long-path, marker file	none
+through a link, 1.0.0-rc long-path, marker links-1	none
+through a link, 1.0.0-rc long-path, marker links-25	none
+through a link, 1.0.0-rc long-path, marker long-link	none
+through a link, 1.0.0-rc long-path, marker missing	none
+through a link, 1.0.0-rc long-path, marker racy	none
+through a link, 1.0.0-rc parent-escape, marker directory	none
+through a link, 1.0.0-rc parent-escape, marker file	none
+through a link, 1.0.0-rc parent-escape, marker links-1	none
+through a link, 1.0.0-rc parent-escape, marker links-25	none
+through a link, 1.0.0-rc parent-escape, marker long-link	none
+through a link, 1.0.0-rc parent-escape, marker missing	none
+through a link, 1.0.0-rc parent-escape, marker racy	none
+through a link, 1.0.0-rc plain, marker directory	wrongly trusted (#1798)
+through a link, 1.0.0-rc plain, marker file	none, trusted
+through a link, 1.0.0-rc plain, marker links-1	trusted
+through a link, 1.0.0-rc plain, marker links-25	trusted
+through a link, 1.0.0-rc plain, marker long-link	trusted
+through a link, 1.0.0-rc plain, marker missing	wrongly trusted (#1798)
+through a link, 1.0.0-rc plain, marker racy	wrongly trusted (#1798)
+through a link, 1.0.0-rc relative, marker directory	none
+through a link, 1.0.0-rc relative, marker file	none
+through a link, 1.0.0-rc relative, marker links-1	none
+through a link, 1.0.0-rc relative, marker links-25	none
+through a link, 1.0.0-rc relative, marker long-link	none
+through a link, 1.0.0-rc relative, marker missing	none
+through a link, 1.0.0-rc relative, marker racy	none
+through a link, 1.0.0-rc rooted, marker directory	none
+through a link, 1.0.0-rc rooted, marker file	none
+through a link, 1.0.0-rc rooted, marker links-1	none
+through a link, 1.0.0-rc rooted, marker links-25	none
+through a link, 1.0.0-rc rooted, marker long-link	none
+through a link, 1.0.0-rc rooted, marker missing	none
+through a link, 1.0.0-rc rooted, marker racy	none
+through a link, 1.0.0-rc through-link, marker directory	confirmed
+through a link, 1.0.0-rc through-link, marker file	none, confirmed
+through a link, 1.0.0-rc through-link, marker links-1	confirmed
+through a link, 1.0.0-rc through-link, marker links-25	confirmed
+through a link, 1.0.0-rc through-link, marker long-link	confirmed
+through a link, 1.0.0-rc through-link, marker missing	confirmed
+through a link, 1.0.0-rc through-link, marker racy	confirmed
+through a link, 1.0.0-rc trailing-separator, marker directory	wrongly trusted (#1798)
+through a link, 1.0.0-rc trailing-separator, marker file	none, trusted
+through a link, 1.0.0-rc trailing-separator, marker links-1	trusted
+through a link, 1.0.0-rc trailing-separator, marker links-25	trusted
+through a link, 1.0.0-rc trailing-separator, marker long-link	trusted
+through a link, 1.0.0-rc trailing-separator, marker missing	wrongly trusted (#1798)
+through a link, 1.0.0-rc trailing-separator, marker racy	wrongly trusted (#1798)
+through a link, 1.0.0-rc windows-root, marker directory	none
+through a link, 1.0.0-rc windows-root, marker file	none
+through a link, 1.0.0-rc windows-root, marker links-1	none
+through a link, 1.0.0-rc windows-root, marker links-25	none
+through a link, 1.0.0-rc windows-root, marker long-link	none
+through a link, 1.0.0-rc windows-root, marker missing	none
+through a link, 1.0.0-rc windows-root, marker racy	none
+through a link, foo backslash-separator, marker directory	none
+through a link, foo backslash-separator, marker file	none
+through a link, foo backslash-separator, marker links-1	none
+through a link, foo backslash-separator, marker links-25	none
+through a link, foo backslash-separator, marker long-link	none
+through a link, foo backslash-separator, marker missing	none
+through a link, foo backslash-separator, marker racy	none
+through a link, foo curdir, marker directory	wrongly trusted (#1798)
+through a link, foo curdir, marker file	none, trusted
+through a link, foo curdir, marker links-1	trusted
+through a link, foo curdir, marker links-25	trusted
+through a link, foo curdir, marker long-link	trusted
+through a link, foo curdir, marker missing	wrongly trusted (#1798)
+through a link, foo curdir, marker racy	wrongly trusted (#1798)
+through a link, foo dotdot, marker directory	none, wrongly trusted (#1798)
+through a link, foo dotdot, marker file	none, trusted
+through a link, foo dotdot, marker links-1	none, trusted
+through a link, foo dotdot, marker links-25	none, trusted
+through a link, foo dotdot, marker long-link	none, trusted
+through a link, foo dotdot, marker missing	none, wrongly trusted (#1798)
+through a link, foo dotdot, marker racy	none, wrongly trusted (#1798)
+through a link, foo dotdot-through-link, marker directory	trusted
+through a link, foo dotdot-through-link, marker file	none, trusted
+through a link, foo dotdot-through-link, marker links-1	trusted
+through a link, foo dotdot-through-link, marker links-25	trusted
+through a link, foo dotdot-through-link, marker long-link	trusted
+through a link, foo dotdot-through-link, marker missing	trusted
+through a link, foo dotdot-through-link, marker racy	trusted
+through a link, foo dotdot-through-missing, marker directory	none
+through a link, foo dotdot-through-missing, marker file	none
+through a link, foo dotdot-through-missing, marker links-1	none
+through a link, foo dotdot-through-missing, marker links-25	none
+through a link, foo dotdot-through-missing, marker long-link	none
+through a link, foo dotdot-through-missing, marker missing	none
+through a link, foo dotdot-through-missing, marker racy	none
+through a link, foo doubled-separator, marker directory	wrongly trusted (#1798)
+through a link, foo doubled-separator, marker file	none, trusted
+through a link, foo doubled-separator, marker links-1	trusted
+through a link, foo doubled-separator, marker links-25	trusted
+through a link, foo doubled-separator, marker long-link	trusted
+through a link, foo doubled-separator, marker missing	wrongly trusted (#1798)
+through a link, foo doubled-separator, marker racy	wrongly trusted (#1798)
+through a link, foo escaped-separator, marker directory	none
+through a link, foo escaped-separator, marker file	none
+through a link, foo escaped-separator, marker links-1	none
+through a link, foo escaped-separator, marker links-25	none
+through a link, foo escaped-separator, marker long-link	none
+through a link, foo escaped-separator, marker missing	none
+through a link, foo escaped-separator, marker racy	none
+through a link, foo long-path, marker directory	none
+through a link, foo long-path, marker file	none
+through a link, foo long-path, marker links-1	none
+through a link, foo long-path, marker links-25	none
+through a link, foo long-path, marker long-link	none
+through a link, foo long-path, marker missing	none
+through a link, foo long-path, marker racy	none
+through a link, foo parent-escape, marker directory	none
+through a link, foo parent-escape, marker file	none
+through a link, foo parent-escape, marker links-1	none
+through a link, foo parent-escape, marker links-25	none
+through a link, foo parent-escape, marker long-link	none
+through a link, foo parent-escape, marker missing	none
+through a link, foo parent-escape, marker racy	none
+through a link, foo plain, marker directory	wrongly trusted (#1798)
+through a link, foo plain, marker file	none, trusted
+through a link, foo plain, marker links-1	trusted
+through a link, foo plain, marker links-25	trusted
+through a link, foo plain, marker long-link	trusted
+through a link, foo plain, marker missing	wrongly trusted (#1798)
+through a link, foo plain, marker racy	wrongly trusted (#1798)
+through a link, foo relative, marker directory	none
+through a link, foo relative, marker file	none
+through a link, foo relative, marker links-1	none
+through a link, foo relative, marker links-25	none
+through a link, foo relative, marker long-link	none
+through a link, foo relative, marker missing	none
+through a link, foo relative, marker racy	none
+through a link, foo rooted, marker directory	none
+through a link, foo rooted, marker file	none
+through a link, foo rooted, marker links-1	none
+through a link, foo rooted, marker links-25	none
+through a link, foo rooted, marker long-link	none
+through a link, foo rooted, marker missing	none
+through a link, foo rooted, marker racy	none
+through a link, foo through-link, marker directory	confirmed
+through a link, foo through-link, marker file	none, confirmed
+through a link, foo through-link, marker links-1	confirmed
+through a link, foo through-link, marker links-25	confirmed
+through a link, foo through-link, marker long-link	confirmed
+through a link, foo through-link, marker missing	confirmed
+through a link, foo through-link, marker racy	confirmed
+through a link, foo trailing-separator, marker directory	wrongly trusted (#1798)
+through a link, foo trailing-separator, marker file	none, trusted
+through a link, foo trailing-separator, marker links-1	trusted
+through a link, foo trailing-separator, marker links-25	trusted
+through a link, foo trailing-separator, marker long-link	trusted
+through a link, foo trailing-separator, marker missing	wrongly trusted (#1798)
+through a link, foo trailing-separator, marker racy	wrongly trusted (#1798)
+through a link, foo windows-root, marker directory	none
+through a link, foo windows-root, marker file	none
+through a link, foo windows-root, marker links-1	none
+through a link, foo windows-root, marker links-25	none
+through a link, foo windows-root, marker long-link	none
+through a link, foo windows-root, marker missing	none
+through a link, foo windows-root, marker racy	none
+through a link, lib backslash-separator, marker directory	confirmed, wrongly trusted (#1798)
+through a link, lib backslash-separator, marker file	none, confirmed, trusted
+through a link, lib backslash-separator, marker links-1	confirmed, trusted
+through a link, lib backslash-separator, marker links-25	confirmed, trusted
+through a link, lib backslash-separator, marker long-link	confirmed, trusted
+through a link, lib backslash-separator, marker missing	confirmed, wrongly trusted (#1798)
+through a link, lib backslash-separator, marker racy	confirmed, wrongly trusted (#1798)
+through a link, lib curdir, marker directory	wrongly trusted (#1798)
+through a link, lib curdir, marker file	none, trusted
+through a link, lib curdir, marker links-1	trusted
+through a link, lib curdir, marker links-25	trusted
+through a link, lib curdir, marker long-link	trusted
+through a link, lib curdir, marker missing	wrongly trusted (#1798)
+through a link, lib curdir, marker racy	wrongly trusted (#1798)
+through a link, lib dotdot, marker directory	none, wrongly trusted (#1798)
+through a link, lib dotdot, marker file	none, trusted
+through a link, lib dotdot, marker links-1	none, trusted
+through a link, lib dotdot, marker links-25	none, trusted
+through a link, lib dotdot, marker long-link	none, trusted
+through a link, lib dotdot, marker missing	none, wrongly trusted (#1798)
+through a link, lib dotdot, marker racy	none, wrongly trusted (#1798)
+through a link, lib dotdot-through-link, marker directory	wrongly trusted (#1798)
+through a link, lib dotdot-through-link, marker file	none, wrongly trusted (#1798)
+through a link, lib dotdot-through-link, marker links-1	wrongly trusted (#1798)
+through a link, lib dotdot-through-link, marker links-25	wrongly trusted (#1798)
+through a link, lib dotdot-through-link, marker long-link	wrongly trusted (#1798)
+through a link, lib dotdot-through-link, marker missing	wrongly trusted (#1798)
+through a link, lib dotdot-through-link, marker racy	wrongly trusted (#1798)
+through a link, lib dotdot-through-missing, marker directory	none
+through a link, lib dotdot-through-missing, marker file	none
+through a link, lib dotdot-through-missing, marker links-1	none
+through a link, lib dotdot-through-missing, marker links-25	none
+through a link, lib dotdot-through-missing, marker long-link	none
+through a link, lib dotdot-through-missing, marker missing	none
+through a link, lib dotdot-through-missing, marker racy	none
+through a link, lib doubled-separator, marker directory	wrongly trusted (#1798)
+through a link, lib doubled-separator, marker file	none, trusted
+through a link, lib doubled-separator, marker links-1	trusted
+through a link, lib doubled-separator, marker links-25	trusted
+through a link, lib doubled-separator, marker long-link	trusted
+through a link, lib doubled-separator, marker missing	wrongly trusted (#1798)
+through a link, lib doubled-separator, marker racy	wrongly trusted (#1798)
+through a link, lib escaped-separator, marker directory	confirmed
+through a link, lib escaped-separator, marker file	none, confirmed
+through a link, lib escaped-separator, marker links-1	confirmed
+through a link, lib escaped-separator, marker links-25	confirmed
+through a link, lib escaped-separator, marker long-link	confirmed
+through a link, lib escaped-separator, marker missing	confirmed
+through a link, lib escaped-separator, marker racy	confirmed
+through a link, lib long-path, marker directory	wrongly trusted (#1798)
+through a link, lib long-path, marker file	none, trusted
+through a link, lib long-path, marker links-1	trusted
+through a link, lib long-path, marker links-25	trusted
+through a link, lib long-path, marker long-link	trusted
+through a link, lib long-path, marker missing	wrongly trusted (#1798)
+through a link, lib long-path, marker racy	wrongly trusted (#1798)
+through a link, lib parent-escape, marker directory	confirmed
+through a link, lib parent-escape, marker file	none, confirmed
+through a link, lib parent-escape, marker links-1	confirmed
+through a link, lib parent-escape, marker links-25	confirmed
+through a link, lib parent-escape, marker long-link	confirmed
+through a link, lib parent-escape, marker missing	confirmed
+through a link, lib parent-escape, marker racy	confirmed
+through a link, lib plain, marker directory	wrongly trusted (#1798)
+through a link, lib plain, marker file	none, trusted
+through a link, lib plain, marker links-1	trusted
+through a link, lib plain, marker links-25	trusted
+through a link, lib plain, marker long-link	trusted
+through a link, lib plain, marker missing	wrongly trusted (#1798)
+through a link, lib plain, marker racy	wrongly trusted (#1798)
+through a link, lib relative, marker directory	none
+through a link, lib relative, marker file	none
+through a link, lib relative, marker links-1	none
+through a link, lib relative, marker links-25	none
+through a link, lib relative, marker long-link	none
+through a link, lib relative, marker missing	none
+through a link, lib relative, marker racy	none
+through a link, lib rooted, marker directory	none, confirmed
+through a link, lib rooted, marker file	none, confirmed
+through a link, lib rooted, marker links-1	none, confirmed
+through a link, lib rooted, marker links-25	none, confirmed
+through a link, lib rooted, marker long-link	none, confirmed
+through a link, lib rooted, marker missing	none, confirmed
+through a link, lib rooted, marker racy	none, confirmed
+through a link, lib through-link, marker directory	wrongly trusted (#1798)
+through a link, lib through-link, marker file	none, trusted
+through a link, lib through-link, marker links-1	trusted
+through a link, lib through-link, marker links-25	trusted
+through a link, lib through-link, marker long-link	trusted
+through a link, lib through-link, marker missing	wrongly trusted (#1798)
+through a link, lib through-link, marker racy	wrongly trusted (#1798)
+through a link, lib trailing-separator, marker directory	wrongly trusted (#1798)
+through a link, lib trailing-separator, marker file	none, trusted
+through a link, lib trailing-separator, marker links-1	trusted
+through a link, lib trailing-separator, marker links-25	trusted
+through a link, lib trailing-separator, marker long-link	trusted
+through a link, lib trailing-separator, marker missing	wrongly trusted (#1798)
+through a link, lib trailing-separator, marker racy	wrongly trusted (#1798)
+through a link, lib windows-root, marker directory	none
+through a link, lib windows-root, marker file	none
+through a link, lib windows-root, marker links-1	none
+through a link, lib windows-root, marker links-25	none
+through a link, lib windows-root, marker long-link	none
+through a link, lib windows-root, marker missing	none
+through a link, lib windows-root, marker racy	none
+through a link, nuget backslash-separator, marker directory	none
+through a link, nuget backslash-separator, marker file	none
+through a link, nuget backslash-separator, marker links-1	none
+through a link, nuget backslash-separator, marker links-25	none
+through a link, nuget backslash-separator, marker long-link	none
+through a link, nuget backslash-separator, marker missing	none
+through a link, nuget backslash-separator, marker racy	none
+through a link, nuget curdir, marker directory	wrongly trusted (#1798)
+through a link, nuget curdir, marker file	none, trusted
+through a link, nuget curdir, marker links-1	trusted
+through a link, nuget curdir, marker links-25	trusted
+through a link, nuget curdir, marker long-link	trusted
+through a link, nuget curdir, marker missing	wrongly trusted (#1798)
+through a link, nuget curdir, marker racy	wrongly trusted (#1798)
+through a link, nuget dotdot, marker directory	none, wrongly trusted (#1798)
+through a link, nuget dotdot, marker file	none, trusted
+through a link, nuget dotdot, marker links-1	none, trusted
+through a link, nuget dotdot, marker links-25	none, trusted
+through a link, nuget dotdot, marker long-link	none, trusted
+through a link, nuget dotdot, marker missing	none, wrongly trusted (#1798)
+through a link, nuget dotdot, marker racy	none, wrongly trusted (#1798)
+through a link, nuget dotdot-through-link, marker directory	trusted
+through a link, nuget dotdot-through-link, marker file	trusted
+through a link, nuget dotdot-through-link, marker links-1	trusted
+through a link, nuget dotdot-through-link, marker links-25	trusted
+through a link, nuget dotdot-through-link, marker long-link	trusted
+through a link, nuget dotdot-through-link, marker missing	trusted
+through a link, nuget dotdot-through-link, marker racy	trusted
+through a link, nuget dotdot-through-missing, marker directory	none
+through a link, nuget dotdot-through-missing, marker file	none
+through a link, nuget dotdot-through-missing, marker links-1	none
+through a link, nuget dotdot-through-missing, marker links-25	none
+through a link, nuget dotdot-through-missing, marker long-link	none
+through a link, nuget dotdot-through-missing, marker missing	none
+through a link, nuget dotdot-through-missing, marker racy	none
+through a link, nuget doubled-separator, marker directory	wrongly trusted (#1798)
+through a link, nuget doubled-separator, marker file	none, trusted
+through a link, nuget doubled-separator, marker links-1	trusted
+through a link, nuget doubled-separator, marker links-25	trusted
+through a link, nuget doubled-separator, marker long-link	trusted
+through a link, nuget doubled-separator, marker missing	wrongly trusted (#1798)
+through a link, nuget doubled-separator, marker racy	wrongly trusted (#1798)
+through a link, nuget escaped-separator, marker directory	none
+through a link, nuget escaped-separator, marker file	none
+through a link, nuget escaped-separator, marker links-1	none
+through a link, nuget escaped-separator, marker links-25	none
+through a link, nuget escaped-separator, marker long-link	none
+through a link, nuget escaped-separator, marker missing	none
+through a link, nuget escaped-separator, marker racy	none
+through a link, nuget long-path, marker directory	none
+through a link, nuget long-path, marker file	none
+through a link, nuget long-path, marker links-1	none
+through a link, nuget long-path, marker links-25	none
+through a link, nuget long-path, marker long-link	none
+through a link, nuget long-path, marker missing	none
+through a link, nuget long-path, marker racy	none
+through a link, nuget parent-escape, marker directory	none
+through a link, nuget parent-escape, marker file	none
+through a link, nuget parent-escape, marker links-1	none
+through a link, nuget parent-escape, marker links-25	none
+through a link, nuget parent-escape, marker long-link	none
+through a link, nuget parent-escape, marker missing	none
+through a link, nuget parent-escape, marker racy	none
+through a link, nuget plain, marker directory	wrongly trusted (#1798)
+through a link, nuget plain, marker file	none, trusted
+through a link, nuget plain, marker links-1	trusted
+through a link, nuget plain, marker links-25	trusted
+through a link, nuget plain, marker long-link	trusted
+through a link, nuget plain, marker missing	wrongly trusted (#1798)
+through a link, nuget plain, marker racy	wrongly trusted (#1798)
+through a link, nuget relative, marker directory	none
+through a link, nuget relative, marker file	none
+through a link, nuget relative, marker links-1	none
+through a link, nuget relative, marker links-25	none
+through a link, nuget relative, marker long-link	none
+through a link, nuget relative, marker missing	none
+through a link, nuget relative, marker racy	none
+through a link, nuget rooted, marker directory	none
+through a link, nuget rooted, marker file	none
+through a link, nuget rooted, marker links-1	none
+through a link, nuget rooted, marker links-25	none
+through a link, nuget rooted, marker long-link	none
+through a link, nuget rooted, marker missing	none
+through a link, nuget rooted, marker racy	none
+through a link, nuget through-link, marker directory	confirmed
+through a link, nuget through-link, marker file	none, confirmed
+through a link, nuget through-link, marker links-1	confirmed
+through a link, nuget through-link, marker links-25	confirmed
+through a link, nuget through-link, marker long-link	confirmed
+through a link, nuget through-link, marker missing	confirmed
+through a link, nuget through-link, marker racy	confirmed
+through a link, nuget trailing-separator, marker directory	wrongly trusted (#1798)
+through a link, nuget trailing-separator, marker file	none, trusted
+through a link, nuget trailing-separator, marker links-1	trusted
+through a link, nuget trailing-separator, marker links-25	trusted
+through a link, nuget trailing-separator, marker long-link	trusted
+through a link, nuget trailing-separator, marker missing	wrongly trusted (#1798)
+through a link, nuget trailing-separator, marker racy	wrongly trusted (#1798)
+through a link, nuget windows-root, marker directory	none
+through a link, nuget windows-root, marker file	none
+through a link, nuget windows-root, marker links-1	none
+through a link, nuget windows-root, marker links-25	none
+through a link, nuget windows-root, marker long-link	none
+through a link, nuget windows-root, marker missing	none
+through a link, nuget windows-root, marker racy	none

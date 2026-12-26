@@ -7,6 +7,7 @@
 crates/corpus-diff/manifests/project_corpus.txt merge=borzoi-manifest
 crates/corpus-diff/tests/manifests/hostile/fcs_dump_project.txt merge=borzoi-manifest
 crates/corpus-diff/tests/manifests/hostile/fcs_dump_wire.txt merge=borzoi-manifest
+crates/lsp/tests/manifests/package_listing_spellings.txt merge=borzoi-manifest
 crates/lsp/tests/manifests/package_swaps.txt merge=borzoi-manifest
 crates/lsp/tests/manifests/package_swaps_deep.txt merge=borzoi-manifest
 crates/msbuild/tests/manifests/fsc_defines_grid.txt merge=borzoi-manifest
