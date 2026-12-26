@@ -1460,10 +1460,15 @@ fn reference(
         exclude_assets: borzoi_msbuild::ItemMetadataValue::ABSENT,
         include_assets: borzoi_msbuild::ItemMetadataValue::ABSENT,
         private_assets: borzoi_msbuild::ItemMetadataValue::ABSENT,
+        output_item_type: borzoi_msbuild::ItemMetadataValue::ABSENT,
         unmodelled_reference_metadata: unmodelled,
         span: 0..0,
     }
 }
+
+/// The cause given for a reference to a project that is not F# whose own
+/// output alone the build references.
+const OUTPUT_ALONE: &str = "a project that is not F# whose own output alone the build references";
 
 /// A kept reference whose compile contribution turns on metadata the
 /// evaluator could not resolve leaves the env incomplete, and the user is
@@ -1533,6 +1538,97 @@ fn an_inexact_reference_is_reported_with_its_metadatum() {
     let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
     let causes = ds[0].causes().recorded();
     assert!(causes[0].contains("ReferenceOutputAssembly"), "{causes:?}");
+
+    // Known metadata the edges cannot express exactly names itself: a
+    // spelling the build and NuGet's restore read apart, an `OutputItemType`
+    // that may add the output, and an edge to a project that is not F#
+    // whose output alone the build references.
+    let padded = reference(borzoi_msbuild::ItemMetadataValue::known(" true "), false);
+    let mut output_item_type = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    output_item_type.output_item_type = borzoi_msbuild::ItemMetadataValue::known("Reference");
+    let mut csharp_blocked = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    csharp_blocked.include = PathBuf::from("/w/Lib/Lib.csproj");
+    csharp_blocked.exclude_assets = borzoi_msbuild::ItemMetadataValue::known("compile");
+    let mut csharp_on = reference(borzoi_msbuild::ItemMetadataValue::known("on"), false);
+    csharp_on.include = PathBuf::from("/w/Lib/Lib.csproj");
+    let mut other_blocked = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    other_blocked.include = PathBuf::from("/w/Vb/Vb.vbproj");
+    other_blocked.exclude_assets = borzoi_msbuild::ItemMetadataValue::known("compile");
+    // An `OutputItemType` can add only the output, so beside a blocked edge
+    // the output alone is still what the build references.
+    let mut other_blocked_content = other_blocked.clone();
+    other_blocked_content.output_item_type = borzoi_msbuild::ItemMetadataValue::known("Custom");
+    for (item, phrase) in [
+        (other_blocked_content, "borzoi reads no project of its kind"),
+        (padded, "ReferenceOutputAssembly=\" true \""),
+        (output_item_type, "OutputItemType=\"Reference\""),
+        (
+            csharp_blocked,
+            "borzoi reads a C# project only with its references",
+        ),
+        (csharp_on, "ReferenceOutputAssembly=\"on\""),
+        (other_blocked, "borzoi reads no project of its kind"),
+    ] {
+        let items = vec![item];
+        let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
+        assert_eq!(ds.len(), 1, "{ds:?}");
+        let causes = ds[0].causes().recorded();
+        assert!(causes[0].contains(phrase), "{phrase}: {causes:?}");
+        assert!(!causes[0].contains("could not resolve"), "{causes:?}");
+        assert!(!causes[0].contains("asset"), "{causes:?}");
+        if phrase.starts_with("borzoi reads") {
+            assert!(causes[0].contains(OUTPUT_ALONE), "{causes:?}");
+        }
+    }
+
+    // The output alone is not named for an F# target, whose edge can hold
+    // it, nor where the same reference to an F# project is not the output
+    // alone.
+    let mut fsharp_blocked_content = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    fsharp_blocked_content.exclude_assets = borzoi_msbuild::ItemMetadataValue::known("compile");
+    fsharp_blocked_content.output_item_type = borzoi_msbuild::ItemMetadataValue::known("Custom");
+    let mut csharp_output_item_type = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    csharp_output_item_type.include = PathBuf::from("/w/Lib/Lib.csproj");
+    csharp_output_item_type.output_item_type =
+        borzoi_msbuild::ItemMetadataValue::known("Reference");
+    for item in [fsharp_blocked_content, csharp_output_item_type] {
+        let items = vec![item];
+        let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
+        assert_eq!(ds.len(), 1, "{ds:?}");
+        let causes = ds[0].causes().recorded();
+        assert!(!causes[0].contains(OUTPUT_ALONE), "{causes:?}");
+        assert!(causes[0].contains("OutputItemType"), "{causes:?}");
+    }
+
+    // The output alone is named only where every world the metadata leaves
+    // open references exactly the output: an unknown `IncludeAssets` leaves
+    // open the output with everything that flows through it.
+    let mut csharp_unknown_include = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    csharp_unknown_include.include = PathBuf::from("/w/Lib/Lib.csproj");
+    csharp_unknown_include.include_assets = borzoi_msbuild::ItemMetadataValue::Unknown;
+    let items = vec![csharp_unknown_include];
+    let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
+    let causes = ds[0].causes().recorded();
+    assert!(causes[0].contains("IncludeAssets"), "{causes:?}");
+    assert!(!causes[0].contains(OUTPUT_ALONE), "{causes:?}");
+
+    // A known metadatum is named only where it is why the reference is
+    // inexact: an `OutputItemType` makes this one so, and neither its
+    // `ReferenceOutputAssembly` nor an entry edge's unread `PrivateAssets`
+    // is the cause.
+    let mut only_output_item_type =
+        reference(borzoi_msbuild::ItemMetadataValue::known("true"), false);
+    only_output_item_type.output_item_type = borzoi_msbuild::ItemMetadataValue::known("Custom");
+    only_output_item_type.private_assets = borzoi_msbuild::ItemMetadataValue::known("\u{0130}");
+    let items = vec![only_output_item_type];
+    let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
+    let causes = ds[0].causes().recorded();
+    assert!(
+        causes[0].contains("OutputItemType=\"Custom\""),
+        "{causes:?}"
+    );
+    assert!(!causes[0].contains("PrivateAssets"), "{causes:?}");
+    assert!(!causes[0].contains("ReferenceOutputAssembly"), "{causes:?}");
 
     for known in ["true", "false"] {
         let items = vec![reference(
@@ -1684,4 +1780,148 @@ fn served_verdicts_decide_as_the_flags_did() {
         }
     }
     assert_eq!(points, 2 * 3 * 3, "every point of the closed input");
+}
+
+/// An asset list holding an escape NuGet's restore decodes again is named,
+/// with the metadatum and why borzoi cannot read it as NuGet does.
+#[test]
+fn an_escaped_asset_list_is_reported() {
+    fn served(items: &[ResolvedItem]) -> Served<'_> {
+        Served {
+            references: certain(items),
+            ..Served::default()
+        }
+    }
+    let parsed = certain_project();
+    let mut escaped = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    escaped.exclude_assets = borzoi_msbuild::ItemMetadataValue::known("co%6dpile");
+    let items = vec![escaped];
+    let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
+    let reported: Vec<_> = ds
+        .iter()
+        .flat_map(|d| d.causes().recorded().to_vec())
+        .collect();
+    assert!(
+        reported.len() == 1
+            && reported[0].contains("ExcludeAssets: an escape NuGet's restore decodes again"),
+        "{reported:?}"
+    );
+}
+
+/// An `IncludeAssets` that names no asset kind is NuGet's default, so more
+/// may flow than the walk follows; the reference says which metadatum and
+/// what NuGet makes of it, not that something went unresolved.
+#[test]
+fn an_include_assets_naming_nothing_is_reported_as_itself() {
+    fn served(items: &[ResolvedItem]) -> Served<'_> {
+        Served {
+            references: certain(items),
+            ..Served::default()
+        }
+    }
+    let parsed = certain_project();
+    for value in [";", " ; ;"] {
+        let mut item = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+        item.include_assets = borzoi_msbuild::ItemMetadataValue::known(value);
+        let items = vec![item];
+        let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
+        let causes: Vec<_> = ds
+            .iter()
+            .flat_map(|d| d.causes().recorded().to_vec())
+            .collect();
+        assert!(
+            causes.len() == 1
+                && causes[0].contains(&format!("IncludeAssets=\"{value}\""))
+                && causes[0].contains("NuGet's restore reads it as its default"),
+            "{value:?}: {causes:?}"
+        );
+        assert!(!causes[0].contains("could not resolve"), "{causes:?}");
+    }
+}
+
+/// An inexact reference whose metadata are all known is told why by those
+/// metadata, never as "metadata the evaluator could not resolve": over every
+/// `ReferenceOutputAssembly`, asset list and `OutputItemType` spelling the
+/// classifier reads apart, cuts, declines or keeps, on an F# project, a C#
+/// one and one of another kind, with and without unmodelled metadata. Two
+/// settings each enough to make the reference inexact are both named
+/// (`ReferenceOutputAssembly="on"` and `IncludeAssets=";"`).
+#[test]
+fn an_inexact_reference_of_known_metadata_names_its_settings() {
+    use borzoi_msbuild::ItemMetadataValue;
+    let roas = [
+        ItemMetadataValue::ABSENT,
+        ItemMetadataValue::known("true"),
+        ItemMetadataValue::known("false"),
+        ItemMetadataValue::known("on"),
+        ItemMetadataValue::known(" true "),
+        ItemMetadataValue::known(" "),
+        ItemMetadataValue::known("%74rue"),
+        ItemMetadataValue::known("tru\u{0130}"),
+    ];
+    let lists = [
+        ItemMetadataValue::ABSENT,
+        ItemMetadataValue::known("compile"),
+        ItemMetadataValue::known("runtime"),
+        ItemMetadataValue::known("none"),
+        ItemMetadataValue::known(";"),
+        ItemMetadataValue::known("co%6dpile"),
+        ItemMetadataValue::known("comp\u{0130}le"),
+    ];
+    let item_types = [
+        ItemMetadataValue::ABSENT,
+        ItemMetadataValue::known("Analyzer"),
+        ItemMetadataValue::known("Content"),
+        ItemMetadataValue::known("Reference"),
+        ItemMetadataValue::known("Custom"),
+    ];
+    let mut failures = Vec::new();
+    let mut inexact = 0;
+    for target in [
+        "/w/Lib/Lib.fsproj",
+        "/w/Lib/Lib.csproj",
+        "/w/Lib/Lib.vbproj",
+    ] {
+        for unmodelled in [false, true] {
+            for roa in &roas {
+                for include in &lists {
+                    for exclude in &lists {
+                        for private in &lists {
+                            for item_type in &item_types {
+                                let mut item = reference(roa.clone(), unmodelled);
+                                item.include = PathBuf::from(target);
+                                item.include_assets = include.clone();
+                                item.exclude_assets = exclude.clone();
+                                item.private_assets = private.clone();
+                                item.output_item_type = item_type.clone();
+                                if crate::workspace::compile_edge_kind(&item, true).exact {
+                                    continue;
+                                }
+                                inexact += 1;
+                                let said = render_inexact_reference(&item);
+                                if said.contains("could not resolve") {
+                                    failures.push(said);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(inexact > 0);
+    assert!(
+        failures.is_empty(),
+        "{} of {inexact}:\n{}",
+        failures.len(),
+        failures[..failures.len().min(20)].join("\n")
+    );
+
+    let mut both = reference(ItemMetadataValue::known("on"), false);
+    both.include_assets = ItemMetadataValue::known(";");
+    let said = render_inexact_reference(&both);
+    assert!(
+        said.contains("ReferenceOutputAssembly=\"on\"") && said.contains("IncludeAssets=\";\""),
+        "{said}"
+    );
 }

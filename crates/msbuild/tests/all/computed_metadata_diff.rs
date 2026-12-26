@@ -83,13 +83,25 @@ const PACKAGE: &[&str] = &[
     "PrivateAssets",
 ];
 
-/// The metadata a `<ProjectReference>` publishes.
-const REFERENCE: &[&str] = &[
-    "ReferenceOutputAssembly",
-    "IncludeAssets",
-    "ExcludeAssets",
-    "PrivateAssets",
-];
+/// The metadata a `<ProjectReference>` publishes, as the item lists them
+/// (`ResolvedItem::published_metadata`), so none it publishes is left out.
+fn reference_metadata() -> Vec<&'static str> {
+    let item = borzoi_msbuild::ResolvedItem {
+        kind: borzoi_msbuild::ItemKind::ProjectReference,
+        include: PathBuf::new(),
+        reference_output_assembly: ItemMetadataValue::ABSENT,
+        exclude_assets: ItemMetadataValue::ABSENT,
+        include_assets: ItemMetadataValue::ABSENT,
+        private_assets: ItemMetadataValue::ABSENT,
+        output_item_type: ItemMetadataValue::ABSENT,
+        unmodelled_reference_metadata: false,
+        span: 0..0,
+    };
+    item.published_metadata()
+        .iter()
+        .map(|(name, _)| *name)
+        .collect()
+}
 
 /// What the walk publishes of the metadatum `name` of the project's one item of
 /// `item_type`: `None` where it claims nothing, else the value, an absent and
@@ -114,12 +126,9 @@ fn published(parsed: &ParsedProject, item_type: &str, name: &str) -> Option<Opti
     }
     let (_, references) = common::reference_claim(parsed);
     let reference = references.first()?;
-    let value = match name {
-        "ReferenceOutputAssembly" => &reference.reference_output_assembly,
-        "IncludeAssets" => &reference.include_assets,
-        "ExcludeAssets" => &reference.exclude_assets,
-        "PrivateAssets" => &reference.private_assets,
-        other => unreachable!("{other}"),
+    let published = reference.published_metadata();
+    let Some((_, value)) = published.iter().find(|(published, _)| *published == name) else {
+        unreachable!("{name}")
     };
     match value {
         ItemMetadataValue::Known(value) => Some(value.clone().filter(|value| !value.is_empty())),
@@ -235,7 +244,11 @@ fn published_metadata_are_msbuilds_or_declined() {
     let metadata: Vec<(&str, &str)> = PACKAGE
         .iter()
         .map(|name| ("PackageReference", *name))
-        .chain(REFERENCE.iter().map(|name| ("ProjectReference", *name)))
+        .chain(
+            reference_metadata()
+                .into_iter()
+                .map(|name| ("ProjectReference", name)),
+        )
         .collect();
     let hostile_values = value::alphabet()
         .entries()

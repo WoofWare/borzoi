@@ -4659,16 +4659,15 @@ fn item_definition_group_project_reference_inert_default_stays_certain() {
     );
 
     // Each inert shape in isolation stays certain: a name that is inert in
-    // MSBuild's P2P protocol regardless of value (`OutputItemType`,
-    // `ReferenceSourceTarget`); or any name whose evaluated value is empty —
-    // MSBuild's own default (an explicit empty element, or an exact-empty
-    // property expansion).
+    // MSBuild's P2P protocol regardless of value (`ReferenceSourceTarget`);
+    // or any name whose evaluated value is empty — MSBuild's own default (an
+    // explicit empty element, or an exact-empty property expansion).
     for inert in [
-        r#"<ProjectReference><OutputItemType>Content</OutputItemType></ProjectReference>"#,
+        r#"<ProjectReference><OutputItemType></OutputItemType></ProjectReference>"#,
         r#"<ProjectReference><ReferenceSourceTarget>ProjectReference</ReferenceSourceTarget></ProjectReference>"#,
         r#"<ProjectReference><Targets></Targets></ProjectReference>"#,
         r#"<ProjectReference><Targets>$(NoSuchProp)</Targets></ProjectReference>"#,
-        r#"<ProjectReference OutputItemType="Content" />"#,
+        r#"<ProjectReference OutputItemType="" />"#,
     ] {
         let src = format!(
             r#"<Project>
@@ -4709,6 +4708,11 @@ fn item_definition_group_project_reference_edge_affecting_default_marks_uncertai
         r#"<ProjectReference><SetTargetFramework>TargetFramework=net8.0</SetTargetFramework></ProjectReference>"#,
         r#"<ProjectReference><SkipGetPlatformProperties>true</SkipGetPlatformProperties></ProjectReference>"#,
         r#"<ProjectReference ReferenceOutputAssembly="false" />"#,
+        // The targets also emit the output into the type `OutputItemType`
+        // names, and a `Reference` there reaches `ReferencePath` (probed, SDK
+        // 10.0.401), so a non-empty default is edge-affecting.
+        r#"<ProjectReference><OutputItemType>Reference</OutputItemType></ProjectReference>"#,
+        r#"<ProjectReference OutputItemType="Content" />"#,
         // Conservatively declined (unmodelled-but-inert in MSBuild):
         r#"<ProjectReference><Private>false</Private></ProjectReference>"#,
         r#"<ProjectReference><CustomThing>whatever</CustomThing></ProjectReference>"#,
@@ -5008,6 +5012,24 @@ fn unmodelled_significant_reference_metadata_is_captured() {
             "{metadata}: per-item, not global"
         );
     }
+
+    // `OutputItemType` is modelled, not unmodelled: captured on the item.
+    let p = parse(
+        r#"<Project>
+  <ItemGroup>
+    <ProjectReference Include="../B/B.fsproj" OutputItemType="Reference" />
+    <ProjectReference Include="../C/C.fsproj" />
+  </ItemGroup>
+</Project>"#,
+    );
+    assert_eq!(
+        p.project_references[0].output_item_type,
+        ItemMetadataValue::known("Reference")
+    );
+    assert_eq!(
+        p.project_references[1].output_item_type,
+        ItemMetadataValue::ABSENT
+    );
 
     // Child-element form: a cleanly-false condition means the metadatum
     // cannot apply; an applicable one flags.
