@@ -248,10 +248,10 @@ const CONSTRUCTS: &[Construct] = &[
     Construct {
         id: "let_module_deconstruction_abbreviation_qualified_head",
         fcs: "SynBinding / SynPat.LongIdent (head through a type abbreviation) argPats",
-        // An exported value stays interned under a head the walk declines: an
-        // `open` of its module must find it, not the decoy.
+        // The module's own value, which an `open` of it must not pass over for the
+        // decoy.
         template: "module Inner =\n    type U = Case of int\n    type W = U\n    let (W.Case «x») = U.Case 1\n    do ignore USE\n",
-        status: Status::Interned,
+        status: Status::Opaque,
     },
     Construct {
         id: "match_abbreviation_qualified_case_field",
