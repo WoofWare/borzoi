@@ -257,17 +257,8 @@ impl<'a> Filter<'a> {
         // MODULE_COMING_SOON + MODULE_IS_HERE faux tokens; all map to
         // `FSharpTokenKind.None` and are filtered by the FCS public-
         // API tokenizer (ServiceLexing.fs:1814-1818), so they're
-        // invisible in our oracle stream and not emitted here.
-        //
-        // The expression-context unwind FCS performs inside
-        // `insertComingSoonTokens` (LexFilter.fs:1582-1626) — popping
-        // open parens / SeqBlocks / Vanillas down to the next
-        // namespace-or-module boundary — is a no-op for the cases the
-        // corpus actually contains (top-level MODULE arrives with
-        // `[CtxtSeqBlock]` or `[CtxtSeqBlock, CtxtModuleBody, ...]` at
-        // the head, and the loop guard exits immediately). A
-        // pathological MODULE inside an open paren expression isn't
-        // supported yet; add the unwind when the corpus needs it.
+        // invisible in our oracle stream and not emitted here. The contexts
+        // it closes are [`Self::close_expression_contexts`]'s.
         //
         // `isNested` is computed at push time from the stack shape
         // and stored on the head for `end_token_for_a_ctxt` (a forced
@@ -275,6 +266,7 @@ impl<'a> Filter<'a> {
         // LexFilter.fs:1542-1543; a top-of-file head closes silently).
         if stacked && let TokenContent::Real(TokenKind::Module) = &tt.token {
             self.check_invalid_decl_in_type_defn(NestedDeclKeyword::Module, &tt);
+            self.close_expression_contexts(&tt);
             let nested = !matches!(self.offside_stack.as_slice(), [Context::SeqBlock { .. }]);
             self.push_ctxt(
                 tt.span,
@@ -290,21 +282,15 @@ impl<'a> Filter<'a> {
         }
 
         // TYPE → push CtxtTypeDefns and swallow the token.
-        // (LexFilter.fs:2579-2587) `insertComingSoonTokens` queues
-        // 6× TYPE_COMING_SOON + TYPE_IS_HERE faux tokens that map to
-        // `FSharpTokenKind.None` and are filtered by the FCS public-
-        // API tokenizer (same pattern as MODULE). The expression-
-        // context unwind inside `insertComingSoonTokens`
-        // (LexFilter.fs:1582-1626) is not modelled — the corpus
-        // shapes that exercise TYPE all arrive with a SeqBlock /
-        // ModuleBody / TypeDefns head, and the unwind exits
-        // immediately for those.
+        // (LexFilter.fs:2590) `insertComingSoonTokens` as for MODULE, with
+        // TYPE_COMING_SOON / TYPE_IS_HERE.
         //
         // `equals_end: None` marks the pre-EQUALS state; the
         // EQUALS+CtxtTypeDefns arm above replaces it with
         // `Some(equalsEnd)` when `=` is reached.
         if let TokenContent::Real(TokenKind::Type) = &tt.token {
             self.check_invalid_decl_in_type_defn(NestedDeclKeyword::Type, &tt);
+            self.close_expression_contexts(&tt);
             self.push_ctxt(
                 tt.span,
                 Context::TypeDefns {
@@ -316,6 +302,67 @@ impl<'a> Filter<'a> {
             return Step::Restart;
         }
         Step::Pass(tt)
+    }
+
+    /// The part of FCS's `insertComingSoonTokens` (LexFilter.fs:1579-1640)
+    /// that shows in the stream: a `type` or `module` keyword, `tt`, cannot be
+    /// in an expression, so it closes every expression context open around it,
+    /// as if each had its closer, down to the namespace's or module's own block.
+    ///
+    /// Those contexts are parens, SeqBlocks and Vanillas; any other (a `let`, a
+    /// type definition) stops it. Each block closed owes its end token, which
+    /// goes before the keyword. An attribute list leaves a Vanilla on the
+    /// stack, so this runs on valid code too: after `[<A>] type T = int` it is
+    /// what makes a following `let` find the SeqBlock at the head.
+    fn close_expression_contexts(&mut self, tt: &TokenTup) {
+        while !self.next_outermost_is_namespace_or_module() {
+            let end = match self.head() {
+                Some(Context::Paren { opener, .. }) if opener.is_expression_paren() => None,
+                Some(ctxt @ Context::SeqBlock { .. }) => self.end_token_for_a_ctxt(ctxt),
+                Some(Context::Vanilla { .. }) => None,
+                _ => return,
+            };
+            self.pop_ctxt();
+            // FCS queues these on the delayed stack in pop order, over the
+            // keyword's own faux token, so the outermost block's comes out
+            // first.
+            if let Some(end) = end {
+                self.delay_token_no_processing(TokenTup {
+                    token: TokenContent::Virtual(end),
+                    span: tt.span,
+                    start: tt.start,
+                    end: tt.end,
+                });
+            }
+        }
+    }
+
+    /// FCS's `nextOuterMostInterestingContextIsNamespaceOrModule`: whether the
+    /// context under the head is a namespace's or module's body, or the head is
+    /// the file's own. A `begin` or `struct` around the head's block makes a
+    /// module scope of its own, so it looks past those.
+    fn next_outermost_is_namespace_or_module(&self) -> bool {
+        let mut stack = self.offside_stack.as_slice();
+        loop {
+            match stack {
+                [
+                    ..,
+                    Context::NamespaceBody { .. } | Context::ModuleBody { .. },
+                    _,
+                ] => return true,
+                [
+                    outer @ ..,
+                    Context::SeqBlock { .. },
+                    Context::Paren {
+                        opener: Opener::Begin | Opener::Struct,
+                        ..
+                    },
+                    _,
+                ] => stack = &stack[..outer.len() + 1],
+                [_] => return true,
+                _ => return false,
+            }
+        }
     }
 
     /// let/use, bang-binders, the multi-member pop cascade, and member-head pushes.
