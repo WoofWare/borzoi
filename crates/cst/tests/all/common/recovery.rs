@@ -14,7 +14,10 @@
 //!
 //! Every unit is keyed by where it sits ([`UnitKey`]): the chain of enclosing
 //! modules, its start offset, and its kind. Both sides key by the FCS-faithful
-//! ranges the range audit already proves on clean files.
+//! ranges the range audit already proves on clean files, but for a declaration
+//! that opens with an unclosed `begin`: FCS ranges it from its body, and
+//! [`grade`] keys both sides' at the `begin` where FCS's own record says whose
+//! the `begin` is ([`key_unclosed_begins_at_the_begin`]).
 //!
 //! **Damage** ([`Damage`]) is the union of both sides' error spans, each one
 //! widened back to the end of the last significant token before it. The widening
@@ -151,6 +154,95 @@ fn project<T>(f: impl FnOnce() -> T) -> Result<T, String> {
             .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
             .unwrap_or_else(|| "<non-string panic>".to_string())
     })
+}
+
+// ---------------------------------------------------------------------------
+// Keys
+// ---------------------------------------------------------------------------
+
+/// FCS's error number for an unclosed `begin` around an expression: `BEGIN
+/// typedSequentialExpr recover` (pars.fsy) reports `parsUnmatchedBegin` at
+/// the `begin`, and no other rule reports it. A module's `begin` reports
+/// another, `parsUnmatchedBeginOrStruct` (539).
+const UNMATCHED_BEGIN: i64 = 553;
+
+/// Key at the `begin` each declaration of FCS's that `BEGIN typedSequentialExpr
+/// recover` built, and ours with it, where FCS's own record of `source`
+/// (`json`, with `parse` our parse of it) says so. Returns where each of those
+/// `begin`s starts.
+///
+/// That rule reports "Unmatched 'begin'" ([`UNMATCHED_BEGIN`]) at the `begin`
+/// and builds `exprFromParseError body`, ranged over the body alone, so FCS
+/// starts the declaration after the `begin` and we start it at the `begin`.
+/// A declaration is claimed only where both of these hold:
+///
+/// * FCS reports the `begin` unmatched at a `begin` token of the file (its
+///   line mapped back through `#line`, which can give several places), and
+///   the next significant token after it (comments are trivia) starts where
+///   FCS starts an `Expr` declaration;
+/// * that declaration holds a single `FromParseError` ([`fcs_single_recovery_exprs`]),
+///   so the one recovery FCS made in it is the `begin`'s.
+///
+/// The `begin`'s body is the tokens after it, so no other declaration can start
+/// at the first of them, and the claimed one is the `begin`'s. Everywhere else
+/// (nested unclosed `begin`s, another recovery inside the body, a body FCS
+/// ranges from elsewhere, as an unfinished `function` from its error token)
+/// nothing moves, and the relation grades as it does without this: ours keyed
+/// at the body where `range_audit` claims the body's start, at the `begin`
+/// otherwise.
+///
+/// FCS's claimed `Expr` moves to the `begin`, and so does our declaration whose
+/// unclosed `begin` is that one ([`Unit::unclosed_begin`]), which `range_audit`
+/// had keyed at its body. Which `begin` is claimed is decided by FCS's record
+/// and the file's tokens alone, so wherever our parser puts the declaration,
+/// it is still compared with FCS's at the `begin`.
+pub fn key_unclosed_begins_at_the_begin(
+    fcs: &mut [Unit],
+    ours: &mut [Unit],
+    json: &str,
+    source: &str,
+    parse: &Parse,
+) -> Vec<usize> {
+    let single = fcs_single_recovery_exprs(json, source);
+    let mut begins: Vec<usize> = fcs_diagnostic_spans(json, source, parse, |d| {
+        d.severity == "Error" && d.error_number == UNMATCHED_BEGIN
+    })
+    .into_iter()
+    .map(|span| span.start)
+    .collect();
+    begins.sort_unstable();
+    begins.dedup();
+    let mut claimed = Vec::new();
+    for begin in begins {
+        let Some(token) = first_significant_token_from(&parse.root, begin) else {
+            continue;
+        };
+        if token.kind() != SyntaxKind::BEGIN_TOK || usize::from(token.text_range().start()) != begin
+        {
+            continue;
+        }
+        let Some(body) =
+            first_significant_token_from(&parse.root, usize::from(token.text_range().end()))
+        else {
+            continue;
+        };
+        let body = usize::from(body.text_range().start());
+        let mut theirs = fcs
+            .iter_mut()
+            .filter(|u| !u.key.scope.is_empty() && u.key.kind == "Expr" && u.key.start == body);
+        let (Some(theirs), None) = (theirs.next(), theirs.next()) else {
+            continue;
+        };
+        if !single.contains(&(theirs.key.scope.clone(), body)) {
+            continue;
+        }
+        theirs.key.start = begin;
+        for unit in ours.iter_mut().filter(|u| u.unclosed_begin == Some(begin)) {
+            unit.key.start = begin;
+        }
+        claimed.push(begin);
+    }
+    claimed
 }
 
 // ---------------------------------------------------------------------------
@@ -407,6 +499,72 @@ fn fcs_decls(
     }
 }
 
+/// Where each `Expr` declaration of FCS's sits (its scope and its start, as
+/// [`fcs_units`] keys it) whose expression is `FromParseError` and holds no
+/// other `FromParseError` (of an expression, a pattern or a type): the
+/// declarations one `recover` rule of FCS's made, and nothing else did.
+fn fcs_single_recovery_exprs(
+    json: &str,
+    source: &str,
+) -> std::collections::BTreeSet<(Vec<Scope>, usize)> {
+    fn recoveries(v: &Value) -> usize {
+        match v {
+            Value::Array(items) => items.iter().map(recoveries).sum(),
+            Value::Object(fields) => {
+                usize::from(v.get("Case").and_then(Value::as_str) == Some("FromParseError"))
+                    + fields.values().map(recoveries).sum::<usize>()
+            }
+            _ => 0,
+        }
+    }
+    fn walk(
+        decls: &[Value],
+        scope: Vec<Scope>,
+        line_index: &LineIndex<'_>,
+        out: &mut std::collections::BTreeSet<(Vec<Scope>, usize)>,
+    ) {
+        for decl in decls {
+            let start = fcs_decl_range(decl, false, line_index).start;
+            match case_name(decl) {
+                "Expr"
+                    if case_name(&fields(decl)[0]) == "FromParseError"
+                        && recoveries(&fields(decl)[0]) == 1 =>
+                {
+                    out.insert((scope.clone(), start));
+                }
+                "NestedModule" => {
+                    let children = fields(decl)[2]
+                        .as_array()
+                        .expect("NestedModule decls must be an array");
+                    let mut inner = scope.clone();
+                    inner.push(Scope::Nested(start));
+                    walk(children, inner, line_index, out);
+                }
+                _ => {}
+            }
+        }
+    }
+    let dump = crate::common::fcs_record::read_fcs_record(json);
+    let tree = dump
+        .get("ParseTree")
+        .expect("fcs-dump record has a ParseTree");
+    let mut out = std::collections::BTreeSet::new();
+    if case_name(tree) != "ImplFile" {
+        return out;
+    }
+    let line_index = LineIndex::new(source);
+    let modules = fields(&fields(tree)[0])[4]
+        .as_array()
+        .expect("ParsedInput modules must be an array");
+    for (i, module) in modules.iter().enumerate() {
+        let decls = fields(module)[3]
+            .as_array()
+            .expect("module decls must be an array");
+        walk(decls, vec![Scope::Module(i)], &line_index, &mut out);
+    }
+    out
+}
+
 fn case_name(v: &Value) -> &str {
     v.get("Case")
         .and_then(Value::as_str)
@@ -433,6 +591,8 @@ struct Diagnostics {
 struct Diagnostic {
     #[serde(rename = "Severity")]
     severity: String,
+    #[serde(rename = "ErrorNumber")]
+    error_number: i64,
     #[serde(rename = "Range")]
     range: Value,
 }
@@ -446,12 +606,23 @@ struct Diagnostic {
 /// lines are mapped back to physical ones. A mapped line can come from more
 /// than one directive's segment; the diagnostic then damages each.
 pub fn fcs_error_spans(json: &str, source: &str, parse: &Parse) -> Vec<Range<usize>> {
+    fcs_diagnostic_spans(json, source, parse, |d| d.severity == "Error")
+}
+
+/// The byte spans of each diagnostic `keep` keeps in an `fcs-dump ast`
+/// record, mapped as [`fcs_error_spans`] maps them.
+fn fcs_diagnostic_spans(
+    json: &str,
+    source: &str,
+    parse: &Parse,
+    keep: impl Fn(&Diagnostic) -> bool,
+) -> Vec<Range<usize>> {
     let dump: Diagnostics = serde_json::from_str(json).expect("fcs-dump record has Diagnostics");
     let line_index = LineIndex::new(source);
     let directives = line_directives(parse, source);
     let last_line = source.matches('\n').count() as i64 + 1;
     let mut spans = Vec::new();
-    for d in dump.diagnostics.iter().filter(|d| d.severity == "Error") {
+    for d in dump.diagnostics.iter().filter(|d| keep(d)) {
         let line = |at: &str| {
             d.range[at]["Line"]
                 .as_i64()
@@ -664,8 +835,26 @@ impl Verdict {
 
 /// Grade our recovered `parse` of `source` against FCS's `json` record.
 pub fn grade(parse: &Parse, symbols: &HashSet<String>, json: &str, source: &str) -> Verdict {
-    let fcs = fcs_units(json, source);
-    let ours = our_units(parse);
+    grade_units(parse, symbols, json, source, our_units(parse), true)
+}
+
+/// [`grade`], with `ours` in place of [`our_units`] of `parse`, and with the
+/// unclosed `begin`s FCS's record claims keyed at the `begin`
+/// ([`key_unclosed_begins_at_the_begin`]) only when `key_begins`: what a test
+/// that perturbs our units, or that grades as the relation does without that
+/// key, grades.
+pub fn grade_units(
+    parse: &Parse,
+    symbols: &HashSet<String>,
+    json: &str,
+    source: &str,
+    mut ours: Vec<Unit>,
+    key_begins: bool,
+) -> Verdict {
+    let mut fcs = fcs_units(json, source);
+    if key_begins {
+        key_unclosed_begins_at_the_begin(&mut fcs, &mut ours, json, source, parse);
+    }
     let damage = Damage::new(
         parse,
         parse
@@ -1354,4 +1543,122 @@ pub fn crlf_units_differ(source: &str) -> Option<String> {
         };
         format!("LF: [{}]\nCRLF: [{}]", show(&want), show(&got))
     })
+}
+
+/// Grade our recovered tree of the implementation file `source` under the
+/// symbols FCS parses a compiled `.fs` file with.
+fn compiled_verdict(source: &str) -> Verdict {
+    let symbols: HashSet<String> = ["COMPILED", "EDITING"].map(String::from).into();
+    let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    std::io::Write::write_all(&mut tmp, source.as_bytes()).expect("write source");
+    let json = super::fcs_ast_batch(tmp.path());
+    let parse = borzoi_cst::parser::parse_with_symbols(source, &symbols);
+    grade(&parse, &symbols, &json, source)
+}
+
+/// An unclosed `begin` read under `#if COMPILED` is keyed alike on both
+/// sides, as one outside a directive is.
+#[test]
+fn an_unclosed_begin_is_keyed_under_the_files_own_symbols() {
+    for source in ["begin x\n", "#if COMPILED\nbegin x\n#endif\n"] {
+        let verdict = compiled_verdict(source);
+        assert_eq!(
+            verdict.relation,
+            Relation::Exact,
+            "{source:?}: {verdict:#?}"
+        );
+    }
+}
+
+/// Only an `Expr` that opens with a `begin` is keyed at another start than its
+/// tree's. Each source here has a declaration both sides hold, keyed at two
+/// starts, or one that only ours holds, and each stays reported:
+///
+/// * FCS reads one expression, the whole `let … in …`; we read a `let`, and
+///   the tail of its body as a declaration of its own, which starts inside
+///   FCS's expression but is not it.
+/// * FCS starts an unfinished `match` at its operand.
+#[test]
+fn a_declaration_with_no_begin_keeps_its_start() {
+    let offenders = |source: &str| -> Vec<String> {
+        let verdict = compiled_verdict(source);
+        verdict.offenders.iter().map(UnitKey::to_string).collect()
+    };
+    let spilled = "module B\n    let  = 3 in a + 1 |> ignore\n    a > 4\n";
+    let at = |text: &str| spilled.find(text).unwrap();
+    assert_eq!(
+        offenders(spilled),
+        [
+            format!("module[0]/Expr@{}", at("let")),
+            format!("module[0]/Let@{}", at("let")),
+            format!("module[0]/Expr@{}", at("a > 4")),
+        ],
+    );
+    assert_eq!(offenders("match 3"), ["module[0]/Expr@6"]);
+}
+
+/// FCS's units of `source` keyed as [`grade`] keys them, and ours, under the
+/// symbols of a compiled `.fs` file, with the `begin`s claimed.
+fn compiled_keys(source: &str) -> (Vec<String>, Vec<String>, Vec<usize>) {
+    let symbols: HashSet<String> = ["COMPILED", "EDITING"].map(String::from).into();
+    let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    std::io::Write::write_all(&mut tmp, source.as_bytes()).expect("write source");
+    let json = super::fcs_ast_batch(tmp.path());
+    let parse = borzoi_cst::parser::parse_with_symbols(source, &symbols);
+    let mut fcs = fcs_units(&json, source);
+    let mut ours = our_units(&parse);
+    let claimed = key_unclosed_begins_at_the_begin(&mut fcs, &mut ours, &json, source, &parse);
+    let keys = |units: &[Unit]| -> Vec<String> {
+        units
+            .iter()
+            .filter(|u| !u.key.scope.is_empty())
+            .map(|u| u.key.to_string())
+            .collect()
+    };
+    (keys(&fcs), keys(&ours), claimed)
+}
+
+/// Each condition of [`key_unclosed_begins_at_the_begin`], on a file where
+/// dropping it claims a `begin` that is not the declaration's, or misses one
+/// that is. `claimed` is where the claimed `begin`s start; where one is
+/// claimed, FCS's units are keyed as ours are.
+///
+/// * A comment between a `begin` and its body is trivia, whether a block or a
+///   line comment.
+/// * A place a diagnostic's line is mapped back to through `#line` is a
+///   `begin` only where a `begin` token starts there, not in a comment, even
+///   one the real `begin` directly follows.
+/// * A `begin` inside a `let` (`(begin 1)`) is followed by its own body, not by
+///   the next declaration, though that one is a `FromParseError` too (an
+///   unclosed `[`).
+/// * Nested unclosed `begin`s, and a `match` or an `if` cut short around one,
+///   each make a `FromParseError` of their own, so no `begin` is claimed.
+/// * A `begin` in a declaration FCS dropped (the attribute's, with
+///   `module N`) is not followed by the next `Expr`, and the plain `y` there is
+///   no `FromParseError`.
+#[test]
+fn each_condition_of_the_begin_key_holds() {
+    let cases: &[(&str, &[usize])] = &[
+        ("begin x\n", &[0]),
+        ("begin (* comment *) x\n", &[0]),
+        ("begin // comment\n  x\n", &[0]),
+        ("    begin\n# 1 \"a.fs\"\n // begin\n       x\n", &[4]),
+        ("// comment\n# 1 \"a.fs\"\n    begin x\n", &[26]),
+        ("  [1\n# 1 \"a.fs\"\nbegin y\n", &[]),
+        ("let a = (begin 1)\n[1\n", &[]),
+        ("begin begin x\n", &[]),
+        ("begin (* comment *) begin x\n", &[]),
+        ("begin match begin x\n", &[]),
+        ("match begin x\n", &[]),
+        ("if begin x\n", &[]),
+        ("[<A(begin 1)>]\nmodule N =\n    x\ny\n", &[]),
+        ("[<A(begin 1)>]\nmodule N =\n    x\nbegin y\n", &[32]),
+    ];
+    for &(source, want) in cases {
+        let (fcs, ours, claimed) = compiled_keys(source);
+        assert_eq!(claimed, want, "{source:?}: FCS {fcs:?}, ours {ours:?}");
+        if !claimed.is_empty() {
+            assert_eq!(fcs, ours, "{source:?}");
+        }
+    }
 }

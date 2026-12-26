@@ -21,7 +21,10 @@ use tempfile::NamedTempFile;
 
 use crate::common::corpus_manifest::manifest_path;
 use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
-use crate::common::recovery::{Relation, Unit, Verdict, fcs_units, grade, our_units};
+use crate::common::recovery::{
+    Damage, Relation, Unit, Verdict, fcs_error_spans, fcs_units, grade, grade_units,
+    key_unclosed_begins_at_the_begin, our_units,
+};
 use crate::common::{fcs_ast_batch, fcs_parse_had_errors};
 
 /// The hole a template's part fills.
@@ -105,7 +108,7 @@ fn not_claimed(body: &str, trailer: &str) -> bool {
 /// Grade one cell: both parsers must reject it, and the recovery relation is
 /// graded. A verdict divergence panics, and so does a cell whose trees are
 /// equal but whose units are keyed differently
-/// ([`claimed_keys_agree_where_trees_do`]).
+/// ([`keys_agree_where_trees_do`]).
 fn grade_cell(source: &str) -> Verdict {
     let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
     tmp.write_all(source.as_bytes()).expect("write source");
@@ -113,23 +116,24 @@ fn grade_cell(source: &str) -> Verdict {
     let ours = parse(source);
     assert!(fcs_parse_had_errors(&json), "FCS accepts {source:?}");
     assert!(!ours.errors.is_empty(), "we accept {source:?}");
-    claimed_keys_agree_where_trees_do(&ours, &json, source);
+    keys_agree_where_trees_do(&ours, &json, source);
     grade(&ours, &Default::default(), &json, source)
 }
 
-/// Where our recovered tree of `source` equals FCS's and holds a declaration
-/// whose unclosed `begin`'s body start is claimed ([`Unit::unclosed_begin`]),
-/// every unit is keyed as FCS keys it (its kind, its enclosing modules and
-/// where it starts). The verdict alone cannot show this: a unit both sides
-/// damage is not compared, so two keys for one declaration can hide behind
-/// the damage. Returns whether the keys were checked.
-fn claimed_keys_agree_where_trees_do(
-    ours: &borzoi_cst::parser::Parse,
-    json: &str,
-    source: &str,
-) -> bool {
-    let units = our_units(ours);
-    if !units.iter().any(|u| u.unclosed_begin.is_some()) {
+/// Where our recovered tree of `source` equals FCS's and a declaration opens
+/// with an unclosed `begin` whose key is reconciled (FCS's record claims the
+/// `begin`, [`key_unclosed_begins_at_the_begin`], or `range_audit` claims its
+/// body's start, [`Unit::unclosed_begin`]), every unit is keyed as FCS's is (its
+/// kind, its enclosing modules and where it starts), as [`grade`] keys them.
+/// The verdict alone cannot show this: a unit both sides damage is not
+/// compared, so two keys for one declaration can hide behind the damage.
+/// Returns whether the keys were checked.
+fn keys_agree_where_trees_do(ours: &borzoi_cst::parser::Parse, json: &str, source: &str) -> bool {
+    let mut units = our_units(ours);
+    let mut fcs = fcs_units(json, source);
+    let reconciled_by_main = units.iter().any(|u| u.unclosed_begin.is_some());
+    let claimed = key_unclosed_begins_at_the_begin(&mut fcs, &mut units, json, source, ours);
+    if !reconciled_by_main && claimed.is_empty() {
         return false;
     }
     let tree = catch_unwind_silent(|| normalise_parse(ours)).ok();
@@ -138,7 +142,7 @@ fn claimed_keys_agree_where_trees_do(
     }
     let keys =
         |units: &[Unit]| -> Vec<String> { units.iter().map(|u| u.key.to_string()).collect() };
-    let (ours, fcs) = (keys(&units), keys(&fcs_units(json, source)));
+    let (ours, fcs) = (keys(&units), keys(&fcs));
     assert!(
         ours == fcs,
         "the trees of {source:?} are equal but their units are keyed differently: \
@@ -148,9 +152,7 @@ fn claimed_keys_agree_where_trees_do(
 }
 
 /// The bodies an unclosed `begin` is graded with in
-/// [`unclosed_begin_keys_agree_where_trees_do`], whose start is claimed or
-/// declined (`range_audit`'s `unclosed_begin_body_start`): one spelling for
-/// each kind of
+/// [`unclosed_begin_keys_agree_where_trees_do`]: one spelling for each kind of
 /// token an expression can start with (`raw_starts_expr` in the parser's
 /// `classify.rs`: names, `global`, a typar, the keyword strings, quotations,
 /// braces, `struct`, brackets, `(*)`, parentheses, `begin`, each kind of
@@ -291,11 +293,11 @@ const CLASS_BODIES: &[&str] = &[
     "f x y (",
 ];
 
-/// The bodies whose start must be claimed and whose recovered tree must
-/// equal FCS's, so that the key check in
-/// [`unclosed_begin_keys_agree_where_trees_do`] is made for them: every body
-/// of the grid, and each operand-less keyword of the operand-less-keyword
-/// grid's `begin` context with and without its operand.
+/// Bodies whose recovered tree must equal FCS's, so that the key check in
+/// [`unclosed_begin_keys_agree_where_trees_do`] is made for them and the
+/// check cannot pass by checking nothing: every body of the grid, and each
+/// operand-less keyword of the operand-less-keyword grid's `begin` context
+/// with and without its operand.
 const KEYS_MUST_BE_CHECKED: &[&str] = &[
     "x",
     "f x",
@@ -311,15 +313,15 @@ const KEYS_MUST_BE_CHECKED: &[&str] = &[
     "return! x",
 ];
 
-/// What a claimed body opens with before one of [`CLASS_BODIES`], so that
-/// the class body sits inside a claimed body (a sequence, a keyword's
-/// operand, an argument) and its own recovery, if any, is nested in it.
-const CLAIMED_PREFIXES: &[&str] = &["x; ", "yield ", "lazy ", "f "];
+/// What a body opens with before one of [`CLASS_BODIES`], so that the class
+/// body sits inside a larger one (a sequence, a keyword's operand, an
+/// argument) and its own recovery, if any, is nested in it.
+const BODY_PREFIXES: &[&str] = &["x; ", "yield ", "lazy ", "f "];
 
 /// Each source [`unclosed_begin_keys_agree_where_trees_do`] grades, with
 /// whether its keys must be checked: an unclosed `begin` holding each of
 /// [`CLASS_BODIES`], on its line or the next, and each after each of
-/// [`CLAIMED_PREFIXES`] on its line, at the end of the file or before a
+/// [`BODY_PREFIXES`] on its line, at the end of the file or before a
 /// declaration, at the top level and under `module M`.
 fn key_cells() -> Vec<(String, bool)> {
     let mut out = Vec::new();
@@ -331,7 +333,7 @@ fn key_cells() -> Vec<(String, bool)> {
                     let source = container.replace(HOLE, &format!("begin{gap}{body}{trailer}"));
                     out.push((source, must && gap == " "));
                 }
-                for prefix in CLAIMED_PREFIXES {
+                for prefix in BODY_PREFIXES {
                     let source = container.replace(HOLE, &format!("begin {prefix}{body}{trailer}"));
                     out.push((source, false));
                 }
@@ -341,10 +343,10 @@ fn key_cells() -> Vec<(String, bool)> {
     out
 }
 
-/// Each of [`key_cells`]: wherever the body's start is claimed and the
-/// recovered trees are equal, the units are keyed alike. A declined body, and
-/// one whose tree differs from FCS's (FCS's own recovery of an unfinished
-/// `fun` or `match` builds a tree of its own, #1417), makes no claim.
+/// Each of [`key_cells`]: wherever the recovered trees are equal, the units
+/// are keyed alike. A cell whose tree differs from FCS's (FCS's own recovery
+/// of an unfinished `fun` or `match` builds a tree of its own, #1417) is not
+/// checked.
 #[test]
 fn unclosed_begin_keys_agree_where_trees_do() {
     let mut failures = Vec::new();
@@ -354,7 +356,7 @@ fn unclosed_begin_keys_agree_where_trees_do() {
             let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
             tmp.write_all(source.as_bytes()).expect("write source");
             let json = fcs_ast_batch(tmp.path());
-            claimed_keys_agree_where_trees_do(&parse(&source), &json, &source)
+            keys_agree_where_trees_do(&parse(&source), &json, &source)
         });
         match checked {
             Ok(true) => {}
@@ -421,5 +423,231 @@ fn diff_unclosed_begin_grid() {
             "{UPDATE_ENV}=1 nix develop -c cargo test -p borzoi-cst --test all \
              parser_diff_unclosed_begin_grid::"
         ),
+    );
+}
+
+/// Declarations FCS rejects, each put before an unclosed `begin` by
+/// [`an_earlier_error_does_not_split_an_unclosed_begin`]: a union case
+/// undented under a type (the type the `begin` then follows), a `let` and a
+/// `type` with nothing after their `=`, an unfinished infix, a stray `)`, an
+/// attribute with nothing after it, a nested module whose `let` is
+/// unfinished, a `let … in` with no body, and an unclosed `(`, into whose
+/// pattern FCS reads the `begin`.
+const EARLIER_ERRORS: &[&str] = &[
+    "type U =\n  | A\n  type T = int\n",
+    "let x =\n",
+    "type =\n",
+    "let x = 1 +\n",
+    "x )\n",
+    "[<A>]\n",
+    "module M =\n  let y =\n",
+    "let a = 1 in\n",
+    "let f (a = 1\n",
+];
+
+/// FCS's record of `source` and our parse of it.
+fn both(source: &str) -> (String, borzoi_cst::parser::Parse) {
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    (fcs_ast_batch(tmp.path()), parse(source))
+}
+
+/// How [`check_begin_key`] found one source.
+enum BeginKey {
+    /// A `begin` was claimed, and no unit from the first claimed one on is
+    /// reported.
+    Claimed,
+    /// None was, and the verdict is the one the relation gives without the
+    /// key.
+    AsWithout,
+}
+
+/// `source` graded with the unclosed-`begin` key and without it
+/// ([`grade_units`]): where FCS's record claims no `begin`, the two verdicts,
+/// offenders included, must be the same, so the key changes nothing it does not
+/// claim; where it claims one, no unit from that `begin` on may be reported,
+/// so a claimed declaration is not split. `Err` says how it failed.
+fn check_begin_key(source: &str) -> Result<BeginKey, String> {
+    let (json, ours) = both(source);
+    let mut fcs = fcs_units(&json, source);
+    let mut units = our_units(&ours);
+    let claimed = key_unclosed_begins_at_the_begin(&mut fcs, &mut units, &json, source, &ours);
+    let with = grade(&ours, &Default::default(), &json, source);
+    let Some(&first) = claimed.first() else {
+        let without = grade_units(
+            &ours,
+            &Default::default(),
+            &json,
+            source,
+            our_units(&ours),
+            false,
+        );
+        return if with.token_with_offenders() == without.token_with_offenders() {
+            Ok(BeginKey::AsWithout)
+        } else {
+            Err(format!(
+                "{source:?}: no `begin` claimed, but {} where the relation without the key \
+                 gives {}",
+                with.token_with_offenders(),
+                without.token_with_offenders(),
+            ))
+        };
+    };
+    let offenders: Vec<String> = with
+        .offenders
+        .iter()
+        .filter(|k| k.start >= first)
+        .map(|k| k.to_string())
+        .collect();
+    if offenders.is_empty() {
+        Ok(BeginKey::Claimed)
+    } else {
+        Err(format!(
+            "{source:?}: claims the `begin` at {first}, but reports {offenders:?}: {}",
+            with.first_divergence.as_deref().unwrap_or(""),
+        ))
+    }
+}
+
+/// Each of [`CLASS_BODIES`] in an unclosed `begin` after each of
+/// [`EARLIER_ERRORS`]: [`check_begin_key`] holds of each, so an earlier error
+/// neither splits a declaration the key claims nor makes it claim one it
+/// should not. Most cells are claimed.
+#[test]
+fn an_earlier_error_does_not_split_an_unclosed_begin() {
+    let mut failures = Vec::new();
+    let mut claimed = 0;
+    let mut cells = 0;
+    for body in CLASS_BODIES {
+        for prefix in EARLIER_ERRORS {
+            cells += 1;
+            match check_begin_key(&format!("{prefix}begin {body}\n")) {
+                Ok(BeginKey::Claimed) => claimed += 1,
+                Ok(BeginKey::AsWithout) => {}
+                Err(failure) => failures.push(failure),
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        claimed * 2 > cells,
+        "only {claimed} of {cells} cells claim their `begin`"
+    );
+}
+
+/// The expression keywords that can be cut short around an unclosed `begin`,
+/// for [`a_cut_short_keyword_changes_only_what_the_key_claims`].
+const CUT_SHORT: &[&str] = &["match", "if", "while", "try", "fun", "lazy", "do", "not"];
+
+/// What can sit between two unclosed `begin`s, or between one and its body,
+/// for [`a_cut_short_keyword_changes_only_what_the_key_claims`]: a space, a
+/// block comment and a line comment.
+const GAPS: &[&str] = &[" ", " (* c *) ", " // c\n  "];
+
+/// Each of [`CUT_SHORT`] (or none) before, between and after one or two
+/// unclosed `begin`s, around a name, with each of [`GAPS`] between the
+/// `begin`s and before the name: [`check_begin_key`] holds of each, so where
+/// another recovery shares the declaration with the `begin`'s, or the
+/// `begin`s nest, the key claims nothing and the relation grades as it does
+/// without it.
+#[test]
+fn a_cut_short_keyword_changes_only_what_the_key_claims() {
+    let keywords: Vec<String> = std::iter::once(String::new())
+        .chain(CUT_SHORT.iter().map(|k| format!("{k} ")))
+        .collect();
+    let mut sources = std::collections::BTreeSet::new();
+    for before in &keywords {
+        for after in &keywords {
+            for gap in GAPS {
+                sources.insert(format!("{before}begin{gap}{after}x\n"));
+                for between in &keywords {
+                    sources.insert(format!("{before}begin{gap}{between}begin{gap}{after}x\n"));
+                }
+            }
+        }
+    }
+    let mut failures = Vec::new();
+    let mut claimed = 0;
+    for source in &sources {
+        match check_begin_key(source) {
+            Ok(BeginKey::Claimed) => claimed += 1,
+            Ok(BeginKey::AsWithout) => {}
+            Err(failure) => failures.push(failure),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        claimed > 0,
+        "no cell of {} claims its `begin`",
+        sources.len()
+    );
+}
+
+/// Our declaration that opens with an unclosed `begin` the key claims, moved
+/// to where FCS ranges it (the body), is reported, after each of
+/// [`EARLIER_ERRORS`] or none: keying FCS's at the `begin` does not hide a
+/// parser that starts the declaration in the wrong place. Where the body
+/// starts inside the damage (an unfinished `fun` or `if`, an unclosed `[`) the
+/// relation compares no start, so only bodies that start outside it are
+/// claimed.
+#[test]
+fn a_declaration_moved_off_its_begin_is_reported() {
+    let mut failures = Vec::new();
+    let mut moved = 0;
+    for body in CLASS_BODIES {
+        for prefix in std::iter::once(&"").chain(EARLIER_ERRORS) {
+            let source = format!("{prefix}begin {body}\n");
+            let begin = prefix.len();
+            let (json, ours) = both(&source);
+            let mut keyed = our_units(&ours);
+            let claimed = key_unclosed_begins_at_the_begin(
+                &mut fcs_units(&json, &source),
+                &mut keyed,
+                &json,
+                &source,
+                &ours,
+            );
+            if !claimed.contains(&begin) {
+                continue;
+            }
+            let Some(fcs_start) = fcs_units(&json, &source)
+                .iter()
+                .filter(|u| u.key.kind == "Expr" && u.key.start > begin)
+                .map(|u| u.key.start)
+                .min()
+            else {
+                continue;
+            };
+            let damage = Damage::new(
+                &ours,
+                ours.errors
+                    .iter()
+                    .map(|e| e.span.clone())
+                    .chain(fcs_error_spans(&json, &source, &ours)),
+            );
+            if damage.touches(&(fcs_start..fcs_start)) {
+                continue;
+            }
+            // Our declaration where FCS ranges it, and not where `range_audit`
+            // or the key would put it: a parser that dropped the `begin`.
+            let mut units = our_units(&ours);
+            let Some(unit) = units.iter_mut().find(|u| {
+                u.key.kind == "Expr" && (u.key.start == begin || u.unclosed_begin == Some(begin))
+            }) else {
+                continue;
+            };
+            unit.key.start = fcs_start;
+            unit.unclosed_begin = None;
+            moved += 1;
+            let verdict = grade_units(&ours, &Default::default(), &json, &source, units, true);
+            if verdict.relation != Relation::Divergent {
+                failures.push(format!("{source:?}: {}", verdict.token()));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        moved >= CLASS_BODIES.len() * (EARLIER_ERRORS.len() + 1) / 2,
+        "only {moved} declarations were moved",
     );
 }
