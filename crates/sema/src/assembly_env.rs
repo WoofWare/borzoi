@@ -6828,9 +6828,11 @@ impl AssemblyEnv {
     /// The three outcomes:
     ///
     /// - exactly one candidate at `handle`'s own level, **static** and decidably
-    ///   present ⇒ [`StaticLookup::Resolved`];
+    ///   present, which nothing in the type's bases can join or outrank
+    ///   (`own_static_is_the_whole_group`) ⇒ [`StaticLookup::Resolved`];
     /// - one or more own-level static candidates that do not meet that bar — an
-    ///   overload set, a metadata ambiguity, or an undecidable augmentation (whose
+    ///   overload set, a lone method a base's method of the name may outrank, a
+    ///   metadata ambiguity, or an undecidable augmentation (whose
     ///   name is *occupied*, we simply cannot say by what) ⇒ [`StaticLookup::Uncertain`];
     /// - no own-level static candidate, but the name is still reachable by FCS's
     ///   qualified lookup (`qualified_path_occupied` — for a *type*, the
@@ -6851,7 +6853,14 @@ impl AssemblyEnv {
             .map(|(i, m)| (i, self.presence_of(handle, m, Channel::Qualified)))
             .filter(|(_, p)| *p != Presence::Absent);
         match (candidates.next(), candidates.next()) {
-            (Some((idx, Presence::Present)), None) => StaticLookup::Resolved(MemberIndex::new(idx)),
+            (Some((idx, Presence::Present)), None) => {
+                let idx = MemberIndex::new(idx);
+                if self.own_static_is_the_whole_group(handle, idx, name) {
+                    StaticLookup::Resolved(idx)
+                } else {
+                    StaticLookup::Uncertain
+                }
+            }
             // Occupied, but not uniquely selectable (a second candidate) or not
             // decidable at all (`Presence::Uncertain`).
             (Some(_), _) => StaticLookup::Uncertain,
@@ -6859,6 +6868,83 @@ impl AssemblyEnv {
             // one, in which case the path is occupied and must not fall through.
             (None, _) if self.qualified_path_occupied(handle, name) => StaticLookup::Uncertain,
             (None, _) => StaticLookup::Absent,
+        }
+    }
+
+    /// Whether `idx`, the one public static named `name` that `handle` itself
+    /// declares, is all FCS's qualified lookup of `name` through `handle` can
+    /// find among the type's own members and its bases'. The extensions in
+    /// scope, which that lookup reaches too, are not asked here.
+    ///
+    /// FCS's lookup in a type walks its hierarchy and keeps, of the members of
+    /// the name, those of the kind the most derived level declaring one has,
+    /// merging same-kind members of the levels below it:
+    ///
+    /// - a **field** stands alone (a field joins nothing);
+    /// - a **property** merges with the bases' properties of the name, of
+    ///   which FCS takes the most derived where the access passes no index
+    ///   argument, so a plain property stands alone unless a base declares an
+    ///   **indexed** property of the name, or anything of the name it could
+    ///   not read, or the chain is not known to its root (an indexed property
+    ///   of the type's own stands alone only beside no base property at all);
+    /// - a **method** merges with the bases' methods of the name into one
+    ///   overload set, so it stands alone only when the static method group
+    ///   ([`Self::static_method_group`]) is this method and nothing else: a
+    ///   base's method of another signature competes in overload resolution,
+    ///   and one of the same signature is hidden by it. That group holds public
+    ///   members only, and a base's protected method joins it where the path is
+    ///   written inside a type deriving from this one (an internal one, where
+    ///   the base's assembly grants its internals to the caller's), so a base
+    ///   declaring any method of the name that is neither public nor private
+    ///   makes it uncertain too;
+    /// - an **event**, which we do not model, only when no base declares
+    ///   anything of the name.
+    ///
+    /// A module's contents have no hierarchy FCS walks, so its own static is
+    /// always the whole answer.
+    fn own_static_is_the_whole_group(
+        &self,
+        handle: EntityHandle,
+        idx: MemberIndex,
+        name: &str,
+    ) -> bool {
+        let entity = self.entity(handle);
+        if entity.kind == EntityKind::Module && !self.fsharp_signature_unreliable(handle) {
+            return true;
+        }
+        let bases_lack = |of_kind: &dyn Fn(&Member) -> bool| {
+            let chain = match self.base_chain(handle) {
+                BaseChain::Complete(c) => c,
+                BaseChain::ObjectCapped(c) if !is_object_method_name(name) => c,
+                BaseChain::ObjectCapped(_) | BaseChain::Incomplete => return false,
+            };
+            !chain.iter().skip(1).any(|&level| {
+                self.has_skipped_member(level, name)
+                    || self
+                        .entity(level)
+                        .members
+                        .iter()
+                        .any(|m| member_name(m) == name && of_kind(m))
+            }) && !self.has_skipped_member(handle, name)
+        };
+        match &entity.members[idx.index()] {
+            Member::Field(_) => true,
+            // An indexed property of the name in a base may take an argument
+            // list the type's own does not; a plain one is hidden by it.
+            Member::Property(own) if own.parameters.is_empty() => {
+                bases_lack(&|m| matches!(m, Member::Property(p) if !p.parameters.is_empty()))
+            }
+            Member::Property(_) => bases_lack(&|m| matches!(m, Member::Property(_))),
+            Member::Event(_) => bases_lack(&|_| true),
+            Member::Method(_) => {
+                matches!(
+                    self.static_method_group(handle, name).as_deref(),
+                    Some([(level, only, _)]) if *level == handle && *only == idx
+                ) && bases_lack(&|m| {
+                    matches!(m, Member::Method(mm) if mm.access != Access::Private
+                        && mm.access != Access::Public)
+                })
+            }
         }
     }
 

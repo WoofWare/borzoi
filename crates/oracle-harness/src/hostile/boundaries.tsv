@@ -483,6 +483,7 @@ crates/sema/tests/all/resolve_self_qualifier_gen_diff.rs	pending	3
 crates/sema/tests/all/resolve_straddle_gen_diff.rs	pending	3
 crates/sema/tests/all/resolve_target_fold.rs	pending	3
 crates/sema/tests/all/silent_region_sweep.rs	pending	3
+crates/sema/tests/all/static_overload_grid.rs	not-applicable	a closed table of base chains (C# or F#, the other member one or two levels up, each member kind, staticness, parameter list and accessibility beside a derived static method, property or field), each call held to FCS; the chains' shapes are the dimension and every name is the corpus's own, so no value is drawn from a hostile alphabet, and hostile source text is the parser harnesses' to grade
 crates/sema/tests/all/tier_order_diff.rs	pending	3
 crates/sema/tests/all/tier_order_replay.rs	not-applicable	replays the closed tier corpus (the plants tier_corpus generates, each in both reference orders) over hand-built entities and holds our verdicts to the manifest tier_order_diff grades against FCS; its names, probe template and entities are the corpus's own, so no hostile kind reaches the resolver that tier_order_diff does not already feed it
 crates/sema/tests/all/type_arity_route_grid.rs	pending	3
