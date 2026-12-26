@@ -1,6 +1,6 @@
 # Report: #1340, parsing an assembly copies at most a fixed multiple of the file
 
-- **Commit:** `700fce5` on `claude/bounded-copies-1340`, one commit on `origin/main` `f73b2e6`. It was cherry-picked from `f3b9612a3` (`origin/claude/night/train-sema`) with no conflicts, and has a fresh message.
+- **Commit:** `d95b153` on `claude/bounded-copies-1340`, one commit on `origin/main` `5a99959` (round 2; round 1 was `700fce5`, reviewed as `107279b`). It was cherry-picked from `f3b9612a3` (`origin/claude/night/train-sema`) with no conflicts, and has a fresh message.
 - **`main` had not solved it.** It has no `copy_budget` and no `CopyBudgetExceeded`.
 - **The product change is the overnight commit's, unchanged.** This port adds the review's boundary tests and an emitter extension for them.
 
@@ -91,3 +91,41 @@ All under `nix develop`, tests under `setpriv --bounding-set=-dac_override,-dac_
 ## For the reviewer
 
 - The emitter's `+` form is honoured only by the `TypeRef` and `AssemblyRef` shapes. Another shape given two columns reads its first.
+
+## Round 2: the first review's two P3s
+
+I started from `107279b`, the reviewed head, keeping its credit lines, and amended it in place, so the branch still has one commit.
+
+1. **The inclusive limit.** The new test is `parse_is_accepted_at_exactly_its_copy_budget`.
+   - How the fixtures were found. The file grows in 512-byte steps, and within one step an entry one byte longer adds one byte per row to the charge while leaving the budget unchanged. So a row count has an entry size that lands exactly on the budget only when the room left at that step is a multiple of the row count.
+   - I searched row counts up to 1,500 once, offline (a temporary test that is not committed), for each kind of entry. The fixtures it found are now fixed numbers in the test (`EXACT_CASES`), and the test asserts the equality, as you allowed.
+   - The budget is worked out by hand (16 × the file's length, plus 256 KiB) and the charge is counted from the fixture's construction. Then:
+     - at `over` 0, the parse is accepted and reports exactly the budget;
+     - at `over` 1, it is refused with the copy-budget error.
+
+     | Entry | Over | Rows | Entry bytes | File bytes | Charged |
+     |---|---|---|---|---|---|
+     | TypeRef.Name (#Strings) | 0 | 102 | 3,924 | 8,704 | 401,408 |
+     | TypeRef.Name (#Strings) | 1 | 35 | 16,372 | 19,456 | 573,441 |
+     | AssemblyRef.PublicKeyOrToken (#Blob) | 0 | 76 | 5,386 | 9,216 | 409,600 |
+     | AssemblyRef.PublicKeyOrToken (#Blob) | 1 | 133 | 2,953 | 8,192 | 393,217 |
+     | ManifestResource.Data (resource) | 0 | 30 | 21,295 | 23,552 | 638,976 |
+     | ManifestResource.Data (resource) | 1 | 65 | 6,298 | 9,216 | 409,601 |
+
+   - The row that names the entry by both its name and namespace has no exact fixture. Its room must be a multiple of twice the row count, and the search to 1,500 rows found none. That case is held only to the edge, by the earlier test, and the test's comment says so.
+   - Mutations of `MetadataFile::charge`, each run against the `attribute_blob_memory::` group and each restored:
+     - `used <= limit` → `used < limit` fails: "TypeRef.Name: 102 rows of 3924 bytes charge the whole budget, 401408, and are refused";
+     - `used <= limit` → `used <= limit + 1` fails: "TypeRef.Name: 35 rows of 16372 bytes charge 573441 of 573440, and the parse gives Ok(573441)".
+2. **`boundaries.tsv`.** `crates/assembly/tests/all/attribute_blob_memory.rs` now has a `not-applicable` row, in sorted place. It says that what varies is how far rows share an entry and how many bytes they reach, and that every name is the emitter's own short one. `hostile::coverage` passes with it. The table's rule is that a hand-added row needs only its file to exist.
+
+### Commands, round 2
+
+- The `attribute_blob_memory::` group: 6 passed, 2 ignored (the child-process entries).
+- On the round-2 commit, rebased onto `73edd2c`, all passed:
+  - `cargo fmt --check`;
+  - workspace clippy;
+  - featureless `borzoi-assembly` clippy and docs;
+  - workspace docs;
+  - `cargo test` of `borzoi-oracle-harness`, `borzoi-assembly`, `borzoi-sema` and `borzoi`.
+- `origin/main` then moved to `3f2be33` (sema and lsp). I rebased onto it with no conflicts: workspace clippy, the `hostile::` check and `cargo test` of `borzoi-sema` and `borzoi` passed.
+- It then moved to `5a99959` (cst, lsp tests, `boundaries.tsv`). I rebased onto it with no conflicts, and workspace clippy, the 84 `hostile::` tests and `cargo test -p borzoi-assembly` passed. I did not rerun `borzoi-sema` or `borzoi` on this last base. The change touches neither, but the move did change `cst`, which both depend on, so their tests on this exact base are unchecked.
