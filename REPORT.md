@@ -1,3 +1,78 @@
+# Report: #1189d, round 3 (second review's two points)
+
+- **Commit:** `143127a` on `claude/disable-transitive-references-1189d`, one commit on `origin/main` `55629dd`. It started from your `1b377cf2f` (the round-2 review's head) and keeps its two credit lines. Rebased with `git rebase --onto origin/main ffdd24c01` (1189c merged as `82c260c`), then onto `55629dd`. Both rebases were clean.
+- **Both points are done.** The design-time placement is in the full grid. It shows that plain `ReferenceOutputAssembly="false"` is wrong there on `main` too, so I pinned it, as you asked.
+
+## Point 1 (P2): the policy only takes away what flows
+
+**The rule.** `compile_edge_kind` is now `contribution_under` (the old body), plus a guard. On an entry edge under a policy other than `Included`, an exact answer stays exact only where the same reference's answer under `Included` is exact too. Otherwise the edge stays as it was, and the answer becomes inexact. So `" true "` with the policy disabled keeps its edge (none, for that value) and is in doubt, as it is without the policy.
+
+**The property.** `the_transitive_policy_narrows_and_is_exact_only_where_the_output_is_known` now also checks, over its 24,192 shapes under each policy:
+- exact under disabled or unknown ⇒ exact under included;
+- where the disabled policy's known answer is in doubt under included, the disabled answer keeps that edge and is inexact.
+
+**What it costs.** Without the guard, the property fails on **3912 of 24,192** shapes: those are the answers the guard withdraws. Most are doubts about the flow alone, which a disabled policy really does settle, e.g. `ExcludeAssets="co%6dpile"` (F#, OutputOnly, exact under disabled). They now decline. This is the narrow claim you asked for: an answer is exact only where every setting is one 1189c is sure of. The explainer names those references by their doubtful settings, as with the policy off. `an_inexact_reference_of_known_metadata_names_its_settings` still passes over all three policies.
+
+**The design-time placement** (full grid, ignored). `every_placement_and_design_time` adds the entry's own edge of a design-time build under each of the four policy values, entries `DesignTime0..3`, each with `DesignTimeBuild=true` and `BuildProjectReferences=true`. That is four more entries; the full grid is now 7248 cells.
+
+**What it found.** 160 cells are wrong under **every** policy value alike, absent included, so this is `main`'s gap and not the policy's:
+- the exact answer is "nothing", and the design-time build references the target's output, and nothing more;
+- the cells are exactly those whose `ReferenceOutputAssembly` the common targets refuse (`false` and `%2574rue`, 72 each; `" true "` only where compile is also blocked, 16, the others being inexact), and whose `BuildReference` is not `false`.
+
+`BuildReference="false"` cells are right: the targets skip those references in a design-time build too. My first pin missed that, and the grid caught it.
+
+**How it is pinned.** By rule, both ways, policy by policy: `design_time_keeps_a_refused_output`, plus `DESIGN_TIME_WRONG_PER_POLICY = 160`. Every other failure in a design-time placement, and every failure outside one, still fails the grid. **For you to file:** with `DesignTimeBuild=true` (and `BuildProjectReferences=true`), `ResolveProjectReferences` keeps a reference's output whatever `ReferenceOutputAssembly` says. The classifier commits "nothing" for a refused output. A project that sets `DesignTimeBuild` itself is the route.
+
+**The P2 example itself** (disabled, design-time, `" true "`, no other metadata) is now inexact, so it is not in the pinned set. The build references `Lib.dll` there and our edge is none, which is allowed now that the cell declines.
+
+## Point 2 (P3): one read, and the test says one
+
+`deferrals` reads `edge_owner(true)` once. It reuses that read for the list of inexact references (`inexact_references_of(owner)`, a new private helper that `inexact_references` also calls) and for rendering. Before, it read the policy three times: through `may_lack_reference_edges`, through `inexact_references`, and for rendering. `the_transitive_policy_is_read_once_per_project` now asserts **exactly one read** for one reference and for 500. With `may_lack_reference_edges(true)` put back as the gate, it fails with 2 against 1.
+
+## Grid counts
+
+| Grid | Cells | Exact | Wrong |
+|---|---|---|---|
+| Full (ignored), round 2 | 4832 | 2948 | 0 |
+| Full (ignored), now | 7248 (4832 plus 2416 design-time) | 3640 | 0 outside design time; 160 per policy pinned in it |
+| Covering set, round 2 | 70 | 34 | 0 |
+| Covering set, now | 70 | 29 | 0 |
+
+The covering set's 5 fewer exact cells are the guard's withdrawals. Its time is unchanged (about 100 s).
+
+## Mutations
+
+| Mutation | Caught by |
+|---|---|
+| No guard (the policy's own exactness) | `the_transitive_policy_narrows_…`: 3912 of 24,192 |
+| `deferrals` gating on `may_lack_reference_edges(true)` again | `the_transitive_policy_is_read_once_per_project`: 2 reads against 1 |
+| A pin of every refused output, `BuildReference="false"` included | the full grid: 16 pinned cells under each policy are right |
+
+## Commands run (round 3)
+
+All under `nix develop`, tests under `setpriv --bounding-set=-dac_override,-dac_read_search`.
+
+1. `git fetch origin refs/reviews/claude/disable-transitive-references-1189d/2` (its parent `1b377cf2f`), then `git rebase --onto origin/main ffdd24c01`: clean.
+2. `cargo test -p borzoi --lib -- transitive_policy exact_answers_are_the_literal project_deferral`: 52 passed. The two mutations above failed as described.
+3. `cargo test -p borzoi --test all reference_set_msbuild_diff:: -- --include-ignored`, three runs:
+   - 1st: 27 passed, and the full grid failed on the empty design-time pin (640 cells, the same 160 under each policy), which is how I found them;
+   - 2nd: the pin was too broad (16 `BuildReference="false"` cells right);
+   - 3rd (the grid alone): passed, 7248 cells, 3640 exact.
+   The covering set gave 70 cells and 29 exact in the first run.
+4. The gate, on `143127a` (rebased onto `55629dd`):
+   - `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi`: clean.
+   - `cargo test -p borzoi`: 1193 unit (2 ignored), 776 integration (29 ignored), all passed, the covering set among them.
+   - `bash tools/ci/corpus-sweeps.sh lsp`: 11 passed.
+   - The full grid's last run was on the same tree before the rebase onto `55629dd`, which touched no file of this change.
+
+## Not checked
+
+- The `msbuild` suites: this change touches only `crates/lsp`.
+- The whole-project gate.
+- A design-time build through any route other than the project setting `DesignTimeBuild` itself, e.g. an IDE's global property. The pin covers what the grid builds.
+
+---
+
 # Report: #1189d, round 2 (first review's two points)
 
 - **Commit:** `1e4a030` on `claude/disable-transitive-references-1189d`, one commit on `ffdd24c`. It started from your `ef2e988` (the same tree as my `f58d900`) and keeps its two credit lines.
@@ -95,3 +170,4 @@ All under `nix develop`, tests under `setpriv --bounding-set=-dac_override,-dac_
 
 - The `msbuild` suites and sweeps: this change touches only `crates/lsp`.
 - The whole-project gate.
+
