@@ -403,23 +403,6 @@ impl<'a> Resolver<'a> {
             if case_attributes != CaseAttributes::default() {
                 self.index.case_attributes.insert(id, case_attributes);
             }
-            // An anonymous field has the name F# generates for it: `Item` when
-            // it is the case's only field, `Item<n>` (its 1-based position)
-            // among several. `Case(Item = e)` names it like any other field.
-            let fields = case.full_type().is_none().then(|| {
-                let fields: Vec<_> = case.fields().collect();
-                let lone = fields.len() == 1;
-                fields
-                    .iter()
-                    .enumerate()
-                    .map(|(i, f)| match f.ident() {
-                        Some(t) => id_text(&t).to_string(),
-                        None if lone => "Item".to_string(),
-                        None => format!("Item{}", i + 1),
-                    })
-                    .collect()
-            });
-            self.index.case_field_names.insert(id, fields);
             // A non-qualified union case is *also* a value-namespace member,
             // reachable unqualified (`open M; Red`) and via the shortcut (`M.Red`,
             // type elided). Export it ([`export_case`]) and use the resulting
