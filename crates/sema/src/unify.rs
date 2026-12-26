@@ -80,6 +80,53 @@ pub struct Slot {
     /// The constraints whose variable's resolution mentions this class
     /// ([`InferTable::attach_constraint`]), as the caller numbers them.
     constraints: Option<Rc<Attached>>,
+    /// Which of its variables the caller has marked ([`InferTable::mark_var`]).
+    marks: Marks,
+}
+
+/// Why nothing may be taken to fit a variable ([`InferTable::mark_var`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VarMark {
+    /// The binding declares it, so nothing may fix it, or merge it with
+    /// another such.
+    Declared,
+    /// It stands for a subtype of a known type, which nothing checks once it
+    /// is fixed.
+    Bounded,
+    /// It carries a constraint the solver does not hold.
+    Constrained,
+}
+
+/// The marked variables of a class, by [`VarMark`]: the index of the newest
+/// of each that can be asked about, one more so that `0` is none. A merge
+/// keeps the larger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Marks {
+    declared: u32,
+    bounded: u32,
+    constrained: bool,
+}
+
+/// The marked variables a unification fixed ([`InferTable::take_fixed`]), as
+/// [`Marks`] holds them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Fixed {
+    declared: u32,
+    bounded: u32,
+}
+
+impl Fixed {
+    /// Whether a [declared](VarMark::Declared) variable made since the table's
+    /// mark `since` was bound to a term, or merged with another.
+    pub(crate) fn declared_since(self, since: u32) -> bool {
+        self.declared > since
+    }
+
+    /// Whether a [bounded](VarMark::Bounded) variable made since the table's
+    /// mark `since` was bound to a term.
+    pub(crate) fn bounded_since(self, since: u32) -> bool {
+        self.bounded > since
+    }
 }
 
 /// A set of constraint numbers, as a tree so that merging two classes' sets
@@ -108,6 +155,7 @@ impl Default for Slot {
             oldest: u32::MAX,
             newest: 0,
             constraints: None,
+            marks: Marks::default(),
         }
     }
 }
@@ -129,6 +177,11 @@ impl UnifyValue for Slot {
             oldest: a.oldest.min(b.oldest),
             newest: a.newest.max(b.newest),
             constraints: join(&a.constraints, &b.constraints),
+            marks: Marks {
+                declared: a.marks.declared.max(b.marks.declared),
+                bounded: a.marks.bounded.max(b.marks.bounded),
+                constrained: a.marks.constrained || b.marks.constrained,
+            },
         })
     }
 }
@@ -183,6 +236,7 @@ impl Default for TypeBudget {
 
 /// The largest walks an inference table made, by kind: what the corpus sweep
 /// measures the type budget ([`MAX_TYPE_NODES`], [`MAX_TYPE_DEPTH`]) against.
+/// And how much it was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TypeWalks {
     /// The largest type a resolution built, and the deepest.
@@ -190,6 +244,9 @@ pub struct TypeWalks {
     /// The most nodes one unification visited (its occurs checks included),
     /// and the deepest it reached.
     pub unify: TySize,
+    /// How many times a class of variables was looked up or merged, in all:
+    /// what the questions inference asks of the table cost.
+    pub class_lookups: u64,
 }
 
 /// One walk's count against its budget.
@@ -297,6 +354,8 @@ pub(crate) struct InferTable<'t> {
     /// every variable of the class lies in this range
     /// ([`Self::refusing_unowned`]); `None` refuses none.
     refuse_unowned: Option<std::ops::Range<u32>>,
+    /// The marked variables fixed since [`Self::take_fixed`] was last called.
+    fixed: Fixed,
 }
 
 impl<'t> InferTable<'t> {
@@ -312,7 +371,53 @@ impl<'t> InferTable<'t> {
             walks: TypeWalks::default(),
             refuse_tainted: false,
             refuse_unowned: None,
+            fixed: Fixed::default(),
         }
+    }
+
+    /// The union-find table, for one lookup or merge of a class: every one is
+    /// made through here.
+    fn classes(&mut self) -> &mut InPlaceUnificationTable<TyVid> {
+        self.walks.class_lookups += 1;
+        &mut self.table
+    }
+
+    /// Mark `v`, and so its class, for `why`.
+    pub(crate) fn mark_var(&mut self, v: TyVid, why: VarMark) {
+        let mut marks = Marks::default();
+        match why {
+            VarMark::Declared => marks.declared = v.0 + 1,
+            VarMark::Bounded => marks.bounded = v.0 + 1,
+            VarMark::Constrained => marks.constrained = true,
+        }
+        self.classes()
+            .unify_var_value(
+                v,
+                Slot {
+                    marks,
+                    ..Slot::default()
+                },
+            )
+            .expect("marking a class is infallible");
+    }
+
+    /// Whether `v`'s class holds a variable marked for any reason
+    /// ([`Self::mark_var`]).
+    pub(crate) fn is_marked(&mut self, v: TyVid) -> bool {
+        self.classes().probe_value(v).marks != Marks::default()
+    }
+
+    /// Whether `v`'s class holds a [declared](VarMark::Declared) variable made
+    /// since the mark `since`.
+    pub(crate) fn is_declared_since(&mut self, v: TyVid, since: u32) -> bool {
+        self.classes().probe_value(v).marks.declared > since
+    }
+
+    /// The marked variables fixed since this was last called. A caller that
+    /// asks what one unification fixed calls this before it too, and one that
+    /// rolls it back has undone what this says.
+    pub(crate) fn take_fixed(&mut self) -> Fixed {
+        std::mem::take(&mut self.fixed)
     }
 
     /// A table whose walks are held to `budget` rather than the crate's.
@@ -361,7 +466,7 @@ impl<'t> InferTable<'t> {
         let mut roots = Vec::new();
         self.open_roots_into(resolved, &mut roots);
         for v in roots {
-            self.table
+            self.classes()
                 .unify_var_value(
                     v,
                     Slot {
@@ -394,7 +499,7 @@ impl<'t> InferTable<'t> {
         if set.is_none() {
             return;
         }
-        self.table
+        self.classes()
             .unify_var_value(
                 v,
                 Slot {
@@ -414,7 +519,7 @@ impl<'t> InferTable<'t> {
         self.open_roots_into(resolved, &mut roots);
         let mut stack: Vec<Rc<Attached>> = roots
             .into_iter()
-            .filter_map(|v| self.table.probe_value(v).constraints)
+            .filter_map(|v| self.classes().probe_value(v).constraints)
             .collect();
         let mut seen: crate::hash::HashSet<*const Attached> = Default::default();
         let mut found: crate::hash::HashSet<u32> = out.iter().copied().collect();
@@ -441,14 +546,16 @@ impl<'t> InferTable<'t> {
         let resolved = self.resolve(ty);
         let mut roots = Vec::new();
         self.open_roots_into(resolved, &mut roots);
-        roots.into_iter().any(|v| self.table.probe_value(v).tainted)
+        roots
+            .into_iter()
+            .any(|v| self.classes().probe_value(v).tainted)
     }
 
     /// The roots of the variables of a resolved term, pushed onto `out`.
     fn open_roots_into(&mut self, ty: Ty, out: &mut Vec<TyVid>) {
         match self.tys.kind(ty) {
             TyKind::Var(v) => {
-                let r = self.table.find(*v);
+                let r = self.classes().find(*v);
                 if !out.contains(&r) {
                     out.push(r);
                 }
@@ -490,19 +597,20 @@ impl<'t> InferTable<'t> {
     /// relying on the root's index: each class carries its oldest member's
     /// index ([`Slot`]), so the check costs a find.
     pub(crate) fn any_older_unioned(&mut self, v: TyVid, mark: u32) -> bool {
-        self.table.probe_value(v).oldest < mark
+        self.classes().probe_value(v).oldest < mark
     }
 
     /// Whether `a` and `b` share an equivalence class (are unioned).
+    #[cfg(test)]
     pub(crate) fn unioned(&mut self, a: TyVid, b: TyVid) -> bool {
-        self.table.unioned(a, b)
+        self.classes().unioned(a, b)
     }
 
     /// The root of `v`'s equivalence class: two variables are
-    /// [`unioned`](Self::unioned) exactly when their roots are equal, until
-    /// the table next changes.
+    /// in one class exactly when their roots are equal, until the table next
+    /// changes.
     pub(crate) fn root(&mut self, v: TyVid) -> TyVid {
-        self.table.find(v)
+        self.classes().find(v)
     }
 
     /// Count a walk's visit to `ty`, at `depth`, and to every node below it,
@@ -565,7 +673,7 @@ impl<'t> InferTable<'t> {
     /// to its canonical unbound root; any other term to itself.
     fn head(&mut self, ty: Ty) -> Head {
         match self.tys.kind(ty) {
-            TyKind::Var(v) => match self.table.probe_value(*v).binding {
+            TyKind::Var(v) => match self.classes().probe_value(*v).binding {
                 Some(Binding(bound)) => {
                     debug_assert!(
                         !matches!(self.tys.kind(bound), TyKind::Var(_)),
@@ -573,7 +681,7 @@ impl<'t> InferTable<'t> {
                     );
                     Head::Term(bound)
                 }
-                None => Head::Root(self.table.find(*v)),
+                None => Head::Root(self.classes().find(*v)),
             },
             _ => Head::Term(ty),
         }
@@ -673,7 +781,7 @@ impl<'t> InferTable<'t> {
         }
         walk.visit(depth)?;
         let term = match self.head(ty) {
-            Head::Root(v2) => return Ok(self.table.unioned(v, v2)),
+            Head::Root(v2) => return Ok(self.classes().unioned(v, v2)),
             Head::Term(t) => t,
         };
         let below = depth + 1;
@@ -835,9 +943,16 @@ impl<'t> InferTable<'t> {
         walk.visit(depth)?;
         let (ta, tb) = match (self.head(a), self.head(b)) {
             (Head::Root(va), Head::Root(vb)) => {
+                if va != vb {
+                    // Two classes each with a declared variable: the older of
+                    // the two newest is one that has met another.
+                    let a = self.classes().probe_value(va).marks.declared;
+                    let b = self.classes().probe_value(vb).marks.declared;
+                    self.fixed.declared = self.fixed.declared.max(a.min(b));
+                }
                 // Both unbound roots (values `None`), so the merge is
                 // infallible — see the module docs.
-                self.table
+                self.classes()
                     .unify_var_var(va, vb)
                     .expect("merging two unbound variables is infallible");
                 return Ok(());
@@ -913,7 +1028,7 @@ impl<'t> InferTable<'t> {
         depth: usize,
         walk: &mut Walk,
     ) -> Result<(), UnifyError> {
-        let slot = self.table.probe_value(v);
+        let slot = self.classes().probe_value(v);
         let unowned = self
             .refuse_unowned
             .as_ref()
@@ -924,9 +1039,11 @@ impl<'t> InferTable<'t> {
         if self.occurs_in(v, term, depth, walk)? {
             return Err(UnifyError::Occurs);
         }
+        self.fixed.declared = self.fixed.declared.max(slot.marks.declared);
+        self.fixed.bounded = self.fixed.bounded.max(slot.marks.bounded);
         // `v` is an unbound root (value `None`), so binding it cannot
         // conflict — see the module docs.
-        self.table
+        self.classes()
             .unify_var_value(
                 v,
                 Slot {
@@ -962,7 +1079,7 @@ mod tests {
     use proptest::prelude::*;
     use proptest::strategy::ValueTree;
 
-    use super::{InferTable, TypeBudget, UnifyError};
+    use super::{InferTable, TypeBudget, UnifyError, VarMark};
     use crate::hash::HashMap;
     use crate::names::NameTable;
     use crate::ty::reference::SpelledTy;
@@ -1470,6 +1587,112 @@ mod tests {
             refused >= 100 && applied >= 100 && failed >= 20,
             "the cases should reach every verdict: {refused} refused, {applied} applied, \
              {failed} failed"
+        );
+    }
+
+    /// The marks' laws, against a scan of the marked variables: a class is
+    /// marked exactly when a marked variable is in it, and a unification says
+    /// it fixed a variable marked since some point ([`InferTable::take_fixed`])
+    /// exactly when it left one of those declared bound, or in one class with
+    /// another, or one of those bounded bound. One that fixes any is undone, as
+    /// inference undoes it, and the marks with it.
+    #[test]
+    fn a_unification_reports_exactly_the_marked_variables_it_fixes() {
+        let mut runner = proptest::test_runner::TestRunner::deterministic();
+        let strategy = (
+            proptest::collection::vec(0..POOL, 0..4),
+            proptest::collection::vec(0..POOL, 0..4),
+            proptest::collection::vec(0..POOL, 0..3),
+            0..=POOL,
+            proptest::collection::vec((ty_strategy(), ty_strategy(), 0..3usize, 0..POOL), 1..14),
+        );
+        let (mut bound, mut merged, mut flexed, mut kept) = (0, 0, 0, 0);
+        for _ in 0..2048 {
+            let (declared, bounded, constrained, since, ops) =
+                strategy.new_tree(&mut runner).expect("a case").current();
+            let tys = TyTable::session();
+            let mut s = Session::pooled(&tys, None);
+            for (marked, why) in [
+                (&declared, VarMark::Declared),
+                (&bounded, VarMark::Bounded),
+                (&constrained, VarMark::Constrained),
+            ] {
+                for &k in marked {
+                    s.table.mark_var(TyVid(k), why);
+                }
+            }
+            let asked: Vec<u32> = (since..POOL).collect();
+            let any_bound = |s: &mut Session, marked: &[u32]| {
+                asked.iter().any(|k| {
+                    marked.contains(k) && !matches!(s.resolve(&var(*k)), SpelledTy::Var(_))
+                })
+            };
+            let any_merged = |s: &mut Session, marked: &[u32]| {
+                asked.iter().any(|&j| {
+                    asked.iter().any(|&k| {
+                        j < k
+                            && marked.contains(&j)
+                            && marked.contains(&k)
+                            && s.table.unioned(TyVid(j), TyVid(k))
+                    })
+                })
+            };
+            for (a, b, shape, k) in &ops {
+                // A bare variable on one side or both, so that marked
+                // variables are often bound and merged.
+                let (a, b) = match shape {
+                    0 => (var(*k), b.clone()),
+                    1 => (var(*k), var((*k + 1 + ops.len() as u32) % POOL)),
+                    _ => (a.clone(), b.clone()),
+                };
+                let case = format!("{declared:?} {bounded:?} since {since}: {a:?} ~ {b:?}");
+                let before = s.pool();
+                let snapshot = s.table.snapshot();
+                s.table.take_fixed();
+                let unified = s.unify(&a, &b);
+                let fixed = s.table.take_fixed();
+                if unified.is_err() {
+                    s.table.rollback_to(snapshot);
+                    continue;
+                }
+                let binds = any_bound(&mut s, &declared);
+                let merges = any_merged(&mut s, &declared);
+                let flexes = any_bound(&mut s, &bounded);
+                assert_eq!(fixed.declared_since(since), binds || merges, "{case}");
+                assert_eq!(fixed.bounded_since(since), flexes, "{case}");
+                if binds || merges || flexes {
+                    s.table.rollback_to(snapshot);
+                    assert_eq!(before, s.pool(), "{case}");
+                } else {
+                    s.table.commit(snapshot);
+                    kept += 1;
+                }
+                bound += usize::from(binds);
+                merged += usize::from(merges);
+                flexed += usize::from(flexes);
+                for v in 0..POOL {
+                    let mut with = |marked: &[u32], from: u32| {
+                        marked
+                            .iter()
+                            .any(|&m| m >= from && s.table.unioned(TyVid(m), TyVid(v)))
+                    };
+                    let rigid = with(&declared, since);
+                    let any = [&declared, &bounded, &constrained]
+                        .iter()
+                        .any(|m| with(m, 0));
+                    assert_eq!(
+                        s.table.is_declared_since(TyVid(v), since),
+                        rigid,
+                        "{case}: {v}"
+                    );
+                    assert_eq!(s.table.is_marked(TyVid(v)), any, "{case}: {v}");
+                }
+            }
+        }
+        assert!(
+            bound >= 100 && merged >= 100 && flexed >= 100 && kept >= 1000,
+            "the cases should reach every verdict: {bound} bound, {merged} merged, \
+             {flexed} flexed, {kept} kept"
         );
     }
 

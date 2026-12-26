@@ -350,7 +350,8 @@ impl<'a> Gen<'a> {
     /// of the variable before it met the conflict — so after a failure the
     /// table may hold less than FCS's. A binding with a failure keeps no
     /// declared type variable ([`Gen::rigid_stays_rigid`]), and a match clause
-    /// whose pattern failed declines.
+    /// whose pattern failed declines. One that would fix a declared type
+    /// variable fails too, and ends the prefix ([`Scope::reject_rigid`]).
     ///
     /// **Once the prefix has ended**, the table holds less than FCS's: a
     /// variable inference left open may hold a type FCS fixed by what
@@ -385,13 +386,27 @@ impl<'a> Gen<'a> {
         // ([`Solver::unify_checked`]): one it leaves violated or undecided is
         // one FCS reports where it solves it, after which what FCS knows is
         // not known here.
+        let snapshot = self.solver.table.snapshot();
+        self.solver.table.take_fixed();
         let was = self.solver.table.refusing_tainted(true);
         let unified = self
             .solver
             .unify_checked(self.facts.env, a, b, scope.constraints);
         self.solver.table.refusing_tainted(was);
+        let fixed = self.solver.table.take_fixed();
+        if unified.is_ok() && fixed.declared_since(scope.mark) {
+            self.solver.table.rollback_to(snapshot);
+            self.taint(scope, a);
+            self.taint(scope, b);
+            scope.reject_rigid();
+            return Equated::Failed;
+        }
+        self.solver.table.commit(snapshot);
         match unified {
-            Ok(()) => Equated::Unified,
+            Ok(()) => {
+                scope.bounded_flex_fixed |= fixed.bounded_since(scope.mark);
+                Equated::Unified
+            }
             Err(Refusal::Tainted) => {
                 self.solver.refused_equalities += 1;
                 self.taint(scope, a);

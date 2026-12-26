@@ -58,12 +58,20 @@ impl<'a> Gen<'a> {
         let mut walked = true;
         for operand in &operands {
             // A conversion's operand is checked against its signature's own
-            // type variable, which nothing else relates: a fresh type. An
+            // type variable, which nothing else relates: a fresh type, but for
+            // the conversion's member constraint. An
             // operator's is checked against a type its signature shares with
             // the result and the other operand, which inference does not
             // model: an unknown one.
             let operand_expected = match builtin {
-                Builtin::Convert { .. } => Expected::Known(self.solver.table.fresh()),
+                Builtin::Convert { .. } => {
+                    let operand = self.solver.table.fresh();
+                    // In FCS it carries the conversion's member constraint,
+                    // which rejects a type without the member where the
+                    // operand meets it.
+                    self.solver.table.mark_var(operand, VarMark::Constrained);
+                    Expected::Known(operand)
+                }
                 _ => Expected::Unknown,
             };
             match self.infer_expr(scope, operand, operand_expected).var() {

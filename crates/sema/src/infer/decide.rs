@@ -253,7 +253,8 @@ impl<'a> Gen<'a> {
     /// - a success binds what FCS binds, unless it fixes a loosened variable
     ///   that stands for a subtype of a type other than `obj`, a constraint
     ///   nothing checks: then it is undone, and the prefix ends
-    ///   ([`Incomplete::BoundedFlex`]);
+    ///   ([`Incomplete::BoundedFlex`]), or a type variable the binding
+    ///   declares, which FCS refuses to ([`Scope::reject_rigid`]);
     /// - a failure between two ground types binds nothing, in FCS too (it
     ///   converts, or reports): the prefix stays;
     /// - a failure with an open variable on either side ends the prefix
@@ -266,17 +267,25 @@ impl<'a> Gen<'a> {
         }
         let tys = self.solver.tys;
         let snapshot = self.solver.table.snapshot();
+        self.solver.table.take_fixed();
         let unified = self.solver.unify_checked(
             self.facts.env,
             tys.var(actual),
             tys.var(expected),
             scope.constraints,
         );
+        let fixed = self.solver.table.take_fixed();
         match unified {
-            Ok(()) if self.fixes_bounded_flex(scope) => {
+            Ok(()) if scope.bounded_flex_fixed || fixed.bounded_since(scope.mark) => {
                 self.solver.table.rollback_to(snapshot);
                 self.decline(scope, actual, expected);
                 scope.mark_incomplete(Incomplete::BoundedFlex);
+                Decision::Declined
+            }
+            Ok(()) if fixed.declared_since(scope.mark) => {
+                self.solver.table.rollback_to(snapshot);
+                self.decline(scope, actual, expected);
+                scope.reject_rigid();
                 Decision::Declined
             }
             Ok(()) => {
@@ -545,14 +554,12 @@ impl<'a> Gen<'a> {
         for &r in &roots {
             scope.poison.push(r);
         }
-        if !scope.rigid_typars.is_empty() {
-            let rigid = scope.rigid_typars.clone();
-            if roots
+        if !scope.rigid_typars.is_empty()
+            && roots
                 .iter()
-                .any(|&r| rigid.iter().any(|&t| self.solver.table.unioned(t, r)))
-            {
-                scope.rigid_rejected = true;
-            }
+                .any(|&r| self.solver.table.is_declared_since(r, scope.mark))
+        {
+            scope.rigid_rejected = true;
         }
     }
 
@@ -560,17 +567,5 @@ impl<'a> Gen<'a> {
     fn is_ground_var(&mut self, v: TyVid) -> bool {
         let t = self.solver.table.resolve(self.solver.tys.var(v));
         self.solver.tys.is_ground(t)
-    }
-
-    /// Whether some loosened variable standing for a subtype of a type other
-    /// than `obj` ([`Scope::bounded_flex`]) is bound to a term.
-    fn fixes_bounded_flex(&mut self, scope: &Scope) -> bool {
-        let tys = self.solver.tys;
-        scope.bounded_flex.iter().any(|&v| {
-            !matches!(
-                tys.kind(self.solver.table.resolve(tys.var(v))),
-                TyKind::Var(_)
-            )
-        })
     }
 }

@@ -256,6 +256,9 @@ impl<'a> Gen<'a> {
             Some(Pat::LongIdent(head))
                 if head.args().next().is_some() || head.name_pat_pairs().is_some() =>
             {
+                if !self.parameters_hold(scope, &head) {
+                    return Census::Record;
+                }
                 let head_typars = self.open_head_typars(scope, &head, None, Some(rhs));
                 let arg_vars =
                     self.param_vars(scope, &head, AnnotationCx::head(head_typars.as_ref()));
@@ -387,6 +390,9 @@ impl<'a> Gen<'a> {
         rhs: Option<Expr>,
         ann: &Type,
     ) -> Census {
+        if !self.parameters_hold(scope, head) {
+            return Census::Record;
+        }
         let head_typars = self.open_head_typars(scope, head, Some(ann), rhs.as_ref());
         let cx = AnnotationCx::head(head_typars.as_ref());
         let Some(t) = self.facts.annotation_ty(self.solver.tys, ann, cx) else {
@@ -538,6 +544,18 @@ impl<'a> Gen<'a> {
         Some(f_def)
     }
 
+    /// Whether FCS is known to go on to the body of the function `head` past
+    /// its parameters ([`is_checked_past`]). Where it is not, the binding is
+    /// not walked.
+    fn parameters_hold(&mut self, scope: &mut Scope, head: &LongIdentPat) -> bool {
+        let hold = head.args().all(|arg| is_checked_past(&arg));
+        if !hold {
+            scope.mark_incomplete(Incomplete::UndecidedPattern);
+            self.solve(scope);
+        }
+        hold
+    }
+
     /// The inference variable for a function parameter's type *inside* the
     /// function type. A simple named (or parenthesised named) parameter's is its
     /// binder's own [`def_var`](Self::def_var), registered as a parameter
@@ -676,6 +694,9 @@ impl<'a> Gen<'a> {
                 .or_insert_with(|| self.solver.table.fresh());
         }
         scope.rigid_typars = declared.iter().map(|n| typars[n]).collect();
+        for &v in &scope.rigid_typars {
+            self.solver.table.mark_var(v, VarMark::Declared);
+        }
         Some(typars)
     }
 

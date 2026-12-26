@@ -1576,6 +1576,14 @@ pub(crate) fn named_arg_shape(el: &Expr) -> Option<(Option<Expr>, Option<Expr>)>
     Some((op_app.arg(), outer.arg()))
 }
 
+/// Whether FCS may read the argument `el` of a union case as a field given by
+/// name (`TryGetNamedArg`): an equality with a single name on its left. Any
+/// other equality is a value. One with nothing on its left is a recovery, and
+/// is taken for a name.
+pub(crate) fn may_name_a_field(el: &Expr) -> bool {
+    named_arg_shape(el).is_some_and(|(lhs, _)| lhs.is_none_or(|lhs| label_name(&lhs).is_some()))
+}
+
 /// What an application applies, as far as F#'s reading of an `x = y`
 /// argument goes ([`Resolver::callee_kind`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

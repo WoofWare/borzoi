@@ -276,6 +276,13 @@
 //! [`Expected::Unknown`]: each relation FCS would take against it taints what
 //! it touches, where FCS would take it.
 //!
+//! **What is inside a form FCS may not check.** A lambda, an applied union
+//! case, a tuple, an `if` without an `else` and a `while` are related to their
+//! expected type before their parts are checked, and where that fails FCS checks
+//! none of them. Unless the expected type is known to fit the form, the prefix
+//! ends before its parts, and nothing recorded inside is kept, of any kind
+//! ([`Gen::inside`]).
+//!
 //! **The faithful prefix and taint.** A decision ([`Gen::decide`]) is taken
 //! only while the binding's prefix is faithful ([`Scope::complete`]): the
 //! table then holds what FCS's does, but for its *tainted* classes — those a
@@ -285,8 +292,9 @@
 //! access, a unification that fails with an open variable on one side
 //! ([`Incomplete::OpenUnifyFailure`]: FCS's error path is not atomic), a
 //! decision that would fix a loosened variable bounded by a type other than
-//! `obj` ([`Incomplete::BoundedFlex`]), and a constraint a unification leaves
-//! violated or undecided. A failure between two ground types does not end it:
+//! `obj` ([`Incomplete::BoundedFlex`]), a relation that would fix a type
+//! variable the binding declares ([`Scope::reject_rigid`]), and a constraint a
+//! unification leaves violated or undecided. A failure between two ground types does not end it:
 //! FCS binds nothing there either. A decision touching a tainted class, or a
 //! variable an earlier binding owns, declines: its sides are tainted and
 //! poisoned. Three invariants make reading the final table sound:
@@ -493,8 +501,8 @@ use borzoi_cst::syntax::{
     AppExpr, AstNode, AttributeList, Binding, ConstExpr, DotGetExpr, Expr, FunExpr, IfThenElseExpr,
     ImplFile, LetDecl, LetOrUseExpr, LongIdent, LongIdentExpr, LongIdentPat, MatchExpr, MemberDefn,
     ModuleOrNamespace, ModuleOrNamespaceKind, NamedPat, NestedModuleDecl, ParenPat, Pat,
-    RecordRepr, RecordReprItem, SequentialExpr, SyntaxKind, SyntaxNode, SyntaxToken, TupleSegment,
-    Type, TypeDefn, TypeDefnRepr, UnionRepr, VarType,
+    RecordRepr, RecordReprItem, SequentialExpr, SyntaxKind, SyntaxNode, SyntaxToken, TupleExpr,
+    TupleSegment, Type, TypeDefn, TypeDefnRepr, UnionRepr, VarType,
 };
 
 use crate::assembly_env::{AssemblyEnv, EntityHandle, MemberIndex};
@@ -515,7 +523,7 @@ use crate::resolve::{CaseKind, ItemId, Resolution, ResolvedFile};
 use crate::ty::{MAX_TYPE_DEPTH, Ty, TyKind, TyPath, TyTable, TyVid, TypeBudgetExceeded};
 #[cfg(test)]
 use crate::unify::Head;
-use crate::unify::{InferTable, TypeWalks};
+use crate::unify::{InferTable, TypeWalks, VarMark};
 
 mod annotations;
 mod application;
@@ -531,6 +539,7 @@ pub use extension_scope::GateInput;
 mod facts;
 mod finish;
 mod generalise;
+mod inside;
 mod lambdas;
 mod literals;
 mod members;
@@ -550,11 +559,13 @@ mod values;
 // Every submodule reads its siblings' items, and this module's, through
 // `use super::*`: the names below are what each makes visible to the rest.
 use annotations::*;
+use application::*;
 use binder_env::BinderEnv;
 use decide::*;
 use emissions::{EmissionMark, Emissions, Receiver};
 use facts::*;
 use finish::*;
+use inside::*;
 use literals::*;
 use patterns::*;
 use project_types::*;
@@ -605,7 +616,8 @@ pub struct InferredFile {
     incompleteness: Vec<Vec<Incomplete>>,
     /// Each member access's **receiver** type at the access, keyed by the
     /// range of the dot after the receiver — recorded whether or not the
-    /// access resolves. See [`Self::receiver_type_at`].
+    /// access resolves, but not where FCS may not have come to it
+    /// ([`Gen::inside`]). See [`Self::receiver_type_at`].
     receiver_types: HashMap<TextRange, Ty>,
     /// The parameters whose published type is their annotation. See
     /// [`Self::parameter_annotation`].
@@ -921,6 +933,16 @@ pub enum Incomplete {
     /// its domain: FCS reports it and checks nothing further inside the
     /// lambda.
     LambdaParameterMismatch,
+    /// A form FCS checks the inside of only where the type expected of it
+    /// fits, met where inference cannot tell whether it does.
+    UndecidedInside,
+    /// A parameter's or a `let`'s pattern that FCS may reject without going on
+    /// to what it guards.
+    UndecidedPattern,
+    /// A union case applied to something FCS does not read as its fields in
+    /// order: for a case of several, anything but a tuple of that many written
+    /// out; for any, a field given by name, or a case named in parentheses.
+    CaseArgument,
     /// A `while` loop: its `unit` type is not modelled.
     While,
     /// An `if` without a final `else`, whose result is `unit`.

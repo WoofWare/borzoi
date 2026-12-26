@@ -48,9 +48,10 @@ pub(super) struct Emissions {
     /// [`Self::exprs`], and discarded with it by an emission barrier
     /// ([`Self::discard_since`]).
     local_emits: Vec<DefId>,
-    /// Each member access's receiver whose type was known at the access —
-    /// never discarded, for
+    /// Each member access's receiver whose type was known at the access, for
     /// [`InferredFile::receiver_type_at`](super::InferredFile::receiver_type_at).
+    /// No barrier discards one, but none is recorded while
+    /// [muted](Self::mute).
     receivers: Vec<Receiver>,
     /// Each begun binding's incompleteness reasons, for
     /// [`InferredFile::incompleteness`](super::InferredFile::incompleteness).
@@ -66,6 +67,9 @@ pub(super) struct Emissions {
     /// single-candidate discharge; read out in [`super::Gen::finish`] into
     /// [`InferredFile::member_resolutions`](super::InferredFile::member_resolutions).
     member_resolutions: HashMap<TextRange, Resolution>,
+    /// How many walks whose recordings are not kept are open
+    /// ([`super::Gen::walk_inside`]).
+    muted: usize,
     /// How many expression levels the walk has open on its recursion now
     /// ([`super::Gen::infer_expr_inner`], [`super::Gen::infer_callee`]), and the most there
     /// have been ([`InferredFile::deepest_expression_walk`](super::InferredFile::deepest_expression_walk)).
@@ -99,26 +103,46 @@ impl Emissions {
             incompleteness: Vec::new(),
             ungraded_ranges: HashSet::default(),
             member_resolutions: HashMap::default(),
+            muted: 0,
             expr_depth: 0,
             deepest_expr_depth: 0,
         }
     }
 
+    /// Record nothing until the matching [`Self::unmute`]: no node, local
+    /// binder, receiver or member resolution. For a walk inside a form FCS may
+    /// not check the inside of ([`super::Gen::walk_inside`]), where it may
+    /// have recorded none.
+    pub(super) fn mute(&mut self) {
+        self.muted += 1;
+    }
+
+    /// Record again, unless an outer walk is muted too.
+    pub(super) fn unmute(&mut self) {
+        self.muted -= 1;
+    }
+
     /// Record the node at `range`, whose type is `v`'s, for read-off.
     pub(super) fn node(&mut self, range: TextRange, v: TyVid) {
-        self.exprs.push((range, v));
+        if self.muted == 0 {
+            self.exprs.push((range, v));
+        }
     }
 
     /// Record the local binder `def` for publication.
     pub(super) fn local(&mut self, def: DefId) {
         self.local_defs.insert(def);
-        self.local_emits.push(def);
+        if self.muted == 0 {
+            self.local_emits.push(def);
+        }
     }
 
     /// Record the receiver before the dot at `dot`: its variable `var` stood
     /// for `ty`, a ground type, at the access.
     pub(super) fn receiver(&mut self, dot: TextRange, var: TyVid, ty: Ty) {
-        self.receivers.push(Receiver { dot, var, ty });
+        if self.muted == 0 {
+            self.receivers.push(Receiver { dot, var, ty });
+        }
     }
 
     /// Record a walked binding's census entry: why it is incomplete, empty
@@ -166,7 +190,9 @@ impl Emissions {
 
     /// Record that the member-name token at `use_range` resolves to `res`.
     pub(super) fn member_resolution(&mut self, use_range: TextRange, res: Resolution) {
-        self.member_resolutions.insert(use_range, res);
+        if self.muted == 0 {
+            self.member_resolutions.insert(use_range, res);
+        }
     }
 
     /// Count one more expression level open on the walk's recursion

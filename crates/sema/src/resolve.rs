@@ -81,6 +81,7 @@ use unknowables::Unknowable;
 use windows::Windows;
 mod decls;
 mod exprs;
+pub(crate) use exprs::may_name_a_field;
 mod extension_names;
 #[cfg(feature = "walk-audit")]
 pub(crate) use extension_names::head_name_verdict;
