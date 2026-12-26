@@ -518,7 +518,7 @@ fn arity_of(u: &NormalisedProjectUse) -> Option<usize> {
 /// Whether our answer `res` names exactly FCS's record `u`: the same
 /// declaration by place and full name ([`agrees`]), and, for one in an
 /// assembly, of the same kind and arity, which a full name does not say.
-fn names_exactly(
+pub(crate) fn names_exactly(
     env: &AssemblyEnv,
     proj: &ResolvedProject,
     paths: &[std::path::PathBuf],
