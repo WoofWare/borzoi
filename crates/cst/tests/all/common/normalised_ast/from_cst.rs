@@ -3894,9 +3894,7 @@ fn normalise_assign(a: &AssignExpr, counter: &mut u32) -> NormalisedExpr {
                 .expect("LIBRARY_ONLY_FIELD_GET_EXPR must contain an object expr");
             NormalisedExpr::LibraryOnlyUnionCaseFieldSet {
                 expr: Box::new(normalise_expr(&object, counter)),
-                field_num: g
-                    .field_num()
-                    .expect("LIBRARY_ONLY_FIELD_GET_EXPR must contain a field number"),
+                field_num: library_only_field_num(g),
                 value: Box::new(normalise_expr(&value, counter)),
             }
         }
@@ -4063,10 +4061,23 @@ fn normalise_library_only_field_get(
         .expect("LIBRARY_ONLY_FIELD_GET_EXPR must contain an object expr");
     NormalisedExpr::LibraryOnlyUnionCaseFieldGet {
         expr: Box::new(normalise_expr(&object, counter)),
-        field_num: g
-            .field_num()
-            .expect("LIBRARY_ONLY_FIELD_GET_EXPR must contain a field number"),
+        field_num: library_only_field_num(g),
     }
+}
+
+/// The field number of `expr.( :: ).<int>`: [`LibraryOnlyFieldGetExpr::field_num`],
+/// or, where that declines on a literal whose value FCS's lexer rejects (one
+/// out of range or with a non-ASCII digit), the `INT32` 0 FCS keeps for it.
+fn library_only_field_num(g: &LibraryOnlyFieldGetExpr) -> i32 {
+    g.field_num().unwrap_or_else(|| {
+        assert!(
+            g.syntax()
+                .children_with_tokens()
+                .any(|e| e.kind() == SyntaxKind::INT32_LIT),
+            "LIBRARY_ONLY_FIELD_GET_EXPR must contain a field number"
+        );
+        0
+    })
 }
 
 /// Project `SynExpr.IndexRange` (`lower..upper`, phase 10.22): the two

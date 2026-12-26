@@ -660,8 +660,40 @@ impl<'src> Parser<'src> {
         // Arguments (`hashDirectiveArg*`): string / int literals and source
         // identifiers, on the directive's own line. Stops at the line-ending layout
         // virtual (`ODECLEND` / `OBLOCKSEP`) or any non-argument token.
+        let mut rest_is_debris = false;
         loop {
             match self.peek() {
+                // A number with a non-ASCII digit reads as it read when the
+                // lexer took ASCII digits only: led by an ASCII digit, it was
+                // a malformed `INT32` (an ASCII number and the identifier
+                // characters after it), an argument; led by another, a
+                // character no token starts with. Either ended the arguments
+                // and, with the rest of the line, gave no declaration. Either
+                // way an error. What the arguments are is #2152's, which waits
+                // for the declaration loop's rewrite.
+                Some((Ok(FilteredToken::Raw(t)), span))
+                    if numeric_token_text(t).is_some_and(numeric_value_is_lexical) =>
+                {
+                    let span = span.clone();
+                    self.errors.push(ParseError {
+                        message: "a number with a non-ASCII digit is not read as a directive \
+                                  argument"
+                            .to_string(),
+                        span: span.clone(),
+                    });
+                    let text = &self.source[span];
+                    if !text.starts_with(|c: char| c.is_ascii_digit()) {
+                        rest_is_debris = true;
+                        break;
+                    }
+                    let first_non_ascii = text.find(|c: char| !c.is_ascii()).unwrap_or(text.len());
+                    let cut_short = text[first_non_ascii..].contains(['.', '+', '-']);
+                    self.parse_const_expr();
+                    if cut_short {
+                        rest_is_debris = true;
+                        break;
+                    }
+                }
                 Some((
                     Ok(FilteredToken::Raw(
                         Token::String
@@ -688,6 +720,11 @@ impl<'src> Parser<'src> {
             }
         }
         self.builder.finish_node(); // HASH_DIRECTIVE_DECL
+        if rest_is_debris {
+            while let Some((Ok(FilteredToken::Raw(_)) | Err(_), _)) = self.peek() {
+                self.bump_into(SyntaxKind::ERROR);
+            }
+        }
     }
 
     /// Parse the comma-separated `externArgs` (FCS's `externArgs`) into
