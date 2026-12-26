@@ -1,4 +1,131 @@
-# Report: #1189, a project reference's contribution is exact only where it is the build's
+# Report: #1189, round 2 (two references to one project)
+
+- Commit: `5f8388a` on `claude/reference-contribution-is-the-builds-1189`, one commit on `origin/main` `fa9e47c`. It replaces my round-1 commit `9c77f6d` there (pushed with a lease pinned to `9c77f6d`).
+- Started from the coordinator's copy `380a5c2e0` (the parent of `refs/reviews/claude/reference-contribution-is-the-builds-1189/1`; its tree equals my round-1 commit `9c77f6d`), rebased on `origin/main`. The one conflict was in `crates/oracle-harness/src/hostile/boundaries.tsv`: main added a row for `references_refusals.rs`. I kept both rows in path order (`reference_set_msbuild_diff.rs` sorts first).
+- Both review findings reproduce against real builds, and so does a third member of their class. The fix is the coordinator's rule: decline where a project is shared, and don't model NuGet's merge.
+- I left `tools/ci/corpus-sweeps.sh` and `.github/workflows/ci.yml` alone, as asked.
+
+The round-1 report follows below this section; where they differ, this section is current. The commit message's attribution now credits the model this session runs on (Opus 5.5) only, as asked.
+
+## The findings, shown real
+
+The new test `reference_set_msbuild_diff::edge_pair_grid_matches_msbuild` (`#[ignore]`d, about 4 to 7 minutes here) works as follows:
+
+- **Cells.** It takes every ordered pair of twelve shapes: plain; `ReferenceOutputAssembly` `true`, `false`, `on` and `" true "`; `IncludeAssets="none"`; `IncludeAssets=";"`; `ExcludeAssets="compile"`; `PrivateAssets="all"`; `OutputItemType="Reference"`; `" true "` with `IncludeAssets="none"`; `false` with `OutputItemType="Reference"`. Each pair sits on two references that reach one F# or C# project `P<n>`, which has its own C# `Q<n>`.
+- **Families**, each one real build of one entry over the same 288 targets:
+  - `DirectAndTransitive`: App → P with the first shape, App → MidA plainly, MidA → P with the second.
+  - `DirectTwice`: App → P twice, first shape first.
+  - `TransitiveTwice`: App → MidC plainly, MidC → P twice.
+- **Grading.** Our reach for each target is read off the compile-closure graph the env is folded from (the target node, and `Q<n>` or a C# target's subtree). A cell is exact when neither reference is inexact on its own and the target is neither a contested duplicate nor a contested target (`Workspace::contested_compile_targets`, `test-support`). The checks are as in the single grid: never more than `ReferencePath`, and exact means equal.
+
+**Before the rule** (the rebased round-1 code with a stub that contests nothing): **90 of 864 cells unsound**. 467 cells claimed exact, and **56 of those were wrong**.
+
+- **`DirectAndTransitive` (20):** a direct reference whose own output is off (`" true "`, alone or with `IncludeAssets="none"`) keeps the target's output off even when Mid references it. The build has `Q` and not `P`; we folded `P`. This is finding 1, which Codex stated as "Mid and not Lib"; the build also has Deep.
+- **`DirectTwice` (30):** the first item decides. With `IncludeAssets="none"`, `ExcludeAssets="compile"` or `" true " IncludeAssets="none"` first and almost any second shape, the build has `P` and not `Q`, and we folded `Q`. This is finding 2.
+- **`TransitiveTwice` (40):** the same class one step in, which the review did not name. Mid's first item decides what flows to App. The build has neither `P` nor `Q`, and we folded both.
+
+**Is `main` already wrong with `ReferenceOutputAssembly="false"` on the direct edge and a plain transitive one?** No. The build has both `P` and `Q` (F# and C#), which is what `main` and the round-1 code fold, exactly. The new rule declines this cell: it follows nothing and calls the entry incomplete.
+
+## The fix
+
+The coordinator's rule, applied in two places:
+
+- **Within one project** (`contested_duplicates`, used by `edges_of` and `ProjectEvaluation::inexact_references`): a target the project references more than once, not every time plainly, becomes one edge where the first reference stands. Its kind is the meet (no edge < `OutputOnly` < `Full`) of what each reference gives alone, and it is inexact. This runs on every node, so it covers both `DirectTwice` and `TransitiveTwice`. The explainer names such a reference ("another `<ProjectReference>` to the same project, which the build may read in its place").
+- **Across the graph** (`contested_targets`, in `project_graph_impl`, compile closure only): each node now reports, for each of its kept references, its target, whether it is plain, and its edge alone (`ReferenceFact`, from every evaluation whose edges the node reports, all frameworks of a multi-targeted node included). Let D be the targets the entry references directly. For a target in D that a non-entry F# node also references, where that node is reached over `Full` edges (so its references flow), and not every one of those references is plain, the walk follows the meet of all of them. The walk runs a second time over the same node answers, with no new evaluation:
+  - the entry's edge to that target is met with the cut, or dropped if the cut is no edge;
+  - every other node's edge to the target is removed, so neither the target nor its subtree can come back by another route;
+  - the entry is marked incomplete.
+
+  The explainer does not see this case, like the other graph-level declines its docs list (added there).
+- **"Plain"** (`is_plain_reference`) means no `ReferenceOutputAssembly`, `IncludeAssets`, `ExcludeAssets`, `PrivateAssets` or `OutputItemType`, and no unmodelled P2P metadata. Explicit `ReferenceOutputAssembly="true"` is not plain.
+
+**Why we still fold nothing the build lacks.** I checked this against the grid, not by argument alone. The meet is at most what each reference gives on its own. In every cell the build referenced at least what the governing reference gives alone, and never less than the weakest reading:
+
+- `" true "` direct + plain transitive gives no edge (the build has `Q`).
+- `IncludeAssets="none"` then plain gives the output alone (the build has `P`).
+- One step in, the meet of `none` and plain is no edge (the build has neither).
+
+After the rule, all 864 cells pass, and none folds anything the build lacks.
+
+## Exact cells, before and after
+
+| Grid | Before | After |
+|---|---|---|
+| single references (1920 cells) | 920 exact, all right | 920 exact, all right (unchanged: each App references each target once) |
+| pairs (864 cells) | 467 exact, 56 of them wrong; 90 unsound in all | **6 exact**, all right; 858 declined, of which 339 followed what the build has anyway |
+
+**The plain diamonds stay exact**, all six:
+- direct + transitive: App → P plainly and App → Mid → P plainly;
+- direct twice: App → P plainly, twice;
+- one step in: Mid → P plainly, twice;
+
+each for an F# and a C# target. These are the shapes real projects have.
+
+Everything else in the pair grid declines, including shapes the old code answered right. Among them are `ReferenceOutputAssembly="false"` direct + plain transitive, and `ExcludeAssets="compile"` direct + plain transitive (the old `compile_closure_excluded_target_reachable_transparently_keeps_subtree` probe), which the build answers "both" for. That is the price of not modelling NuGet's merge.
+
+## Tests changed
+
+Three unit tests pinned the old answers and now pin the decline:
+
+- `compile_closure_excluded_target_reachable_transparently_keeps_subtree`, renamed `..._is_cut_to_its_output`: the build has the subtree, the walk now follows the output alone, and the entry is incomplete.
+- `compile_closure_all_excluded_paths_keep_direct_output_only`, renamed `..._follow_what_every_reference_allows`: the build has C's output, and the walk now follows none of C.
+- `an_entry_intersection_compares_each_target_by_its_strongest_edge`: its "blocked, then plain survives as `Full` and loses nothing" was **wrong**, since the pair grid shows the build gives the output and not the subtree. Both orders now expect incomplete.
+
+The comment in the multi-framework intersection's `by_target` that said "the transparent one wins" for two references in one branch now says what is true: `edges_of` has already merged such references, unless both are plain.
+
+New unit tests:
+- `contested_targets_are_shared_with_a_followed_project` (hand-built graphs: plain diamond, flagged direct, flagged transitive, Mid reached only through its output);
+- `contested_duplicates_are_shared_targets_with_a_flagged_reference` (with plainness pinned per metadatum, and `meet`);
+- `a_target_referenced_twice_is_followed_as_far_as_both_allow` (real evaluations, both orders, entry and one step in);
+- `a_flagged_duplicate_reference_is_reported` (explainer).
+
+## Mutations (round 2)
+
+| Mutation | Caught by |
+|---|---|
+| `contested_targets` finds nothing | `contested_targets_are_shared_with_a_followed_project`, both diamond tests |
+| `contested_duplicates` finds nothing | `contested_duplicates_…`, `a_target_referenced_twice_…`, `an_entry_intersection_…`, `a_flagged_duplicate_reference_is_reported` |
+| `edges_of` keeps duplicates as separate edges (still marked inexact) | `a_target_referenced_twice_is_followed_as_far_as_both_allow` |
+| The second walk does not mark the entry incomplete | both diamond tests |
+| The second walk keeps other nodes' edges to the cut target | `compile_closure_excluded_target_reachable_transparently_is_cut_to_its_output` |
+| Plainness ignores `OutputItemType` | **survived** the unit tests at first. It is benign (an `OutputItemType` can only add the output), but the coordinator's rule says none of the metadata, so I added a per-metadatum pin of `is_plain_reference` |
+| The whole rule removed | `edge_pair_grid_matches_msbuild`, 90 cells (the before-run) |
+
+## Commands run (round 2) and results
+
+All under `nix develop`, tests under `setpriv --bounding-set=-dac_override,-dac_read_search`.
+
+1. `git fetch origin main refs/reviews/claude/reference-contribution-is-the-builds-1189/1`; `git checkout -B … 380a5c2`; `git rebase origin/main`: conflict in `boundaries.tsv`, resolved as above.
+2. The pair grid on the rebased round-1 code with a stub accessor: **FAILED, 90 of 864 cells** (251 s). This is the reproduction.
+3. `cargo test -p borzoi --lib -- workspace::tests project_deferral project_graph` with the rule:
+   - **3 failures**, the three old diamond and duplicate tests above, which I updated;
+   - then **1 failure** in my new deferral test (identical causes are deduplicated, so one cause, not two), which I fixed;
+   - final: 231 passed, then the plainness pin passed.
+4. `cargo test -p borzoi --test all reference_set_msbuild_diff:: -- --include-ignored`: 26 passed. The single grid gave 1920 cells, 920 exact; the pair grid gave 864 cells, 6 exact (489 s).
+5. The mutation runs above.
+6. `cargo clippy --workspace --all-targets --all-features -- -D warnings`: **failed twice** (`too_many_arguments` on `resolve_node_uncached`, fixed by moving the facts sink into `NodeContext`; `manual_try_fold`; then an `unused_mut`), then clean.
+7. `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi -p borzoi-msbuild`: **failed** (public docs linking to private items), fixed by writing them as code spans; then clean.
+8. Featureless `cargo clippy -p borzoi-msbuild --lib` and `cargo doc -p borzoi-msbuild`: clean. `cargo fmt --check`: clean.
+9. `cargo test -p borzoi-oracle-harness hostile::`: 84 passed. `bash tools/ci/corpus-sweeps.test.sh`: passed.
+10. `cargo test -p borzoi-msbuild`: 1658 unit, 445 integration (45 ignored), 1 doctest passed (about 27 minutes).
+11. `cargo test -p borzoi`: 1171 unit (2 ignored), 772 integration (30 ignored), doctests passed.
+12. `bash tools/ci/corpus-sweeps.sh msbuild lsp`: all 11 steps passed, exit 0. The grids are not steps, since the CI wiring was left alone.
+13. Both grids again on the final code (`--ignored reference_set_msbuild_diff::edge_`): both passed. The single grid gave 1920 cells, 920 exact; the pair grid gave 864 cells, 6 exact, with 339 of the declines following what the build has (472 s).
+14. `origin/main` then moved one commit (`a349e07`, print-wire: `cst` tests, a new crate, and four `boundaries.tsv` rows). The rebase onto it was clean. On the rebased head: `cargo fmt --check`, workspace clippy, `hostile::` and `cargo test -p borzoi-msbuild` / `-p borzoi` passed again (unit and integration, the same counts).
+15. `origin/main` moved once more (`fa9e47c`: the oracle-harness git helper and one `borzoi-msbuild` test, none of the files this change touches). The rebase was clean. On the final head `5f8388a`:
+    - passed: `cargo fmt --check`, workspace clippy, `cargo test -p borzoi -p borzoi-msbuild --lib` (1171 and 1658), `reference_set_msbuild_diff::` (24 passed, the 2 grids ignored) and `hostile::` (84);
+    - **not rerun on `5f8388a`:** the full integration suites and the sweeps, which last passed on `a349e07`, one commit earlier. Neither the grids nor anything else this change touches differs between the two.
+
+## Not checked (round 2)
+
+- Two projects other than the entry referencing one target with different metadata (for example Mid1 → P with `PrivateAssets="all"` and Mid2 → P plainly). The walk takes the union; neither grid crosses it.
+- A shared target whose transitive path runs through a C# project: the walk cannot see inside C#, so it cannot see that contest.
+- The whole-project gate, for the reason in round 1. Plain diamonds stay exact, so I expect the corpus to keep its answers unless a corpus project references a shared project with metadata. I have not looked.
+- The CI wiring of the two grids, which the coordinator is taking up.
+
+---
+
+# Round 1: a project reference's contribution is exact only where it is the build's
 
 - Commit: `9c77f6d` on `claude/reference-contribution-is-the-builds-1189`, one commit on `origin/main` `a143e35` (re-fetched just before the push; it had not moved).
 - Source: `b3e75361a`. The branch the brief names, `claude/a-project-reference-s-contribution-1189`, is no longer on `origin`; the commit was reachable through `refs/reviews/claude/a-project-reference-s-contribution-1189/1`, whose recorded head it is.
