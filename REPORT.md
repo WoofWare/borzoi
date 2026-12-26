@@ -1,10 +1,49 @@
 # Report for #2081 and #2084
 
-Commit: `93e54b39b3b4f5a52e73597ae4811aac2789b838` on `claude/undecided-expectation-2081`, one commit on `main` at
-`a349e079`. It starts from the reviewed `b6c67d82` and replaces it. It closes both
+Commit: `b60c6982dd9451a19300858dec46969cdbe8ad75` on `claude/undecided-expectation-2081`, one commit on `main` at
+`fa9e47c1`. It starts from the reviewed `b6c67d82` and replaces it. It closes both
 issues, so there is no branch for #2084.
 
-## The review's three findings
+## The second review's four findings
+
+All four are fixed, from `refs/reviews/claude/undecided-expectation-2081/2`.
+
+**1. Any `a = b` was read as a named field.** `may_name_a_field` now asks what FCS's
+`TryGetNamedArg` does: a single name on the left (`x`, `?x`; not `a.b` or `(x)`). It sits
+beside the resolver's own reading of the shape and shares its code. `let f p = Some
+("s".Length = 1)` is typed again. The grid of case arguments has nine such equalities, in
+each place a field may be named, and the grid of forms has one more. A throwaway set
+crossed 22 left sides with 9 ways to write the argument: none wrong, and the only right
+answers lost to a left side that is not a name are in `exception` constructors, which are
+not modelled.
+
+**2 and 3. Scans of every variable of a kind.** What `bounded` asked by scanning three
+lists is now a mark on the variable's class in the unification table
+(`InferTable::mark_var`), and a unification says which marked variables it fixed
+(`take_fixed`), so `eq` and `decide` ask nothing when it fixed none. `conversion_operands`
+is gone. The list of variables standing for a subtype was also scanned by every decision,
+on `main` too; that scan is gone with the rest, since the count below would not hold with
+it.
+
+`infer_class_lookups` counts class lookups for a source and one eight times longer:
+
+| Source | Lookups with the old scans | Now |
+|---|---|---|
+| Declared type variables, a tuple of as many literals | x54.9 | x7.5 |
+| Declared type variables, each met by a form | x52.3 | x7.9 |
+| Conversions of a literal | x27.4 | x7.9 |
+| Conversions of a parameter | x7.6 | x7.6 |
+| Conversions, each with a form after it | x7.9 | x7.9 |
+| Variables standing for a subtype | x43.6 | x7.9 |
+
+It fails above x8.8. The repo's own cost test counts instructions, which only macOS can,
+and no source in it has these lists. A property test holds the marks to a scan over 2048
+random runs of unifications.
+
+**4. A receiver's type.** It must now be the type FCS names in its use of the member
+(`System.String.Length`), for every receiver in every grid that grades them.
+
+## The first review's three findings
 
 All three are confirmed against FCS, and all three now decline.
 
@@ -20,9 +59,9 @@ Inference can hold four kinds:
 | Constraint | Where it is held | What fits |
 |---|---|---|
 | `equality`, `comparison` | per variable, in the solver | a tuple (it then falls on the elements); nothing else is taken to |
-| Subtype of a type other than `obj` | `Scope::bounded_flex` | nothing |
-| A conversion's member (`int e`) | `Scope::conversion_operands`, new here | nothing |
-| Being declared by the function (`let f<'a> ...`) | `Scope::rigid_typars` | nothing |
+| Subtype of a type other than `obj` | the class, `VarMark::Bounded` | nothing |
+| A conversion's member (`int e`) | the class, `VarMark::Constrained` | nothing |
+| Being declared by the function (`let f<'a> ...`) | the class, `VarMark::Declared` | nothing |
 
 It can see no other kind: member (outside those conversions), `null`, `struct`, enum,
 delegate, `unmanaged` and default constructor. **No variable carries one unseen**,
@@ -70,7 +109,7 @@ parts that cannot disagree.
 
 | Where | `true` when | Evidence | What else FCS checks first | Status |
 |---|---|---|---|---|
-| `form_fits`, tuple | nothing expected, or a free variable | becomes a tuple; `equality` and `comparison` pass to its elements | other constraints on the variable | `Unknown` by `bounded` |
+| `form_fits`, tuple | nothing expected, or a free variable | becomes a tuple; `equality` and `comparison` pass to its elements | other constraints on the variable | `Unknown` by its class's mark |
 | | a known tuple type | elements are checked for any length | none | grid: pair and triple |
 | `unit_fits` (`if` without `else`, `while`) | nothing expected | `unit` is taken | none | |
 | | a free variable | no constraint on it | constraints | asked |
@@ -123,14 +162,15 @@ commits since touch nothing in inference.
 | The first test's grid | 7224 | 0 | 0 | 4038 | 0 | 952 |
 | Constraints and shared variables, crossed with places | 1102 | 0 | 0 | 1185 | 8 | 82 |
 | Case arguments: field counts, abbreviations, generic unions, exceptions | 478 | 0 | 0 | 492 | 0 | 28 |
-| Fields given by name | 752 | 4 | 0 | 840 | 40 | 106 |
+| Fields given by name | 752 | 4 | 0 | 703 | 40 | 88 |
 | Patterns FCS may not get past | 1334 | 92 | 0 | 1759 | 0 | 228 |
 | Random programs | 99 | 77 | 0 | 137 | 0 | 2 |
 | Grids of statements and `let` patterns | 0 | 0 | 0 | 0 | 0 | 0 |
 | Positions under `unit` | 250 | 0 | 0 | 274 | 0 | 0 |
 | Forms where a declared type variable is expected | 4446 | 44 | 0 | 991 | 0 | 64 |
+| Equalities where a field may be named | 6134 | 0 | 0 | 10474 | 1120 | 328 |
 | Hand-written sets | 135 | 10 | 0 | 57 | 0 | 8 |
-| **All** | 31496 | 546 | 0 | 29636 | 224 | 3191 |
+| **All** | 37630 | 546 | 0 | 39973 | 1344 | 3501 |
 
 What is still wrong, all of it so on `main`:
 
@@ -237,11 +277,11 @@ a named field.
 
 | Test | Programs | Right types, binders, members, receivers |
 |---|---|---|
-| Forms x places x insides, before and after the prefix ends | 8616 | 18197, 23729, 2406, 2586 |
+| Forms x places x insides, before and after the prefix ends | 8898 | 18750, 24452, 2434, 2620 |
 | Lambdas: each pair of parameter patterns x 14 functions that take one | 3960 | 6809, 7537, 556, 556 |
-| Forms x where a declared type variable is expected, and x what would have fixed it before | 1364 | 482, 652, 352, 352 |
+| Forms x where a declared type variable is expected, and x what would have fixed it before | 1408 | 497, 675, 354, 354 |
 | Patterns x where they stand | 840 | 762, 1050, 364, 364 |
-| Case arguments: 16 heads x lengths x arguments x places | 25344 | 4182 members inside |
+| Case arguments: 16 heads x lengths x arguments x places | 30528 | 5594 members inside |
 
 Each fails on a wrong answer of any kind, and on silence where an answer is due.
 There are also the active-pattern case, the five programs first found, and 15 tests of
@@ -271,7 +311,6 @@ Counts are failures, one per test that caught it.
 | A lambda's parameters not compared with its domain | caught, 152 and 976 |
 | A variable free after the prefix ends | caught, 52 |
 | A variable free though FCS may know it | caught, 10 and 204 and 517 |
-| A flexible argument type free | caught, 140 and 188 |
 | A case fits only a free type | caught, 8 |
 | A case fits any union | caught, 24 |
 | A tuple fits any known type | caught, 80 |
@@ -305,13 +344,33 @@ Counts are failures, one per test that caught it.
 | No pattern passed | caught, 28 and 47 and 12 |
 | A function of a flexible field modelled | caught, 440 |
 | A function of sealed fields not modelled | caught, 18 |
-| A declared variable free to be fixed | caught, 336 |
-| A decision may fix a declared variable | caught, 20 |
-| An equality may fix a declared variable | caught, 8 |
+| A decision may fix a declared variable | caught by `nothing_is_published_from_inside_a_form_that_would_fix_a_declared_type_variable` |
+| An equality may fix a declared variable | caught by `nothing_is_published_from_inside_a_form_that_would_fix_a_declared_type_variable` |
+| Any equality read as a named field (this review) | caught by `nothing_is_published_from_inside_a_form_fcs_may_not_check`, `nothing_is_published_from_inside_a_form_that_would_fix_a_declared_type_variable`, `a_union_case_is_typed_only_on_its_written_fields` |
+| No equality read as a named field | caught by `a_union_case_is_typed_only_on_its_written_fields` |
+| Every receiver published as `unit` (this review) | caught by `a_member_of_a_project_type_is_a_census_reason`, `label_types_an_unannotated_receiver`, `every_head_return_and_body_agrees_with_fcs`, `a_union_case_is_typed_only_on_its_written_fields`, `a_lambda_is_walked_only_where_its_parameters_fit_together`, `nothing_is_published_from_behind_a_pattern_fcs_may_not_get_past`, `nothing_is_published_from_inside_a_form_fcs_may_not_check`, `nothing_is_published_from_inside_a_form_that_would_fix_a_declared_type_variable`, `a_body_behind_a_non_simple_parameter_records_nothing_misplaced`, `a_local_inside_a_rejected_method_call_is_not_published`, `a_local_tuple_pattern_may_skip_elements`, `a_local_tuple_pattern_types_each_element`, `a_local_types_from_its_rhs`, `a_pattern_relation_never_retypes_the_rhs`, `a_rejected_member_access_keeps_nothing_in_its_receiver`, `a_sequence_types_as_its_last_statement`, `generated_ill_typed_programs_commit_only_what_fcs_kept`, `generated_ill_typed_programs_with_a_shared_type_variable_commit_only_what_fcs_kept`, `generated_local_lets_and_sequences_agree_with_fcs`, `generated_recovered_programs_commit_only_what_fcs_kept`, `a_later_match_clause_is_walked_after_an_untyped_first_one`, `a_projection_drop_moves_the_overload_gate_only_through_the_index`, `aliased_extension_attribute_defers_the_overload_gate`, `annotated_binding_rhs_member_wakes_and_records`, `a_real_extension_attribute_still_defers_the_overload`, `annotated_receiver_door_is_sealed_by_the_resolver`, `arity_unique_overload_fixes_its_argument_before_checking_it`, `arity_unique_overload_relates_its_return_before_its_arguments`, `augmentation_defers_only_its_own_member_names`, `augmentation_operator_member_defers_only_its_compiled_name`, `auto_open_module_augmentation_defers_only_its_member_names`, `cross_binding_ground_receiver_wakes`, `cross_file_extension_class_defers_the_overload_gate`, `double_paren_tuple_method_call_defers`, `dropped_type_in_the_receiver_namespace_defers_the_member`, `auto_open_module_with_extension_attribute_still_defers_wholesale`, `explicit_open_of_a_clean_namespace_commits`, `enclosing_namespace_extension_defers_the_overload_gate`, `ill_typed_annotated_rhs_still_sound`, `fsharp_core_env_no_longer_defers_unrelated_overload_names`, `indexer_property_defers`, `in_file_augmentation_defers_the_overload_gate`, `inherited_method_resolution_recorded`, `interface_receiver_members_match_fcs`, `inherited_method_call_matches_fcs`, `inherited_method_call_through_value_type_matches_fcs`, `interface_receiver_method_call_defers`, `member_resolution_recorded_for_literal_receiver`, `member_resolution_recorded_on_wake`, `literal_receiver_length_matches_fcs`, `literal_receiver_method_call_matches_fcs`, `member_result_feeding_an_if_matches_fcs`, `method_arg_nested_application_of_param_is_fixed_by_the_parameter`, `method_call_emits_no_receiver_or_argument_node`, `member_result_in_a_tuple_matches_fcs`, `method_call_unit_arg_does_not_block_generalisation`, `method_name_defers`, `method_resolution_recorded_on_wake`, `method_argument_fixes_the_parameter_it_is_checked_against`, `method_call_named_return_matches_fcs`, `multi_dot_chain_wakes_segment_by_segment`, `method_result_in_a_tuple_matches_fcs`, `nested_deferred_method_call_emits_nothing`, `method_then_member_chain_matches_fcs`, `no_member_resolution_on_ambiguity`, `no_member_resolution_on_defer`, `multi_parameter_c_sharp_method_call_commits`, `nested_member_call_argument_grounds_and_commits`, `omitted_out_parameter_fully_supplied_also_defers`, `open_of_extension_bearing_namespace_defers_only_colliding_names`, `omitted_out_parameter_single_candidate_defers`, `overload_argument_checked_against_a_fresh_type_resolves`, `overloaded_call_arity_refuted_loser_commits`, `overloaded_across_chain_zero_arg_commits`, `overloaded_call_type_refuted_loser_commits`, `overloaded_call_with_unrefutable_obj_loser_defers`, `non_extension_attribute_no_longer_defers_the_overload`, `overloaded_call_with_char_arg_type_refutes_string_overload`, `possibly_curried_two_param_method_call_defers`, `root_namespace_extension_defers_the_overload_gate`, `same_file_extension_declaration_defers_the_overload_gate`, `preceding_augmentation_defers_only_its_member_names`, `same_file_plain_auto_open_no_longer_defers_the_overload`, `single_group_two_param_method_call_commits`, `preceding_plain_auto_open_no_longer_defers_the_overload`, `single_params_method_routes_through_the_matcher`, `skipped_member_in_scope_defers_the_overload_gate`, `trailing_comma_argument_list_defers`, `unknown_member_defers`, `unknowable_auto_opens_defer_the_overload_gate`, `unproven_object_base_edge_sinks_the_chain_rather_than_capping`, `value_receiver_method_call_matches_fcs`, `value_receiver_length_matches_fcs`, `wrong_arity_method_call_defers`, `void_method_call_is_unit_and_records_resolution`, `typed_pattern_rhs_member_wakes_too` |
+| A marked class free | caught by `nothing_is_published_from_inside_a_form_fcs_may_not_check`, `nothing_is_published_from_inside_a_form_that_would_fix_a_declared_type_variable`, `a_union_case_is_typed_only_on_its_written_fields` |
+| A conversion's operand not marked | caught by `nothing_is_published_from_inside_a_form_fcs_may_not_check`, `a_union_case_is_typed_only_on_its_written_fields` |
+| A subtype's variable not marked | caught by `nothing_is_published_from_inside_a_form_fcs_may_not_check` |
+| A declared variable not marked | caught by `every_declaration_form_agrees_with_fcs`, `nothing_is_published_from_inside_a_form_that_would_fix_a_declared_type_variable`, `every_head_return_and_body_agrees_with_fcs_under_declared_variables` |
+| A decision may fix a subtype's variable | caught by `pipes_and_composition_over_assembly_functions_agree_with_fcs`, `every_signature_shape_in_every_use_form_agrees_with_fcs`, `pipes_and_composition_over_in_file_functions_agree_with_fcs` |
+| An equality that fixed one forgotten | not caught, see below |
+| Two declared variables may merge | caught by `a_unification_reports_exactly_the_marked_variables_it_fixes` |
+| A declared variable may be bound | caught by `a_unification_reports_exactly_the_marked_variables_it_fixes`, `nothing_is_published_from_inside_a_form_that_would_fix_a_declared_type_variable` |
+| Tainting a declared variable does not reject | not caught, see below |
+| Any open variable taken as declared | caught by `an_unannotated_parameter_never_generalises_under_declared_variables`, `every_declaration_form_agrees_with_fcs`, `every_head_return_and_body_agrees_with_fcs_under_declared_variables` |
 
-All 51 are caught. The first 24 ran on an earlier form of this commit, whose code at
-those places is the same, the three on declared variables on the final code, and the rest
-on the commit before that last fix.
+60 of 62 are caught. The last 15 are this round's, on the pushed commit; the others ran on earlier
+forms of it, whose code at those places is the same.
+
+**The two not caught** are rules `main` has, which this round only says in another way:
+
+- **"An equality that fixed one forgotten"**: once an equality has fixed a variable standing
+  for a subtype, no later decision is taken. I found no program where one does: none in the
+  corpus, in 105 tests of loosened uses, or in 1100 files of random programs. `main`'s scan
+  covered the case, so I kept it.
+- **"Tainting a declared variable does not reject"**: the same rule dropped on `main` is not
+  caught by its unit tests or its 107 tests nearest to it either.
 
 Four survived at first:
 
@@ -333,9 +392,9 @@ sweeps.
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | clean |
 | `cargo clippy -p borzoi-sema --lib -- -D warnings` | clean |
 | `cargo doc` with `-D warnings`: `borzoi-sema` with all features and with none, and `borzoi-oracle-harness` | clean |
-| `cargo test -p borzoi-sema --lib` | 370 passed |
+| `cargo test -p borzoi-sema --lib` | 371 passed |
 | `cargo test -p borzoi-oracle-harness` | passed |
-| `cargo test -p borzoi-sema --test all -- infer_` | 437 passed, 6 ignored |
+| `cargo test -p borzoi-sema --test all -- infer_` | 438 passed, 6 ignored |
 | `corpus-sweeps.sh infer-corpus-diff` | passed |
 | `corpus-sweeps.sh infer-corpus-dump` | passed |
 | `corpus-sweeps.sh infer-extension-damage` | passed: 82403 cases, 0 violations |
@@ -353,7 +412,7 @@ Failures on the way, none left:
 - `cargo doc` failed on a comment that linked to a private module.
 - The damage sweep was once killed for lack of memory, run beside the `infer_` groups.
   It holds some 7 GB. It passed when run without them.
-- Two mutation runs were stopped by a time limit, and finished in later runs.
+- Four mutation runs were stopped by a time limit, and finished in later runs.
 
 ## Not checked
 
@@ -365,4 +424,7 @@ The rest of `borzoi-sema`'s integration tests, and `project-corpus-gate.sh`. No
 - `is_checked_past` rests on what I observed, not on a reading of every pattern
   function in FCS. It lists what is safe, so a kind I missed declines.
 - `case_application` declines every named field, even a right one, because the names of
-  a case's fields are not in the scheme inference reads.
+  a case's fields are not in the scheme inference reads. **So the valid `Some (x = 1)`,
+  which FCS reads as an equality because `Some` has no field `x` and takes any type, is
+  typed on `main` and declines here.** No answer in the corpus is lost to it. The resolver knows the
+  fields of a case the file declares, so this could be narrowed later.
