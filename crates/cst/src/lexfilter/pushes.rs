@@ -751,8 +751,7 @@ impl<'a> Filter<'a> {
         // (LexFilter.fs:2516)
         if let TokenContent::Real(TokenKind::For) = &tt.token {
             let pos = tt.start;
-            let depth = self.paren_depth;
-            self.push_ctxt(tt.span, Context::For { pos, depth });
+            self.push_ctxt(tt.span, Context::For { pos });
             return Step::Emit(tt);
         }
 
@@ -760,16 +759,14 @@ impl<'a> Filter<'a> {
         // unchanged. (LexFilter.fs:2534)
         if let TokenContent::Real(TokenKind::While | TokenKind::WhileBang) = &tt.token {
             let pos = tt.start;
-            let depth = self.paren_depth;
-            self.push_ctxt(tt.span, Context::While { pos, depth });
+            self.push_ctxt(tt.span, Context::While { pos });
             return Step::Emit(tt);
         }
 
         // FUN → push CtxtFun, emit OFUN. (LexFilter.fs:2532)
         if let TokenContent::Real(TokenKind::Fun) = &tt.token {
             let pos = tt.start;
-            let depth = self.paren_depth;
-            self.push_ctxt(tt.span, Context::Fun { pos, depth });
+            self.push_ctxt(tt.span, Context::Fun { pos });
             return Step::Emit(TokenTup {
                 token: TokenContent::Virtual(Virtual::Fun),
                 span: tt.span,
@@ -848,39 +845,41 @@ impl<'a> Filter<'a> {
             return Step::Emit(tt);
         }
 
-        // RARROW → push SeqBlock(OneSided) when inside a fun/for/while/
-        // when/match-clauses body. The one-sided block has no opening
-        // OBLOCKBEGIN; only a closing ORIGHT_BLOCK_END. (LexFilter.fs:2304)
+        // RARROW → push SeqBlock(OneSided) where it begins a body. The
+        // one-sided block has no opening OBLOCKBEGIN; only a closing
+        // ORIGHT_BLOCK_END. (LexFilter.fs:2308)
         //
-        // Gate on `paren_depth == depth_at_push` for Fun/For/While:
-        // `(fun x -> x)` fires (depth stays at the enclosing-paren level)
-        // while `fun (g: int -> int) -> …` does not fire on the annotation
-        // arrow (depth is one higher than at push). The same gating logic
-        // covers `[ for x in xs -> x ]`: at the comprehension arrow,
-        // `paren_depth` matches the `for`'s push-time depth (the enclosing
-        // `[` raised both equally), so the arm fires; the closing `]`
-        // then force-closes SeqBlock(OneSided) + CtxtFor via TokenRExprParen.
-        //
-        // CtxtWhen/CtxtMatchClauses fire unconditionally — FCS's arm
-        // (LexFilter.fs:2308) has no depth gate for them. Also covered:
-        // the `CtxtSeqBlock :: CtxtMatchClauses :: _` shape, which arises
-        // when a match-arm pattern is itself a sequence-block expression
-        // (e.g. an infix-introduced inner block).
-        let rarrow_should_push = match &tt.token {
-            TokenContent::Real(TokenKind::RArrow) => match self.offside_stack.as_slice() {
-                [.., Context::Fun { depth, .. }]
-                | [.., Context::For { depth, .. }]
-                | [.., Context::While { depth, .. }] => self.paren_depth == *depth,
-                [.., Context::MatchClauses { .. }] | [.., Context::When { .. }] => true,
+        // The three groups are FCS's: a lambda, a comprehension's loop or a
+        // match arm; the arrow right inside a bracket (`seq { -> 10 }`); and the
+        // arrow in a block of one of the constructs a body can sit in. An
+        // annotation's arrow (`fun (g: int -> int) -> …`) is under the
+        // CtxtSeqBlock of a `(`, which is in none of them.
+        let rarrow_should_push = matches!(&tt.token, TokenContent::Real(TokenKind::RArrow))
+            && matches!(
+                self.offside_stack.as_slice(),
                 [
                     ..,
-                    Context::MatchClauses { .. } | Context::When { .. },
+                    Context::While { .. }
+                        | Context::For { .. }
+                        | Context::When { .. }
+                        | Context::MatchClauses { .. }
+                        | Context::Fun { .. },
+                ] | [
+                    ..,
+                    Context::Paren {
+                        opener: Opener::Brack | Opener::Brace | Opener::BraceBar | Opener::BrackBar,
+                        ..
+                    } | Context::Do { .. }
+                        | Context::While { .. }
+                        | Context::For { .. }
+                        | Context::When { .. }
+                        | Context::MatchClauses { .. }
+                        | Context::Try { .. }
+                        | Context::Then { .. }
+                        | Context::Else { .. },
                     Context::SeqBlock { .. },
-                ] => true,
-                _ => false,
-            },
-            _ => false,
-        };
+                ]
+            );
         if rarrow_should_push {
             self.push_ctxt_seq_block(&tt, AddBlockEnd::OneSided);
             return Step::Emit(tt);
@@ -1327,7 +1326,6 @@ impl<'a> Filter<'a> {
                 },
             );
             self.push_ctxt_seq_block(&tt, AddBlockEnd::No);
-            self.paren_depth += 1;
             return Step::Emit(tt);
         }
 
@@ -1397,7 +1395,6 @@ impl<'a> Filter<'a> {
                     },
                 );
                 self.push_ctxt_seq_block(&tt, AddBlockEnd::Yes);
-                self.paren_depth += 1;
                 return Step::Emit(tt);
             }
         }
