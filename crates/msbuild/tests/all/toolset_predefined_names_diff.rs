@@ -38,11 +38,11 @@ fn self_default_names() -> BTreeSet<String> {
         for node in doc.descendants().filter(|n| n.is_element()) {
             let in_property_group = node
                 .parent_element()
-                .is_some_and(|p| p.tag_name().name() == "PropertyGroup");
+                .is_some_and(|p| borzoi_msbuild::document::element_name(p) == "PropertyGroup");
             let Some(condition) = borzoi_msbuild::document::attribute(node, "Condition") else {
                 continue;
             };
-            let name = node.tag_name().name();
+            let name = borzoi_msbuild::document::element_name(node);
             let condition: String = condition.chars().filter(|c| !c.is_whitespace()).collect();
             let gate = format!("'$({name})'==''");
             if in_property_group && condition.eq_ignore_ascii_case(&gate) {

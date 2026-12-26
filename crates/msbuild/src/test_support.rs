@@ -343,7 +343,7 @@ pub fn compiled_assembly_name_grading(
 pub fn element_contents(xml: &str) -> Option<String> {
     let document = crate::document::parse(xml).ok()?;
     let named = |node: &roxmltree::Node<'_, '_>, names: &[&str]| {
-        node.is_element() && names.contains(&node.tag_name().name())
+        node.is_element() && names.contains(&crate::document::element_name(*node))
     };
     let element = document.root_element().descendants().find(|node| {
         let Some(parent) = node.parent_element() else {

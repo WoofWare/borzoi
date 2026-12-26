@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 use roxmltree::Node;
 
-use crate::document::attribute;
+use crate::document::{attribute, element_name};
 
 use super::item_pass::DeferredGroupKind;
 use super::{State, condition, directory_build};
@@ -94,10 +94,10 @@ pub(super) fn gate(node: Node<'_, '_>, state: &State<'_>) -> Option<bool> {
 
 /// Visit `node`, a child of an arm the walk does not take.
 fn visit(node: Node<'_, '_>, state: &mut State<'_>) {
-    match node.tag_name().name() {
+    match element_name(node) {
         "PropertyGroup" if gate(node, state) != Some(false) => {
             for child in node.children().filter(Node::is_element) {
-                let name = child.tag_name().name().to_ascii_lowercase();
+                let name = element_name(child).to_ascii_lowercase();
                 // A global property's write is discarded, and one whose gate is
                 // certainly false writes nothing.
                 if !state.protected.contains(&name) && gate(child, state) != Some(false) {
@@ -126,7 +126,7 @@ pub(super) fn visit_whens(node: Node<'_, '_>, from: usize, state: &mut State<'_>
     let mut taken = false;
     for when in node
         .children()
-        .filter(|c| c.has_tag_name("When"))
+        .filter(|c| element_name(*c) == "When")
         .skip(from)
     {
         let decision = gate(when, state);
@@ -138,7 +138,7 @@ pub(super) fn visit_whens(node: Node<'_, '_>, from: usize, state: &mut State<'_>
             break;
         }
     }
-    if !taken && let Some(otherwise) = node.children().find(|c| c.has_tag_name("Otherwise")) {
+    if !taken && let Some(otherwise) = node.children().find(|c| element_name(*c) == "Otherwise") {
         written.extend(visit_branch(otherwise, state));
     }
     if let Some(untaken) = state.untaken.as_mut() {
@@ -181,10 +181,7 @@ pub(super) fn visit_branch(branch: Node<'_, '_>, state: &mut State<'_>) -> HashS
 /// reference.
 fn holds_a_reference(branch: Node<'_, '_>) -> bool {
     branch.descendants().any(|node| {
-        node.tag_name()
-            .name()
-            .eq_ignore_ascii_case("ProjectReference")
-            && node.has_attribute("Include")
+        element_name(node).eq_ignore_ascii_case("ProjectReference") && node.has_attribute("Include")
     })
 }
 
@@ -237,7 +234,7 @@ fn arm_is_dead(branch: Node<'_, '_>, state: &mut State<'_>) -> bool {
         && let Some(arm) = next
     {
         next = arm.next_sibling_element();
-        let gate = attribute(arm, "Condition").filter(|_| arm.has_tag_name("When"));
+        let gate = attribute(arm, "Condition").filter(|_| element_name(arm) == "When");
         let dead = fates.taken
             || match gate {
                 Some(condition) => {

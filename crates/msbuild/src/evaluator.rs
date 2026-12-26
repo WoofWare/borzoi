@@ -59,7 +59,7 @@ use std::path::{Path, PathBuf};
 
 use roxmltree::{Document, Node};
 
-use crate::document::attribute;
+use crate::document::{attribute, element_name};
 use crate::{HiddenContent, HidingConstruct};
 
 use super::condition;
@@ -682,7 +682,7 @@ fn canonical_sdk_import<'a, 'input>(
     node: Node<'a, 'input>,
     expected_project: &str,
 ) -> Option<(Node<'a, 'input>, std::borrow::Cow<'a, str>)> {
-    if node.tag_name().name() != "Import" {
+    if element_name(node) != "Import" {
         return None;
     }
     if node.has_attribute("Condition") {
@@ -821,7 +821,7 @@ fn walk_doc_body(root: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
         state.sdk_resolver.is_none().then(|| sdk.to_string())
     });
     for child in root.children().filter(Node::is_element) {
-        if child.tag_name().name() == "Sdk" {
+        if element_name(child) == "Sdk" {
             let sdk = attribute(child, "Name").unwrap_or_default().to_string();
             unseen_sdk.get_or_insert_with(|| sdk.clone());
             state.push(
@@ -3325,12 +3325,12 @@ impl<'r> State<'r> {
             written.push(name);
         };
         for child in branch.children().filter(Node::is_element) {
-            match child.tag_name().name() {
+            match element_name(child) {
                 "PropertyGroup" if !self.ruled_out(child, current_file_dir) => {
                     // One at a time: a write may enable a later one's gate.
                     for property in child.children().filter(Node::is_element) {
                         if property_child_could_write(property, self) {
-                            mark(self, property.tag_name().name().to_owned());
+                            mark(self, element_name(property).to_owned());
                         }
                     }
                 }
@@ -3360,7 +3360,7 @@ impl<'r> State<'r> {
         let mut branches = Vec::new();
         let whens = choose
             .children()
-            .filter(|child| child.is_element() && child.tag_name().name() == "When");
+            .filter(|child| child.is_element() && element_name(*child) == "When");
         let mut count = 0;
         for (index, when) in whens.enumerate() {
             count = index + 1;
@@ -3384,7 +3384,7 @@ impl<'r> State<'r> {
             branches.extend(
                 choose
                     .children()
-                    .find(|child| child.is_element() && child.tag_name().name() == "Otherwise"),
+                    .find(|child| child.is_element() && element_name(*child) == "Otherwise"),
             );
         }
         branches
@@ -4050,7 +4050,7 @@ struct ThisFileFrame {
     saved: Vec<(&'static str, Escaped)>,
 }
 fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<'_>) {
-    match node.tag_name().name() {
+    match element_name(node) {
         // Items belong to a later evaluation pass than properties: MSBuild
         // finalises every property (across the whole import graph) before
         // evaluating any `<ItemGroup>`. Record the group; the item pass
@@ -4075,7 +4075,7 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
             let all_protected = node.children().filter(Node::is_element).all(|c| {
                 state
                     .protected
-                    .contains(&c.tag_name().name().to_ascii_lowercase())
+                    .contains(&element_name(c).to_ascii_lowercase())
             });
             if all_protected {
                 return;
@@ -4187,7 +4187,7 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                     if let Some(cause) = state.stale_gate_cause(node, gate_certain) {
                         for child in node.children().filter(Node::is_element) {
                             if property_child_could_write(child, state) {
-                                state.mark_skipped_write_stale(child.tag_name().name(), &cause);
+                                state.mark_skipped_write_stale(element_name(child), &cause);
                             }
                         }
                     }
@@ -4250,12 +4250,12 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                     directory_build::within_route(route_decided, state, |state| {
                         directory_build::within_followed_import(undecided, state, |state| {
                             for child in node.children().filter(Node::is_element) {
-                                if child.tag_name().name() == "Import" {
+                                if element_name(child) == "Import" {
                                     handle_import(child, current_file_dir, state);
                                 } else {
                                     state.push(
                                         DiagnosticKind::UnsupportedConstruct {
-                                            element: child.tag_name().name().to_string(),
+                                            element: element_name(child).to_string(),
                                         },
                                         child.range(),
                                     );
@@ -4272,9 +4272,7 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                     if let Some(cause) = stale_gate {
                         let any_may_run = node
                             .children()
-                            .filter(|child| {
-                                child.is_element() && child.tag_name().name() == "Import"
-                            })
+                            .filter(|child| child.is_element() && element_name(*child) == "Import")
                             .any(|import| !state.ruled_out(import, current_file_dir));
                         if any_may_run {
                             state.latch_walk_opaque(
@@ -4304,14 +4302,14 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
             // `<Target>` items are build-time, `<UsingTask>` declares a
             // task. They flip `is_partial` only.
             #[cfg(any(test, feature = "test-support"))]
-            if node.tag_name().name() == "Target" {
+            if element_name(node) == "Target" {
                 state.record_target_definition(node);
             } else {
                 state.record_using_task(node);
             }
             state.push(
                 DiagnosticKind::UnsupportedConstruct {
-                    element: node.tag_name().name().to_string(),
+                    element: element_name(node).to_string(),
                 },
                 node.range(),
             );
@@ -4390,12 +4388,12 @@ fn handle_choose(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
     let whens: Vec<Node<'_, '_>> = node
         .children()
         .filter(Node::is_element)
-        .filter(|c| c.tag_name().name() == "When")
+        .filter(|c| element_name(*c) == "When")
         .collect();
     let otherwise: Option<Node<'_, '_>> = node
         .children()
         .filter(Node::is_element)
-        .find(|c| c.tag_name().name() == "Otherwise");
+        .find(|c| element_name(*c) == "Otherwise");
 
     // Mirror the `<PropertyGroup>` gate discipline while the `<When>`
     // conditions evaluate: a branch write to `DefineConstants` (or a CPM
@@ -4656,8 +4654,18 @@ fn choose_shape_is_valid(node: Node<'_, '_>) -> bool {
 /// more is `ChooseOverflow` (`ProjectParser.MaximumChooseNesting`).
 const MAXIMUM_CHOOSE_NESTING: usize = 50;
 
+/// Whether `element`'s name has a prefix, which makes it no element of
+/// MSBuild's own ([`element_name`]): MSBuild refuses the file, unless a parse
+/// configuration lists the element, and then skips it and all it holds. Where
+/// MSBuild loads the file, then, the element is not there, and the walk takes it
+/// as not there wherever it would otherwise doubt what it is (#1128).
+fn is_prefixed(element: Node<'_, '_>) -> bool {
+    element_name(element).contains(':')
+}
+
 /// [`choose_shape_is_valid`] for a `<Choose>` with `nesting` `<Choose>`
-/// elements on its path within the file, itself included.
+/// elements on its path within the file, itself included. A prefixed child of
+/// the `<Choose>` or of a branch is not there ([`is_prefixed`]).
 fn choose_shape_is_valid_at(node: Node<'_, '_>, nesting: usize) -> bool {
     if nesting > MAXIMUM_CHOOSE_NESTING {
         return false;
@@ -4675,7 +4683,7 @@ fn choose_shape_is_valid_at(node: Node<'_, '_>, nesting: usize) -> bool {
     let mut saw_when = false;
     let mut saw_otherwise = false;
     for child in node.children().filter(Node::is_element) {
-        let branch = match child.tag_name().name() {
+        let branch = match element_name(child) {
             "When" => {
                 if saw_otherwise
                     || !attrs_ok(child, true)
@@ -4695,16 +4703,18 @@ fn choose_shape_is_valid_at(node: Node<'_, '_>, nesting: usize) -> bool {
                 saw_otherwise = true;
                 child
             }
+            _ if is_prefixed(child) => continue,
             _ => return false,
         };
         for grandchild in branch.children().filter(Node::is_element) {
-            match grandchild.tag_name().name() {
+            match element_name(grandchild) {
                 "PropertyGroup" | "ItemGroup" => {}
                 "Choose" => {
                     if !choose_shape_is_valid_at(grandchild, nesting + 1) {
                         return false;
                     }
                 }
+                _ if is_prefixed(grandchild) => {}
                 _ => return false,
             }
         }
@@ -4719,7 +4729,7 @@ fn choose_branch_writes(branch: Node<'_, '_>, pred: &dyn Fn(Node<'_, '_>) -> boo
     branch
         .children()
         .filter(Node::is_element)
-        .any(|child| match child.tag_name().name() {
+        .any(|child| match element_name(child) {
             "PropertyGroup" => pred(child),
             "Choose" => child
                 .children()
@@ -4749,7 +4759,7 @@ fn is_the_sdk_choose_of_trace(choose: Node<'_, '_>) -> bool {
     fn only_child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
         let mut children = node.children().filter(Node::is_element);
         let child = children.next()?;
-        (children.next().is_none() && child.tag_name().name() == name).then_some(child)
+        (children.next().is_none() && element_name(child) == name).then_some(child)
     }
     let writes = |branch: Node<'_, '_>, value: &str| {
         only_child(branch, "PropertyGroup")
@@ -4763,8 +4773,8 @@ fn is_the_sdk_choose_of_trace(choose: Node<'_, '_>) -> bool {
     let [when, otherwise] = branches[..] else {
         return false;
     };
-    when.tag_name().name() == "When"
-        && otherwise.tag_name().name() == "Otherwise"
+    element_name(when) == "When"
+        && element_name(otherwise) == "Otherwise"
         && when.attributes().len() == 1
         && attribute(when, "Condition")
             .is_some_and(|condition| condition.trim() == "'$(DefineConstants)' == ''")
@@ -4787,7 +4797,7 @@ fn scan_undecided_choose_branch(
     items: &mut item_pass::UndecidedChooseItems,
 ) {
     for child in branch.children().filter(Node::is_element) {
-        match child.tag_name().name() {
+        match element_name(child) {
             "PropertyGroup" => {
                 mark_property_group_children_provenance(child, unpinned_root, state);
             }
@@ -4813,7 +4823,7 @@ fn walk_property_child(
     inherited_unpinned_root: Option<&UnpinnedRoot>,
     state: &mut State<'_>,
 ) {
-    let name = node.tag_name().name().to_string();
+    let name = element_name(node).to_string();
     let lower = name.to_ascii_lowercase();
     if state.protected.contains(&lower) {
         // Reserved (well-known) or caller-supplied (extra_properties) name.
@@ -5212,7 +5222,7 @@ fn evaluate_property_group_condition(
     let written_names: Vec<String> = node
         .children()
         .filter(Node::is_element)
-        .map(|child| child.tag_name().name().to_string())
+        .map(|child| element_name(child).to_string())
         .collect();
     evaluate_condition_with_exemptions(node, current_file_dir, state, &written_names)
 }
@@ -5428,7 +5438,7 @@ fn evaluate_property_condition(node: Node<'_, '_>, state: &mut State<'_>) -> Con
     // The element's own name is default-fill exempt in its own condition
     // (`<X Condition="'$(X)' == ''">…`) — see
     // `evaluate_condition_with_exemptions`.
-    let self_name = [node.tag_name().name().to_string()];
+    let self_name = [element_name(node).to_string()];
     evaluate_condition_with_exemptions(node, &base_dir, state, &self_name)
 }
 
@@ -5922,7 +5932,7 @@ const IGNORE_OPT_OUTS: &str = "MSBUILDIGNORETREATASLOCALPROPERTY";
 /// The `<Import>` or `<ImportGroup>` at `node` as the construct its condition
 /// makes the walk doubt.
 fn gate_construct(node: Node<'_, '_>) -> HidingConstruct {
-    let mut tag = format!("<{}", node.tag_name().name());
+    let mut tag = format!("<{}", element_name(node));
     for name in ["Sdk", "Project", "Condition"] {
         if let Some(value) = attribute(node, name) {
             tag.push_str(&format!(" {name}=\"{value}\""));
@@ -6101,7 +6111,7 @@ fn reads_list_as_whole_fragments(value: &str) -> bool {
 fn property_group_writes_define_constants(node: Node<'_, '_>) -> bool {
     node.children()
         .filter(Node::is_element)
-        .any(|c| c.tag_name().name().eq_ignore_ascii_case("DefineConstants"))
+        .any(|c| element_name(c).eq_ignore_ascii_case("DefineConstants"))
 }
 
 /// Whether a `<PropertyGroup>` writes a Central Package Management flag. A write
@@ -6112,7 +6122,7 @@ fn property_group_writes_define_constants(node: Node<'_, '_>) -> bool {
 fn property_group_writes_cpm_flag(node: Node<'_, '_>) -> bool {
     node.children()
         .filter(Node::is_element)
-        .any(|c| is_cpm_flag_property_name(c.tag_name().name()))
+        .any(|c| is_cpm_flag_property_name(element_name(c)))
 }
 
 fn is_cpm_flag_property_name(name: &str) -> bool {
@@ -6186,7 +6196,7 @@ fn mark_property_group_children_provenance(
         if !property_child_could_write(child, state) {
             continue;
         }
-        let name = child.tag_name().name();
+        let name = element_name(child);
         if state.protected.contains(&name.to_ascii_lowercase()) {
             continue;
         }

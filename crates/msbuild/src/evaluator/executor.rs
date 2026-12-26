@@ -522,7 +522,7 @@ impl<'s, 'r> Engine<'s, 'r> {
 
     fn body(&mut self, root: Node<'_, '_>, target: &str) -> Result<(), Decline> {
         for child in root.children().filter(Node::is_element) {
-            match child.tag_name().name() {
+            match crate::document::element_name(child) {
                 "PropertyGroup" => self.property_group(child)?,
                 "ItemGroup" => self.item_group(child)?,
                 "Message" => self.message(child)?,
@@ -744,7 +744,7 @@ impl<'s, 'r> Engine<'s, 'r> {
             if !self.decide(property)? {
                 continue;
             }
-            let name = property.tag_name().name();
+            let name = crate::document::element_name(property);
             self.check_property_write(name)?;
             let raw = element_text(property)?;
             let value = self.expand(&raw)?;
@@ -759,7 +759,7 @@ impl<'s, 'r> Engine<'s, 'r> {
             return Ok(());
         }
         for item in group.children().filter(Node::is_element) {
-            let item_type = item.tag_name().name();
+            let item_type = crate::document::element_name(item);
             let Some(include) = attribute(item, "Include")? else {
                 return decline(format!(
                     "a target changes {item_type} other than by Include"
@@ -831,7 +831,10 @@ impl<'s, 'r> Engine<'s, 'r> {
                 }
                 let raw = element_text(child)?;
                 let value = self.metadata_value(&raw)?;
-                metadata.insert(child.tag_name().name().to_ascii_lowercase(), value);
+                metadata.insert(
+                    crate::document::element_name(child).to_ascii_lowercase(),
+                    value,
+                );
             }
             if let Some(condition) = batched {
                 let added = self.batch(item_type, &include, &condition, &definitions, &metadata)?;
@@ -1328,7 +1331,7 @@ fn element_text(element: Node<'_, '_>) -> Result<String, Decline> {
         || {
             decline(format!(
                 "the body of {} is not modelled",
-                element.tag_name().name()
+                crate::document::element_name(element)
             ))
         },
         Ok,
@@ -1596,7 +1599,7 @@ fn outputs<'a, 'input>(
     task: Node<'a, 'input>,
     parameters: &[&'static str],
 ) -> Result<Vec<TaskOutput<'a, 'input>>, Decline> {
-    let task_name = task.tag_name().name();
+    let task_name = crate::document::element_name(task);
     #[allow(clippy::disallowed_methods)] // folding a line end keeps text blank or not
     let blank =
         |node: Node<'_, '_>| !node.is_text() || node.text().is_none_or(|t| t.trim().is_empty());
@@ -1608,10 +1611,10 @@ fn outputs<'a, 'input>(
         if !child.is_element() {
             continue;
         }
-        if child.tag_name().name() != "Output" {
+        if crate::document::element_name(child) != "Output" {
             return decline(format!(
                 "{task_name} has a child {}",
-                child.tag_name().name()
+                crate::document::element_name(child)
             ));
         }
         for attr in child.attributes() {

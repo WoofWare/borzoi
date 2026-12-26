@@ -316,7 +316,10 @@ fn triggers_cycle(xml: &str) -> bool {
     let document = borzoi_msbuild::document::parse(xml).unwrap();
     // The last definition of each name counts.
     let mut last: BTreeMap<String, roxmltree::Node<'_, '_>> = BTreeMap::new();
-    for target in document.descendants().filter(|n| n.has_tag_name("Target")) {
+    for target in document
+        .descendants()
+        .filter(|n| borzoi_msbuild::document::element_name(n) == "Target")
+    {
         last.insert(attribute(target, "Name").unwrap().into_owned(), target);
     }
     let mut edges: BTreeMap<String, Vec<String>> = BTreeMap::new();

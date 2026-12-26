@@ -95,10 +95,10 @@ fn fsc_parameters(sdk: &Path) -> BTreeMap<String, String> {
         .collect();
     let mut tasks: BTreeSet<String> = BTreeSet::from(["fsc".to_string()]);
     for (_, doc) in &docs {
-        for using in doc
-            .descendants()
-            .filter(|n| n.is_element() && n.tag_name().name().eq_ignore_ascii_case("UsingTask"))
-        {
+        for using in doc.descendants().filter(|n| {
+            n.is_element()
+                && borzoi_msbuild::document::element_name(n).eq_ignore_ascii_case("UsingTask")
+        }) {
             if let Some(name) = attribute(using, "TaskName").filter(|n| names_task(n, "Fsc")) {
                 tasks.insert(name.rsplit('.').next().unwrap().to_ascii_lowercase());
             }
@@ -110,10 +110,11 @@ fn fsc_parameters(sdk: &Path) -> BTreeMap<String, String> {
             doc.descendants()
                 .filter(|n| {
                     n.is_element()
-                        && !n.tag_name().name().eq_ignore_ascii_case("UsingTask")
+                        && !borzoi_msbuild::document::element_name(n)
+                            .eq_ignore_ascii_case("UsingTask")
                         && tasks
                             .iter()
-                            .any(|task| names_task(n.tag_name().name(), task))
+                            .any(|task| names_task(borzoi_msbuild::document::element_name(n), task))
                 })
                 .map(move |n| (*file, n))
         })
@@ -126,7 +127,11 @@ fn fsc_parameters(sdk: &Path) -> BTreeMap<String, String> {
         expected.display(),
         invocations
             .iter()
-            .map(|(file, n)| format!("{} {}", file.display(), n.tag_name().name()))
+            .map(|(file, n)| format!(
+                "{} {}",
+                file.display(),
+                borzoi_msbuild::document::element_name(n)
+            ))
             .collect::<Vec<_>>()
     );
     parameters_of(invocations[0].1)
@@ -152,7 +157,7 @@ fn parameters_are_read_as_msbuild_reads_them() {
     let doc = parse(text).unwrap();
     let fsc = doc
         .descendants()
-        .find(|n| n.tag_name().name() == "Fsc")
+        .find(|n| borzoi_msbuild::document::element_name(n) == "Fsc")
         .unwrap();
     assert_eq!(
         parameters_of(fsc),
@@ -238,7 +243,7 @@ fn item_write(item: roxmltree::Node<'_, '_>) -> Option<String> {
     for metadata in item.children().filter(roxmltree::Node::is_element) {
         let mut part = format!(
             "<{}>={}",
-            metadata.tag_name().name(),
+            borzoi_msbuild::document::element_name(metadata),
             property_write(metadata)?
         );
         let condition = folded_attribute(metadata, "Condition");
@@ -267,7 +272,7 @@ fn task_write(task: roxmltree::Node<'_, '_>, output: roxmltree::Node<'_, '_>) ->
         .collect();
     format!(
         "{}({}) Output={}",
-        task.tag_name().name(),
+        borzoi_msbuild::document::element_name(task),
         inputs.join(", "),
         folded_attribute(output, "TaskParameter")
     )
@@ -286,7 +291,8 @@ fn property_write(property: roxmltree::Node<'_, '_>) -> Option<String> {
 /// Every build-time write under `node`, in the target `target` (its name and
 /// folded condition).
 fn writes(node: roxmltree::Node<'_, '_>, target: Option<(&str, &str)>, out: &mut Vec<Write>) {
-    let name = (node.tag_name().name() == "Target").then(|| attribute(node, "Name"));
+    let name =
+        (borzoi_msbuild::document::element_name(node) == "Target").then(|| attribute(node, "Name"));
     let condition = folded_attribute(node, "Condition");
     let target = match &name {
         Some(name) => name.as_deref().map(|name| (name, condition.as_str())),
@@ -295,12 +301,12 @@ fn writes(node: roxmltree::Node<'_, '_>, target: Option<(&str, &str)>, out: &mut
     for child in node.children().filter(roxmltree::Node::is_element) {
         if let Some((target, target_condition)) = target {
             let group_condition = folded_attribute(child, "Condition");
-            match child.tag_name().name() {
+            match borzoi_msbuild::document::element_name(child) {
                 "ItemGroup" => {
                     for item in child.children().filter(roxmltree::Node::is_element) {
                         out.push((
                             "Item",
-                            item.tag_name().name().to_string(),
+                            borzoi_msbuild::document::element_name(item).to_string(),
                             target.to_string(),
                             item_write(item),
                             chain(&[
@@ -315,7 +321,7 @@ fn writes(node: roxmltree::Node<'_, '_>, target: Option<(&str, &str)>, out: &mut
                     for property in child.children().filter(roxmltree::Node::is_element) {
                         out.push((
                             "Property",
-                            property.tag_name().name().to_string(),
+                            borzoi_msbuild::document::element_name(property).to_string(),
                             target.to_string(),
                             property_write(property),
                             chain(&[

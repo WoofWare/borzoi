@@ -9,13 +9,21 @@
 //! attributes', namespace declarations among them), which `roxmltree` does
 //! not hand out, so they come from the start tag's source text.
 //!
-//! **Relaxable rules.** A newer MSBuild skips an unrecognised attribute or
-//! child that a `Directory.Parse.config` above the project, or the files
-//! `MSBUILD_PARSE_CONFIG` names, list (`ParserIgnoreConfiguration`). Neither
-//! SDK 10 nor SDK 11 reads them (probed), but such a violation is marked
+//! **Relaxable rules.** SDK 11's MSBuild skips an unrecognised attribute or
+//! child that a parse configuration (`ParserIgnoreConfiguration`) lists by its
+//! element and its qualified name, and the configuration holds for every file
+//! the evaluation loads. Probed on 11.0.100, with node reuse and the MSBuild
+//! server off: a build reads the `Directory.Parse.config` nearest above the
+//! directory of the project it starts from, and every file
+//! `MSBUILD_PARSE_CONFIG` names; `-getProperty` with no target reads only the
+//! latter. SDK 10 (10.0.112, 10.0.401) and SDK 8 (8.0.131, 8.0.425) read
+//! neither, and refuse the file. Such a violation is marked
 //! [`Violation::relaxable`], and [`first_violation`] with `relax` skips every
 //! one, as the most permissive configuration would: a relaxable violation is
 //! claimed only where no configuration can apply (`rejection::judge_load_time`).
+//! The walk reads an element by its qualified name
+//! ([`crate::document::element_name`]), so a prefixed element, which a
+//! configuration may skip, is never one of MSBuild's own to it either.
 //!
 //! **Doubt.** A rule the port reads only approximately (CDATA it cannot find
 //! in the source, an item definition's metadatum that may name an item list)
@@ -191,14 +199,9 @@ struct Loader {
     seen_extensions: bool,
 }
 
-/// An element's or attribute's name as `XmlDocument` reads it.
+/// An element's name as `XmlDocument` reads it ([`crate::document::element_name`]).
 pub(crate) fn qname<'input>(node: Node<'_, 'input>) -> &'input str {
-    let source = node.document().input_text();
-    let tag = &source[node.range().start + 1..];
-    let end = tag
-        .find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
-        .unwrap_or(tag.len());
-    &tag[..end]
+    crate::document::element_name(node)
 }
 
 /// The first key of `keys` equal to an earlier one: `(earlier, later)`, the

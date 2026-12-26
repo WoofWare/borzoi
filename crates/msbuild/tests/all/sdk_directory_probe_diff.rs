@@ -1925,9 +1925,13 @@ fn names_written_under(dir: &Path) -> BTreeSet<String> {
             names.extend(
                 document
                     .descendants()
-                    .filter(|group| group.tag_name().name() == "PropertyGroup")
+                    .filter(|group| {
+                        borzoi_msbuild::document::element_name(group) == "PropertyGroup"
+                    })
                     .flat_map(|group| group.children().filter(|child| child.is_element()))
-                    .map(|property| property.tag_name().name().to_ascii_lowercase()),
+                    .map(|property| {
+                        borzoi_msbuild::document::element_name(property).to_ascii_lowercase()
+                    }),
             );
         }
     }

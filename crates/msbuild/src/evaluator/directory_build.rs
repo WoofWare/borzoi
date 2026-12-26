@@ -111,7 +111,7 @@ use std::path::{Path, PathBuf};
 
 use roxmltree::Node;
 
-use crate::document::attribute;
+use crate::document::{attribute, element_name};
 
 use crate::HidingConstruct;
 
@@ -762,7 +762,7 @@ fn contributes_nothing(path: &Path, state: &State<'_>) -> bool {
         return false;
     };
     let root = parsed.document().root_element();
-    root.has_tag_name("Project")
+    element_name(root) == "Project"
         && root.attributes().all(|a| a.name() == "xmlns")
         && !root.children().any(|child| child.is_element())
 }

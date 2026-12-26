@@ -70,6 +70,29 @@ pub(crate) fn attribute_source<'input>(
     &full[open + 1..full.len() - 1]
 }
 
+/// An element's name as MSBuild matches it: the qualified name as written,
+/// prefix and all, which is what `XmlDocument` gives MSBuild to compare. So
+/// `<ext:PropertyGroup>` is not a `<PropertyGroup>`, nor is `<m:Import>` an
+/// `<Import>` where `m` is bound to MSBuild's own namespace: MSBuild refuses
+/// either as unrecognised, unless a parse configuration (SDK 11) lists it, and
+/// then skips it. `roxmltree`'s `tag_name().name()` and `has_tag_name` drop the
+/// prefix, so the crate's `clippy.toml` bans them in favour of this. A node
+/// that is not an element has the empty name, as `roxmltree` gives it.
+pub fn element_name<'a, 'input: 'a>(
+    node: impl std::borrow::Borrow<Node<'a, 'input>>,
+) -> &'input str {
+    let node = *node.borrow();
+    if !node.is_element() {
+        return "";
+    }
+    let source = node.document().input_text();
+    let tag = &source[node.range().start + 1..];
+    let end = tag
+        .find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
+        .unwrap_or(tag.len());
+    &tag[..end]
+}
+
 /// `node`'s attribute `name` (in no namespace) as MSBuild reads it: the source
 /// text with its entity and character references decoded, and nothing
 /// normalised.
@@ -573,11 +596,42 @@ mod tests {
         let a = shared
             .document()
             .descendants()
-            .find(|n| n.has_tag_name("A"))
+            .find(|n| element_name(*n) == "A")
             .and_then(|n| n.first_child())
             .and_then(text);
         assert_eq!(a.as_deref(), Some("x"));
         assert_eq!(shared.digest(), digest);
+    }
+
+    /// Every node's name: an element's as written, prefix and all, and the
+    /// empty name for any other node, a text node of multi-byte characters,
+    /// a comment and a processing instruction among them.
+    #[test]
+    fn an_element_is_named_as_written_and_other_nodes_have_no_name() {
+        let source = "<?pi x?><Project xmlns:ext=\"urn:x\"><!--É--><ext:A\tB=\"1\">ÉÉ</ext:A><B/>\
+                      <C>é<![CDATA[É]]></C></Project>";
+        let parsed =
+            ParsedDocument::parse(source.to_owned(), TextDigest::of(source)).expect("well-formed");
+        let names: Vec<(roxmltree::NodeType, &str)> = parsed
+            .document()
+            .descendants()
+            .map(|n| (n.node_type(), element_name(n)))
+            .collect();
+        use roxmltree::NodeType::{Comment, Element, PI, Root, Text};
+        assert_eq!(
+            names,
+            [
+                (Root, ""),
+                (PI, ""),
+                (Element, "Project"),
+                (Comment, ""),
+                (Element, "ext:A"),
+                (Text, ""),
+                (Element, "B"),
+                (Element, "C"),
+                (Text, ""),
+            ]
+        );
     }
 
     /// Each attribute's reading, and roxmltree's normalised one beside it.
