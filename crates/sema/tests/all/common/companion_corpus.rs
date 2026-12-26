@@ -30,7 +30,8 @@
 //!   FCS infers it (`FS1125`) rather than failing, and an arity-keyed lookup
 //!   that filters instead of preferring never finds the type at all.
 //! - [`Tail`] — which of the two candidates declares the probed leaf. `Both`
-//!   is the tie-break cell (fsi-measured: the **module** wins), `Neither` the
+//!   is the tie-break cell (fsi-measured: at an unqualified head the **module**
+//!   wins; through a written qualifier or below the head the type does), `Neither` the
 //!   cell that must not commit anything.
 //! - [`TypeShape`] — what the *type* contributes the leaf as: a static method, a
 //!   static property, a union case with a field, or a nullary union case. Each
@@ -39,12 +40,15 @@
 //!   blind to the others. A fifth shape, a constructible class, exists for the
 //!   terminal position, which has no leaf to contribute.
 //! - [`Position`] — expression, pattern, **terminal**, or **qualified**
-//!   expression. A pattern head is a lookup in F#'s *constructor* namespace,
+//!   expression, or a pair below the head: under the namespace or under a
+//!   module, in expression or type position. A pattern head is a lookup in F#'s *constructor* namespace,
 //!   where a module value cannot compete at all; a terminal head asks for no
 //!   leaf, so every candidate trivially supplies the path and only the candidate
 //!   order decides — which is why a module must not own one (FCS wants a value
 //!   there, and a module is not one); a qualified head is reached through a
 //!   written namespace, where FCS searches types before modules.
+//! - [`Suffix`] — whether a pair's module writes `ModuleSuffix` or has it
+//!   implied by the type beside it.
 //! - `decoy` — whether an explicitly `open`ed namespace declares a same-named
 //!   type that does **not** hold the leaf. This is the tier interaction the
 //!   PawPrint sites hit: the decoy outranks the plant, so only a tail-sensitive
@@ -129,6 +133,39 @@ impl Arity {
     }
 }
 
+/// How the companion module of a [`Holder::Both`] pair gets its compiled
+/// `…Module` name.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
+pub enum Suffix {
+    /// `[<CompilationRepresentation(ModuleSuffix)>]` written on the module.
+    Explicit,
+    /// Nothing written: the same-named type beside the module implies it.
+    Implied,
+}
+
+impl Suffix {
+    pub const ALL: [Suffix; 2] = [Suffix::Explicit, Suffix::Implied];
+
+    /// The suffix a pair of `arity` has when the cell's name carries no
+    /// suffix tag, so that the cells that predate this dimension keep their
+    /// keys: a non-generic pair writes the attribute, a generic one does not.
+    fn untagged(arity: Arity) -> Suffix {
+        match arity {
+            Arity::Mono => Suffix::Explicit,
+            Arity::Generic => Suffix::Implied,
+        }
+    }
+
+    /// The cell-name tag: empty for [`Self::untagged`], else one letter.
+    fn tag(self, arity: Arity) -> &'static str {
+        match (self == Suffix::untagged(arity), self) {
+            (true, _) => "",
+            (false, Suffix::Explicit) => "e",
+            (false, Suffix::Implied) => "i",
+        }
+    }
+}
+
 /// Which candidate declares the probed leaf.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 pub enum Tail {
@@ -136,7 +173,8 @@ pub enum Tail {
     Type,
     /// The companion module only.
     Module,
-    /// Both — the tie-break.
+    /// Both — the tie-break: the module at an unqualified head, the type
+    /// through a written qualifier or below the head.
     Both,
     /// Neither: the name is occupied but the leaf is genuinely absent, so no
     /// reading here owns the path.
@@ -184,6 +222,7 @@ pub enum TypeShape {
     /// `MethodBody.Abstract`'s shape.
     NullaryCase,
     /// A class with a primary constructor, carrying nothing the probe asks for.
+    /// Also planted below the head, beside a module that holds the leaf.
     /// [`Position::Terminal`]'s shape, together with the four below it: a
     /// terminal head must name a *value* for FCS to report anything there at
     /// all, and which kinds do is measured rather than assumed — a struct with a
@@ -213,9 +252,11 @@ impl TypeShape {
         TypeShape::Delegate,
     ];
 
-    /// Whether this shape exists only for [`Position::Terminal`] — the kinds
-    /// whose question is "does a head ending here name a value at all".
-    fn is_terminal_only(self) -> bool {
+    /// Whether this shape holds no leaf — the kinds whose question is "does a
+    /// head ending here name a value at all". They are planted at
+    /// [`Position::Terminal`], and [`TypeShape::Ctor`] also below the head,
+    /// beside a module that holds the leaf.
+    fn holds_no_leaf(self) -> bool {
         matches!(
             self,
             TypeShape::Ctor
@@ -269,15 +310,40 @@ pub enum Position {
     /// (`ResolveExprLongIdentPrim`) searches modules first — so a type and a
     /// module that both hold the leaf answer differently in the two positions.
     QualifiedExpr,
+    /// `let probeResult = Companion.Enclosing.O<head>.<head>.Tail` — the pair
+    /// sits **under a module**, `O<head>`, so the head is an inner segment
+    /// that a module, not a namespace, is searched for.
+    ModuleExpr,
+    /// `let probeFn (x : Companion.Enclosing.<head>.Tail) = ()` — the pair
+    /// under the namespace, in **type** position. Only a module can hold a
+    /// nested type in F#, so the leaf is on the module or nowhere.
+    QualifiedType,
+    /// `let probeFn (x : Companion.Enclosing.O<head>.<head>.Tail) = ()` — the
+    /// pair under a module, in type position.
+    ModuleType,
 }
 
 impl Position {
-    pub const ALL: [Position; 4] = [
+    pub const ALL: [Position; 7] = [
         Position::Expr,
         Position::Pattern,
         Position::Terminal,
         Position::QualifiedExpr,
+        Position::ModuleExpr,
+        Position::QualifiedType,
+        Position::ModuleType,
     ];
+
+    /// Whether the probe writes the path as a type.
+    pub fn is_type(self) -> bool {
+        matches!(self, Position::QualifiedType | Position::ModuleType)
+    }
+
+    /// Whether the pair sits under the module `O<head>` rather than directly
+    /// under [`PLANT_NS`].
+    pub fn under_module(self) -> bool {
+        matches!(self, Position::ModuleExpr | Position::ModuleType)
+    }
 
     fn tag(self) -> &'static str {
         match self {
@@ -285,6 +351,9 @@ impl Position {
             Position::Pattern => "P",
             Position::Terminal => "T",
             Position::QualifiedExpr => "Q",
+            Position::ModuleExpr => "M",
+            Position::QualifiedType => "Y",
+            Position::ModuleType => "Z",
         }
     }
 }
@@ -307,6 +376,9 @@ pub struct Plant {
     pub name: String,
     pub holder: Holder,
     pub arity: Arity,
+    /// How the companion module gets its compiled name; meaningful only for
+    /// [`Holder::Both`], and [`Suffix::untagged`] everywhere else.
+    pub suffix: Suffix,
     pub tail: Tail,
     pub shape: TypeShape,
     pub position: Position,
@@ -326,21 +398,49 @@ impl Plant {
         if self.tail.on_module() && !self.holder.has_module() {
             return false;
         }
+        // Only a pair has a module whose name the type beside it decides.
+        // A terminal cell asks which of the pair a head ending the path names,
+        // and its exception shape cannot share a name with a module whose
+        // suffix is implied (FS0037), so it keeps the untagged suffix.
+        if (self.holder != Holder::Both || self.position == Position::Terminal)
+            && self.suffix != Suffix::untagged(self.arity)
+        {
+            return false;
+        }
+        // Below the head the probe writes every qualifier, so an `open`ed
+        // decoy is never consulted; pin it off.
+        if (self.position.under_module() || self.position.is_type()) && self.decoy {
+            return false;
+        }
+        // In type position the leaf is a nested type, which only a module
+        // can declare, and the type is a record or a class: the question is
+        // which of the pair the segment names, not what the type holds.
+        if self.position.is_type()
+            && (self.tail.on_type()
+                || !matches!(self.shape, TypeShape::StaticMethod | TypeShape::Ctor))
+        {
+            return false;
+        }
         // With no type there is no generic arity to vary; pin it so the cell is
         // not generated twice. The shape is likewise unobservable, and is pinned
         // per position below.
         if !self.holder.has_type() && self.arity != Arity::Mono {
             return false;
         }
-        // The terminal-only kinds offer no leaf, and every other position asks
-        // for one. A terminal cell varies the *kind* rather than the arity, so
+        // The kinds that hold no leaf are planted at the terminal position,
+        // and every other position asks for a leaf. A terminal cell varies the *kind* rather than the arity, so
         // pin the arity too: an exception, enum or delegate has none to vary.
-        if self.shape.is_terminal_only() != (self.position == Position::Terminal) {
+        // Below the head a class with a primary constructor is the issue's
+        // own shape (`type B()` beside `module B`); it holds no leaf.
+        let below_head_class = self.shape == TypeShape::Ctor
+            && (self.position.under_module() || self.position.is_type())
+            && self.holder.has_type()
+            && !self.tail.on_type();
+        if !below_head_class && self.shape.holds_no_leaf() != (self.position == Position::Terminal)
+        {
             return false;
         }
-        if self.shape.is_terminal_only()
-            && self.shape != TypeShape::Ctor
-            && self.arity != Arity::Mono
+        if self.shape.holds_no_leaf() && self.shape != TypeShape::Ctor && self.arity != Arity::Mono
         {
             return false;
         }
@@ -431,6 +531,30 @@ impl Plant {
         }
     }
 
+    /// The plant's declarations — the type, then its companion module — as
+    /// they sit in [`PLANT_NS`]: directly, or inside the module `O<name>` for
+    /// a [`Position::under_module`] cell.
+    fn decls(&self) -> String {
+        let decls = format!("{}\n{}\n", self.type_decl(), self.module_decl());
+        if !self.position.under_module() {
+            return decls;
+        }
+        let mut out = format!("module {} =\n", self.outer_module());
+        for line in decls.lines() {
+            if !line.is_empty() {
+                out.push_str("    ");
+                out.push_str(line);
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    /// The module a [`Position::under_module`] cell's pair sits in.
+    pub fn outer_module(&self) -> String {
+        format!("O{}", self.name)
+    }
+
     /// The companion-module declaration for this plant, empty when it has none.
     /// It follows the type, which is the order F# accepts for a companion pair.
     fn module_decl(&self) -> String {
@@ -438,19 +562,24 @@ impl Plant {
             return String::new();
         }
         let name = &self.name;
-        let value = if self.tail.on_module() { TAIL } else { "Other" };
-        // F# lets a module share a **generic** type's name outright, but a
-        // *non-generic* pair needs the explicit `ModuleSuffix` representation —
-        // the shape `List`/`Option` take in FSharp.Core. Both compile to a
-        // `…Module` IL name the source still spells bare, and only asking for it
-        // where F# requires it keeps the generic pair's metadata exactly
-        // `WoofWare.PawPrint.TypeInfo`'s.
-        let suffix = if self.holder == Holder::Both && self.arity == Arity::Mono {
+        let leaf = if self.tail.on_module() { TAIL } else { "Other" };
+        // In type position the module's leaf is a nested type.
+        let body = if self.position.is_type() {
+            format!("type {leaf}() =\n        member _.Which = \"module\"")
+        } else {
+            format!("let {leaf} = \"module\"")
+        };
+        // A module beside a same-named type compiles to a `…Module` IL name
+        // the source still spells bare, whether `ModuleSuffix` is written (the
+        // shape `List`/`Option` take in FSharp.Core) or implied by the type.
+        // The generic pair's untagged cell writes nothing, which keeps its
+        // metadata exactly `WoofWare.PawPrint.TypeInfo`'s.
+        let suffix = if self.holder == Holder::Both && self.suffix == Suffix::Explicit {
             "[<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]\n"
         } else {
             ""
         };
-        format!("{suffix}module {name} =\n    let {value} = \"module\"\n")
+        format!("{suffix}module {name} =\n    {body}\n")
     }
 
     /// The decoy declaration — a same-named class in [`DECOY_NS`] holding
@@ -469,8 +598,13 @@ impl Plant {
     pub fn probe_path(&self) -> String {
         match self.position {
             Position::Terminal => format!("{PLANT_NS}.{}", self.name),
-            Position::QualifiedExpr => format!("{PLANT_NS}.{}.{TAIL}", self.name),
-            _ => format!("{}.{TAIL}", self.name),
+            Position::QualifiedExpr | Position::QualifiedType => {
+                format!("{PLANT_NS}.{}.{TAIL}", self.name)
+            }
+            Position::ModuleExpr | Position::ModuleType => {
+                format!("{PLANT_NS}.{}.{}.{TAIL}", self.outer_module(), self.name)
+            }
+            Position::Expr | Position::Pattern => format!("{}.{TAIL}", self.name),
         }
     }
 
@@ -483,8 +617,14 @@ impl Plant {
         };
         let path = self.probe_path();
         let body = match self.position {
-            Position::Expr | Position::Terminal | Position::QualifiedExpr => {
+            Position::Expr
+            | Position::Terminal
+            | Position::QualifiedExpr
+            | Position::ModuleExpr => {
                 format!("module Probe =\n    let probeResult = {path}\n")
+            }
+            Position::QualifiedType | Position::ModuleType => {
+                format!("module Probe =\n    let probeFn (x : {path}) = ()\n")
             }
             Position::Pattern => {
                 // The case's arity decides whether the pattern takes an
@@ -512,15 +652,40 @@ impl Plant {
         // *last* rather than first.
         match self.position {
             Position::Terminal => (at + path.len() - self.name.len(), at + path.len()),
-            Position::QualifiedExpr => {
+            Position::QualifiedExpr | Position::QualifiedType => {
                 let head = at + PLANT_NS.len() + 1;
                 (head, head + self.name.len())
             }
-            _ => (at, at + self.name.len()),
+            Position::ModuleExpr | Position::ModuleType => {
+                let head = at + PLANT_NS.len() + 1 + self.outer_module().len() + 1;
+                (head, head + self.name.len())
+            }
+            Position::Expr | Position::Pattern => (at, at + self.name.len()),
         }
     }
 
-    /// The byte range of the **whole path**, where a resolved leaf is recorded.
+    /// The byte range a resolved leaf is recorded at: the whole path for a
+    /// value, whose member FCS reports over the long identifier, and the last
+    /// segment for a type name, which names an entity like any segment.
+    pub fn leaf_span(&self, src: &str) -> (usize, usize) {
+        let (start, end) = self.path_span(src);
+        if self.position.is_type() {
+            (end - TAIL.len(), end)
+        } else {
+            (start, end)
+        }
+    }
+
+    /// The byte range of the module `O<name>` that a path under it writes
+    /// before its head; `None` for a path that writes no such module.
+    pub fn outer_span(&self, src: &str) -> Option<(usize, usize)> {
+        matches!(self.position, Position::ModuleExpr | Position::ModuleType).then(|| {
+            let dot = self.head_span(src).0 - 1;
+            (dot - self.outer_module().len(), dot)
+        })
+    }
+
+    /// The byte range of the **whole path**.
     pub fn path_span(&self, src: &str) -> (usize, usize) {
         let path = self.probe_path();
         let at = src.rfind(&path).expect("probe writes the path");
@@ -533,30 +698,34 @@ pub fn corpus() -> Vec<Plant> {
     let mut out = Vec::new();
     for holder in Holder::ALL {
         for arity in Arity::ALL {
-            for tail in Tail::ALL {
-                for shape in TypeShape::ALL {
-                    for position in Position::ALL {
-                        for decoy in [false, true] {
-                            let name = format!(
-                                "C{}{}{}{}{}{}",
-                                holder.tag(),
-                                arity.tag(),
-                                tail.tag(),
-                                shape.tag(),
-                                position.tag(),
-                                if decoy { "D" } else { "X" },
-                            );
-                            let plant = Plant {
-                                name,
-                                holder,
-                                arity,
-                                tail,
-                                shape,
-                                position,
-                                decoy,
-                            };
-                            if plant.valid() {
-                                out.push(plant);
+            for suffix in Suffix::ALL {
+                for tail in Tail::ALL {
+                    for shape in TypeShape::ALL {
+                        for position in Position::ALL {
+                            for decoy in [false, true] {
+                                let name = format!(
+                                    "C{}{}{}{}{}{}{}",
+                                    holder.tag(),
+                                    arity.tag(),
+                                    suffix.tag(arity),
+                                    tail.tag(),
+                                    shape.tag(),
+                                    position.tag(),
+                                    if decoy { "D" } else { "X" },
+                                );
+                                let plant = Plant {
+                                    name,
+                                    holder,
+                                    arity,
+                                    suffix,
+                                    tail,
+                                    shape,
+                                    position,
+                                    decoy,
+                                };
+                                if plant.valid() {
+                                    out.push(plant);
+                                }
                             }
                         }
                     }
@@ -574,10 +743,7 @@ pub fn fixture_source(plants: &[Plant]) -> String {
     );
     out.push_str(&format!("\nnamespace {PLANT_NS}\n\n"));
     for plant in plants {
-        out.push_str(&plant.type_decl());
-        out.push('\n');
-        out.push_str(&plant.module_decl());
-        out.push('\n');
+        out.push_str(&plant.decls());
     }
     out.push_str(&format!("\nnamespace {DECOY_NS}\n\n"));
     for plant in plants {
