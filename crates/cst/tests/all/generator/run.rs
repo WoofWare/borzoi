@@ -455,6 +455,12 @@ fn a_source_the_parser_does_not_take_is_refused() {
         ")".repeat(nested)
     ));
     assert!(matches!(tall, Refusal::Unparsed { .. }), "{tall}");
+
+    // It takes a condition of any length: with the answer given, there is nothing new.
+    let nested = 300_000;
+    let condition = format!("{}A{}", "!(".repeat(nested), ")".repeat(nested));
+    let (given, calls) = ends(format!("#if {condition}\nlet x = 1\n#endif\n"));
+    assert_eq!((given, calls), (Refusal::NothingNew, 2));
 }
 
 /// A file nested as deep as the print wire may be is given, on the stack that
