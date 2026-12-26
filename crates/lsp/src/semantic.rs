@@ -150,7 +150,7 @@ struct ReferencedAssemblyProjection {
 /// Why one referenced DLL contributed nothing to the [`AssemblyEnv`]. The two
 /// grades cost *different* things, which is the whole reason to distinguish
 /// them: only one of them makes the rest of the env unsafe to read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum SkipCause {
     /// The file provably holds no ECMA-335 metadata — its PE header declares no
     /// CLI data directory ([`ImportError::NotAManagedAssembly`]). Native DLLs
@@ -165,9 +165,15 @@ enum SkipCause {
     /// not read it, so this DLL's manifest name and types are **unknown** — it
     /// could be the assembly a referenced CCU names, could declare a type that
     /// shadows one we did read, and could carry an assembly-level
-    /// `[<AutoOpen>]`. Marks the env's identity set incomplete.
-    UnknownIdentity,
+    /// `[<AutoOpen>]`. Marks the env's identity set incomplete. Carries what
+    /// went wrong, for the line that names the DLL
+    /// ([`report_reference_shortfall`]).
+    UnknownIdentity(String),
 }
+
+/// The reference DLLs an env could not read the identity of, each with what
+/// went wrong ([`SkipCause::UnknownIdentity`]), in the order they were handed.
+type UnreadDlls = Vec<(PathBuf, String)>;
 
 impl ReferencedAssemblyProjection {
     fn abbreviation_visibility(&self) -> AbbreviationVisibility {
@@ -688,6 +694,11 @@ pub struct SemanticState {
     /// compares them with what it read, to decide whether the change owes a
     /// refresh (`Self::owe_refresh_for_unannounced`).
     superseded: HashMap<ProjectId, CachedParses>,
+    /// What the standard-error lines last said about each env's references,
+    /// by the key its env is cached under ([`Self::report_reference_shortfall`]).
+    /// Kept apart from the env, which may be kept, dropped or rebuilt without
+    /// its references changing, so a line is written once per change.
+    reported_shortfalls: HashMap<(ProjectId, Option<PathBuf>, ServedTfm), ReportedShortfall>,
 }
 
 /// What the semantic layer did in one generation
@@ -1437,13 +1448,23 @@ impl SemanticState {
                 workspace,
             )
         {
+            self.report_reference_shortfall(&key, &refs, &kept);
             return Ok((kept, false));
         }
         // Before building: the resolution is not cached, so a run that
         // stops here resolves again; an entry the comparison found moved is
         // already dropped.
         watch.check()?;
-        Ok(self.build_and_cache(key, dotnet_root, &refs, resolution_reads, counts, workspace))
+        let built = self.build_and_cache(
+            key.clone(),
+            dotnet_root,
+            &refs,
+            resolution_reads,
+            counts,
+            workspace,
+        );
+        self.report_reference_shortfall(&key, &refs, &built.0);
+        Ok(built)
     }
 
     /// Build the env `refs` describe (resolved under `key`, reading
@@ -1484,7 +1505,7 @@ impl SemanticState {
             installed: installed.dlls(),
             doubted: &self.doubted,
         };
-        let (env, shortfall, dlls, through) =
+        let (env, shortfall, dlls, through, unread_dlls) =
             build_assembly_env(project, refs, cache, &packages, &contents);
         workspace.count_read_through(&through);
         #[cfg(test)]
@@ -1504,6 +1525,7 @@ impl SemanticState {
             env: Arc::new(env),
             shortfall,
             dlls: dlls.into(),
+            unread_dlls: unread_dlls.into(),
             reads: Arc::new(reads),
         };
         // A *transient* C# sidecar transport failure (`retryable`) is the only
@@ -1548,6 +1570,27 @@ impl SemanticState {
             );
         }
         (cached, refs.retryable)
+    }
+
+    /// Name what leaves `env`, the env under `key`, incomplete: what `refs`,
+    /// the resolution it was just kept or built from, left unread or
+    /// unbuilt, and the DLLs it could not read, where the lines did not
+    /// already say so ([`report_reference_shortfall`]). Called on every
+    /// resolution for an env, once the env is kept or built, and forcing
+    /// neither.
+    fn report_reference_shortfall(
+        &mut self,
+        key: &(ProjectId, Option<PathBuf>, ServedTfm),
+        refs: &ReferenceSet,
+        env: &CachedAssemblyEnv,
+    ) {
+        let now = report_reference_shortfall(
+            key.0.as_path(),
+            refs,
+            &env.unread_dlls,
+            self.reported_shortfalls.get(key),
+        );
+        self.reported_shortfalls.insert(key.clone(), now);
     }
 
     /// The cached env under `key`, its resolution's reads having moved, kept
@@ -1713,16 +1756,18 @@ impl SemanticState {
                         );
                         let (reads, counts) = resolving.finish();
                         let reads = with_root_reads(reads, root_reads);
-                        let kept = self
-                            .keep_if_resolved_alike(
-                                &key,
-                                dotnet_root.as_deref(),
-                                &refs,
-                                reads.clone(),
-                                counts,
-                                workspace,
-                            )
-                            .is_some();
+                        let kept = self.keep_if_resolved_alike(
+                            &key,
+                            dotnet_root.as_deref(),
+                            &refs,
+                            reads.clone(),
+                            counts,
+                            workspace,
+                        );
+                        if let Some(kept) = &kept {
+                            self.report_reference_shortfall(&key, &refs, kept);
+                        }
+                        let kept = kept.is_some();
                         if !kept {
                             // The comparison dropped the entry and every fold
                             // against its env, owing their refresh: building
@@ -1745,6 +1790,7 @@ impl SemanticState {
                                 counts,
                                 workspace,
                             );
+                            self.report_reference_shortfall(&key, &refs, &rebuilt);
                             replaced = Some((rebuilt, retryable));
                         }
                         kept
@@ -3210,6 +3256,10 @@ struct CachedAssemblyEnv {
     /// ([`build_env`]).
     shortfall: Option<ReferenceShortfall>,
     dlls: Arc<[PathBuf]>,
+    /// The reference DLLs whose identity `env` could not read, with why
+    /// ([`build_env`]): an env kept is built from the same DLLs, so these
+    /// stand for it too.
+    unread_dlls: Arc<[(PathBuf, String)]>,
     /// What the resolution that built `env` read.
     reads: Arc<EnvReads>,
 }
@@ -3404,20 +3454,63 @@ fn build_assembly_env(
     Option<ReferenceShortfall>,
     Vec<PathBuf>,
     ReadThrough,
+    UnreadDlls,
 ) {
     let _span = tracing::info_span!("build_assembly_env", project = %project.display()).entered();
-    // A declared reference we **tried and failed to read** leaves its identity
-    // and types unknown, which is the same hazard a skipped DLL poses and the
-    // one `identities_incomplete` models — but it never reaches
-    // `build_env_from_dll_paths`, because the failure happened before there was
-    // a path to hand it. So the mark is applied here, where the reference-side
-    // outcomes live, rather than inside the projector.
-    let unread: Vec<(&Path, &str)> = refs.unread().collect();
-    if !unread.is_empty() {
-        tracing::warn!(
-            project = %project.display(),
-            references = ?unread,
-            "project references could not be read; the env's identity set is incomplete"
+    // A declared reference we tried and failed to read, and one with no built
+    // output, leave the env's identity set incomplete. `build_env` marks it
+    // from the inputs; naming them is the resolution's
+    // ([`report_reference_shortfall`]), which a kept env never reaches here.
+    build_env(&EnvInputs::of(refs), cache, packages, observer)
+}
+
+/// What the standard-error lines last said about one env's references
+/// ([`report_reference_shortfall`]): the references graded
+/// [`ReferenceOutcome::Unread`], with why, those graded
+/// [`ReferenceOutcome::NotBuilt`], and the reference DLLs whose identity the
+/// env could not read, with why, each in resolution order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ReportedShortfall {
+    unread: Vec<(PathBuf, &'static str)>,
+    not_built: Vec<PathBuf>,
+    unread_dlls: Vec<(PathBuf, String)>,
+}
+
+/// Name on standard error, in every build (`log_warn!`), what leaves the env
+/// of `project` incomplete, and return it: the references `refs` resolved as
+/// unread or unbuilt, and `unread_dlls`, the DLLs of the env built from `refs`
+/// whose identity could not be read. Each of the three lists is written only
+/// where it is not empty and `reported` (what the lines last said of the same
+/// env) did not already say exactly that list, so an unchanged one is named
+/// once, not on every request, edit or rebuild, and one that comes back after
+/// it was cleared is named again.
+///
+/// The user is pointed at these lines
+/// ([`crate::handlers::definition_availability`]). An unread entry names a
+/// project reference that could not be read, or a project, the entry itself
+/// among them, whose own reference list, or what one of its references
+/// contributes, is in doubt ([`graph_doubt_edges`]); each says why.
+fn report_reference_shortfall(
+    project: &Path,
+    refs: &ReferenceSet,
+    unread_dlls: &[(PathBuf, String)],
+    reported: Option<&ReportedShortfall>,
+) -> ReportedShortfall {
+    let now = ReportedShortfall {
+        unread: refs
+            .unread()
+            .map(|(path, why)| (path.to_path_buf(), why))
+            .collect(),
+        not_built: refs.not_built().map(Path::to_path_buf).collect(),
+        unread_dlls: unread_dlls.to_vec(),
+    };
+    let before = reported.cloned().unwrap_or_default();
+    if !now.unread.is_empty() && now.unread != before.unread {
+        crate::log_warn!(
+            "projects that could not be read, or whose own references are in doubt; \
+             the env's identity set is incomplete",
+            project = project.display(),
+            references = format_args!("{:?}", now.unread),
         );
     }
     // An unbuilt reference's types are as unknown as an unread one's, so it
@@ -3425,18 +3518,25 @@ fn build_assembly_env(
     // which project to build, and where its output was looked for: only the
     // standard layout ([`locate_fsharp_output_dll`]), so a project whose
     // output is redirected reads as unbuilt even once it is built.
-    let not_built: Vec<&Path> = refs.not_built().collect();
-    if !not_built.is_empty() {
+    if !now.not_built.is_empty() && now.not_built != before.not_built {
         crate::log_warn!(
             "project references have no built output in bin/<configuration>/<target framework>/ beside each project; \
              the env's identity set is incomplete until they are built. \
              A project that writes its output anywhere else (for example through OutDir, OutputPath, BaseOutputPath, \
              a RuntimeIdentifier folder, or the artifacts layout) is not found there even once built",
             project = project.display(),
-            references = format_args!("{not_built:?}"),
+            references = format_args!("{:?}", now.not_built),
         );
     }
-    build_env(&EnvInputs::of(refs), cache, packages, observer)
+    if !now.unread_dlls.is_empty() && now.unread_dlls != before.unread_dlls {
+        crate::log_warn!(
+            "referenced assemblies whose identity and types could not be read; \
+             the env's identity set is incomplete",
+            project = project.display(),
+            dlls = format_args!("{:?}", now.unread_dlls),
+        );
+    }
+    now
 }
 
 /// Why an assembly env's identity set is incomplete
@@ -3536,8 +3636,8 @@ impl ReferencesDeclined {
 }
 
 /// The env [`EnvInputs`] describe, why its identity set is incomplete (`Some`
-/// exactly when it is), and the DLLs it holds (those of `inputs.dlls()` that
-/// could be read).
+/// exactly when it is), the DLLs it holds (those of `inputs.dlls()` that
+/// could be read), and those whose identity it could not read, with why.
 fn build_env(
     inputs: &EnvInputs,
     cache: DllCache<'_>,
@@ -3548,8 +3648,9 @@ fn build_env(
     Option<ReferenceShortfall>,
     Vec<PathBuf>,
     ReadThrough,
+    UnreadDlls,
 ) {
-    let (mut env, kept, through) = build_env_through(
+    let (mut env, kept, through, unread_dlls) = build_env_through(
         inputs.dlls().iter().map(PathBuf::as_path),
         cache,
         packages,
@@ -3597,7 +3698,7 @@ fn build_env(
         env.identities_incomplete(),
         "an env's identity set is incomplete exactly where a shortfall says why"
     );
-    (env, shortfall, kept, through)
+    (env, shortfall, kept, through, unread_dlls)
 }
 
 /// What one declared `<ProjectReference>` edge contributed to the env.
@@ -4883,7 +4984,7 @@ pub fn build_env_from_dll_paths<'a>(
     cache: DllCache<'_>,
     observer: &DatedObserver,
 ) -> (AssemblyEnv, Vec<PathBuf>) {
-    let (env, kept, _) = build_env_through(dlls, cache, &PackageDirs::default(), observer);
+    let (env, kept, _, _) = build_env_through(dlls, cache, &PackageDirs::default(), observer);
     (env, kept)
 }
 
@@ -4895,7 +4996,7 @@ fn build_env_through<'a>(
     cache: DllCache<'_>,
     packages: &PackageDirs,
     observer: &DatedObserver,
-) -> (AssemblyEnv, Vec<PathBuf>, ReadThrough) {
+) -> (AssemblyEnv, Vec<PathBuf>, ReadThrough, UnreadDlls) {
     let mut through = ReadThrough::default();
     let paths: Vec<&Path> = dlls.collect();
     let _span = tracing::info_span!("build_env_from_dll_paths", count = paths.len()).entered();
@@ -5009,22 +5110,18 @@ fn build_env_through<'a>(
     // failure, so it must not read as an incomplete registry (which would make
     // referenced-CCU uniqueness decline wholesale and defeat the very chase the
     // drop enables).
-    let identity_unknown: Vec<&Path> = outcomes
+    let identity_unknown: Vec<(PathBuf, String)> = outcomes
         .iter()
         .zip(&paths)
-        .filter(|(o, _)| matches!(o, None | Some(Err(SkipCause::UnknownIdentity))))
-        .map(|(_, p)| *p)
+        .filter_map(|(o, p)| match o {
+            None => Some((
+                p.to_path_buf(),
+                "its reader's results were lost".to_string(),
+            )),
+            Some(Err(SkipCause::UnknownIdentity(why))) => Some((p.to_path_buf(), why.clone())),
+            Some(Ok(_) | Err(SkipCause::NotAManagedAssembly)) => None,
+        })
         .collect();
-    // One project-level line naming the whole set: each DLL's own cause is
-    // already logged where it was decided, and what matters here is the fact
-    // about the *env* those causes add up to.
-    if !identity_unknown.is_empty() {
-        tracing::warn!(
-            dlls = ?identity_unknown,
-            "referenced assemblies whose identity and types are unknown; \
-             the env's identity set is incomplete"
-        );
-    }
     let identities_incomplete = !identity_unknown.is_empty();
     let mut indexed: Vec<(usize, PathBuf, ReferencedAssemblyProjection)> = outcomes
         .into_iter()
@@ -5117,7 +5214,7 @@ fn build_env_through<'a>(
     for namespace in unreadable_attribute_namespaces {
         env.mark_namespace_unreadable_attribute(namespace);
     }
-    (env, kept, through)
+    (env, kept, through, identity_unknown)
 }
 
 /// The on-disk assembly cache as one env build may use it
@@ -5273,10 +5370,8 @@ fn project_read(
 
 /// The DLL at `path`, read whole through `observer`, which records the read.
 fn read_dll(path: &Path, observer: &Observer) -> Result<msbuild_observed::WholeRead, SkipCause> {
-    msbuild_observed::read_stamped_whole(observer, path).map_err(|err| {
-        tracing::warn!(dll = %path.display(), error = %err, "failed to read DLL; skipping");
-        SkipCause::UnknownIdentity
-    })
+    msbuild_observed::read_stamped_whole(observer, path)
+        .map_err(|err| SkipCause::UnknownIdentity(format!("it could not be read: {err}")))
 }
 
 /// Parse and enumerate the type definitions of the DLL at `path`, whose
@@ -5287,26 +5382,28 @@ fn project_dll(path: &Path, bytes: &[u8]) -> Result<ReferencedAssemblyProjection
     // image, truncated download) can make it panic on an out-of-range table
     // index rather than return `Err`, so it runs panic-safely — the same
     // policy the CST parser path uses (see [`crate::cst_panic_safe`]).
-    let parsed = catch_reader_panic(path, "parse", || Ecma335Assembly::parse(bytes))
-        .ok_or(SkipCause::UnknownIdentity)?;
+    let parsed =
+        catch_reader_panic(path, "parse", || Ecma335Assembly::parse(bytes)).ok_or_else(|| {
+            SkipCause::UnknownIdentity("the assembly reader panicked parsing it".to_string())
+        })?;
     match parsed {
-        Ok(view) => enumerate_view_catching(path, &view).ok_or(SkipCause::UnknownIdentity),
+        Ok(view) => enumerate_view_catching(path, &view).map_err(SkipCause::UnknownIdentity),
         // Not an assembly at all: logged at `debug`, not `warn`, because native
         // files ride along in NuGet packages routinely and nothing is lost.
         Err(ImportError::NotAManagedAssembly) => {
             tracing::debug!(dll = %path.display(), "not a managed assembly; skipping");
             Err(SkipCause::NotAManagedAssembly)
         }
-        Err(err) => {
-            tracing::warn!(dll = %path.display(), error = %err, "failed to parse DLL; skipping");
-            Err(SkipCause::UnknownIdentity)
-        }
+        Err(err) => Err(SkipCause::UnknownIdentity(format!(
+            "it could not be parsed: {err}"
+        ))),
     }
 }
 
-/// Enumerate a parsed view's type definitions panic-safely. `None` (logged) on
-/// an enumeration error (an unsupported signature, an incompatible F# pickle
-/// version, an ECMA/pickle merge contradiction) or a reader panic. Generic over
+/// Enumerate a parsed view's type definitions panic-safely. `Err`, saying what
+/// went wrong, on an enumeration error (an unsupported signature, an
+/// incompatible F# pickle version, an ECMA/pickle merge contradiction) or a
+/// reader panic. Generic over
 /// [`EcmaView`] so the per-DLL degradation is unit-testable with fake views
 /// that error or panic on demand.
 ///
@@ -5318,8 +5415,10 @@ fn project_dll(path: &Path, bytes: &[u8]) -> Result<ReferencedAssemblyProjection
 fn enumerate_view_catching<V: EcmaView>(
     path: &Path,
     view: &V,
-) -> Option<ReferencedAssemblyProjection> {
-    match catch_reader_panic(path, "enumerate", || view.enumerate_type_defs_with_skips())? {
+) -> Result<ReferencedAssemblyProjection, String> {
+    match catch_reader_panic(path, "enumerate", || view.enumerate_type_defs_with_skips())
+        .ok_or_else(|| "the assembly reader panicked enumerating its types".to_string())?
+    {
         Ok((types, skipped)) => {
             for skip in &skipped.dropped_types {
                 tracing::warn!(
@@ -5418,7 +5517,7 @@ fn enumerate_view_catching<V: EcmaView>(
                         None
                     }
                 });
-            Some(ReferencedAssemblyProjection {
+            Ok(ReferencedAssemblyProjection {
                 entities: types,
                 fsharp_abbreviations_unknowable: skipped.fsharp_abbreviations_unknowable,
                 assembly_auto_opens,
@@ -5437,23 +5536,27 @@ fn enumerate_view_catching<V: EcmaView>(
                 qualified_names,
             })
         }
-        Err(err) => {
-            tracing::warn!(dll = %path.display(), error = %err, "failed to enumerate DLL types; skipping");
-            None
-        }
+        Err(err) => Err(format!("its types could not be enumerated: {err}")),
     }
 }
 
 /// Run one call into the foreign assembly reader panic-safely. A reader panic
 /// must degrade to "skip this DLL" (D5: never crash the server), never unwind
 /// through the LSP request loop — the same guard [`crate::cst_panic_safe`]
-/// puts around the CST parser. Returns `None`, logging `path` and `stage`, on
-/// panic.
+/// puts around the CST parser. Returns `None` on panic, traced with `path`
+/// and `stage`. A stage whose loss leaves the DLL unread says so in its
+/// [`SkipCause`], which the line naming the DLL carries
+/// ([`report_reference_shortfall`]); the loss of any other stage, like its
+/// other failures, is traced alone.
 fn catch_reader_panic<T>(path: &Path, stage: &str, op: impl FnOnce() -> T) -> Option<T> {
     match catch_unwind(AssertUnwindSafe(op)) {
         Ok(value) => Some(value),
         Err(_) => {
-            tracing::warn!(dll = %path.display(), stage, "assembly reader panicked; skipping DLL");
+            tracing::warn!(
+                dll = %path.display(),
+                stage,
+                "assembly reader panicked; the stage's answer is lost"
+            );
             None
         }
     }
@@ -8595,7 +8698,7 @@ mod tests {
                 incomplete,
                 not_built,
             };
-            let (env, got, kept, _) = build_env(
+            let (env, got, kept, _, _) = build_env(
                 &inputs,
                 DllCache::Unused,
                 &PackageDirs::default(),
@@ -8703,7 +8806,7 @@ mod tests {
             package_folders: Vec::new(),
             declined: None,
         });
-        let (env, shortfall, _, _) = build_env(
+        let (env, shortfall, _, _, _) = build_env(
             &reached_nothing,
             DllCache::Unused,
             &PackageDirs::default(),
@@ -8760,7 +8863,7 @@ mod tests {
                         EnvInputs::of(&ReferenceSet::declined(other, &targets))
                     );
                 }
-                let (env, shortfall, kept, _) = build_env(
+                let (env, shortfall, kept, _, _) = build_env(
                     &inputs,
                     DllCache::Unused,
                     &PackageDirs::default(),
@@ -9981,13 +10084,13 @@ mod tests {
 
         let erred = FakeView::new(Enumerate::Err);
         assert!(
-            enumerate_view_catching(path, &erred).is_none(),
+            enumerate_view_catching(path, &erred).is_err(),
             "an enumerate error must skip the DLL, not propagate"
         );
 
         let panicked = FakeView::new(Enumerate::Panic);
         assert!(
-            enumerate_view_catching(path, &panicked).is_none(),
+            enumerate_view_catching(path, &panicked).is_err(),
             "an enumerate panic must skip the DLL, not crash"
         );
     }
@@ -10049,7 +10152,7 @@ mod tests {
         let mut assemblies: Vec<(PathBuf, Vec<Entity>, AbbreviationVisibility, Vec<String>)> =
             Vec::new();
         for (dll, v) in &views {
-            if let Some(projection) = enumerate_view_catching(dll, v) {
+            if let Ok(projection) = enumerate_view_catching(dll, v) {
                 let visibility = projection.abbreviation_visibility();
                 assemblies.push((
                     dll.to_path_buf(),
@@ -10077,10 +10180,10 @@ mod tests {
         // learned nothing about it, so it is an unknown identity — the grade
         // that poisons the env, never the "not managed" exemption.
         let missing = Path::new("/definitely/not/a/real/path/nope.dll");
-        assert_eq!(
+        assert!(matches!(
             enumerate_dll_type_defs(missing, &Unobserved::Harness.msbuild_observer()).err(),
-            Some(SkipCause::UnknownIdentity)
-        );
+            Some(SkipCause::UnknownIdentity(why)) if why.starts_with("it could not be read")
+        ));
 
         // A file full of garbage bytes: the parser rejects it and the DLL is
         // skipped — no panic escapes. Garbage is refused before the PE headers
@@ -10088,10 +10191,10 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let junk = tmp.path().join("junk.dll");
         write(&junk, "this is not a PE file at all");
-        assert_eq!(
+        assert!(matches!(
             enumerate_dll_type_defs(&junk, &Unobserved::Harness.msbuild_observer()).err(),
-            Some(SkipCause::UnknownIdentity)
-        );
+            Some(SkipCause::UnknownIdentity(why)) if why.starts_with("it could not be parsed")
+        ));
     }
 
     /// A PE32 image whose optional header declares all 16 data directories and
@@ -10169,6 +10272,363 @@ mod tests {
             env.identities_incomplete(),
             "a DLL we could not read could be any assembly, including a referenced CCU"
         );
+    }
+
+    /// The variable that hands [`unread_reference_log_child`] its case: `dll`,
+    /// `project` or `session`, a space, and a path.
+    #[cfg(not(feature = "otel"))]
+    const UNREAD_LOG_CASE: &str = "BORZOI_UNREAD_LOG_CASE";
+
+    /// The marker [`unread_reference_session`] writes on standard error
+    /// before each step, so the parent can count each step's lines.
+    #[cfg(not(feature = "otel"))]
+    const STEP_MARKER: &str = "[unread-reference-step] ";
+
+    /// A session over one project whose references are a C# project (unread,
+    /// the sidecar being off), an F# library with no built output, and an F#
+    /// library whose built output is corrupt, in the directory `root`. Each
+    /// step writes [`STEP_MARKER`] and its name on standard error, then runs
+    /// one generation that serves the project's env (`fold` false) or a fold
+    /// of its file (`fold` true), whose cached fold confirms its env through
+    /// [`SemanticState::env_still_served`]. Every rewrite of a file changes
+    /// its length, so its stamp moves however coarse the file system's clock.
+    #[cfg(not(feature = "otel"))]
+    fn unread_reference_session(root: &Path, fold: bool) {
+        let project = root.join("App.fsproj");
+        let refs = |csharp: &str, comment: &str| {
+            fsproj_with_refs(&[
+                csharp,
+                "MiniLibFs/MiniLibFs.fsproj",
+                "Corrupt/Corrupt.fsproj",
+            ])
+            .replace(
+                "<ItemGroup>",
+                &format!("<ItemGroup>{comment}<Compile Include=\"App.fs\" />"),
+            )
+        };
+        write(&root.join("App.fs"), "module App\nlet x = 1\n");
+        write(&root.join("A/A.csproj"), "<Project />");
+        write(&root.join("Bee/Bee.csproj"), "<Project />");
+        write(&root.join("MiniLibFs/MiniLibFs.fsproj"), "<Project />");
+        let corrupt = built_fsproj(
+            &root.join("Corrupt"),
+            "Corrupt",
+            "Release",
+            "net10.0",
+            b"MZ but nothing else",
+        );
+        let corrupt_dll = corrupt
+            .parent()
+            .unwrap()
+            .join("bin/Release/net10.0/Corrupt.dll");
+        write(&project, &refs("A/A.csproj", ""));
+        let pkgs = root.join("pkgs");
+        std::fs::create_dir_all(&pkgs).unwrap();
+        let library = |name: &str| {
+            (
+                serde_json::json!({
+                    "type": "project",
+                    "framework": ".NETCoreApp,Version=v10.0",
+                    "compile": { format!("bin/placeholder/{name}.dll"): {} }
+                }),
+                serde_json::json!({
+                    "type": "project",
+                    "path": format!("{name}/{name}.fsproj"),
+                    "msbuildProject": format!("{name}/{name}.fsproj")
+                }),
+            )
+        };
+        let (mini_target, mini_library) = library("MiniLibFs");
+        let (corrupt_target, corrupt_library) = library("Corrupt");
+        let assets = serde_json::json!({
+            "version": 3,
+            "targets": { "net10.0": {
+                "MiniLibFs/1.0.0": mini_target,
+                "Corrupt/1.0.0": corrupt_target,
+            } },
+            "libraries": {
+                "MiniLibFs/1.0.0": mini_library,
+                "Corrupt/1.0.0": corrupt_library,
+            },
+            "packageFolders": { pkgs.to_str().unwrap(): {} },
+            "project": { "frameworks": { "net10.0": {} } }
+        });
+        write(
+            &root.join("obj").join("project.assets.json"),
+            &serde_json::to_string(&assets).unwrap(),
+        );
+        let dotnet = root.join("dotnet");
+        std::fs::create_dir_all(&dotnet).unwrap();
+        let mut ws = Workspace::with_env(crate::sdk_discovery::SdkDiscoveryEnv {
+            dotnet_root: Some(root.join("no-dotnet")),
+            ..crate::sdk_discovery::SdkDiscoveryEnv::default()
+        });
+        let mut sema = SemanticState::new();
+        let mut at = 0;
+        let mut step = |name: &str, ws: &mut Workspace, sema: &mut SemanticState| {
+            eprintln!("{STEP_MARKER}{name}");
+            // Old enough that no stamp is racy.
+            ws.begin_generation(crate::vfs::Nanos(i128::MAX / 2 + at));
+            at += 1;
+            sema.begin_generation();
+            if fold {
+                assert!(
+                    sema.resolved_project_for(&project, ws, &Vfs::new())
+                        .is_some()
+                );
+            } else {
+                sema.assembly_env_for_project(
+                    &project,
+                    Some(&dotnet),
+                    &ServedTfm::NoneDeclared,
+                    ws,
+                );
+            }
+            let counts = sema.end_generation();
+            ws.end_generation();
+            counts
+        };
+        step("built", &mut ws, &mut sema);
+        step("steady", &mut ws, &mut sema);
+        write(&project, &refs("A/A.csproj", "<!-- unrelated -->"));
+        step("unrelated edit", &mut ws, &mut sema);
+        write(&project, &refs("Bee/Bee.csproj", "<!-- unrelated -->"));
+        let swapped = step("swapped", &mut ws, &mut sema);
+        assert_eq!(
+            (swapped.envs_built, swapped.envs_resolved_again),
+            (0, 1),
+            "precondition: the env is kept across the swap, as it cannot tell A from Bee"
+        );
+        write(&project, &refs("A/A.csproj", "<!-- unrelated -->"));
+        step("swapped back", &mut ws, &mut sema);
+        let library_dll = root.join("MiniLibFs/bin/Release/net10.0/MiniLibFs.dll");
+        let library_bytes = minilibfs_dll_bytes();
+        write(&library_dll, "");
+        std::fs::write(&library_dll, &library_bytes).unwrap();
+        let rebuilt = |counts: &SemanticCounts, what: &str| {
+            assert_eq!(
+                counts.envs_built, 1,
+                "precondition: {what} builds the env again"
+            );
+        };
+        rebuilt(
+            &step("library built", &mut ws, &mut sema),
+            "the library's output",
+        );
+        let mut padded = library_bytes.clone();
+        padded.extend_from_slice(&[0; 512]);
+        std::fs::write(&library_dll, &padded).unwrap();
+        rebuilt(
+            &step("library rebuilt", &mut ws, &mut sema),
+            "a rebuilt output",
+        );
+        std::fs::write(&corrupt_dll, &library_bytes).unwrap();
+        rebuilt(
+            &step("corrupt mended", &mut ws, &mut sema),
+            "a mended output",
+        );
+        std::fs::write(&corrupt_dll, b"MZ, broken once more").unwrap();
+        rebuilt(&step("broken again", &mut ws, &mut sema), "a broken output");
+    }
+
+    /// Child entry for [`a_default_build_names_each_unread_reference_on_standard_error`]
+    /// and [`each_unread_reference_is_named_once_per_change`]: build an env from
+    /// the one reference the parent names, which cannot be read, or run
+    /// [`unread_reference_session`] in the directory it names.
+    #[cfg(not(feature = "otel"))]
+    #[test]
+    #[ignore = "child-process entry for the tests of what a default build names on standard error"]
+    fn unread_reference_log_child() {
+        let Some(case) = borzoi_oracle_harness::stack_probe::requested_case(UNREAD_LOG_CASE) else {
+            return;
+        };
+        let (kind, path) = case.split_once(' ').expect("a kind and a path");
+        match kind {
+            "dll" => {
+                let refs = ReferenceSet {
+                    dlls: vec![PathBuf::from(path)],
+                    edges: Vec::new(),
+                    retryable: false,
+                    unrecorded: Vec::new(),
+                    package_folders: Vec::new(),
+                    declined: None,
+                };
+                let consumer = Path::new("Consumer.fsproj");
+                let (env, _, _, _, unread) = build_assembly_env(
+                    consumer,
+                    &refs,
+                    DllCache::Unused,
+                    &PackageDirs::default(),
+                    &Unobserved::Harness.dated_observer(),
+                );
+                assert!(
+                    env.identities_incomplete(),
+                    "the case leaves the env's identity set incomplete"
+                );
+                report_reference_shortfall(consumer, &refs, &unread, None);
+            }
+            "project" => {
+                let refs = ReferenceSet {
+                    dlls: Vec::new(),
+                    edges: vec![ReferenceEdge {
+                        project: PathBuf::from(path),
+                        outcome: ReferenceOutcome::Unread {
+                            why: "no producer TFM known",
+                            transient: false,
+                        },
+                    }],
+                    retryable: false,
+                    unrecorded: Vec::new(),
+                    package_folders: Vec::new(),
+                    declined: None,
+                };
+                let reported =
+                    report_reference_shortfall(Path::new("Consumer.fsproj"), &refs, &[], None);
+                assert_eq!(reported.unread.len(), 1);
+            }
+            "session" => unread_reference_session(Path::new(path), false),
+            "fold-session" => unread_reference_session(Path::new(path), true),
+            other => panic!("unknown case kind {other}"),
+        }
+    }
+
+    /// Run [`unread_reference_log_child`] on `case` in a child copy of this
+    /// binary (libtest captures a test's own standard error), and return the
+    /// child's standard error.
+    #[cfg(not(feature = "otel"))]
+    fn unread_reference_log_child_stderr(case: &str) -> String {
+        let mut cmd =
+            std::process::Command::new(std::env::current_exe().expect("this test binary"));
+        cmd.args([
+            "--exact",
+            "semantic::tests::unread_reference_log_child",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(UNREAD_LOG_CASE, case);
+        let out = borzoi_spawn::BoundedCommand::new(cmd)
+            .timeout(std::time::Duration::from_secs(900))
+            .run()
+            .expect("the child runs");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "the case {case} ran ({}):\n{stdout}\n{stderr}",
+            out.status
+        );
+        stderr
+    }
+
+    /// In a default build (no `otel` subscriber), whatever leaves an env's
+    /// identity set incomplete for want of a read is named on standard error,
+    /// as the [`UnavailableReason::IncompleteAssemblies`] hover promises: a
+    /// referenced DLL whose identity is unknown, and a project reference
+    /// graded `Unread`.
+    ///
+    /// [`UnavailableReason::IncompleteAssemblies`]: crate::handlers::definition_availability::UnavailableReason::IncompleteAssemblies
+    #[cfg(not(feature = "otel"))]
+    #[test]
+    fn a_default_build_names_each_unread_reference_on_standard_error() {
+        let tmp = TempDir::new().unwrap();
+        let unreadable = tmp.path().join("unreadable.dll");
+        std::fs::write(&unreadable, b"MZ but nothing else").unwrap();
+        let project = tmp.path().join("Unread").join("Unread.csproj");
+        for (kind, path) in [("dll", &unreadable), ("project", &project)] {
+            let path = path.to_str().expect("a UTF-8 temporary path");
+            let stderr = unread_reference_log_child_stderr(&format!("{kind} {path}"));
+            assert!(
+                stderr.lines().any(|line| line.starts_with("borzoi: ")
+                    && line.contains("the env's identity set is incomplete")
+                    && line.contains(path)),
+                "the {kind} case names {path} on standard error, in the line about the env:\n{stderr}"
+            );
+        }
+    }
+
+    /// Over a session, each reference that leaves the env incomplete (unread,
+    /// unbuilt, or a DLL whose identity could not be read) is named on
+    /// standard error once per change, whether the env is built or kept: a
+    /// C# reference replaced by another the env cannot tell apart (the
+    /// sidecar is off, so both are unread and the env is kept) is named, the
+    /// first one again when it returns, and a corrupt DLL mended and broken
+    /// again is named again. Nothing is named again on a steady request, on
+    /// an edit that leaves the references as they were, once the unbuilt
+    /// library is built, or when it is rebuilt beside the unchanged corrupt
+    /// DLL.
+    ///
+    /// Run twice: a request for the env (`session`), and a fold whose cached
+    /// env is confirmed on the fold's own path (`fold-session`).
+    #[cfg(not(feature = "otel"))]
+    #[test]
+    fn each_unread_reference_is_named_once_per_change() {
+        for mode in ["session", "fold-session"] {
+            each_unread_reference_is_named_once_per_change_in(mode);
+        }
+    }
+
+    #[cfg(not(feature = "otel"))]
+    fn each_unread_reference_is_named_once_per_change_in(mode: &str) {
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let stderr = unread_reference_log_child_stderr(&format!(
+            "{mode} {}",
+            root.to_str().expect("a UTF-8 temporary path")
+        ));
+        let mut steps: Vec<(&str, Vec<&str>)> = Vec::new();
+        for line in stderr.lines() {
+            if let Some(name) = line.strip_prefix(STEP_MARKER) {
+                steps.push((name, Vec::new()));
+            } else if line.starts_with("borzoi: ")
+                && line.contains("the env's identity set is incomplete")
+                && let Some((_, lines)) = steps.last_mut()
+            {
+                lines.push(line);
+            }
+        }
+        let named: Vec<(&str, usize)> = steps
+            .iter()
+            .map(|(name, lines)| (*name, lines.len()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("built", 3),
+                ("steady", 0),
+                ("unrelated edit", 0),
+                ("swapped", 1),
+                ("swapped back", 1),
+                ("library built", 0),
+                ("library rebuilt", 0),
+                ("corrupt mended", 0),
+                ("broken again", 1),
+            ],
+            "{mode}: the lines each step wrote:\n{stderr}"
+        );
+        let lines = |name: &str| &steps.iter().find(|(n, _)| *n == name).unwrap().1;
+        let unread = |csharp: &str, other: &str, line: &str| {
+            line.contains("could not be read, or whose own references are in doubt")
+                && line.contains(&format!("{csharp}.csproj"))
+                && !line.contains(&format!("{other}.csproj"))
+        };
+        let unbuilt =
+            |line: &str| line.contains("no built output") && line.contains("MiniLibFs.fsproj");
+        let corrupt = |line: &str| {
+            line.contains("could not be read; the env") && line.contains("Corrupt.dll")
+        };
+        assert!(
+            lines("built").iter().any(|l| unread("A", "Bee", l))
+                && lines("built").iter().any(|l| unbuilt(l))
+                && lines("built").iter().any(|l| corrupt(l)),
+            "{mode}:\n{stderr}"
+        );
+        assert!(unread("Bee", "A", lines("swapped")[0]), "{mode}:\n{stderr}");
+        assert!(
+            unread("A", "Bee", lines("swapped back")[0]),
+            "{mode}:\n{stderr}"
+        );
+        assert!(corrupt(lines("broken again")[0]), "{mode}:\n{stderr}");
     }
 
     // ---- resolved_project_for ----
