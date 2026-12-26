@@ -8,10 +8,20 @@ impl<'a> Gen<'a> {
     /// [`is_sealed`], knowing which of the file's own types are unions or
     /// records ([`FileFacts::sealed_project_types`]), which F# seals.
     fn is_sealed_here(&self, ty: Ty) -> bool {
-        if is_sealed(self.facts.env, self.solver.tys, ty) {
+        self.is_sealed_in(self.solver.tys, ty)
+    }
+
+    /// Whether a union case's field of type `ty`, as its scheme has it, is
+    /// sealed ([`Self::is_sealed_here`]).
+    pub(super) fn is_sealed_field(&self, ty: Ty) -> bool {
+        self.is_sealed_in(self.facts.env.types(), ty)
+    }
+
+    fn is_sealed_in(&self, tys: &TyTable, ty: Ty) -> bool {
+        if is_sealed(self.facts.env, tys, ty) {
             return true;
         }
-        match self.solver.tys.kind(ty) {
+        match tys.kind(ty) {
             TyKind::Project { path, args } => self
                 .facts
                 .sealed_project_types

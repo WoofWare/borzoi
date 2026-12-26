@@ -253,7 +253,8 @@ impl<'a> Gen<'a> {
     /// - a success binds what FCS binds, unless it fixes a loosened variable
     ///   that stands for a subtype of a type other than `obj`, a constraint
     ///   nothing checks: then it is undone, and the prefix ends
-    ///   ([`Incomplete::BoundedFlex`]);
+    ///   ([`Incomplete::BoundedFlex`]), or a type variable the binding
+    ///   declares, which FCS refuses to ([`Scope::reject_rigid`]);
     /// - a failure between two ground types binds nothing, in FCS too (it
     ///   converts, or reports): the prefix stays;
     /// - a failure with an open variable on either side ends the prefix
@@ -277,6 +278,12 @@ impl<'a> Gen<'a> {
                 self.solver.table.rollback_to(snapshot);
                 self.decline(scope, actual, expected);
                 scope.mark_incomplete(Incomplete::BoundedFlex);
+                Decision::Declined
+            }
+            Ok(()) if !self.rigid_typars_hold(scope) => {
+                self.solver.table.rollback_to(snapshot);
+                self.decline(scope, actual, expected);
+                scope.reject_rigid();
                 Decision::Declined
             }
             Ok(()) => {

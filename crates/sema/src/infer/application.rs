@@ -1,7 +1,26 @@
 //! Applications: a callee, its arguments, and infix operators.
 
+use super::members::is_named_arg;
 use super::*;
 use crate::FcsRange as _;
+
+/// How FCS checks a union case applied to an argument
+/// ([`Gen::case_application`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CaseApplication {
+    /// The argument is the case's fields, each checked against its own type.
+    Fields,
+    /// It is written as a tuple of the wrong number of fields, or gives one by
+    /// name, which may not be the case's, may be given twice or come before
+    /// one that is not named: FCS reports each, and checks nothing in it. The
+    /// names of a case's fields are not read.
+    Unchecked,
+    /// The case is a function of exactly its fields' types, applied as any
+    /// other is: the argument is checked whatever is expected of the result.
+    /// Its type here ([`Gen::case_use`]) is that function's only if it is
+    /// `exact`, no field's type being flexible.
+    Function { exact: bool },
+}
 
 /// What an application spine applies: an expression in function position, or
 /// the operator of an infix application.
@@ -88,9 +107,20 @@ impl<'a> Gen<'a> {
         // A union case applied to its one argument relates its result by an
         // equality FCS does not recover from (`UnifyOverallType` in
         // `TcUnionCaseOrExnCaseOrActivePatternResultItemThen`): when it fails,
-        // the fields are never checked. A parenthesized case is an expression
-        // applied as any other is.
-        let case = matches!(&head, SpineHead::Callee(c) if args.len() == 1 && self.names_case(c));
+        // the fields are never checked ([`Self::apply`]).
+        let application = match &head {
+            SpineHead::Callee(callee) => self.case_application(callee, &args[0]),
+            SpineHead::Operator(_) => None,
+        };
+        // Not modelled are what FCS does with a field it may not check, and a
+        // function of the case's fields where a use here loosens one.
+        let modelled = matches!(
+            application,
+            None | Some(CaseApplication::Fields | CaseApplication::Function { exact: true })
+        );
+        if !modelled && scope.complete {
+            scope.mark_incomplete(Incomplete::CaseArgument);
+        }
         // What the head records — a lambda's node and its body's — FCS keeps
         // only where the head is applicable to every argument: it rejects an
         // application of a non-function whole, keeping nothing inside it. So
@@ -101,7 +131,7 @@ impl<'a> Gen<'a> {
             SpineHead::Operator(op) => self.operator_value(scope, &op),
             SpineHead::Callee(callee) => self.infer_callee(scope, &callee),
         };
-        let applied = tf.map(|tf| self.apply(scope, tf, &args, expected, case));
+        let applied = tf.map(|tf| self.apply(scope, tf, &args, expected, application));
         if !matches!(applied, Some((_, _, true))) {
             self.out.discard_since(head_mark);
         }
@@ -112,15 +142,57 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// Whether the callee `e` is a bare union case, by name or by qualified
-    /// path.
-    fn names_case(&self, e: &Expr) -> bool {
+    /// The range that names a union case in `e`, a bare case by name or by
+    /// qualified path.
+    pub(super) fn case_name(&self, e: &Expr) -> Option<TextRange> {
         let at = match e {
             Expr::Ident(ident) => ident.ident().map(|t| t.fcs_range()),
             Expr::LongIdent(li) => self.module_value_path(li),
             _ => None,
         };
-        at.is_some_and(|at| self.is_case_at(at))
+        at.filter(|&at| self.is_case_at(at))
+    }
+
+    /// How FCS checks the union case `callee` names applied to `arg`, the first
+    /// argument of its spine (`FittedArgs` in
+    /// `TcUnionCaseOrExnCaseOrActivePatternResultItemThen`), or `None` if it
+    /// names none that inference reads. A case of one field is applied to it
+    /// whatever `arg` is, unless it is named. One of several is applied to
+    /// them only where `arg` is written as a tuple, in one pair of parentheses
+    /// at most. A case named in parentheses is always a function.
+    pub(super) fn case_application(&self, callee: &Expr, arg: &Expr) -> Option<CaseApplication> {
+        let named = unparenthesize(callee.clone())?;
+        let (_, scheme) = self.facts.case_at(self.case_name(&named)?).ok()?;
+        if scheme.fields.is_empty() {
+            return None;
+        }
+        let function = CaseApplication::Function {
+            exact: scheme
+                .fields
+                .iter()
+                .all(|&field| self.is_sealed_field(field)),
+        };
+        if matches!(callee, Expr::Paren(_)) {
+            return Some(function);
+        }
+        let written = match arg {
+            Expr::Paren(p) => p.inner(),
+            _ => Some(arg.clone()),
+        };
+        let (count, named) = match &written {
+            Some(Expr::Tuple(t)) if !t.is_struct() => {
+                (tuple_width(t), t.elements().any(|e| is_named_arg(&e)))
+            }
+            Some(e) => (1, is_named_arg(e)),
+            None => (1, false),
+        };
+        Some(match (scheme.fields.len(), count) {
+            (1, _) if named => CaseApplication::Unchecked,
+            (1, _) => CaseApplication::Fields,
+            (_, 1) => function,
+            (fields, count) if fields == count && !named => CaseApplication::Fields,
+            _ => CaseApplication::Unchecked,
+        })
     }
 
     /// Whether the application `inner`, in the function position of another,
@@ -151,6 +223,8 @@ impl<'a> Gen<'a> {
     /// type over every argument, relate the result to `expected`, then check
     /// each argument against its domain — unless `tf` is a union `case`
     /// whose result failed that relation, whose fields FCS then never checks.
+    /// A `case` whose fields FCS may not check has none walked either, though
+    /// its result is related first.
     /// Returns the result variable, the proof that `expected` was related to
     /// it, and whether `tf` is shown to split over every argument: each split
     /// unified, where FCS's `UnifyFunctionType` succeeds too.
@@ -160,7 +234,7 @@ impl<'a> Gen<'a> {
         tf: TyVid,
         args: &[Expr],
         expected: Expected,
-        case: bool,
+        case: Option<CaseApplication>,
     ) -> (TyVid, Discharged, bool) {
         let tys = self.solver.tys;
         let mut f = tf;
@@ -193,7 +267,11 @@ impl<'a> Gen<'a> {
             f = r;
         }
         let (decision, discharged) = self.relate(scope, f, expected);
-        if decision == Some(Decision::Failed) && case {
+        if case == Some(CaseApplication::Unchecked) {
+            return (f, discharged, shaped);
+        }
+        let fields = case == Some(CaseApplication::Fields) && args.len() == 1;
+        if decision == Some(Decision::Failed) && fields {
             return (f, discharged, shaped);
         }
         for (arg, d) in args.iter().zip(domains) {

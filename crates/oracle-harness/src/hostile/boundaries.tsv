@@ -440,6 +440,7 @@ crates/sema/tests/all/infer_assembly_extension_grid.rs	pending	3
 crates/sema/tests/all/infer_assembly_values_diff.rs	pending	3
 crates/sema/tests/all/infer_binder_types_diff.rs	not-applicable	closed tables of programs, one of them crossing the bodies whose types an earlier use decides with the recursive containers they can sit in; every name and type is the table's own, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/infer_builtin_operators_diff.rs	pending	3
+crates/sema/tests/all/infer_case_arguments_diff.rs	not-applicable	a closed grid of expression shapes (how a union case is named, what it is applied to, how many elements that has, and where it stands); every name and type is the table's own, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/infer_declared_prefix.rs	pending	3
 crates/sema/tests/all/infer_dropped_namespace_perturbation.rs	pending	3
 crates/sema/tests/all/infer_entry_order_diff.rs	pending	3
@@ -447,6 +448,7 @@ crates/sema/tests/all/infer_extension_damage_sweep.rs	pending	3
 crates/sema/tests/all/infer_extension_scope_grid.rs	pending	3
 crates/sema/tests/all/infer_group_shape_diff.rs	pending	3
 crates/sema/tests/all/infer_incremental_diff.rs	pending	3
+crates/sema/tests/all/infer_inside_diff.rs	not-applicable	a closed grid of expression shapes (a form FCS relates to its expected type before it checks inside it, where it stands, and a member access inside); every name and type is the table's own, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/infer_literals_diff.rs	pending	3
 crates/sema/tests/all/infer_local_let_diff.rs	pending	3
 crates/sema/tests/all/infer_match_diff.rs	pending	3
