@@ -1063,8 +1063,8 @@ fn respelled_value_is_invariant(
         (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
         (a, b) => a == b,
     };
-    let theirs = oracle.expand(&format!("|{value}|"), props);
-    let theirs_respelt = oracle.expand(&format!("|{respelt}|"), &respelt_props);
+    let theirs = oracle.expand_held(&format!("|{value}|"), props);
+    let theirs_respelt = oracle.expand_held(&format!("|{respelt}|"), &respelt_props);
     assert!(
         same_modulo_case(&theirs, &theirs_respelt),
         "the respeller changed MSBuild's answer, so it flipped a letter MSBuild reads \
@@ -1281,7 +1281,7 @@ fn tfm_intrinsic_sweep() {
                             continue;
                         };
                         exact += 1;
-                        let theirs = oracle.expand(&format!("|{value}|"), &props);
+                        let theirs = oracle.expand_held(&format!("|{value}|"), &props);
                         let theirs = theirs.as_deref().map(|t| {
                             t.strip_prefix('|')
                                 .and_then(|t| t.strip_suffix('|'))
@@ -1863,7 +1863,7 @@ fn get_file_name_without_extension_sweep() {
                 continue;
             };
             exact += 1;
-            let theirs = oracle.expand(&format!("|{value}|"), &props);
+            let theirs = oracle.expand_held(&format!("|{value}|"), &props);
             let theirs = theirs.as_deref().map(|t| {
                 t.strip_prefix('|')
                     .and_then(|t| t.strip_suffix('|'))
@@ -1962,4 +1962,161 @@ fn whitespace_variant_sweep_soak() {
     let mut rng = SplitMix64(seed);
     let census = whitespace_variant_sweep(&mut oracle, &mut rng, cases);
     eprintln!("property-body whitespace-variant soak: {census:?}");
+}
+
+/// The sweeps' oracle method hands MSBuild a property as the value a
+/// [`PropertyMap`] holds: a `$(…)` in it is text, as `substitute` treats it,
+/// where [`Oracle::expand`] writes it as a document would and MSBuild expands
+/// it.
+#[test]
+fn a_held_value_reaches_msbuild_as_text() {
+    let props = vec![("V".to_owned(), "a$(NoSuch)b".to_owned())];
+    let expression = "|$(V)|";
+    let ours = ours(expression, &props);
+    assert_eq!(ours.as_deref(), Some("|a$(NoSuch)b|"));
+    let mut oracle = Oracle::spawn();
+    assert_eq!(
+        oracle.expand_held(expression, &props).as_deref(),
+        ours.as_deref()
+    );
+    assert_eq!(
+        oracle.expand(expression, &props).as_deref(),
+        Some("|ab|"),
+        "a property written as a document writes it is evaluated"
+    );
+}
+
+/// A held value made only of whitespace reaches MSBuild as the value MSBuild
+/// holds when it computed that whitespace itself, not as a body it collapses
+/// to `""`: every read of it agrees with a read of the computed one.
+#[test]
+fn a_held_whitespace_value_reaches_msbuild_as_itself() {
+    let mut oracle = Oracle::spawn();
+    let reads = [
+        "|$(W)|",
+        "|$(W.Length)|",
+        "|$(W.Trim().Length)|",
+        "|$(W.Replace(' ', 'x'))|",
+        "|$([System.IO.Path]::GetFileNameWithoutExtension($(W)))|",
+        "|$([MSBuild]::ValueOrDefault($(W), 'd'))|",
+    ];
+    for held in [" ", "  ", "\t", " \n ", "\r\n"] {
+        let computed = format!("$([System.String]::Concat('{held}', ''))");
+        for read in reads {
+            let theirs_held = oracle.expand_held(read, &[("W".to_owned(), held.to_owned())]);
+            let theirs_computed = oracle.expand(read, &[("W".to_owned(), computed.clone())]);
+            assert_eq!(theirs_held, theirs_computed, "{read} with W = {held:?}");
+        }
+        let plain = oracle.expand_held("|$(W)|", &[("W".to_owned(), held.to_owned())]);
+        assert_eq!(plain, Some(format!("|{held}|")), "W = {held:?}");
+    }
+}
+
+/// A held value is not adjusted as a path before an expression reads it:
+/// MSBuild on Unix turns a property body's `\` into `/` where the text looks
+/// like a path, but a value it holds, as a global holds one, it reads as it
+/// is, which is what [`PropertyMap`] holds. Written as a body, the same text
+/// reads apart.
+#[test]
+fn a_held_path_is_read_unadjusted() {
+    let mut oracle = Oracle::spawn();
+    // `substitute` commits on the plain read and declines a member call on a
+    // held value holding a `\`; wherever it commits, MSBuild agrees.
+    let mut committed = 0;
+    for held in [r".\$(X)", r".\a", r"..\a\b"] {
+        let props = vec![("V".to_owned(), held.to_owned())];
+        for read in ["|$(V)|", "|$(V.Contains('/'))|", "|$(V.IndexOf('\\'))|"] {
+            let ours = ours(read, &props);
+            if read == "|$(V)|" {
+                assert!(ours.is_some(), "{read} with V = {held:?} commits");
+            }
+            if ours.is_some() {
+                committed += 1;
+                assert_eq!(
+                    oracle.expand_held(read, &props),
+                    ours,
+                    "{read} with V = {held:?}"
+                );
+            }
+        }
+    }
+    assert!(committed >= 3);
+    // The review's case, and the same without the `$`: held, MSBuild reads the
+    // `\` as written; as a body, on Unix, it reads `/`.
+    for held in [r".\$(X)", r".\a"] {
+        let props = vec![("V".to_owned(), held.to_owned())];
+        assert_eq!(
+            oracle
+                .expand_held("|$(V.Contains('/'))|", &props)
+                .as_deref(),
+            Some("|False|"),
+            "V = {held:?}"
+        );
+        if cfg!(unix) {
+            assert_eq!(
+                oracle.expand("|$(V.Contains('/'))|", &props).as_deref(),
+                Some("|True|"),
+                "V = {held:?}: a body is adjusted as a path"
+            );
+        }
+    }
+}
+
+/// Every held value spelt from path-shaped pieces, read in ways that see its
+/// separators, escapes and `$`, is held to the expansion contract through
+/// [`check_expand_certain_implies_exact`], the check every expand sweep runs.
+/// The grid also counts the committed reads on which writing each value as a
+/// body ([`Oracle::expand`]) moves MSBuild's answer: those are the points at
+/// which a held value staged as a document would grade the walk against a
+/// value it never holds.
+#[test]
+fn held_values_are_graded_as_the_table_holds_them() {
+    const PIECES: [&str; 8] = [".", "..", "\\", "/", "a", "$(X)", "%24", " "];
+    const READS: [&str; 5] = [
+        "$(V)",
+        "$(V.Contains('/'))",
+        "$(V.IndexOf('\\'))",
+        "$(V.Length)",
+        "$(V.Replace('\\', '_'))",
+    ];
+    let mut values = vec![String::new()];
+    let mut frontier = vec![String::new()];
+    for _ in 0..3 {
+        frontier = frontier
+            .iter()
+            .flat_map(|prefix| PIECES.iter().map(move |piece| format!("{prefix}{piece}")))
+            .collect();
+        values.extend(frontier.iter().cloned());
+    }
+    let mut oracle = Oracle::spawn();
+    let (mut exact, mut partial, mut body_moves) = (0, 0, 0);
+    for value in &values {
+        let props = vec![
+            ("V".to_owned(), value.clone()),
+            ("X".to_owned(), "x".to_owned()),
+        ];
+        for read in READS {
+            match check_expand_certain_implies_exact(&mut oracle, read, &props) {
+                ExpandVerdict::Exact => {
+                    exact += 1;
+                    let sentinelled = format!("|{read}|");
+                    if oracle.expand(&sentinelled, &props)
+                        != oracle.expand_held(&sentinelled, &props)
+                    {
+                        body_moves += 1;
+                    }
+                }
+                ExpandVerdict::Partial => partial += 1,
+                ExpandVerdict::Throws => {}
+            }
+        }
+    }
+    eprintln!(
+        "held values: {} values x {} reads, {exact} exact, {partial} partial, \
+         {body_moves} exact reads a body moves",
+        values.len(),
+        READS.len()
+    );
+    assert!(exact > values.len(), "the grid commits on most reads");
+    assert!(body_moves > 0, "the grid reaches values a body reads apart");
 }
