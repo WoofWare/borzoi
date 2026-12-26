@@ -413,8 +413,10 @@ directory's mtime, and the racy rule applies as for files. Listings for
 `<Compile>` glob expansion are **deferred**. No stage consumes them until the
 evaluator's read set does (D3), which records them itself.
 
-A watched-file event becomes a hint: it marks the named paths for an immediate
-re-`stat`, and stops being the only way the server learns that the disk moved.
+A watched-file event becomes a hint: it marks what its paths match to be read
+again whatever its stamp says (the follow-up "an event's paths are looked
+at once, and matched by more than spelling"), and stops being the only way the server learns that the
+disk moved.
 So for every input class it witnesses (D7), the server needs no file-watch
 support from its client to be correct. Agent clients, which this server is
 scoped for, mostly have none. One class stays unwitnessed:
@@ -5407,6 +5409,119 @@ Oracle:
 - `workspace::tests::an_event_between_reads_and_their_checks_puts_the_stamps_in_doubt`:
   an env's and a cache's checks made after an event, of reads taken before
   it, read the file on their first confirmation.
+
+### Follow-up: an event's paths are looked at once, and matched by more than spelling
+
+**Dependencies**: Stage 7's hints; the follow-up "a change beside a read's
+path asks it nothing again".
+
+A hint covers a file system whose stamps do not move (D1's "not covered") for
+the paths an event names. A witness of `ReadChecks` was matched at or below a
+named path by spelling, and by inode. The text cache (`DiskCache`, which serves
+the `Vfs`'s sources and the `Text` reads of evaluations and envs) was matched by
+path equality alone. It kept a text over changed bytes in two cases (#1667):
+
+- the text lies below a directory moved into place with inodes given out
+  again, whose event names only the directory;
+- the text was read through a symlink, and the event names the file by the
+  path the symlink leads to.
+
+**What a hint puts in doubt.** `crate::named::Named` is an event's paths as one
+look at each found them: their spellings, the entries at them, and what they
+lead to. The caches share the look and ask it two questions.
+
+A witness asks of each step whether it, or a path above it by spelling, is
+named (`names`, `names_entry_of`), as before.
+
+A cached text holds only the path asked and the file it led to. It asks
+(`may_move`) whether
+
+- its path is named, by spelling, as before;
+- its file is where a named path leads, by device and inode;
+- a named path is now a directory, or a symlink to one. Any path may lead on
+  through that, so every text is in doubt.
+
+Where the look cannot tell which entry is at a named path, or which directory
+holds it (a call failed, and not for want of an entry), what the event names is
+unknown, and every witness and every text is in doubt. Where it cannot tell only
+what a named symlink leads to, every text is.
+
+A text in doubt is read again by its next read, in the same generation or a
+later one. It is no longer dropped, so unchanged bytes keep their allocation.
+Every other text is confirmed by its stamp again, even in a generation that had
+confirmed it: its file may have been taken away, or another put there.
+
+**The claim** is about what a hint did before. Every text and witness that was
+put in doubt still is, by construction: each term it was matched by is a term
+now. What the paragraphs above add comes beside them. These are not matched, as
+before:
+
+- The device and inode are those the look finds at the named path when the event
+  is handled. A path gone or replaced by then is matched by its spelling alone,
+  whether or not an event named that change too, so a text read by another name
+  of the file that was rewritten is served stale (#2127).
+- A witness's step is known by its last look, which need not be the one the
+  witness rests on (#2100).
+- An event that names a symlink to a directory does not name the steps of
+  witnesses that hold the directory. And a server's event arrives with its dot
+  segments resolved from the URI's spelling, so a `..` after a symlink names
+  another file (#2117).
+
+**The env half of #1667** was closed before, for the DLLs an env confirms by
+their bytes: any event puts their stamps in doubt ("a whole-file read's stamp
+rests on its bytes after any event"). A DLL confirmed by its stamp, or by its
+package version directory's, is trusted under D3's axiom, and an event drops
+its env at once only by naming the DLL as the env spelt it
+(`EnvChecks::named_by`). That is unchanged.
+
+**Cost.** An event looks once at each path it names, an `lstat` and a `stat`
+of its directory (and up to two more calls for a symlink), where the
+evaluations' checker and the ownership walks' each looked. A cached path costs
+no file-system call: a text two lookups, of a key made when it was first read
+and of its device and inode, and a witness's entry one for each of its path's
+ancestors, as before. An event naming files opens the texts of those files and
+no other. One naming a directory opens every cached text once, at its next
+read; the watchers the server registers are globs over file names and
+extensions.
+
+`edit_counts` on WoofWare.Incremental (82 Compile items), before and after: the
+minimum of a round over 20 rounds, the median of five runs.
+
+| script | the event | the round | `stat`s for ownership |
+|---|---:|---:|---:|
+| `keystroke` | | 42.8 M to 43.1 M | 58 to 58 |
+| a save of an open source | 4.6 M to 4.1 M | 63.6 M to 62.1 M | 60 to 58 |
+| a save of a closed source | 4.6 M to 4.1 M | 63.8 M to 62.2 M | 60 to 58 |
+| `unrelated-save` (a `.fsproj`) | 29.2 M to 28.0 M | 76.0 M to 74.7 M | 72 to 70 |
+
+Every other file-system count is the same. A keystroke sends no event and does
+the same work; its runs vary by 1.3 M.
+
+Oracle:
+
+- `named::tests::a_hint_puts_in_doubt_whatever_it_did_before`: the terms the
+  hint matched by before, written out as they were, imply those it matches by
+  now, over a small closed universe of paths and identities: for an event of one
+  path with every outcome of its look, and of two with three outcomes each.
+- `a_text_changed_behind_its_stamp_is_read_again_after_its_event`,
+  `a_witness_is_distrusted_by_an_event_spelt_through_a_symlink` and
+  `a_generation_reads_a_text_again_after_its_file_is_gone_or_replaced`: rows
+  for what is added. The hinted cache asks again, and a twin the event does not
+  reach gives the stale answer wherever a cache keeps one, so only the event can
+  have shown it.
+- `read_checks::tests`' properties, a search for wrong answers: the model's
+  reads gain texts, and each run also reads every path through a `Vfs` hinted by
+  the same looks. Its changes gain a same-length rewrite, in place or in a copy
+  of a directory moved into its place; its events are spelt through symlinks
+  too, and a call of the look may fail. Each event names one change, and its
+  look follows at once.
+  `a_text_read_again_after_an_event_is_the_disks` reads every path, reports a
+  change and reads every path again, several times over in one generation or
+  with none open.
+- `an_event_opens_the_texts_it_can_have_moved`: the opens an event costs, by
+  what it names.
+- `server::tests::a_watched_files_notification_reads_the_sources_it_can_have_moved`:
+  the notification reaches the server's own sources.
 
 
 ## Non-goals

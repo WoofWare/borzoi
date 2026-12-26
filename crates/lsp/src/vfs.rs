@@ -40,8 +40,8 @@
 //! is at most [`RACY_WINDOW`] and which move `ctime` on every write (Linux's
 //! ext4, xfs, btrfs and tmpfs; APFS and HFS+; NTFS). It does not hold where
 //! timestamps come from another machine's clock (NFS or SMB with skew past the
-//! window), or where `ctime` is not maintained; there a watch event, which
-//! drops the entry ([`Vfs::hint`]), still covers a write.
+//! window), or where `ctime` is not maintained; there a watch event puts in
+//! doubt the texts its paths match ([`Vfs::hint`]), whatever their stamps say.
 //!
 //! Every disk call is counted per generation ([`ReadCounts`]), and
 //! [`Vfs::end_generation`] sends the ended [`Generation`] to the log a caller
@@ -62,6 +62,7 @@ use lsp_types::Uri;
 
 use borzoi_msbuild::observed::{Failure, TextDigest};
 
+use crate::named::{EntryId, Named};
 use crate::observed::{
     EnvCounts, EvaluationCounts, GENERATION_EVENT, Generation, HostDisk, ReadCounts,
 };
@@ -173,12 +174,50 @@ enum DiskEntry {
     Failed(Failure),
 }
 
+/// What the disk held for one path, and what stands for its still holding
+/// it.
+#[derive(Debug)]
+struct Cached {
+    /// The key of the path read, lexically normalised: what a watch event's
+    /// paths are matched against ([`DiskCache::hint`]).
+    key: PathKey,
+    entry: DiskEntry,
+    confirmed: Confirmed,
+}
+
+/// When a [`DiskEntry`] was last known to be what the disk holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Confirmed {
+    /// In this generation: a later one confirms it by its stamp.
+    In(u64),
+    /// Not since a watch event that did not put it in doubt
+    /// ([`DiskCache::hint`]): the next read confirms it by its stamp, in any
+    /// generation.
+    ByStamp,
+    /// Not since a watch event that put it in doubt ([`DiskCache::hint`]): its
+    /// stamp does not speak for it, and the file is read again.
+    InDoubt,
+}
+
 impl DiskEntry {
-    fn text(&self) -> Option<Arc<str>> {
+    /// The text the file held, if it held one.
+    fn held(&self) -> Option<&Arc<str>> {
         match self {
-            DiskEntry::Present { text, .. } => text.as_ref().ok().cloned(),
+            DiskEntry::Present { text, .. } => text.as_ref().ok(),
             DiskEntry::Absent(_) | DiskEntry::Failed(_) => None,
         }
+    }
+
+    /// The file the path led to, if it led to one.
+    fn file(&self) -> Option<EntryId> {
+        match self {
+            DiskEntry::Present { stamp, .. } => Some(EntryId::of(stamp)),
+            DiskEntry::Absent(_) | DiskEntry::Failed(_) => None,
+        }
+    }
+
+    fn text(&self) -> Option<Arc<str>> {
+        self.held().cloned()
     }
 
     /// What a whole-file read of the bytes this entry saw answers, as
@@ -212,9 +251,8 @@ impl DiskEntry {
 #[derive(Debug)]
 pub struct DiskCache<D: Disk = HostDisk> {
     disk: D,
-    /// What each path read held, keyed by the spelling it was read under,
-    /// with the generation that last confirmed it.
-    entries: RefCell<HashMap<PathBuf, (DiskEntry, u64)>>,
+    /// What each path read held, keyed by the spelling it was read under.
+    entries: RefCell<HashMap<PathBuf, Cached>>,
     /// The latest generation's number. Generation 0 is the work done before
     /// the first one begins.
     generation: u64,
@@ -265,19 +303,31 @@ impl<D: Disk> DiskCache<D> {
         };
         let mut entries = self.entries.borrow_mut();
         match entries.get_mut(path) {
-            Some((entry, checked)) => {
-                if *checked != self.generation {
-                    if let Some(fresh) = self.revalidate(path, now, entry) {
-                        *entry = fresh;
+            Some(cached) => {
+                let fresh = match cached.confirmed {
+                    Confirmed::In(generation) if generation == self.generation => None,
+                    Confirmed::In(_) | Confirmed::ByStamp => {
+                        self.revalidate(path, now, &cached.entry)
                     }
-                    *checked = self.generation;
+                    Confirmed::InDoubt => Some(self.read(path, now, cached.entry.held())),
+                };
+                if let Some(fresh) = fresh {
+                    cached.entry = fresh;
                 }
-                answer(entry)
+                cached.confirmed = Confirmed::In(self.generation);
+                answer(&cached.entry)
             }
             None => {
                 let entry = self.read(path, now, None);
                 let result = answer(&entry);
-                entries.insert(path.to_path_buf(), (entry, self.generation));
+                entries.insert(
+                    path.to_path_buf(),
+                    Cached {
+                        key: path_dedup_key(&lexically_normalize(path)),
+                        entry,
+                        confirmed: Confirmed::In(self.generation),
+                    },
+                );
                 result
             }
         }
@@ -349,19 +399,23 @@ impl<D: Disk> DiskCache<D> {
         }
     }
 
-    /// Forget what the disk held at every remembered spelling path-equal to
-    /// one of `paths`, so the next read re-reads it whatever its stamp says.
-    pub fn hint<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) {
-        let keys: std::collections::HashSet<PathKey> = paths
-            .into_iter()
-            .map(|path| path_dedup_key(&lexically_normalize(path)))
-            .collect();
-        if keys.is_empty() {
+    /// A watch event named `named`: put in doubt what the disk held at every
+    /// path that `named` matches ([`Named::may_move`]), so the next read of
+    /// each reads the file, even in the same generation and
+    /// whatever its stamp says. The next read of every other confirms it by
+    /// its stamp, in the same generation too: its file may be gone, or
+    /// another there.
+    pub fn hint(&self, named: &Named) {
+        if named.is_empty() {
             return;
         }
-        self.entries
-            .borrow_mut()
-            .retain(|spelling, _| !keys.contains(&path_dedup_key(&lexically_normalize(spelling))));
+        for cached in self.entries.borrow_mut().values_mut() {
+            if named.may_move(&cached.key, cached.entry.file()) {
+                cached.confirmed = Confirmed::InDoubt;
+            } else if let Confirmed::In(_) = cached.confirmed {
+                cached.confirmed = Confirmed::ByStamp;
+            }
+        }
     }
 
     /// Start a new generation at time `now`, with nothing observed yet. `now`
@@ -594,12 +648,11 @@ impl<D: Disk> Vfs<D> {
         self.disk.disk_text(path)
     }
 
-    /// Watch events named `paths`: forget what the disk held at each, so the
-    /// next read re-reads it whatever its stamp says. That covers a write the
-    /// stamp cannot see (see the module docs). Every remembered spelling that
-    /// is path-equal to one of `paths` is forgotten.
-    pub fn hint<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) {
-        self.disk.hint(paths);
+    /// A watch event named `named`: put in doubt what the disk held at every
+    /// path that `named` matches, so the next read re-reads it whatever its
+    /// stamp says ([`DiskCache::hint`]).
+    pub fn hint(&self, named: &Named) {
+        self.disk.hint(named);
     }
 
     /// Start a new generation at time `now`, with nothing observed yet. `now`

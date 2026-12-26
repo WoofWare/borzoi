@@ -158,6 +158,7 @@ crates/lsp/src/handlers/definition_availability.rs	pending	3
 crates/lsp/src/handlers/mod.rs	not-applicable	generates lists of short byte ranges with stand-in resolutions over texts of one-, two- and four-byte characters and `\r\n` pairs, for the sweep of which records some request cursor is served, held to the serving precedence asked at every cursor byte, and sets of short ranges over a few stand-in resolutions for the check that no two served answers share a range or nest within a resolution, held to the pairwise comparison; no name, path, value or F# source reaches it, and the records real source yields are the references sweep's to grade (crates/lsp/tests/all/references_served_target_exhaustive.rs)
 crates/lsp/src/handlers/semantic_tokens.rs	pending	3
 crates/lsp/src/handlers/workspace_diagnostic.rs	pending	3
+crates/lsp/src/named.rs	not-applicable	holds what a watch event's paths match to what they matched before, over a closed universe enumerated whole: six paths (a parent, a child, a case twin, a `..` spelling, each with and without a final separator), three identities, and every outcome of the look at one named path and three at each of two, so there is no generator to make hostile; it reads no file system, and the paths are matched as keys whose folding paths.rs draws the hostile names for
 crates/lsp/src/parses/tests.rs	pending	3
 crates/lsp/src/paths.rs	draws	path_dedup_key_names=name
 crates/lsp/src/position.rs	pending	3
