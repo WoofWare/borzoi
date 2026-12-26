@@ -24,9 +24,8 @@ impl<'a> Gen<'a> {
     fn only_rigid_typars_open(&mut self, scope: &Scope, ty: Ty) -> bool {
         let mut open = Vec::new();
         free_vars(self.solver.tys, ty, &mut open);
-        let rigid = scope.rigid_typars.clone();
         open.into_iter()
-            .all(|v| rigid.iter().any(|&r| self.solver.table.unioned(r, v)))
+            .all(|v| self.solver.table.is_declared_since(v, scope.mark))
     }
 
     /// Withhold the function `f_def` where the solved binding breaks a declared

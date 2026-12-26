@@ -17,13 +17,12 @@
 //! ended before the function's body reaches it. A second crosses the
 //! parameters of a lambda with the functions that take one ([`lambdas`]), a
 //! third the patterns that guard an expression with where they stand
-//! ([`guarded`]), and a fourth the forms with what encloses them
-//! ([`enclosed`]).
+//! ([`guarded`]), a fourth the forms with where a type variable the function
+//! declares is expected of them ([`declared`]), and a fifth the forms with what
+//! encloses them ([`enclosed`]).
 //!
-//! Not in it are a case applied to the wrong number of fields or to a field
-//! given by name, in which FCS checks nothing whatever is expected (#2084), and
-//! a form met with a type variable its function declares, which inference still
-//! lets it fix.
+//! Not in it is a case applied to the wrong number of fields or to a field
+//! given by name, in which FCS checks nothing whatever is expected (#2084).
 //!
 //! The ordinary suite runs the part of each in which any two settings that meet
 //! still do ([`covering`]). The whole of each is an ignored sweep, held to the
@@ -430,6 +429,68 @@ fn lambdas() -> Vec<Program> {
     programs
 }
 
+/// The head of a function that declares its type variables. FCS lets nothing
+/// fix one, or merge the two: it reports what would, there, and goes on with
+/// the variable as it was.
+const DECLARED_HEAD: &str =
+    "<'r, 's> (r: 'r) (k: 's) (g: 'r -> int) (h: 's -> 'r) (l: 'r * int) (b: bool) (c: bool)";
+
+/// Where a form, `{F}`, meets a declared variable, but for the first.
+const DECLARED_PLACES: [&str; 11] = [
+    "let v = {F}",
+    "let v = (if b then r else {F})",
+    "(if b then r else {F})",
+    "let v = both r ({F})",
+    "let v = both g ({F})",
+    "let v = both h ({F})",
+    "let v = both l ({F})",
+    "let v = g ({F})",
+    "let v = (if b then (r, 1) else ({F}, 1))",
+    "let v = hash (if b then r else {F})",
+    "let v = r ({F})",
+];
+
+/// What would fix a declared variable, or merge the two, did FCS let it.
+const FIXES: [&str; 11] = [
+    "(if b then r else 1)",
+    "(if b then r else (1, 2))",
+    "(if b then r else B)",
+    "(if b then r else mono)",
+    "(if b then r else k)",
+    "let v = both l (k, 1)",
+    "let v = g (1, 2)",
+    "let v = r 1",
+    "let ((), n) = (r, 1)",
+    "let v = (match r with () -> 1)",
+    "let v = (if r then 1 else 2)",
+];
+
+fn declared() -> Vec<Program> {
+    let mut programs = Vec::new();
+    let mut program = |settings: [usize; 3], line: &str, next: &str, must_publish| {
+        programs.push(Program {
+            text: format!("{DECLARED_HEAD} =\n    {line}\n    {next}\n"),
+            must_publish,
+            settings: settings.to_vec(),
+        });
+    };
+    for (j, form) in FORMS.iter().enumerate() {
+        for (k, inside) in INSIDES.into_iter().enumerate() {
+            let form_text = form.text.replace("{I}", inside);
+            for (i, place) in DECLARED_PLACES.into_iter().enumerate() {
+                let must_publish = i == 0 && form.must_publish(Expects::Nothing);
+                let line = place.replace("{F}", &form_text);
+                program([i, j, k], &line, "b", must_publish);
+            }
+            for (i, fix) in FIXES.into_iter().enumerate() {
+                let next = format!("(if b then r else {form_text})");
+                program([DECLARED_PLACES.len() + i, j, k], fix, &next, false);
+            }
+        }
+    }
+    programs
+}
+
 /// What a form stands inside, `{F}`: every kind of expression that has another
 /// in it, those inference walks and those it declines, and with each of the
 /// former something FCS gives up on beside the form or around it.
@@ -743,13 +804,16 @@ type Grid = fn() -> Vec<Program>;
 /// - `places`: the forms by where they stand.
 /// - `lambdas`: a lambda's parameters fit the type expected of it only
 ///   together, as a type variable in two places is one type.
+/// - `declared`: no form fits a type variable its function declares, before or
+///   after something that would have fixed it.
 /// - `guarded`: FCS drops a lambda, a `let` or a function whole for some
 ///   patterns, and goes on past others that are no less wrong.
 /// - `enclosed`: whatever a form stands inside, what is published from inside
 ///   it is what FCS has there, also where FCS gives up on something around it.
-const GRIDS: [(&str, Grid); 4] = [
+const GRIDS: [(&str, Grid); 5] = [
     ("places", grid),
     ("lambdas", lambdas),
+    ("declared", declared),
     ("guarded", guarded),
     ("enclosed", enclosed),
 ];

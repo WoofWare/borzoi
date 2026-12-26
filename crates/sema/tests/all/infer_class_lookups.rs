@@ -1,8 +1,9 @@
 //! What inference asks of its unification table costs work linear in the source.
 //!
 //! A question about one variable that is answered by scanning every variable of
-//! some kind the binding has made so far (the operands of conversions, say) is
-//! quadratic in the binding, and no answer shows it. So is one about the type expected of an
+//! some kind the binding has made so far (those standing for a subtype, the
+//! operands of conversions, the type variables it declares) is quadratic in the
+//! binding, and no answer shows it. So is one about the type expected of an
 //! expression that walks the whole type, where only its outermost was asked
 //! for, and many expressions meet one wide type. [`super::walk_cost_scaling`] holds whole
 //! walks to a bound, but only on macOS, and by a count too coarse for one
@@ -35,6 +36,7 @@ fn sources(n: usize) -> Vec<(&'static str, String)> {
         let (params, lines) = (repeat(n, params, " "), repeat(n, line, "\n"));
         format!("let f (b: bool) {params} =\n{lines}\n    b\n")
     };
+    let literals = repeat(n, "1", ", ");
     vec![
         (
             "a lambda whose parameters meet a variable each",
@@ -42,6 +44,23 @@ fn sources(n: usize) -> Vec<(&'static str, String)> {
                 "let wide (g: {} -> int) = 1\nlet f () = wide (fun ({}) -> 1)\n",
                 repeat(n, "'t#", " * "),
                 repeat(n, "(x#: int)", ", ")
+            ),
+        ),
+        (
+            "declared type variables, each its own parameter's",
+            format!(
+                "let f<{}> {} = ({literals})\n",
+                repeat(n, "'t#", ", "),
+                repeat(n, "(x#: 't#)", " ")
+            ),
+        ),
+        (
+            "declared type variables, each met by a form",
+            format!(
+                "let f<{}> (b: bool) {} =\n{}\n    b\n",
+                repeat(n, "'t#", ", "),
+                repeat(n, "(x#: 't#)", " "),
+                repeat(n, "    ignore (if b then x# else x#)", "\n")
             ),
         ),
         (
@@ -55,6 +74,10 @@ fn sources(n: usize) -> Vec<(&'static str, String)> {
         (
             "conversions, each with a form after it",
             function("p#", "    ignore (int p#, both (fun z -> 1) (fun z -> 1))"),
+        ),
+        (
+            "variables standing for a subtype",
+            function("", "    ignore (both takes takes)"),
         ),
     ]
 }

@@ -694,6 +694,9 @@ impl<'a> Gen<'a> {
                 .or_insert_with(|| self.solver.table.fresh());
         }
         scope.rigid_typars = declared.iter().map(|n| typars[n]).collect();
+        for &v in &scope.rigid_typars {
+            self.solver.table.mark_var(v, VarMark::Declared);
+        }
         Some(typars)
     }
 

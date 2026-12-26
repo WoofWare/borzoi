@@ -292,8 +292,9 @@
 //! access, a unification that fails with an open variable on one side
 //! ([`Incomplete::OpenUnifyFailure`]: FCS's error path is not atomic), a
 //! decision that would fix a loosened variable bounded by a type other than
-//! `obj` ([`Incomplete::BoundedFlex`]), and a constraint a unification leaves
-//! violated or undecided. A failure between two ground types does not end it:
+//! `obj` ([`Incomplete::BoundedFlex`]), a relation that would fix a type
+//! variable the binding declares ([`Scope::reject_rigid`]), and a constraint a
+//! unification leaves violated or undecided. A failure between two ground types does not end it:
 //! FCS binds nothing there either. A decision touching a tainted class, or a
 //! variable an earlier binding owns, declines: its sides are tainted and
 //! poisoned. Three invariants make reading the final table sound:
