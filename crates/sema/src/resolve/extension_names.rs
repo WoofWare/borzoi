@@ -288,6 +288,37 @@ pub(crate) struct Damage {
     pub(crate) opens: bool,
 }
 
+/// The extension members a file's own text may declare, wherever in the file
+/// and whether in scope at a use or not: the names it declares, every name
+/// when those cannot be read (an attributed abbreviation, a `#r`, a member it
+/// cannot name), the names its damaged text spells, and whether that text
+/// spells `open`. Scope-blind: an extension in a module the use cannot see
+/// still names its call, which only declines more.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct OwnExtensions {
+    pub(crate) names: ExtensionNames,
+    pub(crate) opens: bool,
+}
+
+impl OwnExtensions {
+    /// What the file `root` may declare, read with its parse's `recovery`.
+    pub(crate) fn of_file(root: &SyntaxNode, recovery: &SyntaxRecovery) -> OwnExtensions {
+        let mut names = file_extension_names(root, false, &|_, _| true);
+        let mut opens = false;
+        if let Some(damage) = damage(root, recovery) {
+            names.absorb(&damage.names);
+            opens = damage.opens;
+        }
+        OwnExtensions { names, opens }
+    }
+
+    /// Whether the file may declare an extension member named `name`, static
+    /// or not as `is_static` says.
+    pub(crate) fn may_have(&self, name: &str, is_static: bool) -> bool {
+        self.names.unknowable().is_some() || self.names.may_have(name, is_static)
+    }
+}
+
 /// The keywords without one of which text declares no member: every member
 /// (an augmentation's, a C#-style method, an interface's) is introduced by
 /// one of them, or sits in a type or object expression one of them opens.

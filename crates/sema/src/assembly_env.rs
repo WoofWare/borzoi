@@ -219,6 +219,53 @@ impl ExtensionView<'_> {
     pub(crate) fn extension_named_anywhere(self, name: &str, is_static: bool) -> bool {
         self.0.existence.extension_named_anywhere(name, is_static)
     }
+
+    /// Whether a static extension of `name` that is not a member of `owner`
+    /// itself may be in scope: [`Self::extension_named_in_scope`] for a
+    /// type-qualified call `owner.name`, where an extension declared inside
+    /// `owner` (a C#-style container's own static, an intrinsic augmentation)
+    /// is one of `owner`'s own members, which its own lookup counts.
+    pub(crate) fn static_extension_beside_in_scope(
+        self,
+        in_scope_namespaces: &[Vec<String>],
+        name: &str,
+        owner: EntityHandle,
+    ) -> bool {
+        let existence = &self.0.existence;
+        let owner_path = self.owner_path(owner);
+        let implicit = self.0.effective_implicit_open_namespace_paths();
+        let containers = || {
+            in_scope_namespaces
+                .iter()
+                .chain(&implicit)
+                .chain(existence.auto_open_bases())
+                .map(Vec::as_slice)
+        };
+        containers().any(|ns| existence.lends_extensions_through_an_abbreviation(ns))
+            || existence.extension_named_beside(containers(), name, true, Some(&owner_path))
+            || (existence.extensions_from_entities()
+                && self
+                    .0
+                    .extension_named_in_scope(in_scope_namespaces, name, true))
+    }
+
+    /// [`Self::extension_named_anywhere`] for a static of `name` that is not
+    /// a member of `owner` itself.
+    pub(crate) fn static_extension_beside_anywhere(self, name: &str, owner: EntityHandle) -> bool {
+        self.0
+            .existence
+            .extension_named_anywhere_beside(name, true, Some(&self.owner_path(owner)))
+    }
+
+    /// `owner`'s namespace followed by it and its enclosers, as the existence
+    /// index records the entity a member is declared in.
+    fn owner_path(self, owner: EntityHandle) -> Vec<String> {
+        let env = self.0;
+        let chain = env.enclosing_chain(owner);
+        let mut path = env.entity(chain[0]).namespace.clone();
+        path.extend(chain.iter().map(|&h| env.entity(h).name.clone()));
+        path
+    }
 }
 
 /// The accessor spellings an F# property or event compiles to.

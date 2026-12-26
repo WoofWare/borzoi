@@ -729,6 +729,26 @@ impl<'a> Resolver<'a> {
                 i += 1;
             } else {
                 match self.assemblies.static_lookup(parent, &names[i]) {
+                    // A type's own static, beside which an extension of the
+                    // name may be in scope: FCS's lookup in the type reaches
+                    // it too, and its overload resolution may pick it, so the
+                    // member defers as an occupied name does below. A field
+                    // is the one member no extension joins
+                    // (`static_overload_grid`: FCS binds the field beside an
+                    // extension method or property of its name, in scope or
+                    // not).
+                    StaticLookup::Resolved(idx)
+                        if !self.assemblies.is_authoritative_module(parent)
+                            && !matches!(
+                                self.assemblies.entity(parent).members[idx.index()],
+                                borzoi_assembly::Member::Field(_)
+                            )
+                            && self.static_extension_may_join(parent, &names[i]) =>
+                    {
+                        recs.push((src.fcs_range(), deferred));
+                        i += 1;
+                        break;
+                    }
                     StaticLookup::Resolved(idx) => {
                         let whole =
                             TextRange::new(segments[0].fcs_range().start(), src.fcs_range().end());
@@ -849,6 +869,37 @@ impl<'a> Resolver<'a> {
                 .collect(),
             owns_path: true,
         }
+    }
+
+    /// Whether a static extension member named `name` may be in scope here,
+    /// beside `parent`'s own static of the name (an extension declared inside
+    /// `parent` is one of its own members, and is not counted): one a
+    /// referenced assembly declares in a namespace in scope at this point of
+    /// the walk (the root, the file's namespaces and the namespaces the
+    /// `open`s so far bring), or that an `open` the walk could not enumerate
+    /// may bring, or one this file's own text may declare anywhere
+    /// ([`OwnExtensions`](super::extension_names::OwnExtensions)). An earlier
+    /// file's extensions are the project fold's to ask
+    /// ([`super::ResolvedFile::withdraw_statics_preceding_extensions`]).
+    fn static_extension_may_join(&self, parent: EntityHandle, name: &str) -> bool {
+        let own = &self.prescan.own_extensions;
+        if own.may_have(name, true) {
+            return true;
+        }
+        let view = self.assemblies.extension_view();
+        let unenumerated = own.opens
+            || self
+                .out
+                .unknowables
+                .contains(super::unknowables::Unknowable::UnenumeratedSurface);
+        if unenumerated && view.static_extension_beside_anywhere(name, parent) {
+            return true;
+        }
+        let in_scope: Vec<Vec<String>> = std::iter::once(Vec::new())
+            .chain(self.out.namespace_paths.iter().cloned())
+            .chain(self.out.open_extension_namespaces.iter().cloned())
+            .collect();
+        view.static_extension_beside_in_scope(&in_scope, name, parent)
     }
 
     /// A reading that **owns** the path but names no target in it: every

@@ -4985,6 +4985,47 @@ impl ResolvedFile {
         }
     }
 
+    /// Withdraw every committed static of a referenced **type** (not a
+    /// module), but a field, whose name an earlier file may declare an
+    /// extension of (`preceding`, the project fold's union of their
+    /// [`Self::extension_names`]): FCS's lookup in the type reaches an
+    /// extension in scope beside the type's own static. Scope-blind: an
+    /// extension the use cannot see still withdraws, which only declines
+    /// more.
+    pub(crate) fn withdraw_statics_preceding_extensions(
+        &mut self,
+        assemblies: &AssemblyEnv,
+        preceding: &ExtensionNames,
+    ) {
+        let withdrawn: Vec<TextRange> = self
+            .resolutions
+            .iter()
+            .filter_map(|(&range, &res)| {
+                let Resolution::Member { parent, idx } = res else {
+                    return None;
+                };
+                if assemblies.is_authoritative_module(parent) {
+                    return None;
+                }
+                let member = &assemblies.entity(parent).members[idx.index()];
+                // A field is the one member no extension joins.
+                let is_static = match member {
+                    borzoi_assembly::Member::Method(m) => m.is_static,
+                    borzoi_assembly::Member::Field(_) => false,
+                    borzoi_assembly::Member::Property(p) => p.is_static,
+                    borzoi_assembly::Member::Event(e) => e.is_static,
+                };
+                let name = crate::assembly_env::member_name(member);
+                (is_static && (preceding.unknowable().is_some() || preceding.may_have(name, true)))
+                    .then_some(range)
+            })
+            .collect();
+        for range in withdrawn {
+            self.resolutions
+                .insert(range, Resolution::Deferred(DeferredReason::QualifiedAccess));
+        }
+    }
+
     /// The resolution recorded at `range`, if any occurrence was resolved
     /// there. A binder's own defining range resolves to itself, so this answers
     /// go-to-definition for both references and definitions.

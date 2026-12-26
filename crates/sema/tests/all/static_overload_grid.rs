@@ -1,8 +1,7 @@
-//! **Static overloads from a base class** (#2114): a type-qualified path
+//! **Static overloads from elsewhere** (#2114): a type-qualified path
 //! `T.Tail` names the type's own static `Tail`, but F#'s lookup of `Tail` in
-//! `T` also reaches its bases' members of the name, and its overload
-//! resolution may pick one of them. (It reaches the static extensions of `T`
-//! in scope too, which this grid does not plant.)
+//! `T` also reaches its bases' members of the name and the static extensions
+//! of `T` in scope, and its overload resolution may pick one of them.
 //!
 //! [`crate::common::static_overload_corpus`] plants a chain per cell — C# or
 //! F#, the other member one or two levels up, a method, property or field of
@@ -10,12 +9,14 @@
 //! signature, of the same one, of none or of two arguments), property
 //! (plain or indexed) or field, at each accessibility; a level between that
 //! declares the name, of each kind, hiding the base's method or not; each
-//! combination of the type's own and the base's property accessors; and
-//! signatures that differ only in a unit of measure — and calls `Tail` from a
-//! top-level module and from a class deriving from the cell's type, with the
-//! derived method's argument and, where another method of the name takes
-//! another, with that one's, and reads and writes a property whose
-//! accessors vary.
+//! combination of the type's own and the base's property accessors;
+//! signatures that differ only in a unit of measure; and a static method,
+//! property, field or event beside an extension method or property of the
+//! name, opened or not, and an extension method of the name at each place
+//! F# looks for one ([`static_overload_corpus::PlaceCell`]) — and calls `Tail` from a top-level module and from a
+//! class deriving from the cell's type, with the derived method's argument
+//! and, where another method of the name takes another, with that one's, and
+//! reads and writes a property whose accessors vary.
 //!
 //! Each call is held to FCS, **certain-implies-exact**, on both surfaces the
 //! LSP answers a member from: the resolver's record over the whole path, and
@@ -31,7 +32,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::common::corpus_manifest::{check_manifest, regenerate};
-use crate::common::static_overload_corpus::{self, Call, TAIL};
+use crate::common::static_overload_corpus::{self, Call};
 use crate::common::{
     ensure_fsharp_core_dll, ensure_static_overload_corpus_built, ensure_system_runtime_dll,
     fixture_file, invoke_fcs_dump_with_refs, oracle_binders, parse_fcs_types_with_errors,
@@ -56,14 +57,14 @@ fn span(start: usize, end: usize) -> TextRange {
 }
 
 /// The compiled name of the type a member is declared in, without its
-/// generic arity suffix. Every member a probe names is a `Tail`, and a level
-/// declares at most one, so the member is the one its type declares.
-fn declaring(env: &AssemblyEnv, res: Option<Resolution>) -> Option<String> {
+/// generic arity suffix. Every member a call names is its `member`, and a
+/// level declares at most one, so the member is the one its type declares.
+fn declaring(env: &AssemblyEnv, member: &str, res: Option<Resolution>) -> Option<String> {
     match res {
         Some(Resolution::Member { parent, idx }) => {
             assert_eq!(
                 env.member_display_name(parent, idx),
-                TAIL,
+                member,
                 "the member of {} named by a probe",
                 env.entity(parent).name
             );
@@ -95,8 +96,12 @@ fn a_static_commits_only_where_fcs_binds_it() {
     let mut fcs_bound = 0usize;
     let mut binder_failures: Vec<String> = Vec::new();
     let mut errors_seen = 0usize;
-    {
-        let (src, calls) = static_overload_corpus::probe_source(&cells);
+    let places = static_overload_corpus::place_cells();
+    let probes = [false, true]
+        .into_iter()
+        .map(|open_ext| static_overload_corpus::probe_source(&cells, open_ext))
+        .chain(places.iter().map(|cell| cell.probe_source()));
+    for (src, calls) in probes {
         let parsed = parse(&src);
         assert!(
             parsed.errors.is_empty(),
@@ -136,7 +141,7 @@ fn a_static_commits_only_where_fcs_binds_it() {
                 .iter()
                 .filter(|u| {
                     !u.is_from_definition
-                        && u.name == TAIL
+                        && u.name == call.member
                         && u.end == path_end
                         && u.start >= path_start
                 })
@@ -155,13 +160,18 @@ fn a_static_commits_only_where_fcs_binds_it() {
             let surfaces = [
                 (
                     "resolve",
-                    declaring(&env, resolved.resolution_at(span(path_start, path_end))),
+                    declaring(
+                        &env,
+                        call.member,
+                        resolved.resolution_at(span(path_start, path_end)),
+                    ),
                 ),
                 (
                     "infer",
                     declaring(
                         &env,
-                        inferred.member_resolution_at(span(path_end - TAIL.len(), path_end)),
+                        call.member,
+                        inferred.member_resolution_at(span(path_end - call.member.len(), path_end)),
                     ),
                 ),
             ];

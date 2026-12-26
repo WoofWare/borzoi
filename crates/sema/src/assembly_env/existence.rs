@@ -327,10 +327,29 @@ impl ExistenceSet {
         name: &str,
         is_static: bool,
     ) -> bool {
+        self.extension_named_beside(containers, name, is_static, None)
+    }
+
+    /// [`Self::extension_named`], not counting a member declared in the
+    /// entity at `owner` (its namespace followed by it and its enclosers), if
+    /// given: an extension declared inside a type is one of that type's own
+    /// members, which its own lookup already counts.
+    pub(crate) fn extension_named_beside<'c>(
+        &self,
+        containers: impl IntoIterator<Item = &'c [String]>,
+        name: &str,
+        is_static: bool,
+        owner: Option<&[String]>,
+    ) -> bool {
         if self.unknowable {
             return true;
         }
-        let sites = self.sites(name, is_static);
+        let owner = owner.map(canonical_path);
+        let sites: Vec<&ExtensionSite> = self
+            .sites(name, is_static)
+            .into_iter()
+            .filter(|site| owner.as_ref() != Some(&site.container))
+            .collect();
         if sites.is_empty() {
             return false;
         }
@@ -371,10 +390,25 @@ impl ExistenceSet {
     /// `[<Extension>]` or `[<AutoOpen>]` (whose target the index does not
     /// record), may hold every name.
     pub(crate) fn extension_named_anywhere(&self, name: &str, is_static: bool) -> bool {
+        self.extension_named_anywhere_beside(name, is_static, None)
+    }
+
+    /// [`Self::extension_named_anywhere`], not counting a member declared in
+    /// the entity at `owner` ([`Self::extension_named_beside`]).
+    pub(crate) fn extension_named_anywhere_beside(
+        &self,
+        name: &str,
+        is_static: bool,
+        owner: Option<&[String]>,
+    ) -> bool {
+        let owner = owner.map(canonical_path);
         self.unknowable
             || self.synthetic
             || !self.abbreviation_lenders.is_empty()
-            || !self.sites(name, is_static).is_empty()
+            || self
+                .sites(name, is_static)
+                .into_iter()
+                .any(|site| owner.as_ref() != Some(&site.container))
     }
 
     /// Whether the container at `namespace` (a namespace, or a module's path)

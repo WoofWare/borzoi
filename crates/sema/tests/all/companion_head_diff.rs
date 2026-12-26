@@ -185,19 +185,18 @@ const MODULE_TAIL_FOR_TYPE: &str = "the segment above took the companion module 
 const HAZARD_LEAF_BELOW_MODULE: &str = "the segment above committed the companion module, which lacks the leaf the type's base \
      class or an extension of it supplies (#1336)";
 
-/// A [`companion_corpus::Hazard::Extension`] cell's leaf: the type declares `Tail (arg : int)`,
-/// an extension in scope `Tail (arg : string)`, and the probe passes a
-/// string. FCS's overload resolution takes the extension; the walk commits
-/// the type's own member without reading the extensions in scope.
-const EXTENSION_OVERLOAD: &str = "a static member path commits the type's own member without the static extensions in scope, \
-     one of which FCS's overload resolution selects";
-
 /// A [`companion_corpus::Hazard::Inherited`] cell's leaf where the type's
 /// own static `Tail (int)` is not the whole overload set: its base declares a
 /// method of the name, which FCS's overload resolution may pick, so the walk
 /// declines (#2114).
 const BASE_OVERLOAD: &str = "the type's own static is not the whole overload set (a base class's method of the name may \
      be picked), so the walk declines (#2114)";
+
+/// A [`companion_corpus::Hazard::Extension`] cell's leaf: an extension of
+/// the type's static's name is in scope (the probe opens its namespace), and
+/// FCS's overload resolution may pick it, so the walk declines (#2114).
+const EXTENSION_IN_SCOPE: &str = "an extension of the type's static's name is in scope beside it, and FCS's overload \
+     resolution may pick it, so the walk declines (#2114)";
 
 /// The cells where FCS resolves and we decline to name a target, each with the
 /// modelling reason. Keyed `"<plant>/<site>"`.
@@ -485,6 +484,23 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("CT0TSQX_h/leaf", BASE_OVERLOAD),
     ("CT1TSEX_h/leaf", BASE_OVERLOAD),
     ("CT1TSQX_h/leaf", BASE_OVERLOAD),
+    ("CB0BSMX_x/leaf", EXTENSION_IN_SCOPE),
+    ("CB0TSEX_x/leaf", EXTENSION_IN_SCOPE),
+    ("CB0TSMX_x/leaf", EXTENSION_IN_SCOPE),
+    ("CB0TSQX_x/leaf", EXTENSION_IN_SCOPE),
+    ("CB0iBSMX_x/leaf", EXTENSION_IN_SCOPE),
+    ("CB0iTSEX_x/leaf", EXTENSION_IN_SCOPE),
+    ("CB0iTSMX_x/leaf", EXTENSION_IN_SCOPE),
+    ("CB0iTSQX_x/leaf", EXTENSION_IN_SCOPE),
+    ("CB1TSEX_x/leaf", EXTENSION_IN_SCOPE),
+    ("CB1TSQX_x/leaf", EXTENSION_IN_SCOPE),
+    ("CB1eTSEX_x/leaf", EXTENSION_IN_SCOPE),
+    ("CB1eTSQX_x/leaf", EXTENSION_IN_SCOPE),
+    ("CT0TSEX_x/leaf", EXTENSION_IN_SCOPE),
+    ("CT0TSMX_x/leaf", EXTENSION_IN_SCOPE),
+    ("CT0TSQX_x/leaf", EXTENSION_IN_SCOPE),
+    ("CT1TSEX_x/leaf", EXTENSION_IN_SCOPE),
+    ("CT1TSQX_x/leaf", EXTENSION_IN_SCOPE),
 ];
 
 /// The cells where we name the **wrong** target, each with the defect it is a
@@ -610,23 +626,6 @@ const KNOWN_WRONG_TARGETS: &[(&str, &str)] = &[
     ("CB1eBSMX_h/leaf", MODULE_TAIL_FOR_TYPE),
     ("CB1eMCMX_h/leaf", MODULE_TAIL_FOR_TYPE),
     ("CB1eMSMX_h/leaf", MODULE_TAIL_FOR_TYPE),
-    ("CB0BSMX_x/leaf", EXTENSION_OVERLOAD),
-    ("CB0TSEX_x/leaf", EXTENSION_OVERLOAD),
-    ("CB0TSMX_x/leaf", EXTENSION_OVERLOAD),
-    ("CB0TSQX_x/leaf", EXTENSION_OVERLOAD),
-    ("CB0iBSMX_x/leaf", EXTENSION_OVERLOAD),
-    ("CB0iTSEX_x/leaf", EXTENSION_OVERLOAD),
-    ("CB0iTSMX_x/leaf", EXTENSION_OVERLOAD),
-    ("CB0iTSQX_x/leaf", EXTENSION_OVERLOAD),
-    ("CB1TSEX_x/leaf", EXTENSION_OVERLOAD),
-    ("CB1TSQX_x/leaf", EXTENSION_OVERLOAD),
-    ("CB1eTSEX_x/leaf", EXTENSION_OVERLOAD),
-    ("CB1eTSQX_x/leaf", EXTENSION_OVERLOAD),
-    ("CT0TSEX_x/leaf", EXTENSION_OVERLOAD),
-    ("CT0TSMX_x/leaf", EXTENSION_OVERLOAD),
-    ("CT0TSQX_x/leaf", EXTENSION_OVERLOAD),
-    ("CT1TSEX_x/leaf", EXTENSION_OVERLOAD),
-    ("CT1TSQX_x/leaf", EXTENSION_OVERLOAD),
 ];
 
 /// A symbol, as both sides report it. Two targets name the same symbol only

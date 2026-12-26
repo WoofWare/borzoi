@@ -16,12 +16,19 @@
 //!   instance property, an instance property indexed by an `int` (and in F#
 //!   a static one), or (C# only) a static or instance field;
 //! - the base member's **accessibility** ([`Access`]): public, protected (C#
-//!   only), internal or private.
+//!   only), internal or private;
+//! - (with no base member) an F# static **extension** of the type's name
+//!   ([`Ext`]): a method `Tail (string)` or a property, in an
+//!   `[<AutoOpen>]` module of [`EXT_NS`] that the probe opens or does not,
+//!   beside a derived static method, property or event (an F# type) or field
+//!   (a C# one, which the F# fixture references).
 //!
 //! Beside the class chains, [`KindCell`]s put each other kind of type before
 //! the dot: interfaces with no parent, one, two or a parent's parent, a class
 //! or struct implementing an interface, a struct, an enum, an F# record,
 //! union, exception and abbreviation, and generic types at an instantiation.
+//! [`PlaceCell`]s put a static extension at each place F# looks for one, each
+//! probed from a file of its own.
 //!
 //! Each cell is probed from two **sites** ([`Site`]): a top-level module,
 //! and a class deriving from `D<key>`, where a protected member is
@@ -34,6 +41,8 @@ use std::fmt::Write as _;
 /// The namespace each fixture's types live in.
 pub const CS_NS: &str = "StaticOverload.Cs";
 pub const FS_NS: &str = "StaticOverload.Fs";
+/// The namespace of the F# fixture's extension modules.
+pub const EXT_NS: &str = "StaticOverload.Ext";
 /// The F# fixture's assembly name.
 pub const FS_ASM: &str = "StaticOverloadFs";
 /// The C# fixture's assembly name.
@@ -55,8 +64,45 @@ pub enum Own {
     Method,
     /// `static Tail : int`.
     Property,
-    /// A public static field `Tail : int` (C# only).
+    /// A public static field `Tail : int` (in F#, only beside an extension).
     Field,
+    /// A public static event `Tail` (F# only, beside an extension).
+    Event,
+}
+
+/// An F# static extension of the cell's type named `Tail`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ext {
+    None,
+    /// `static member Tail (arg : string)`, in a module the probe opens
+    /// (`opened`) or does not.
+    Method {
+        opened: bool,
+    },
+    /// `static member Tail with get () = "ext"`, likewise.
+    Property {
+        opened: bool,
+    },
+}
+
+impl Ext {
+    fn tag(self) -> &'static str {
+        match self {
+            Ext::None => "",
+            Ext::Method { opened: true } => "_xmo",
+            Ext::Method { opened: false } => "_xmu",
+            Ext::Property { opened: true } => "_xpo",
+            Ext::Property { opened: false } => "_xpu",
+        }
+    }
+
+    /// Whether the probe opens the extension's module.
+    pub fn opened(self) -> bool {
+        matches!(
+            self,
+            Ext::Method { opened: true } | Ext::Property { opened: true }
+        )
+    }
 }
 
 /// A method parameter list.
@@ -261,6 +307,7 @@ pub struct Cell {
     pub accessors: Option<(Accessors, Accessors)>,
     /// The type's own method's parameter list.
     pub own_params: Params,
+    pub ext: Ext,
 }
 
 impl Cell {
@@ -270,16 +317,18 @@ impl Cell {
             Own::Method => "m",
             Own::Property => "p",
             Own::Field => "f",
+            Own::Event => "e",
         };
         let mut key = format!(
-            "{}{}{own}_{}_{}",
+            "{}{}{own}_{}_{}{}",
             match self.lang {
                 Lang::Cs => "C",
                 Lang::Fs => "F",
             },
             self.depth,
             self.base.tag(),
-            self.access.tag()
+            self.access.tag(),
+            self.ext.tag()
         );
         if self.middle != BaseMember::None {
             key.push_str(&format!("_m{}", self.middle.tag()));
@@ -319,7 +368,7 @@ impl Cell {
     pub fn calls(&self) -> Vec<&'static str> {
         match self.own {
             Own::Property if self.accessors.is_some() => vec!["", WRITE],
-            Own::Property | Own::Field => vec![""],
+            Own::Property | Own::Field | Own::Event => vec![""],
             Own::Method => {
                 let mut out = vec![self.own_params.argument()];
                 for other in [self.base, self.middle] {
@@ -328,6 +377,9 @@ impl Cell {
                     {
                         out.push(p.argument());
                     }
+                }
+                if matches!(self.ext, Ext::Method { .. }) {
+                    out.push(Params::Str.argument());
                 }
                 out
             }
@@ -404,6 +456,7 @@ impl Cell {
             }
             (Own::Property, None) => "    public static new int Tail => 1;\n".to_string(),
             (Own::Field, _) => "    public static new int Tail = 1;\n".to_string(),
+            (Own::Event, _) => unreachable!("C# cells plant no event"),
         };
         writeln!(out, "public class {derived} : {parent}\n{{\n{own}}}").unwrap();
     }
@@ -450,9 +503,30 @@ impl Cell {
             }
             Own::Method => format!("    static member Tail {} = 0\n", self.own_params.fs()),
             Own::Property => "    static member Tail = 1\n".to_string(),
-            Own::Field => unreachable!("F# cells plant no field"),
+            Own::Field => unreachable!("F# declares no public static field"),
+            Own::Event => {
+                "    static let tail = Event<int>()\n    [<CLIEvent>]\n    static member Tail = tail.Publish\n"
+                    .to_string()
+            }
         };
         writeln!(out, "type {derived}() =\n    inherit {parent}()\n{own}").unwrap();
+    }
+
+    /// The `[<AutoOpen>]` module, in [`EXT_NS`], that extends the cell's type.
+    fn fs_extension(&self, out: &mut String) {
+        let member = match self.ext {
+            Ext::None => return,
+            Ext::Method { .. } => "static member Tail (arg : string) = \"ext\"",
+            Ext::Property { .. } => "static member Tail with get () = \"ext\"",
+        };
+        writeln!(
+            out,
+            "[<AutoOpen>]\nmodule X{} =\n    type {}.{} with\n        {member}\n",
+            self.key(),
+            self.namespace(),
+            self.derived()
+        )
+        .unwrap();
     }
 }
 
@@ -507,6 +581,7 @@ pub fn corpus() -> Vec<Cell> {
                             middle: BaseMember::None,
                             accessors: None,
                             own_params: Params::Int,
+                            ext: Ext::None,
                         });
                     }
                 }
@@ -522,6 +597,7 @@ pub fn corpus() -> Vec<Cell> {
         middle: BaseMember::None,
         accessors: None,
         own_params: Params::Int,
+        ext: Ext::None,
     };
     // A level between that declares the name, of each kind, hiding the
     // base's method by signature or not: FCS merges methods only down to a
@@ -569,6 +645,24 @@ pub fn corpus() -> Vec<Cell> {
             });
         }
     }
+    // Beside an F# extension: the type directly on its base, which declares
+    // nothing of the name, written in F# but for a field, which F# cannot
+    // declare public and the F# fixture's extension reaches in the C# one.
+    for own in [Own::Method, Own::Property, Own::Field, Own::Event] {
+        for opened in [true, false] {
+            for ext in [Ext::Method { opened }, Ext::Property { opened }] {
+                let lang = if own == Own::Field {
+                    Lang::Cs
+                } else {
+                    Lang::Fs
+                };
+                out.push(Cell {
+                    ext,
+                    ..plain(lang, 1, own, BaseMember::None)
+                });
+            }
+        }
+    }
     out
 }
 
@@ -582,6 +676,10 @@ pub fn cs_source(cells: &[Cell]) -> String {
         out.push_str(cell.decls);
         out.push('\n');
     }
+    for cell in place_cells() {
+        out.push_str(cell.cs_decls);
+        out.push('\n');
+    }
     out
 }
 
@@ -593,16 +691,26 @@ pub fn fs_source(cells: &[Cell]) -> String {
     }
     for cell in kind_cells().iter().filter(|c| c.lang == Lang::Fs) {
         out.push_str(cell.decls);
+        out.push('\n');
+    }
+    write!(out, "namespace {EXT_NS}\n\n").unwrap();
+    for cell in cells {
+        cell.fs_extension(&mut out);
+    }
+    for cell in place_cells() {
+        out.push_str(cell.fs_decls);
     }
     out
 }
 
-/// One probed call: the line it sits on in [`probe_source`]'s output, and
-/// the span of its path, `<namespace>.D<key>.Tail`.
+/// One probed call: the line it sits on in its probe's source, and the span
+/// of its path, `<namespace>.D<key>.Tail`.
 #[derive(Clone, Debug)]
 pub struct Call {
     pub key: String,
     pub site: Site,
+    /// The member the path ends in: [`TAIL`], or a [`PlaceCell`]'s own name.
+    pub member: &'static str,
     /// The argument list written after the path, empty for a read.
     pub argument: &'static str,
     /// 1-based.
@@ -622,12 +730,21 @@ impl Call {
     }
 }
 
-/// The probe of every cell, from both sites, each call on a line of its own.
-pub fn probe_source(cells: &[Cell]) -> (String, Vec<Call>) {
+/// A probe of the cells, from both sites, each call on a line of its own:
+/// with `open_ext`, the cells whose extension the probe opens, under
+/// `open EXT_NS`, and without it every other cell, so each call is probed
+/// once.
+pub fn probe_source(cells: &[Cell], open_ext: bool) -> (String, Vec<Call>) {
     let mut src = String::from("module Probe\n\n");
+    if open_ext {
+        writeln!(src, "open {EXT_NS}\n").unwrap();
+    }
     let mut calls = Vec::new();
     let line_of = |src: &str| u32::try_from(src.matches('\n').count() + 1).unwrap();
     for cell in cells {
+        if cell.ext.opened() != open_ext {
+            continue;
+        }
         let path = format!("{}.{}.{TAIL}", cell.namespace(), cell.derived());
         for site in Site::ALL {
             let indent = match site {
@@ -661,6 +778,7 @@ pub fn probe_source(cells: &[Cell]) -> (String, Vec<Call>) {
                 calls.push(Call {
                     key: cell.key(),
                     site,
+                    member: TAIL,
                     argument,
                     line,
                     path_start,
@@ -670,7 +788,9 @@ pub fn probe_source(cells: &[Cell]) -> (String, Vec<Call>) {
             src.push('\n');
         }
     }
-    for cell in kind_cells() {
+    // The kind cells have no extensions of their own, so they are probed
+    // once, in the file that opens none.
+    for cell in kind_cells().into_iter().filter(|_| !open_ext) {
         writeln!(src, "module Out{} =", cell.key).unwrap();
         let path = format!("{}.{}.{TAIL}", cell.namespace(), cell.head);
         for (i, &argument) in cell.calls.iter().enumerate() {
@@ -683,6 +803,7 @@ pub fn probe_source(cells: &[Cell]) -> (String, Vec<Call>) {
             calls.push(Call {
                 key: cell.key.to_string(),
                 site: Site::Outside,
+                member: TAIL,
                 argument,
                 line,
                 path_start,
@@ -975,6 +1096,153 @@ pub fn kind_cells() -> Vec<KindCell> {
             "type KFGgm<'T>() =\n    static member Tail (a : int) = a\n\n",
             "KFGgm<int>",
             M,
+        ),
+    ]
+}
+
+/// A cell for one **place F# looks for a static extension** of a type's own
+/// static `Tail (int)`: a C# type `P<key>` in [`CS_NS`], an extension
+/// `Tail (string)` declared at the place, and a probe file of its own whose
+/// header reaches that place, or deliberately does not. The places: a module
+/// the probe opens by name, a module it does not open in a namespace it
+/// opens, an `[<AutoOpen>]` module of the namespace enclosing the probe, a
+/// module an assembly-level `[<AutoOpen>]` names, a C#-style extension
+/// method (instance-shaped, which a type-qualified call never reaches), a
+/// C# 14 static extension block, and an augmentation in the probe file
+/// itself, in scope and out of it. An augmentation in an earlier project
+/// file is `augmentation_head_grid`'s.
+#[derive(Clone, Debug)]
+pub struct PlaceCell {
+    pub key: &'static str,
+    /// The member's name: [`TAIL`], but for a place in scope in every probe,
+    /// whose extension would otherwise be one of every `Tail`'s (the gate
+    /// asks by name, whatever type an extension extends).
+    pub member: &'static str,
+    /// The C# type and, for a C# extension, its container, in [`CS_NS`].
+    pub cs_decls: &'static str,
+    /// The F# fixture's declarations, each starting a `namespace` of its own.
+    pub fs_decls: &'static str,
+    /// The probe file's text before its calls: its header and `open`s, and
+    /// any declaration of its own.
+    pub header: &'static str,
+}
+
+impl PlaceCell {
+    /// The probe of this cell: `header`, then a module calling
+    /// `StaticOverload.Cs.P<key>.<member>` with `(1)` and `("abc")`.
+    pub fn probe_source(&self) -> (String, Vec<Call>) {
+        let mut src = self.header.to_string();
+        let mut calls = Vec::new();
+        writeln!(src, "module Out{} =", self.key).unwrap();
+        let path = format!("{CS_NS}.P{}.{}", self.key, self.member);
+        for (i, argument) in ["(1)", "(\"abc\")"].into_iter().enumerate() {
+            write!(src, "    let call{i} = ").unwrap();
+            let line = u32::try_from(src.matches('\n').count() + 1).unwrap();
+            let path_start = src.len();
+            src.push_str(&path);
+            let path_end = src.len();
+            writeln!(src, "{argument}").unwrap();
+            calls.push(Call {
+                key: self.key.to_string(),
+                site: Site::Outside,
+                member: self.member,
+                argument,
+                line,
+                path_start,
+                path_end,
+            });
+        }
+        (src, calls)
+    }
+}
+
+/// Every [`PlaceCell`].
+pub fn place_cells() -> Vec<PlaceCell> {
+    let cell = |key, cs_decls, fs_decls, header| PlaceCell {
+        key,
+        member: TAIL,
+        cs_decls,
+        fs_decls,
+        header,
+    };
+    vec![
+        // A module the probe opens by name.
+        cell(
+            "mod",
+            "public class Pmod { public static int Tail(int a) => a; }\n",
+            "namespace StaticOverload.Place\n\n\
+             module XPmod =\n    type StaticOverload.Cs.Pmod with\n        \
+             static member Tail (arg : string) = \"ext\"\n\n",
+            "module ProbePmod\n\nopen StaticOverload.Place.XPmod\n\n",
+        ),
+        // The same shape, its module not opened, in a namespace the probe
+        // opens.
+        cell(
+            "modu",
+            "public class Pmodu { public static int Tail(int a) => a; }\n",
+            "namespace StaticOverload.Place\n\n\
+             module XPmodu =\n    type StaticOverload.Cs.Pmodu with\n        \
+             static member Tail (arg : string) = \"ext\"\n\n",
+            "module ProbePmodu\n\nopen StaticOverload.Place\n\n",
+        ),
+        // An `[<AutoOpen>]` module of the namespace enclosing the probe.
+        cell(
+            "ns",
+            "public class Pns { public static int Tail(int a) => a; }\n",
+            "namespace StaticOverload.PlaceNs\n\n\
+             [<AutoOpen>]\nmodule XPns =\n    type StaticOverload.Cs.Pns with\n        \
+             static member Tail (arg : string) = \"ext\"\n\n",
+            "module StaticOverload.PlaceNs.ProbePns\n\n",
+        ),
+        // A module an assembly-level `[<AutoOpen>]` names, in scope in every
+        // probe: its member is `Tip`.
+        PlaceCell {
+            member: "Tip",
+            ..cell(
+                "asm",
+                "public class Pasm { public static int Tip(int a) => a; }\n",
+                "namespace StaticOverload.PlaceAsm\n\n\
+                 module XPasm =\n    type StaticOverload.Cs.Pasm with\n        \
+                 static member Tip (arg : string) = \"ext\"\n\n\
+                 module AsmAutoOpen =\n    \
+                 [<assembly: AutoOpen(\"StaticOverload.PlaceAsm.XPasm\")>]\n    do ()\n\n",
+                "module ProbePasm\n\n",
+            )
+        },
+        // A C#-style extension method of the name, in a namespace the probe
+        // opens.
+        cell(
+            "cs",
+            "public class Pcs { public static int Tail(int a) => a; }\n\
+             public static class PcsExt { public static int Tail(this Pcs p, string a) => 0; }\n",
+            "",
+            "module ProbePcs\n\nopen StaticOverload.Cs\n\n",
+        ),
+        // A C# 14 static extension block, in a namespace the probe opens.
+        cell(
+            "cs14",
+            "public class Pcs14 { public static int Tail(int a) => a; }\n\
+             public static class Pcs14Ext { extension(Pcs14) { public static int Tail(string a) => 0; } }\n",
+            "",
+            "module ProbePcs14\n\nopen StaticOverload.Cs\n\n",
+        ),
+        // An augmentation in the probe file, in scope at the calls.
+        cell(
+            "own",
+            "public class Pown { public static int Tail(int a) => a; }\n",
+            "",
+            "module ProbePown\n\n\
+             [<AutoOpen>]\nmodule XPown =\n    type StaticOverload.Cs.Pown with\n        \
+             static member Tail (arg : string) = \"ext\"\n\n",
+        ),
+        // An augmentation in the probe file, in a module the calls cannot see.
+        cell(
+            "ownu",
+            "public class Pownu { public static int Tail(int a) => a; }\n",
+            "",
+            "module ProbePownu\n\n\
+             module XPownu =\n    type StaticOverload.Cs.Pownu with\n        \
+             static member Tail (arg : string) = \"ext\"\n\n",
         ),
     ]
 }

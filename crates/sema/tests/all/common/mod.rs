@@ -3397,6 +3397,41 @@ pub fn ensure_companion_corpus_built() -> &'static Path {
         .as_path()
 }
 
+/// [`borzoi_sema::resolve_project`] over files whose parse the caller has
+/// already asserted reported **no error**, so their recovery is the empty
+/// report rather than [`SyntaxRecovery::Unretained`]: what the LSP's fold hands
+/// sema for a clean file. `resolve_project` cannot see a parse and treats every
+/// file as possibly recovered, which leaves unknown what a damaged file might
+/// declare (an extension member among them) and declines what that could
+/// touch. Calling this with a file that did not parse cleanly claims a clean
+/// parse that is not there.
+pub fn resolve_clean_project(
+    files: &[borzoi_cst::syntax::ImplFile],
+    env: &borzoi_sema::AssemblyEnv,
+) -> borzoi_sema::ResolvedProject {
+    let sources: Vec<borzoi_sema::SourceFile> = files
+        .iter()
+        .cloned()
+        .map(borzoi_sema::SourceFile::Impl)
+        .collect();
+    let paths: Vec<PathBuf> = (0..files.len())
+        .map(|i| PathBuf::from(format!("File{i}.fs")))
+        .collect();
+    let qnofs = borzoi_sema::qualified_names(&sources, &paths);
+    let project: Vec<borzoi_sema::ProjectFile> = sources
+        .into_iter()
+        .zip(qnofs)
+        .map(|(file, qnof)| {
+            borzoi_sema::ProjectFile::new(
+                file,
+                qnof,
+                borzoi_sema::SyntaxRecovery::Reported(std::sync::Arc::from([])),
+            )
+        })
+        .collect();
+    borzoi_sema::resolve_project_files(&project, env)
+}
+
 /// Build the **static-overload** corpus (`tests/fixtures/static_overload_cs`
 /// and `tests/fixtures/static_overload_fs`) once per test binary and return
 /// both `.dll` paths, C# first. Neither `Generated.*` is checked in: both are

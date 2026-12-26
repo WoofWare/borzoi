@@ -59,6 +59,14 @@ C1f_ix_pub in read | fcs DC1f_ix_pub | resolve commit | infer decline
 C1f_ix_pub out read | fcs DC1f_ix_pub | resolve commit | infer decline
 C1f_n_pub in read | fcs DC1f_n_pub | resolve commit | infer decline
 C1f_n_pub out read | fcs DC1f_n_pub | resolve commit | infer decline
+C1f_n_pub_xmo in read | fcs DC1f_n_pub_xmo | resolve commit | infer decline
+C1f_n_pub_xmo out read | fcs DC1f_n_pub_xmo | resolve commit | infer decline
+C1f_n_pub_xmu in read | fcs DC1f_n_pub_xmu | resolve commit | infer decline
+C1f_n_pub_xmu out read | fcs DC1f_n_pub_xmu | resolve commit | infer decline
+C1f_n_pub_xpo in read | fcs DC1f_n_pub_xpo | resolve commit | infer decline
+C1f_n_pub_xpo out read | fcs DC1f_n_pub_xpo | resolve commit | infer decline
+C1f_n_pub_xpu in read | fcs DC1f_n_pub_xpu | resolve commit | infer decline
+C1f_n_pub_xpu out read | fcs DC1f_n_pub_xpu | resolve commit | infer decline
 C1f_sf_int in read | fcs DC1f_sf_int | resolve commit | infer decline
 C1f_sf_int out read | fcs DC1f_sf_int | resolve commit | infer decline
 C1f_sf_pri in read | fcs DC1f_sf_pri | resolve commit | infer decline
@@ -939,6 +947,14 @@ C2p_sp_pub_ass in read | fcs DC2p_sp_pub_ass (error) | resolve decline | infer d
 C2p_sp_pub_ass in write | fcs DC2p_sp_pub_ass | resolve decline | infer decline
 C2p_sp_pub_ass out read | fcs DC2p_sp_pub_ass (error) | resolve decline | infer decline
 C2p_sp_pub_ass out write | fcs DC2p_sp_pub_ass | resolve decline | infer decline
+F1e_n_pub_xmo in read | fcs DF1e_n_pub_xmo | resolve decline | infer decline
+F1e_n_pub_xmo out read | fcs DF1e_n_pub_xmo | resolve decline | infer decline
+F1e_n_pub_xmu in read | fcs DF1e_n_pub_xmu | resolve commit | infer decline
+F1e_n_pub_xmu out read | fcs DF1e_n_pub_xmu | resolve commit | infer decline
+F1e_n_pub_xpo in read | fcs DF1e_n_pub_xpo | resolve decline | infer decline
+F1e_n_pub_xpo out read | fcs DF1e_n_pub_xpo | resolve decline | infer decline
+F1e_n_pub_xpu in read | fcs DF1e_n_pub_xpu | resolve commit | infer decline
+F1e_n_pub_xpu out read | fcs DF1e_n_pub_xpu | resolve commit | infer decline
 F1m_imi_int in (1) | fcs DF1m_imi_int | resolve decline | infer decline
 F1m_imi_int out (1) | fcs DF1m_imi_int | resolve decline | infer commit
 F1m_imi_pri in (1) | fcs DF1m_imi_pri | resolve decline | infer decline
@@ -995,6 +1011,18 @@ F1m_ix_pub in (1) | fcs DF1m_ix_pub | resolve decline | infer decline
 F1m_ix_pub out (1) | fcs DF1m_ix_pub | resolve decline | infer decline
 F1m_n_pub in (1) | fcs DF1m_n_pub | resolve commit | infer decline
 F1m_n_pub out (1) | fcs DF1m_n_pub | resolve commit | infer commit
+F1m_n_pub_xmo in ("abc") | fcs XF1m_n_pub_xmo | resolve decline | infer decline
+F1m_n_pub_xmo in (1) | fcs DF1m_n_pub_xmo | resolve decline | infer decline
+F1m_n_pub_xmo out ("abc") | fcs XF1m_n_pub_xmo | resolve decline | infer decline
+F1m_n_pub_xmo out (1) | fcs DF1m_n_pub_xmo | resolve decline | infer decline
+F1m_n_pub_xmu in ("abc") | fcs DF1m_n_pub_xmu (error) | resolve commit | infer decline
+F1m_n_pub_xmu in (1) | fcs DF1m_n_pub_xmu | resolve commit | infer decline
+F1m_n_pub_xmu out ("abc") | fcs DF1m_n_pub_xmu (error) | resolve commit | infer commit
+F1m_n_pub_xmu out (1) | fcs DF1m_n_pub_xmu | resolve commit | infer commit
+F1m_n_pub_xpo in (1) | fcs DF1m_n_pub_xpo | resolve decline | infer decline
+F1m_n_pub_xpo out (1) | fcs DF1m_n_pub_xpo | resolve decline | infer decline
+F1m_n_pub_xpu in (1) | fcs DF1m_n_pub_xpu | resolve commit | infer decline
+F1m_n_pub_xpu out (1) | fcs DF1m_n_pub_xpu | resolve commit | infer commit
 F1m_smi_int in (1) | fcs DF1m_smi_int | resolve decline | infer decline
 F1m_smi_int out (1) | fcs DF1m_smi_int | resolve decline | infer commit
 F1m_smi_pri in (1) | fcs DF1m_smi_pri | resolve decline | infer decline
@@ -1093,6 +1121,14 @@ F1p_ix_pub in read | fcs DF1p_ix_pub | resolve decline | infer decline
 F1p_ix_pub out read | fcs DF1p_ix_pub | resolve decline | infer decline
 F1p_n_pub in read | fcs DF1p_n_pub | resolve commit | infer decline
 F1p_n_pub out read | fcs DF1p_n_pub | resolve commit | infer decline
+F1p_n_pub_xmo in read | fcs DF1p_n_pub_xmo | resolve decline | infer decline
+F1p_n_pub_xmo out read | fcs DF1p_n_pub_xmo | resolve decline | infer decline
+F1p_n_pub_xmu in read | fcs DF1p_n_pub_xmu | resolve commit | infer decline
+F1p_n_pub_xmu out read | fcs DF1p_n_pub_xmu | resolve commit | infer decline
+F1p_n_pub_xpo in read | fcs DF1p_n_pub_xpo | resolve decline | infer decline
+F1p_n_pub_xpo out read | fcs DF1p_n_pub_xpo | resolve decline | infer decline
+F1p_n_pub_xpu in read | fcs DF1p_n_pub_xpu | resolve commit | infer decline
+F1p_n_pub_xpu out read | fcs DF1p_n_pub_xpu | resolve commit | infer decline
 F1p_smi_int in read | fcs DF1p_smi_int | resolve decline | infer decline
 F1p_smi_int out read | fcs DF1p_smi_int | resolve decline | infer decline
 F1p_smi_pri in read | fcs DF1p_smi_pri | resolve decline | infer decline
@@ -1372,3 +1408,19 @@ Kum out (1) | fcs KUum | resolve commit | infer commit
 Kup out read | fcs KUup | resolve commit | infer decline
 Kxm out ("abc") | fcs - (error) | resolve decline | infer commit KXxm (ill-typed)
 Kxm out (1) | fcs - (error) | resolve decline | infer commit KXxm (ill-typed)
+asm out ("abc") | fcs XPasm | resolve decline | infer decline
+asm out (1) | fcs Pasm | resolve decline | infer decline
+cs out ("abc") | fcs Pcs (error) | resolve decline | infer decline
+cs out (1) | fcs Pcs | resolve decline | infer decline
+cs14 out ("abc") | fcs Pcs14 (error) | resolve decline | infer decline
+cs14 out (1) | fcs Pcs14 | resolve decline | infer decline
+mod out ("abc") | fcs XPmod | resolve decline | infer decline
+mod out (1) | fcs Pmod | resolve decline | infer decline
+modu out ("abc") | fcs Pmodu (error) | resolve decline | infer decline
+modu out (1) | fcs Pmodu | resolve decline | infer decline
+ns out ("abc") | fcs XPns | resolve decline | infer decline
+ns out (1) | fcs Pns | resolve decline | infer decline
+own out ("abc") | fcs XPown | resolve decline | infer decline
+own out (1) | fcs Pown | resolve decline | infer decline
+ownu out ("abc") | fcs Pownu (error) | resolve decline | infer decline
+ownu out (1) | fcs Pownu | resolve decline | infer decline
