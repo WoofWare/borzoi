@@ -1,30 +1,44 @@
 //! A DLL read through a handle is what a read of its path answers, however
-//! the path is spelt and whatever links it goes through, and is one whose
-//! contents the rule for every other read would trust too
-//! ([`partition_reads`](super::super::partition_reads), by the commit marker);
-//! or it is not read through a handle. One opened through a handle and served
-//! from the assembly cache instead is recorded as that same read.
+//! the path is spelt and whatever links it goes through; or it is not read
+//! through a handle. One opened through a handle and served from the assembly
+//! cache instead is recorded as that same read.
+//!
+//! And which reads are trusted, of the DLL and of the directory it is listed
+//! in, as an env's own reads and its resolution's are: one only if the version
+//! directory its path opens through is committed. Which directory that is, is
+//! not worked out from the path. Every DLL laid down has bytes of its own, so
+//! those the path leads to say which it is ([`Laid`]), and what was laid beside
+//! it says whether its version is committed.
 //!
 //! One DLL, `<tree>/nuget/foo/1.0.0-rc/lib/F.dll`. Every hostile spelling
 //! ([`borzoi_oracle_harness::hostile::spelling`]) is written at each
 //! directory of that path ([`CUTS`]), over every layout in which up to two of
 //! its names are links ([`layouts`]): one link, or a chain that the kernel
 //! follows alone and refuses twice in one path. The package folder is spelt by
-//! its name, and through a link and out again ([`THROUGH`]) from where it is
-//! not. Where a spelling leads through a link and out again, another DLL
-//! stands there. The version's commit marker is a file, or any other of
-//! [`Marker`]'s, that one with links for at most one name.
+//! its name, and through a link and out again ([`THROUGH`]), where the folder
+//! that leads to by name alone holds a committed copy. Where a spelling leads
+//! through a link and out again, another DLL stands there. The version's commit
+//! marker is a file, or any other of [`Marker`]'s, that one with links for at
+//! most one name.
+//!
+//! A manifest holds what becomes of the listing by each way of spelling and
+//! each marker. It is trusted wrongly in some:
+//!
+//! - #1798: the marker is looked for where the path leads by its names alone,
+//!   which is another directory than the one it opens.
+//! - #2151: the marker is a directory, which says nothing of an extraction.
 
 use borzoi_oracle_harness::hostile::fs::HostileFs;
 use borzoi_oracle_harness::hostile::spelling::{self, PLAIN};
 use borzoi_oracle_harness::hostile::{Dimension, coverage};
+use borzoi_oracle_harness::manifest::{self, Manifest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::symlink;
 
-use super::super::{Workspace, nuget_committed_before, partition_reads};
+use super::super::Workspace;
 use super::tests::{now, settle};
 use super::*;
-use borzoi_msbuild::observed::Read;
+use borzoi_msbuild::observed::{Observation, Read};
 
 use crate::assembly_cache::{AssemblyCache, ComputedFrom, Served, SettledStamp};
 use crate::dated_reads::{DatedReads, ReadsBegan};
@@ -41,9 +55,61 @@ const CUTS: usize = NAMES.len() - 1;
 /// (32 on macOS, 40 on Linux), and two are not.
 const CHAIN: usize = 25;
 
-/// A way to the tree through a link in it to another directory of it: there is
-/// no package folder in `named`, where this leads by its names alone.
+/// A way to the tree through a link in it to another directory of it. In
+/// `named`, where this leads by its names alone, is a committed copy of the
+/// package folder.
 const THROUGH: &str = "named/link/..";
+
+/// A file beside each DLL, of the same bytes, and never a link: so the
+/// directory a path leads to is known where the DLL there is out of reach.
+const BESIDE: &str = "which";
+
+/// Which of the DLLs laid down one is, by its bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Laid {
+    /// The version's own, whose commit marker is the tree's [`Marker`].
+    Version,
+    /// The committed copy's in `named`.
+    Copy,
+    /// One where a spelling leads out of the tree, in a committed version.
+    Committed,
+    /// One where a spelling leads out of the tree, in no version.
+    Loose,
+}
+
+impl Laid {
+    const ALL: [Laid; 4] = [Laid::Version, Laid::Copy, Laid::Committed, Laid::Loose];
+
+    fn bytes(self) -> &'static str {
+        match self {
+            Laid::Version => "the DLL",
+            Laid::Copy => "the copy",
+            Laid::Committed => "another DLL",
+            Laid::Loose => "a loose DLL",
+        }
+    }
+
+    /// The one `path` leads to, or `None` where it leads to none.
+    fn at(path: &Path) -> Option<Laid> {
+        let bytes = host_fs::read(path).ok()?;
+        Laid::ALL
+            .into_iter()
+            .find(|laid| laid.bytes().as_bytes() == bytes)
+    }
+
+    /// Whether it lies in a version whose extraction was over before any read:
+    /// one with a commit marker, a regular file, that had settled.
+    fn committed(self, marker: Marker) -> bool {
+        match self {
+            Laid::Copy | Laid::Committed => true,
+            Laid::Loose => false,
+            Laid::Version => match marker {
+                Marker::File | Marker::Links(_) | Marker::LongLink => true,
+                Marker::Missing | Marker::Directory | Marker::Racy => false,
+            },
+        }
+    }
+}
 
 /// How many links stand for each of [`NAMES`].
 type Layout = [usize; NAMES.len()];
@@ -72,7 +138,46 @@ const MARKERS: [Marker; 7] = [
     Marker::Racy,
 ];
 
+/// What becomes of the listing of a DLL's directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Listing {
+    /// The path leads to no directory.
+    None,
+    /// It is confirmed, whether or not the version is committed.
+    Confirmed,
+    /// It is trusted, as one of a committed version.
+    Trusted,
+    /// It is trusted on the marker of another directory than its version's,
+    /// whether or not its own is committed.
+    ByAnothers,
+    /// It is trusted on its own version's marker, which is no file.
+    ByADirectory,
+}
+
+impl Listing {
+    fn name(self) -> &'static str {
+        match self {
+            Listing::None => "none",
+            Listing::Confirmed => "confirmed",
+            Listing::Trusted => "trusted",
+            Listing::ByAnothers => "wrongly trusted (#1798)",
+            Listing::ByADirectory => "wrongly trusted (#2151)",
+        }
+    }
+}
+
 impl Marker {
+    fn name(self) -> String {
+        match self {
+            Marker::File => "file".to_string(),
+            Marker::Links(links) => format!("links-{links}"),
+            Marker::LongLink => "long-link".to_string(),
+            Marker::Missing => "missing".to_string(),
+            Marker::Directory => "directory".to_string(),
+            Marker::Racy => "racy".to_string(),
+        }
+    }
+
     /// Make it of the settled file at `at`, with what it leads to in `aside`.
     fn make(self, at: &Path, aside: &Path) {
         std::fs::create_dir(aside).unwrap();
@@ -129,11 +234,13 @@ fn below(at: usize) -> String {
     NAMES[at + 1..].join("/")
 }
 
-/// A version's marker beside the DLL at `at` below `dir`, if its version is.
-fn lay_dll(dir: &Path, at: usize, bytes: &str) {
+/// `laid` below `dir`, which stands for the name at `at`, with its version's
+/// marker, if its version is below there.
+fn lay_dll(dir: &Path, at: usize, laid: Laid) {
     let dll = dir.join(below(at));
     std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
-    std::fs::write(&dll, bytes).unwrap();
+    std::fs::write(&dll, laid.bytes()).unwrap();
+    std::fs::write(dll.with_file_name(BESIDE), laid.bytes()).unwrap();
     if at < 2 {
         std::fs::write(dll.ancestors().nth(2).unwrap().join(MARKER), b"{}").unwrap();
     }
@@ -144,7 +251,8 @@ fn lay_dll(dir: &Path, at: usize, bytes: &str) {
 fn lay(root: &Path, layout: &Layout, marker: Marker) -> PathBuf {
     let tree = root.join("tree");
     std::fs::create_dir_all(&tree).unwrap();
-    lay_dll(&tree.join(NAMES[0]), 0, "the DLL");
+    lay_dll(&tree.join(NAMES[0]), 0, Laid::Version);
+    lay_dll(&tree.join("named").join(NAMES[0]), 0, Laid::Copy);
     let version = tree.join(NAMES[..3].join("/"));
     marker.make(&version.join(MARKER), &root.join("marker"));
     let mut base = tree.clone();
@@ -155,11 +263,10 @@ fn lay(root: &Path, layout: &Layout, marker: Marker) -> PathBuf {
         base.push(name);
         // What `far/..` leads to holds a DLL of its own.
         let far = host_fs::canonicalize(base.join(spelling::FAR_LINK)).unwrap();
-        lay_dll(far.parent().unwrap(), at, "another DLL");
+        let laid = if at < 2 { Laid::Committed } else { Laid::Loose };
+        lay_dll(far.parent().unwrap(), at, laid);
     }
-    for dir in ["named", "through"] {
-        std::fs::create_dir(tree.join(dir)).unwrap();
-    }
+    std::fs::create_dir(tree.join("through")).unwrap();
     symlink(tree.join("through"), tree.join("named/link")).unwrap();
     // From the DLL up, so that each name is still where it was laid.
     for at in (0..NAMES.len()).rev().filter(|at| layout[*at] > 0) {
@@ -208,11 +315,71 @@ fn cached_read(
     (value == *bytes && through.holds(dll) && through.served(dll)).then(|| observer.finish().0)
 }
 
+/// Whether just one of `checks` is of a version directory, by its stamp or that
+/// it is one, and that one is the directory at `version`.
+fn watches(checks: &super::super::EnvChecks, version: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let id = |path: &Path| {
+        let meta = host_fs::metadata(path).ok()?;
+        Some((meta.dev(), meta.ino()))
+    };
+    let by_stamp = checks.directories.iter().map(|(path, _)| path.as_path());
+    let by_kind = checks
+        .reads()
+        .filter(|read| matches!(read.observation, Observation::Kind(_)))
+        .map(|read| read.path.as_path());
+    let watched: Vec<_> = by_stamp.chain(by_kind).map(id).collect();
+    matches!(watched[..], [Some(watched)] if Some(watched) == id(version))
+}
+
+/// What became of the listing of `directory`, `listed` if there was one, in
+/// `checks` made of that read alone, beside the tree's version directory
+/// `version` and its `marker`; or what is wrong with it for no known reason.
+fn grade_listing(
+    directory: &Path,
+    listed: bool,
+    checks: &super::super::EnvChecks,
+    version: &Path,
+    marker: Marker,
+) -> Result<Listing, &'static str> {
+    let trusted = checks.exempt_paths().any(|path| path == directory);
+    let confirmed = checks
+        .reads()
+        .any(|read| read.path == directory && matches!(read.observation, Observation::Listing(_)));
+    if trusted == confirmed {
+        return Err("a listing is not either trusted or confirmed");
+    }
+    if !listed {
+        return Ok(Listing::None);
+    }
+    if !trusted {
+        return Ok(Listing::Confirmed);
+    }
+    let laid = Laid::at(&directory.join(BESIDE));
+    let by_name = crate::paths::lexically_normalize(directory).join(BESIDE);
+    if Laid::at(&by_name) != laid {
+        return Ok(Listing::ByAnothers);
+    }
+    if !laid.is_some_and(|laid| laid.committed(marker)) {
+        return match marker {
+            Marker::Directory => Ok(Listing::ByADirectory),
+            _ => Err("a listing is trusted, and its version is not committed"),
+        };
+    }
+    if !watches(checks, version) {
+        return Err("a listing is trusted, and no one check is of its version's own directory");
+    }
+    Ok(Listing::Trusted)
+}
+
 /// Every spelling at every cut over every layout: a read through a handle
 /// gives the bytes and records the stamp that a read of the path does, or it
-/// is refused; what is trusted, an env's checks being made of the read, the
-/// marker rule trusts, and what it confirms is confirmed; and a read is refused where the path has a `..`, and
-/// not where it is an ordinary spelling that leads to the DLL.
+/// is refused; one is refused where the path has a `..`, and not where it is an
+/// ordinary spelling that leads to the DLL. Its read is trusted only where the
+/// version it lies in is committed, and is where the path is an ordinary
+/// spelling by which the marker is in reach; every read not trusted is
+/// confirmed, and one trusted has its version's own directory confirmed, once. A
+/// listing of its directory is trusted so too, but for those in the manifest.
 #[test]
 fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
     let census = coverage::open(file!(), "package_dll_paths", &[]);
@@ -247,13 +414,25 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
     let mut refused_by_the_kernel = 0;
     let cache = AssemblyCache::at(root.join("cache"));
     let mut served = 0;
-    // What the checks trust and what the marker rule does, of the reads that
-    // got the DLL.
+    // Whether a DLL read was read through a handle, and whether its version is
+    // committed.
     let mut trusts: BTreeMap<(Marker, bool, bool), usize> = BTreeMap::new();
-    let folders = trees
-        .iter()
-        .flat_map(|(layout, tree)| [tree.clone(), tree.join(THROUGH)].map(|tree| (layout, tree)));
-    for (layout, tree) in folders {
+    // What becomes of a listing, by how its path is spelt and the marker of the
+    // tree's version, over every layout.
+    let mut listings: BTreeMap<(String, Marker), BTreeSet<Listing>> = BTreeMap::new();
+    let folders = trees.iter().flat_map(|(layout, tree)| {
+        [
+            ("by name", tree.clone()),
+            ("through a link", tree.join(THROUGH)),
+        ]
+        .map(|(way, folder)| (layout, tree, way, folder))
+    });
+    for (layout, laid_at, way, tree) in folders {
+        let marker = layout.1;
+        // Whether the version's marker is in reach by its plain path: a file,
+        // where the links on the way are not too many.
+        let version = laid_at.join(NAMES[..3].join("/"));
+        let in_reach = host_fs::metadata(version.join(MARKER)).is_ok_and(|marker| marker.is_file());
         let project = ProjectId::new(&tree.join("App/App.fsproj"));
         let folder = tree.join(NAMES[0]);
         let folders = std::slice::from_ref(&folder);
@@ -284,8 +463,7 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                 let recorded = observer.finish().0;
                 let by_path = by_path.map(|read| ((read.bytes, read.digest), recorded.clone()));
 
-                // What an env that read it so trusts, and what the marker rule
-                // makes of the same read.
+                // What an env that read it so trusts.
                 let reads = through.as_ref().map_or(&recorded, |(_, reads)| reads);
                 let installed = ws.installed_dlls(&project, None, folders, dlls);
                 let checks = ws.contents_checks(
@@ -298,32 +476,49 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                     &reader.finish(),
                 );
                 let trusted = checks.exempt_paths().any(|path| path == dll);
-                let immutable = ws.env_roots(&project, None, folders).immutable;
-                let by_marker = partition_reads(reads.reads().reads(), &immutable, |version| {
-                    nuget_committed_before(&ws.checker, version, began.time())
-                });
-                // Each check of the marker rule's is made, or follows from one that
-                // is; and a version is confirmed once.
                 let confirmed: Vec<&Read> = checks.reads().collect();
-                let exempt: Vec<PathBuf> = checks.exempt_paths().collect();
-                let implied = by_marker
-                    .confirmed
-                    .iter()
-                    .all(|read| confirmed.contains(read))
-                    && by_marker
-                        .exempt
-                        .iter()
-                        .all(|read| confirmed.contains(read) || exempt.contains(&read.path))
-                    && by_marker.versions.iter().all(|version| {
-                        let by_stamp = |(path, _): &(PathBuf, Stamp)| *path == version.path;
-                        confirmed.contains(&version) != checks.directories.iter().any(by_stamp)
-                    });
-                let by_marker = by_marker.exempt.iter().any(|read| read.path == dll);
+                let checked = reads.reads().reads().iter().all(|read| {
+                    confirmed.contains(&read) != checks.exempt_paths().any(|path| path == read.path)
+                });
+                let laid = by_path.as_ref().and(Laid::at(&dll));
+                assert_eq!(laid.is_some(), by_path.is_some(), "a DLL of no known bytes");
+                let committed = laid.is_some_and(|laid| laid.committed(marker));
                 if by_path.is_some() {
-                    let was_through = through.is_some();
                     *trusts
-                        .entry((layout.1, was_through, by_marker))
+                        .entry((marker, through.is_some(), committed))
                         .or_default() += 1;
+                }
+
+                // What a resolution that listed its directory trusts.
+                if let Some(directory) = dll.parent() {
+                    let observer = began.observer();
+                    let listed = msbuild_observed::read_dir(observer.observer(), directory).is_ok();
+                    let reads = observer.finish().0;
+                    let checks = ws.env_checks(&project, None, folders, &reads);
+                    let graded = grade_listing(directory, listed, &checks, &version, marker);
+                    let wrong = match graded {
+                        Err(wrong) => Some(wrong),
+                        // Outside what was laid down is the machine's own, and
+                        // so is whether anything is there: it has no line.
+                        Ok(listing) if !directory.starts_with(&root) => {
+                            let safe = [Listing::None, Listing::Confirmed].contains(&listing);
+                            (!safe).then_some("a listing of the machine's own is trusted")
+                        }
+                        Ok(listing) => {
+                            let spelt = dimensions
+                                .first()
+                                .map_or("plain", |dimension| dimension.id());
+                            listings
+                                .entry((format!("{way}, {} {spelt}", NAMES[at]), marker))
+                                .or_default()
+                                .insert(listing);
+                            None
+                        }
+                    };
+                    if let Some(wrong) = wrong {
+                        let wrongs = failures.entry((dimensions, wrong)).or_default();
+                        wrongs.push(format!("{layout:?} at {at}: {}", directory.display()));
+                    }
                 }
 
                 let outcome = if through.is_some() {
@@ -345,18 +540,19 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                     "read through a handle, and not by its path"
                 } else if through.is_some() && through != by_path {
                     "not read through a handle as by its path"
-                } else if !implied {
-                    "a check the marker rule makes is not made, nor implied, just once"
-                } else if trusted && !by_marker {
-                    "trusted, and not by the marker rule"
+                } else if !checked {
+                    "a read is not either trusted or confirmed"
+                } else if trusted && !watches(&checks, &version) {
+                    "trusted, and no one check is of its version's own directory"
+                } else if trusted && !committed {
+                    "trusted, and its version is not committed"
                 } else if dotdot && through.is_some() {
                     "read through a handle, though it has a `..`"
-                } else if trusted != (through.is_some() && by_marker) {
-                    "not trusted just where read through a handle and the marker rule trusts it"
+                } else if trusted != (through.is_some() && committed && in_reach) {
+                    "not trusted just where read through a handle, its version's marker in reach"
                 } else if ordinary
-                    && by_marker
-                    // Which the marker rule takes for one, and a handle not.
-                    && layout.1 != Marker::Directory
+                    && committed
+                    && in_reach
                     && by_path.is_some()
                     && through.is_none()
                 {
@@ -384,23 +580,46 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    // Whether some read was made through a handle and trusted by the marker
-    // rule, and whether some was and is not.
+    // Whether some read was made through a handle on a committed version, and on
+    // one that is not.
     for marker in MARKERS {
-        let through = |by_marker| trusts.contains_key(&(marker, true, by_marker));
+        let through = |committed| trusts.contains_key(&(marker, true, committed));
         let expected = match marker {
-            Marker::File | Marker::Links(1) | Marker::LongLink => (true, false),
-            Marker::Links(_) => (true, true),
+            Marker::File | Marker::Links(_) | Marker::LongLink => (true, false),
             Marker::Missing | Marker::Directory | Marker::Racy => (false, false),
         };
-        let refused = trusts.contains_key(&(marker, false, false));
-        assert!(refused, "{marker:?}: no DLL is refused by both: {trusts:?}");
         assert_eq!(
             (through(true), through(false)),
             expected,
             "{marker:?}: {trusts:?}"
         );
     }
+    // Another case spells the file only where the file system ignores case, so
+    // it has no line: but no more is trusted by it than by the plain spelling.
+    let another_case = Dimension::CaseVariant.id();
+    let safe = BTreeSet::from([Listing::None, Listing::Confirmed]);
+    let lines = listings.iter().filter_map(|((spelt, marker), outcomes)| {
+        if let Some(way) = spelt.strip_suffix(another_case) {
+            let plain = &listings[&(format!("{way}plain"), *marker)];
+            assert!(
+                (outcomes - &safe).is_subset(plain),
+                "{spelt} beside {marker:?}: {outcomes:?}, and plainly spelt {plain:?}"
+            );
+            return None;
+        }
+        let outcomes: Vec<&str> = outcomes.iter().map(|outcome| outcome.name()).collect();
+        Some((
+            format!("{spelt}, marker {}", marker.name()),
+            outcomes.join(", "),
+        ))
+    });
+    manifest::check(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/manifests")
+            .join("package_listing_spellings.txt"),
+        &Manifest::from_keyed(lines).unwrap(),
+        "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib package_dirs::spelling_tests",
+    );
     assert!(served > 1000, "{served} DLLs served from the cache");
     assert!(
         refused_by_the_kernel > 0,
