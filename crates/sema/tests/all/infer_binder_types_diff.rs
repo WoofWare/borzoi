@@ -36,6 +36,13 @@ fn resolve_and_infer(source: &str) -> (ResolvedFile, InferredFile) {
         "snippet has parse errors (outside the subset?): {source:?}: {:?}",
         parsed.errors
     );
+    resolve_and_infer_recovered(source)
+}
+
+/// [`resolve_and_infer`] over a parse that may have recovered, under the
+/// [`SyntaxRecovery`] production passes.
+fn resolve_and_infer_recovered(source: &str) -> (ResolvedFile, InferredFile) {
+    let parsed = parse(source);
     let recovery = SyntaxRecovery::of(&parsed);
     let file = ImplFile::cast(parsed.root).expect("impl file");
     let env = crate::common::full_bcl_env();
@@ -53,8 +60,16 @@ fn resolve_and_infer(source: &str) -> (ResolvedFile, InferredFile) {
 /// soundness property for every binder type we produced. Returns how many we
 /// checked.
 fn assert_binder_sound(source: &str) -> usize {
+    resolve_and_infer(source);
+    assert_binder_sound_recovered(source)
+}
+
+/// [`assert_binder_sound`] over a parse that may have recovered
+/// ([`resolve_and_infer_recovered`]): every binder type we publish for it is
+/// FCS's, FCS typing the tree it recovers.
+fn assert_binder_sound_recovered(source: &str) -> usize {
     let env = crate::common::full_bcl_env();
-    let (resolved, inferred) = resolve_and_infer(source);
+    let (resolved, inferred) = resolve_and_infer_recovered(source);
 
     let path = fixture_file("infer_binder", source);
     let json = invoke_fcs_dump("binder-types", &path);
@@ -971,6 +986,54 @@ fn measure_and_generic_annotations_defer() {
         Some("Microsoft.FSharp.Core.FSharpOption<System.Int64>")
     );
     assert_eq!(assert_binder_sound(generic), 1);
+}
+
+/// A measure whose `1`, exponent or denominator is spelled with a non-ASCII
+/// digit (#1346), which FCS's lexer rejects and reads as the `INT32` 0: a
+/// zero denominator is a further error, and `m^٣` is `m^0`. Inference has no
+/// measure model, so it publishes no type for a measured binder whatever the
+/// exponent reads as, even with the recovery gate off (the measure's shape
+/// declines alone); the clean binder before them still types (nothing after a
+/// file's first recovery is published); and each binder it types agrees with
+/// FCS, which types the tree it recovers.
+#[test]
+fn non_ascii_measure_exponents_defer() {
+    for measure in [
+        "\u{663}",
+        "m^\u{663}",
+        "m^-\u{663}",
+        "m^(1/\u{663})",
+        "m^(\u{663}/2)",
+        "m^\u{663}l",
+    ] {
+        let source = format!(
+            "module M\n[<Measure>] type m\nlet y = 1\nlet x = 3.0<{measure}>\nlet z : float<{measure}> \
+             = 3.0<{measure}>\n"
+        );
+        assert!(
+            !parse(&source).errors.is_empty(),
+            "the value error is reported, else this is a clean-parse case: {source:?}"
+        );
+        for name in ["x", "z"] {
+            assert_eq!(
+                binder_render_under(
+                    &source,
+                    name,
+                    &SyntaxRecovery::Reported(std::sync::Arc::from([]))
+                ),
+                None,
+                "{name} in {source:?}"
+            );
+        }
+        assert_eq!(
+            binder_render_under(&source, "y", &SyntaxRecovery::of(&parse(&source))).as_deref(),
+            Some("System.Int32"),
+            "{source:?}"
+        );
+        assert!(assert_binder_sound_recovered(&source) >= 1, "{source:?}");
+    }
+    let cons = "module M\nlet y = 1\nlet f (c: int list) = c.( :: ).1\u{663}\n";
+    assert!(assert_binder_sound_recovered(cons) >= 1, "{cons:?}");
 }
 
 // ============================================================================

@@ -4,7 +4,9 @@
 //! helpers. Split out of `parser/mod.rs`; every entry is a pure function over
 //! a token, `char`, or `&str` with no parser state of its own.
 
-use super::numeric::{classify_suffixed_int, split_fold_sign};
+use super::numeric::{
+    classify_suffixed_int, numeric_value_is_lexical, split_fold_sign, split_int_suffix,
+};
 use crate::directives::TriviaToken;
 use crate::lexer::Token;
 use crate::syntax::SyntaxKind;
@@ -834,9 +836,15 @@ pub(super) fn raw_starts_postfix_app_head(tok: &Token<'_>) -> bool {
 /// lowercase-`l`-suffixed Int32. A `1L` (Int64) or `1uy` (byte) suffix is a
 /// *different* terminal that FCS rejects in the exponent position (it reports
 /// "Unexpected integer literal in type arguments"), so it is excluded here.
+/// An `l`-suffixed literal spelled with a non-ASCII digit is FCS's `INT32` 0
+/// ([`numeric_value_is_lexical`]), so its suffix alone decides.
 pub(super) fn token_is_int32_exponent(tok: &Token<'_>) -> bool {
     match tok {
         Token::Int(_) | Token::XInt(_) | Token::MalformedNumeric(_) => true,
+        Token::IntSuffixed(text) if numeric_value_is_lexical(text) => matches!(
+            split_int_suffix(split_fold_sign(text).1),
+            Some((SyntaxKind::INT32_LIT, _))
+        ),
         Token::IntSuffixed(text) | Token::XIntSuffixed(text) => {
             matches!(classify_suffixed_int(text), Ok(SyntaxKind::INT32_LIT))
         }
@@ -849,14 +857,17 @@ pub(super) fn token_is_int32_exponent(tok: &Token<'_>) -> bool {
 /// Drives FCS's "Denominator must not be 0 in unit-of-measure exponent" parse
 /// error (`pars.fsy:3487`). A literal is zero iff every digit — after
 /// stripping the sign, the `0x`/`0o`/`0b` radix prefix, the `l` suffix, and
-/// `_` separators — is `'0'`.
+/// `_` separators — is `'0'`. FCS reads a malformed literal, and one spelled
+/// with a non-ASCII digit ([`numeric_value_is_lexical`]), as the `INT32` 0.
 pub(super) fn int32_exponent_is_zero(tok: &Token<'_>) -> bool {
     let text = match tok {
         Token::Int(t) | Token::XInt(t) | Token::IntSuffixed(t) | Token::XIntSuffixed(t) => *t,
-        // FCS reads a malformed literal as the `INT32` 0.
         Token::MalformedNumeric(_) => return true,
         _ => return false,
     };
+    if numeric_value_is_lexical(text) {
+        return true;
+    }
     let (_, body) = split_fold_sign(text);
     let body = body.strip_suffix('l').unwrap_or(body);
     let body = body
@@ -878,12 +889,16 @@ pub(super) fn int32_exponent_is_zero(tok: &Token<'_>) -> bool {
 /// all the dimensionless [`SyntaxKind::MEASURE_ONE`]
 /// with no error; only a different value is the "unexpected integer literal"
 /// error). Decoding mirrors [`int32_exponent_is_zero`]'s prefix/suffix
-/// stripping, then parses the body in its radix.
+/// stripping, then parses the body in its radix. A literal spelled with a
+/// non-ASCII digit is FCS's `INT32` 0 ([`numeric_value_is_lexical`]).
 pub(super) fn int32_exponent_is_one(tok: &Token<'_>) -> bool {
     let text = match tok {
         Token::Int(t) | Token::XInt(t) | Token::IntSuffixed(t) | Token::XIntSuffixed(t) => *t,
         _ => return false,
     };
+    if numeric_value_is_lexical(text) {
+        return false;
+    }
     let (_, body) = split_fold_sign(text);
     let body = body.strip_suffix('l').unwrap_or(body);
     let (radix, digits) =

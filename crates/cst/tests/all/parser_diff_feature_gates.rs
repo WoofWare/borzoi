@@ -561,6 +561,47 @@ fn feature_gates_on_recovered_input_match_fcs() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// A dotless `float32` literal holding a non-ASCII `\Nd` digit (`٣f`), whose
+/// value `float32` fails at every version (#1346): FCS's "Invalid floating
+/// point number" spells both that failure and the dotless gate below 5.0, so
+/// the gate comparison above cannot tell them apart. Here every diagnostic,
+/// warnings included, is compared by span and severity, as many of each as
+/// FCS reports, at every version: FCS reports one error over each literal's
+/// lexeme, a folded sign outside it, and the gate never in addition.
+#[test]
+fn dotless_float32_with_a_non_ascii_digit_matches_fcs_at_every_version() {
+    let source = "module M\nlet x = \u{663}f\nlet y = 1\u{663}F\nlet z = -\u{663}f\n";
+    let tmp = source_file(source, FileKind::Impl);
+    let mut failures = Vec::new();
+    for &(lang, lang_text) in VERSIONS {
+        let json = fcs_ast_batch_at(tmp.path(), lang_text);
+        let mut fcs: Vec<(usize, usize, String)> = fcs_all_diagnostics(&json, source)
+            .into_iter()
+            .map(|(span, _, severity)| (span.start, span.end, severity))
+            .collect();
+        let parse = parse_at(source, FileKind::Impl, lang);
+        let mut ours: Vec<(usize, usize, String)> = parse
+            .errors
+            .into_iter()
+            .map(|e| (e.span.start, e.span.end, "Error".to_string()))
+            .chain(
+                parse
+                    .warnings
+                    .into_iter()
+                    .map(|w| (w.span.start, w.span.end, "Warning".to_string())),
+            )
+            .collect();
+        fcs.sort();
+        ours.sort();
+        if ours != fcs {
+            failures.push(format!(
+                "diagnostics diverge at {lang_text}\n  ours: {ours:?}\n  fcs:  {fcs:?}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The gates whose FCS effect is `Reshape`: `_.` in a pattern
 /// (`SingleUnderscorePattern`, FS0010 at the `.`) and `for _ = …`
 /// (`WildCardInForLoop`, FS0525 at the `_`), both 4.7. Below the feature's
