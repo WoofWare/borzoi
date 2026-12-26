@@ -2192,18 +2192,20 @@ impl<'a> Resolver<'a> {
         // not a type resolution at all: a module can never BE a type, and
         // FCS errors on the annotation without reporting a symbol use
         // (sweep-caught — the walk committed the global `module DirectSub`
-        // for a bare `x: DirectSub`). Every commit below flows through this
-        // filter; such a leaf defers instead. Keyed on `entity_class` (not
-        // `is_module`) because a NON-authoritative `Module` kind is an IL
+        // for a bare `x: DirectSub`). Nor is one whose leaf is the class a
+        // union case compiles to ([`AssemblyEnv::may_be_no_type`]). Every
+        // commit below flows through this filter; such a leaf defers instead.
+        // Keyed on authority because a NON-authoritative `Module` kind is an IL
         // heuristic FCS does not share — it imports the entity as a plain
         // type, which the annotation genuinely binds, so that leaf keeps
         // committing (codex round 7). A module as a dotted QUALIFIER is
         // untouched — only the whole path's leaf is checked.
         let commit =
             |reading: super::state::TypePathReading, tier: ContributorKind| -> TypePathResolution {
-                if reading.leaf.is_some_and(|leaf| {
-                    self.assemblies.entity_class(leaf) == Some(crate::SemanticClass::Module)
-                }) {
+                if reading
+                    .leaf
+                    .is_some_and(|leaf| self.assemblies.may_be_no_type(leaf))
+                {
                     // The tier the walk *resolved* at, not `WholeWalk`: this
                     // reading won its tier and was then post-filtered out, so
                     // recording an exhausted walk would hide the winner moving
@@ -2316,11 +2318,9 @@ impl<'a> Resolver<'a> {
                     payload: reading,
                     tier,
                 } => match reading.leaf {
-                    // The same authority-keyed module test as `commit` (a
-                    // non-authoritative "module" is a plain type to FCS).
+                    // The same test as `commit`.
                     Some(leaf)
-                        if self.assemblies.entity_class(leaf)
-                            != Some(crate::SemanticClass::Module)
+                        if !self.assemblies.may_be_no_type(leaf)
                             && self.assemblies.entity(leaf).generic_parameters.len() == arity =>
                     {
                         TypePathResolution::Assembly {

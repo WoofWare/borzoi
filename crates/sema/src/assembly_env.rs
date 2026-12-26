@@ -4161,6 +4161,16 @@ impl AssemblyEnv {
         self.entity(handle).kind == EntityKind::Module && !self.fsharp_signature_unreliable(handle)
     }
 
+    /// Whether F# may find no type at `handle`, a class though it is: a
+    /// [module](Self::is_authoritative_module)'s, or the one that a union case
+    /// with fields compiles to, nested in the union's. Where the union's cases
+    /// could not be read, any class nested in it may be a case's.
+    pub(crate) fn may_be_no_type(&self, handle: EntityHandle) -> bool {
+        self.is_authoritative_module(handle)
+            || self.union_case_carriers.contains(&handle)
+            || self.undecidable_union_case_carriers.contains(&handle)
+    }
+
     pub fn entity_class(&self, handle: EntityHandle) -> Option<SemanticClass> {
         // A field-carrying union case is projected as an ordinary nested class;
         // only [`Self::union_case_carriers`] knows it is a case. When the F#
