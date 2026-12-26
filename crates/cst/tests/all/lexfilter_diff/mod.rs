@@ -21,6 +21,7 @@ mod end_of_file;
 mod functions_exceptions;
 mod ident_adjacency;
 mod interface_head;
+mod keyword_ends_line;
 mod lambdas;
 mod lazy_assert;
 mod let_if;
