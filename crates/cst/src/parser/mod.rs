@@ -1442,6 +1442,9 @@ struct Parser<'src> {
     /// [s+1,e)` (LexFilter.fs:2757 `UseShiftedLocation(..., 1, 0)`) — don't
     /// double-count the shared byte and break `text(tree) == source`.
     raw_consumed_end: usize,
+    /// Whether the patterns being parsed are a member head's
+    /// ([`Self::in_member_head`]), where a glued list is not an argument.
+    in_member_head: bool,
     builder: TreeBuilder,
     errors: Vec<ParseError>,
     /// Whether the binding [`Self::parse_binding_with_modifiers`] finished
