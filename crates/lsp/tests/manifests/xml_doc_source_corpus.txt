@@ -8963,7 +8963,6 @@ src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:103:29-
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:106:45-106:52	isArray Parameter use unpaired-none
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:106:54-106:59	elems PatternLocal use unpaired-none
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:106:61-106:62	m Parameter use unpaired-none
-src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:107:25-107:29	cenv PatternLocal use agree-none
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:108:41-108:48	isArray Parameter use unpaired-none
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:108:50-108:55	elems PatternLocal use unpaired-none
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:108:57-108:58	m Parameter use unpaired-none
@@ -8972,7 +8971,6 @@ src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:111:73-
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:113:41-113:48	isArray Parameter use unpaired-none
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:113:50-113:55	elems PatternLocal use unpaired-none
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:113:57-113:58	m Parameter use unpaired-none
-src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:115:29-115:33	cenv PatternLocal use unpaired-none
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:115:34-115:43	overallTy Parameter use unpaired-none
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:115:44-115:47	env Parameter use unpaired-none
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:115:48-115:53	tpenv Parameter use unpaired-none
@@ -9087,7 +9085,6 @@ src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:50:56-5
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:52:15-52:20	tpenv Value { is_function: false } use agree-none
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:52:9-52:13	expr Value { is_function: false } use agree-none
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:56:15-56:19	comp Parameter use agree-none
-src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:57:35-57:39	cenv PatternLocal def agree-none
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:57:46-57:51	elems PatternLocal def agree-none
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:58:17-58:32	replacementExpr Value { is_function: false } def agree-none
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:59:20-59:27	isArray Parameter use agree-none
@@ -10659,7 +10656,6 @@ src/Compiler/Checking/infos.fs:1394:106-1394:110	vref PatternLocal use unpaired-
 src/Compiler/Checking/infos.fs:1394:45-1394:46	g PatternLocal use unpaired-none
 src/Compiler/Checking/infos.fs:1396:23-1396:27	vref PatternLocal use agree-none
 src/Compiler/Checking/infos.fs:1397:105-1397:113	priority PatternLocal use agree-none
-src/Compiler/Checking/infos.fs:1397:32-1397:33	g PatternLocal def agree-none
 src/Compiler/Checking/infos.fs:1397:93-1397:101	priority PatternLocal def agree-none
 src/Compiler/Checking/infos.fs:1401:11-1401:41	MethInfoWithModifiedReturnType UnionCase use agree-doc
 src/Compiler/Checking/infos.fs:1401:42-1401:44	mi PatternLocal def agree-none
@@ -13015,7 +13011,6 @@ src/Compiler/Checking/infos.fs:327:33-327:47	CallerFilePath UnionCase use agree-
 src/Compiler/Checking/infos.fs:328:33-328:49	CallerMemberName UnionCase use agree-none
 src/Compiler/Checking/infos.fs:330:19-330:26	attribs Value { is_function: false } use agree-none
 src/Compiler/Checking/infos.fs:331:102-331:132	callerMemberNameAttributeRange PatternLocal def agree-none
-src/Compiler/Checking/infos.fs:331:25-331:26	g PatternLocal def agree-none
 src/Compiler/Checking/infos.fs:332:119-332:149	callerMemberNameAttributeRange PatternLocal use unpaired-none
 src/Compiler/Checking/infos.fs:332:91-332:98	argInfo Parameter use unpaired-none
 src/Compiler/Checking/infos.fs:333:17-333:31	CallerFilePath UnionCase use agree-none
