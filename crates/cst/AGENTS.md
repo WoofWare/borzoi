@@ -13,7 +13,14 @@ that the raw token table rebuilds the full-trivia driver iterator's stream
 parse asserts that the diagnostics' partial scans (the warn directives off the
 raw table, the feature gates' kind-filtered walk) find what a walk over every
 element of the tree finds, and `view-reference`, under which every parse
-asserts that the exhaustive child views agree with the tree (below).
+asserts that the exhaustive child views agree with the tree (below), and
+`fsyacc-reference`, which compiles in FCS's own parser tables
+(`parser::fsyacc`, FsYacc's output for pars.fsy) to grade our parser's
+recovery by. Those tables are checked in from the FSharp.Compiler.Service
+that `tools/fcs-dump` pins, and `tests/all/fsyacc_tables.rs` holds them to
+it (`fcs-dump parser-tables`) and to pars.fsy; after bumping that package,
+regenerate them with `BORZOI_REGENERATE_FSYACC_TABLES=1 nix develop -c cargo
+test -p borzoi-cst --test all fsyacc_tables::`.
 Self-contained: depends only on `logos` and
 `text-size` (and, behind that test-only feature, `rowan`). Intended to be
 reusable outside this repo, through its *substrate*: the untyped tree

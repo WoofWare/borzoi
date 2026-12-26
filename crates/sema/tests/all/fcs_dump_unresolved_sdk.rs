@@ -175,6 +175,10 @@ const RESOLVES_NO_SCRIPT: &[(&str, &str)] = &[
     ("tokens-raw-batch", "lexes only"),
     ("tokens-lexfilter-internal-batch", "lexes only"),
     (
+        "parser-tables",
+        "reads the compiler's own assembly, and no source",
+    ),
+    (
         "uses-project-graph-batch",
         "its arguments come from a fixed template and the request's references",
     ),
