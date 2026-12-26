@@ -765,6 +765,10 @@ fn fcs_hash_directive_arg(v: &Value) -> NormalisedHashDirectiveArg {
                     .to_string(),
             )
         }
+        "LongIdent" => {
+            // `LongIdent(path: SynLongIdent, range)`.
+            NormalisedHashDirectiveArg::LongIdent(fcs_syn_long_ident(&fields(v)[0]))
+        }
         "SourceIdentifier" => {
             let f = fields(v);
             let ident = f[0]

@@ -467,6 +467,15 @@ impl<'src> Parser<'src> {
         self.significant_raw_from(start, 0).map(|(t, _)| t)
     }
 
+    /// [`Parser::next_non_trivia_raw_after`], paired with the token's span.
+    pub(super) fn next_non_trivia_raw_after_with_span(
+        &self,
+        byte: usize,
+    ) -> Option<(Token<'src>, Range<usize>)> {
+        let start = self.raw_tokens.count_starting_before(byte);
+        self.significant_raw_from(start, 0)
+    }
+
     /// `true` if the next significant raw token after byte `op_end` is a
     /// LexFilter-swallowed paren/brace closer (`)` / `}`) — i.e. an operator
     /// ending at `op_end` has its right operand stripped from the filtered
