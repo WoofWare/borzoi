@@ -2287,6 +2287,17 @@ impl<'src> Parser<'src> {
                 Some((Ok(FilteredToken::Raw(Token::Op(text))), _)) if is_prefix_op_text(text) => {
                     BraceBody::AppExprHead
                 }
+                // `_.M` (FCS's `UNDERSCORE DOT atomicExpr`) and `?x` (`QMARK
+                // nameop`) are atomic expressions too, outside
+                // `raw_starts_atomic_expr`.
+                Some((Ok(FilteredToken::Raw(Token::Underscore)), _)) if self.at_dot_lambda(i) => {
+                    BraceBody::AppExprHead
+                }
+                Some((Ok(FilteredToken::Raw(Token::QMark)), _))
+                    if self.qmark_opens_optional_arg_at(i) =>
+                {
+                    BraceBody::AppExprHead
+                }
                 _ => BraceBody::Computation,
             };
         }
@@ -2539,6 +2550,39 @@ impl<'src> Parser<'src> {
         }
     }
 
+    /// Whether a field binding's `=` directly follows the expression just
+    /// parsed, *in this brace*: the next significant raw token, as for
+    /// [`Self::copy_with_follows`], and the filtered `peek()`.
+    ///
+    /// An `=` with the brace's own `}` straight after it is not taken: the
+    /// field would have no value, and the filtered stream, which skips the
+    /// swallowed `}`, would hand it what follows the brace (`seq { f x = } y`).
+    /// That brace stays a computation expression.
+    fn field_equals_follows(&self) -> bool {
+        let Some((Ok(FilteredToken::Raw(Token::Equals)), equals)) = self.peek() else {
+            return false;
+        };
+        matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Equals))
+            && !matches!(
+                self.next_non_trivia_raw_after(equals.end),
+                Some(Token::RBrace)
+            )
+    }
+
+    /// Whether the expression built since `cp` is one node FCS's
+    /// `LongOrSingleIdent(false, …)` matches: an identifier or a long
+    /// identifier that is not an optional argument (`?x`). An operator name
+    /// (`(+)`, `M.(+)`) or a `base` path parses to one of these too.
+    fn is_long_ident_head(&self, cp: Checkpoint) -> bool {
+        matches!(
+            self.builder.sole_node_since(cp),
+            Some(SoleNode {
+                kind: SyntaxKind::IDENT_EXPR | SyntaxKind::LONG_IDENT_EXPR,
+                first_leaf,
+            }) if first_leaf != SyntaxKind::QMARK_TOK
+        )
+    }
+
     /// Whether a copy-and-update `with` directly follows the expression just
     /// parsed, *in this brace*. Discriminated on both streams, as for
     /// [`Self::parse_app_head_brace`]: the **raw** stream is the nesting guard
@@ -2629,16 +2673,19 @@ impl<'src> Parser<'src> {
         self.builder.finish_node();
     }
 
-    /// Parse an ident-headed brace whose head longident continues as an
-    /// `appExpr` ([`BraceBody::AppExprHead`]): `{ f x with F = e }`,
-    /// `{ Foo.Bar () with F = e }`, or a plain computation expression
+    /// Parse a brace whose body starts with an `appExpr` the lookahead could
+    /// not classify ([`BraceBody::AppExprHead`]): `{ f x with F = e }`,
+    /// `{ Foo.Bar () with F = e }`, `{ { r with F = 1 } with F = 2 }`, the
+    /// FS0609 field binding `{ f x = b }`, or a plain computation expression
     /// `{ f x; g y }`. FCS's `recdExprCore: appExpr WITH …` admits any `appExpr`
-    /// copy source, but the appExpr's `)`/`}` closers are LexFilter-swallowed, so
-    /// the leading expression is parsed *for real* under a checkpoint and the
-    /// node kind ([`SyntaxKind::RECORD_EXPR`] copy-update vs.
-    /// [`SyntaxKind::COMPUTATION_EXPR`]) is chosen afterwards via
-    /// the tree builder's `start_node_at` — mirroring the `new`-headed
-    /// [`Self::parse_obj_or_computation_brace`].
+    /// copy source, and `appExpr EQUALS …` any `appExpr` before a field's `=`,
+    /// but the appExpr's `)`/`}` closers are LexFilter-swallowed, so the
+    /// leading expression is parsed *for real* under a checkpoint and the node
+    /// kind ([`SyntaxKind::RECORD_EXPR`] vs. [`SyntaxKind::COMPUTATION_EXPR`])
+    /// is chosen afterwards via the tree builder's `start_node_at` — mirroring
+    /// the `new`-headed [`Self::parse_obj_or_computation_brace`]. A long
+    /// identifier before the `=` reaches here only as a name the record parser
+    /// does not model (`(+)`, `base.X`), and stays a computation expression.
     fn parse_app_head_brace(&mut self) {
         // Checkpoint before the `{` so the chosen node wraps the whole brace.
         let outer_cp = self.builder.checkpoint();
@@ -2659,6 +2706,7 @@ impl<'src> Parser<'src> {
         // A full `parse_expr` here would over-accept `{ a + b with … }` (an infix
         // source) as a copy-update, which FCS rejects; `parse_app_expr` stops at
         // the appExpr boundary, so its successor token is the discriminator.
+        let errors_before = self.errors.len();
         self.parse_app_expr();
         // A copy-update record iff a `with` directly follows the `appExpr` *in
         // this brace*. Discriminated on **both** streams like the `new`-headed
@@ -2677,6 +2725,43 @@ impl<'src> Parser<'src> {
                 "}",
                 "record expression",
             );
+        } else if self.field_equals_follows() && !self.is_long_ident_head(body_cp) {
+            // FCS's `recdExprCore: appExpr EQUALS declExprBlock …` shifts an
+            // `=` directly after the first `appExpr` into a field binding, and
+            // its action raises FS0609 at the `=` when the `appExpr` is not a
+            // long identifier. The rest of the brace is the record's.
+            self.builder
+                .start_node_at(outer_cp, SyntaxKind::RECORD_EXPR);
+            // The head is no field name: an `ERROR` node, which is no `Expr`,
+            // so the field reads as nameless and its value as what follows
+            // the `=`.
+            self.builder.start_node_at(body_cp, SyntaxKind::ERROR);
+            self.builder.finish_node();
+            self.builder
+                .start_node_at(body_cp, SyntaxKind::RECORD_FIELD);
+            let equals = self.peek().map(|(_, span)| span.clone());
+            self.parse_record_field_value();
+            self.builder.finish_node(); // RECORD_FIELD
+            self.parse_record_bindings_tail();
+            self.bump_swallowed_closer(
+                SyntaxKind::RBRACE_TOK,
+                |t| matches!(t, Token::RBrace),
+                "}",
+                "record expression",
+            );
+            // FS0609 is reported only when nothing else in the brace was:
+            // FCS reports it alone there, and reports only the other error for
+            // an incomplete `let` in a value (`seq { f x = let y }`). With
+            // other errors FCS sometimes reports FS0609 too (`seq { f x = }`,
+            // `seq { f x = b; c }`); this reports nothing beside them.
+            if self.errors.len() == errors_before
+                && let Some(span) = equals
+            {
+                self.errors.push(ParseError {
+                    message: FIELD_BINDING_FORM.to_string(),
+                    span,
+                });
+            }
         } else {
             // No `with` directly after the `appExpr`: a computation expression.
             // The `appExpr` is its first statement's head — resume the precedence
@@ -2709,6 +2794,13 @@ impl<'src> Parser<'src> {
         self.builder.start_node(SyntaxKind::RECORD_FIELD);
         // Field name — FCS's `RecordFieldName` (a `SynLongIdent`).
         self.parse_long_ident_path("record field");
+        self.parse_record_field_value();
+        self.builder.finish_node();
+    }
+
+    /// The `= value` of a record field, into the open `RECORD_FIELD`: the
+    /// cursor is past the field's name.
+    fn parse_record_field_value(&mut self) {
         // `=`.
         if matches!(
             self.peek(),
@@ -2756,7 +2848,6 @@ impl<'src> Parser<'src> {
                 span,
             });
         }
-        self.builder.finish_node();
     }
 
     /// Whether the cursor is at the start of a record binding (FCS's

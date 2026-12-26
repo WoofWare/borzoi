@@ -2356,7 +2356,9 @@ pub enum SyntaxKind {
     /// (`SyntaxTree.fsi:991`). Shape:
     /// `RECORD_FIELD > [LONG_IDENT, EQUALS_TOK, <value-expr>]`. The field name
     /// is FCS's `RecordFieldName` (`SynLongIdent * bool`); the trailing-dot bool
-    /// and the equals/separator ranges are elided.
+    /// and the equals/separator ranges are elided. Beside FS0609 a brace body's
+    /// first `appExpr` that is no name stands in an `ERROR` node in place of
+    /// the `LONG_IDENT` (`seq { f x = b }`).
     RECORD_FIELD,
 
     /// `SynExprSpread(spreadRange, expr, range)`: a record or anonymous-record
