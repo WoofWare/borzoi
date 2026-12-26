@@ -58,8 +58,10 @@ type Filled = BTreeMap<&'static str, BTreeSet<String>>;
 fn check_files(files: &[PathBuf]) -> (Filled, usize) {
     let checked = par_map(files.len(), |i| {
         let path: &Path = &files[i];
-        let Ok(src) = read_corpus_source(path) else {
-            return (Filled::new(), 0);
+        let src = match read_corpus_source(path) {
+            Ok(src) => src,
+            Err(err) if err.is_non_utf8() => return (Filled::new(), 0),
+            Err(err) => panic!("{err}"),
         };
         let is_sig = path
             .extension()
