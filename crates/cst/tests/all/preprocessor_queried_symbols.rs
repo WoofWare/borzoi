@@ -19,6 +19,8 @@ use borzoi_cst::directives::{
     preprocess,
 };
 use borzoi_cst::lexer::Token;
+use borzoi_cst::parser::parse_with_symbols;
+use borzoi_cst::syntax::SyntaxKind;
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
@@ -248,4 +250,56 @@ fn a_set_agreeing_on_the_queried_names_preprocesses_alike() {
         recorded_line,
         "no case recorded a #line directive, so the #line records compared were all empty"
     );
+}
+
+/// A condition of any length decides its branch as a short one does, and records what it
+/// asked, on the stack that a parse is given.
+#[test]
+fn a_long_condition_picks_its_branch() {
+    let repeats = 100_001;
+    // Each asks for `A`, which nothing before it decides.
+    let conditions = [
+        (format!("{}A", "!".repeat(repeats)), false),
+        (
+            format!("{}A{}", "(".repeat(repeats), ")".repeat(repeats)),
+            true,
+        ),
+        (
+            format!("{}A{}", "!(".repeat(repeats), ")".repeat(repeats)),
+            false,
+        ),
+        (format!("{}A", "B || ".repeat(repeats)), true),
+        (format!("{}A", "!B && ".repeat(repeats)), true),
+    ];
+    let parses = move || {
+        let symbols = HashSet::from(["A".to_owned()]);
+        for (condition, holds) in conditions {
+            let shape = &condition[..6];
+            let source = format!(
+                "#if {condition}\nlet x = 1\n#elif {condition}\nlet y = 2\n#else\nlet z = 3\n#endif\n"
+            );
+            let preprocessed = preprocess(&source, &symbols);
+            let mut asked = BTreeSet::from(["A".to_owned()]);
+            if condition.contains('B') {
+                asked.insert("B".to_owned());
+            }
+            assert_eq!(preprocessed.queried_symbols, asked, "{shape}");
+            let parse = parse_with_symbols(&source, &symbols);
+            assert!(parse.errors.is_empty(), "{shape}");
+            let live = if holds { "x" } else { "z" };
+            let tokens = parse.root.descendants_with_tokens();
+            let names: Vec<String> = tokens
+                .filter_map(|element| element.into_token())
+                .filter(|token| token.kind() == SyntaxKind::IDENT_TOK)
+                .map(|token| token.text().to_owned())
+                .collect();
+            assert_eq!(names, [live], "{shape}");
+        }
+    };
+    std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(parses)
+        .unwrap()
+        .join()
+        .unwrap();
 }
