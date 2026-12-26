@@ -56,30 +56,17 @@ const SURROUNDS: &[(&str, &str)] = &[
     (";\n", "let b = 2\n"),
 ];
 
-/// The declaration texts for `op` in `context`: whole, and cut short after
-/// the `(`, after each marker, and after the `)`.
+/// The declaration texts for `op` in `context`: whole, and cut short at the
+/// end of each of the operator's tokens, as the lexer reads them (after the
+/// `(`, after each marker, and after the `)`).
 fn declarations(context: &str, op: &str) -> Vec<String> {
     let at = context.find("{op}").expect("a context marks its operator");
     let whole = context.replace("{op}", op);
-    let mut cuts: Vec<usize> = op
-        .char_indices()
-        .filter(|&(i, c)| {
-            !c.is_whitespace()
-                && op[i + c.len_utf8()..]
-                    .chars()
-                    .next()
-                    .is_none_or(char::is_whitespace)
-        })
-        .map(|(i, c)| at + i + c.len_utf8())
-        .collect();
-    cuts.push(at + 1);
-    cuts.sort_unstable();
-    cuts.dedup();
-    let mut out: Vec<String> = cuts
-        .into_iter()
-        .map(|cut| whole[..cut].to_string())
+    let mut out: Vec<String> = borzoi_cst::lexer::lex(op)
+        .map(|(_, span)| whole[..at + span.end].to_string())
         .collect();
     out.push(whole);
+    out.sort();
     out.dedup();
     out
 }
@@ -156,6 +143,17 @@ fn quotation_operator_names_whole_and_cut_short() {
     use crate::common::par_map;
     use borzoi_oracle_harness::manifest::Manifest;
     let cells = cells();
+    // Every spelling is cut before its `)` (`(<@@ @@>`), in every place.
+    for &context in CONTEXTS {
+        for &op in OPS {
+            let at = context.find("{op}").expect("a context marks its operator");
+            let cut = format!("{}{}", &context[..at], op.trim_end_matches(')').trim_end());
+            assert!(
+                cells.iter().any(|c| c.contains(&format!("{cut}\n"))),
+                "no cell cuts {op:?} before its `)` in {context:?}"
+            );
+        }
+    }
     let graded = par_map(cells.len(), |i| grade(&cells[i]));
     let mut accepted = 0;
     let mut wrong = Vec::new();

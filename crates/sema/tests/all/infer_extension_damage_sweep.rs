@@ -369,6 +369,14 @@ fn is_operator_spelling(text: &str) -> bool {
             .all(|c| c.is_whitespace() || OPERATOR_CHARS.contains(c))
 }
 
+/// Whether FCS's `logical` name is `name`, or an accessor of it.
+fn names_the_same(logical: &str, name: &str) -> bool {
+    logical == name
+        || ACCESSOR_PREFIXES
+            .iter()
+            .any(|p| logical.strip_prefix(p) == Some(name))
+}
+
 /// What grading one case found.
 #[derive(Default)]
 struct Graded {
@@ -396,21 +404,26 @@ fn grade(case: &Case, uses: &[CensusUse], env: &'static AssemblyEnv) -> Graded {
         let Some(name) = member_name(text) else {
             continue;
         };
-        // An operator's name read off the source must be the one FCS gives the
-        // symbol, whose display name spells it canonically (`( <@ @> )`,
-        // `(<@@>)`), or the properties below grade the wrong name. An operator
-        // name FCS could not read (`member s.(= |Big|_|)`) it names `****`,
-        // over a range that holds a fragment of the source: no name is spelt
-        // there to compare.
+        // An operator's name read off the source must be the logical name FCS
+        // gives the symbol (`op_LessAtAtGreater` for `(<@@>)`, `op_Quotation`
+        // for `(<@ @>)`), or the properties below grade the wrong name. An
+        // operator name FCS could not read (`member s.(= |Big|_|)`) it names
+        // `****`, over a range that holds a fragment of the source: no name is
+        // spelt there to compare. A member FCS recovers as a property is named
+        // by its accessor (`get_op_Multiply`).
         if (u.is_extension || u.is_csharp_extension)
             && is_operator_spelling(text)
             && !(u.symbol_name.contains("****") && !text.contains("****"))
-            && member_name(&u.symbol_name).as_ref() != Some(&name)
+            && !u
+                .logical_name()
+                .is_some_and(|logical| names_the_same(logical, &name))
         {
             graded.violations.push(format!(
-                "{}: the use `{text}` at {start} reads as `{name}`, but FCS names its \
-                 symbol `{}`\n{}",
-                case.label, u.symbol_name, case.source
+                "{}: the use `{text}` at {start} reads as `{name}`, but FCS's logical name \
+                 for its symbol is {:?}\n{}",
+                case.label,
+                u.logical_name(),
+                case.source
             ));
         }
         if u.is_from_definition {

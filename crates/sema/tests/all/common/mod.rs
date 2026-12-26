@@ -1502,6 +1502,12 @@ struct CensusDeclaringSegment {
 }
 
 impl CensusUse {
+    /// The symbol's logical name, as FCS gives it (`op_Quotation` for
+    /// `( <@ @> )`), when the symbol is a member, function or value.
+    pub fn logical_name(&self) -> Option<&str> {
+        self.identity.logical_name.as_deref()
+    }
+
     /// The declaration FCS names for this use in the currency
     /// [`borzoi_sema::test_support::assembly_answer_agrees`] compares against,
     /// or `None` unless FCS reported both an assembly and a full name. The
