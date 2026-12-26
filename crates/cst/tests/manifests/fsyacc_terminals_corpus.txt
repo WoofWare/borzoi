@@ -1,0 +1,84 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_corpus_diff:: -- --ignored
+src/Compiler/AbstractIL/ilwrite.fs	terminal@20371 ours OBLOCKEND_COMING_SOON 77826..77827 fcs OBLOCKEND_COMING_SOON 77826..77830 fcs-accepts
+src/FSharp.Core/array2.fs	terminal@410 ours TYPE_COMING_SOON 1660..1664 fcs OBLOCKEND_COMING_SOON 1660..1664 fcs-rejects
+src/FSharp.Core/array3.fs	terminal@449 ours TYPE_COMING_SOON 1331..1335 fcs OBLOCKEND_COMING_SOON 1331..1335 fcs-rejects
+src/FSharp.Core/local.fs	terminal@1181 ours TYPE_COMING_SOON 4991..4995 fcs OBLOCKEND_COMING_SOON 4991..4995 fcs-rejects
+src/FSharp.Core/nativeptr.fs	terminal@563 ours TYPE_COMING_SOON 1596..1600 fcs OBLOCKEND_COMING_SOON 1596..1600 fcs-rejects
+src/FSharp.Core/prim-types.fs	terminal@3331 ours TYPE_COMING_SOON 11479..11483 fcs OBLOCKEND_COMING_SOON 11479..11483 fcs-rejects
+src/FSharp.Core/prim-types.fsi	terminal@4521 ours LESS 62431..62432 fcs HIGH_PRECEDENCE_TYAPP 62431..62432 fcs-rejects
+tests/EndToEndBuildTests/ProvidedTypes/ProvidedTypes.fs	terminal@149369 ours OBLOCKEND_COMING_SOON 536929..536930 fcs OBLOCKEND_COMING_SOON 536929..536933 fcs-accepts
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/PermittedLocations/E_orderingOfAccessibilityKeyword_let01.fs	terminal@23 ours OBLOCKSEP 126..151 fcs PUBLIC 151..157 fcs-rejects
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/AttributeUsage/E_AttributeTargetIsMethod03.fs	terminal@396 ours TYPE_COMING_SOON 1103..1107 fcs OBLOCKEND_COMING_SOON 1103..1107 fcs-rejects
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/E_BeginWithUppercase04.fsx	terminal@1 ours LEX_FAILURE 146..152 fcs IDENT 146..152 fcs-rejects
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/E_GenericTypeAnnotations01.fs	terminal@6 ours LEX_FAILURE 214..215 fcs IDENT 214..215 fcs-rejects
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleAbbreviations/E_UseInsideFunc.fs	terminal@6 ours MODULE_COMING_SOON 293..299 fcs OBLOCKEND_COMING_SOON 293..299 fcs-rejects
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/TryFinally/W-TryFinallyNotUnit.fs	terminal@14 ours OBLOCKEND_COMING_SOON 345..346 fcs OBLOCKEND_COMING_SOON 345..347 fcs-accepts
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/SequenceExpressions/E_final_yield_dash_gt_01.fs	terminal@8 ours RBRACE_COMING_SOON 560..561 fcs ORIGHT_BLOCK_END 560..561 fcs-rejects
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/E_InvalidQuotationLiteral01.fs	terminal@5 ours TYPE_COMING_SOON 765..769 fcs OBLOCKEND_COMING_SOON 765..769 fcs-rejects
+tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/Misc/E_NoNestedTypes.fs	terminal@10 ours TYPE_COMING_SOON 514..518 fcs OBLOCKEND_COMING_SOON 514..518 fcs-rejects
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/IWSAMsAndSRTPs/IWSAMsAndSRTPsTests.fs	terminal@7369 ours OBLOCKSEP 81818..81829 fcs GREATER_RBRACK 81829..81831 fcs-accepts
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_BeginWithUppercase04.fsx	terminal@13 ours LEX_FAILURE 217..223 fcs IDENT 217..223 fcs-rejects
+tests/FSharp.Compiler.ComponentTests/TypeChecks/PropertyShadowingTests.fs	terminal@84 ours OBLOCKSEP 600..604 fcs OLET 604..607 fcs-accepts
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/E_ocamlstyle_nested006.fs	terminal@3 ours OBLOCKBEGIN 490..562 fcs OBLOCKBEGIN 488..489 fcs-rejects
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/E_UnmatchedEndif01.fs	terminal@0 ours EOF 206..206 fcs LEX_FAILURE 199..205 fcs-rejects
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/du_with01.fs	terminal@22 ours OBLOCKBEGIN 179..185 fcs OBLOCKBEGIN 181..185 fcs-rejects
+tests/fsharp/core/members/absil.fs	terminal@0 ours HASH 0..1 fcs TYPE_COMING_SOON 19..23 fcs-rejects
+tests/fsharp/core/members/absil.fsi	terminal@0 ours HASH 0..1 fcs OPEN 15..19 fcs-rejects
+tests/fsharp/core/members/console/console2.fs	terminal@0 ours HASH 0..1 fcs MODULE_COMING_SOON 15..21 fcs-rejects
+tests/fsharp/core/syntax/test.fsx	terminal@8083 ours OBLOCKEND_COMING_SOON 19904..19905 fcs OBLOCKEND_COMING_SOON 19904..19906 fcs-accepts
+tests/fsharp/typecheck/sigs/neg69.fsx	terminal@1051 ours OBLOCKSEP 3020..3073 fcs TYPE_COMING_SOON 3073..3077 fcs-rejects
+tests/service/data/SyntaxTree/Expression/Do 03.fs	terminal@23 ours OBLOCKSEP 23..31 fcs OBLOCKSEP 30..31 fcs-rejects
+tests/service/data/SyntaxTree/Expression/For 03.fs	terminal@27 ours OBLOCKSEP 38..42 fcs OBLOCKSEP 41..42 fcs-rejects
+tests/service/data/SyntaxTree/Expression/Id 02.fs	terminal@9 ours LEX_FAILURE 15..18 fcs IDENT 15..18 fcs-rejects
+tests/service/data/SyntaxTree/Expression/Id 03.fs	terminal@9 ours LEX_FAILURE 15..17 fcs IDENT 15..17 fcs-rejects
+tests/service/data/SyntaxTree/Expression/Id 04.fs	terminal@9 ours LEX_FAILURE 15..16 fcs IDENT 15..16 fcs-rejects
+tests/service/data/SyntaxTree/Expression/Id 05.fs	terminal@9 ours LEX_FAILURE 15..16 fcs IDENT 15..16 fcs-rejects
+tests/service/data/SyntaxTree/Expression/Id 06.fs	terminal@0 ours LEX_FAILURE 0..2 fcs IDENT 0..2 fcs-rejects
+tests/service/data/SyntaxTree/Expression/Id 07.fs	terminal@0 ours LEX_FAILURE 0..1 fcs IDENT 0..1 fcs-rejects
+tests/service/data/SyntaxTree/Expression/If 05.fs	terminal@20 ours OBLOCKSEP 23..29 fcs OBLOCKSEP 28..29 fcs-rejects
+tests/service/data/SyntaxTree/Expression/If 06.fs	terminal@30 ours OBLOCKSEP 30..36 fcs OBLOCKSEP 35..36 fcs-rejects
+tests/service/data/SyntaxTree/Expression/If 10.fs	terminal@56 ours OBLOCKSEP 41..47 fcs OBLOCKSEP 46..47 fcs-rejects
+tests/service/data/SyntaxTree/Expression/Lazy 03.fs	terminal@30 ours OBLOCKSEP 23..33 fcs OBLOCKSEP 32..33 fcs-rejects
+tests/service/data/SyntaxTree/Expression/Try with - Missing expr 05.fs	terminal@10 ours MODULE_COMING_SOON 20..26 fcs ORIGHT_BLOCK_END 20..26 fcs-rejects
+tests/service/data/SyntaxTree/Expression/Unfinished escaped ident 01.fs	terminal@11 ours LEX_FAILURE 22..23 fcs IDENT 22..23 fcs-rejects
+tests/service/data/SyntaxTree/Expression/Unfinished escaped ident 02.fs	terminal@31 ours LEX_FAILURE 42..43 fcs IDENT 42..43 fcs-rejects
+tests/service/data/SyntaxTree/Expression/Unfinished escaped ident 03.fs	terminal@20 ours LEX_FAILURE 31..32 fcs IDENT 31..32 fcs-rejects
+tests/service/data/SyntaxTree/Expression/While 03.fs	terminal@25 ours OBLOCKSEP 35..39 fcs OBLOCKSEP 38..39 fcs-rejects
+tests/service/data/SyntaxTree/Expression/WhileBang 03.fs	terminal@35 ours OBLOCKSEP 56..60 fcs OBLOCKSEP 59..60 fcs-rejects
+tests/service/data/SyntaxTree/IfThenElse/Comment after else 02.fs	terminal@11 ours OBLOCKSEP 5..10 fcs OBLOCKSEP 10..10 fcs-rejects
+tests/service/data/SyntaxTree/Member/Do 03.fs	terminal@22 ours OBLOCKSEP 36..44 fcs OBLOCKSEP 39..44 fcs-rejects
+tests/service/data/SyntaxTree/Member/Do 04.fs	terminal@21 ours OBLOCKSEP 24..37 fcs OBLOCKSEP 32..37 fcs-rejects
+tests/service/data/SyntaxTree/Member/Let 04.fs	terminal@21 ours OBLOCKSEP 24..38 fcs OBLOCKSEP 33..38 fcs-rejects
+tests/service/data/SyntaxTree/ModuleMember/Do 01.fs	terminal@11 ours OBLOCKSEP 14..19 fcs OBLOCKSEP 18..19 fcs-rejects
+tests/service/data/SyntaxTree/ModuleMember/Let 04.fs	terminal@11 ours OBLOCKSEP 14..20 fcs OBLOCKSEP 19..20 fcs-rejects
+tests/service/data/SyntaxTree/OperatorName/OperatorNameInValConstraint.fsi	terminal@11 ours OBLOCKSEP 35..270 fcs OBLOCKBEGIN 270..273 fcs-rejects
+tests/service/data/SyntaxTree/Type/Cascading Nested Invalid Constructs 01.fs	terminal@19 ours TYPE_COMING_SOON 76..80 fcs OBLOCKEND_COMING_SOON 76..80 fcs-rejects
+tests/service/data/SyntaxTree/Type/Deeply Indented Type 01.fs	terminal@39 ours TYPE_COMING_SOON 160..164 fcs OBLOCKEND_COMING_SOON 160..164 fcs-rejects
+tests/service/data/SyntaxTree/Type/Double Semicolon Delimiters 01.fs	terminal@19 ours TYPE_COMING_SOON 92..96 fcs OBLOCKEND_COMING_SOON 92..96 fcs-rejects
+tests/service/data/SyntaxTree/Type/Inline IL With Type 01.fs	terminal@31 ours TYPE_COMING_SOON 132..136 fcs OBLOCKEND_COMING_SOON 132..136 fcs-rejects
+tests/service/data/SyntaxTree/Type/Module After Do Binding 01.fs	terminal@41 ours MODULE_COMING_SOON 115..121 fcs OBLOCKEND_COMING_SOON 115..121 fcs-rejects
+tests/service/data/SyntaxTree/Type/Module After Inherit 01.fs	terminal@77 ours MODULE_COMING_SOON 114..120 fcs OBLOCKEND_COMING_SOON 114..120 fcs-rejects
+tests/service/data/SyntaxTree/Type/Module After Members 01.fs	terminal@78 ours MODULE_COMING_SOON 146..152 fcs OBLOCKEND_COMING_SOON 146..152 fcs-rejects
+tests/service/data/SyntaxTree/Type/Module After Static Members 01.fs	terminal@43 ours MODULE_COMING_SOON 112..118 fcs OBLOCKEND_COMING_SOON 112..118 fcs-rejects
+tests/service/data/SyntaxTree/Type/Module And Exception Interleaved With Members 01.fs	terminal@35 ours MODULE_COMING_SOON 115..121 fcs OBLOCKEND_COMING_SOON 115..121 fcs-rejects
+tests/service/data/SyntaxTree/Type/Module And Type After Do Binding 01.fs	terminal@41 ours TYPE_COMING_SOON 119..123 fcs OBLOCKEND_COMING_SOON 119..123 fcs-rejects
+tests/service/data/SyntaxTree/Type/Module And Type Inside Type 01.fs	terminal@19 ours MODULE_COMING_SOON 88..94 fcs OBLOCKEND_COMING_SOON 88..94 fcs-rejects
+tests/service/data/SyntaxTree/Type/Module Between Constructors 01.fs	terminal@62 ours MODULE_COMING_SOON 106..112 fcs OBLOCKEND_COMING_SOON 106..112 fcs-rejects
+tests/service/data/SyntaxTree/Type/Module Inside Class 01.fs	terminal@51 ours MODULE_COMING_SOON 98..104 fcs OBLOCKEND_COMING_SOON 98..104 fcs-rejects
+tests/service/data/SyntaxTree/Type/Module Inside Class With Constructor 01.fs	terminal@31 ours MODULE_COMING_SOON 91..97 fcs OBLOCKEND_COMING_SOON 91..97 fcs-rejects
+tests/service/data/SyntaxTree/Type/Module Inside Interface 01.fs	terminal@26 ours MODULE_COMING_SOON 109..115 fcs OBLOCKEND_COMING_SOON 109..115 fcs-rejects
+tests/service/data/SyntaxTree/Type/Module Inside Interface End 01.fs	terminal@28 ours MODULE_COMING_SOON 143..149 fcs OBLOCKEND_COMING_SOON 143..149 fcs-rejects
+tests/service/data/SyntaxTree/Type/Module Inside Nested Type 01.fs	terminal@42 ours MODULE_COMING_SOON 152..158 fcs OBLOCKEND_COMING_SOON 152..158 fcs-rejects
+tests/service/data/SyntaxTree/Type/Module Inside Record 01.fs	terminal@31 ours MODULE_COMING_SOON 90..96 fcs OBLOCKEND_COMING_SOON 90..96 fcs-rejects
+tests/service/data/SyntaxTree/Type/Module Inside Type With Augmentation 01.fs	terminal@30 ours MODULE_COMING_SOON 102..108 fcs OBLOCKEND_COMING_SOON 102..108 fcs-rejects
+tests/service/data/SyntaxTree/Type/Module Inside Union 01.fs	terminal@24 ours MODULE_COMING_SOON 89..95 fcs OBLOCKEND_COMING_SOON 89..95 fcs-rejects
+tests/service/data/SyntaxTree/Type/Multiple Invalid Constructs In Type 01.fs	terminal@24 ours MODULE_COMING_SOON 129..135 fcs OBLOCKEND_COMING_SOON 129..135 fcs-rejects
+tests/service/data/SyntaxTree/Type/Nested Module Hierarchy 01.fs	terminal@49 ours MODULE_COMING_SOON 183..189 fcs OBLOCKEND_COMING_SOON 183..189 fcs-rejects
+tests/service/data/SyntaxTree/Type/Same Line Declarations 01.fs	terminal@20 ours TYPE_COMING_SOON 95..99 fcs OBLOCKEND_COMING_SOON 95..99 fcs-accepts
+tests/service/data/SyntaxTree/Type/Type 01.fs	terminal@16 ours LPAREN 21..22 fcs OBLOCKSEP 20..21 fcs-rejects
+tests/service/data/SyntaxTree/Type/Type Inside Type 01.fs	terminal@22 ours TYPE_COMING_SOON 78..82 fcs OBLOCKEND_COMING_SOON 78..82 fcs-rejects
+tests/service/data/TestTP/ProvidedTypes.fs	terminal@154802 ours OBLOCKEND_COMING_SOON 554309..554310 fcs OBLOCKEND_COMING_SOON 554309..554313 fcs-accepts
+vsintegration/src/FSharp.Editor/LanguageService/LanguageService.fs	terminal@2238 ours OBLOCKSEP 11812..11891 fcs GREATER_RBRACK 11891..11893 fcs-accepts
+vsintegration/tests/MockTypeProviders/DummyProviderForLanguageServiceTesting/ProvidedTypes.fs	terminal@149341 ours OBLOCKEND_COMING_SOON 536103..536104 fcs OBLOCKEND_COMING_SOON 536103..536107 fcs-accepts

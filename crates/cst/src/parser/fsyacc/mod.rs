@@ -6,7 +6,9 @@
 //!
 //! `tests/all/fsyacc_tables.rs` holds [`tables`] to the package's own
 //! (`fcs-dump parser-tables`) and to pars.fsy's productions, and regenerates
-//! it.
+//! it. [`terminals`] rebuilds the terminal stream FCS's parser reads from
+//! ours, which `tests/all/fsyacc_terminals.rs` grades.
 
 #[rustfmt::skip]
 pub mod tables;
+pub mod terminals;
