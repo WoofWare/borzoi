@@ -1466,9 +1466,79 @@ fn reference(
     }
 }
 
-/// The cause given for a reference to a project that is not F# whose own
-/// output alone the build references.
-const OUTPUT_ALONE: &str = "a project that is not F# whose own output alone the build references";
+/// A reference in doubt only by `DisableTransitiveProjectReferences` is
+/// reported by what is behind it. With the setting on, what the build
+/// references is known, and each C# reference names itself and borzoi's own
+/// limit; with a setting borzoi cannot read, the project's setting is told
+/// once, whatever the references are.
+#[test]
+fn a_reference_in_doubt_by_the_transitive_policy_says_why() {
+    let project = |value: &str| {
+        let text = format!(
+            "<Project><PropertyGroup><DisableTransitiveProjectReferences>{value}\
+             </DisableTransitiveProjectReferences></PropertyGroup></Project>"
+        );
+        let file = borzoi_msbuild::ProjectFile::buffer(Path::new("/w/Demo.fsproj"), &text)
+            .expect("a project path spelt as its full path");
+        borzoi_msbuild::parse_fsproj(&file, &HashMap::new(), &HashMap::new())
+            .expect("the project parses")
+    };
+    let to = |path: &str| ResolvedItem {
+        include: PathBuf::from(path),
+        ..reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false)
+    };
+    let items = [
+        to("/w/F/F.fsproj"),
+        to("/w/A/A.csproj"),
+        to("/w/B/B.csproj"),
+    ];
+    let causes_of = |value: &str, items: &[ResolvedItem]| -> Vec<String> {
+        let parsed = project(value);
+        let served = Served {
+            references: certain(items),
+            ..Served::default()
+        };
+        deferrals(evaluated_as(&parsed, served), FoldOutcome::Unknown)
+            .iter()
+            .filter(|d| d.capability() == DeferredCapability::CompleteReferenceSet)
+            .flat_map(|d| d.causes().recorded().to_vec())
+            .collect()
+    };
+    let causes = |value: &str| causes_of(value, &items);
+    assert_eq!(causes("false"), Vec::<String>::new());
+    let on = causes("true");
+    assert_eq!(on.len(), 2, "{on:?}");
+    for (cause, path) in on.iter().zip(["/w/A/A.csproj", "/w/B/B.csproj"]) {
+        for part in [
+            path,
+            OUTPUT_ALONE,
+            "DisableTransitiveProjectReferences",
+            "reads a C# project only with its references",
+        ] {
+            assert!(cause.contains(part), "{part}: {cause}");
+        }
+    }
+    // A reference in doubt by its own metadata as well has both causes.
+    let doubted = [ResolvedItem {
+        output_item_type: borzoi_msbuild::ItemMetadataValue::known("Custom"),
+        ..to("/w/A/A.csproj")
+    }];
+    let both = causes_of("true", &doubted);
+    assert_eq!(both.len(), 2, "{both:?}");
+    assert!(both[0].contains("OutputItemType"), "{both:?}");
+    assert!(
+        both[1].contains(OUTPUT_ALONE) && both[1].contains("DisableTransitiveProjectReferences"),
+        "{both:?}"
+    );
+    assert_eq!(causes_of("perhaps", &doubted).len(), 2);
+    assert_eq!(causes_of("false", &doubted).len(), 1);
+    let unread = causes("perhaps");
+    assert_eq!(unread.len(), 1, "{unread:?}");
+    assert!(
+        unread[0].contains("DisableTransitiveProjectReferences") && unread[0].contains("on or off"),
+        "{unread:?}"
+    );
+}
 
 /// A kept reference whose compile contribution turns on metadata the
 /// evaluator could not resolve leaves the env incomplete, and the user is

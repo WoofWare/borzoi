@@ -3691,20 +3691,30 @@ fn edges_of(evaluated: &EvaluatedProject, purpose: GraphWalkPurpose, is_entry: b
     // folds them, and the declared-structure walk reports build cycles
     // through them, which a reference the build may lack cannot close
     // (#1176).
-    let Some(items) = evaluated.evaluation().kept_references() else {
-        return Vec::new();
+    //
+    // The compile closure follows each with its contribution, the entry's
+    // under its transitive policy ([`ProjectEvaluation::contributions`]).
+    let evaluation = evaluated.evaluation();
+    let followed: Vec<(&ResolvedItem, Option<EdgeKind>)> = match purpose {
+        GraphWalkPurpose::DeclaredStructure => evaluation
+            .kept_references()
+            .unwrap_or_default()
+            .iter()
+            .map(|item| (item, Some(EdgeKind::Full)))
+            .collect(),
+        GraphWalkPurpose::CompileClosure => evaluation
+            .contributions(is_entry)
+            .into_iter()
+            .map(|(item, contribution)| (item, contribution.edge))
+            .collect(),
     };
-    items
-        .iter()
-        .filter_map(|item| {
-            let kind = match purpose {
-                GraphWalkPurpose::DeclaredStructure => EdgeKind::Full,
-                GraphWalkPurpose::CompileClosure => compile_edge_kind(item, is_entry).edge?,
-            };
+    followed
+        .into_iter()
+        .filter_map(|(item, kind)| {
             Some(Edge {
                 target: lexically_normalize(&item.include),
                 span: item.span.clone(),
-                kind,
+                kind: kind?,
             })
         })
         .collect()
@@ -3995,6 +4005,56 @@ impl CompileContribution {
 
     fn exact(edge: Option<EdgeKind>) -> Self {
         Self { edge, exact: true }
+    }
+}
+
+/// The entry's `DisableTransitiveProjectReferences`, as far as borzoi takes
+/// it ([`ProjectEvaluation::transitive_policy`]). With it on, the SDK's
+/// `IncludeTransitiveProjectReferences` adds none of the projects the entry's
+/// restore graph reaches, and `ResolvePackageAssets` lists none, so the
+/// build references only the entry's own references' outputs (probed, SDK
+/// 10.0.401: App → Lib → Deep with the property `true` references Lib and
+/// not Deep).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TransitivePolicy {
+    /// Unset, empty, or literally `false`: the build adds the transitive
+    /// projects.
+    Off,
+    /// Literally `true`.
+    On,
+    /// Anything else: another spelling, a read the walk does not trust, or a
+    /// target outside the SDK that names the property.
+    Unknown,
+}
+
+/// What an entry edge contributes under the entry's transitive policy, from
+/// `main`, its contribution without one ([`compile_edge_kind`]). The policy
+/// only takes away: an edge that is not [`EdgeKind::Full`] is unchanged, so
+/// is every edge under [`TransitivePolicy::Off`], and a `Full` edge keeps
+/// only the target's own output, an F# one with `main`'s exactness. A C#
+/// node stands for its whole subtree (`GraphRefTargets::csharp`), so it has
+/// no edge, inexact. Under [`TransitivePolicy::Unknown`] the edge is what
+/// [`TransitivePolicy::On`] gives, the most both settings follow, and
+/// inexact. So no policy makes a doubt certain.
+pub(crate) fn under_transitive_policy(
+    main: CompileContribution,
+    policy: TransitivePolicy,
+    fsharp: bool,
+) -> CompileContribution {
+    if main.edge != Some(EdgeKind::Full) || policy == TransitivePolicy::Off {
+        return main;
+    }
+    let on = if fsharp {
+        CompileContribution {
+            edge: Some(EdgeKind::OutputOnly),
+            exact: main.exact,
+        }
+    } else {
+        CompileContribution::UNKNOWN
+    };
+    match policy {
+        TransitivePolicy::On => on,
+        _ => CompileContribution { exact: false, ..on },
     }
 }
 
@@ -8575,6 +8635,41 @@ mod tests {
             failures.len(),
             failures.join("\n")
         );
+    }
+
+    /// The entry's transitive policy over every edge `main` may give, its
+    /// exactness, each policy and each kind of target: only a `Full` edge
+    /// under a policy that may be on changes, to the target's own output on
+    /// F# (`main`'s exactness where the setting is on, inexact where unknown)
+    /// and to no edge, inexact, on C#.
+    #[test]
+    fn the_transitive_policy_takes_only_what_flows() {
+        use TransitivePolicy::{Off, On, Unknown};
+        let c = |edge, exact| CompileContribution { edge, exact };
+        let (full, output) = (Some(EdgeKind::Full), Some(EdgeKind::OutputOnly));
+        let mut rows = 0;
+        for edge in [None, output, full] {
+            for exact in [true, false] {
+                for policy in [Off, On, Unknown] {
+                    for fsharp in [true, false] {
+                        rows += 1;
+                        let main = c(edge, exact);
+                        let expected = match (edge == full, policy, fsharp) {
+                            (false, _, _) | (true, Off, _) => main,
+                            (true, On, true) => c(output, exact),
+                            (true, Unknown, true) => c(output, false),
+                            (true, On | Unknown, false) => c(None, false),
+                        };
+                        assert_eq!(
+                            under_transitive_policy(main, policy, fsharp),
+                            expected,
+                            "{main:?} under {policy:?}, F# {fsharp}"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(rows, 36);
     }
 
     /// The classifier that reads each `<ProjectReference>`'s metadata
