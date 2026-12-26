@@ -126,11 +126,20 @@ differently:
   verdict, a tree, a stream) is a hard gate, and regenerating a manifest
   cannot bless it. A recovery heuristic that reaches valid input fails there,
   whatever the recovery manifests say.
-- **On broken input, losing a declaration FCS keeps is a regression.** A
-  change may not lose a declaration, or keep it as another kind, where `main`
-  keeps it. The FCS-graded recovery grids hold this through their base files
-  (`corpus_manifest::check_no_worse_than_base`), and a review finding of that
-  shape blocks a merge.
+- **On broken input, losing a declaration FCS keeps is a cost, recorded and
+  weighed.** FCS is the reference, and `main` is not: nobody depends on the
+  trees `main`'s parser gives. So a change may lose a declaration that `main`
+  keeps, or keep it as another kind, if it brings us closer to FCS on the
+  whole. That is shown by a random search, which edits real sources and the
+  grids' and compares FCS, `main` and the change: more of its cases must come
+  closer to FCS than move away. The pull request gives the counts, the
+  smallest source of each class that moves away, and the issue it is filed
+  under. In an FCS-graded recovery grid, each cell worse than its base file is
+  named in the grid's accepted list, with the reason and the issue
+  (`corpus_manifest::check_no_worse_than_base`), so that a loss nobody has
+  looked at still fails. A review finding of that shape is answered by
+  recording the class, not by blocking. One that shows a source FCS accepts
+  read worse is under the first rule, and blocks.
 - **On broken input, placement is pinned, not gated.** A declaration both
   parsers keep, but in different modules (FCS's error state closes a nested
   module body early, or doesn't), is a line in the grid's manifest and nothing
@@ -206,7 +215,8 @@ before each member or declaration a buffer may hold next, and pins every
 cell where a unit FCS keeps is lost (or a type keeps fewer members than
 FCS's) in `tests/manifests/unfinished_followers.txt`. Each must be a cell
 where `main`'s parser fails too (`unfinished_followers.base.txt`); most
-predate the ports. A cell worse than `main` is accepted only when the
+predate the ports. The grid itself accepts a cell worse than `main`, with no
+entry in an accepted list, only when the
 construct's finished twin (`abstract P: int` for a slot, `a * b` for `a *`,
 `when c ->` for a guardless `when`), before the same follower, loses a unit
 too: `main` then kept the declaration only because its recovery failed

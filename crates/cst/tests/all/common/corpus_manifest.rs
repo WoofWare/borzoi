@@ -68,10 +68,11 @@ fn base_path(name: &str) -> PathBuf {
 /// grid's base file. Unlike [`check_manifest`], no environment variable
 /// rewrites the base from this branch's parser; `tools/cst-grid-base.sh`
 /// regenerates it from `main`'s, so a cell this branch makes worse stays red
-/// until the parser is fixed.
+/// until the parser is fixed or the cell is accepted.
 ///
 /// `accepted` names the keys this branch is knowingly worse on, each listed
-/// at the call site with its reason. Every one must still be divergent, so
+/// at the call site with its reason and its issue, under the rule in
+/// `docs/parser-recovery-oracle.md` ("What recovery must match"). Every one must still be divergent, so
 /// the list cannot outlive the cells it excuses.
 ///
 /// With [`GRID_BASE_OUT_ENV`] set (by that script, running these tests over
