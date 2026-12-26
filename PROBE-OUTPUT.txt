@@ -1,0 +1,47 @@
+==== dotted indexer
+module P1
+type Ix() =
+    member _.Item with get (x: bool) = x
+let run (x: bool) =
+    let ix = Ix()
+    ix.[x = x]
+FCS errors: []
+FCS at label 109..110: Some(("x", Some(DeclSite { file: "/tmp/nix-shell.XcoYKL/.tmpuBmFlK/P1.fs", start: 50, end: 51 }), false, Some("x")))
+FCS label's declaration: Some("50..51 Some(\"x\")")
+our hover at label: Some("`x` — parameter")
+our definition at label: 72..73 "x"
+our references at label (with declaration): Some(["72..73", "109..110", "113..114"])
+==== indexer
+module P2
+type Ix() =
+    member _.Item with get (x: bool) = x
+let run (x: bool) =
+    let ix = Ix()
+    ix[x = x]
+FCS errors: []
+FCS at label 108..109: Some(("x", Some(DeclSite { file: "/tmp/nix-shell.XcoYKL/.tmpuBmFlK/P2.fs", start: 50, end: 51 }), false, Some("x")))
+FCS label's declaration: Some("50..51 Some(\"x\")")
+our hover at label: Some("`x` — parameter")
+our definition at label: 72..73 "x"
+our references at label (with declaration): Some(["72..73", "108..109", "112..113"])
+==== dot-lambda label
+module P3
+let startIndex = 1
+let r = [ "hello" ] |> List.map _.Substring(startIndex = startIndex)
+FCS errors: []
+FCS at label 73..83: Some(("startIndex", Some(DeclSite { file: "/tmp/nix-shell.XcoYKL/.tmpuBmFlK/P3.fs", start: 61, end: 97 }), false, Some("startIndex")))
+FCS label's declaration: Some("61..97 Some(\"_.Substring(startIndex = startIndex)\")")
+our hover at label: Some("`startIndex : int` — value")
+our definition at label: 14..24 "startIndex"
+our references at label (with declaration): Some([])
+==== case label that is no field
+module P4
+type Shape = Circle of r: float
+let radius = 1.0
+let c = Circle(radius = 2.0)
+FCS errors: [(3174, "The union case 'Circle' does not have a field named 'radius'.")]
+FCS at label 74..80: None
+our hover at label: Some("`radius : float` — value")
+our definition at label: 46..52 "radius"
+our references at label (with declaration): Some([])
+test zz_probe::zz_probe ... ok

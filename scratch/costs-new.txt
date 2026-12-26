@@ -1,0 +1,8 @@
+COST curried n=8 labelled=true (16, 0, 0)
+COST curried n=8 labelled=false (8, 0, 0)
+COST curried n=64 labelled=true (128, 0, 0)
+COST curried n=64 labelled=false (64, 0, 0)
+COST files n=4 labelled=true (6, 3, 11)
+COST files n=4 labelled=false (3, 0, 0)
+COST files n=32 labelled=true (62, 31, 188)
+COST files n=32 labelled=false (31, 0, 0)
