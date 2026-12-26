@@ -185,6 +185,13 @@ impl<'a> FileFacts<'a> {
             .and_then(|res| self.resolved.resolved_def_id(res))
     }
 
+    /// Whether the resolver reads an `exception` constructor this file declares
+    /// at `at`.
+    pub(super) fn is_exception_at(&self, at: TextRange) -> bool {
+        self.def_at(at)
+            .is_some_and(|def| self.resolved.def(def).kind == DefKind::ExceptionCase)
+    }
+
     /// Whether `node` — a `let` declaration or one of its bindings — carries an
     /// attribute of its own (`[<A>] let x = …` puts it on the declaration,
     /// `let [<A>] x = …` on the binding) that may be FSharp.Core's

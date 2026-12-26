@@ -118,7 +118,8 @@ impl<'a> Gen<'a> {
     /// `why`: the prefix ends at the lambda, before anything inside it is
     /// decided, and the body is still walked, for what is known there
     /// without a decision (a member of a receiver both know), synthesized
-    /// only where the lambda is. Behind a parameter FCS does not bind
+    /// only where the lambda is, and otherwise against what is left of the
+    /// expected type after the parameters ([`Self::after_parameters`]). Behind a parameter FCS does not bind
     /// directly the body's nodes move ([`is_simple_param`]), so it records
     /// nothing.
     fn unmodelled_lambda(
@@ -130,17 +131,45 @@ impl<'a> Gen<'a> {
         why: Incomplete,
     ) -> Inferred {
         let d = self.decline_expected(scope, why);
-        let body_expected = if expected.is_synth() {
-            Expected::Synth
-        } else {
-            Expected::Unknown
-        };
+        let body_expected = self.after_parameters(scope, expected, args.len());
         let body_mark = self.out.mark();
         let _ = self.infer_expr(scope, body, body_expected).var();
         if !args.iter().all(is_simple_param) {
             self.out.discard_since(body_mark);
         }
         Inferred::untyped(d)
+    }
+
+    /// What the body of a lambda of `parameters` is checked against, once the
+    /// prefix has ended, where the lambda is checked against `expected`: what
+    /// [`Self::function_split`] leaves, without a decision.
+    fn after_parameters(
+        &mut self,
+        scope: &mut Scope,
+        expected: Expected,
+        parameters: usize,
+    ) -> Expected {
+        let mut rest = expected;
+        for _ in 0..parameters {
+            rest = match rest {
+                Expected::Synth | Expected::Unknown => return rest,
+                Expected::Fresh(_) => Expected::Fresh(self.solver.table.fresh()),
+                Expected::Known(d) | Expected::Equal(d) => {
+                    let tys = self.solver.tys;
+                    let crate::unify::Head::Term(t) = self.solver.table.head(tys.var(d)) else {
+                        return Expected::Unknown;
+                    };
+                    match *tys.kind(t) {
+                        TyKind::Fun { ret, .. } => Expected::Known(match *tys.kind(ret) {
+                            TyKind::Var(v) => v,
+                            _ => self.fresh_equal(scope, ret),
+                        }),
+                        _ => return Expected::Unknown,
+                    }
+                }
+            };
+        }
+        rest
     }
 
     /// Read one lambda parameter ([`LambdaParam`]), or say why it is not
