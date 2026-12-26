@@ -201,6 +201,9 @@ pub fn a_fact(observation: &Observation) -> bool {
                     .is_ok_and(|recorded| recorded.read == StampedRead::Unreadable)
         }
         Observation::Identity(answer) => answered_or_absent(answer),
+        // A file's modification time, which moves with neither its entries
+        // nor its directories: asked again in every generation.
+        Observation::ModifiedAt(_) | Observation::ModifiedAfter { .. } => false,
         Observation::Hostfxr { .. } => false,
     }
 }
@@ -1139,6 +1142,8 @@ impl<D: Probe> ReadChecks<D> {
             | Observation::Stamp(_)
             | Observation::Identity(_)
             | Observation::Prefix { .. }
+            | Observation::ModifiedAt(_)
+            | Observation::ModifiedAfter { .. }
             | Observation::Hostfxr { .. } => None,
         }
     }
@@ -1333,6 +1338,7 @@ impl<D: Probe> ReadChecks<D> {
             Observation::Kind(_) | Observation::LinkKind(_) | Observation::Identity(_) => {
                 counts.stats += 1;
             }
+            Observation::ModifiedAt(_) | Observation::ModifiedAfter { .. } => counts.stats += 1,
             Observation::Listing(_) => counts.listings += 1,
             Observation::Canonical(_) => counts.canonicalizations += 1,
             Observation::Stamp(_) => {
