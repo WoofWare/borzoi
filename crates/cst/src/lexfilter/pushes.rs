@@ -3,7 +3,8 @@
 
 use super::{
     AddBlockEnd, Context, Filter, ModuleHeadPrev, NamespacePrev, OffsideDiagnostic,
-    OffsideSeverity, Opener, Pos, PushStrictness, Step, TokSpan, TokenContent, TokenTup, Virtual,
+    OffsideSeverity, Opener, Pos, PushStrictness, Step, SwallowedKind, TokSpan, TokenContent,
+    TokenTup, Virtual,
 };
 use crate::lexer::TokenKind;
 
@@ -257,7 +258,8 @@ impl<'a> Filter<'a> {
         // MODULE_COMING_SOON + MODULE_IS_HERE faux tokens; all map to
         // `FSharpTokenKind.None` and are filtered by the FCS public-
         // API tokenizer (ServiceLexing.fs:1814-1818), so they're
-        // invisible in our oracle stream and not emitted here.
+        // invisible in our oracle stream and not emitted here: the
+        // token is dropped through `Filter::swallow` instead.
         //
         // The expression-context unwind FCS performs inside
         // `insertComingSoonTokens` (LexFilter.fs:1582-1626) — popping
@@ -285,7 +287,7 @@ impl<'a> Filter<'a> {
                     nested,
                 },
             );
-            self.last_real_end = tt.span.end;
+            self.swallow(SwallowedKind::Module, &tt);
             return Step::Restart;
         }
 
@@ -293,7 +295,8 @@ impl<'a> Filter<'a> {
         // (LexFilter.fs:2579-2587) `insertComingSoonTokens` queues
         // 6× TYPE_COMING_SOON + TYPE_IS_HERE faux tokens that map to
         // `FSharpTokenKind.None` and are filtered by the FCS public-
-        // API tokenizer (same pattern as MODULE). The expression-
+        // API tokenizer (same pattern as MODULE), so the token is
+        // dropped through `Filter::swallow`. The expression-
         // context unwind inside `insertComingSoonTokens`
         // (LexFilter.fs:1582-1626) is not modelled — the corpus
         // shapes that exercise TYPE all arrive with a SeqBlock /
@@ -312,7 +315,7 @@ impl<'a> Filter<'a> {
                     equals_end: None,
                 },
             );
-            self.last_real_end = tt.span.end;
+            self.swallow(SwallowedKind::Type, &tt);
             return Step::Restart;
         }
         Step::Pass(tt)
