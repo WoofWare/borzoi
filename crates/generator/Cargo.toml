@@ -8,11 +8,13 @@ license.workspace = true
 borzoi-cst = { workspace = true, optional = true }
 borzoi-print-wire = { workspace = true, optional = true }
 borzoi-syntax-wire = { workspace = true, optional = true, features = ["write"] }
+wasmi = { workspace = true, optional = true }
 
 [features]
 # The host's side, `run`: the loop that drives a generator and answers what it asks
-# for. A source generator links this crate without it, and so no parser.
-host = ["dep:borzoi-cst", "dep:borzoi-print-wire", "dep:borzoi-syntax-wire"]
+# for; and `Module`, a generator that is a WebAssembly module. A source generator links
+# this crate without it, and so no parser and no runtime.
+host = ["dep:borzoi-cst", "dep:borzoi-print-wire", "dep:borzoi-syntax-wire", "dep:wasmi"]
 
 # The crate's tests are `borzoi-cst`'s (`tests/all/generator/`), beside those of
 # the two wires its messages carry.

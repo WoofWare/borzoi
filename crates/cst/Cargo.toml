@@ -104,6 +104,8 @@ borzoi-cst = { path = ".", features = [
 # What a source generator and its host say, held to its document, beside the two
 # wires it carries.
 borzoi-generator = { workspace = true, features = ["host"] }
+# The generators it is run on, natively and as a module.
+borzoi-generator-fixture.workspace = true
 borzoi-oracle-harness.workspace = true
 # The printer the `print_roundtrip` oracle grades against FCS, with the
 # unchecked constructors that let it show F# refuses what the tree refuses.
@@ -122,6 +124,8 @@ proptest.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["unbounded_depth"] }
 tempfile.workspace = true
+# The hand-written modules `generator::module` gives the host.
+wat.workspace = true
 # Parses `src/syntax/union.rs` and the consumers' sources for the accessor
 # coverage check (`tests/all/accessor_coverage.rs`).
 proc-macro2.workspace = true

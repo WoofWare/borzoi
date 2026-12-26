@@ -1,12 +1,12 @@
-//! Running a generator (`borzoi_generator::run`), over a small closed language of
-//! generators ([`Plan`]): each asks for the syntax trees of some files in some order,
-//! and gives a file made from its parameters and the answers.
+//! Running a generator (`borzoi_generator::run`), over the small closed language of
+//! generators of `borzoi-generator-fixture` ([`Plan`]): each asks for the syntax trees of
+//! some files in some order, and gives a file made from its parameters and the answers.
 //!
 //! What a run must give is computed from the declared files with no generator and no
 //! loop ([`expected`]), so it is one value however the generator cuts its requests
 //! into rounds and however the answers are listed. The other tests are of generators
 //! that are not of the language: ones that never finish, or that give what is no
-//! output or no file.
+//! output or no file. [`module`](super::module) runs the same language as WebAssembly.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
@@ -15,10 +15,11 @@ use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_generator::{
     Declared, Input, Language, MAX_ROUNDS, MAX_SOURCE_BYTES, Malformed, Output, Refusal, Request,
-    SourceFile, run,
+    SourceFile, Stopped, run,
 };
+use borzoi_generator_fixture::{Plan, file_of, step};
 use borzoi_print::names::{Ident, LongIdent};
-use borzoi_print::tree::{Const, Expr, ImplFile, ModuleDecl, ModuleDecls};
+use borzoi_print::tree::{Expr, ImplFile, ModuleDecl, ModuleDecls};
 use borzoi_print::version::V9_0;
 use borzoi_print_wire::File;
 use proptest::prelude::*;
@@ -32,7 +33,7 @@ fn tree_of(path: &str, language: Language) -> Request {
 }
 
 /// The files the tests declare, and `n` more that are alike.
-fn declared(n: usize) -> Declared {
+pub fn declared(n: usize) -> Declared {
     let file = |text: &str, kind| SourceFile {
         text: text.to_owned(),
         kind,
@@ -79,58 +80,14 @@ const PATHS: &[&str] = &[
     concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"),
 ];
 
-/// A generator of the language.
-#[derive(Debug, Clone)]
-struct Plan {
-    /// What it asks for, in order. One request may stand twice.
-    asks: Vec<Request>,
-    /// How many of `asks` it asks for at a time, over and over.
-    rounds: Vec<usize>,
-    /// Whether each time it asks for those it has the answers to as well.
-    again: bool,
+/// [`borzoi_generator_fixture::step`] as the loop calls a generator.
+fn native(input: &[u8]) -> Result<Vec<u8>, Stopped> {
+    Ok(step(input))
 }
 
-/// A file of an expression for each of `parts`: how many bytes it is, and their hash.
-fn file_of<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> ImplFile<V9_0> {
-    let decl = |part: &[u8]| {
-        let hash = part.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-            (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
-        });
-        let text = format!("{} {hash:x}", part.len());
-        ModuleDecl::Expr(Expr::Const(Const::String(text)))
-    };
-    let decls = parts.into_iter().map(decl).collect();
-    ImplFile::AnonModule(ModuleDecls::new(decls).expect("expressions"))
-}
-
-impl Plan {
-    fn step(&self, input: &[u8]) -> Vec<u8> {
-        let input = Input::read(input).expect("the host gives an input");
-        let mut asked = 0;
-        for size in self.rounds.iter().cycle() {
-            let from = if self.again { 0 } else { asked };
-            if asked == self.asks.len() {
-                break;
-            }
-            asked = (asked + size).min(self.asks.len());
-            let round = &self.asks[from..asked];
-            if round.iter().any(|ask| !input.answers.contains_key(ask)) {
-                return Output::Need(round[0].clone(), round[1..].to_vec()).write();
-            }
-        }
-        let answers = self.asks.iter().map(|ask| input.answers[ask].as_slice());
-        let file = file_of([input.parameters.as_slice()].into_iter().chain(answers));
-        Output::Done(borzoi_print_wire::write(&file).expect("a shallow file")).write()
-    }
-}
-
-/// What a generator that asks for `asks` must give: the file, or the first of `asks`
-/// that has no answer and whether that is because it is not declared.
-fn expected(
-    asks: &[Request],
-    parameters: &[u8],
-    declared: &Declared,
-) -> Result<File, (Request, bool)> {
+/// What the generator `plan` must give: the file, or the first that it asks for which has
+/// no answer and whether that is because it is not declared.
+pub fn expected(plan: &Plan, declared: &Declared) -> Result<File, (Request, bool)> {
     let answer = |ask: &Request| {
         let Request::SyntaxTree { path, language } = ask;
         let file = declared.files.get(path).ok_or((ask.clone(), true))?;
@@ -142,9 +99,10 @@ fn expected(
         let parse = parse_with_options(&file.text, options);
         borzoi_syntax_wire::write(&parse).map_err(|_| (ask.clone(), false))
     };
-    let answers: Vec<Vec<u8>> = asks.iter().map(answer).collect::<Result<_, _>>()?;
-    let parts = once_and(parameters, &answers);
-    Ok(File::V9_0(file_of(parts)))
+    let answers: Vec<Vec<u8>> = plan.asks.iter().map(answer).collect::<Result<_, _>>()?;
+    let parameters = plan.parameters();
+    let parts = once_and(&parameters, &answers);
+    Ok(File::V9_0(file_of(parts, plan.nested)))
 }
 
 fn once_and<'a>(first: &'a [u8], rest: &'a [Vec<u8>]) -> impl Iterator<Item = &'a [u8]> {
@@ -170,7 +128,7 @@ fn relisted(input: &[u8], by: usize) -> Vec<u8> {
     value.encoded()
 }
 
-fn plan() -> impl Strategy<Value = Plan> {
+pub fn plan() -> impl Strategy<Value = Plan> {
     let ask = (
         prop::sample::select(PATHS),
         prop::sample::select(&Language::ALL[..]),
@@ -184,11 +142,16 @@ fn plan() -> impl Strategy<Value = Plan> {
         prop::collection::vec(ask, 0..8),
     ];
     let rounds = prop::collection::vec(1..5_usize, 1..4);
-    (asks, rounds, any::<bool>()).prop_map(|(asks, rounds, again)| Plan {
-        asks: asks.into_iter().map(|(path, l)| tree_of(path, l)).collect(),
-        rounds,
-        again,
-    })
+    let rest = prop::collection::vec(any::<u8>(), 0..4);
+    (asks, rounds, any::<bool>(), 0..4_usize, rest).prop_map(
+        |(asks, rounds, again, nested, rest)| Plan {
+            asks: asks.into_iter().map(|(path, l)| tree_of(path, l)).collect(),
+            rounds,
+            again,
+            nested,
+            rest,
+        },
+    )
 }
 
 proptest! {
@@ -200,12 +163,11 @@ proptest! {
     #[test]
     fn a_run_gives_what_its_requests_and_the_declared_files_say(
         plan in plan(),
-        parameters in prop::collection::vec(any::<u8>(), 0..4),
         by in 0..20_usize,
     ) {
         let declared = declared(0);
-        let step = |input: &[u8]| plan.step(&relisted(input, by));
-        match (run(step, parameters.clone(), &declared), expected(&plan.asks, &parameters, &declared)) {
+        let step = |input: &[u8]| native(&relisted(input, by));
+        match (run(step, plan.parameters(), &declared), expected(&plan, &declared)) {
             (Ok(file), Ok(wanted)) => prop_assert_eq!(file, wanted),
             (Err(Refusal::Undeclared(path)), Err((Request::SyntaxTree { path: wanted, .. }, true))) => {
                 prop_assert_eq!(path, wanted);
@@ -224,12 +186,12 @@ proptest! {
     #[test]
     fn a_call_has_the_answers_of_every_call_before(plan in plan()) {
         let calls = RefCell::new(Vec::new());
-        let step = |bytes: &[u8]| {
-            let output = plan.step(bytes);
+        let recorded = |bytes: &[u8]| {
+            let output = step(bytes);
             calls.borrow_mut().push((bytes.to_vec(), output.clone()));
-            output
+            Ok(output)
         };
-        let answer = run(step, b"p".to_vec(), &declared(0));
+        let answer = run(recorded, plan.parameters(), &declared(0));
         let calls = calls.into_inner();
         let read: Vec<(Input, Output)> = calls
             .iter()
@@ -249,12 +211,14 @@ proptest! {
             prop_assert_eq!(&before.parameters, &after.parameters);
         }
         for (input, output) in &calls {
-            prop_assert_eq!(&plan.step(input), output);
+            prop_assert_eq!(&step(input), output);
         }
+        // Given every answer at once, whatever it is told of the rounds, it is done.
         if answer.is_ok() {
-            let (last, done) = calls.last().unwrap();
+            let mut input = read.last().unwrap().0.clone();
             let at_once = Plan { rounds: vec![plan.asks.len().max(1)], ..plan };
-            prop_assert_eq!(&at_once.step(last), done);
+            input.parameters = at_once.parameters();
+            prop_assert!(matches!(Output::read(&step(&input.write())), Ok(Output::Done(_))));
         }
     }
 
@@ -262,11 +226,11 @@ proptest! {
     /// reader says so, and is refused for the reader's reason if not.
     #[test]
     fn a_file_is_given_only_if_its_tree_is_one(at in 0..200_usize, byte in any::<u8>()) {
-        let good = file_of([&b"1"[..], b"2"]);
+        let good = file_of([&b"1"[..], b"2"], 0);
         let mut bytes = borzoi_print_wire::write(&good).unwrap();
         let at = at % bytes.len();
         bytes[at] = byte;
-        let given = run(|_| Output::Done(bytes.clone()).write(), Vec::new(), &declared(0));
+        let given = run(|_| Ok(Output::Done(bytes.clone()).write()), Vec::new(), &declared(0));
         prop_assert_eq!(given, borzoi_print_wire::read(&bytes).map_err(Refusal::File));
     }
 }
@@ -281,11 +245,11 @@ fn the_plans_drawn_end_in_every_way() {
     for _ in 0..200 {
         let plan = plan().new_tree(&mut runner).unwrap().current();
         let mut calls = 0;
-        let step = |input: &[u8]| {
+        let counted = |input: &[u8]| {
             calls += 1;
-            plan.step(input)
+            native(input)
         };
-        let end = match run(step, Vec::new(), &declared(0)) {
+        let end = match run(counted, plan.parameters(), &declared(0)) {
             Ok(_) => "a file",
             Err(Refusal::Undeclared(_)) => "undeclared",
             Err(Refusal::Unparsed { .. }) => "unparsed",
@@ -304,7 +268,7 @@ fn refused(mut step: impl FnMut(usize, &Input) -> Output, declared: &Declared) -
     let mut calls = 0;
     let counted = |input: &[u8]| {
         calls += 1;
-        step(calls, &Input::read(input).unwrap()).write()
+        Ok(step(calls, &Input::read(input).unwrap()).write())
     };
     let refusal = run(counted, Vec::new(), declared).expect_err("no file");
     (refusal, calls)
@@ -350,11 +314,13 @@ fn a_generator_that_never_finishes_is_refused() {
         asks: (0..asks).map(nth).collect(),
         rounds: vec![1],
         again: false,
+        nested: 0,
+        rest: Vec::new(),
     };
-    let most = one_at_a_time(MAX_ROUNDS - 1);
-    assert!(run(|input| most.step(input), Vec::new(), &declared).is_ok());
-    let more = one_at_a_time(MAX_ROUNDS);
-    let ended = run(|input| more.step(input), Vec::new(), &declared);
+    let most = one_at_a_time(MAX_ROUNDS - 1).parameters();
+    assert!(run(native, most, &declared).is_ok());
+    let more = one_at_a_time(MAX_ROUNDS).parameters();
+    let ended = run(native, more, &declared);
     assert_eq!(ended, Err(Refusal::TooManyRounds));
 }
 
@@ -371,7 +337,7 @@ fn an_unknown_kind_ends_the_run() {
         ),
         (message_of(&[b"\x05defer\x00"]), "Result", "defer"),
     ] {
-        let refusal = run(|_| bytes.clone(), Vec::new(), &declared(0)).expect_err("a refusal");
+        let refusal = run(|_| Ok(bytes.clone()), Vec::new(), &declared(0)).expect_err("a refusal");
         let Refusal::Malformed(error) = &refusal else {
             panic!("{refusal}");
         };
@@ -477,7 +443,7 @@ fn a_deep_file_is_given_on_the_stack_the_loop_asks_for() {
         let file: ImplFile<V9_0> = ImplFile::AnonModule(decls);
         let bytes = borzoi_print_wire::write(&file).unwrap();
         let given = run(
-            |_| Output::Done(bytes.clone()).write(),
+            |_| Ok(Output::Done(bytes.clone()).write()),
             Vec::new(),
             &declared(0),
         );

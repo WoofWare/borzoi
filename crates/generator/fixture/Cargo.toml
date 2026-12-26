@@ -1,0 +1,18 @@
+[package]
+name = "borzoi-generator-fixture"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+publish = false
+
+[dependencies]
+borzoi-generator.workspace = true
+borzoi-print.workspace = true
+borzoi-print-wire.workspace = true
+
+# `cdylib` for the WebAssembly module, and `rlib` for the tests, which run the same
+# generator natively. They are `borzoi-cst`'s (`tests/all/generator/`).
+[lib]
+crate-type = ["cdylib", "rlib"]
+test = false
+doctest = false

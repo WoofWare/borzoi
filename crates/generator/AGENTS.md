@@ -5,7 +5,8 @@ Paths that start `docs/`, `tools/`, `crates/` or `nix/` are from the repository 
 What a source generator and its host say to each other (WoofWare/borzoi#1744): the
 `Input` a generator is called with and the `Output` it gives, as types and as bytes.
 `docs/generator-protocol.md` is the format, and says what a run of a generator is.
-With the `host` feature there is `run` too, the host's side of one.
+With the `host` feature there is the host's side of one too: `run`, and `Module`, a
+generator that is a WebAssembly module.
 
 - **It depends on nothing without `host`**, so a generator that links it links no
   parser. The two things a message carries, a syntax tree and the file generated, are
@@ -33,12 +34,30 @@ parameters, and the files the project declares, with their contents.
   letter, ends the run, naming it.
 - **Bounds.** A generator that asks only for what it has been given is refused at once,
   and one that is not finished after `MAX_ROUNDS` calls is refused then, whatever the
-  last of them asks for. So is a file longer than `MAX_SOURCE_BYTES`, unparsed. What bounds one
-  call is its caller's: a native function that loops is not stopped.
+  last of them asks for. So is a file longer than `MAX_SOURCE_BYTES`, unparsed. One call
+  is bounded if the generator is a `Module`; a native function that loops is not stopped.
 - **The edge.** What is given is a tree that `borzoi-print`'s constructors took. One they
   refuse is refused, naming the node.
 
 It needs the print wire's `STACK_BYTES` of stack from its caller.
+
+## What a module guarantees
+
+`Module` (`src/module.rs`) is a generator compiled to WebAssembly, in the interpreter
+wasmi. `Module::step` is a function that `run` takes.
+
+- **Nothing outside.** A module that imports anything is refused when it is loaded, by the
+  import's name. So a generator has no file, clock, network or randomness.
+- **Bounds.** A call has `MAX_MEMORY` and `MAX_FUEL`, and is refused past either
+  (`Stopped`). They count what the module does, and not time.
+- **A function of its input.** Each call has an instance of its own, and the module is
+  translated when it is loaded: translated as it is called, a function would take its fuel
+  from the first call of it, and a call would depend on the ones before.
+- **The same on every machine.** The interpreter is built with wasmi's `deterministic`
+  feature, which gives every NaN one value, and its stack is its own, not the thread's.
+
+wasmi was chosen over wasmtime by measurement (WoofWare/borzoi#1758): a generator runs
+some milliseconds, which is less than compiling it takes.
 
 ## Changing the format
 
@@ -52,9 +71,12 @@ They are in `borzoi-cst`'s test binary, `generator`, beside those of the two wir
 This crate has none of its own, and CI's job for `cst` runs them. `schema.rs` there
 reads the grammar out of the document and encodes, decodes and draws from it with no
 type of this crate. `run.rs` holds the loop to a small closed language of generators,
-whose answer it computes with no loop.
+whose answer it computes with no loop. `fixture/` is that language, one generator that
+does what its parameters say, and `module.rs` builds it as a module and holds that to the
+native one, call by call. The devshell's toolchain has the target.
 
 ```sh
 nix develop -c cargo test -p borzoi-cst --test all generator::
 nix develop -c cargo clippy -p borzoi-generator -- -D warnings  # as a generator builds it
+nix develop -c cargo clippy -p borzoi-generator-fixture --target wasm32-unknown-unknown -- -D warnings
 ```
