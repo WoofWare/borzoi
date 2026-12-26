@@ -223,7 +223,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/NONTERM/typedSe
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/NONTERM/typedSeqExprBlock01b.fs	both-reject outside-damage 1/1/2
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/NONTERM/typedSeqExprBlock02.fs	both-reject outside-damage 2/2/3
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/NONTERM/typedSeqExprBlock02b.fs	both-reject outside-damage 2/2/3
-tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/du_with01.fs	we-accept-fcs-rejects exact 1/1/2
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/du_with01.fs	both-reject exact 1/1/2
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/for_in01.fs	both-reject outside-damage 0/0/2
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/for_in_range01.fs	both-reject outside-damage 0/0/2
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/if01.fs	both-reject exact 0/0/2
