@@ -359,13 +359,19 @@ fn object_capped_static_equals_defers() {
 fn named_argument_static_call_defers() {
     // A named argument is a non-positional shape — the call defers fully (no
     // type, no recorded member).
-    let src = "module M\nlet c = System.String.Compare(strA = \"a\", strB = \"b\")\n";
-    let (inferred, def_types) = infer_bcl(src);
-    assert_eq!(def_types.get("c"), None, "named arguments defer");
-    assert!(
-        inferred.member_resolutions().is_empty(),
-        "no member is recorded for a named-argument call"
-    );
+    // A comment before the `=` is trivia: the single argument is still a
+    // named one, not a positional `bool`.
+    for src in [
+        "module M\nlet c = System.String.Compare(strA = \"a\", strB = \"b\")\n",
+        "module M\nlet c = System.String.IsNullOrEmpty(value (* c *) = \"a\")\n",
+    ] {
+        let (inferred, def_types) = infer_bcl(src);
+        assert_eq!(def_types.get("c"), None, "named arguments defer: {src}");
+        assert!(
+            inferred.member_resolutions().is_empty(),
+            "no member is recorded for a named-argument call: {src}"
+        );
+    }
 }
 
 #[test]

@@ -103,9 +103,11 @@ fn is_argument_label(expr: &SyntaxNode) -> bool {
         return false;
     };
     op_app.is_infix()
-        && op_app
-            .func()
-            .is_some_and(|op| op.syntax().text().to_string().trim() == "=")
+        && op_app.func().is_some_and(|op| {
+            // The operator's one token, whatever trivia sits beside it.
+            let mut tokens = op.syntax().tokens_where(|k| !k.is_trivia());
+            matches!(tokens.next(), Some(t) if t.text() == "=") && tokens.next().is_none()
+        })
         && op_app.arg().is_some_and(|lhs| lhs.syntax() == expr)
         && !outer.is_infix()
         && outer.func().is_some_and(|f| f.syntax() == op_app.syntax())

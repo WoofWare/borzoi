@@ -2231,7 +2231,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_InheritUnion
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_LowercaseDT.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_Overload_Equals.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_Overload_GetHashCode.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_UnionConstructorBadFieldName.fs	alone a49cba0e165d3459/4 dir 80a6cec9adcf01dc/0
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_UnionConstructorBadFieldName.fs	alone 4d2318d5f98f44a2/4 dir 80a6cec9adcf01dc/0
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_UnionFieldConflictingName.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_UnionFieldNamedTag.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_UnionFieldNamedTagNoDefault.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
@@ -4132,7 +4132,7 @@ tests/fsharp/typecheck/sigs/neg01b.fs	alone b6d0059d7e91d36a/0 dir b19b43328b2c9
 tests/fsharp/typecheck/sigs/neg02.fs	alone 92f38ec6e217e152/0 dir none
 tests/fsharp/typecheck/sigs/neg04.fs	alone 1612d8bfaea97326/17 dir 584eb52246476896/17
 tests/fsharp/typecheck/sigs/neg05.fs	alone a949e579b1622dd1/0 dir 6f26e09b89c47777/0
-tests/fsharp/typecheck/sigs/neg06.fs	alone 1a500ec8623df09f/8 dir none
+tests/fsharp/typecheck/sigs/neg06.fs	alone 4d59e6412b109058/8 dir none
 tests/fsharp/typecheck/sigs/neg06_a.fs	alone 92f38ec6e217e152/0 dir none
 tests/fsharp/typecheck/sigs/neg06_b.fs	alone 92f38ec6e217e152/0 dir none
 tests/fsharp/typecheck/sigs/neg07.fs	alone dde266c694799bb0/5 dir none
