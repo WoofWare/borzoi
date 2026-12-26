@@ -29,6 +29,11 @@
 //!   ]
 //! }
 //! ```
+//!
+//! [`debug_file`] writes a build's debug information with chosen documents
+//! and checksums, for tests of what reads it.
+
+pub mod debug_file;
 
 use std::collections::{BTreeMap, BTreeSet};
 
