@@ -349,6 +349,9 @@ dependencies = [
 [[package]]
 name = "borzoi-syntax-wire"
 version = "0.1.0"
+dependencies = [
+ "borzoi-cst",
+]
 
 [[package]]
 name = "borzoi-verdict"

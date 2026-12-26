@@ -333,8 +333,8 @@ it, sharing those types for good. Commit the lock and the fixture; the CI
 check treats them as a publication. A published alias needs a published head.
 
 Publishing a facade publishes its wire form, what a source generator is given
-([`syntax-wire.md`](syntax-wire.md)): the same run writes its schema and reader
-under `crates/syntax-wire`.
+([`syntax-wire.md`](syntax-wire.md)): the same run writes its schema, reader and
+writer under `crates/syntax-wire`.
 
 **Opting into union growth.** A frozen facade does not offer an accessor or
 derive the union gained after its publication. `cargo run -p borzoi-astgen

@@ -4,17 +4,21 @@ Paths that start `docs/`, `tools/`, `crates/` or `nix/` are from the repository 
 
 The syntax tree of an F# file as bytes: what a host answers a source generator
 that asks for one (WoofWare/borzoi#1744). `docs/syntax-wire.md` is the format, and
-the reason for its shape. This is the reader, which a generator links, so it
-depends on nothing. There is no writer yet (#1756).
+the reason for its shape. A generator links the reader, which depends on nothing;
+the host turns on the `write` feature, which brings `borzoi-cst`.
 
 - **Generated from the locks.** `tools/astgen/src/wire.rs` writes, for each
-  distinct published facade, `schemas/<facade>.txt` and the reader's types and
-  table (`src/generated/<facade>.rs`). By hand are the one reader over any
-  facade's table (`src/read.rs`), what such a table is (`src/schema.rs`) and what
-  an accessor answers from (`src/tree.rs`). Nothing by hand is about one node type:
-  a rule that needs one belongs in the lock.
+  distinct published facade, `schemas/<facade>.txt`, the reader's types and table
+  (`src/generated/<facade>.rs`), and what the writer asks of each node
+  (`src/generated/write/<facade>.rs`). By hand are the one reader over any
+  facade's table (`src/read.rs`), what such a table is (`src/schema.rs`), what an
+  accessor answers from (`src/tree.rs`), and the walk that writes
+  (`src/write.rs`). Nothing by hand is about one node type: a rule that needs one
+  belongs in the lock.
 - **A node is written once**, though several accessors may answer with it, after
-  every node it refers to. So the reader does not recurse over the tree.
+  every node it refers to. So neither side recurses over the tree.
+- **The writer writes what the facade answers**, through its public accessors, of
+  a parse with no error. It holds no opinion of its own about the tree.
 - **Any bytes are answered**: what is no wire of the facade is refused, and what is
   read is of the schema, so an accessor cannot fail. The memory a read holds is in
   proportion to the bytes.
@@ -25,12 +29,15 @@ depends on nothing. There is no writer yet (#1756).
 
 ## Its tests
 
-They are in `borzoi-cst`'s test binary, `syntax_wire`, beside the locks. This
-crate has none of its own, and CI's job for `cst` runs them. `table.rs` there is
-generated from the locks too, and asks every accessor; `schema.rs` reads the
-schemas and encodes, decodes and draws files with no type of this crate. `mod.rs` states the properties.
+They are in `borzoi-cst`'s test binary, `syntax_wire`, beside the corpus and the
+facades. This crate has none of its own, and CI's job for `cst` runs them.
+`table.rs` there is generated from the locks too, and asks every accessor of both
+sides; `schema.rs` reads the schemas and encodes, decodes and draws files with no
+type of this crate. `mod.rs` states the properties.
 
 ```sh
 nix develop -c cargo run -p borzoi-astgen --example generate      # after a change to wire.rs or a lock
 nix develop -c cargo test -p borzoi-cst --test all syntax_wire::
+bash tools/ci/corpus-sweeps.sh syntax-wire                        # every corpus file, at every version
+nix develop -c cargo clippy -p borzoi-syntax-wire -- -D warnings  # the reader alone, as a generator builds it
 ```

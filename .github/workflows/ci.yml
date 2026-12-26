@@ -182,6 +182,14 @@ jobs:
           nix develop --command cargo clippy -p borzoi-cst --lib -- -D warnings
           nix develop --command env RUSTDOCFLAGS="-D warnings" cargo doc -p borzoi-cst --no-deps --document-private-items
 
+      # `borzoi-cst`'s tests turn on `borzoi-syntax-wire`'s `write`, so every
+      # workspace-wide build above has it, and a source generator builds the
+      # reader without it.
+      - name: Lint and document borzoi-syntax-wire without the writer
+        run: |
+          nix develop --command cargo clippy -p borzoi-syntax-wire -- -D warnings
+          nix develop --command env RUSTDOCFLAGS="-D warnings" cargo doc -p borzoi-syntax-wire --no-deps --document-private-items
+
       # Each of these crates turns its own `test-support` feature on for its
       # tests, and the LSP's dev-dependencies turn it on too, so every
       # workspace-wide build above has it. Code gated on
@@ -510,6 +518,13 @@ jobs:
         # facade serves, and requires every facade accessor to run on some
         # fixture or corpus file.
         run: bash tools/ci/corpus-sweeps.sh facade-properties
+
+      - name: Hold the wire form of every published facade to it over the corpus
+        if: steps.gate.outputs.run == 'true'
+        # The ordinary suite writes and reads a sample of the corpus; this does
+        # every file, at every published version, and asks each accessor of each
+        # node on both sides.
+        run: bash tools/ci/corpus-sweeps.sh syntax-wire
 
       - name: Sweep the parser for panics on adversarial input
         if: steps.gate.outputs.run == 'true'

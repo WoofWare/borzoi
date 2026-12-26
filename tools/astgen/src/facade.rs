@@ -868,19 +868,21 @@ fn wire_outputs(
     locks: &[(Version, Lock)],
     standings: &[Standing],
 ) -> Result<Vec<(String, String)>, String> {
-    let heads: Vec<wire::Head<'_>> = locks
+    let (published, unpublished): (Vec<_>, Vec<_>) = locks
         .iter()
         .zip(standings)
-        .filter(|((_, lock), standing)| {
-            **standing != Standing::Derived && lock.alias_of().is_none()
-        })
+        .partition(|(_, standing)| **standing != Standing::Derived);
+    let heads: Vec<wire::Head<'_>> = published
+        .iter()
+        .filter(|((_, lock), _)| lock.alias_of().is_none())
         .map(|((version, lock), _)| wire::Head {
             module: version.module(),
             lock,
             serves: served_versions(&version.module(), locks),
         })
         .collect();
-    wire::outputs(&heads)
+    let unpublished: Vec<&Version> = unpublished.iter().map(|((v, _), _)| v).collect();
+    wire::outputs(&heads, &unpublished)
 }
 
 /// What the property suite holds a distinct facade to less strictly, because
@@ -2432,6 +2434,7 @@ mod tests {
                 "crates/cst/tests/all/facade_consumers/v9.rs",
                 "crates/syntax-wire/schemas/v9.txt",
                 "crates/syntax-wire/src/generated/v9.rs",
+                "crates/syntax-wire/src/generated/write/v9.rs",
             ]
         );
     }

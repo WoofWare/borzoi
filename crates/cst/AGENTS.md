@@ -52,11 +52,10 @@ under the `unstable-union` feature. `borzoi-sema`, the LSP,
 turn on no facade; workspace builds therefore always have the union, so CI's
 lint job also builds, lints and documents the crate without it.
 Publishing a facade publishes its wire form too (`crates/syntax-wire`,
-`docs/syntax-wire.md`): astgen generates a schema and a reader from each
-published lock, so an accessor a lock gains (but for one that answers with a
-range alone) makes another schema, which refuses the wires of the one before.
-`tests/all/syntax_wire` holds the schema to the lock and the reader to the
-schema.
+`docs/syntax-wire.md`): astgen generates a schema, a reader and a writer from
+each published lock, so an accessor a lock gains (but for one that answers with
+a range alone) makes another schema, which refuses the wires of the one before.
+`tests/all/syntax_wire` holds the wire to the facade.
 `tests/all/facade_properties` holds every facade's node types, enums and
 accessors to the union's (P2–P4 of `docs/ast-versioning-plan.md`) over a
 table astgen generates from the locks.

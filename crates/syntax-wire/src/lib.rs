@@ -38,6 +38,10 @@ mod generated;
 mod read;
 mod schema;
 mod tree;
+#[cfg(feature = "write")]
+mod write;
 
 pub use generated::*;
 pub use read::{Malformed, ReadError};
+#[cfg(feature = "write")]
+pub use write::{WriteError, write};
