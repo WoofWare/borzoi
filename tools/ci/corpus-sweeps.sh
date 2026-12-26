@@ -141,10 +141,11 @@ run_step() { # name
     infer-extension-damage) ignored --test all infer_extension_damage_sweep::full_sweep ;;
     lsp-parser-corpus) ignored --test all parser_corpus_sweep:: ;;
     path-equal-buffers)
-      # With it, the library's own deep sweep: every three swaps of a package's
-      # directory around an env build.
+      # With it, the library's own deep sweeps: every three swaps of a package's
+      # directory around an env build, and every two changes on a mount whose
+      # stamps never show one.
       nix develop --command cargo test -p "$pkg" --lib --test all -- --ignored --nocapture \
-        path_equal_buffers::deep_ package_swap_tests::deep_
+        path_equal_buffers::deep_ package_swap_tests::deep_ read_checks::tests::mounts::deep_
       ;;
     xml-doc-shipped) ignored --test all xml_doc_shipped_sweep:: ;;
     xml-doc-source) ignored --test all xml_doc_source_diff::corpus:: ;;

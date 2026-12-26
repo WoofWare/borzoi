@@ -170,6 +170,7 @@ crates/lsp/src/project_graph.rs	pending	3
 crates/lsp/src/read_checks.rs	pending	3
 crates/lsp/src/read_checks/content_tests.rs	not-applicable	drives the checker's confirmation of whole-file reads' stamps and identities over a model file system, whose closed tables of byte-string paths (absolute, relative, through symlinks and loops, not UTF-8) and of changes (stealthy rewrites, touches, renames, symlinks, hard links, removals and files made again with an inode number reused, unsearchable directories, watch events on any path) are the dimension, graded against the model's own answer; the checker hands each path to its probe without reading it, so hostile names, spellings and file-system states reach only the host's stat and read, which observed's host tests and the msbuild crate's read-set sweeps grade
 crates/lsp/src/read_checks/tests.rs	pending	3
+crates/lsp/src/read_checks/tests/mounts.rs	not-applicable	crosses a closed table of trees over two model mounts (symlinks across and within them, a hard link, two directories below a link, inodes given out again or not) with every change that can be made to one, every route an event can spell it by or none, and looks and calls that fail, and samples longer runs of the same steps; the paths are the model's own and matched by a walk of it, and the answers held to the model's, so hostile names and spellings reach only the path keys paths.rs and named.rs grade
 crates/lsp/src/restore.rs	pending	3
 crates/lsp/src/restore/exact.rs	pending	3
 crates/lsp/src/restore/shadow.rs	pending	3
