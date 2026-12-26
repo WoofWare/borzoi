@@ -1,0 +1,2797 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 bash tools/ci/corpus-sweeps.sh recovery
+1000 | FCS rejects, we accept
+1001 | loses Attributes@240 `[<A>]`
+1007 | loses Let@98 `[<A; B>]`
+1008 | loses Expr@329 `2 ]`
+1010 | loses Let@33 `let f x =`
+1014 | loses Let@235 `extern int f(int x)`
+1020 | loses Attributes@49 `[<A>] [<A>] open System`
+1024 | loses Let@282 `let f x = 1`
+1024 | places Expr@267 `do () end` in module[0]/nested@12/nested@241, FCS in module[0]/nested@241
+1024 | places NestedModule@241 `[<A; B>] module O = begin do () end` in module[0]/nested@12, FCS in module[0]
+1028 | loses Let@26 `let rec g x =`
+1034 | loses Attributes@196 `[<A; B>] member val V = 1 with get, set`
+1039 | is not compared
+1039 | loses Expr@94 `Y = 2 }`
+1043 | FCS rejects, we accept
+1045 | is not compared
+1053 | loses Exception@69 `exception E with`
+1054 | loses Types@42 `type T private () =`
+1054 | loses member 1 of 5
+1054 | loses member 2 of 5
+1054 | loses member 3 of 5
+1054 | loses member 4 of 5
+1054 | loses member 5 of 5
+1061 | loses Types@51 `type T() = struct end`
+1061 | loses member 1 of 1
+1067 | FCS accepts, we reject
+1067 | loses Let@130 `[<A.B(X = 1)>] extern int f(int x)`
+1071 | loses NestedModule@67 `module O = begin`
+1071 | loses Types@283 `type T() =`
+1071 | loses Types@93 `type T = struct end`
+1071 | loses member 1 of 2
+1071 | loses member 2 of 2
+1071 | places Exception@385 `exception E of int` in module[0], FCS in module[0]/nested@12
+1073 | loses Let@94 `let rec g x =`
+1075 | loses Expr@184 `_.M = x`
+1076 | loses Expr@297 `_.M = (1, 2)`
+108 | loses Expr@110 `1`
+108 | loses Let@113 `[<A>] let y = let y = { X = 1; Y = 2 }`
+108 | places Let@52 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@15
+1084 | places Let@178 `let rec g x = begin 1 end` in module[0]/nested@141, FCS in module[0]/nested@0/nested@46/nested@141
+1084 | places Let@82 `[<A; B>] let y = { new I with member _.M = 1 } end` in module[0]/nested@46/nested@65, FCS in module[0]/nested@0/nested@46/nested@65
+1084 | places NestedModule@141 `[<A>] [<A>] module private O = begin let rec g x = begin 1 end` in module[0], FCS in module[0]/nested@0/nested@46
+1084 | places NestedModule@46 `module O =` in module[0], FCS in module[0]/nested@0
+1084 | places NestedModule@65 `module O = begin [<A; B>] let y = { new I with member _.M = 1 } end` in module[0]/nested@46, FCS in module[0]/nested@0/nested@46
+1084 | places Types@263 `[<A(1)>]` in module[0], FCS in module[0]/nested@0/nested@46
+1085 | loses Attributes@53 `[<A; B>] [<A>]`
+1085 | loses Let@95 `let f x = let y = () in y`
+1087 | places Types@142 `type T = { X: int } with` in module[0], FCS in module[0]/nested@16
+1088 | loses Let@74 `let rec g x =`
+1092 | loses Let@30 `let f x =`
+1094 | loses Attributes@44 `[<A.B(X = 1)>]`
+1098 | loses Types@48 `type T = | A | B of int`
+1099 | FCS rejects, we accept
+11 | loses Attributes@44 `[<A>] [<A(1)>] open System`
+1103 | loses Types@401 `[<A; B>] type T with [<A(1)>]`
+112 | loses Attributes@88 `[<A(1)>]`
+1121 | loses Let@129 `let rec g x =`
+1122 | places Let@192 `extern int f(int x)` in module[0], FCS in module[0]/nested@15
+1122 | places NestedModule@224 `[<A.B(X = 1)>] module rec O =` in module[0], FCS in module[0]/nested@15
+1125 | loses Expr@236 `B>]`
+113 | loses member 5 of 5
+1130 | FCS rejects, we accept
+1131 | loses Exception@85 `exception E of int`
+1133 | loses Attributes@166 `[<A; B>]`
+1134 | loses Let@44 `let y =`
+1136 | loses Attributes@0 `[<A; B>]`
+1139 | loses Types@122 `type T with [<A(1)>] let a = 1`
+114 | loses Let@6 `let y =`
+1146 | loses Expr@123 `Y = 2 };; type T = { X: int }`
+1155 | loses Attributes@408 `[<A>] open System`
+1155 | places Attributes@372 `[<A>]` in module[0]/nested@327, FCS in module[0]/nested@131/nested@327
+1155 | places Expr@390 `do ()` in module[0]/nested@327, FCS in module[0]/nested@131/nested@327
+1155 | places Expr@399 `do ()` in module[0]/nested@327, FCS in module[0]/nested@131/nested@327
+1155 | places Let@432 `[<A(1)>] extern int f(int x)` in module[0], FCS in module[0]/nested@131
+1155 | places NestedModule@327 `[<A.B(X = 1)>] [<A(1)>]` in module[0], FCS in module[0]/nested@131
+1155 | places Types@461 `[<A(1)>]` in module[0], FCS in module[0]/nested@131
+1156 | loses Let@54 `let y =`
+1157 | loses member 1 of 3
+1157 | loses member 2 of 3
+1157 | loses member 3 of 3
+1161 | loses Expr@280 `_.G = "s"`
+1162 | loses Let@114 `let rec g x =`
+1165 | is not compared
+1165 | loses Let@102 `let rec h x =`
+1174 | loses NestedModule@132 `module O =`
+1174 | loses member 3 of 3
+1174 | places Types@149 `[<A(1)>] type T with member _.M = { new I with member _.M = 1 } [<A>] [<A(1)>] do ()` in module[0], FCS in module[0]/nested@132
+1187 | loses Expr@123 `B>]`
+1191 | FCS accepts, we reject
+1192 | loses Let@39 `[<A>] [<A>] let rec g x = 1`
+1194 | loses Let@109 `let f x =`
+1197 | loses Let@79 `let f x =`
+1200 | loses Let@33 `let f x =`
+1205 | loses Attributes@29 `[<A; B>]`
+1206 | loses Attributes@72 `[<A; B>] open System`
+1211 | loses Let@327 `let rec g x = 1`
+1211 | loses Types@295 `type T = | A | B of int`
+1212 | places Exception@365 `[<A(1)>]` in module[0], FCS in module[0]/nested@16
+1212 | places Types@225 `type T =` in module[0], FCS in module[0]/nested@16
+1213 | loses Let@52 `let f x =`
+1215 | loses Types@80 `[<A(1)>] [<A.B(X = 1)>]`
+122 | loses Attributes@37 `[<A.B(X = 1)>]`
+1228 | loses member 5 of 5
+1228 | places Exception@237 `[<A(1)>]` in module[0], FCS in module[0]/nested@12
+1229 | places Types@108 `type T = | A | B of int` in module[0], FCS in module[0]/nested@16
+1232 | loses member 1 of 2
+1232 | loses member 2 of 2
+1240 | loses Let@203 `let rec g x =`
+1245 | FCS rejects, we accept
+1245 | places Let@37 `let rec g x =` in module[0], FCS in module[0]/nested@0
+1245 | places Let@84 `let f x =` in module[0], FCS in module[0]/nested@0
+1249 | loses Types@175 `type T<'a> = class do () end`
+1249 | loses Types@332 `[<A.B(X = 1)>]`
+1249 | loses member 3 of 3
+1249 | places Types@210 `[<A(1)>]` in module[0], FCS in module[0]/nested@42/nested@84
+1251 | loses Attributes@54 `[<A(1)>]`
+1254 | loses Let@42 `let y =`
+126 | loses Attributes@138 `[<A.B(X = 1)>]`
+1264 | loses Attributes@35 `[<A>] open System`
+127 | FCS rejects, we accept
+1276 | loses Expr@117 `Y = 2 }`
+1278 | places Types@191 `[<A(1)>] [<A; B>] type T =` in module[0], FCS in module[0]/nested@15
+1279 | loses Let@129 `[<A; B>] [<A(1)>] let f x = 1`
+128 | loses Attributes@537 `[<A; B>] open System`
+128 | loses Let@70 `let a = ()`
+128 | loses member 3 of 4
+128 | loses member 4 of 4
+128 | places Let@611 `[<A; B>]` in module[0]/nested@353, FCS in module[0]/nested@12/nested@353
+128 | places NestedModule@353 `module rec O = begin` in module[0], FCS in module[0]/nested@12
+128 | places NestedModule@385 `[<A>]` in module[0]/nested@353, FCS in module[0]/nested@12/nested@353
+128 | places NestedModule@442 `[<A>]` in module[0]/nested@353/nested@385, FCS in module[0]/nested@12/nested@353/nested@385
+128 | places Types@150 `type T(x: int) =` in module[0], FCS in module[0]/nested@12
+1289 | FCS accepts, we reject
+1289 | loses Let@228 `[<A; B>] extern int f(int x)`
+1292 | loses Let@122 `let y =`
+1296 | loses Attributes@427 `[<A>] open System`
+1296 | loses NestedModule@62 `module rec O =`
+1296 | loses Types@217 `[<A.B(X = 1)>]`
+1296 | loses Types@488 `[<A; B>] [<A.B(X = 1)>] type T =`
+1296 | places Exception@85 `exception E with` in module[0], FCS in module[0]/nested@62
+1296 | places Let@362 `let rec g x = x` in module[0]/nested@287, FCS in module[0]/nested@62/nested@287
+1296 | places Let@390 `let y = { X = 1; Y = 2 }` in module[0]/nested@287, FCS in module[0]/nested@62/nested@287
+1296 | places NestedModule@162 `[<A>] module private O =` in module[0], FCS in module[0]/nested@62
+1296 | places NestedModule@287 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@62
+1303 | loses Attributes@39 `[<A(1)>]`
+1305 | loses NestedModule@91 `[<A>] [<A.B(X = 1)>]`
+1312 | loses Let@103 `let y =`
+1317 | loses Attributes@27 `[<A.B(X = 1)>] open System`
+1321 | FCS rejects, we accept
+1323 | loses Attributes@0 `[<A(1)>]`
+1329 | loses Let@96 `let rec g x =`
+1340 | loses Types@87 `[<A>] type T with [<A.B(X = 1)>] [<A; B>] abstract G: int`
+1342 | FCS accepts, we reject
+1343 | loses Let@108 `[<A; B>] extern int f(int x)`
+1343 | places Let@73 `let rec g x =` in module[0], FCS in module[0]/nested@16
+1344 | FCS accepts, we reject
+135 | loses Let@449 `[<A>]`
+1352 | loses Attributes@15 `[<A.B(X = 1)>] open System`
+1356 | loses member 5 of 5
+1359 | loses Expr@85 `B>] val F: int`
+1360 | loses Attributes@10 `[<A; B>] open System`
+1365 | places Types@154 `type T() = struct member val V = 1 end` in module[0], FCS in module[0]/nested@16
+1369 | loses Expr@272 `2 ]`
+1371 | places Types@419 `type T() =` in module[0]/nested@20, FCS in module[0]
+1376 | loses Types@112 `[<A(1)>]`
+1376 | loses Types@21 `type T(x: int) =`
+1376 | loses member 1 of 6
+1376 | loses member 2 of 6
+1376 | loses member 3 of 6
+1376 | loses member 4 of 6
+1376 | loses member 5 of 6
+1376 | loses member 6 of 6
+1379 | loses Let@50 `let rec g x = async { return 1 }`
+1380 | loses Let@76 `let rec g x =`
+1381 | FCS rejects, we accept
+1382 | loses Types@63 `[<A(1)>]`
+1383 | loses Attributes@0 `[<A(1)>]`
+1385 | loses Exception@115 `[<A>]`
+1385 | places Types@155 `type T private () = struct end` in module[0], FCS in module[0]/nested@19
+1386 | loses Open@191 `open System`
+1388 | loses member 10 of 10
+139 | FCS rejects, we accept
+1390 | loses Let@287 `let f x =`
+1390 | loses Types@112 `[<A; B>]`
+1390 | loses member 1 of 2
+1390 | loses member 2 of 2
+1393 | FCS rejects, we accept
+1395 | loses Attributes@78 `[<A(1)>] [<A.B(X = 1)>]`
+1402 | loses member 3 of 3
+1406 | loses Attributes@197 `[<A.B(X = 1)>] open System`
+1406 | places Expr@389 `do ()` in module[0]/nested@183, FCS in module[0]
+1406 | places Types@398 `[<A; B>]` in module[0]/nested@183, FCS in module[0]
+1408 | loses Attributes@102 `[<A>]`
+1408 | loses Expr@125 `do ()`
+1408 | loses NestedModule@81 `module O = begin`
+1408 | places Types@135 `type T() =` in module[0]/nested@2, FCS in module[0]/nested@2/nested@81
+1410 | loses Attributes@225 `[<A; B>] open System`
+1414 | loses Let@24 `let y =`
+1415 | loses Attributes@45 `[<A.B(X = 1)>]`
+1417 | loses Let@121 `let y =`
+1419 | loses Let@15 `let rec g x =`
+1421 | loses Types@30 `[<A(1)>]`
+1421 | loses member 1 of 5
+1421 | loses member 2 of 5
+1421 | loses member 3 of 5
+1421 | loses member 4 of 5
+1421 | loses member 5 of 5
+1424 | loses Let@38 `let rec g x =`
+1432 | loses Expr@309 `B>] module O = [<A>]`
+1432 | loses Types@341 `[<A.B(X = 1)>]`
+1432 | places Let@262 `[<A; B>]` in module[0], FCS in module[0]/nested@163
+1434 | is not compared
+1436 | loses member 5 of 7
+1436 | loses member 6 of 7
+1436 | loses member 7 of 7
+1436 | places Let@281 `[<A(1)>] let rec g x = (1, 2)` in module[0], FCS in module[0]/nested@15
+1438 | loses Let@90 `let a = ()`
+1439 | loses Expr@100 `B>]`
+1441 | FCS rejects, we accept
+1442 | loses Attributes@15 `[<A; B>]`
+1448 | loses Let@58 `let a =`
+1449 | loses Let@40 `let rec g x =`
+1451 | loses Attributes@0 `[<A; B>]`
+1452 | loses Expr@164 `B>] [<A>]`
+1457 | loses Let@21 `[<A(1)>] extern int f(int x)`
+1459 | FCS rejects, we accept
+1464 | loses Let@154 `let b = 1`
+1465 | loses Let@36 `let y =`
+1466 | loses Let@106 `let y = async { return 1 }; let y = ()`
+1466 | loses Let@294 `[<A>]`
+1468 | loses Let@28 `let y = f x`
+1469 | loses Attributes@272 `[<A>]`
+147 | FCS rejects, we accept
+1473 | FCS rejects, we accept
+1477 | loses member 4 of 4
+1479 | loses Let@17 `let y =`
+1484 | loses Types@57 `[<A.B(X = 1)>]`
+1488 | FCS rejects, we accept
+149 | loses Let@61 `[<A(1)>]`
+1494 | loses Let@148 `let f x =`
+1500 | loses Let@142 `let a =`
+1501 | loses Let@42 `let rec g x =`
+1503 | loses Let@18 `let f x =`
+1506 | loses Let@33 `let y =`
+151 | loses Expr@154 `new() =`
+151 | places Exception@65 `exception E of int` in module[0], FCS in module[0]/nested@12
+151 | places Exception@88 `exception E with` in module[0], FCS in module[0]/nested@12
+1512 | loses Expr@135 `Y = 2 }`
+1516 | loses Let@74 `let rec g x =`
+1517 | loses Let@79 `let rec g x =`
+1519 | loses Let@72 `let rec h x =`
+1528 | FCS accepts, we reject
+1528 | loses Let@163 `[<A(1)>]`
+1534 | loses Types@38 `[<A.B(X = 1)>] [<A(1)>]`
+1535 | loses Expr@225 `F: int end`
+1535 | loses Let@93 `[<A; B>]`
+1536 | places Let@417 `let rec g x = [ 1; 2 ]` in module[0], FCS in module[0]/nested@16
+1536 | places Types@491 `[<A>] type T = class static let b = 1 end` in module[0], FCS in module[0]/nested@16
+1537 | is not compared
+1540 | FCS rejects, we accept
+1545 | FCS accepts, we reject
+1545 | loses Exception@29 `exception E of int`
+1549 | loses Attributes@0 `[<A.B(X = 1)>] open System`
+155 | FCS accepts, we reject
+1552 | FCS rejects, we accept
+1553 | FCS accepts, we reject
+1554 | FCS accepts, we reject
+1554 | loses Let@205 `[<A; B>]`
+1554 | loses NestedModule@180 `module private O = begin [<A; B>]`
+1557 | loses Let@251 `let y = begin 1 end in y`
+1557 | loses Let@98 `let y =`
+1557 | loses NestedModule@64 `module O =`
+1557 | loses Types@137 `[<A(1)>]`
+1557 | loses member 1 of 2
+1557 | loses member 2 of 2
+156 | loses Let@55 `[<A; B>]`
+1569 | loses Let@1019 `[<A.B(X = 1)>] let rec g x = { new I with member _.M = 1 }`
+1569 | loses member 5 of 5
+1582 | loses Attributes@30 `[<A.B(X = 1)>]`
+1586 | FCS rejects, we accept
+1587 | loses Let@36 `let rec g x =`
+1594 | loses Attributes@88 `[<A; B>] member val V = 1 with get, set`
+1594 | loses Types@41 `[<A>] type T() =`
+1596 | loses Let@75 `let y =`
+160 | loses Attributes@61 `[<A>]`
+160 | loses NestedModule@36 `module O =`
+1604 | loses Expr@396 `begin 1 end`
+1605 | loses member 7 of 7
+1619 | loses Types@86 `[<A>]`
+162 | loses Types@114 `type T = | A | B of int`
+1621 | loses Attributes@65 `[<A(1)>]`
+1623 | places Let@361 `[<A; B>] let rec g x = let y = (1, 2) in y` in module[0], FCS in module[0]/nested@69
+1633 | loses Let@506 `let y =`
+1635 | loses Let@18 `let y =`
+1640 | places Let@384 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@16
+1640 | places Let@421 `let rec g x = fun x ->` in module[0], FCS in module[0]/nested@16
+1640 | places Let@501 `let y = [ 1; 2 ]` in module[0], FCS in module[0]/nested@16
+1646 | loses Let@134 `let a = f x`
+1646 | places Types@150 `[<A; B>] type T =` in module[0], FCS in module[0]/nested@9
+165 | loses Exception@318 `exception E with`
+165 | loses Let@211 `let f x = 1`
+165 | loses NestedModule@226 `[<A; B>]`
+165 | loses NestedModule@261 `[<A.B(X = 1)>]`
+1656 | places Let@351 `[<A>]` in module[0]/nested@315, FCS in module[0]/nested@9/nested@315
+1656 | places NestedModule@315 `module O =` in module[0], FCS in module[0]/nested@9
+1656 | places Open@336 `open System` in module[0]/nested@315, FCS in module[0]/nested@9/nested@315
+1659 | loses Attributes@156 `[<A(1)>] open System`
+1659 | loses Types@78 `[<A.B(X = 1)>] type T(x: int) = class abstract G: int -> int with get end`
+1659 | loses member 1 of 2
+1659 | loses member 2 of 2
+1662 | FCS accepts, we reject
+1663 | loses Attributes@13 `[<A.B(X = 1)>]`
+1668 | loses Open@70 `open System`
+167 | loses Let@53 `let y = 1`
+167 | loses Open@177 `open System`
+1670 | loses Let@156 `let f x =`
+1672 | loses Attributes@278 `[<A(1)>] do ();interface I with member _.M = 1`
+1672 | loses Exception@221 `[<A>] exception E with`
+1672 | loses Expr@287 `do ();interface I with member _.M = 1`
+1672 | loses Types@176 `[<A; B>] [<A>]`
+1675 | FCS accepts, we reject
+1676 | FCS rejects, we accept
+169 | loses Let@54 `[<A>]`
+1692 | loses Expr@347 `2 ]`
+1692 | loses Let@173 `[<A.B(X = 1)>]`
+1692 | loses Types@217 `[<A.B(X = 1)>] type T with`
+1693 | is not compared
+1693 | loses Attributes@685 `[<A>]`
+1693 | loses Let@792 `let rec g x =`
+17 | loses Types@258 `type T = int`
+17 | places Types@271 `type T() =` in module[0], FCS in module[0]/nested@12
+1700 | places Expr@484 `{ new I with` in module[0]/nested@12, FCS in module[0]/nested@12/nested@212
+1702 | loses Let@9 `let rec g x =`
+1707 | loses Let@52 `let y =`
+171 | loses Types@259 `type T with`
+171 | loses member 4 of 5
+171 | loses member 5 of 5
+1710 | loses Exception@124 `[<A; B>] [<A.B(X = 1)>] exception E of int`
+1710 | loses Let@191 `let rec g x =`
+1712 | loses Attributes@130 `[<A>] [<A>] open System`
+1713 | FCS accepts, we reject
+1713 | loses member 3 of 3
+1713 | places Exception@489 `[<A(1)>] [<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@106
+1713 | places Let@416 `let y = { X = 1; Y = 2 }` in module[0]/nested@106, FCS in module[0]/nested@106/nested@129
+1717 | loses Let@32 `[<A; B>]`
+1718 | loses Attributes@37 `[<A>] open System`
+1719 | loses Exception@41 `[<A(1)>]`
+1724 | FCS accepts, we reject
+1724 | loses Exception@450 `exception E with`
+1724 | loses Let@438 `let y =`
+1726 | loses Let@221 `[<A; B>]`
+1726 | loses Types@278 `type T(x: int) =`
+1726 | loses member 1 of 3
+1726 | loses member 2 of 3
+1726 | loses member 3 of 3
+1726 | places Exception@168 `[<A>]` in module[0]/nested@128, FCS in module[0]/nested@25/nested@128
+1726 | places Let@74 `let rec g x = "s"` in module[0], FCS in module[0]/nested@25
+1726 | places NestedModule@128 `[<A; B>] module O = begin` in module[0], FCS in module[0]/nested@25
+1727 | loses Let@72 `let y = ()`
+1729 | places Let@174 `let f x =` in module[0]/nested@16, FCS in module[0]
+173 | FCS accepts, we reject
+173 | loses Let@242 `[<A.B(X = 1)>] let y = x`
+1736 | places Types@354 `type T =` in module[0], FCS in module[0]/nested@16
+1738 | loses member 6 of 6
+1738 | places Types@249 `type T() =` in module[0], FCS in module[0]/nested@34
+174 | loses Attributes@15 `[<A>] open System`
+1741 | FCS rejects, we accept
+1744 | loses member 3 of 3
+1749 | FCS rejects, we accept
+1751 | loses member 7 of 8
+1751 | loses member 8 of 8
+1752 | FCS accepts, we reject
+1754 | loses Let@256 `let rec g x = x.Y`
+1758 | FCS accepts, we reject
+1759 | loses member 4 of 4
+176 | loses Attributes@9 `[<A(1)>]`
+1775 | FCS rejects, we accept
+1780 | loses Types@66 `[<A>] [<A>] type T = { X: int } with`
+1784 | loses Exception@49 `[<A; B>] exception E with`
+1785 | loses member 4 of 5
+1785 | loses member 5 of 5
+1789 | loses Let@40 `let y = ()`
+1792 | loses member 7 of 7
+1812 | loses Attributes@95 `[<A.B(X = 1)>]`
+1813 | FCS accepts, we reject
+1817 | loses Let@70 `let f x =`
+1818 | loses Types@93 `type T private () =`
+1818 | loses member 2 of 3
+1818 | loses member 3 of 3
+182 | loses Let@361 `let y =`
+1822 | FCS accepts, we reject
+1822 | loses Let@128 `[<A.B(X = 1)>] let y = x`
+1822 | loses Open@104 `open System`
+183 | FCS rejects, we accept
+1831 | loses member 3 of 4
+1831 | loses member 4 of 4
+1834 | loses Attributes@21 `[<A(1)>] [<A(1)>]`
+1835 | loses Attributes@72 `[<A.B(X = 1)>]`
+1838 | loses Types@76 `[<A>] [<A; B>]`
+1838 | loses member 2 of 3
+1838 | loses member 3 of 3
+1838 | places Exception@287 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@15
+1838 | places Let@275 `let y = 1` in module[0], FCS in module[0]/nested@15
+184 | loses Let@68 `[<A>] [<A>]`
+1843 | loses Expr@132 `B>]`
+1843 | loses Let@70 `let a = begin 1 end`
+1844 | loses Let@123 `let y =`
+1845 | loses Attributes@9 `[<A(1)>]`
+1856 | loses Attributes@138 `[<A.B(X = 1)>]`
+186 | loses Let@79 `let f x =`
+1861 | loses Attributes@83 `[<A>]`
+1862 | loses Let@24 `let y =`
+1863 | loses Let@56 `let rec g x = ()`
+1863 | loses Open@36 `open System`
+1865 | loses member 5 of 5
+1871 | is not compared
+1873 | FCS rejects, we accept
+188 | loses Let@82 `[<A; B>] let f x = begin 1 end end`
+188 | loses NestedModule@65 `module O = begin [<A; B>] let f x = begin 1 end end`
+1886 | loses Attributes@728 `[<A.B(X = 1)>] member this.N(x: int) = async { return 1 } }`
+1886 | loses Exception@194 `exception E with`
+1886 | loses Exception@255 `[<A.B(X = 1)>] exception E with`
+1886 | loses Let@39 `extern int f(int x)`
+1886 | loses NestedModule@151 `module O =`
+1886 | places Expr@533 `1` in module[0]/nested@484, FCS in module[0]/nested@59/nested@484
+1886 | places Expr@540 `if a then` in module[0]/nested@484, FCS in module[0]/nested@59/nested@484
+1886 | places Let@393 `let f x = if a then` in module[0], FCS in module[0]/nested@59/nested@151
+1886 | places Let@453 `let y = let y = (())` in module[0], FCS in module[0]/nested@59
+1886 | places NestedModule@484 `module O =` in module[0], FCS in module[0]/nested@59
+1886 | places Types@507 `type T = { X: int }` in module[0]/nested@484, FCS in module[0]/nested@59/nested@484
+1886 | places Types@612 `[<A(1)>] [<A>] type T private () =` in module[0]/nested@484, FCS in module[0]/nested@59/nested@484
+1905 | loses Let@136 `let rec g x =`
+1905 | loses Let@211 `let f x =`
+1908 | loses Let@39 `[<A>]`
+1909 | loses Attributes@24 `[<A>] open System`
+1917 | FCS rejects, we accept
+1918 | loses Types@222 `type T = int`
+192 | loses Let@229 `let f x =`
+1922 | FCS rejects, we accept
+1923 | loses member 6 of 6
+1927 | loses Attributes@9 `[<A.B(X = 1)>]`
+1929 | loses Let@127 `let y =`
+1930 | loses member 4 of 9
+1930 | loses member 5 of 9
+1930 | loses member 6 of 9
+1930 | loses member 7 of 9
+1930 | loses member 8 of 9
+1930 | loses member 9 of 9
+194 | loses member 5 of 7
+194 | loses member 6 of 7
+194 | loses member 7 of 7
+1941 | loses Attributes@52 `[<A(1)>] open System`
+1943 | places Exception@206 `[<A(1)>] [<A>] exception E of int` in module[0]/nested@16, FCS in module[0]/nested@16/nested@31
+1943 | places ModuleAbbrev@181 `module O = System.IO` in module[0]/nested@16, FCS in module[0]/nested@16/nested@31
+1943 | places Types@240 `type T() = class let a = 1 end` in module[0], FCS in module[0]/nested@16
+1945 | loses Let@94 `let f x =`
+1947 | loses Expr@155 `Y = 2 }`
+1947 | loses Types@61 `[<A>] type T with`
+1949 | loses member 1 of 4
+1949 | loses member 2 of 4
+1949 | loses member 3 of 4
+1949 | loses member 4 of 4
+195 | loses Let@207 `let f x =`
+1950 | loses Attributes@0 `[<A.B(X = 1)>] [<A>] open System`
+1954 | FCS rejects, we accept
+1955 | FCS rejects, we accept
+1957 | loses Attributes@9 `[<A; B>]`
+1959 | loses Exception@215 `[<A>]`
+1959 | loses Let@304 `let y = x.Y`
+1959 | loses NestedModule@249 `[<A(1)>]`
+196 | FCS accepts, we reject
+1967 | loses Attributes@38 `[<A>]`
+1972 | loses Expr@130 `2 ] [<A(1)>] [<A; B>] member _.M = x.Y`
+198 | loses Attributes@15 `[<A>] open System`
+1983 | loses Exception@79 `[<A.B(X = 1)>] [<A>] exception E with`
+1983 | loses Expr@377 `do ()`
+1983 | loses Let@243 `let rec g x = "s"`
+1983 | places Attributes@354 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@16
+1983 | places Exception@299 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@16
+1985 | loses Types@70 `[<A(1)>] [<A; B>] type T with [<A; B>] interface I`
+1992 | loses Let@32 `let y =`
+1994 | loses Let@24 `let f x =`
+1995 | loses Let@46 `[<A(1)>] extern int f(int x)`
+1995 | loses member 2 of 3
+1995 | loses member 3 of 3
+1997 | loses member 5 of 7
+1997 | loses member 6 of 7
+1997 | loses member 7 of 7
+200 | loses Let@24 `let y =`
+2002 | FCS rejects, we accept
+2002 | places Let@131 `let y =` in module[0]/nested@16, FCS in module[0]/nested@16/nested@30
+2002 | places Let@150 `[<A(1)>]` in module[0], FCS in module[0]/nested@16/nested@30
+2002 | places Let@274 `let rec g x = "s" end` in module[0]/nested@230, FCS in module[0]/nested@16/nested@30/nested@230
+2002 | places NestedModule@230 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@16/nested@30
+2002 | places Types@311 `type T private () =` in module[0], FCS in module[0]/nested@16/nested@30
+2003 | loses Let@24 `let f x =`
+2005 | loses Types@139 `type T = { X: int } with`
+2005 | loses member 1 of 3
+2005 | loses member 2 of 3
+2005 | loses member 3 of 3
+2008 | FCS accepts, we reject
+201 | loses Let@56 `let f x =`
+2015 | loses Types@574 `type T() =`
+2015 | loses Types@60 `type T() =`
+2015 | loses member 10 of 17
+2015 | loses member 11 of 17
+2015 | loses member 12 of 17
+2015 | loses member 13 of 17
+2015 | loses member 14 of 17
+2015 | loses member 15 of 17
+2015 | loses member 16 of 17
+2015 | loses member 17 of 17
+2015 | loses member 7 of 17
+2015 | loses member 8 of 17
+2015 | loses member 9 of 17
+2015 | places Types@223 `[<A(1)>]` in module[0], FCS in module[0]/nested@19
+2015 | places Types@411 `type T = { X: int }` in module[0], FCS in module[0]/nested@19
+202 | loses Let@24 `let y =`
+2024 | loses Attributes@63 `[<A; B>]`
+2025 | places Types@220 `type T with [<A.B(X = 1)>] member val V = 1 inherit C()` in module[0]/nested@15, FCS in module[0]/nested@15/nested@40
+2028 | places Types@403 `type T =` in module[0], FCS in module[0]/nested@9
+2028 | places Types@580 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@9
+203 | loses Let@52 `let f x =`
+2030 | loses Attributes@182 `[<A(1)>]`
+2031 | places Types@201 `type T with` in module[0], FCS in module[0]/nested@12
+2034 | FCS accepts, we reject
+2034 | loses NestedModule@181 `module private O =`
+2034 | places Let@212 `[<A>]` in module[0], FCS in module[0]/nested@181
+2034 | places Let@300 `let y = "s"` in module[0], FCS in module[0]/nested@181
+2034 | places Let@324 `[<A>] [<A.B(X = 1)>] let f x = { new I with member _.M = 1 }` in module[0], FCS in module[0]/nested@181
+2034 | places Open@276 `open System` in module[0], FCS in module[0]/nested@181
+2037 | is not compared
+2038 | loses Types@80 `type T = { X: int } with`
+2038 | loses member 1 of 3
+2038 | loses member 2 of 3
+2038 | loses member 3 of 3
+2039 | FCS rejects, we accept
+204 | loses Exception@244 `exception E of int`
+204 | loses Expr@172 `{ X = 1; Y = 2 }`
+204 | loses Let@65 `let rec g x =`
+204 | loses NestedModule@28 `[<A>] module rec O =`
+2041 | loses Types@142 `[<A.B(X = 1)>]`
+2042 | loses Exception@27 `[<A; B>] exception E of int`
+2043 | loses Let@287 `let a = 1`
+2043 | loses Types@238 `[<A; B>] [<A>] type T = { X: int } with`
+2043 | loses Types@56 `[<A>]`
+2050 | FCS rejects, we accept
+2052 | loses Let@98 `let rec g x =`
+2053 | loses Let@24 `let f x =`
+2057 | loses Attributes@0 `[<A; B>]`
+2059 | FCS rejects, we accept
+2061 | loses member 4 of 4
+2063 | loses Expr@91 `B>] val mutable F: int`
+2064 | loses Let@240 `[<A>] let y = x.Y`
+2066 | loses Let@203 `[<A.B(X = 1)>]`
+2066 | loses Let@238 `[<A>]`
+2067 | loses Open@495 `open System`
+2070 | loses Let@228 `let rec g x =`
+2070 | loses NestedModule@196 `module O = [<A>] [<A.B(X = 1)>] let rec g x =`
+2070 | places Let@158 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@15
+2073 | loses Types@536 `[<A(1)>] type T private () =`
+2073 | loses member 4 of 4
+2080 | loses Let@148 `[<A(1)>]`
+2087 | loses Let@51 `[<A(1)>] [<A>]`
+209 | loses Let@97 `let y =`
+2096 | loses Let@24 `[<A>]`
+2097 | loses Let@44 `let y =`
+2098 | loses Let@183 `let y = async { return 1 } in y`
+2099 | loses Let@81 `let y =`
+210 | is not compared
+2102 | loses Expr@247 `B>]`
+2102 | loses NestedModule@90 `module O = [<A; B>] [<A.B(X = 1)>] let y = (1, 2)`
+2102 | places Let@101 `[<A; B>] [<A.B(X = 1)>] let y = (1, 2)` in module[0]/nested@12, FCS in module[0]/nested@12/nested@90
+2103 | loses Let@118 `[<A.B(X = 1)>] let y = (1, 2)`
+2104 | loses Exception@51 `exception E with`
+2113 | loses Expr@241 `Y = 2 }`
+2116 | loses member 2 of 2
+2117 | FCS rejects, we accept
+212 | loses member 2 of 3
+212 | loses member 3 of 3
+2128 | FCS accepts, we reject
+2128 | loses Let@110 `extern int f(int x)`
+2132 | loses Attributes@0 `[<A>] [<A; B>] open System`
+2136 | FCS rejects, we accept
+214 | FCS accepts, we reject
+214 | loses member 5 of 5
+2141 | FCS rejects, we accept
+2141 | places Types@77 `type T = int` in module[0], FCS in module[0]/nested@16
+2143 | loses Let@75 `let y =`
+2147 | loses Attributes@0 `[<A.B(X = 1)>]`
+2151 | loses Let@77 `let rec g x =`
+2158 | loses NestedModule@90 `module private O =`
+2158 | places Types@112 `[<A.B(X = 1)>] type T<'a> =` in module[0], FCS in module[0]/nested@90
+2168 | loses Let@34 `let y = 1`
+2171 | loses Attributes@66 `[<A>]`
+2173 | loses Attributes@9 `[<A.B(X = 1)>] open System`
+2175 | loses Let@194 `let y =`
+2175 | loses Let@279 `[<A.B(X = 1)>] [<A.B(X = 1)>]`
+2175 | loses Let@38 `let rec g x = ((1, 2))`
+2182 | loses Types@87 `type T = | A | B of int`
+2183 | FCS accepts, we reject
+2184 | loses Attributes@0 `[<A(1)>]`
+2202 | FCS accepts, we reject
+2203 | FCS accepts, we reject
+2203 | loses member 1 of 2
+2203 | loses member 2 of 2
+2208 | loses Let@314 `let rec g x =`
+221 | loses Expr@126 `let y =`
+221 | loses NestedModule@97 `[<A>] [<A>] module O = begin let y =`
+221 | loses Types@203 `type T =`
+2212 | FCS accepts, we reject
+2219 | loses Attributes@375 `[<A(1)>] member this.N(x: int) =`
+2222 | FCS accepts, we reject
+2222 | loses Let@193 `extern int f(int x) end`
+2222 | loses NestedModule@172 `module rec O = begin extern int f(int x) end`
+2226 | FCS rejects, we accept
+2227 | loses Let@128 `let rec g x =`
+2230 | loses Let@36 `let y = if a then`
+2230 | loses Types@89 `[<A(1)>] type T = int`
+2231 | loses member 1 of 4
+2231 | loses member 2 of 4
+2231 | loses member 3 of 4
+2231 | loses member 4 of 4
+2238 | FCS accepts, we reject
+2238 | loses Let@70 `[<A(1)>]`
+2238 | loses NestedModule@45 `module rec O = begin`
+2243 | loses Let@34 `let y =`
+225 | loses Exception@151 `[<A(1)>] exception E with`
+2251 | places Types@61 `[<A(1)>] type T = | A | B of int` in module[0], FCS in module[0]/nested@16
+2251 | places Types@98 `[<A>]` in module[0], FCS in module[0]/nested@16
+2258 | FCS accepts, we reject
+2258 | loses Let@89 `let rec g x = x.Y`
+2264 | loses Expr@180 `y`
+2264 | loses Let@190 `[<A>]`
+2269 | loses Attributes@145 `[<A>] [<A.B(X = 1)>]`
+2275 | loses Let@70 `let y =`
+2279 | FCS rejects, we accept
+2282 | FCS rejects, we accept
+2283 | FCS rejects, we accept
+2286 | loses Exception@331 `[<A>] exception E of int`
+2286 | loses Let@214 `let rec g x =`
+2286 | loses Let@377 `let rec g x =`
+2289 | loses member 8 of 8
+2291 | is not compared
+2292 | loses Attributes@27 `[<A.B(X = 1)>] open System`
+2293 | loses Let@34 `let rec g x =`
+2295 | loses Attributes@49 `[<A.B(X = 1)>] open System`
+2296 | loses Let@89 `let y =`
+2297 | FCS accepts, we reject
+2297 | loses Let@34 `let y =`
+2299 | loses Exception@175 `[<A>] exception E of int`
+2301 | loses Types@176 `type T = int`
+2303 | loses Let@132 `let rec g x =`
+231 | loses Let@18 `let rec g x =`
+2310 | loses Let@239 `let y =`
+2314 | loses NestedModule@272 `module O =`
+2314 | places Types@291 `type T with [<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@272
+232 | loses Let@320 `let f x =`
+2329 | places Types@226 `type T() =` in module[0], FCS in module[0]/nested@16
+233 | loses member 3 of 3
+2330 | loses Exception@18 `exception E of int`
+2332 | loses Attributes@13 `[<A.B(X = 1)>]`
+2333 | loses Attributes@0 `[<A>] open System`
+2341 | loses Let@18 `let f x =`
+2344 | FCS accepts, we reject
+2344 | loses Let@23 `let rec g x = { X = 1; Y = 2 }`
+2358 | loses Types@173 `[<A(1)>] [<A; B>] type T = struct override _.ToString() = "s" end`
+2358 | loses member 3 of 3
+2359 | loses Let@54 `let a =`
+2365 | loses member 5 of 5
+2366 | loses member 3 of 4
+2366 | loses member 4 of 4
+2368 | loses Let@117 `let f x =`
+2370 | loses Attributes@52 `[<A(1)>] [<A(1)>] open System end`
+2376 | is not compared
+2376 | loses Let@484 `let rec g x =`
+2376 | places Types@168 `type T() =` in module[0]/nested@15, FCS in module[0]/nested@15/nested@40
+2387 | is not compared
+2387 | loses Expr@289 `Y = 2 } end`
+2390 | loses Let@33 `let rec g x =`
+2393 | FCS accepts, we reject
+2393 | loses Types@38 `type T =`
+2393 | loses member 1 of 3
+2393 | loses member 2 of 3
+2393 | loses member 3 of 3
+2397 | loses Let@357 `extern int f(int x)`
+2397 | loses Let@377 `let y = x.Y`
+2397 | loses NestedModule@274 `module private O =`
+2397 | places Let@314 `[<A(1)>] let f x = f x end` in module[0]/nested@297, FCS in module[0]/nested@0/nested@274/nested@297
+2397 | places NestedModule@297 `module O = begin [<A(1)>] let f x = f x end` in module[0], FCS in module[0]/nested@0/nested@274
+2397 | places Open@345 `open System` in module[0], FCS in module[0]/nested@0/nested@274
+24 | FCS rejects, we accept
+2402 | loses member 1 of 3
+2402 | loses member 2 of 3
+2402 | loses member 3 of 3
+2403 | loses Exception@180 `[<A(1)>]`
+2403 | loses Open@53 `open System`
+2403 | loses Types@67 `[<A.B(X = 1)>]`
+2405 | loses Let@51 `let f x = "s"; let y = x`
+2408 | loses Attributes@56 `[<A>]`
+2410 | FCS rejects, we accept
+2411 | loses NestedModule@69 `module O = exception E with`
+2411 | places Exception@80 `exception E with` in module[0]/nested@16, FCS in module[0]/nested@16/nested@69
+2414 | loses Attributes@83 `[<A.B(X = 1)>]`
+2416 | FCS rejects, we accept
+2418 | places Let@240 `[<A>]` in module[0], FCS in module[0]/nested@3
+2419 | FCS rejects, we accept
+2421 | loses Attributes@58 `[<A(1)>]`
+2423 | FCS accepts, we reject
+2424 | loses Exception@170 `[<A>] exception E of int`
+2429 | loses Expr@90 `Y = 2 }`
+243 | loses member 8 of 8
+2432 | loses Attributes@0 `[<A; B>] open System`
+2438 | loses Attributes@108 `[<A; B>] inherit C()`
+2440 | loses Let@193 `let rec g x =`
+2442 | loses Let@77 `let y =`
+2443 | loses Attributes@15 `[<A(1)>]`
+2448 | loses Types@134 `type T(x: int) = class [<A>] interface I end`
+2448 | loses Types@65 `type T() =`
+2448 | loses member 10 of 14
+2448 | loses member 11 of 14
+2448 | loses member 12 of 14
+2448 | loses member 13 of 14
+2448 | loses member 14 of 14
+2448 | loses member 9 of 14
+2448 | places Exception@180 `exception E of int` in module[0], FCS in module[0]/nested@12
+2448 | places Types@200 `type T(x: int) =` in module[0], FCS in module[0]/nested@12
+245 | FCS accepts, we reject
+245 | loses Let@184 `[<A; B>] let y = begin 1 end end`
+245 | loses NestedModule@167 `module O = begin [<A; B>] let y = begin 1 end end`
+2452 | loses Attributes@173 `[<A>] [<A>] open System`
+2458 | FCS accepts, we reject
+2459 | loses Expr@689 `B>] member val V = 1`
+2460 | FCS accepts, we reject
+2463 | FCS accepts, we reject
+2463 | loses Exception@16 `[<A>]`
+247 | loses Let@107 `let rec g x =`
+2471 | loses Attributes@46 `[<A.B(X = 1)>]`
+2474 | FCS accepts, we reject
+2474 | loses Exception@29 `exception E of int`
+2474 | loses Types@50 `[<A; B>]`
+2474 | loses member 2 of 3
+2474 | loses member 3 of 3
+2476 | loses Attributes@15 `[<A>]`
+2478 | loses Attributes@29 `[<A.B(X = 1)>] open System`
+2479 | loses Attributes@40 `[<A(1)>] open System`
+2482 | loses Attributes@15 `[<A>] open System`
+2490 | FCS accepts, we reject
+2498 | loses Attributes@15 `[<A.B(X = 1)>] open System`
+2499 | FCS rejects, we accept
+25 | loses Let@168 `[<A>] extern int f(int x)`
+25 | loses Types@210 `[<A(1)>]`
+25 | places Exception@443 `[<A.B(X = 1)>]` in module[0]/nested@408/nested@428, FCS in module[0]/nested@0/nested@408/nested@428
+25 | places Exception@510 `exception E of int` in module[0]/nested@408, FCS in module[0]/nested@0/nested@408
+25 | places Expr@538 `if a then` in module[0]/nested@408, FCS in module[0]/nested@0/nested@408
+25 | places NestedModule@408 `module O =` in module[0], FCS in module[0]/nested@0
+25 | places NestedModule@428 `module rec O = [<A.B(X = 1)>]` in module[0]/nested@408, FCS in module[0]/nested@0/nested@408
+250 | loses Let@63 `let rec g x =`
+2502 | loses Attributes@15 `[<A(1)>] [<A; B>] open System`
+2505 | loses member 7 of 7
+2508 | loses Types@30 `type T with`
+2508 | loses member 1 of 1
+2509 | loses Let@268 `[<A.B(X = 1)>] [<A(1)>] let y = { X = 1; Y = 2 }`
+2516 | FCS rejects, we accept
+2521 | loses member 6 of 8
+2521 | loses member 7 of 8
+2521 | loses member 8 of 8
+2522 | loses Let@68 `let y =`
+2524 | loses Expr@279 `_.ToString() = begin 1 end`
+253 | loses Types@225 `[<A>]`
+253 | loses member 3 of 3
+2539 | loses Let@44 `let y =`
+254 | loses member 3 of 3
+2542 | loses Let@39 `let y =`
+2545 | loses Types@114 `[<A.B(X = 1)>]`
+2545 | loses Types@320 `[<A.B(X = 1)>]`
+2551 | loses Types@117 `[<A>]`
+2551 | places Let@157 `let rec g x = "s"` in module[0], FCS in module[0]/nested@72
+2553 | loses Let@24 `let y =`
+2557 | loses Attributes@15 `[<A(1)>] open System`
+256 | loses Types@50 `type T<'a> = struct end`
+2563 | loses Let@29 `let y = { new I with member _.M = 1 }`
+2566 | loses Attributes@297 `[<A; B>] inherit C()`
+2569 | loses Let@61 `let rec g x = 1`
+2570 | FCS rejects, we accept
+2583 | FCS accepts, we reject
+2583 | loses ModuleAbbrev@35 `module O = System.IO`
+2585 | loses NestedModule@134 `module rec O =`
+2585 | loses NestedModule@52 `[<A>] [<A.B(X = 1)>] module O = begin`
+2585 | loses NestedModule@93 `module O = begin`
+2585 | loses Types@156 `[<A; B>] type T<'a> =`
+2588 | FCS rejects, we accept
+2588 | places Types@56 `type T =` in module[0], FCS in module[0]/nested@15
+2591 | loses Attributes@41 `[<A.B(X = 1)>] open System`
+2592 | loses member 3 of 3
+2594 | FCS rejects, we accept
+2596 | loses Let@18 `let y =`
+2598 | FCS accepts, we reject
+2598 | loses Let@72 `let rec g x = ()`
+2600 | is not compared
+2602 | loses Let@61 `let y =`
+2605 | loses Let@42 `let y =`
+2614 | loses Attributes@21 `[<A>] open System`
+2615 | loses member 3 of 3
+2616 | loses Let@231 `[<A; B>] let y = fun x ->`
+2616 | places Let@340 `let y = { X = 1; Y = 2 }; do ()` in module[0], FCS in module[0]/nested@0
+262 | loses Types@299 `[<A.B(X = 1)>] type T() =`
+262 | loses member 1 of 1
+2620 | loses NestedModule@206 `[<A.B(X = 1)>]`
+2620 | places Types@248 `type T =` in module[0]/nested@224, FCS in module[0]/nested@206
+2622 | is not compared
+2622 | loses Types@41 `type T = int`
+2639 | loses Let@74 `let rec g x =`
+2642 | FCS rejects, we accept
+2644 | loses NestedModule@152 `[<A>]`
+2644 | loses Types@209 `[<A.B(X = 1)>] type T = | A | B of int`
+2646 | is not compared
+2646 | loses Types@72 `[<A; B>]`
+265 | loses Let@33 `[<A.B(X = 1)>]`
+265 | places Types@112 `[<A; B>] type T<'a> =` in module[0]/nested@0, FCS in module[0]
+2653 | loses Let@38 `let rec g x =`
+2657 | loses Attributes@78 `[<A; B>] open System`
+2659 | loses Attributes@86 `[<A; B>] open System`
+2664 | loses Attributes@27 `[<A.B(X = 1)>] open System`
+2668 | loses Expr@151 `x.Y`
+2669 | loses Attributes@0 `[<A.B(X = 1)>]`
+2670 | loses Attributes@9 `[<A; B>]`
+2678 | loses Let@106 `let f x =`
+2682 | loses Attributes@86 `[<A>] member val V = 1`
+2686 | loses Let@52 `let rec h x = fun x ->`
+2688 | loses Let@21 `let rec g x =`
+2689 | loses Let@200 `[<A; B>]`
+2689 | loses Let@232 `let rec g x =`
+2691 | loses Attributes@66 `[<A(1)>] [<A; B>]`
+2695 | loses Expr@121 `B>]`
+2695 | loses Let@45 `[<A(1)>] let y = begin 1 end`
+2696 | loses Attributes@9 `[<A(1)>] open System`
+2702 | loses Let@30 `let y =`
+2703 | loses Attributes@21 `[<A(1)>] open System`
+2705 | loses Let@229 `let f x =`
+2707 | loses Expr@229 `B>]`
+271 | loses member 3 of 5
+271 | loses member 4 of 5
+271 | loses member 5 of 5
+2712 | loses Expr@133 `B>]`
+2722 | FCS accepts, we reject
+2725 | loses Let@193 `let rec g x =`
+2735 | FCS accepts, we reject
+2738 | loses member 3 of 4
+2738 | loses member 4 of 4
+2739 | loses Expr@105 `2 ]`
+2746 | loses Let@91 `let y =`
+2747 | loses Open@42 `open System`
+2750 | FCS accepts, we reject
+2756 | loses Let@274 `let f x =`
+2756 | places Expr@348 `System.IO [<A; B>] do ()` in module[0]/nested@337, FCS in module[0]/nested@12/nested@337
+2756 | places NestedModule@239 `module O = begin [<A(1)>] [<A; B>] let f x =` in module[0], FCS in module[0]/nested@12
+2756 | places NestedModule@337 `module O = System.IO [<A; B>] do ()` in module[0], FCS in module[0]/nested@12
+2756 | places Types@373 `type T with abstract G: int -> int with get` in module[0], FCS in module[0]/nested@12
+2757 | loses Let@101 `let f x =`
+2758 | loses Attributes@42 `[<A(1)>]`
+2759 | FCS accepts, we reject
+2761 | loses Attributes@15 `[<A; B>] open System`
+2762 | loses Let@18 `let y =`
+2764 | FCS accepts, we reject
+2765 | places Exception@202 `[<A(1)>] [<A; B>]` in module[0]/nested@187, FCS in module[0]/nested@0/nested@187
+2765 | places Let@141 `[<A.B(X = 1)>] let rec g x = { X = 1; Y = 2 }` in module[0], FCS in module[0]/nested@0
+2765 | places Let@281 `let rec g x = begin 1 end` in module[0], FCS in module[0]/nested@0
+2765 | places NestedModule@187 `module O =` in module[0], FCS in module[0]/nested@0
+2768 | loses Attributes@15 `[<A>]`
+2772 | loses Exception@319 `exception E of int`
+2772 | loses NestedModule@134 `[<A>] [<A>]`
+2772 | places Let@161 `[<A.B(X = 1)>]` in module[0]/nested@9, FCS in module[0]/nested@9/nested@134
+2777 | loses Expr@272 `2 ]`
+2777 | loses Let@111 `[<A.B(X = 1)>]`
+2777 | places Exception@191 `[<A; B>] exception E with` in module[0]/nested@160, FCS in module[0]/nested@16/nested@160
+2777 | places NestedModule@160 `module rec O =` in module[0], FCS in module[0]/nested@16
+2777 | places NestedModule@73 `[<A(1)>] [<A>] module rec O =` in module[0], FCS in module[0]/nested@16
+2783 | loses Let@179 `let a = (1, 2)`
+2783 | loses Types@89 `[<A(1)>]`
+2783 | places Exception@137 `[<A(1)>] exception E with` in module[0], FCS in module[0]/nested@9
+2786 | loses Let@63 `let rec g x =`
+2787 | loses NestedModule@118 `module rec O =`
+2787 | loses Types@153 `[<A>] [<A(1)>]`
+2787 | loses member 1 of 2
+2787 | loses member 2 of 2
+2787 | places Types@284 `[<A>] type T<'a> =` in module[0], FCS in module[0]/nested@118
+279 | loses Open@168 `open System`
+2794 | loses Let@94 `let rec g x =`
+2795 | loses Let@40 `let y =`
+2796 | loses Attributes@15 `[<A.B(X = 1)>]`
+2803 | FCS rejects, we accept
+2803 | places Types@111 `[<A>]` in module[0], FCS in module[0]/nested@0
+2805 | loses Exception@47 `[<A.B(X = 1)>] exception E with`
+2805 | loses Expr@146 `2 ]`
+2810 | loses Let@53 `let rec g x =`
+2811 | loses Attributes@168 `[<A>]`
+2815 | loses Let@106 `let rec g x = let y = 1 in y`
+2820 | loses Exception@149 `[<A.B(X = 1)>]`
+2825 | loses Attributes@164 `[<A; B>]`
+2828 | loses Exception@296 `exception E of int`
+2828 | loses Exception@326 `[<A.B(X = 1)>]`
+2828 | loses Types@139 `type T(x: int) =`
+2828 | loses member 1 of 5
+2828 | loses member 2 of 5
+2828 | loses member 3 of 5
+2828 | loses member 4 of 5
+2828 | loses member 5 of 5
+2828 | places Exception@374 `exception E with` in module[0], FCS in module[0]/nested@28
+2831 | loses Let@83 `let rec g x =`
+2834 | places Types@552 `type T = { X: int }` in module[0], FCS in module[0]/nested@12/nested@115/nested@146
+2837 | loses Expr@137 `Y = 2 }`
+2838 | loses Let@24 `let rec g x =`
+2839 | loses Attributes@39 `[<A; B>]`
+284 | is not compared
+284 | loses Expr@159 `2 ]`
+2844 | loses Let@311 `let rec h x = begin 1 end`
+2845 | loses Let@282 `extern int f(int x)`
+2845 | loses Let@317 `[<A(1)>]`
+2845 | loses NestedModule@233 `[<A; B>] module rec O = begin #nowarn "1" end`
+2845 | loses NestedModule@306 `module O = [<A(1)>]`
+2847 | loses Attributes@15 `[<A.B(X = 1)>] [<A.B(X = 1)>] open System`
+2848 | FCS rejects, we accept
+2851 | FCS rejects, we accept
+2853 | places Types@184 `type T = int` in module[0], FCS in module[0]/nested@12
+2856 | loses member 3 of 3
+2857 | loses Let@155 `let y = x`
+2857 | loses Let@234 `let y =`
+2857 | places NestedModule@166 `[<A(1)>]` in module[0], FCS in module[0]/nested@0
+2858 | loses Expr@192 `_.P with get () = 1 and set v = ()`
+286 | FCS rejects, we accept
+2863 | loses Attributes@259 `[<A.B(X = 1)>] new() = let y = { new I with member _.M = 1 }`
+2863 | loses Expr@274 `new() = let y = { new I with member _.M = 1 }`
+2866 | loses Let@69 `let f x =`
+2875 | loses Attributes@208 `[<A(1)>] inherit C()`
+2875 | loses Let@143 `let rec h x = [ 1; 2 ]`
+2879 | loses Exception@102 `exception E of int`
+2879 | loses Exception@207 `[<A; B>] exception E with`
+2879 | loses Expr@176 `do ()`
+2879 | loses NestedModule@125 `module private O = [<A(1)>]`
+2879 | places Attributes@144 `[<A(1)>]` in module[0], FCS in module[0]/nested@125
+2886 | FCS accepts, we reject
+2891 | places Let@157 `let y = 1` in module[0]/nested@16/nested@142, FCS in module[0]/nested@16/nested@29/nested@142
+2891 | places NestedModule@142 `module rec O = let y = 1` in module[0]/nested@16, FCS in module[0]/nested@16/nested@29
+2891 | places Types@105 `type T(x: int) = class end` in module[0]/nested@16, FCS in module[0]/nested@16/nested@29
+2891 | places Types@177 `type T = int` in module[0]/nested@16, FCS in module[0]/nested@16/nested@29
+2891 | places Types@193 `type T private () =` in module[0], FCS in module[0]/nested@16/nested@29
+2894 | FCS rejects, we accept
+2895 | FCS accepts, we reject
+2898 | loses Let@61 `[<A.B(X = 1)>] let f x = match a with`
+2901 | loses Let@195 `[<A.B(X = 1)>]`
+2905 | loses Let@63 `let y =`
+2908 | FCS rejects, we accept
+2912 | FCS rejects, we accept
+2918 | loses Let@35 `[<A(1)>] let y = x`
+2924 | loses member 5 of 5
+2925 | loses Exception@291 `[<A; B>] [<A; B>] exception E of int`
+2925 | loses Let@328 `let y = 1`
+2928 | is not compared
+2928 | loses Let@503 `let rec g x =`
+2929 | loses Attributes@0 `[<A>] [<A>] open System`
+2930 | loses member 5 of 6
+2930 | loses member 6 of 6
+2939 | loses Let@314 `let y =`
+2941 | loses Let@121 `let y =`
+2941 | places Types@301 `type T = int` in module[0], FCS in module[0]/nested@16
+2945 | loses Types@49 `[<A>] type T =`
+2949 | loses Let@37 `let f x =`
+2950 | loses Let@9 `let rec g x =`
+2951 | loses Let@30 `let rec g x =`
+2955 | loses member 5 of 6
+2955 | loses member 6 of 6
+2962 | loses Attributes@12 `[<A.B(X = 1)>]`
+2967 | loses Let@88 `let f x =`
+297 | loses Exception@162 `exception E of int;; do ()`
+2970 | loses Exception@114 `[<A>] exception E of int`
+2970 | loses Let@142 `let rec g x = 1`
+2970 | loses Let@91 `extern int f(int x)`
+2973 | loses member 5 of 6
+2973 | loses member 6 of 6
+2973 | places Types@122 `type T =` in module[0], FCS in module[0]/nested@16
+2975 | loses Exception@155 `exception E of int`
+2977 | loses member 3 of 3
+298 | loses Let@392 `let rec g x = async { return 1 }`
+298 | loses Types@432 `[<A.B(X = 1)>]`
+2984 | loses Types@150 `type T = { X: int }`
+2985 | loses Let@86 `let y = 1`
+2988 | places Types@126 `type T with [<A>]` in module[0], FCS in module[0]/nested@15
+2990 | loses Attributes@9 `[<A(1)>] open System`
+2993 | loses NestedModule@689 `[<A(1)>] module O = begin`
+2994 | loses Attributes@74 `[<A(1)>] [<A(1)>]`
+2999 | FCS accepts, we reject
+2999 | loses Types@89 `type T with interface I with member _.M = 1`
+2999 | loses member 3 of 5
+2999 | loses member 4 of 5
+2999 | loses member 5 of 5
+30 | loses Attributes@38 `[<A.B(X = 1)>] [<A(1)>]`
+300 | places Let@82 `let rec g x = x` in module[0], FCS in module[0]/nested@12
+300 | places Types@106 `type T =` in module[0], FCS in module[0]/nested@12
+3001 | loses Attributes@77 `[<A(1)>] open System`
+3002 | loses Attributes@15 `[<A; B>]`
+3007 | loses Attributes@0 `[<A>] [<A.B(X = 1)>]`
+301 | loses Attributes@230 `[<A.B(X = 1)>]`
+301 | loses Types@62 `[<A(1)>] type T = int`
+3013 | loses Types@259 `type T = { X: int }`
+3013 | places Let@306 `[<A.B(X = 1)>] extern int f(int x)` in module[0], FCS in module[0]/nested@0
+3013 | places Let@341 `[<A>]` in module[0], FCS in module[0]/nested@0
+3019 | FCS accepts, we reject
+3022 | loses NestedModule@131 `module O = begin [<A>]`
+3022 | loses Types@148 `[<A>]`
+3022 | loses member 1 of 1
+3034 | loses Types@42 `[<A>]`
+3034 | loses member 1 of 6
+3034 | loses member 2 of 6
+3034 | loses member 3 of 6
+3034 | loses member 4 of 6
+3034 | loses member 5 of 6
+3034 | loses member 6 of 6
+3036 | loses Attributes@40 `[<A>] open System`
+3041 | loses Attributes@9 `[<A(1)>] open System`
+3046 | FCS rejects, we accept
+3047 | loses Expr@222 `Y = 2 }`
+305 | is not compared
+305 | loses Expr@251 `B>] let a = 1 new() = [ 1; 2 ]`
+305 | loses NestedModule@48 `[<A.B(X = 1)>]`
+305 | places Exception@144 `[<A; B>] exception E with` in module[0]/nested@66, FCS in module[0]/nested@48
+305 | places Let@92 `let rec g x = { new I with member _.M = 1 }` in module[0]/nested@66, FCS in module[0]/nested@48
+3050 | loses Attributes@15 `[<A>] [<A(1)>] open System`
+3054 | FCS accepts, we reject
+3055 | is not compared
+3057 | loses Exception@87 `exception E of int`
+3059 | loses member 4 of 7
+3059 | loses member 5 of 7
+3059 | loses member 6 of 7
+3059 | loses member 7 of 7
+3060 | FCS rejects, we accept
+3061 | loses Exception@725 `exception E with`
+3061 | loses Let@495 `[<A>]`
+3061 | loses Types@642 `[<A.B(X = 1)>]`
+3061 | places NestedModule@592 `[<A>]` in module[0], FCS in module[0]/nested@135
+3065 | loses member 3 of 3
+3067 | loses Attributes@47 `[<A; B>] [<A.B(X = 1)>] open System`
+307 | loses Attributes@23 `[<A>]`
+3071 | loses Let@149 `let f x =`
+3075 | loses Attributes@31 `[<A(1)>] open System`
+3076 | places NestedModule@32 `[<A>] [<A>] module O =` in module[0], FCS in module[0]/nested@0
+3087 | loses Let@24 `let rec g x =`
+3089 | loses Attributes@15 `[<A(1)>]`
+3090 | loses member 3 of 3
+3093 | loses Let@67 `extern int f(int x)`
+3094 | loses Attributes@66 `[<A.B(X = 1)>]`
+3107 | loses Let@843 `let y = { X = 1; Y = 2 }`
+3107 | places Let@930 `let y = f x` in module[0]/nested@899, FCS in module[0]/nested@12/nested@899
+3107 | places NestedModule@899 `[<A>]` in module[0], FCS in module[0]/nested@12
+3107 | places NestedModule@953 `module private O =` in module[0]/nested@899, FCS in module[0]/nested@12/nested@899
+3107 | places Open@877 `open System` in module[0]/nested@12, FCS in module[0]/nested@12/nested@104
+3107 | places Types@985 `[<A>]` in module[0]/nested@899/nested@953, FCS in module[0]/nested@12/nested@899/nested@953
+3110 | loses Let@109 `[<A; B>] let rec g x = ()`
+3110 | loses Let@47 `[<A; B>]`
+3112 | loses Attributes@26 `[<A>]`
+3117 | loses member 2 of 3
+3117 | loses member 3 of 3
+3118 | loses Let@50 `let y =`
+3123 | loses Attributes@169 `[<A; B>] interface I`
+3125 | FCS rejects, we accept
+3126 | loses Let@61 `let y = { X = 1; Y = 2 } in y`
+3131 | loses Let@599 `let rec g x =`
+3136 | loses Let@70 `let rec h x = f x`
+3137 | places Types@97 `type T with` in module[0], FCS in module[0]/nested@18
+3142 | loses Open@128 `open System`
+3146 | is not compared
+3148 | loses Let@78 `let y =`
+3160 | loses member 5 of 7
+3160 | loses member 6 of 7
+3160 | loses member 7 of 7
+3161 | loses Attributes@15 `[<A.B(X = 1)>]`
+3161 | loses Expr@30 `let f x = x.Y`
+3165 | loses Attributes@9 `[<A(1)>] open System`
+3174 | loses member 5 of 5
+3175 | places Let@484 `extern int f(int x)` in module[0]/nested@255, FCS in module[0]
+3175 | places Types@505 `type T = | A | B of int` in module[0]/nested@255, FCS in module[0]
+3182 | loses Let@136 `let rec g x =`
+3187 | FCS accepts, we reject
+3187 | loses Exception@20 `[<A; B>] exception E of int`
+3189 | loses Let@180 `[<A(1)>] [<A.B(X = 1)>] let y = 1`
+3190 | loses Attributes@52 `[<A(1)>] open System`
+3191 | loses member 5 of 5
+3196 | places Let@182 `let y = { X = 1; Y = 2 }` in module[0], FCS in module[0]/nested@50
+3197 | FCS rejects, we accept
+3198 | loses member 3 of 3
+3199 | loses Attributes@65 `[<A; B>]`
+32 | loses member 6 of 6
+3203 | loses Attributes@9 `[<A>] [<A(1)>]`
+3216 | places Types@130 `type T with [<A.B(X = 1)>] [<A; B>]` in module[0]/nested@12, FCS in module[0]/nested@12/nested@37
+3220 | loses Let@124 `[<A.B(X = 1)>]`
+3221 | places Types@286 `type T = struct [<A; B>] let a = (1, 2) end` in module[0], FCS in module[0]/nested@12
+3223 | is not compared
+3224 | FCS rejects, we accept
+3232 | loses Attributes@170 `[<A(1)>] open System`
+3233 | places NestedModule@299 `[<A(1)>] [<A; B>]` in module[0]/nested@9, FCS in module[0]
+3233 | places Types@351 `[<A; B>]` in module[0]/nested@9/nested@299, FCS in module[0]/nested@299
+3233 | places Types@477 `[<A(1)>]` in module[0]/nested@9/nested@299, FCS in module[0]/nested@299
+3241 | loses member 4 of 5
+3241 | loses member 5 of 5
+3246 | loses member 2 of 4
+3246 | loses member 3 of 4
+3246 | loses member 4 of 4
+3246 | places Types@155 `type T<'a> =` in module[0], FCS in module[0]/nested@0
+3249 | loses Exception@255 `[<A.B(X = 1)>] exception E of int`
+3249 | loses member 7 of 7
+3250 | FCS accepts, we reject
+3250 | loses Open@127 `open System`
+3251 | loses Attributes@9 `[<A.B(X = 1)>]`
+3252 | loses Exception@199 `[<A; B>]`
+3254 | loses Attributes@102 `[<A(1)>] open System`
+3259 | loses Let@346 `[<A>]`
+3259 | places Let@292 `[<A; B>]` in module[0], FCS in module[0]/nested@24
+326 | loses Let@145 `[<A(1)>] let y = async { return 1 }`
+326 | loses Let@98 `let f x =`
+326 | places Exception@189 `exception E of int` in module[0], FCS in module[0]/nested@44
+3261 | FCS accepts, we reject
+3264 | loses Attributes@103 `[<A>] abstract G: int -> int with get`
+3272 | loses Let@488 `let rec g x = 1`
+3272 | loses Let@518 `let rec g x = begin 1 end`
+3285 | loses Attributes@15 `[<A>] open System`
+3286 | loses member 4 of 6
+3286 | loses member 5 of 6
+3286 | loses member 6 of 6
+3290 | FCS rejects, we accept
+3293 | loses Let@45 `[<A; B>] let f x = 1`
+3293 | loses Types@105 `type T = int`
+3295 | FCS accepts, we reject
+3295 | loses Let@46 `let rec g x = { new I with member _.M = 1 }`
+3302 | FCS rejects, we accept
+3305 | loses member 3 of 3
+3306 | loses Let@18 `let rec g x =`
+3307 | places Types@258 `type T = int` in module[0], FCS in module[0]/nested@12
+3310 | FCS rejects, we accept
+3313 | FCS rejects, we accept
+3313 | places Let@242 `[<A>] let y = x.Y` in module[0]/nested@12, FCS in module[0]/nested@12/nested@55
+3313 | places Open@221 `open System` in module[0]/nested@12, FCS in module[0]/nested@12/nested@55
+3324 | loses Attributes@174 `[<A.B(X = 1)>]`
+3325 | loses Let@150 `let y =`
+3328 | loses member 5 of 5
+3328 | places Types@131 `[<A.B(X = 1)>] [<A(1)>]` in module[0], FCS in module[0]/nested@16
+3328 | places Types@183 `[<A>] type T =` in module[0], FCS in module[0]/nested@16
+333 | loses Attributes@13 `[<A; B>] [<A; B>]`
+3334 | loses Expr@171 `_.M = 1`
+3335 | loses Attributes@30 `[<A(1)>] open System`
+3338 | loses Expr@85 `do ()`
+3339 | loses member 12 of 13
+3339 | loses member 13 of 13
+3348 | places Types@129 `[<A>] [<A; B>] type T with [<A(1)>] [<A; B>] member _.P with get () = 1 and set v = ()` in module[0], FCS in module[0]/nested@16
+3354 | is not compared
+3354 | loses Expr@95 `B>]`
+3357 | loses Attributes@64 `[<A.B(X = 1)>]`
+3362 | loses Attributes@85 `[<A(1)>]`
+3363 | loses Let@117 `let y =`
+3367 | loses Attributes@9 `[<A(1)>]`
+3369 | FCS rejects, we accept
+337 | places Types@127 `type T private () =` in module[0], FCS in module[0]/nested@12
+3371 | loses Expr@220 `2 ] end`
+3373 | FCS accepts, we reject
+3374 | loses member 4 of 4
+3375 | loses Let@33 `let y =`
+3376 | loses Exception@475 `exception E of int`
+3376 | loses Expr@462 `do ()`
+3376 | loses member 4 of 4
+3376 | places Exception@344 `exception E with` in module[0], FCS in module[0]/nested@0
+3376 | places Let@322 `let y = ()` in module[0], FCS in module[0]/nested@0
+3378 | loses NestedModule@60 `[<A(1)>] module private O =`
+3380 | loses Types@365 `type T = { X: int }`
+3382 | loses Open@150 `open System`
+3383 | loses Let@47 `let rec h x =`
+3384 | loses Let@33 `let a = begin 1 end`
+3384 | loses Let@88 `[<A>]`
+339 | loses Let@128 `let rec g x =`
+3392 | places NestedModule@120 `[<A(1)>]` in module[0], FCS in module[0]/nested@56
+3396 | loses Exception@35 `exception E of int`
+3398 | loses Types@21 `[<A(1)>]`
+3398 | loses member 1 of 3
+3398 | loses member 2 of 3
+3398 | loses member 3 of 3
+3399 | loses Exception@372 `[<A; B>]`
+3399 | loses Expr@150 `{ X = 1; Y = 2 }`
+3399 | loses NestedModule@83 `[<A; B>]`
+3399 | places Types@186 `type T<'a> =` in module[0]/nested@19, FCS in module[0]/nested@19/nested@83
+3401 | loses Types@97 `[<A.B(X = 1)>] type T = { X: int }`
+3402 | loses Let@480 `let f x =`
+3405 | loses Attributes@15 `[<A.B(X = 1)>] [<A(1)>]`
+3411 | loses member 3 of 7
+3411 | loses member 4 of 7
+3411 | loses member 5 of 7
+3411 | loses member 6 of 7
+3411 | loses member 7 of 7
+3414 | loses Let@76 `let f x =`
+3416 | FCS rejects, we accept
+3418 | loses Let@155 `[<A>]`
+3419 | loses Let@50 `[<A.B(X = 1)>] [<A; B>] extern int f(int x)`
+3419 | places Types@95 `type T = | A | B of int` in module[0]/nested@12, FCS in module[0]
+3420 | loses Attributes@101 `[<A>] [<A(1)>]`
+3420 | loses Types@73 `type T = | A | B of int`
+3426 | loses Let@15 `let y =`
+3427 | loses Attributes@54 `[<A; B>] val F: int`
+3429 | loses Types@173 `type T<'a> =`
+3429 | loses Types@39 `type T =`
+3429 | loses member 1 of 8
+3429 | loses member 2 of 8
+3429 | loses member 3 of 8
+3429 | loses member 4 of 8
+3429 | loses member 5 of 8
+3429 | loses member 6 of 8
+3429 | loses member 7 of 8
+3429 | loses member 8 of 8
+3432 | loses Attributes@36 `[<A; B>]`
+3433 | loses Expr@183 `B>]`
+3436 | FCS rejects, we accept
+3439 | loses Let@73 `let y =`
+3441 | loses Types@128 `[<A; B>]`
+3441 | loses Types@90 `[<A; B>]`
+3441 | loses member 3 of 4
+3441 | loses member 4 of 4
+3445 | loses Attributes@31 `[<A(1)>] open System`
+3446 | loses Let@333 `[<A.B(X = 1)>]`
+3447 | loses Types@661 `type T = { X: int }`
+3447 | loses member 10 of 11
+3447 | loses member 11 of 11
+3447 | loses member 9 of 11
+3450 | loses Let@18 `let y =`
+3453 | loses Let@221 `[<A; B>]`
+346 | loses Let@73 `let rec g x =`
+346 | loses Types@91 `[<A(1)>]`
+3460 | FCS accepts, we reject
+3460 | loses Let@167 `let y =`
+3461 | loses Let@181 `let rec g x =`
+3461 | loses NestedModule@131 `[<A; B>] module private O =`
+3461 | loses NestedModule@269 `[<A; B>]`
+3461 | places Types@303 `[<A; B>] type T with` in module[0]/nested@292, FCS in module[0]/nested@269
+3463 | loses Let@15 `let y =`
+3464 | loses Let@55 `let rec g x =`
+3465 | loses Let@204 `let rec g x =`
+3470 | loses Types@182 `[<A.B(X = 1)>]`
+3470 | places Let@681 `[<A>] let rec g x = (1, 2)` in module[0]/nested@9/nested@121, FCS in module[0]/nested@9
+3471 | loses Let@34 `let a = if a then`
+3472 | loses Let@24 `let y =`
+3475 | loses Exception@126 `exception E of int`
+3475 | loses Types@149 `[<A(1)>]`
+3475 | loses Types@300 `type T(x: int) =`
+3475 | loses member 10 of 14
+3475 | loses member 11 of 14
+3475 | loses member 12 of 14
+3475 | loses member 13 of 14
+3475 | loses member 14 of 14
+3475 | loses member 9 of 14
+3477 | FCS accepts, we reject
+3477 | loses Let@48 `let rec g x =`
+3481 | loses Types@240 `[<A>]`
+3481 | loses member 4 of 6
+3481 | loses member 5 of 6
+3481 | loses member 6 of 6
+3483 | FCS rejects, we accept
+3484 | loses Exception@133 `exception E of int; [<A.B(X = 1)>] let f x = 1`
+3484 | loses Types@188 `[<A(1)>]`
+3484 | loses member 1 of 3
+3484 | loses member 2 of 3
+3484 | loses member 3 of 3
+3485 | loses Expr@314 `_.M = x.Y end`
+3486 | loses Expr@431 `do ()`
+3486 | places Let@444 `[<A.B(X = 1)>] extern int f(int x)` in module[0], FCS in module[0]/nested@16/nested@87
+3488 | loses Let@64 `let rec g x =`
+3492 | loses Let@91 `[<A; B>] [<A>]`
+3493 | loses Let@19 `let rec g x =`
+3495 | FCS accepts, we reject
+3495 | loses member 8 of 8
+3497 | loses Exception@268 `exception E of int`
+3497 | loses NestedModule@220 `[<A; B>]`
+3497 | loses Open@295 `open System`
+3498 | loses Expr@9 `let y = match a with`
+3499 | loses Attributes@139 `[<A(1)>]`
+3500 | loses Let@21 `let rec g x =`
+3502 | loses Attributes@28 `[<A>]`
+3506 | loses Attributes@80 `[<A.B(X = 1)>]`
+3512 | loses Types@283 `[<A(1)>]`
+3512 | loses Types@39 `type T = | A | B of int`
+3512 | loses member 4 of 4
+3520 | loses Let@138 `let y =`
+353 | loses Let@87 `[<A>]`
+3533 | loses Attributes@26 `[<A(1)>] open System end`
+3534 | loses Let@201 `let y =`
+3536 | places Let@111 `[<A(1)>] let f x = if a then` in module[0], FCS in module[0]/nested@0
+3536 | places Types@87 `type T = | A | B of int` in module[0], FCS in module[0]/nested@0
+354 | places Types@247 `type T with [<A; B>] [<A(1)>] static let b = async { return 1 }` in module[0], FCS in module[0]/nested@9
+3540 | loses Attributes@84 `[<A(1)>] [<A; B>]`
+3544 | loses Types@65 `type T = | A | B of int`
+3547 | places Types@120 `type T = { X: int } with` in module[0], FCS in module[0]/nested@9
+3548 | loses Let@162 `let y =`
+3549 | FCS accepts, we reject
+3553 | loses Let@537 `let y = { X = 1; Y = 2 }`
+3553 | loses Types@333 `[<A; B>]`
+3553 | loses member 5 of 6
+3553 | loses member 6 of 6
+3559 | loses Attributes@31 `[<A(1)>]`
+3560 | FCS rejects, we accept
+3565 | FCS accepts, we reject
+3566 | loses Expr@485 `this.N(x: int) = begin 1 end end`
+3566 | places NestedModule@291 `module rec O = begin [<A(1)>] type T(x: int) =` in module[0], FCS in module[0]/nested@12
+3566 | places Types@312 `[<A(1)>] type T(x: int) =` in module[0]/nested@291, FCS in module[0]/nested@12/nested@291
+357 | loses Let@57 `[<A.B(X = 1)>]`
+3571 | FCS rejects, we accept
+3572 | FCS rejects, we accept
+3572 | loses Expr@42 `let f x = { new I with`
+3575 | loses Let@198 `let y =`
+3582 | loses Let@302 `let f x =`
+3595 | FCS rejects, we accept
+3595 | places Types@55 `type T = | A | B of int` in module[0], FCS in module[0]/nested@12
+3596 | loses Let@36 `let y =`
+36 | loses Attributes@11 `[<A; B>] open System`
+360 | loses NestedModule@96 `module O =`
+360 | loses member 4 of 6
+360 | loses member 5 of 6
+360 | loses member 6 of 6
+360 | places Types@119 `[<A(1)>] [<A; B>] type T = int` in module[0], FCS in module[0]/nested@96
+360 | places Types@162 `type T private () = struct [<A.B(X = 1)>] [<A(1)>] interface I with member _.M = 1 end` in module[0], FCS in module[0]/nested@96
+3605 | places Let@227 `let y =` in module[0], FCS in module[0]/nested@88
+3605 | places Open@207 `open System` in module[0], FCS in module[0]/nested@88
+3607 | loses member 3 of 3
+3610 | loses Exception@108 `exception E with`
+3610 | loses Types@481 `type T = | A | B of int`
+3610 | places Let@532 `[<A; B>] [<A.B(X = 1)>] let rec g x = x.Y end` in module[0]/nested@507, FCS in module[0]/nested@57/nested@507
+3610 | places Let@580 `extern int f(int x)` in module[0], FCS in module[0]/nested@57
+3610 | places NestedModule@507 `[<A>]` in module[0], FCS in module[0]/nested@57
+3614 | loses Attributes@113 `[<A>]`
+3614 | loses Types@138 `type T(x: int) =`
+3614 | loses member 2 of 5
+3614 | loses member 3 of 5
+3614 | loses member 4 of 5
+3614 | loses member 5 of 5
+3615 | loses Types@36 `type T with member private _.R = (1, 2)`
+3618 | loses Let@121 `extern int f(int x)`
+3619 | loses Let@43 `let rec g x =`
+362 | is not compared
+362 | loses Attributes@91 `[<A; B>]`
+3621 | loses Let@87 `let y =`
+3622 | loses Let@92 `let f x =`
+3623 | loses Attributes@29 `[<A(1)>]`
+3627 | loses Attributes@0 `[<A(1)>] [<A; B>] open System`
+3629 | loses Let@117 `let f x =`
+3630 | FCS accepts, we reject
+3630 | loses Types@44 `type T = { X: int }`
+3631 | loses member 2 of 5
+3631 | loses member 3 of 5
+3631 | loses member 4 of 5
+3631 | loses member 5 of 5
+3633 | loses Let@24 `let rec g x =`
+3638 | loses Expr@490 `{ new I with`
+3638 | loses NestedModule@270 `module O =`
+3638 | places Attributes@333 `[<A>]` in module[0]/nested@297, FCS in module[0]/nested@270/nested@297
+3638 | places Expr@358 `do ()` in module[0]/nested@297, FCS in module[0]/nested@270/nested@297
+3638 | places Let@383 `let f x =` in module[0]/nested@297, FCS in module[0]/nested@270/nested@297
+3638 | places Let@454 `extern int f(int x)` in module[0], FCS in module[0]/nested@270
+3638 | places NestedModule@297 `module O = begin` in module[0], FCS in module[0]/nested@270
+3642 | loses Expr@105 `2 ]`
+3646 | loses Let@63 `[<A(1)>] let a = x`
+3648 | loses Types@103 `type T private () =`
+3648 | loses member 4 of 6
+3648 | loses member 5 of 6
+3648 | loses member 6 of 6
+3650 | loses Attributes@108 `[<A; B>] open System`
+3650 | places Exception@166 `[<A; B>] [<A.B(X = 1)>] exception E with` in module[0]/nested@9/nested@91, FCS in module[0]/nested@9
+3651 | loses Types@22 `type T() =`
+3651 | loses member 5 of 8
+3651 | loses member 6 of 8
+3651 | loses member 7 of 8
+3651 | loses member 8 of 8
+3652 | loses Open@168 `open System`
+3655 | is not compared
+3656 | loses Attributes@15 `[<A(1)>] open System`
+3660 | loses Let@24 `let rec g x =`
+3661 | places Let@145 `let rec g x = (1, 2)` in module[0]/nested@16, FCS in module[0]/nested@16/nested@91
+3661 | places Types@195 `[<A.B(X = 1)>]` in module[0]/nested@16, FCS in module[0]/nested@16/nested@91
+3662 | loses Let@107 `let rec g x =`
+3662 | loses NestedModule@90 `module O = begin let rec g x =`
+3662 | places Exception@207 `exception E of int` in module[0], FCS in module[0]/nested@12
+3663 | loses Let@502 `let rec g x = 1;; 1`
+3663 | loses NestedModule@443 `module private O =`
+3663 | loses member 4 of 4
+3664 | loses Let@186 `let rec g x =`
+3665 | loses Exception@68 `[<A>] exception E with`
+3665 | loses Expr@151 `B>]`
+3673 | loses member 4 of 7
+3673 | loses member 5 of 7
+3673 | loses member 6 of 7
+3673 | loses member 7 of 7
+3673 | places Exception@110 `[<A(1)>] [<A>] exception E of int` in module[0], FCS in module[0]/nested@16
+3673 | places Types@144 `type T with interface I` in module[0], FCS in module[0]/nested@16
+3674 | loses Let@45 `[<A(1)>]`
+3675 | loses member 3 of 3
+3675 | places Let@306 `[<A>] let y =` in module[0]/nested@252, FCS in module[0]/nested@12/nested@252
+3675 | places NestedModule@252 `[<A(1)>]` in module[0], FCS in module[0]/nested@12
+3679 | FCS accepts, we reject
+368 | FCS rejects, we accept
+3680 | places Types@47 `type T with` in module[0], FCS in module[0]/nested@16
+3682 | FCS accepts, we reject
+3686 | FCS rejects, we accept
+3688 | loses Expr@205 `2 ]`
+3692 | FCS rejects, we accept
+3698 | loses Attributes@34 `[<A>] open System`
+37 | loses Let@79 `[<A>]`
+37 | loses Types@157 `type T =`
+37 | loses member 1 of 4
+37 | loses member 2 of 4
+37 | loses member 3 of 4
+37 | loses member 4 of 4
+3702 | loses Let@56 `let rec g x =`
+3709 | is not compared
+3710 | loses member 7 of 8
+3710 | loses member 8 of 8
+3712 | loses Let@375 `let f x =`
+3713 | loses Expr@142 `this.N(x: int) = "s"`
+3717 | loses Attributes@9 `[<A>] [<A(1)>] open System`
+3719 | loses Attributes@0 `[<A.B(X = 1)>] open System`
+3725 | loses Attributes@38 `[<A>]`
+3736 | FCS rejects, we accept
+3740 | loses Attributes@0 `[<A.B(X = 1)>] [<A.B(X = 1)>] open System; exception E of int`
+3741 | loses Attributes@85 `[<A(1)>]`
+3748 | loses Attributes@190 `[<A.B(X = 1)>] [<A.B(X = 1)>] open System`
+3749 | loses Expr@95 `B>]`
+3751 | loses Let@108 `[<A; B>] let rec g x = 1 end`
+3751 | loses NestedModule@91 `module O = begin [<A; B>] let rec g x = 1 end`
+3753 | loses Expr@445 `_.P with get () = 1 and set v = ()`
+3759 | loses Let@41 `let rec g x =`
+376 | loses Exception@41 `[<A; B>]`
+3762 | loses Attributes@0 `[<A(1)>]`
+3763 | loses Attributes@429 `[<A>] [<A.B(X = 1)>] open System`
+3763 | loses Attributes@492 `[<A.B(X = 1)>] open System end`
+3763 | loses member 7 of 7
+3765 | loses Let@79 `[<A; B>]`
+3766 | loses Attributes@0 `[<A>] [<A.B(X = 1)>] open System`
+3772 | FCS rejects, we accept
+3773 | loses Let@75 `let y =`
+3775 | FCS rejects, we accept
+3777 | is not compared
+3778 | loses Let@75 `let y =`
+3779 | loses Attributes@9 `[<A(1)>]`
+378 | loses Attributes@31 `[<A>]`
+3784 | both accept, with different trees
+3784 | places Let@136 `extern int f(int x)` in module[0], FCS in module[0]/nested@15
+3792 | loses Let@24 `let rec g x =`
+3793 | loses Let@79 `let y =`
+3795 | FCS rejects, we accept
+3796 | FCS accepts, we reject
+3798 | loses Let@250 `let f x =`
+3800 | loses Let@44 `let f x =`
+3803 | loses Let@36 `let y = 1`
+3803 | loses Let@82 `[<A>] [<A(1)>] let y = async { return 1 }`
+3808 | loses Let@97 `let rec h x = { new I with member _.M = 1 }`
+3809 | loses Expr@277 `Y = 2 }`
+3809 | loses Types@30 `type T private () =`
+3809 | loses member 2 of 4
+3809 | loses member 3 of 4
+3809 | loses member 4 of 4
+381 | loses Attributes@17 `[<A.B(X = 1)>] open System`
+3811 | loses Let@138 `let rec h x =`
+3814 | loses Types@68 `type T =`
+3814 | loses member 1 of 2
+3814 | loses member 2 of 2
+3817 | FCS rejects, we accept
+3818 | loses Let@201 `let f x =`
+3826 | loses Expr@289 `B>] do ()`
+3827 | loses Expr@123 `V = 1; abstract G: int`
+3829 | loses Let@18 `let y =`
+3835 | loses Attributes@9 `[<A>] open System`
+3839 | loses Let@15 `let rec g x =`
+3846 | loses Let@37 `let rec g x = (1, 2)`
+3847 | FCS rejects, we accept
+385 | loses Attributes@148 `[<A.B(X = 1)>] open System`
+3855 | loses Attributes@45 `[<A.B(X = 1)>]`
+386 | loses Attributes@231 `[<A>] [<A(1)>] open System`
+3861 | loses member 4 of 4
+3866 | loses Types@94 `type T with [<A.B(X = 1)>] member private _.R = x`
+3867 | loses Let@67 `let y = "s"`
+3873 | loses Attributes@45 `[<A>] open System`
+3875 | loses Expr@195 `B>] let rec g x = fun x ->`
+3876 | loses Let@100 `let rec g x =`
+3877 | loses Let@50 `let rec g x =`
+3883 | loses Attributes@93 `[<A; B>] open System`
+3889 | loses Let@186 `let rec g x =`
+389 | FCS accepts, we reject
+389 | loses Let@138 `let y =`
+3890 | loses Attributes@102 `[<A(1)>]`
+3890 | loses NestedModule@76 `[<A.B(X = 1)>] module O = [<A(1)>]`
+3890 | loses Open@26 `open System;; [<A.B(X = 1)>] let rec g x = (())`
+3890 | loses Types@124 `type T =`
+3891 | loses Let@49 `let rec g x = { X = 1; Y = 2 }`
+3895 | places Let@174 `let rec g x = x` in module[0], FCS in module[0]/nested@23
+3895 | places Types@131 `type T<'a> = class let a = begin 1 end end` in module[0], FCS in module[0]/nested@23
+3901 | loses Let@61 `let y =`
+3904 | loses Attributes@15 `[<A; B>] open System`
+3908 | loses Expr@131 `2 ]`
+3917 | loses Let@58 `let y =`
+392 | FCS rejects, we accept
+3920 | FCS accepts, we reject
+3920 | loses Let@85 `let y = x`
+3920 | loses NestedModule@46 `module private O =`
+3920 | loses Open@104 `open System`
+3920 | loses Types@126 `type T =`
+3920 | loses member 1 of 2
+3920 | loses member 2 of 2
+3923 | loses Attributes@9 `[<A; B>] [<A.B(X = 1)>] open System`
+3927 | loses Attributes@15 `[<A.B(X = 1)>] open System;; #nowarn "1"`
+3929 | loses Attributes@298 `[<A>] open System`
+3942 | loses Let@24 `let y =`
+3944 | loses Attributes@57 `[<A; B>]`
+3945 | loses Let@54 `let rec g x =`
+3947 | loses Let@66 `let rec g x =`
+3948 | loses Let@60 `[<A(1)>]`
+3949 | loses Attributes@80 `[<A; B>]`
+3953 | loses Types@34 `[<A(1)>]`
+3953 | loses member 1 of 2
+3953 | loses member 2 of 2
+3961 | is not compared
+3963 | loses Let@116 `[<A>]`
+3963 | loses Let@191 `[<A(1)>]`
+3963 | loses NestedModule@174 `module O = begin [<A(1)>]`
+3966 | loses Attributes@130 `[<A>] open System`
+3969 | loses Types@57 `[<A.B(X = 1)>]`
+3973 | places Types@147 `[<A.B(X = 1)>]` in module[0]/nested@16, FCS in module[0]/nested@16/nested@41
+3975 | loses Attributes@160 `[<A(1)>] [<A>]`
+3976 | FCS accepts, we reject
+3977 | loses Let@132 `extern int f(int x)`
+3979 | loses Let@141 `let rec g x =`
+398 | loses member 5 of 5
+3982 | loses Expr@84 `B>] [<A.B(X = 1)>] do ()`
+3990 | places Types@60 `type T = { X: int } with` in module[0], FCS in module[0]/nested@15
+3995 | loses Let@136 `let f x =`
+40 | loses Let@48 `let y =`
+400 | loses Exception@343 `[<A; B>] exception E of int`
+400 | loses Types@67 `type T<'a> = struct end`
+400 | loses Types@96 `type T =`
+400 | loses member 4 of 5
+400 | loses member 5 of 5
+400 | places Exception@372 `exception E with` in module[0], FCS in module[0]/nested@12
+400 | places Types@192 `[<A>]` in module[0], FCS in module[0]/nested@12
+400 | places Types@493 `type T =` in module[0], FCS in module[0]/nested@12
+4003 | FCS rejects, we accept
+4004 | loses Let@141 `let f x =`
+4006 | FCS rejects, we accept
+4007 | loses Types@208 `type T =`
+4007 | loses Types@556 `type T private () =`
+4007 | loses Types@635 `[<A(1)>] [<A; B>] type T = { X: int }`
+4007 | loses member 10 of 11
+4007 | loses member 11 of 11
+4007 | loses member 4 of 11
+4007 | loses member 5 of 11
+4007 | loses member 6 of 11
+4007 | loses member 7 of 11
+4007 | loses member 8 of 11
+4007 | loses member 9 of 11
+4010 | FCS accepts, we reject
+4010 | loses Let@112 `[<A(1)>]`
+4011 | loses Types@101 `type T = { X: int }`
+4012 | loses Expr@216 `fun x ->`
+4012 | loses Let@34 `let rec g x = { new I with member _.M = 1 }`
+4012 | loses member 2 of 3
+4012 | loses member 3 of 3
+4012 | places Types@237 `type T =` in module[0], FCS in module[0]/nested@79
+4013 | loses Attributes@276 `[<A(1)>] inherit C()`
+4013 | places Types@170 `type T = { X: int } with` in module[0]/nested@140, FCS in module[0]
+4015 | loses Attributes@32 `[<A; B>]`
+4018 | loses Let@368 `let rec g x =`
+4018 | loses Types@195 `type T with [<A(1)>]`
+4022 | FCS rejects, we accept
+4024 | FCS accepts, we reject
+4024 | loses Types@112 `[<A.B(X = 1)>]`
+4027 | loses Attributes@112 `[<A; B>] open System`
+4028 | loses Exception@513 `exception E with`
+4028 | loses member 2 of 2
+403 | loses Exception@64 `[<A; B>] exception E with`
+403 | loses Let@257 `[<A>] let rec g x = (1, 2)`
+4038 | loses Attributes@217 `[<A.B(X = 1)>] open System`
+4038 | loses member 2 of 3
+4038 | loses member 3 of 3
+4048 | loses Let@159 `let rec g x =`
+4051 | loses Let@75 `let f x =`
+4056 | places Let@76 `[<A(1)>]` in module[0], FCS in module[0]/nested@12
+4058 | FCS accepts, we reject
+4058 | loses Let@20 `extern int f(int x)`
+4061 | loses Let@69 `let rec g x =`
+4061 | loses NestedModule@98 `[<A(1)>] module rec O =`
+4064 | loses Let@18 `let rec g x =`
+4069 | loses Let@108 `[<A(1)>] [<A.B(X = 1)>]`
+4069 | loses Let@58 `[<A>]`
+4069 | loses NestedModule@23 `[<A>] [<A(1)>] module rec O =`
+4071 | loses Let@24 `let y =`
+4072 | loses Expr@92 `async { return 1 }`
+4073 | loses Attributes@24 `[<A(1)>]`
+4075 | loses Let@65 `let rec g x =`
+4076 | loses Let@39 `let rec g x =`
+4079 | loses Attributes@157 `[<A>]`
+4081 | loses member 6 of 6
+4084 | loses Let@261 `let rec g x =`
+4092 | FCS rejects, we accept
+4092 | loses member 4 of 4
+41 | loses Let@206 `let rec g x = [ 1; 2 ]`
+410 | loses Let@139 `[<A(1)>] let rec g x = { new I with`
+410 | loses Let@65 `let rec g x = begin 1 end`
+410 | loses NestedModule@30 `module O =`
+4100 | loses Expr@311 `do ()`
+4100 | loses Let@472 `let rec h x = { new I with member _.M = 1 }`
+4100 | places Attributes@280 `[<A(1)>]` in module[0]/nested@12, FCS in module[0]
+4100 | places Let@325 `let f x =` in module[0]/nested@12, FCS in module[0]
+4100 | places Types@376 `[<A.B(X = 1)>]` in module[0]/nested@12, FCS in module[0]
+4105 | loses Let@161 `let y =`
+4108 | loses Let@12 `let y =`
+411 | loses member 2 of 2
+4112 | loses Let@24 `let f x =`
+4113 | loses ModuleAbbrev@49 `module O = System.IO`
+4115 | loses Let@49 `let y = 1`
+4116 | loses Attributes@41 `[<A; B>] open System`
+4119 | loses Attributes@34 `[<A>]`
+4123 | loses Attributes@435 `[<A.B(X = 1)>] [<A; B>]`
+4126 | loses Let@283 `[<A(1)>] let rec h x = 1`
+4130 | FCS rejects, we accept
+4132 | FCS accepts, we reject
+4137 | FCS rejects, we accept
+4138 | loses Let@24 `let rec g x =`
+4142 | loses Attributes@37 `[<A>] open System end`
+4143 | loses Attributes@96 `[<A; B>] open System`
+4144 | loses Attributes@81 `[<A(1)>]`
+4145 | loses Let@48 `extern int f(int x) end`
+4145 | loses NestedModule@31 `module O = begin extern int f(int x) end`
+4151 | loses Let@9 `let y =`
+4152 | places Let@76 `let y = (1, 2) #nowarn "1"` in module[0], FCS in module[0]/nested@18
+4157 | loses Let@89 `let y =`
+4158 | loses Attributes@132 `[<A(1)>] open System end`
+4160 | FCS accepts, we reject
+4160 | loses Types@134 `[<A>] [<A.B(X = 1)>] type T(x: int) = class end`
+4160 | loses member 1 of 1
+4161 | loses Attributes@6 `[<A(1)>]`
+4163 | loses Let@48 `let rec g x = async { return 1 }`
+4164 | loses Expr@435 `do ()`
+4164 | loses Let@442 `let f x = let y = { X = 1; Y = 2 } in y`
+4164 | loses NestedModule@378 `[<A; B>] [<A>]`
+4164 | places Attributes@414 `[<A.B(X = 1)>] [<A>] do ()` in module[0], FCS in module[0]/nested@322/nested@378
+4166 | loses Let@76 `let y =`
+4168 | loses Expr@146 `B>]`
+4173 | FCS rejects, we accept
+4178 | loses Attributes@0 `[<A(1)>] open System`
+4180 | loses Attributes@15 `[<A.B(X = 1)>]`
+4183 | loses Let@494 `extern int f(int x)`
+4183 | loses Types@270 `type T = int`
+4186 | loses Let@30 `let rec g x =`
+4192 | loses Expr@114 `Y = 2 }`
+4194 | loses Let@487 `let rec g x =`
+4194 | places Exception@308 `exception E with` in module[0]/nested@9, FCS in module[0]/nested@9/nested@30
+4194 | places Let@291 `let f x = ()` in module[0]/nested@9, FCS in module[0]/nested@9/nested@30
+4194 | places Let@428 `let f x = 1` in module[0]/nested@9, FCS in module[0]/nested@9/nested@30
+4194 | places Let@444 `[<A; B>] [<A; B>]` in module[0], FCS in module[0]/nested@9
+4198 | places Let@473 `extern int f(int x)` in module[0], FCS in module[0]/nested@15
+4202 | loses Expr@174 `B>]`
+4202 | places Types@70 `[<A>]` in module[0], FCS in module[0]/nested@9
+4205 | FCS accepts, we reject
+4212 | loses Expr@116 `F: int`
+4212 | loses NestedModule@302 `[<A; B>] [<A(1)>] module O = begin type T =`
+4212 | loses Types@337 `type T =`
+4215 | loses Expr@377 `2 ]`
+4216 | loses Let@78 `[<A.B(X = 1)>] [<A(1)>] let rec h x = async { return 1 }`
+4217 | loses Let@9 `let f x =`
+4223 | loses Let@102 `let f x =`
+423 | FCS rejects, we accept
+4231 | places Let@258 `[<A; B>] extern int f(int x)` in module[0], FCS in module[0]/nested@12
+4231 | places Types@287 `type T with member private _.R =` in module[0], FCS in module[0]/nested@12
+4236 | FCS rejects, we accept
+4236 | places Exception@147 `exception E of int` in module[0], FCS in module[0]/nested@12
+4236 | places Types@166 `type T = { X: int }` in module[0], FCS in module[0]/nested@12
+4242 | loses Expr@51 `let rec g x = x.Y`
+4243 | places Let@578 `let rec g x = [ 1; 2 ]` in module[0], FCS in module[0]/nested@402
+4246 | loses member 4 of 5
+4246 | loses member 5 of 5
+4248 | places Types@149 `[<A>] type T =` in module[0], FCS in module[0]/nested@28
+4250 | loses Exception@54 `exception E of int`
+4250 | loses Types@78 `[<A>] type T =`
+4253 | FCS rejects, we accept
+4254 | loses Let@61 `let y =`
+4254 | loses Types@73 `type T = { X: int } with`
+4254 | loses member 1 of 2
+4254 | loses member 2 of 2
+4265 | loses Attributes@201 `[<A>] [<A(1)>]`
+4269 | loses Expr@205 `do ()`
+4269 | loses NestedModule@161 `[<A(1)>] [<A; B>] module O = begin`
+4269 | loses NestedModule@75 `module O =`
+4269 | places ModuleAbbrev@135 `module O = System.IO` in module[0]/nested@91, FCS in module[0]/nested@75/nested@91
+4269 | places NestedModule@91 `module private O = begin #nowarn "1" end` in module[0], FCS in module[0]/nested@75
+4274 | loses member 3 of 3
+4277 | FCS accepts, we reject
+4277 | loses Let@948 `[<A>] let rec g x = (let y = { new I with member _.M = 1 }`
+428 | loses Let@67 `let rec g x =`
+4281 | loses Let@191 `[<A(1)>]`
+4281 | loses Types@42 `type T = { X: int } with`
+4281 | loses member 3 of 3
+4282 | loses Attributes@1 `[<A(1)>] open System`
+4283 | FCS accepts, we reject
+4284 | loses Types@146 `[<A>] [<A>]`
+4285 | loses member 3 of 3
+4287 | loses Let@40 `let rec g x =`
+429 | loses Attributes@9 `[<A(1)>]`
+4292 | loses Let@21 `let f x =`
+4295 | loses Attributes@57 `[<A.B(X = 1)>]`
+4296 | loses Types@89 `type T = { X: int } with`
+4296 | loses member 2 of 2
+4297 | loses Types@43 `[<A; B>]`
+4298 | loses Attributes@15 `[<A(1)>] [<A(1)>] open System`
+4303 | FCS rejects, we accept
+4306 | FCS accepts, we reject
+4307 | loses Let@64 `[<A>]`
+4307 | loses NestedModule@105 `[<A.B(X = 1)>] module rec O =`
+4310 | FCS rejects, we accept
+4317 | FCS rejects, we accept
+4330 | loses Attributes@30 `[<A(1)>] open System end`
+4330 | loses Attributes@99 `[<A>] open System`
+4331 | loses Attributes@175 `[<A.B(X = 1)>] open System`
+4341 | loses Let@24 `let rec g x =`
+4342 | loses Let@33 `let y =`
+4343 | loses Let@73 `let rec g x = x`
+4347 | loses Let@63 `let f x =`
+4348 | loses Attributes@28 `[<A(1)>]`
+4354 | loses Let@197 `let rec g x =`
+4354 | places Let@274 `let y = ()` in module[0], FCS in module[0]/nested@16
+4355 | loses Let@40 `let rec g x = (1, 2)`
+4359 | FCS rejects, we accept
+4359 | places Types@156 `type T = | A | B of int` in module[0], FCS in module[0]/nested@12
+4360 | is not compared
+4360 | loses Exception@118 `[<A>]`
+4360 | loses Types@169 `type T =`
+437 | loses Expr@135 `_.ToString() = begin 1 end`
+4371 | loses Let@193 `[<A; B>]`
+4371 | places Types@328 `type T = { X: int }` in module[0]/nested@15, FCS in module[0]/nested@15/nested@65
+4372 | loses Let@276 `let a = { new I with member _.M = 1 }`
+4372 | places Types@193 `[<A>] type T(x: int) =` in module[0], FCS in module[0]/nested@16
+4372 | places Types@77 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@16
+4373 | loses Types@261 `type T(x: int) =`
+4373 | loses member 1 of 3
+4373 | loses member 2 of 3
+4373 | loses member 3 of 3
+4377 | loses Attributes@13 `[<A(1)>]`
+4380 | loses Types@54 `type T = class end`
+4381 | loses Attributes@359 `[<A.B(X = 1)>]`
+4384 | loses Attributes@19 `[<A; B>] open System`
+4385 | loses Attributes@28 `[<A; B>] [<A>]`
+4387 | FCS rejects, we accept
+4391 | loses Attributes@153 `[<A(1)>] open System`
+4394 | loses Attributes@183 `[<A(1)>]`
+4395 | loses Attributes@75 `[<A; B>] open System`
+441 | places NestedModule@81 `[<A; B>] module rec O =` in module[0], FCS in module[0]/nested@16
+4419 | loses Attributes@27 `[<A.B(X = 1)>]`
+4420 | loses Let@56 `[<A; B>] let y = 1`
+4420 | loses Types@118 `type T private () =`
+4420 | loses member 1 of 2
+4420 | loses member 2 of 2
+4423 | loses NestedModule@301 `[<A.B(X = 1)>] [<A(1)>]`
+4423 | places Types@360 `[<A.B(X = 1)>] [<A.B(X = 1)>]` in module[0]/nested@12/nested@341, FCS in module[0]/nested@12/nested@29/nested@301
+4426 | loses Attributes@378 `[<A(1)>] open System`
+4434 | loses Let@19 `[<A; B>]`
+4440 | loses Attributes@3 `[<A>]`
+4441 | loses Attributes@15 `[<A; B>]`
+4442 | FCS rejects, we accept
+4442 | loses Expr@73 `[ 1; 2 ]`
+4444 | loses member 4 of 4
+4445 | places Let@128 `let y = { X = 1; Y = 2 }` in module[0], FCS in module[0]/nested@9
+4449 | loses Let@1087 `let rec g x = "s"`
+4451 | loses Expr@331 `B>]`
+4453 | FCS accepts, we reject
+4453 | loses Types@28 `type T<'a> =`
+4453 | loses member 1 of 1
+4454 | loses Let@78 `let rec g x =`
+4455 | loses Let@27 `let y =`
+4459 | FCS rejects, we accept
+4460 | loses Let@48 `let rec h x =`
+4462 | loses Exception@80 `exception E of int`
+4465 | FCS rejects, we accept
+4472 | loses Expr@134 `Y = 2 }`
+4474 | loses Let@204 `let rec g x =`
+4476 | loses Exception@110 `exception E of int`
+4476 | loses NestedModule@76 `[<A.B(X = 1)>] module private O = exception E of int`
+4476 | places Types@130 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@16
+448 | loses Let@393 `let y =`
+4480 | loses Attributes@15 `[<A; B>] open System`
+449 | loses Let@217 `let rec h x = match a with`
+449 | places Let@320 `extern int f(int x)` in module[0], FCS in module[0]/nested@16
+449 | places Open@307 `open System` in module[0]/nested@16, FCS in module[0]/nested@16/nested@103
+4495 | loses Attributes@338 `[<A>]`
+4497 | loses Let@87 `let rec g x =`
+4498 | FCS accepts, we reject
+4505 | loses Attributes@306 `[<A(1)>] open System`
+4506 | loses Let@161 `extern int f(int x)`
+4506 | loses Let@91 `let rec g x = async { return 1 }`
+4509 | is not compared
+451 | loses Let@74 `let y =`
+4521 | places Exception@336 `[<A(1)>] exception E of int` in module[0], FCS in module[0]/nested@252
+4522 | loses Types@430 `type T with val mutable F: int`
+4529 | loses Attributes@15 `[<A; B>]`
+4536 | FCS rejects, we accept
+4538 | loses Attributes@84 `[<A>] open System`
+4541 | loses Attributes@0 `[<A>] open System`
+4548 | loses Attributes@57 `[<A.B(X = 1)>] open System`
+4549 | loses Expr@111 `{ new I with member _.M = 1 }`
+455 | places Exception@206 `[<A.B(X = 1)>] exception E with` in module[0]/nested@9, FCS in module[0]
+4552 | FCS accepts, we reject
+4552 | loses ModuleAbbrev@21 `module O = System.IO`
+4553 | places Let@191 `[<A.B(X = 1)>] [<A>]` in module[0], FCS in module[0]/nested@9
+456 | loses Let@131 `let y =`
+456 | loses NestedModule@69 `module O =`
+456 | places Let@86 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@69
+4561 | loses Let@21 `let rec g x =`
+4564 | loses Types@121 `type T private () =`
+4564 | loses member 2 of 4
+4564 | loses member 3 of 4
+4564 | loses member 4 of 4
+4564 | places Open@178 `open System` in module[0], FCS in module[0]/nested@12
+4565 | loses Attributes@96 `[<A; B>]`
+4565 | loses Let@263 `let y = ()`
+4565 | loses Let@282 `let rec g x = (x.Y)`
+4565 | loses Let@517 `let rec h x =`
+4565 | loses NestedModule@65 `module private O =`
+4565 | loses Types@186 `[<A; B>]`
+4565 | places Types@306 `type T with [<A; B>]` in module[0], FCS in module[0]/nested@16
+4567 | is not compared
+4570 | loses Let@45 `let y =`
+4571 | loses Attributes@0 `[<A.B(X = 1)>]`
+4574 | loses Let@52 `let rec g x =`
+4575 | loses Expr@193 `_.M = "s"`
+4576 | loses Let@381 `let rec g x =`
+4577 | loses NestedModule@30 `module O =`
+4577 | places Types@46 `[<A; B>]` in module[0], FCS in module[0]/nested@30
+4578 | loses Let@15 `let rec g x =`
+458 | loses Attributes@174 `[<A(1)>] static member S = [ 1; 2 ]`
+4581 | loses Attributes@38 `[<A.B(X = 1)>]`
+4583 | is not compared
+4585 | loses Let@63 `extern int f(int x)`
+4586 | loses Let@183 `let rec g x =`
+4587 | loses Attributes@101 `[<A; B>]`
+4587 | loses Expr@116 `do ()`
+4587 | loses Expr@89 `do ()`
+4587 | loses NestedModule@66 `module O = begin`
+4589 | is not compared
+4592 | loses Attributes@0 `[<A(1)>]`
+4595 | loses Let@35 `let rec g x =`
+4596 | FCS rejects, we accept
+4597 | loses Exception@176 `exception E of int`
+4598 | loses Let@354 `let rec h x = "s"`
+4603 | loses Let@55 `let f x =`
+4610 | loses NestedModule@106 `[<A>] module rec O =`
+4610 | loses Open@86 `open System`
+4610 | loses Types@138 `[<A; B>]`
+4610 | loses member 1 of 3
+4610 | loses member 2 of 3
+4610 | loses member 3 of 3
+4612 | places Types@316 `type T() =` in module[0], FCS in module[0]/nested@16/nested@191
+4613 | is not compared
+4615 | places Attributes@300 `[<A; B>] do ()` in module[0], FCS in module[0]/nested@95
+4615 | places Expr@298 `1` in module[0]/nested@193, FCS in module[0]/nested@95/nested@193
+4615 | places Expr@309 `do ()` in module[0], FCS in module[0]/nested@95
+4615 | places Let@219 `let f x =` in module[0]/nested@193, FCS in module[0]/nested@95/nested@193
+4615 | places NestedModule@193 `[<A(1)>]` in module[0], FCS in module[0]/nested@95
+4619 | is not compared
+4619 | loses Expr@112 `B>] [<A(1)>] new() = { new I with member _.M = 1 }`
+462 | loses Attributes@42 `[<A; B>] [<A>]`
+4620 | loses Open@144 `open System`
+4621 | loses Types@95 `type T with`
+4621 | loses member 3 of 5
+4621 | loses member 4 of 5
+4621 | loses member 5 of 5
+4621 | places Types@241 `type T<'a> =` in module[0]/nested@12, FCS in module[0]
+4627 | loses Attributes@133 `[<A.B(X = 1)>]`
+4635 | loses Attributes@24 `[<A; B>] [<A(1)>] open System`
+4640 | FCS rejects, we accept
+4642 | loses Let@164 `let f x =`
+4645 | loses Attributes@103 `[<A; B>] open System`
+465 | loses Exception@32 `exception E of int`
+465 | loses Let@148 `let f x = [ 1; 2 ]`
+465 | loses Types@52 `type T = { X: int }`
+465 | places Expr@377 `[ 1; 2 ]` in module[0]/nested@272, FCS in module[0]/nested@72/nested@272
+465 | places NestedModule@272 `module O =` in module[0], FCS in module[0]/nested@72
+465 | places Open@169 `open System` in module[0], FCS in module[0]/nested@72
+465 | places Types@183 `[<A(1)>]` in module[0], FCS in module[0]/nested@72
+465 | places Types@309 `type T =` in module[0]/nested@272, FCS in module[0]/nested@72/nested@272
+465 | places Types@400 `type T =` in module[0]/nested@272, FCS in module[0]/nested@72/nested@272
+4651 | loses Let@53 `let rec g x =`
+4654 | loses Attributes@106 `[<A(1)>] member this.N(x: int) = 1`
+4658 | loses Let@89 `let rec g x = ()`
+4658 | places Types@128 `type T(x: int) =` in module[0], FCS in module[0]/nested@28
+466 | loses member 5 of 5
+466 | places Let@411 `let y = if a then` in module[0], FCS in module[0]/nested@16
+466 | places Types@509 `type T with let a = { new I with member _.M = 1 }` in module[0], FCS in module[0]/nested@16
+4660 | loses Let@98 `let y = x.Y`
+4660 | loses Types@118 `[<A; B>]`
+4660 | loses member 1 of 2
+4660 | loses member 2 of 2
+4661 | loses Let@106 `let a = f x`
+4666 | is not compared
+4668 | is not compared
+4668 | loses Attributes@439 `[<A.B(X = 1)>] default _.G = x.Y`
+4669 | loses Types@56 `[<A; B>]`
+467 | loses NestedModule@46 `module O = type T() = class end`
+467 | loses Types@57 `type T() = class end`
+4670 | loses Let@46 `let y =`
+4671 | FCS accepts, we reject
+4672 | loses Attributes@59 `[<A; B>] [<A.B(X = 1)>] open System`
+4674 | both accept, with different trees
+4674 | places Open@152 `open System` in module[0], FCS in module[0]/nested@92
+4675 | loses Expr@262 `2 ]))`
+4680 | loses Attributes@1 `[<A; B>] open System`
+4681 | loses Expr@203 `x.Y`
+4682 | loses Let@115 `let y =`
+4686 | FCS accepts, we reject
+4687 | loses Types@37 `[<A(1)>] type T =`
+469 | loses Attributes@98 `[<A.B(X = 1)>] static member S = begin 1 end`
+4690 | loses Attributes@15 `[<A(1)>] open System`
+470 | loses Attributes@0 `[<A; B>]`
+4703 | loses Let@45 `let rec g x =`
+4705 | loses Let@18 `let y =`
+4711 | loses member 5 of 5
+4714 | loses Let@31 `let rec g x = let y = begin 1 end`
+4716 | loses Attributes@64 `[<A; B>]`
+4716 | loses Let@270 `let rec g x =`
+4720 | loses Let@42 `let f x =`
+4722 | loses Let@137 `let f x =`
+4726 | loses Types@255 `[<A(1)>]`
+4726 | loses member 10 of 13
+4726 | loses member 11 of 13
+4726 | loses member 12 of 13
+4726 | loses member 13 of 13
+4726 | loses member 7 of 13
+4726 | loses member 8 of 13
+4726 | loses member 9 of 13
+4731 | loses Attributes@539 `[<A.B(X = 1)>] open System`
+4731 | loses Expr@677 `B>] override _.ToString() = x.Y`
+4738 | loses Expr@366 `y)`
+4738 | loses NestedModule@86 `[<A>]`
+4738 | places Let@125 `let f x =` in module[0]/nested@92/nested@110, FCS in module[0]/nested@86/nested@110
+4738 | places NestedModule@110 `module rec O = let f x =` in module[0]/nested@92, FCS in module[0]/nested@86
+4738 | places Types@165 `[<A; B>]` in module[0]/nested@92, FCS in module[0]/nested@86
+4739 | loses Let@78 `[<A.B(X = 1)>] extern int f(int x)`
+4742 | FCS accepts, we reject
+4748 | loses Expr@111 `B>]`
+4749 | FCS rejects, we accept
+4750 | FCS accepts, we reject
+4751 | loses Let@34 `let f x =`
+4752 | loses Let@24 `let rec g x =`
+4758 | loses Types@216 `type T(x: int) =`
+4758 | loses member 3 of 4
+4758 | loses member 4 of 4
+4762 | loses Types@234 `[<A(1)>] [<A(1)>] type T = { X: int }`
+4762 | loses Types@53 `type T<'a> =`
+4762 | loses member 4 of 4
+4765 | loses Expr@391 `y`
+4765 | loses NestedModule@155 `[<A(1)>]`
+4765 | places Let@197 `let rec g x = { new I with member _.M = 1 }` in module[0]/nested@16, FCS in module[0]/nested@16/nested@155
+4765 | places Let@349 `let y = { new I with member _.M = 1 }` in module[0], FCS in module[0]/nested@16
+4765 | places Types@280 `type T() =` in module[0]/nested@16, FCS in module[0]/nested@16/nested@155
+4766 | loses Let@82 `let y =`
+4769 | FCS rejects, we accept
+4770 | FCS rejects, we accept
+4772 | loses Let@39 `let rec g x =`
+4774 | FCS accepts, we reject
+4778 | loses Attributes@885 `[<A; B>]`
+4778 | loses Exception@709 `exception E of int`
+4778 | loses Types@790 `type T private () = struct end`
+4778 | loses member 7 of 8
+4778 | loses member 8 of 8
+4778 | places NestedModule@1171 `module private O =` in module[0], FCS in module[0]/nested@106
+4778 | places Types@1216 `type T = int` in module[0]/nested@1171, FCS in module[0]/nested@106/nested@1171
+4779 | FCS accepts, we reject
+4783 | loses Attributes@73 `[<A>] open System`
+4784 | loses Types@133 `type T(x: int) =`
+4784 | loses member 3 of 3
+4788 | FCS rejects, we accept
+4790 | loses Expr@235 `do ()`
+4790 | loses Let@152 `let rec h x =`
+4790 | loses Let@206 `let rec h x = ("s")`
+4792 | places NestedModule@165 `module O =` in module[0], FCS in module[0]/nested@87
+4792 | places Open@145 `open System` in module[0], FCS in module[0]/nested@87
+4792 | places Types@188 `[<A.B(X = 1)>] type T with [<A(1)>]` in module[0]/nested@165, FCS in module[0]/nested@87/nested@165
+4794 | loses Attributes@20 `[<A>]`
+4795 | loses ModuleAbbrev@128 `module O = System.IO`
+4796 | loses Types@88 `type T = int`
+4796 | places Let@102 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@12
+4797 | loses Types@411 `type T() =`
+4802 | loses Exception@83 `exception E of int`
+4806 | FCS rejects, we accept
+4808 | loses member 4 of 4
+4815 | loses Let@37 `extern int f(int x)`
+4815 | places Let@61 `[<A.B(X = 1)>]` in module[0]/nested@16, FCS in module[0]
+4816 | FCS accepts, we reject
+4819 | loses Types@67 `type T with`
+4821 | loses Open@130 `open System`
+4823 | loses Let@131 `let f x = (1, 2)`
+4823 | loses Let@458 `let f x =`
+4823 | loses NestedModule@85 `[<A.B(X = 1)>]`
+4823 | loses Types@326 `[<A; B>] type T<'a> =`
+4825 | FCS rejects, we accept
+4828 | FCS rejects, we accept
+4831 | loses Expr@288 `_.G = f x`
+4832 | loses Let@92 `let y = ({ X = 1; Y = 2 }) in y`
+4835 | loses Expr@92 `F: int`
+4839 | loses Let@49 `let y =`
+484 | loses Attributes@154 `[<A; B>] member this.N(x: int) = f x`
+4841 | FCS accepts, we reject
+4849 | loses Let@207 `let y =`
+4852 | FCS rejects, we accept
+4855 | FCS rejects, we accept
+4856 | loses Let@21 `let rec g x =`
+4858 | loses Let@54 `let y =`
+4861 | loses Attributes@23 `[<A; B>] [<A>]`
+4865 | loses Let@309 `[<A; B>] let rec g x = 1`
+4865 | loses Types@356 `[<A>] type T = class static let b = 1 end`
+4865 | loses member 8 of 8
+4867 | loses Let@24 `let f x =`
+4868 | loses Open@46 `open System`
+487 | loses Let@33 `let rec g x =`
+4874 | loses Let@469 `let rec g x = async { return 1 }`
+4877 | FCS rejects, we accept
+4879 | places Let@93 `[<A.B(X = 1)>] [<A(1)>]` in module[0]/nested@57, FCS in module[0]/nested@0/nested@57
+4879 | places NestedModule@57 `[<A(1)>]` in module[0], FCS in module[0]/nested@0
+4879 | places Types@210 `[<A(1)>]` in module[0]/nested@57, FCS in module[0]/nested@0/nested@57
+4885 | FCS rejects, we accept
+4887 | loses Attributes@61 `[<A(1)>]`
+4890 | loses Types@89 `[<A>]`
+4890 | loses member 1 of 2
+4890 | loses member 2 of 2
+4893 | loses NestedModule@78 `module O = [<A; B>]`
+4893 | places Types@89 `[<A; B>]` in module[0], FCS in module[0]/nested@78
+4899 | loses Attributes@58 `[<A.B(X = 1)>] open System`
+490 | loses Types@61 `type T with`
+490 | loses member 3 of 5
+490 | loses member 4 of 5
+490 | loses member 5 of 5
+4901 | loses Attributes@219 `[<A>] [<A.B(X = 1)>]`
+4904 | loses member 8 of 8
+4904 | places Let@237 `let y = 1` in module[0], FCS in module[0]/nested@98
+4904 | places Types@213 `type T = { X: int }` in module[0], FCS in module[0]/nested@98
+4905 | loses Let@38 `let rec g x =`
+4906 | is not compared
+4910 | loses Let@46 `let y =`
+4911 | loses Let@41 `[<A; B>] let rec g x = match a with`
+4919 | loses Let@113 `let y =`
+4920 | loses member 3 of 3
+4922 | loses member 3 of 5
+4922 | loses member 4 of 5
+4922 | loses member 5 of 5
+4924 | loses Attributes@20 `[<A(1)>] open System`
+493 | FCS rejects, we accept
+4930 | loses Attributes@79 `[<A; B>] [<A; B>]`
+4930 | loses Types@123 `type T with`
+4930 | loses member 9 of 9
+4931 | loses Let@227 `let rec g x =`
+4934 | loses Attributes@50 `[<A(1)>] open System`
+4941 | loses Attributes@68 `[<A.B(X = 1)>] open System`
+4942 | loses Types@107 `type T<'a> =`
+4942 | loses member 1 of 2
+4942 | loses member 2 of 2
+4944 | places Exception@119 `[<A(1)>] [<A(1)>]` in module[0], FCS in module[0]/nested@12
+4945 | loses Let@57 `let f x =`
+4946 | loses Expr@177 `B>]`
+4948 | loses Attributes@0 `[<A; B>]`
+4952 | loses Attributes@0 `[<A(1)>] open System`
+4953 | FCS rejects, we accept
+4954 | loses Let@72 `let rec g x =`
+4957 | loses Expr@207 `Y = 2 }`
+4958 | loses Let@25 `[<A>] [<A>] let y = let y = 1 in y`
+496 | loses Attributes@15 `[<A(1)>]`
+4961 | loses Attributes@15 `[<A(1)>]`
+4962 | loses Types@131 `type T =`
+4962 | loses Types@319 `[<A(1)>]`
+4962 | loses member 1 of 2
+4962 | loses member 2 of 2
+4964 | loses Exception@167 `[<A.B(X = 1)>] exception E with`
+4964 | loses Let@16 `[<A(1)>] let y =`
+4964 | loses Types@123 `[<A(1)>] [<A(1)>] type T = { X: int }`
+4973 | loses Let@57 `let y =`
+4976 | loses Attributes@15 `[<A; B>]`
+4979 | loses Expr@79 `x.Y`
+4982 | FCS accepts, we reject
+4982 | loses Let@114 `[<A; B>]`
+4983 | loses Let@168 `let rec g x =`
+499 | loses Attributes@145 `[<A.B(X = 1)>] open System`
+499 | loses NestedModule@108 `[<A; B>] module private O = begin`
+4991 | FCS rejects, we accept
+4991 | loses Expr@78 `let rec g x = 1`
+4992 | FCS accepts, we reject
+4995 | loses Let@33 `[<A(1)>]`
+4996 | loses Let@21 `let y =`
+4999 | loses Attributes@27 `[<A.B(X = 1)>] [<A>]`
+5001 | loses Let@101 `let f x = { new I with`
+5005 | loses Attributes@34 `[<A; B>] [<A; B>] open System`
+5006 | loses Types@213 `[<A>]`
+5015 | loses Attributes@15 `[<A(1)>]`
+5018 | FCS accepts, we reject
+5018 | loses Let@104 `[<A(1)>] extern int f(int x)`
+5020 | FCS rejects, we accept
+5030 | loses Attributes@180 `[<A; B>] do ()`
+5030 | loses Expr@189 `do ()`
+5030 | places Types@114 `[<A>] type T = { X: int } with` in module[0], FCS in module[0]/nested@12
+5032 | loses NestedModule@233 `module private O = begin #nowarn "1" end; extern int f(int x)`
+5032 | loses Types@295 `type T with [<A(1)>]`
+5033 | loses Let@50 `[<A>]`
+5034 | places Let@208 `let y = 1` in module[0]/nested@12, FCS in module[0]
+5034 | places Types@220 `type T<'a> =` in module[0]/nested@12, FCS in module[0]
+5037 | FCS rejects, we accept
+5037 | places Types@225 `type T with` in module[0], FCS in module[0]/nested@12
+5038 | loses Let@161 `[<A.B(X = 1)>] let rec g x = { new I with member _.M = 1 }`
+5039 | loses Expr@545 `y`
+504 | loses member 7 of 9
+504 | loses member 8 of 9
+504 | loses member 9 of 9
+5040 | loses Let@104 `let f x =`
+5046 | loses member 2 of 2
+5049 | loses Attributes@40 `[<A(1)>] open System`
+505 | loses Let@45 `let y =`
+5052 | loses Exception@216 `exception E of int end`
+5052 | loses Let@177 `let rec h x = x.Y module rec O = begin exception E of int end`
+5052 | loses NestedModule@195 `module rec O = begin exception E of int end`
+5052 | places Types@239 `type T with member this.N(x: int) =` in module[0], FCS in module[0]/nested@16
+5058 | loses Let@37 `let f x =`
+5063 | loses member 10 of 11
+5063 | loses member 11 of 11
+5063 | loses member 9 of 11
+5066 | loses Expr@212 `B>]`
+5070 | loses Attributes@288 `[<A; B>]`
+5071 | loses Types@127 `type T private () =`
+5071 | loses member 3 of 4
+5071 | loses member 4 of 4
+5071 | places Types@220 `type T with` in module[0], FCS in module[0]/nested@16
+5072 | loses Let@336 `let rec g x =`
+5072 | loses Let@414 `let rec g x =`
+5072 | places Exception@466 `[<A; B>]` in module[0], FCS in module[0]/nested@15
+5072 | places Let@274 `let rec g x = begin 1 end` in module[0], FCS in module[0]/nested@15
+5072 | places Let@503 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@15
+5072 | places NestedModule@301 `[<A.B(X = 1)>] module O =` in module[0], FCS in module[0]/nested@15
+5075 | is not compared
+5075 | loses Expr@83 `2 ]`
+5077 | loses Attributes@0 `[<A(1)>]`
+5079 | FCS rejects, we accept
+5092 | FCS rejects, we accept
+5096 | loses Types@331 `type T private () =`
+5096 | loses member 2 of 5
+5096 | loses member 3 of 5
+5096 | loses member 4 of 5
+5096 | loses member 5 of 5
+5098 | loses member 7 of 8
+5098 | loses member 8 of 8
+5103 | loses Attributes@12 `[<A; B>] open System`
+5106 | loses Attributes@68 `[<A>]`
+5108 | loses Let@321 `let f x =`
+5109 | loses Let@15 `let y =`
+5110 | loses Types@48 `[<A; B>]`
+5113 | loses Attributes@15 `[<A>]`
+5114 | loses Attributes@9 `[<A.B(X = 1)>] [<A.B(X = 1)>] open System`
+5119 | FCS accepts, we reject
+5129 | FCS rejects, we accept
+5135 | FCS accepts, we reject
+5136 | loses Attributes@12 `[<A(1)>] open System`
+5137 | loses Exception@393 `[<A>] exception E of int`
+5138 | loses Attributes@182 `[<A>] open System`
+5144 | loses Attributes@110 `[<A>]`
+5154 | FCS rejects, we accept
+5157 | loses Attributes@255 `[<A>] open System`
+5159 | FCS accepts, we reject
+516 | places Exception@52 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@0
+5160 | loses Expr@203 `B>]`
+5160 | loses member 3 of 4
+5160 | loses member 4 of 4
+5161 | FCS accepts, we reject
+5163 | loses Types@101 `type T = { X: int } with`
+5166 | FCS accepts, we reject
+5168 | loses Types@220 `[<A>] type T(x: int) =`
+5168 | loses Types@277 `type T with abstract G: int`
+5168 | loses member 5 of 7
+5168 | loses member 6 of 7
+5168 | loses member 7 of 7
+5170 | loses Let@182 `let y =`
+5173 | loses Attributes@138 `[<A.B(X = 1)>]`
+5179 | FCS accepts, we reject
+5180 | FCS accepts, we reject
+5183 | loses Attributes@125 `[<A>]`
+5185 | loses Attributes@50 `[<A.B(X = 1)>]`
+5191 | loses Let@30 `let y =`
+5202 | loses Let@567 `let rec g x =`
+5204 | loses Attributes@40 `[<A; B>] do ()`
+5204 | loses Expr@49 `do ()`
+5204 | loses NestedModule@21 `module private O = [<A; B>] do ()`
+5206 | loses Let@132 `let rec g x =`
+521 | FCS rejects, we accept
+5213 | FCS rejects, we accept
+5214 | loses Expr@153 `B>]`
+5217 | FCS accepts, we reject
+5223 | both accept, with different trees
+5223 | places Let@57 `extern int f(int x)` in module[0], FCS in module[0]/nested@16
+5223 | places Let@81 `extern int f(int x)` in module[0], FCS in module[0]/nested@16
+5230 | loses member 2 of 2
+5232 | FCS rejects, we accept
+5233 | loses Let@84 `let rec g x =`
+5237 | is not compared
+5239 | loses Let@566 `[<A>]`
+5239 | loses Let@739 `[<A(1)>] [<A.B(X = 1)>]`
+5239 | loses NestedModule@541 `module private O = begin [<A>]`
+5239 | loses Types@165 `type T<'a> =`
+5239 | loses member 1 of 2
+5239 | loses member 2 of 2
+5239 | places Types@642 `[<A; B>]` in module[0], FCS in module[0]/nested@62
+5239 | places Types@681 `[<A(1)>] [<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@62
+5244 | loses Let@76 `let y =`
+5249 | loses Let@62 `let y =`
+5257 | loses Types@68 `type T = int`
+5257 | loses Types@88 `type T = { X: int }`
+5257 | places Let@114 `[<A>] [<A>]` in module[0]/nested@16, FCS in module[0]/nested@16/nested@29
+5257 | places Types@172 `type T(x: int) =` in module[0], FCS in module[0]/nested@16
+5260 | FCS accepts, we reject
+5260 | loses Exception@93 `[<A.B(X = 1)>] exception E of int`
+5263 | loses Exception@80 `exception E with`
+5272 | loses Let@125 `let y =`
+5277 | loses Attributes@15 `[<A>]`
+5278 | loses Let@42 `[<A.B(X = 1)>] [<A>]`
+5278 | loses Types@81 `type T() =`
+5278 | loses member 1 of 5
+5278 | loses member 2 of 5
+5278 | loses member 3 of 5
+5278 | loses member 4 of 5
+5278 | loses member 5 of 5
+5279 | loses Attributes@0 `[<A.B(X = 1)>]`
+5281 | loses Attributes@41 `[<A>] open System`
+5282 | loses Let@96 `[<A(1)>]`
+5283 | loses Attributes@43 `[<A(1)>]`
+5284 | loses Let@43 `let rec g x =`
+5290 | loses Let@577 `let y = { X = 1; Y = 2 };; exception E of int`
+5294 | loses Types@52 `[<A.B(X = 1)>] type T private () =`
+5294 | loses member 1 of 1
+5297 | loses Expr@422 `do ()`
+5297 | loses Expr@477 `(1)`
+5297 | loses member 7 of 9
+5297 | loses member 8 of 9
+5297 | loses member 9 of 9
+5297 | places Attributes@413 `[<A; B>] do ()` in module[0], FCS in module[0]/nested@12
+5297 | places Exception@435 `[<A(1)>]` in module[0], FCS in module[0]/nested@12
+5299 | loses Open@66 `open System`
+53 | FCS rejects, we accept
+53 | places Let@123 `[<A; B>]` in module[0], FCS in module[0]/nested@63
+5301 | loses Types@63 `type T = { X: int }`
+5302 | loses Attributes@163 `[<A; B>]`
+5305 | loses Attributes@26 `[<A.B(X = 1)>] open System`
+5307 | loses Attributes@15 `[<A; B>] open System`
+5316 | loses Let@60 `let rec g x =`
+5320 | loses Let@110 `let f x =`
+5322 | FCS rejects, we accept
+5323 | loses Let@154 `[<A(1)>]`
+5323 | loses Open@126 `open System`
+5323 | loses Types@351 `type T(x: int) =`
+5323 | loses member 1 of 2
+5323 | loses member 2 of 2
+5324 | loses Let@142 `let y =`
+5324 | loses Types@78 `[<A>] [<A.B(X = 1)>]`
+5329 | loses Expr@183 `Y = 2 }`
+5334 | loses Let@400 `let rec g x =`
+5334 | places NestedModule@448 `[<A; B>]` in module[0], FCS in module[0]/nested@30
+5334 | places Types@482 `type T with` in module[0]/nested@448, FCS in module[0]/nested@30/nested@448
+5337 | FCS accepts, we reject
+5338 | loses Attributes@106 `[<A(1)>]`
+534 | FCS rejects, we accept
+5340 | loses Attributes@48 `[<A(1)>]`
+5344 | FCS accepts, we reject
+5346 | loses member 3 of 3
+5347 | loses Let@463 `let y =`
+5347 | loses Types@49 `[<A; B>]`
+5347 | loses member 1 of 2
+5347 | loses member 2 of 2
+535 | places Types@106 `type T with [<A>] [<A.B(X = 1)>] let a =` in module[0], FCS in module[0]/nested@16
+5351 | loses Attributes@15 `[<A(1)>] open System`
+5352 | FCS rejects, we accept
+5356 | loses member 3 of 4
+5356 | loses member 4 of 4
+5358 | loses Types@43 `[<A.B(X = 1)>]`
+5368 | loses Expr@159 `1`
+5368 | loses Expr@380 `B>]`
+5368 | loses Let@85 `let y =`
+5368 | places Let@108 `[<A; B>] let rec g x = 1` in module[0], FCS in module[0]/nested@15
+5370 | loses Let@9 `let f x =`
+5375 | loses Let@36 `let f x =`
+5380 | places Let@442 `let f x =` in module[0], FCS in module[0]/nested@16
+5381 | loses Exception@74 `[<A; B>]`
+5381 | places Types@210 `[<A>] [<A(1)>] type T =` in module[0], FCS in module[0]/nested@12
+5384 | loses Let@43 `let rec g x =`
+5385 | loses Expr@104 `C()`
+5394 | places Let@998 `[<A>] [<A; B>]` in module[0], FCS in module[0]/nested@567
+5394 | places Types@908 `type T =` in module[0], FCS in module[0]/nested@567
+5394 | places Types@942 `type T() =` in module[0], FCS in module[0]/nested@567
+5400 | loses Attributes@15 `[<A>] open System`
+5404 | loses member 4 of 4
+5406 | FCS rejects, we accept
+5408 | loses member 5 of 7
+5408 | loses member 6 of 7
+5408 | loses member 7 of 7
+5410 | loses Attributes@53 `[<A; B>] open System`
+5411 | loses Let@24 `let y =`
+5416 | places Types@142 `[<A; B>]` in module[0], FCS in module[0]/nested@21
+5419 | loses Types@119 `type T with`
+5420 | loses Types@151 `[<A; B>] type T = int`
+5420 | loses Types@41 `type T =`
+5420 | loses member 3 of 5
+5420 | loses member 4 of 5
+5420 | loses member 5 of 5
+5421 | loses Let@96 `[<A.B(X = 1)>]`
+5422 | is not compared
+5425 | is not compared
+5428 | FCS accepts, we reject
+5428 | loses Types@57 `[<A(1)>] type T = { X: int }`
+5428 | places Open@94 `open System` in module[0], FCS in module[0]/nested@15
+5428 | places Types@114 `type T(x: int) =` in module[0], FCS in module[0]/nested@15
+5430 | loses Attributes@228 `[<A(1)>]`
+5431 | loses Let@101 `let f x =`
+5434 | FCS rejects, we accept
+5436 | loses Attributes@15 `[<A; B>]`
+544 | loses Attributes@166 `[<A; B>]`
+5445 | places Types@175 `type T =` in module[0], FCS in module[0]/nested@12
+5448 | loses Let@44 `let y =`
+5450 | loses Expr@556 `new() = { X = 1; Y = 2 }`
+5450 | loses member 2 of 2
+5452 | loses Types@144 `[<A>] type T<'a> =`
+5455 | FCS rejects, we accept
+5456 | loses member 7 of 7
+5459 | loses Expr@148 `new() = 1`
+5459 | loses member 2 of 2
+5461 | loses ModuleAbbrev@37 `module O = System.IO`
+5463 | loses Expr@361 `do ()`
+5467 | loses NestedModule@67 `[<A(1)>] module O =`
+5468 | loses member 7 of 9
+5468 | loses member 8 of 9
+5468 | loses member 9 of 9
+5469 | loses Let@62 `let rec g x =`
+5471 | FCS accepts, we reject
+5479 | FCS rejects, we accept
+5479 | places Let@96 `let y =` in module[0], FCS in module[0]/nested@16
+548 | FCS accepts, we reject
+548 | loses Types@189 `[<A; B>] type T = int`
+5480 | loses member 1 of 1
+5489 | loses Exception@82 `[<A; B>] exception E of int`
+5490 | loses Expr@131 `_.P with get () = 1 and set v = ()`
+5492 | FCS rejects, we accept
+5501 | FCS accepts, we reject
+5502 | loses Expr@125 `B>] member _.P with get () = 1 and set v = ()`
+5503 | loses Expr@203 `B>]`
+5504 | loses Let@170 `let a = let y = ()`
+5504 | loses Let@232 `[<A(1)>] let rec h x = fun x ->`
+5504 | places Types@370 `type T<'a> =` in module[0], FCS in module[0]/nested@16
+5507 | loses Expr@140 `()`
+5507 | loses Let@64 `let f x =`
+5507 | loses Let@87 `[<A(1)>] let rec g x = x`
+5507 | loses NestedModule@39 `[<A(1)>] module O =`
+5513 | loses member 2 of 3
+5513 | loses member 3 of 3
+5514 | loses member 4 of 4
+5519 | loses Attributes@9 `[<A; B>] open System`
+5520 | loses Let@18 `let y =`
+5521 | loses NestedModule@50 `module O = #nowarn "1"`
+5521 | places Let@78 `[<A.B(X = 1)>] [<A; B>]` in module[0], FCS in module[0]/nested@50
+5522 | loses Attributes@149 `[<A; B>] [<A.B(X = 1)>]`
+5527 | loses Let@37 `[<A; B>]`
+554 | FCS accepts, we reject
+5540 | loses Let@15 `let f x =`
+5541 | loses Attributes@464 `[<A(1)>]`
+5541 | loses Expr@489 `do ()`
+5541 | loses Expr@610 `match a with`
+5541 | loses Let@511 `[<A.B(X = 1)>]`
+5541 | loses ModuleAbbrev@68 `module O = System.IO`
+5541 | loses NestedModule@415 `module rec O =`
+5542 | loses Open@42 `open System; [<A>] let f x = f x`
+5543 | loses Attributes@15 `[<A; B>] open System`
+5548 | loses Attributes@46 `[<A(1)>] [<A; B>] open System`
+5548 | loses Open@108 `open System`
+5549 | FCS rejects, we accept
+5550 | FCS accepts, we reject
+5552 | loses Attributes@9 `[<A; B>]`
+5553 | FCS accepts, we reject
+5553 | loses Let@322 `[<A>]`
+5554 | FCS accepts, we reject
+5554 | loses Let@569 `extern int f(int x)`
+5556 | loses NestedModule@122 `module rec O = begin #nowarn "1" end`
+5556 | loses member 2 of 3
+5556 | loses member 3 of 3
+5564 | loses Attributes@15 `[<A(1)>]`
+5565 | loses Expr@226 `B>] static let b = let y = { X = 1; Y = 2 }`
+5570 | loses Types@45 `[<A>]`
+5570 | loses member 2 of 3
+5570 | loses member 3 of 3
+5573 | loses Attributes@140 `[<A>]`
+5576 | loses Let@48 `let y =`
+5578 | FCS rejects, we accept
+5580 | loses Attributes@23 `[<A; B>]`
+5581 | FCS accepts, we reject
+5581 | loses Expr@132 `x`
+5581 | loses member 1 of 1
+5582 | FCS rejects, we accept
+5587 | loses member 2 of 2
+5589 | loses Attributes@30 `[<A.B(X = 1)>]`
+5595 | loses Let@428 `let y =`
+5595 | loses Types@457 `type T private () =`
+5595 | loses member 4 of 6
+5595 | loses member 5 of 6
+5595 | loses member 6 of 6
+560 | loses Attributes@484 `[<A; B>] member _.P with get () = 1 and set v = ()`
+5612 | loses Let@18 `let y =`
+5614 | loses Let@21 `let y =`
+5615 | loses Let@141 `let y =`
+5624 | FCS accepts, we reject
+5626 | loses Expr@158 `begin 1 end`
+5628 | loses Expr@102 `1`
+5629 | loses Attributes@118 `[<A; B>] open System`
+5629 | loses NestedModule@89 `module rec O = begin`
+5633 | loses Let@64 `let a = begin 1 end`
+5634 | FCS accepts, we reject
+5634 | loses Exception@94 `[<A; B>]`
+5637 | FCS rejects, we accept
+5640 | loses Let@164 `[<A(1)>] let y = let y = x.Y`
+5640 | places Let@121 `extern int f(int x)` in module[0], FCS in module[0]/nested@12
+5640 | places NestedModule@142 `[<A>] module O =` in module[0], FCS in module[0]/nested@12
+5644 | loses Let@194 `let f x =`
+5649 | loses Attributes@120 `[<A(1)>]`
+5650 | loses member 2 of 4
+5650 | loses member 3 of 4
+5650 | loses member 4 of 4
+5651 | loses NestedModule@71 `[<A>] module private O =`
+5654 | loses NestedModule@59 `module O =`
+5654 | loses Types@98 `[<A; B>] [<A; B>]`
+5658 | FCS rejects, we accept
+566 | loses Attributes@9 `[<A>] open System`
+5663 | loses Expr@285 `B>] [<A>]`
+5663 | loses Let@37 `[<A(1)>]`
+5671 | loses Types@51 `type T =`
+5671 | loses member 2 of 4
+5671 | loses member 3 of 4
+5671 | loses member 4 of 4
+5671 | places NestedModule@196 `module private O =` in module[0], FCS in module[0]/nested@12
+5671 | places Types@219 `[<A; B>] type T() =` in module[0]/nested@196, FCS in module[0]/nested@12/nested@196
+5672 | FCS accepts, we reject
+5675 | loses Expr@118 `new() = { new I with member _.M = 1 }`
+5676 | loses member 6 of 6
+568 | loses Let@74 `[<A; B>]`
+568 | places Types@136 `type T private () =` in module[0], FCS in module[0]/nested@16
+5680 | loses Attributes@42 `[<A(1)>]`
+5680 | loses Attributes@96 `[<A>]`
+5684 | FCS accepts, we reject
+5689 | loses Let@56 `[<A>]`
+5689 | loses Let@84 `[<A; B>]`
+5690 | is not compared
+5692 | FCS accepts, we reject
+5695 | loses Attributes@12 `[<A(1)>] [<A; B>] open System [<A.B(X = 1)>] exception E of int`
+57 | loses Let@264 `[<A(1)>]`
+5701 | places Let@77 `let rec g x =` in module[0], FCS in module[0]/nested@0
+5703 | FCS rejects, we accept
+5704 | FCS accepts, we reject
+5705 | FCS accepts, we reject
+5709 | loses Types@144 `[<A(1)>] type T = { X: int } with`
+571 | loses Let@170 `let rec h x =`
+5713 | FCS rejects, we accept
+5721 | FCS rejects, we accept
+5726 | FCS rejects, we accept
+5729 | loses Attributes@0 `[<A(1)>]`
+5731 | loses Let@39 `[<A>] [<A(1)>] let y = if a then`
+5735 | loses Expr@395 `B>] [<A>]`
+5743 | loses Let@89 `let y =`
+5744 | FCS rejects, we accept
+575 | loses Let@95 `let y =`
+5764 | loses member 1 of 3
+5764 | loses member 2 of 3
+5764 | loses member 3 of 3
+5766 | loses Expr@179 `y`
+5768 | loses Attributes@0 `[<A>] open System`
+5769 | loses Attributes@120 `[<A>]`
+5769 | loses member 2 of 3
+5769 | loses member 3 of 3
+5773 | loses Attributes@23 `[<A.B(X = 1)>]`
+5774 | loses Let@58 `let rec g x =`
+5781 | loses Let@295 `[<A>]`
+5786 | FCS rejects, we accept
+5788 | FCS rejects, we accept
+5788 | places Exception@96 `exception E with` in module[0], FCS in module[0]/nested@12
+5789 | loses Expr@147 `B>]`
+579 | loses Attributes@1 `[<A>] open System`
+5794 | loses NestedModule@118 `[<A(1)>]`
+5794 | places ModuleAbbrev@164 `module O = System.IO` in module[0]/nested@16/nested@135, FCS in module[0]/nested@16/nested@118
+5800 | FCS rejects, we accept
+5800 | places Types@117 `[<A>]` in module[0], FCS in module[0]/nested@60
+5803 | loses Expr@212 `(1) end`
+5803 | loses Let@44 `let rec g x = (1, 2)`
+5803 | loses Let@83 `let rec g x = match a with`
+5803 | loses NestedModule@181 `[<A>]`
+5804 | loses Let@50 `[<A; B>]`
+5824 | FCS accepts, we reject
+5825 | loses Let@52 `let f x =`
+5833 | loses Attributes@70 `[<A.B(X = 1)>] open System`
+5833 | loses Let@45 `[<A; B>]`
+5838 | loses Attributes@75 `[<A(1)>] [<A(1)>] open System`
+5840 | FCS rejects, we accept
+5841 | loses Attributes@37 `[<A>]`
+5848 | loses Attributes@71 `[<A.B(X = 1)>] open System`
+5849 | FCS accepts, we reject
+5849 | loses Exception@107 `exception E with`
+5857 | loses Attributes@44 `[<A>] [<A>] open System`
+5861 | is not compared
+5864 | loses Let@210 `let rec g x =`
+5866 | loses Expr@179 `_.M = 1`
+5866 | loses Expr@265 `"s"`
+5866 | places Let@190 `let y =` in module[0], FCS in module[0]/nested@16
+5869 | loses Types@65 `type T =`
+5875 | loses Attributes@60 `[<A(1)>]`
+5884 | loses Let@176 `let rec g x =`
+5888 | loses Attributes@15 `[<A(1)>] [<A(1)>]`
+5890 | loses Attributes@489 `[<A.B(X = 1)>]`
+5890 | loses Exception@155 `[<A; B>]`
+5891 | loses Let@136 `let rec g x =`
+5895 | loses Attributes@87 `[<A.B(X = 1)>] open System`
+5895 | loses Let@171 `let rec g x =`
+5896 | loses Let@24 `let rec g x =`
+59 | loses Attributes@152 `[<A>] open System`
+590 | loses Attributes@300 `[<A(1)>] open System`
+590 | places Expr@254 `match a with` in module[0]/nested@9, FCS in module[0]/nested@9/nested@78
+5900 | loses Let@42 `let y =`
+5902 | loses Exception@83 `[<A>]`
+5903 | loses Attributes@109 `[<A>]`
+5904 | loses Let@209 `let rec g x = { X = 1; Y = 2 }`
+5904 | places Let@174 `[<A>]` in module[0], FCS in module[0]/nested@16
+5904 | places Let@84 `[<A.B(X = 1)>] [<A>]` in module[0]/nested@67, FCS in module[0]/nested@16/nested@67
+5904 | places NestedModule@67 `module O = begin [<A.B(X = 1)>] [<A>]` in module[0], FCS in module[0]/nested@16
+5906 | loses Let@460 `extern int f(int x)`
+5908 | loses member 2 of 2
+591 | FCS rejects, we accept
+5910 | loses Let@555 `let f x =`
+5910 | loses member 7 of 9
+5910 | loses member 8 of 9
+5910 | loses member 9 of 9
+5910 | places Types@416 `type T private () =` in module[0], FCS in module[0]/nested@0
+5913 | loses Attributes@9 `[<A>] open System`
+5918 | loses Attributes@34 `[<A; B>] open System`
+5919 | FCS accepts, we reject
+5919 | loses Let@84 `extern int f(int x)`
+592 | loses Types@62 `type T with member val V = 1;[<A; B>] inherit C()`
+592 | loses member 1 of 2
+592 | loses member 2 of 2
+5920 | loses Let@27 `let a =`
+5922 | loses Let@24 `let y =`
+5923 | loses member 7 of 7
+5925 | places Types@254 `type T = { X: int }` in module[0], FCS in module[0]/nested@16
+5928 | loses Let@75 `let y =`
+5930 | loses Attributes@0 `[<A>]`
+5931 | loses member 3 of 3
+5937 | loses Let@59 `[<A.B(X = 1)>] let rec h x = x.Y`
+5938 | FCS rejects, we accept
+5943 | FCS rejects, we accept
+5947 | loses Expr@465 `2 ]`
+5947 | loses Let@565 `[<A; B>] let rec g x = ()`
+5947 | loses Types@114 `type T<'a> =`
+5947 | loses member 1 of 3
+5947 | loses member 2 of 3
+5947 | loses member 3 of 3
+5947 | places Exception@303 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@0
+5948 | loses Attributes@39 `[<A(1)>]`
+5948 | loses Let@92 `let rec g x =`
+5948 | loses Types@63 `type T = { X: int }`
+5949 | loses Let@30 `let f x =`
+5955 | FCS rejects, we accept
+5961 | loses Let@24 `let y =`
+5963 | FCS accepts, we reject
+5972 | FCS rejects, we accept
+5973 | loses NestedModule@70 `[<A; B>] module O =`
+5975 | places Types@229 `type T() =` in module[0], FCS in module[0]/nested@12
+5983 | loses Let@518 `let rec g x = { new I with member _.M = 1 }`
+5983 | loses NestedModule@477 `module private O = extern int f(int x)`
+5983 | loses NestedModule@601 `module private O =`
+5983 | loses member 6 of 6
+5983 | places Let@496 `extern int f(int x)` in module[0], FCS in module[0]/nested@477
+5983 | places Let@624 `let f x = x` in module[0], FCS in module[0]/nested@601
+5983 | places Types@640 `[<A(1)>] type T with member this.N(x: int) = x` in module[0], FCS in module[0]/nested@601
+5985 | loses Let@24 `let rec g x =`
+5986 | FCS rejects, we accept
+5987 | loses Let@74 `[<A>] let y = (x.Y)`
+5990 | loses Expr@142 `B>] [<A>] let y = (match a with`
+5990 | loses Let@51 `let rec h x =`
+5992 | loses Types@204 `[<A; B>] [<A>] type T =`
+5994 | loses Let@83 `let f x = 1`
+5994 | places Types@100 `[<A(1)>]` in module[0], FCS in module[0]/nested@36
+5996 | FCS accepts, we reject
+5997 | FCS accepts, we reject
+60 | loses Attributes@199 `[<A.B(X = 1)>]`
+603 | loses Attributes@143 `[<A; B>]`
+605 | loses Let@101 `let y = f x`
+605 | loses Let@73 `let rec g x = 1`
+609 | loses Attributes@31 `[<A>]`
+610 | loses Attributes@38 `[<A; B>]`
+611 | loses Attributes@0 `[<A; B>]`
+622 | loses Attributes@15 `[<A>]`
+624 | places Let@378 `[<A; B>] extern int f(int x)` in module[0]/nested@16, FCS in module[0]
+630 | loses Attributes@27 `[<A.B(X = 1)>] open System`
+634 | loses Attributes@29 `[<A; B>]`
+637 | loses member 3 of 3
+637 | places Let@335 `let rec g x = begin 1 end` in module[0], FCS in module[0]/nested@52
+64 | loses Attributes@112 `[<A(1)>]`
+643 | FCS rejects, we accept
+644 | loses Types@137 `type T = { X: int }`
+654 | loses Let@41 `[<A(1)>]`
+654 | loses ModuleAbbrev@110 `module O = System.IO`
+655 | loses Let@9 `let y =`
+656 | FCS rejects, we accept
+661 | loses Let@86 `let rec g x = x`
+661 | loses NestedModule@47 `[<A(1)>] [<A; B>] module O =`
+662 | loses Expr@136 `B>] [<A; B>] interface I`
+667 | loses Attributes@39 `[<A.B(X = 1)>]`
+668 | loses Attributes@290 `[<A; B>] open System`
+669 | loses Let@260 `[<A(1)>]`
+669 | loses Let@292 `[<A.B(X = 1)>] let f x = { new I with`
+670 | loses Attributes@15 `[<A; B>]`
+673 | FCS accepts, we reject
+673 | loses Let@29 `[<A; B>]`
+675 | loses Attributes@24 `[<A; B>] [<A>]`
+677 | loses Attributes@99 `[<A(1)>] open System`
+678 | loses Let@24 `let rec g x =`
+682 | FCS rejects, we accept
+685 | loses Attributes@184 `[<A.B(X = 1)>] open System`
+685 | loses Let@95 `[<A; B>]`
+686 | places Types@117 `type T =` in module[0], FCS in module[0]/nested@12
+688 | loses Attributes@42 `[<A(1)>] open System`
+69 | loses member 5 of 5
+690 | loses NestedModule@149 `module O =`
+690 | places Let@301 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@149
+690 | places Let@341 `let rec g x =` in module[0], FCS in module[0]/nested@149
+690 | places Types@164 `type T =` in module[0], FCS in module[0]/nested@149
+693 | loses Attributes@49 `[<A.B(X = 1)>] open System`
+694 | loses Attributes@41 `[<A; B>]`
+696 | loses Attributes@44 `[<A(1)>]`
+699 | loses Types@26 `type T() = struct interface I with member _.M = 1 end`
+699 | loses member 1 of 4
+699 | loses member 2 of 4
+699 | loses member 3 of 4
+699 | loses member 4 of 4
+70 | loses Exception@200 `exception E of int`
+701 | loses Types@48 `[<A>] [<A(1)>]`
+706 | FCS accepts, we reject
+706 | loses Let@175 `let y = fun x ->`
+712 | loses Types@60 `type T = { X: int }`
+716 | loses Let@142 `let y = { X = 1; Y = 2 }`
+716 | loses Let@75 `let rec g x = 1`
+716 | loses Types@101 `type T = class let a = x.Y end`
+716 | loses member 1 of 1
+716 | places Let@192 `let rec g x = { X = 1; Y = 2 }` in module[0]/nested@173, FCS in module[0]/nested@18/nested@173
+716 | places NestedModule@173 `module private O = let rec g x = { X = 1; Y = 2 }` in module[0], FCS in module[0]/nested@18
+72 | loses Let@128 `[<A>]`
+721 | loses Attributes@0 `[<A(1)>] open System`
+723 | loses Types@549 `[<A; B>] type T = { X: int }`
+723 | places Exception@586 `exception E of int` in module[0], FCS in module[0]/nested@15
+733 | loses member 6 of 6
+733 | places Exception@365 `exception E with` in module[0], FCS in module[0]/nested@9
+733 | places Let@140 `[<A>]` in module[0], FCS in module[0]/nested@9
+733 | places Types@231 `type T =` in module[0], FCS in module[0]/nested@9
+735 | loses Let@195 `let rec h x = begin 1 end`
+736 | loses Let@309 `let rec g x = f x`
+741 | loses Attributes@120 `[<A(1)>]`
+744 | loses Expr@104 `2 ]`
+746 | FCS rejects, we accept
+750 | loses Attributes@0 `[<A>]`
+751 | loses Let@715 `[<A(1)>]`
+751 | loses Types@558 `[<A; B>]`
+751 | loses member 3 of 4
+751 | loses member 4 of 4
+751 | places Exception@673 `[<A.B(X = 1)>]` in module[0], FCS in module[0]/nested@417
+751 | places Exception@752 `exception E with` in module[0], FCS in module[0]/nested@417
+758 | loses Let@49 `let rec g x =`
+761 | FCS rejects, we accept
+764 | loses Let@481 `let y = 1`
+764 | loses Types@266 `type T() =`
+764 | loses Types@440 `type T = | A | B of int`
+764 | loses member 10 of 10
+764 | loses member 9 of 10
+769 | FCS rejects, we accept
+77 | loses Let@201 `let f x =`
+77 | loses Let@278 `[<A>]`
+77 | loses NestedModule@166 `[<A>]`
+77 | loses NestedModule@33 `[<A.B(X = 1)>]`
+77 | places Let@90 `[<A>]` in module[0]/nested@52, FCS in module[0]/nested@33
+77 | places Types@246 `[<A; B>] type T(x: int) =` in module[0], FCS in module[0]/nested@33
+773 | loses member 5 of 5
+775 | loses Exception@129 `[<A(1)>]`
+775 | loses Open@113 `open System`
+777 | loses Let@86 `let rec h x = f x end`
+783 | is not compared
+788 | loses Attributes@0 `[<A; B>]`
+79 | loses Let@44 `let y =`
+791 | loses Let@6 `let y =`
+803 | loses Attributes@15 `[<A; B>]`
+804 | loses Let@9 `let f x =`
+809 | loses Let@108 `let rec g x = (1, 2)`
+809 | loses ModuleAbbrev@83 `module O = System.IO`
+809 | places Types@151 `type T() =` in module[0], FCS in module[0]/nested@15
+814 | loses Attributes@34 `[<A(1)>]`
+815 | loses Expr@130 `B>] [<A>] member _.M = 1`
+816 | loses Let@15 `let f x =`
+82 | loses Attributes@225 `[<A>] open System`
+820 | loses Let@24 `let y =`
+822 | loses Let@64 `[<A.B(X = 1)>]`
+83 | loses member 3 of 5
+83 | loses member 4 of 5
+83 | loses member 5 of 5
+832 | loses Expr@152 `B>] interface I with`
+84 | loses Let@103 `let rec g x = 1`
+84 | loses NestedModule@42 `[<A(1)>] module O =`
+84 | loses NestedModule@63 `[<A(1)>] [<A>] module private O = begin let rec g x = 1`
+843 | loses Attributes@477 `[<A.B(X = 1)>]`
+845 | loses Expr@273 `y`
+85 | loses Types@162 `[<A; B>]`
+85 | loses Types@218 `type T private () =`
+85 | loses member 1 of 6
+85 | loses member 2 of 6
+85 | loses member 3 of 6
+85 | loses member 4 of 6
+85 | loses member 5 of 6
+85 | loses member 6 of 6
+86 | loses Let@24 `let rec g x =`
+860 | loses Let@259 `let rec g x =`
+860 | loses Let@370 `let f x =`
+860 | places Let@217 `let y = [ 1; 2 ]` in module[0]/nested@16, FCS in module[0]/nested@16/nested@123
+861 | is not compared
+862 | loses Types@163 `type T = { X: int } with`
+862 | loses member 2 of 2
+864 | loses Attributes@27 `[<A; B>]`
+870 | loses member 7 of 8
+870 | loses member 8 of 8
+870 | places Let@485 `let rec g x = ()` in module[0]/nested@315, FCS in module[0]
+873 | loses Types@246 `type T private () =`
+873 | loses Types@32 `type T = { X: int }`
+879 | loses Let@15 `let y =`
+887 | FCS rejects, we accept
+889 | loses Let@496 `let f x =`
+895 | loses Types@120 `type T(x: int) =`
+895 | loses member 5 of 7
+895 | loses member 6 of 7
+895 | loses member 7 of 7
+901 | loses Expr@335 `B>]`
+901 | loses Let@237 `[<A; B>] let a = (1, 2)`
+904 | loses Attributes@111 `[<A; B>]`
+905 | loses Attributes@24 `[<A.B(X = 1)>]`
+906 | loses Let@41 `let rec g x =`
+907 | loses Let@194 `let rec h x =`
+908 | loses Attributes@9 `[<A.B(X = 1)>]`
+909 | loses Attributes@9 `[<A>]`
+911 | loses Attributes@0 `[<A(1)>] open System`
+913 | loses Attributes@15 `[<A>] [<A; B>]`
+914 | places Types@204 `[<A>]` in module[0], FCS in module[0]/nested@0
+918 | loses Let@305 `[<A(1)>] [<A>] let rec g x = x.Y`
+919 | loses member 4 of 7
+919 | loses member 5 of 7
+919 | loses member 6 of 7
+919 | loses member 7 of 7
+922 | loses Attributes@39 `[<A.B(X = 1)>]`
+925 | loses Let@439 `let f x = match a with`
+926 | loses Expr@179 `{ X = 1; Y = 2 }`
+93 | FCS rejects, we accept
+934 | loses Types@112 `[<A(1)>] type T =`
+935 | loses Let@47 `[<A>] let a = ()`
+936 | loses member 3 of 4
+936 | loses member 4 of 4
+937 | loses Let@78 `let a = 1`
+939 | loses Let@24 `let f x =`
+94 | loses Expr@244 `2 ]; #nowarn "1"`
+94 | loses Let@40 `let rec g x =`
+949 | loses Types@276 `[<A>] type T<'a> =`
+95 | loses Exception@353 `exception E of int`
+95 | loses Let@109 `[<A.B(X = 1)>] let rec g x = begin 1 end`
+95 | loses Types@171 `[<A; B>]`
+95 | loses member 1 of 3
+95 | loses member 2 of 3
+95 | loses member 3 of 3
+956 | loses Let@123 `let y =`
+957 | loses member 4 of 4
+959 | loses member 5 of 5
+960 | loses Let@101 `[<A(1)>]`
+960 | loses Let@176 `let rec g x =`
+960 | places ModuleAbbrev@142 `module O = System.IO` in module[0], FCS in module[0]/nested@12
+961 | loses Let@39 `let rec g x =`
+964 | loses Let@40 `let y =`
+969 | FCS accepts, we reject
+969 | loses Types@50 `[<A(1)>] type T = { X: int }`
+97 | places Expr@307 `B>] interface I with` in module[0]/nested@9, FCS in module[0]/nested@9/nested@53
+971 | loses Let@59 `let f x =`
+974 | loses Let@282 `let rec h x =`
+99 | is not compared
+998 | loses Exception@80 `exception E of int`
+999 | loses Attributes@86 `[<A>]`

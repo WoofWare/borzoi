@@ -29,14 +29,20 @@ mkdir "$scratch/out"
 # that stopped before writing one fails here rather than keeping a stale base.
 # Rewriting the grids' own manifests in the throwaway worktree keeps that
 # check from stopping a grid before it writes its base.
-(cd "$scratch/base" &&
+(cd "$scratch/base" || exit
   BORZOI_UPDATE_MANIFESTS=1 BORZOI_GRID_BASE_OUT="$scratch/out" \
     CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo/target/grid-base}" \
     nix develop -c cargo test -p borzoi-cst --test all -- \
     parser_diff_recovery:: parser_diff_decl_sequence_grid:: \
     parser_diff_module_recover_grid:: parser_diff_unfinished:: \
     parser_diff_brace_field_equals_grid:: \
-    >"$scratch/run.log" 2>&1) || true
+    >"$scratch/run.log" 2>&1
+  # The ones that the recovery sweep runs.
+  BORZOI_UPDATE_MANIFESTS=1 BORZOI_GRID_BASE_OUT="$scratch/out" \
+    CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo/target/grid-base}" \
+    nix develop -c cargo test -p borzoi-cst --test all -- --ignored \
+    recovery_sweep::random_edits:: recovery_sweep::composed:: \
+    >>"$scratch/run.log" 2>&1) || true
 
 for checked_in in "$manifests"/*.base.txt; do
   [ -e "$checked_in" ] || continue
