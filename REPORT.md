@@ -1,18 +1,168 @@
-# #1128, restarted: a prefixed element is never read as MSBuild's own
+# #1128, restarted, round 2: one way to a node's children, as MSBuild sees them
 
-**Outcome: pushed. The new claim holds in every cell of the grid, and every requested check passes (see "Checks"). #2099 is not covered (see "#2099"). Codex hasn't reviewed it; that is the coordinator's.**
+**Outcome: pushed. Codex round 2 found two crashes and a referenced-project check that compared nothing. All three are fixed, at the root the coordinator named. Every requested check passes (see "Checks"). #2099 is still not covered (unchanged; see the earlier report's section, kept below).**
 
 ## Commit
 
-- Branch `claude/prefixed-elements-are-not-msbuilds-1128`. I pushed it empty first, then pushed one commit.
-- Commit `c30119a7f2f588b447ee75a741d54bf8d830e6c1`, one commit on top of `origin/main` `a143e354ddf273ecf9ac191cb14035c14333f3bd`.
-- The message ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, the model this session runs as, and has no `Claude-Session` line.
-- No conflicts: cut from today's `main`.
-- `claude/uncertain-file-is-not-entered-1128` was left alone at `04c06a6`.
+- Branch `claude/prefixed-elements-are-not-msbuilds-1128`, one commit, `76c6bbf5c06258acc35daf697e6e8912f12ec049`, on `origin/main` `fa9e47c17a8c0d619b7300973e23660793599ff8`.
+- It starts from the coordinator's copy, `c15d9253b`: the round-1 commit rebased onto that `main`. Its two credit lines are kept: `Co-Authored-By: Claude Opus 5.5` (this session) and `Co-Authored-By: Claude Opus 5.6`. There is no `Claude-Session` line.
+- No conflicts. Nothing from the old design is in it, and `rejection.rs` is untouched, so when a rejection is claimed is as on `main`.
 
-**Nothing from the earlier design came over:** no `FileEntry`, no `FileNotEntered` of either kind, no `opt_outs_undecided_by`, `SeedOverride`, `first_skippable`, `past_unsure`, pass counter or `MaySkipUnderParseConfiguration`. Nothing in `crates/lsp` or `crates/corpus-diff` changes. `rejection.rs` is untouched, so when a rejection is claimed is as on `main`.
+## The findings, and what answers each
 
-## What MSBuild compares: probed first
+| Finding | Cause | Answer |
+|---|---|---|
+| P1 `evaluator.rs:4799`: `<When Condition="'É' == 'Ê'"><ext:PropertyGroup/></When>`, listed, hits `unreachable!` in `scan_undecided_choose_branch` | the shape check skipped a prefixed child of a branch, but the undecided scan went over every child | every walk over the children of `Project`, `ImportGroup`, `Choose`, `When` and `Otherwise` now goes through one function, `document::msbuild_children`, which leaves out a prefixed child. The shape check and the undecided scan now see the same children, so the `unreachable!` holds |
+| P1 `evaluator.rs:4706`: a skipped `ext:When` holding 15,000 `Choose`/`When` pairs overflows in `choose_branch_writes` | the shape check bounds nesting only along what it walks, and `choose_branch_writes` walked into the skipped arm | `choose_branch_writes` takes a nested `Choose`'s arms through `msbuild_children` too, so every recursion through `<Choose>` walks only what the shape check bounded |
+| P2 `parse_configuration_diff.rs:764`: the referenced-project test compares nothing | the rejection the test requires makes every read untrusted, so both `if let`s were skipped | it now compares the walk's raw `properties["P"]` and Compile `items` with the build's unconditionally, and pins the rejection in its own assertion. Doing so found the build-side read was wrong too: the target returned `@(Compile)`, whose relative specs the caller resolves against `App.proj`'s directory. It now returns `@(Compile->'%(FullPath)')` |
+
+## The root fix
+
+`document.rs` now has:
+
+- **`msbuild_children(node)`**: the child elements whose names have no prefix. It is used wherever MSBuild skips a prefixed child: the children of `Project`, `ImportGroup`, `Choose`, `When` and `Otherwise`, and every recursive scan through them.
+- **`every_child(node)`** and **`every_descendant(node)`**: every node as written. They are used where a prefixed child is not skipped:
+  - a `Target`'s tasks: a prefixed one is a task;
+  - a `PropertyGroup`'s properties, an `ItemGroup`'s items and an item's metadata: MSBuild refuses a prefixed one even when it is listed (MSB5016);
+  - an `ItemDefinitionGroup`'s definitions: a prefixed one defines a type no item can have;
+  - text, the loader's schema check, and the definitions record, which must see everything.
+- **`first_msbuild_child` / `next_msbuild_sibling`**: for `untaken::arm_is_dead`, which steps from one `Choose` arm to the next without rescanning.
+
+**The crate's `clippy.toml` now bans** `roxmltree::Node::{children, descendants, first_element_child, last_element_child, next_sibling_element, prev_sibling_element, first_child, last_child, next_sibling, prev_sibling}`. That is on top of last round's local-name readers. So no walk over children can be written without saying which children it means; only the helpers carry an `#[allow]`. `is_prefixed` and its two `_ if is_prefixed(..)` arms are gone: the shape check no longer sees a prefixed child at all.
+
+**One behaviour change beyond the three findings:** `untaken::holds_a_reference` read `branch.descendants()`, which included the content of prefixed elements. It now walks only through `msbuild_children`, iteratively. It decides only whether an untaken arm is probed for references. No test observes it (see "Mutations").
+
+## Every loop over children, and what it uses
+
+The new column, for every walk over children in `crates/msbuild` (line numbers on `76c6bbf5c06258acc35daf697e6e8912f12ec049`):
+
+| Site | Parent being walked | Uses | Why |
+|---|---|---|---|
+| `evaluator.rs:643`, `:659` (SDK promotion: first and last child) | `Project` | `msbuild_children` | MSBuild skips a prefixed child, so the first and last are among the others |
+| `evaluator.rs:823` (`<Sdk>` pre-scan), `:839` (body) | `Project` | `msbuild_children` | the same |
+| `directory_build.rs:767` (an empty imported file) | `Project` | `msbuild_children` | a file of only skipped children is empty to MSBuild |
+| `evaluator.rs:4250` (taken group), `:4271` (stale gate) | `ImportGroup` | `msbuild_children` | probed: a listed `ext:Import` is skipped |
+| `evaluator.rs:3361`, `:3384`, `:4385`, `:4389`; `untaken.rs:130`, `:144` | `Choose` (its `When`s and `Otherwise`) | `msbuild_children` | probed: `ext:When` / `ext:Otherwise` are skipped |
+| `untaken.rs:248`, `:253` | `Choose` arms, one step at a time | `first_msbuild_child`, `next_msbuild_sibling` | the same, kept linear |
+| `evaluator.rs:4669` (shape check, arms), `:4692` (shape check, branch children) | `Choose`; `When` / `Otherwise` | `msbuild_children` | the same; this is what bounds the nesting |
+| `evaluator.rs:3327` (Choose property pass), `:4602` (walk of the arm taken), `:4775` and `:4783` (undecided scan, P1), `:4711` and `:4713` (`choose_branch_writes`, P2); `untaken.rs:168` (`visit_branch`) | `When` / `Otherwise`, and a nested `Choose`'s arms | `msbuild_children` | probed: a listed prefixed group under a branch is skipped |
+| `untaken.rs:191`, `:198` (`holds_a_reference`) | everything below an arm | `msbuild_children`, iteratively | skipped content holds no reference; a prefixed item is refused anyway |
+| `evaluator.rs:4736`, `:4748` (`is_the_sdk_choose_of_trace`) | `Choose`, a branch, `PropertyGroup` | `every_child` | a positive match on the SDK's exact text: any extra child, prefixed or not, makes it not match, which only declines |
+| `evaluator.rs:3331`, `:4073`, `:4156`, `:4186`, `:5198`, `:6087`, `:6098`, `:6170`; `untaken.rs:102` | `PropertyGroup` | `every_child` | a prefixed property is refused even when listed (MSB5016) |
+| `evaluator.rs:3902` (built-in `UsingTask`) | `UsingTask` | `every_child` | any child element at all makes it not built in, which only declines |
+| `item_pass.rs` (all 25 sites) | `ItemGroup`, an item, `ItemDefinitionGroup`, an item definition | `every_child` | prefixed items and metadata are refused (MSB5016); a prefixed definition names a type no item has |
+| `executor.rs:525` | `Target` | `every_child` | a prefixed child of a target is a task |
+| `executor.rs:565`, `:1611`, `:1632`, `:1669`, `:792` | a task, its `Output`, a metadatum's text | `every_child` / `every_descendant` | a task's children, and text |
+| `executor.rs:744`, `:762`, `:785`, `:832` | a target's `PropertyGroup` / `ItemGroup` / item | `every_child` | refused if prefixed (MSB5016) |
+| `loader.rs:374`, `:591`, `:752` | any element (the schema check) | `every_child` | the loader judges the file as written: it has to see a prefixed child to claim its rejection |
+| `lib.rs:1059`, `:1347`, `:1396` (`ForeignDefinitions`) | any element | `every_child` | the record may hold more than MSBuild's, never less |
+| `document.rs:390`, `:786` | an element's content | `every_child` | text |
+| `test_support.rs:348`; tests (`fsc_parameter_register`, `restore_cone_census`, `sdk_directory_probe_diff`, `xml_nesting_pump`, `document.rs` units) | SDK files, fixtures | `every_child` / `every_descendant` | the SDK's own files, which hold no prefix |
+
+The name-reading table from round 1 (in the earlier report, kept below) still stands: every element is named by `element_name`.
+
+## Tests
+
+### `parse_configuration_diff`: undecided conditions, and a twin per cell
+
+**816 cells:** 34 kinds × in the project or an import × 6 placements × SDK 11 and 10. There are 12 new kinds; each puts a prefixed element inside a construct whose condition the walk can't decide.
+
+Undecidable conditions:
+- `'É' == 'Ê'`, which MSBuild reads as false;
+- `'é' == 'É'`, which it reads as true.
+
+The walk doesn't know the build's culture, so it decides neither.
+
+The new kinds:
+- a prefixed `PropertyGroup` under an undecided `When`, under both conditions (the P1 repro);
+- a prefixed `ItemGroup` under an undecided `When`;
+- a prefixed `Choose` under an undecided `When`;
+- a prefixed `PropertyGroup` in a `Choose` nested in an undecided `When`;
+- a prefixed `When` in a `Choose` nested in an undecided `When` (the undecided scan's nested loop);
+- a prefixed `When`, and a prefixed `Otherwise`, after an undecided `When`;
+- a prefixed `ItemGroup` under an `Otherwise` after an undecided `When`;
+- a prefixed `Import` under an undecided `ImportGroup`;
+- a prefixed item type under an undecided `ItemDefinitionGroup`;
+- a prefixed element under an undecided `Target`.
+
+**The twin.** For each cell MSBuild loads, the walk also evaluates the same file with the skipped construct taken out. That file is what MSBuild reads. A cell fails on:
+- any value or rejection that differs from MSBuild's;
+- any decline its twin doesn't share (same property, or the Compile list);
+- any shortfall of the twin other than a decline.
+
+So skipped content may cost the walk nothing. Where the walk was already strict, nothing changes: a decline still fails unless the walk declines the file without the construct too.
+
+The grid prints the declines it excuses. There are 21 of them, all in one kind: `a prefixed import under an undecided ImportGroup`. Any `ImportGroup` whose condition the walk can't decide latches an undecided import gate (`latch_undecided_import_gate`), whatever it holds. The same file without the `ext:Import` declines identically, and so does `main`. It is a coverage limit of the walk, not about prefixes, so I left it alone rather than widen this change.
+
+All 816 cells pass.
+
+### The referenced-project case
+
+See the P2 row above. It now compares the walk's raw `P` (`right`) and Compile list (`lib/a.fs`) with the build of `App.proj` unconditionally, and pins `UnrecognizedChild` (#2099) separately.
+
+### Nesting pumps through prefixed elements
+
+`borzoi_oracle_harness::xml_pump` now names a path by its elements' names as written, prefix and all. It keyed on the local name, so `Choose/ext:When/Choose` and `Choose/When/Choose` were one path, and the prefixed one was never pumped. Its proptest model already keyed by name as written. Its generator now has a prefixed name, `p:a`, bound on the root, so the model now checks this.
+
+`xml_nesting_pump` has two new tests:
+- **`no_pumped_path_through_a_prefixed_element_overflows_the_evaluator`** pumps `EVERY_CONSTRUCT` with a prefixed twin after every element below the root, on both routes (project and import). That is 463 paths, every three-level path through a twin among them. It asserts that `Choose/ext:When/Choose`, `When/ext:Choose/When`, `Project/ext:Choose/When`, `Otherwise/ext:Choose/When`, `ImportGroup/ext:Import`, `Project/ext:ImportGroup/Import` and `ItemDefinitionGroup/ext:Compile` are among them.
+- **`a_prefixed_arm_s_nesting_is_not_walked`** is the reviewer's shape: a `Choose` nested in a `When`, whose own `When` writes `Inner`, and whose `ext:When` beside it holds 15,000 nested `Choose`/`When`. The nesting is needed: the outer gate's scan for writes (`choose_branch_writes`) is what descends into a nested `Choose`'s arms, and a first draft with the `ext:When` at the top level passed under mutation (d), since the top-level `When` filter never names `ext:When` anyway. It runs on the 2 MiB pump stack and asserts `Inner` is `reached`.
+
+## Checks (head `76c6bbf5c06258acc35daf697e6e8912f12ec049`)
+
+All on head `76c6bbf`, under `nix develop`, tests under `setpriv --bounding-set=-dac_override,-dac_read_search`. The long runs were on `7d782d5`, which differs from `76c6bbf` only in `xml_nesting_pump.rs`'s stack test (moved one level down after mutation (d) survived; see "Mutations"). After that change I reran fmt, clippy, the pump group and the oracle-harness and nuget tests.
+
+| Command | Result |
+|---|---|
+| `cargo fmt --check` | pass (on both heads) |
+| `cargo test -p borzoi-msbuild -- --nocapture` | pass, 1677 s (`7d782d5`) |
+| `cargo test -p borzoi` | pass, 1017 s (`7d782d5`) |
+| `cargo test -p borzoi-oracle-harness` (all targets) | pass, 257 lib + the rest (`76c6bbf`) |
+| `cargo test -p borzoi-nuget --lib xml_nesting_pump` (consumer of the changed pump) | pass, 2 tests (`76c6bbf`) |
+| `cargo test -p borzoi-msbuild --test all xml_nesting_pump::` | pass, 4 tests (`76c6bbf`) |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | pass (on both heads) |
+| `cargo clippy -p borzoi-msbuild --lib -- -D warnings` (featureless) | pass (`7d782d5`) |
+| `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi-msbuild -p borzoi-oracle-harness` | pass (`7d782d5`) |
+| `RUSTDOCFLAGS="-D warnings" cargo doc -p borzoi-msbuild --no-deps --document-private-items` (featureless) | pass (`7d782d5`) |
+| `bash tools/ci/corpus-sweeps.sh msbuild lsp` | pass, 997 s (`7d782d5`); no manifest moved |
+
+`git status` was clean after each run. The one untracked file, a proptest regression seed that mutation (e) wrote under `crates/oracle-harness/proptest-regressions/`, was deleted: it records a failure of the mutant, not of the code.
+
+
+## Mutations
+
+Each mutation was applied to the committed tree, the named tests run, and the tree restored with `git checkout`.
+
+| Mutation | Caught by |
+|---|---|
+| (a) name elements by local name again (`element_name` returns the local part) | `parse_configuration_diff`: 263 of 816 cells fail; the referenced-project test fails |
+| (b) `msbuild_children` keeps prefixed children (the whole round-2 fix off) | `parse_configuration_diff`: 273 of 816 cells; `xml_nesting_pump::a_prefixed_arm_s_nesting_is_not_walked` |
+| (c1) the undecided scan over a branch uses `every_child` (P1, `unreachable!`) | `parse_configuration_diff`: panics at the `unreachable!` (`evaluator.rs:4787`) |
+| (c2) the undecided scan's nested-arm loop uses `every_child` | `parse_configuration_diff`: 6 of 816 cells |
+| (d) `choose_branch_writes`' nested-arm loop uses `every_child` (P1, overflow) | **survived the first draft of the stack test.** With the test's `ext:When` moved into a nested `Choose` (the committed version): `a_prefixed_arm_s_nesting_is_not_walked` overflows the stack and aborts the binary |
+| (e) `xml_pump` keys paths by local name again | `xml_pump::tests::the_pumps_are_the_tree_models` (oracle-harness lib); `xml_nesting_pump::no_pumped_path_through_a_prefixed_element_overflows_the_evaluator` |
+| `holds_a_reference` back to `descendants()` | not run: no test observes which arms are probed for references when an arm holds only prefixed content. Listed under "Not checked" |
+
+
+## Not checked
+
+- `bash tools/ci/project-corpus-gate.sh`.
+- The SDK 8 grid.
+- macOS.
+- Whether MSBuild evaluates the condition of an `ImportGroup` that holds only skipped children (the excused kind). The walk declines there either way.
+- `holds_a_reference`'s change is observed by no test (see "Mutations").
+
+## Reviewer notes
+
+1. **Should the walk ignore a prefixed child of a `PropertyGroup` or `ItemGroup`?** The coordinator listed these as exceptions, and they use `every_child`. MSBuild refuses them even when listed, so either choice is exact. `every_child` keeps the walk's existing behaviour there.
+2. **The clippy ban is wide:** ten `roxmltree` navigation methods. Every site now names `msbuild_children` or `every_child`, so the choice is visible in review. A wrong choice still compiles; the grid and the pumps are what catch it.
+3. **The twin rule.** A decline is excused only when it is the walk's own on the file without the construct, and the grid lists every excusal.
+
+---
+
+# Round 1, unchanged: what MSBuild compares, the name sites, #2099
+
+### What MSBuild compares: probed first
 
 Each probe is a `dotnet msbuild -t:Nop -getProperty:P -getItem:Compile` build, with node reuse and the server off, on SDK 11.0.100 and 10.0.401. Files are in the scratchpad's `pfx/`.
 
@@ -36,21 +186,7 @@ Each probe is a `dotnet msbuild -t:Nop -getProperty:P -getItem:Compile` build, w
 - Under `ItemDefinitionGroup` it names another item type, `ext:Compile`, which no item can have (MSB5016), and that loads on every SDK with no configuration.
 - Under a `Target` it is a task.
 
-## The code
-
-**`document::element_name`** (public) gives an element's qualified name as written. It is the loader's `qname` moved, and `loader::qname` now calls it. It takes a `Node` or a `&Node`. A node that is not an element (text, comment, processing instruction, the root) has the empty name, as `tag_name().name()` gives it, because some sites compare the name of every child, elements or not. A unit test, `an_element_is_named_as_written_and_other_nodes_have_no_name`, pins this.
-
-**Every** `tag_name().name()` and `has_tag_name` in `crates/msbuild` now goes through it. That is the 66 single-line sites, 3 written over several lines and 5 `has_tag_name` in `src`, plus 21 in the crate's tests, which read SDK files that have no prefixes.
-
-**The crate's `clippy.toml` bans `roxmltree::ExpandedName::name` and `roxmltree::Node::has_tag_name`,** so a comparison by local name can't be written by accident. The crate already does the same for `Node::attribute`. This is one helper at every site, with no restructuring.
-
-**One behavioural addition: `is_prefixed`.** `choose_shape_is_valid_at` takes a prefixed child of `Choose`, `When` or `Otherwise` as not there. Before, it was a malformed shape and so a decline. That is exact where MSBuild loads the file (it skipped the child), and where MSBuild refuses the file there is no answer to match. Without it, every `Choose` cell of the grid declined, as the grid showed.
-
-`loader.rs`'s module comment is corrected, as before: it said no SDK reads a configuration.
-
-**Attributes were already right.** `document::attribute` takes only an attribute with no namespace. The grid's attribute rows pass with no change: a prefixed condition on a property group, a property and a target, a prefixed `Exclude`, and a case variant (`condition`).
-
-## Every site on `main`
+### Every site on `main`
 
 "Today" is `main` with a prefixed element at that site. "MSBuild" is SDK 11 with a configuration listing it, otherwise a refusal, except where noted. Every site is changed to `element_name`. The last column says whether that changes an answer where MSBuild gives one.
 
@@ -82,24 +218,7 @@ Each probe is a `dotnet msbuild -t:Nop -getProperty:P -getItem:Compile` build, w
 | `test_support.rs:346` | test-only element lookup by name | local name | — | tests only |
 | `observed.rs:1910`, `:1916`; `document.rs:576` | unit tests' root names | — | — | tests only |
 
-## Tests: `parse_configuration_diff`, made stricter
-
-**528 cells:** 22 kinds × in the project or an import × 6 placements × SDK 11 and 10.
-
-The placements are: beside, above, named by `MSBUILD_PARSE_CONFIG`, naming something else, a directory of that name, and none.
-
-**The rows:**
-- a prefixed element under `Project`, `ImportGroup`, `Choose` (`When`, `Otherwise`), `When`, `Otherwise`, `Target` and `ItemDefinitionGroup`;
-- `m:PropertyGroup` and `m:Import`, with `m` bound to MSBuild's namespace;
-- listed elements holding an import (`ext:ImportGroup`), an `Sdk` element (`ext:Sdk`), and an import of a file that opts the global `P` out (`ext:Import` of `local.props`, under `-p:P=right`);
-- the five attribute rows;
-- `ext:P` and `ext:Compile` under `PropertyGroup` and `ItemGroup`, which every MSBuild refuses.
-
-**Wherever MSBuild loads the project, the walk must commit.** `P`, `After` and `Last` must be exact (a decline fails), the Compile list must be exact (a decline fails), no rejection may be claimed, and `wrong.fs` must not be compiled. MSBuild's load verdict is pinned for each cell too.
-
-All 528 pass.
-
-## #2099: not covered
+### #2099: not covered
 
 `a_project_a_build_reaches_reads_the_configuration_of_the_build` sets up this layout:
 
@@ -115,53 +234,3 @@ The walk evaluates `Lib.proj` on its own. It commits nothing wrong, but it still
 
 Fixing it means changing when a rejection is claimed, which this change was told to leave as on `main`. So the test pins the claim, and its fix will fail that assertion, which says to hold `Lib.proj` to `shortfalls` instead.
 
-## Checks (head `c30119a7f2f588b447ee75a741d54bf8d830e6c1`)
-
-Run on `c30119a`, in `nix develop`, with tests under `setpriv --bounding-set=-dac_override,-dac_read_search`. After the run `git status` was clean, so no manifest moved.
-
-| Command | Result |
-|---|---|
-| `cargo fmt --check` | ok |
-| `cargo test -p borzoi-msbuild -- --nocapture` | ok: lib 1659 passed; `all` 447 passed, 45 ignored (1579 s) |
-| `cargo test -p borzoi` | ok: lib 1161 passed, 2 ignored; `all` 770 passed, 28 ignored |
-| `cargo test -p borzoi-oracle-harness --lib` (for `boundaries.tsv`) | ok: 255 passed, 4 ignored |
-| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | ok |
-| `cargo clippy -p borzoi-msbuild --lib -- -D warnings` | ok |
-| `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi-msbuild -p borzoi-oracle-harness` | ok |
-| `RUSTDOCFLAGS="-D warnings" cargo doc -p borzoi-msbuild --no-deps --document-private-items` | ok |
-| `bash tools/ci/corpus-sweeps.sh msbuild lsp` | ok, every step (msbuild-corpus, sdk-chain-attribution, path-equal-buffers, element-contents, definitions and hostile-text soaks, lsp-parser-corpus, inheritdoc, xml-doc-source, xml-doc-shipped) |
-
-The census lines are the same as on all four earlier rounds' branch (the old design). I did not run them on `main` itself:
-- metadata grid: 6728 orders exact, 664 projects MSBuild rejects;
-- xml:space: 465 loaded by MSBuild, 760 values committed;
-- load-time errors: 417 rejected by MSBuild, 406 of them claimed; 635 evaluated, 2589 values committed;
-- loader schema: 7918 cases; 5168 rejected by MSBuild, 5160 claimed; 2750 evaluated.
-
-
-
-## Mutations
-
-Each mutation was applied to `c30119a`, followed by `cargo test -p borzoi-msbuild --test all parse_configuration_diff::`, after which the file was restored. `git status` was clean after each.
-
-| Mutation | Result | Caught by |
-|---|---|---|
-| (a) `element_name` returns `tag_name().name()`, the local name: the product change undone | 2 of 2 tests fail; 169 of 528 cells | `a_prefixed_element_is_never_read_as_msbuilds_own`: on SDK 11, `P` reads `wrong` where MSBuild's is `right` for every prefixed `PropertyGroup`, `Import`, `ImportGroup`, `When` (and the opt-out import), both prefix spellings included; a prefixed `Sdk` makes the walk decline. `a_project_a_build_reaches_reads_the_configuration_of_the_build` fails as well. |
-| (b) the `_ if is_prefixed(child) => continue` arm removed from `choose_shape_is_valid_at` | 1 test fails; 42 cells | the grid: a prefixed `When` or `Otherwise` under `Choose` declines with `UnsupportedChoose` where MSBuild loads |
-| (c) the grandchild `is_prefixed` arm removed | 1 test fails; 42 cells | the grid: a prefixed property group under `When` and item group under `Otherwise` decline with `UnsupportedChoose` |
-
-On (b) and (c) a decline counts as a failure, because the grid requires the walk to commit wherever SDK 11 loads the project.
-
-
-## Not checked
-
-- `bash tools/ci/project-corpus-gate.sh`.
-- SDK 8 and SDK 11.0.100-rc.1 in the grid. They are in the probed comment from the earlier round, not in this grid.
-- An unprefixed unrecognised child of `Choose`, `When` or `Otherwise` that a configuration lists. MSBuild skips it, and the walk still declines. That is sound, and outside this claim.
-- macOS.
-
-## Reviewer notes
-
-1. **The first full run failed, on the first push (`bd83409`).** `fsproj_hostile_text_generative_diff::hostile_texts_commit_only_msbuilds_values` panicked in `element_name`: `start byte index 593 is not a char boundary; it is inside 'É'`. `element_name` sliced the source text from one byte past the start of a text node, as if it were a tag. Some site compares the name of a node that is not an element, and `tag_name().name()` gives such a node the empty name. `element_name` now does the same, and the unit test above pins it. The commit was amended to `c30119a7f2f588b447ee75a741d54bf8d830e6c1` and every check below was rerun on it. The first run's other steps had all passed.
-2. **`is_prefixed` is the one rule added beyond the comparison.** It is a skip, not an exception to qualified-name matching. The same argument would let the shape check skip any unrecognised child, prefixed or not, which I didn't do: the claim is about prefixed elements.
-3. **The clippy ban touches 21 test sites.** They now read SDK files by qualified name. Those files have no prefixes, so nothing they test moves.
-4. **`ImportGroup` still pushes `UnsupportedConstruct` for a prefixed child.** That is a diagnostic only, and the grid shows the walk still commits.
