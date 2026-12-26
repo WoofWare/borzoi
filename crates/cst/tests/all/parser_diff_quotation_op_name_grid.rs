@@ -1,0 +1,199 @@
+//! Differential test (`parser::parse` vs FCS): the quotation operators' names
+//! `(<@ @>)` and `(<@@ @@>)` (FCS's `operatorName: LQUOTE RQUOTE`), their near
+//! misses, and the single-token operators that look like them, in each place
+//! an operator name may stand, whole and cut short, between other
+//! declarations.
+//!
+//! Two properties, from `docs/parser-recovery-oracle.md`:
+//!
+//! - **Clean input is exact.** Every cell FCS accepts must parse to FCS's
+//!   verdict and tree, but for the spellings `docs/fcs-divergences.md`
+//!   records ("A comment or line break inside a two-token operator name is
+//!   an error"): a comment or a line break between the two markers.
+//! - **On broken input, no declaration FCS keeps is lost** where `main`'s
+//!   parser keeps it. Each unit (every declaration, the first included; not
+//!   the module header) FCS's tree holds and ours lacks under its key is
+//!   pinned in `tests/manifests/quotation_op_name_grid.txt`, and must be one
+//!   `main`'s parser loses too (`quotation_op_name_grid.base.txt`, from
+//!   `tools/cst-grid-base.sh`).
+
+use crate::common::assert_parse_verdicts_match;
+use crate::common::recovery::{fcs_units, our_units};
+use borzoi_oracle_harness::panic_silence::{catch_unwind_silent, take_silenced_panic};
+
+/// The operator names, and the spellings that are near them.
+const OPS: &[&str] = &[
+    "(<@ @>)",
+    "(<@@ @@>)",
+    "( <@   @> )",
+    // A mismatched pair: an error on both sides.
+    "(<@ @@>)",
+    "(<@@ @>)",
+    // Trivia other than spaces between the markers: FCS reads the name, we
+    // do not (a recorded divergence).
+    "(<@ (* c *) @>)",
+    "(<@\n @>)",
+    // Single-token operators, not quotation names.
+    "(<@@>)",
+    "(<@@@@>)",
+];
+
+/// Where an operator name stands, `{op}` marking it.
+const CONTEXTS: &[&str] = &[
+    "let x = {op}",
+    "let {op} a = a",
+    "let y = M.{op} 1",
+    "type T() =\n    static member {op} (a: T) = a",
+    "let inline g (x: ^a) = (^a : (static member {op} : ^a -> ^a) x)",
+];
+
+/// What comes before and after the declaration holding the operator.
+const SURROUNDS: &[(&str, &str)] = &[
+    ("", "let b = 2\n"),
+    ("let a = 1\n", "let b = 2\n"),
+    ("let a = 1\n", ";\nlet b = 2\n"),
+    ("let a = 1\n", "do ()\n"),
+    (";\n", "let b = 2\n"),
+];
+
+/// The declaration texts for `op` in `context`: whole, and cut short after
+/// the `(`, after each marker, and after the `)`.
+fn declarations(context: &str, op: &str) -> Vec<String> {
+    let at = context.find("{op}").expect("a context marks its operator");
+    let whole = context.replace("{op}", op);
+    let mut cuts: Vec<usize> = op
+        .char_indices()
+        .filter(|&(i, c)| {
+            !c.is_whitespace()
+                && op[i + c.len_utf8()..]
+                    .chars()
+                    .next()
+                    .is_none_or(char::is_whitespace)
+        })
+        .map(|(i, c)| at + i + c.len_utf8())
+        .collect();
+    cuts.push(at + 1);
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out: Vec<String> = cuts
+        .into_iter()
+        .map(|cut| whole[..cut].to_string())
+        .collect();
+    out.push(whole);
+    out.dedup();
+    out
+}
+
+fn cells() -> Vec<String> {
+    let mut out = Vec::new();
+    for &context in CONTEXTS {
+        for &op in OPS {
+            for decl in declarations(context, op) {
+                for &(before, after) in SURROUNDS {
+                    out.push(format!("module M\n{before}{decl}\n{after}"));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A cell whose operator is split by trivia FCS reads through and we do not
+/// (`docs/fcs-divergences.md`).
+fn is_recorded_divergence(source: &str) -> bool {
+    source.contains("<@ (* c *) @>") || source.contains("<@\n @>")
+}
+
+/// What grading one cell found.
+struct Graded {
+    fcs_accepts: bool,
+    /// Our tree differs from the FCS tree of a source FCS accepts.
+    differs: bool,
+    /// The keys of the units FCS keeps and we lose.
+    lost: Vec<String>,
+}
+
+fn grade(source: &str) -> Graded {
+    let (fcs_accepts, differs) = match catch_unwind_silent(|| assert_parse_verdicts_match(source)) {
+        Ok(accepts) => (accepts, false),
+        Err(_) => {
+            let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
+            assert!(
+                message.contains("parse-verdict divergence for")
+                    || message.contains("AST divergence for source"),
+                "{source:?} panicked outside the differential: {message}"
+            );
+            let json = fcs_json(source);
+            (!crate::common::fcs_parse_had_errors(&json), true)
+        }
+    };
+    let json = fcs_json(source);
+    let parse = borzoi_cst::parser::parse(source);
+    let ours = our_units(&parse);
+    let lost = fcs_units(&json, source)
+        .into_iter()
+        // The module header is left out: every cell has the same one.
+        .filter(|u| !u.key.scope.is_empty())
+        .filter(|u| !ours.iter().any(|o| o.key == u.key))
+        .map(|u| u.key.to_string())
+        .collect();
+    Graded {
+        fcs_accepts,
+        differs,
+        lost,
+    }
+}
+
+fn fcs_json(source: &str) -> String {
+    let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    std::io::Write::write_all(&mut tmp, source.as_bytes()).expect("write source");
+    crate::common::fcs_ast_batch(tmp.path())
+}
+
+#[test]
+fn quotation_operator_names_whole_and_cut_short() {
+    use crate::common::corpus_manifest::{check_manifest, check_no_worse_than_base, regenerate};
+    use crate::common::par_map;
+    use borzoi_oracle_harness::manifest::Manifest;
+    let cells = cells();
+    let graded = par_map(cells.len(), |i| grade(&cells[i]));
+    let mut accepted = 0;
+    let mut wrong = Vec::new();
+    let mut divergent = Vec::new();
+    let mut lost = Vec::new();
+    for (source, g) in cells.iter().zip(&graded) {
+        if g.fcs_accepts {
+            accepted += 1;
+        }
+        if g.differs {
+            if g.fcs_accepts && !is_recorded_divergence(source) {
+                wrong.push(format!("{source:?}"));
+            }
+            divergent.push(format!("{source:?} | differs from FCS"));
+        }
+        for key in &g.lost {
+            lost.push(format!("{source:?} | loses {key}"));
+        }
+    }
+    // First, so that a run over `main`'s parser (`tools/cst-grid-base.sh`)
+    // records its base before the checks below stop it.
+    check_no_worse_than_base("quotation_op_name_grid", &lost, &[]);
+    assert!(
+        wrong.is_empty(),
+        "FCS accepts these and we differ from it:\n{}",
+        wrong.join("\n")
+    );
+    let entries: Vec<String> = divergent.iter().chain(&lost).cloned().collect();
+    let actual = Manifest::from_entries(entries).expect("one line per key");
+    check_manifest(
+        "quotation_op_name_grid",
+        &actual,
+        &regenerate("parser_diff_quotation_op_name_grid::"),
+    );
+    // All-accept or all-reject would pass every cell while testing nothing.
+    assert!(
+        accepted > 0 && accepted < cells.len(),
+        "{accepted} of {} cells accepted: the grid has degenerated",
+        cells.len()
+    );
+}

@@ -306,18 +306,28 @@ impl Resolved {
 /// as the gate is asked it. `None` for text that spells no single name.
 fn member_name(text: &str) -> Option<String> {
     // An operator's definition, its range with or without the parentheses:
-    // `(*)`, `( .. .. )`, `+.@`.
+    // `(*)`, `( .. .. )`, `( <@ @> )`, `+.@`.
     let inner = text
         .strip_prefix('(')
         .and_then(|t| t.strip_suffix(')'))
         .unwrap_or(text);
-    let joined: String = inner.chars().filter(|c| !c.is_whitespace()).collect();
-    if !joined.is_empty() && joined.chars().all(|c| OPERATOR_CHARS.contains(c)) {
-        return Some(match joined.as_str() {
-            "*" => "op_Multiply".to_string(),
-            "...." => "op_RangeStep".to_string(),
-            other => compile_op_name(other).into_owned(),
-        });
+    // The tokens are kept apart: `(<@@>)` is one operator token, named
+    // `op_LessAtAtGreater`, and `(<@ @>)` two, naming `op_Quotation`. FCS
+    // names a mismatched quotation pair after its opener.
+    let tokens: Vec<&str> = inner.split_whitespace().collect();
+    if !tokens.is_empty()
+        && tokens
+            .iter()
+            .all(|t| t.chars().all(|c| OPERATOR_CHARS.contains(c)))
+    {
+        return match tokens.as_slice() {
+            ["*"] => Some("op_Multiply".to_string()),
+            ["..", ".."] => Some("op_RangeStep".to_string()),
+            ["<@", "@>" | "@@>"] => Some("op_Quotation".to_string()),
+            ["<@@", "@@>" | "@>"] => Some("op_QuotationUntyped".to_string()),
+            [one] => Some(compile_op_name(one).into_owned()),
+            _ => None,
+        };
     }
     // The last segment after a `.` outside double backticks.
     let mut quoted = false;
@@ -344,6 +354,19 @@ fn member_name(text: &str) -> Option<String> {
         return None;
     }
     Some(compile_op_name(name).into_owned())
+}
+
+/// Whether `text` spells an operator: operator characters, with or without
+/// its parentheses, in one or more whitespace-separated tokens.
+fn is_operator_spelling(text: &str) -> bool {
+    let inner = text
+        .strip_prefix('(')
+        .and_then(|t| t.strip_suffix(')'))
+        .unwrap_or(text);
+    !inner.trim().is_empty()
+        && inner
+            .chars()
+            .all(|c| c.is_whitespace() || OPERATOR_CHARS.contains(c))
 }
 
 /// What grading one case found.
@@ -373,6 +396,23 @@ fn grade(case: &Case, uses: &[CensusUse], env: &'static AssemblyEnv) -> Graded {
         let Some(name) = member_name(text) else {
             continue;
         };
+        // An operator's name read off the source must be the one FCS gives the
+        // symbol, whose display name spells it canonically (`( <@ @> )`,
+        // `(<@@>)`), or the properties below grade the wrong name. An operator
+        // name FCS could not read (`member s.(= |Big|_|)`) it names `****`,
+        // over a range that holds a fragment of the source: no name is spelt
+        // there to compare.
+        if (u.is_extension || u.is_csharp_extension)
+            && is_operator_spelling(text)
+            && !(u.symbol_name.contains("****") && !text.contains("****"))
+            && member_name(&u.symbol_name).as_ref() != Some(&name)
+        {
+            graded.violations.push(format!(
+                "{}: the use `{text}` at {start} reads as `{name}`, but FCS names its \
+                 symbol `{}`\n{}",
+                case.label, u.symbol_name, case.source
+            ));
+        }
         if u.is_from_definition {
             if !(u.is_extension || u.is_csharp_extension) {
                 continue;
@@ -511,6 +551,10 @@ fn token_names(text: &str) -> Vec<String> {
     }
     if text == ".." {
         names.push("op_RangeStep".into());
+    }
+    if text == "<@" || text == "<@@" {
+        names.push("op_Quotation".into());
+        names.push("op_QuotationUntyped".into());
     }
     names
 }

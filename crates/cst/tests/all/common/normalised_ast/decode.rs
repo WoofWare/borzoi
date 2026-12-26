@@ -348,16 +348,23 @@ pub fn collapse_interp_brace_digraphs(body: &str) -> String {
 
 /// `` ``foo bar`` `` → `foo bar`; `foo` → `foo`. FCS stores the unquoted
 /// text in `Ident.idText` (no backticks survive the lexer's normalisation).
-/// The range-step operator's name reads as FCS spells it, `.. ..`.
+/// A two-token operator name (`.. ..`, `<@ @>`, `<@@ @@>`) reads as FCS
+/// spells it, with one space.
 pub(super) fn strip_backticks(text: &str) -> &str {
-    // The range-step operator's name is one token spanning both `..`s and
-    // the spaces between them; FCS spells it `.. ..` whatever the spacing.
-    if text.len() > 4
-        && text.starts_with("..")
-        && text.ends_with("..")
-        && text[2..text.len() - 2].bytes().all(|b| b == b' ')
-    {
-        return ".. ..";
+    // A two-token operator name is one token spanning both of its tokens and
+    // the spaces between them; FCS spells it with one space whatever the
+    // spacing.
+    for (left, right, spelling) in [
+        ("..", "..", ".. .."),
+        ("<@", "@>", "<@ @>"),
+        ("<@@", "@@>", "<@@ @@>"),
+    ] {
+        if let Some(gap) = text.strip_prefix(left).and_then(|t| t.strip_suffix(right))
+            && !gap.is_empty()
+            && gap.bytes().all(|b| b == b' ')
+        {
+            return spelling;
+        }
     }
     text.strip_prefix("``")
         .and_then(|t| t.strip_suffix("``"))
