@@ -27,7 +27,7 @@ use std::path::PathBuf;
 
 use borzoi_assembly::{
     Access, CaseFields, Entity, EntityKind, Member, MethodLike, MethodSignature, Nullability,
-    Primitive, TypeRef, UnionCase, UnionCases, ValMeasures,
+    NullableType, Primitive, TypeRef, UnionCase, UnionCases, ValMeasures,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange, TextSize};
@@ -39,8 +39,26 @@ use crate::resolve::{ProjectFile, Resolution, ResolvedProject, SourceFile, resol
 use crate::test_support::missing::{Gap, lacking};
 use crate::test_support::unread_reference_rows::{Probe, ProbeKind, Program, programs};
 
-/// A public static method of `X`, returning `int`, with `params` parameters.
+/// A public static method of `X`, returning `int`.
 fn static_method(name: &str) -> Member {
+    method_returning(name, TypeRef::Primitive(Primitive::I4))
+}
+
+/// An active pattern of `X` that takes no parameters and returns `int option`.
+fn partial_pattern(name: &str) -> Member {
+    let int = NullableType::oblivious(TypeRef::Primitive(Primitive::I4));
+    let option = TypeRef::Named {
+        assembly: None,
+        namespace: ["Microsoft", "FSharp", "Core"].map(String::from).to_vec(),
+        name: "FSharpOption".to_string(),
+        type_args: vec![int],
+        segment_arities: vec![1],
+    };
+    method_returning(name, option)
+}
+
+/// A public static method of `X` with one argument group.
+fn method_returning(name: &str, return_type: TypeRef) -> Member {
     Member::Method(Box::new(MethodLike {
         val_facts: borzoi_assembly::ValFacts::NotFSharp,
         definition_range: None,
@@ -48,7 +66,7 @@ fn static_method(name: &str) -> Member {
         access: Access::Public,
         signature: MethodSignature {
             parameters: vec![],
-            return_type: TypeRef::Primitive(Primitive::I4),
+            return_type,
             return_nullability: Nullability::Oblivious,
         },
         arg_group_count: Some(1),
@@ -111,8 +129,8 @@ fn assembly_x() -> Vec<Entity> {
             members: vec![
                 static_int_prop("limit"),
                 static_method("twice"),
-                static_method("|Even|_|"),
-                static_method("|Foo|_|"),
+                partial_pattern("|Even|_|"),
+                partial_pattern("|Foo|_|"),
             ],
             ..module_entity(X, &["Ns"], "Vals")
         },

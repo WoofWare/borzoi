@@ -555,7 +555,8 @@ impl<'a> Resolver<'a> {
                     // case's included (`seq { let! Some = xs in yield Some }`);
                     // a builder's reads it as a pattern. The walk does not know
                     // which it is in, so the head masks the name and records
-                    // nothing, and only the arguments bind.
+                    // nothing, and only the arguments bind: those that can't be
+                    // parameters, as under any head it commits to nothing.
                     if let Some(Pat::LongIdent(p)) = b.pat()
                         && p.typar_decls().is_none()
                         && p.name_pat_pairs().is_none()
@@ -563,6 +564,11 @@ impl<'a> Resolver<'a> {
                         && let [only] = head.idents().collect::<Vec<_>>().as_slice()
                     {
                         let args: Vec<Pat> = p.args().collect();
+                        for (i, arg) in args.iter().enumerate() {
+                            if self.may_be_a_parameter(&id_text(only), args.len(), i) {
+                                self.mark_undecided_pattern(arg);
+                            }
+                        }
                         entries.extend(self.pattern_locals(args.into_iter(), BinderRole::Pattern));
                         entries.push(ScopeEntry::binding(
                             self.assemblies.names(),
@@ -1013,16 +1019,15 @@ impl<'a> Resolver<'a> {
     }
 
     /// What the binder-interning loops do with a pattern name occurrence that
-    /// may or may not bind, because it sits under a qualified pattern head the
-    /// walk could not resolve
+    /// may or may not bind, because of the pattern head it is under
     /// ([`Indexes::undecided_pattern_binders`](super::indexes::Indexes::undecided_pattern_binders)):
     /// `None` for an occurrence that is not undecided, which the caller
     /// handles as usual.
     ///
     /// An undecided binder is an [opaque binder](super::ResolvedFile::opaque_binders),
-    /// and its name enters scope as an entry that declines, since FCS binds it
-    /// whenever the head resolves; a nullary head naming a case in scope binds
-    /// nothing either way, so it is neither.
+    /// and its name enters scope as an entry that declines, since FCS may bind
+    /// it; a nullary head naming a case in scope binds nothing either way, so it
+    /// is neither.
     ///
     /// An or-pattern alias is opaque when it is undecided itself, or when the
     /// binder it re-spells is: then, if the first alternative's head does not

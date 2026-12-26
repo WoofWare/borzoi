@@ -20,6 +20,15 @@ module Auto =
     module Shade =
         let A = 1
 
+    // Active patterns that every consumer has without an `open`
+    // (`declined_pattern_heads`).
+    let (|AutoSome1|_|) (d: int) (v: int) = if v > d then Some v else None
+    let (|AutoAll1|) (d: int) (v: int) = v + d
+
+    // One that writes no more than its parameter: its type has the value too.
+    let makeAutoEta1 (d: int) = fun (v: int) -> if v > d then Some () else None
+    let (|AutoEta1|_|) d = makeAutoEta1 d
+
 // A ROOT-namespace union of the same name. The root is the *lowest* reading
 // tier, so this is the one the manifest auto-open can plausibly out-rank — the
 // precedence the review's report turns on, decided by the oracle rather than

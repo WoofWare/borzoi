@@ -35,6 +35,7 @@ use super::lexical::Lexical;
 use super::model::SlotClass;
 use super::model::{ProjectItems, ResolvedFile};
 use super::open_scope::OpenScope;
+use super::prescan::{PatternCases, SpelledPatterns};
 use super::state::{MarkReach, ScopeEntry};
 use super::{Resolver, abbrev_target_single_ident, attrs_auto_open, is_type_augmentation};
 use crate::assembly_env::{AssemblyEnv, CoreAttributeAliases, CustomOperationNames};
@@ -97,6 +98,9 @@ pub(super) struct FileContributions {
     /// whatever `T`: an `open type` brings the extension members in scope for
     /// the type it opens, and which type that is the name does not prove.
     pub(super) extension_statics: BTreeSet<String>,
+    /// The active patterns that the file may define
+    /// ([`SpelledPatterns::exported`]).
+    pub(super) active_patterns: PatternCases,
     /// For a project module, what an `open` of it adds that the open's fold
     /// ([`Resolver::open_project_namespace_values`]) does not model: its
     /// `extern`s and constructible types, the `[<AutoOpen>]` children whose
@@ -1108,6 +1112,7 @@ pub(super) fn signature_contributions(
         sig.syntax().descendants_of::<TypeDefn>().any(|defn| {
             super::type_defn_renames_attribute(&defn, crate::assembly_env::SLOT_ATTRIBUTE_NAMES)
         });
+    rf.surface.contributions.active_patterns = SpelledPatterns::of_signature(sig.syntax()).exported;
     let co_aliases = assemblies.custom_operation_aliases();
     rf.surface.contributions.custom_operations =
         super::custom_operations::signature_custom_operations(sig.syntax(), &|s| {
