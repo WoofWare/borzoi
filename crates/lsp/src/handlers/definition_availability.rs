@@ -357,18 +357,24 @@ const UNBUILT_NOTE: &str = concat!(
     "_"
 );
 
-/// The note appended in single-file fallback: the file wasn't analysed as part
-/// of an evaluated project, so anything cross-file or cross-assembly is out of
-/// reach regardless of its own resolvability.
 /// The note for a signature file of an evaluated project: its project is
 /// fine, but the file is analysed on its own all the same.
 const SIGNATURE_NOTE: &str = "_Analyzed without project context: signature files are not yet \
                               analyzed with their project, so cross-file and referenced-assembly \
                               symbols can't be resolved here._";
 
-const DEGRADED_NOTE: &str = "_Analyzed without project context (its `.fsproj` didn't evaluate, or \
-                             the file isn't one of the project's compile items), so cross-file and \
-                             referenced-assembly symbols can't be resolved here._";
+/// The note appended in single-file fallback: the file wasn't analysed as part
+/// of a project, so anything cross-file or cross-assembly is out of reach
+/// regardless of its own resolvability. What stands behind the fallback isn't
+/// known here (no project owns the file, its project didn't evaluate or
+/// doesn't compile it, or the project's files couldn't all be analysed), so the
+/// note claims none of them; what declined a project's analysis is in the
+/// message the server sends about that project (`project_deferral`).
+const DEGRADED_NOTE: &str = "_Analyzed without project context, so cross-file and \
+                             referenced-assembly symbols can't be resolved here. Either the \
+                             analyzer found no project that evaluates and compiles this file, or \
+                             it couldn't analyze the file's project as a whole, which the \
+                             server's message about that project explains._";
 
 /// Classify why go-to-definition finds nothing at `byte` in `file`. `None` when
 /// there *is* something to navigate to (a resolution of a navigable kind) or
