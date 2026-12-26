@@ -1891,7 +1891,24 @@ impl<'src> Parser<'src> {
                 self.skip_to_enclosing_block_end();
             }
         } else if self.peek_is_object_model_start() {
+            let errors_before = self.errors.len();
             self.parse_member_block_items();
+            // A line right of the definition's own column closes the block and not
+            // the definition. After a member with an error in it (`type T with⏎
+            //     member this.M⏎ let after = 2`) FCS's parser discards that close,
+            // and an item on the line is a member too. In an implementation the
+            // close is what ends the `with`.
+            while empty_block_takes_end
+                && self.errors.len() > errors_before
+                && self.item_follows_block_end(true)
+            {
+                self.builder.token(SyntaxKind::ERROR, "");
+                self.filtered.advance();
+                if matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::Semi)), _))) {
+                    self.bump_into(SyntaxKind::SEMI_TOK);
+                }
+                self.parse_member_block_items();
+            }
         }
         // Whether any member was consumed — the discriminant for claiming an
         // *empty* block's explicit `end` below.
@@ -1963,6 +1980,43 @@ impl<'src> Parser<'src> {
             self.filtered.advance();
         }
         closed_block
+    }
+
+    /// Whether the cursor is at an `OBLOCKEND` with a member-block item directly
+    /// after it or, with `past_semi`, after it and one `;`.
+    pub(super) fn item_follows_block_end(&self, past_semi: bool) -> bool {
+        let mut next = self
+            .filtered
+            .tokens()
+            .items_from(self.filtered.pos())
+            .map(|(res, _)| res);
+        if !matches!(
+            next.next(),
+            Some(Ok(FilteredToken::Virtual(Virtual::BlockEnd)))
+        ) {
+            return false;
+        }
+        let mut after = next.next();
+        if past_semi && matches!(after, Some(Ok(FilteredToken::Raw(Token::Semi)))) {
+            after = next.next();
+        }
+        matches!(
+            after,
+            Some(Ok(FilteredToken::Virtual(
+                Virtual::Let | Virtual::Do | Virtual::InterfaceMember
+            ) | FilteredToken::Raw(
+                Token::Let
+                    | Token::Use
+                    | Token::Member
+                    | Token::Static
+                    | Token::Override
+                    | Token::Default
+                    | Token::Abstract
+                    | Token::Val
+                    | Token::New
+                    | Token::Inherit
+            )))
+        )
     }
 
     /// Parse the value-binding block of an object expression —

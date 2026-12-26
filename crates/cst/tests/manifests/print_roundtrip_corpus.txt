@@ -6487,7 +6487,7 @@ tests/service/data/TestProject/AssemblyInfo.fs	kept=4 dropped=1
 tests/service/data/TestProject/TestProject.fs	kept=1 dropped=3
 tests/service/data/TestProject2/AssemblyInfo.fs	kept=4 dropped=1
 tests/service/data/TestProject2/TestProject2.fs	kept=0 dropped=1
-tests/service/data/TestTP/ProvidedTypes.fs	parse errors
+tests/service/data/TestTP/ProvidedTypes.fs	kept=1080 dropped=137
 tests/service/data/TestTP/ProvidedTypes.fsi	signature file
 tests/service/data/TestTP/TestTP.fs	kept=15 dropped=8
 tests/service/data/samename/folder1/a.fs	kept=1 dropped=0
