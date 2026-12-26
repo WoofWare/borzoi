@@ -58,10 +58,11 @@ pub enum UnavailableReason {
     /// those, hedged, and blames none alone.
     ShadowableType,
     /// The name *did* resolve into a referenced assembly, or to a declaration
-    /// an `open` after it could rebind, but one of the project's referenced
-    /// DLLs could not be read at all
-    /// ([`DeferredReason::IncompleteAssemblies`]), so neither is provably the
-    /// right target. A file analysed on its own gets
+    /// an `open` after it could rebind, but the env is missing something
+    /// ([`DeferredReason::IncompleteAssemblies`]): a referenced DLL or project
+    /// that could not be read, or a project, the project itself among them,
+    /// whose reference list or what a reference contributes is in doubt. So
+    /// neither is provably the right target. A file analysed on its own gets
     /// [`Self::OpenedOverUnread`] instead. The user's code is fine; the
     /// analyzer's view of the project is not — which is why this is worth
     /// distinguishing from an ordinary unresolved access.
@@ -73,6 +74,13 @@ pub enum UnavailableReason {
     /// unless it writes its output elsewhere.
     /// [`classify`] never gives it; [`DefinitionUnavailable::in_env`] does.
     ReferencesNotBuilt,
+    /// [`Self::IncompleteAssemblies`] in a project whose references the
+    /// analyzer did not resolve ([`ReferenceShortfall::Declined`]): there is no
+    /// one reference that couldn't be read for the server log to name, and
+    /// the note under it ([`Analysis::WithoutReferences`]) says why the
+    /// references weren't resolved.
+    /// [`classify`] never gives it; [`DefinitionUnavailable::in_env`] does.
+    ReferencesUnresolved,
     /// [`Self::IncompleteAssemblies`] in a file analysed on its own
     /// ([`Analysis::SingleFile`], [`Analysis::Signature`]), whose env read
     /// nothing: an `open` after the name's declaration may bring in another
@@ -152,6 +160,9 @@ impl DefinitionUnavailable {
             }
             (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::NotBuilt)) => {
                 UnavailableReason::ReferencesNotBuilt
+            }
+            (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::Declined(_))) => {
+                UnavailableReason::ReferencesUnresolved
             }
             (reason, _) => reason,
         };
@@ -282,6 +293,9 @@ impl UnavailableReason {
             UnavailableReason::UntrackedName => false,
             // Its own sentence already says to build the references.
             UnavailableReason::ReferencesNotBuilt => false,
+            // Only a project whose references were not resolved gets it, and
+            // the note under it says why.
+            UnavailableReason::ReferencesUnresolved => false,
             // `in_env` makes it `ReferencesNotBuilt` under this shortfall.
             UnavailableReason::IncompleteAssemblies => false,
             // Only a file analysed on its own gets it, and its own sentence
@@ -312,11 +326,13 @@ impl UnavailableReason {
                  the analyzer doesn't model."
             }
             UnavailableReason::IncompleteAssemblies => {
-                "One of this project's referenced assemblies couldn't be read, so any name that \
-                 resolves into a referenced assembly, or that an `open` after its declaration \
-                 could bring in again, could be shadowed by something in the one \
-                 that's missing — the analyzer declines all of them rather than guess. The \
-                 server log names the DLL."
+                "The analyzer hasn't read everything this project references: a referenced DLL \
+                 or project couldn't be read, or it can't be sure which projects some project \
+                 references, or what one of them contributes (this project's own references \
+                 included). So any name that resolves into a referenced assembly, or that an \
+                 `open` after its declaration could bring in again, could be shadowed by \
+                 something it hasn't read — the analyzer declines all of them rather than \
+                 guess. The server log names each DLL or project in doubt, and why."
             }
             UnavailableReason::ReferencesNotBuilt => concat!(
                 no_built_output_where_looked_for!(),
@@ -326,6 +342,12 @@ impl UnavailableReason {
                  declines all of them rather than guess. Build the referenced projects. ",
                 output_elsewhere_is_not_found!()
             ),
+            UnavailableReason::ReferencesUnresolved => {
+                "The analyzer hasn't read this project's referenced assemblies, so any name that \
+                 one of them could declare, or that an `open` after its declaration could bring \
+                 in again, could be shadowed by something one of them declares — the analyzer \
+                 declines all of them rather than guess."
+            }
             UnavailableReason::OpenedOverUnread => {
                 "An `open` after this name's declaration may bring in another of the same name \
                  from an assembly or file this analysis hasn't read, so the analyzer declines to \
@@ -746,13 +768,14 @@ mod tests {
 
     /// Every reason, each once: the match fails to compile on a variant this
     /// list lacks.
-    const REASONS: [UnavailableReason; 8] = {
+    const REASONS: [UnavailableReason; 9] = {
         let all = [
             UnavailableReason::UnboundName,
             UnavailableReason::QualifiedAccess,
             UnavailableReason::ShadowableType,
             UnavailableReason::IncompleteAssemblies,
             UnavailableReason::ReferencesNotBuilt,
+            UnavailableReason::ReferencesUnresolved,
             UnavailableReason::OpenedOverUnread,
             UnavailableReason::Unresolved,
             UnavailableReason::UntrackedName,
@@ -763,6 +786,7 @@ mod tests {
             | UnavailableReason::ShadowableType
             | UnavailableReason::IncompleteAssemblies
             | UnavailableReason::ReferencesNotBuilt
+            | UnavailableReason::ReferencesUnresolved
             | UnavailableReason::OpenedOverUnread
             | UnavailableReason::Unresolved
             | UnavailableReason::UntrackedName => all,
@@ -815,6 +839,10 @@ mod tests {
                             UnavailableReason::IncompleteAssemblies,
                             Some(ReferenceShortfall::NotBuilt),
                         ) => UnavailableReason::ReferencesNotBuilt,
+                        (
+                            UnavailableReason::IncompleteAssemblies,
+                            Some(ReferenceShortfall::Declined(_)),
+                        ) => UnavailableReason::ReferencesUnresolved,
                         _ => reason,
                     };
                     let want_analysis = match (reason, analysis, shortfall) {
@@ -980,7 +1008,9 @@ mod tests {
                         "{reason:?}: {body}"
                     );
                 }
-                UnavailableReason::OpenedOverUnread | UnavailableReason::UntrackedName => {
+                UnavailableReason::OpenedOverUnread
+                | UnavailableReason::UntrackedName
+                | UnavailableReason::ReferencesUnresolved => {
                     assert!(!note, "{reason:?}: {body}");
                     assert!(!body.contains("uild"), "{reason:?}: {body}");
                 }
@@ -1035,6 +1065,64 @@ mod tests {
         assert!(!unbuilt.contains("couldn't be read"), "{unbuilt}");
         let unread = UnavailableReason::IncompleteAssemblies.sentence();
         assert!(unread.contains("couldn't be read"), "{unread}");
+        // The log line it points at names a DLL, a project reference that
+        // couldn't be read, or a project whose own references are in doubt
+        // (the entry among them), so the sentence promises none alone.
+        assert!(
+            unread.contains("server log names each DLL or project in doubt, and why")
+                && unread.contains("can't be sure which projects some project references")
+                && unread.contains("this project's own references included"),
+            "{unread}"
+        );
+    }
+
+    /// Only an explanation of an env that some reference left incomplete
+    /// points at the server log, where the reference is named
+    /// (`semantic::report_reference_shortfall`, and the DLL lines beside it):
+    /// in a project whose references were not resolved, there is no
+    /// reference to name, so no reason, under no analysis, points there, and
+    /// the note says why the references weren't resolved.
+    #[test]
+    fn a_project_whose_references_were_not_resolved_is_not_pointed_at_the_log() {
+        let analyses = [
+            Analysis::Project,
+            Analysis::WithoutBuiltReferences,
+            Analysis::SingleFile,
+            Analysis::Signature,
+        ];
+        for reason in REASONS {
+            for declined in declined_shortfalls() {
+                for analysis in analyses {
+                    let explained = DefinitionUnavailable { reason, analysis }
+                        .in_env(Some(ReferenceShortfall::Declined(declined)));
+                    let body = explained.explain();
+                    assert!(
+                        !body.contains("log"),
+                        "{reason:?} {analysis:?} {declined:?}: {body}"
+                    );
+                    if analysis == Analysis::Project {
+                        assert!(
+                            body.ends_with(&unresolved_references_note(declined)),
+                            "{reason:?} {declined:?}: {body}"
+                        );
+                    }
+                }
+            }
+        }
+        // Under the shortfalls whose references are named, the unread
+        // reference's explanation keeps its pointer.
+        for shortfall in [
+            ReferenceShortfall::Unread,
+            ReferenceShortfall::UnreadAndNotBuilt,
+        ] {
+            let body = DefinitionUnavailable {
+                reason: UnavailableReason::IncompleteAssemblies,
+                analysis: Analysis::Project,
+            }
+            .in_env(Some(shortfall))
+            .explain();
+            assert!(body.contains("server log names"), "{shortfall:?}: {body}");
+        }
     }
 
     /// A shadowable type's decline names every source a competing type may
