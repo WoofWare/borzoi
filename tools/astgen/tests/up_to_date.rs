@@ -9,9 +9,10 @@
 //! distinct published facade has its fixture, stamped at its lock's epoch and
 //! covering its lock.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
-use borzoi_astgen::{consumer, facade, lock};
+use borzoi_astgen::{consumer, facade, lock, wire};
 
 #[test]
 fn generated_facades_are_up_to_date() {
@@ -77,4 +78,29 @@ fn every_published_facade_has_a_covering_consumer_fixture() {
         present, expected,
         "the consumer fixtures are exactly those of the distinct published facades"
     );
+}
+
+/// The files of the wire form that are one facade's are those of the distinct
+/// published facades and no others.
+#[test]
+fn every_wire_file_is_a_distinct_published_facades() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let heads = facade::versions().into_iter().filter(|version| {
+        let text = facade::checked_in_lock(version).expect("a lock");
+        facade::PUBLISHED.contains(&version.module().as_str())
+            && lock::parse(&text).unwrap().alias_of().is_none()
+    });
+    let expected: BTreeSet<String> = heads.flat_map(|v| wire::paths_of(&v.module())).collect();
+    let mut present = BTreeSet::new();
+    for path in wire::paths_of("any") {
+        let (dir, _) = path.rsplit_once('/').unwrap();
+        for entry in std::fs::read_dir(root.join(dir)).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name().into_string().unwrap();
+            if entry.file_type().unwrap().is_file() && name != "mod.rs" {
+                present.insert(format!("{dir}/{name}"));
+            }
+        }
+    }
+    assert_eq!(present, expected);
 }
