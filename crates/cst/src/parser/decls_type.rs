@@ -104,6 +104,8 @@ impl<'src> Parser<'src> {
         }
         self.emit_text(SyntaxKind::TYPE_TOK, type_span.clone());
         self.raw_pos += 1;
+        let saved_type_line_indent = self.type_line_indent;
+        self.type_line_indent = Some(self.line_indent_at(type_span.start));
         let (mut prev_closed, offside_attr) = self.parse_type_defn_name_and_body();
         self.builder.finish_node(); // TYPE_DEFN
 
@@ -144,14 +146,24 @@ impl<'src> Parser<'src> {
             };
             self.drain_raw_up_to(and_span.start);
             self.builder.start_node(SyntaxKind::TYPE_DEFN);
+            self.type_line_indent = Some(self.line_indent_at(and_span.start));
             self.bump_into(SyntaxKind::AND_TOK);
             let (closed, offside_attr) = self.parse_type_defn_name_and_body();
             prev_closed = closed;
             column0_regime |= offside_attr;
             self.builder.finish_node(); // TYPE_DEFN
         }
+        self.type_line_indent = saved_type_line_indent;
 
         self.builder.finish_node(); // TYPE_DEFNS
+    }
+
+    /// The indentation, in bytes, of the line holding the source offset `at`:
+    /// how far its first non-blank byte is from the line's start.
+    pub(super) fn line_indent_at(&self, at: usize) -> usize {
+        let line_start = self.source[..at].rfind('\n').map_or(0, |i| i + 1);
+        let line = &self.source[line_start..];
+        line.len() - line.trim_start_matches([' ', '\t']).len()
     }
 
     /// Parse one type definition's `SynComponentInfo` header (name + optional

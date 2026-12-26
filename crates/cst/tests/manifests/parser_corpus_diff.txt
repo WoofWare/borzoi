@@ -549,8 +549,8 @@ tests/service/data/SyntaxTree/Member/Member 08.fs	both-reject exact 1/1/2
 tests/service/data/SyntaxTree/Member/Member 09.fs	both-reject outside-damage 1/1/2
 tests/service/data/SyntaxTree/Member/Member 10.fs	both-reject outside-damage 1/1/2
 tests/service/data/SyntaxTree/Member/Member 11.fs	both-reject exact 1/1/2
-tests/service/data/SyntaxTree/Member/Member 12.fs	both-reject outside-damage 1/1/3
-tests/service/data/SyntaxTree/Member/Member 13.fs	both-reject outside-damage 2/2/4
+tests/service/data/SyntaxTree/Member/Member 12.fs	both-reject exact 1/1/3
+tests/service/data/SyntaxTree/Member/Member 13.fs	both-reject exact 2/2/4
 tests/service/data/SyntaxTree/Member/MemberMispelledToMeme.fs	both-reject outside-damage 1/1/2
 tests/service/data/SyntaxTree/Member/Static 01.fs	both-reject outside-damage 1/1/2
 tests/service/data/SyntaxTree/Member/Static 02.fs	both-reject outside-damage 1/1/2

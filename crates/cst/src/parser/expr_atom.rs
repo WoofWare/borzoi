@@ -1577,6 +1577,14 @@ impl<'src> Parser<'src> {
     /// `OWITH`/`OEND` rather than a raw `with`) — it falls through to the
     /// computation arm, carrying `parse_new_expr`'s missing-argument note.
     fn parse_obj_or_computation_brace(&mut self) {
+        // An object expression's members belong to no type definition, even
+        // inside one's member body.
+        let saved_type_line_indent = self.type_line_indent.take();
+        self.parse_obj_or_computation_brace_inner();
+        self.type_line_indent = saved_type_line_indent;
+    }
+
+    fn parse_obj_or_computation_brace_inner(&mut self) {
         // Checkpoint before the `{` so the chosen node (object or computation)
         // can be wrapped around the whole brace once the form is known.
         let outer_cp = self.builder.checkpoint();

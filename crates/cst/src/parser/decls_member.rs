@@ -624,7 +624,8 @@ impl<'src> Parser<'src> {
                     // A regular `member …` has an offside `= <expr>` RHS block; a
                     // get/set property (9.14) instead consumes its own `OEND`
                     // close, so it takes the no-RHS-block terminator (like a `val`
-                    // field). `parse_member_defn_at` returns which form it parsed.
+                    // field), and so does a regular member whose `=` is missing.
+                    // `parse_member_defn_at` says which it was.
                     !self.parse_member_defn_at(member_cp)
                 }
                 Some(ObjectModelItem::ClassLet) => {
@@ -1212,9 +1213,12 @@ impl<'src> Parser<'src> {
     /// then branch on the next token: a `Virtual::With` (OWITH) opens the get/set
     /// clause (retro-wrap as `GET_SET_MEMBER`), anything else is the regular
     /// `= <expr>` RHS (retro-wrap leading-kw under `MEMBER_DEFN`, head under
-    /// `BINDING`). Returns `true` iff a get/set member was parsed — it consumes
-    /// its own close (the clause's `OEND`), so the caller takes the no-RHS-block
-    /// terminator. Caller has verified [`Self::peek_is_object_model_start`].
+    /// `BINDING`). Returns `true` iff the member left no RHS-close `OBLOCKEND`
+    /// for the caller: a get/set member consumes its own close (the clause's
+    /// `OEND`), and a regular member whose `=` is missing opens none, which
+    /// matters where its type ends after it (below).
+    /// The caller then takes the no-RHS-block terminator. Caller has verified
+    /// [`Self::peek_is_object_model_start`].
     ///
     /// With `outer_cp = Some(checkpoint)` the caller has already emitted one or
     /// more leading `ATTRIBUTE_LIST`s (phase 10.7f) after the checkpoint; the
@@ -1335,11 +1339,41 @@ impl<'src> Parser<'src> {
             // `parse_let_equals_rhs`'s "expected `=`" recovery) rather than
             // parsing as a divergent `GET_SET_MEMBER`.
             self.parse_binding_return_info();
+            // With no `=` (a head cut short, `member this.M x` at the end of its
+            // line) no RHS block opened, so the `OBLOCKEND` at the cursor may be
+            // the type body's own: the terminator must not take it as the RHS's
+            // (#2137), when the type ends there. It does when the next token
+            // starts a line no further in than the type's own, or there is
+            // none. Anything else after the closes (a stray line further in, an
+            // `interface` block of the type) is recovered as before.
+            let has_equals = matches!(
+                self.peek(),
+                Some((Ok(FilteredToken::Raw(Token::Equals)), _))
+            );
             self.parse_let_equals_rhs(false);
             self.builder.finish_node(); // BINDING
             self.builder.finish_node(); // MEMBER_DEFN
-            false
+            !has_equals && self.type_ends_before_next_token()
         }
+    }
+
+    /// Whether the next source token starts a line no further in than the
+    /// line of the enclosing type definition's keyword
+    /// ([`Self::type_line_indent`]), or the file has no next token: the
+    /// offside rule then closes that type before it. `false` outside a type
+    /// definition.
+    fn type_ends_before_next_token(&self) -> bool {
+        let Some(type_indent) = self.type_line_indent else {
+            return false;
+        };
+        let Some((_, span)) = self.next_non_trivia_raw_at_pos_with_span() else {
+            return true;
+        };
+        let line_start = self.source[..span.start].rfind('\n').map_or(0, |i| i + 1);
+        let starts_line = self.source[line_start..span.start]
+            .bytes()
+            .all(|b| b == b' ' || b == b'\t');
+        starts_line && span.start - line_start <= type_indent
     }
 
     /// Parse a get/set property's `with get() = … [and set v = …]` clause (phase
