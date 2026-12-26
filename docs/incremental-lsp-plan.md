@@ -404,6 +404,13 @@ after it sees it. Per platform:
   clock (NFS and SMB mounts with clock skew greater than `G`), and those that
   do not maintain `ctime`. A write there can be missed until its stamp moves
   for another reason. A watch event, which is a hint (below), still covers it.
+- **overlayfs** counts as Linux's others do, at an accepted risk: its stamps
+  are as good as those of the file system beneath, which a container cannot
+  ask about, and which can be a remote one.
+
+`Disk::mount_is_known` tells the mounts that are covered from the others, by a
+closed list per platform (`crates/lsp/src/observed/mounts.rs`). Nothing asks it
+yet.
 
 The existing on-disk caches accept a wider hole: they have no racy rule.
 
