@@ -501,19 +501,20 @@ fn item_definition_defines_project_reference_metadata(
 
 /// Metadata that is inert on a `<ProjectReference>` in MSBuild's P2P protocol
 /// *regardless of value* — verified against `Microsoft.Common.CurrentVersion.targets`
-/// (dotnet 8/10). Neither removes the target from the compile-time reference set
-/// (`_ResolvedProjectReferencePaths` is gated only on
-/// `ReferenceOutputAssembly=='true'`) nor redirects which build of the target is
-/// produced: `OutputItemType` merely *adds* the output to an extra item type
-/// (removing it from `ReferencePath` needs `ReferenceOutputAssembly=false` too),
-/// and `ReferenceSourceTarget` is the provenance marker the protocol itself
-/// stamps (`ProjectReference`). Kept deliberately small — an over-short list only
-/// costs precision (a genuinely-inert name declines conservatively), never
-/// soundness, whereas a too-long one could trust a redirected edge. `Private`
-/// (copy-local) is inert too but omitted on purpose: declining a blanket
-/// `<Private>` default is a cheap, rare under-resolution.
+/// (dotnet 8/10). `ReferenceSourceTarget` is the provenance marker the protocol
+/// itself stamps (`ProjectReference`): it neither adds to nor removes from the
+/// compile-time reference set, nor redirects which build of the target is
+/// produced. `OutputItemType` is not inert: the targets emit the output into
+/// the item type it names as well, and a `Reference` there reaches
+/// `ReferencePath` whatever `ReferenceOutputAssembly` says (probed, SDK
+/// 10.0.401), so a non-empty default of it flags the list like any other.
+/// Kept deliberately small — an over-short list only costs precision (a
+/// genuinely-inert name declines conservatively), never soundness, whereas a
+/// too-long one could trust a redirected edge. `Private` (copy-local) is inert
+/// too but omitted on purpose: declining a blanket `<Private>` default is a
+/// cheap, rare under-resolution.
 fn is_inert_project_reference_metadata(name: &str) -> bool {
-    const INERT: &[&str] = &["OutputItemType", "ReferenceSourceTarget"];
+    const INERT: &[&str] = &["ReferenceSourceTarget"];
     INERT.iter().any(|n| n.eq_ignore_ascii_case(name))
 }
 
@@ -1202,6 +1203,7 @@ fn walk_item_child_inner(node: Node<'_, '_>, kind: ItemKind, state: &mut State<'
             exclude_assets: resolve_string_metadata(node, state, "ExcludeAssets"),
             include_assets: resolve_string_metadata(node, state, "IncludeAssets"),
             private_assets: resolve_string_metadata(node, state, "PrivateAssets"),
+            output_item_type: resolve_string_metadata(node, state, "OutputItemType"),
             unmodelled_reference_metadata: project_reference_has_unmodelled_significant_metadata(
                 node, state,
             ),
@@ -1213,6 +1215,7 @@ fn walk_item_child_inner(node: Node<'_, '_>, kind: ItemKind, state: &mut State<'
             exclude_assets: ItemMetadataValue::ABSENT,
             include_assets: ItemMetadataValue::ABSENT,
             private_assets: ItemMetadataValue::ABSENT,
+            output_item_type: ItemMetadataValue::ABSENT,
             unmodelled_reference_metadata: false,
             #[cfg(any(test, feature = "test-support"))]
             row: None,
@@ -1259,6 +1262,7 @@ struct ItemMetadata {
     exclude_assets: ItemMetadataValue,
     include_assets: ItemMetadataValue,
     private_assets: ItemMetadataValue,
+    output_item_type: ItemMetadataValue,
     unmodelled_reference_metadata: bool,
     /// Every metadatum a `<ProjectReference>` declares, as an item table reads
     /// it, for the reference's row (`OrderedResolvedItem::row`). `None` on a
@@ -4396,6 +4400,7 @@ fn route_item_through_resolver(
                 exclude_assets: metadata.exclude_assets.clone(),
                 include_assets: metadata.include_assets.clone(),
                 private_assets: metadata.private_assets.clone(),
+                output_item_type: metadata.output_item_type.clone(),
                 unmodelled_reference_metadata: metadata.unmodelled_reference_metadata,
                 span: span.clone(),
             },
@@ -4478,6 +4483,7 @@ fn push_include_entry(
             exclude_assets: metadata.exclude_assets.clone(),
             include_assets: metadata.include_assets.clone(),
             private_assets: metadata.private_assets.clone(),
+            output_item_type: metadata.output_item_type.clone(),
             unmodelled_reference_metadata: metadata.unmodelled_reference_metadata,
             span,
         },
