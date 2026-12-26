@@ -1,4 +1,45 @@
-# Report: #1189d, the entry's `DisableTransitiveProjectReferences` bounds what its references contribute
+# Report: #1189d, round 2 (first review's two points)
+
+- **Commit:** `1e4a030` on `claude/disable-transitive-references-1189d`, one commit on `ffdd24c`. It started from your `ef2e988` (the same tree as my `f58d900`) and keeps its two credit lines.
+- **Both points are done.** Point 2 makes the covering set take about 100 s here, not near a minute; see below.
+
+## Point 1: the policy is read once per evaluation
+
+`ProjectEvaluation::inexact_references` and the explainer in `deferrals` each read `edge_owner` once and pass it to every reference. Before, each reference read it again, and each read scans the tables of properties that targets write. `edges_of` already read it once.
+
+A test-only counter (`EDGE_OWNER_READS`) holds this. `the_transitive_policy_is_read_once_per_project` reports one reference and then 500, and the policy is read equally often (5 times) for both. With the per-reference reading put back, the 500 cost 1003 reads, and the test fails.
+
+## Point 2: a pair counts only where it can be seen
+
+`row_shows(row, i, j)`: a row whose edge the walk reaches shows every pair. A row one step in, under a `DisableTransitiveProjectReferences` that compares `true` (`true`, `on`), is one the walk stops at `Mid` for. It shows only the pair of its position and that policy, since the reference's own settings are never read.
+
+- `pairwise_cover(sizes, shows)` chooses rows greedily by that rule.
+- `covers_every_pair(sizes, rows, shows)` checks exactly that: every pair is in some row that shows it.
+- `a_cover_blind_to_reach_misses_a_pair_it_could_show` checks the rule bites: the cover chosen as though every row showed everything passes the blind check and fails `row_shows`. That is the `IncludeAssets=";"` case you found, among others.
+
+**The new cover:** **62 rows** (60 before), plus the restore-only cells, **70 cells: 34 exact, none wrong**.
+
+**The time: 102 s here** (the cover was already near that size before this point). Most of it is the eight entry builds: one for each placement (edge position × the four policy values), each with its own restore, evaluation and compile, after the 30-odd F# projects the cells name.
+- **Keeping 1189c's 60-row set and adding a small second one** for the policy against each other setting would not cut the builds: every policy value still needs its own entry for each position.
+- **Building the entries in parallel would**, but they share the referenced projects' outputs. I would not risk a flaky test for it without your word.
+- **Fewer policy values would also cut it**, but you asked for all four.
+
+## Commands run (round 2)
+
+All under `nix develop`, tests under `setpriv --bounding-set=-dac_override,-dac_read_search`.
+
+1. `git fetch origin refs/reviews/claude/disable-transitive-references-1189d/1`; `ef2e988`'s tree equals `f58d900`'s; `git checkout -B … ef2e988`.
+2. Point 1: `cargo test -p borzoi --lib -- project_deferral`: 48 passed. Mutation (per-reference reading): the new test fails with 1003 reads against 5.
+3. Point 2: `edge_grid_pairs_match_msbuild` and the reach check passed. The covering set gave 62 rows, 70 cells, 34 exact, 102 s.
+4. The gate on the final commit:
+   - `cargo fmt --check`, workspace clippy and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi`: clean.
+   - `cargo test -p borzoi`: 1193 unit (2 ignored), 776 integration (29 ignored), all passed, the covering set and the reach check among them.
+   - `bash tools/ci/corpus-sweeps.sh lsp`: every step passed.
+   - The full grid was not rerun: its runner is unchanged in this round.
+
+---
+
+# Round 1: the entry's `DisableTransitiveProjectReferences` bounds what its references contribute
 
 - **Commit:** `f58d900` on `claude/disable-transitive-references-1189d`, one commit on 1189c's PR head `ffdd24c` (WoofWare/borzoi#2159).
 - **What it is:** the policy axis taken out of 1189c, back on top of it with the target-write fix. Its answers may differ from `main`'s, since only the build reads the property. The three things you asked to keep are below.
