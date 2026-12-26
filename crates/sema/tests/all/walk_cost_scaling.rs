@@ -26,7 +26,8 @@
 //! The shapes are [`SHAPES`], every repetition form of the grammar, and
 //! [`FLAT_FORMS`]: repeats that real files make long — bindings that use
 //! earlier ones, statements, types, opens — which the grammar's table holds
-//! only in a form that binds or uses nothing.
+//! only in a form that binds or uses nothing. One source more repeats two
+//! things, one after the other ([`lets_before_damage`]).
 //!
 //! The measure is the instructions each walk retires
 //! ([`process_instructions`]). The count moves by a few percent between runs,
@@ -489,8 +490,16 @@ fn indented_count(shape: &'static Shape, n: usize) -> usize {
     (n / 4).min(tallest / FACTOR)
 }
 
+/// `n` declarations, as `lets` has them, and then four times as many that the
+/// parser recovers from. A walk that asks at each of the first what the parser
+/// recovered from is quadratic if it reads the whole list of it there.
+fn lets_before_damage(lets: &'static Shape, n: usize) -> String {
+    source(lets, n) + &"let ) = 0\n".repeat(4 * n)
+}
+
 /// Every flat repetition form's pair, at `n` and [`FACTOR`]` * n` repeats
-/// (`BORZOI_SCALING_N` overrides `n`), measured. Run in [`COST_CHILD`].
+/// (`BORZOI_SCALING_N` overrides `n`), and that of [`lets_before_damage`],
+/// measured. Run in [`COST_CHILD`].
 fn flat_pairs() -> Vec<Measured> {
     let n = std::env::var("BORZOI_SCALING_N")
         .ok()
@@ -522,6 +531,25 @@ fn flat_pairs() -> Vec<Measured> {
             &source(shape, n),
             &source(shape, FACTOR * n),
         ));
+    }
+    let lets = FLAT_FORMS
+        .iter()
+        .find(|shape| shape.name == "distinct_lets")
+        .expect("a form of declarations");
+    if selected(lets.name) {
+        let [short, long] = [n, FACTOR * n].map(|n| lets_before_damage(lets, n));
+        // Of resolution alone: inference does read the whole list each time.
+        let (short, long) = on_case_stack(|| {
+            let work = |src: &str| walk_work(lets.kind, src, false);
+            (work(&short), work(&long))
+        });
+        measured.push(Measured {
+            label: "lets_before_damage".to_string(),
+            shape: lets.name.to_string(),
+            sizes: format!("{n} -> {} repeats", FACTOR * n),
+            short,
+            long,
+        });
     }
     measured
 }

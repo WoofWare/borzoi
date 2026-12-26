@@ -620,15 +620,12 @@ impl<'a> Resolver<'a> {
         let mut owns_path = true;
         while i < n {
             let src = &segments[i - base];
-            // A union **case** ending the path is a case reference, not a
-            // nested-type descent: FCS reports it over the whole long
-            // identifier, and a field-carrying case's nested carrier — which the
-            // descent below would otherwise take, recording at the segment — is
-            // that same case's compiled form. Terminal-only, so a deeper path
-            // through the carrier (`U.Case.Item`) still descends.
-            if i + 1 == n
-                && let Some(case) = self.union_case_tail(parent, &names[i])
-            {
+            // A union **case** is what FCS looks for first in a union
+            // (`ResolveLongIdentInTypePrim`), and what follows is member access
+            // on it (`Option.None.IsSome`): not on its getter, nor on a
+            // field-carrying case's nested carrier, which are that same case's
+            // compiled forms. FCS reports it over the path up to it.
+            if let Some(case) = self.union_case_tail(parent, &names[i]) {
                 let whole = TextRange::new(segments[0].fcs_range().start(), src.fcs_range().end());
                 recs.push((whole, case));
                 i += 1;
@@ -1194,6 +1191,16 @@ impl<'a> Resolver<'a> {
             }
         }
         match fallback {
+            // Past an opened project module only a reading of the whole path
+            // commits ([`super::opened_modules`]): a partial one names what FCS
+            // reads only where nothing else in scope has the first name, and
+            // FCS looks among union cases and exceptions after types.
+            Some((_, tier)) if self.scope.opacity.enumerable_project_module_open() => {
+                TieredResolution::ShadowDeferred(DeclineSite {
+                    cause: DeclineCause::OpaqueOpen,
+                    tier,
+                })
+            }
             Some((payload, tier)) => TieredResolution::Resolved { payload, tier },
             None => TieredResolution::NoMatch,
         }

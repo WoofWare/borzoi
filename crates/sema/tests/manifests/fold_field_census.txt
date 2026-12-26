@@ -2,6 +2,7 @@
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all fold_field_census:: -- --ignored
 Contributions	killed by resolve_incremental_diff, resolve_incremental_diff[attribute_abbreviation_retargeted_to_struct]
+Damaged	killed by resolve_incremental_diff[an_opened_module_gains_a_stray_token], infer_incremental_diff[an_opened_module_gains_a_stray_token]
 DeclaresCoreAttributeAlias	killed by infer_incremental_diff
 ExportIndices	killed by resolve_incremental_diff, infer_incremental_diff
 ExtensionNames	killed by resolve_incremental_diff, resolve_incremental_diff[signature_only_extension_swapped_with_a_label], infer_incremental_diff[signature_only_extension_swapped_with_a_label]

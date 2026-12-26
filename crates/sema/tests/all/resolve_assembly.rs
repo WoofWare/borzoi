@@ -10,6 +10,7 @@
 //! shapes against FCS.
 
 use crate::common::ensure_assembly_fixture_built;
+use crate::common::resolve_clean_project as resolve_project;
 use borzoi_assembly::{
     AbbreviationTarget, Access, Augmentation, Ecma335Assembly, EcmaView, Entity, EntityKind,
     Member, ModuleValue, SkippedMember, UnionCase, UnionCases,
@@ -21,7 +22,6 @@ use borzoi_sema::test_support::missing::{Gap, lacking};
 use borzoi_sema::{
     AbbreviationVisibility, AssemblyEnv, AssemblyProjectionInput, DeclineCause, EntityHandle,
     ProjectItems, Resolution, ResolvedFile, SemanticClass, SyntaxRecovery, resolve_file,
-    resolve_project,
 };
 use std::path::PathBuf;
 
@@ -2745,6 +2745,60 @@ fn a_contested_root_that_supplies_the_tail_still_defers_over_a_lower_open() {
              the lower open — FCS binds a `High.Color`, so this is a wrong target"
         ),
         other => panic!("expected the contested rooting to defer, got {other:?}"),
+    }
+}
+
+/// `A.B` and `N.A.B` may each name a class nested in a class `N.A`, of one
+/// library, and one in a namespace `N.A`, of another. FCS looks a type path's
+/// first name up among types before namespaces, so `A.B` is the nested class
+/// whichever library is referenced first; within `N`, reached by its own name,
+/// the later reference's wins (fcs-dump, with two C# libraries in both orders).
+/// The walk holds neither order. So past an opened project module (#1981) it
+/// answers where one library is there, and declines where both are.
+#[test]
+fn a_type_path_two_libraries_may_hold_declines_past_a_project_module() {
+    let class = fixture_entities()
+        .into_iter()
+        .find(|e| {
+            e.namespace == ["Demo"]
+                && e.kind == EntityKind::Class
+                && e.generic_parameters.is_empty()
+        })
+        .expect("an arity-0 Demo class");
+    let named = |namespace: &[&str], name: &str| {
+        let mut e = class.clone();
+        e.namespace = namespace.iter().map(|s| (*s).to_string()).collect();
+        e.name = name.to_string();
+        e.nested_types = vec![];
+        e
+    };
+    let mut outer = named(&["N"], "A");
+    outer.nested_types = vec![named(&[], "B")];
+    let mut namespaced = named(&["N", "A"], "B");
+    namespaced.assembly.name = "OtherLib".to_string();
+
+    let answer = |entities: Vec<Entity>, path: &str| {
+        let env = AssemblyEnv::from_entities(entities);
+        let probe = format!("module M\nopen N\nopen Lib\nlet f (x : {path}) = x\n");
+        let proj = resolve_project(
+            &[impl_file("module Lib\nlet other = 1\n"), impl_file(&probe)],
+            &env,
+        );
+        match proj.file(1).resolution_at(at(&probe, "B")) {
+            Some(Resolution::Entity(b)) => Some(env.entity(b).assembly.name.clone()),
+            _ => None,
+        }
+    };
+    let names = [&outer, &namespaced].map(|e| Some(e.assembly.name.clone()));
+    for path in ["A.B", "N.A.B"] {
+        assert_eq!(answer(vec![outer.clone()], path), names[0], "{path}");
+        assert_eq!(answer(vec![namespaced.clone()], path), names[1], "{path}");
+        for both in [
+            vec![outer.clone(), namespaced.clone()],
+            vec![namespaced.clone(), outer.clone()],
+        ] {
+            assert_eq!(answer(both, path), None, "{path} over both");
+        }
     }
 }
 

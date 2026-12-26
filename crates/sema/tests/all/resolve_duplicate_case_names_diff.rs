@@ -22,6 +22,7 @@
 //! differential by agreement), and which of them we must commit to, so the
 //! grid cannot pass by declining everything.
 
+use crate::common::resolve_clean_project as resolve_project;
 use crate::common::{
     ensure_case_pattern_autoopen_fixture_built, fixture_file, fixture_tree, fsharp_core_bytes,
     fsharp_core_env, invoke_fcs_dump_project, invoke_fcs_dump_project_with_refs,
@@ -32,7 +33,7 @@ use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
-use borzoi_sema::{AssemblyEnv, Resolution, resolve_project, resolve_project_files};
+use borzoi_sema::{AssemblyEnv, Resolution, resolve_project_files};
 
 fn impl_file(src: &str) -> ImplFile {
     let p = parse(src);

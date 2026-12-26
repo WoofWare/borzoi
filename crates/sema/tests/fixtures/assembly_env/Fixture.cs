@@ -391,3 +391,22 @@ namespace ExtColl
         public static long Substring(this string s, double factor) => (long)(s.Length * factor);
     }
 }
+
+// Two classes of one name, one of which protects what the other shows
+// (tests/all/opened_module_contest_grid.rs). F# has no protected members of its
+// own to put in that grid's library.
+namespace Guarded.Shown
+{
+    public class Hd
+    {
+        public static int Lf = 1;
+    }
+}
+
+namespace Guarded.Kept
+{
+    public class Hd
+    {
+        protected static int Lf = 1;
+    }
+}

@@ -19,7 +19,9 @@
 //!   fragments, modules, types, abbreviations, exceptions and measures, at
 //!   every accessibility. Abbreviations exist only here. The same
 //!   differential holds the layer to FCS's view of the assembly
-//!   (`FSharpAssembly.Contents`), which reads the same pickle.
+//!   (`FSharpAssembly.Contents`), which reads the same pickle, but for a
+//!   union's hidden cases: `opened_module_contest_grid` holds those to what a
+//!   project that references the assembly reads.
 //!
 //! A pickle that exists but cannot be read gives [`PickleLayer::Unreadable`],
 //! never an empty layer.
@@ -44,7 +46,7 @@ use crate::ImportError;
 use crate::ecma335_assembly::MAX_NESTING_DEPTH;
 use crate::fsharp_pickle::model::{
     IsType, PickledAttribute, PickledCcu, PickledEntity, PickledExnRepr, PickledMemberKind,
-    PickledTcRef, TyparKind,
+    PickledTcRef, PickledTyconRepr, TyparKind,
 };
 use crate::reader::{Accessibility, Image, TypeDefId};
 
@@ -170,6 +172,9 @@ pub struct PickledEntityRow {
     pub public: bool,
     pub auto_open: bool,
     pub extension: bool,
+    /// The names of its union cases that are not public, which
+    /// [`UnionCases::Known`](crate::UnionCases::Known) leaves out.
+    pub hidden_cases: Vec<String>,
 }
 
 const AUTO_OPEN: [&str; 4] = ["Microsoft", "FSharp", "Core", "AutoOpenAttribute"];
@@ -565,9 +570,24 @@ pub fn pickled_rows(
             public: entity.access.is_empty(),
             auto_open: carries(&entity.attribs, &AUTO_OPEN),
             extension: carries(&entity.attribs, &EXTENSION),
+            hidden_cases: hidden_cases(entity),
         })
         .collect();
     Ok((entities, extensions))
+}
+
+/// [`PickledEntityRow::hidden_cases`].
+fn hidden_cases(entity: &PickledEntity) -> Vec<String> {
+    let cases = match &entity.repr {
+        PickledTyconRepr::Union(cases) => cases,
+        PickledTyconRepr::UnionWithStaticFields { cases, .. } => cases,
+        _ => return Vec::new(),
+    };
+    cases
+        .iter()
+        .filter(|case| !case.access.is_empty())
+        .map(|case| case.ident.name.clone())
+        .collect()
 }
 
 /// FCS's `EntityFlags.IsModuleOrNamespace` bit.

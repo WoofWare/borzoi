@@ -383,6 +383,7 @@ fn entity_in(namespace: &[&str]) -> (PickledEntityRow, FcsEntity) {
         public: true,
         auto_open: false,
         extension: false,
+        hidden_cases: Vec::new(),
     };
     let theirs = FcsEntity {
         namespace,

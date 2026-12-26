@@ -153,6 +153,7 @@ impl Output {
             root,
             module_opens,
             namespace_opens,
+            pattern_values,
         } = contributions;
         let (declaration_defs, local_defs) = defs.into_spaces();
         // A surface walk's file lends only its surface, so no request looks
@@ -175,6 +176,7 @@ impl Output {
                 contributions: FileContributions {
                     root,
                     extension_statics: prescan.extension_statics,
+                    pattern_values,
                     module_opens,
                     namespace_opens,
                     custom_operations: prescan.custom_operations,

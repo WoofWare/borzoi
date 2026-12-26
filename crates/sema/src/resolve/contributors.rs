@@ -97,6 +97,13 @@ pub(super) struct FileContributions {
     /// whatever `T`: an `open type` brings the extension members in scope for
     /// the type it opens, and which type that is the name does not prove.
     pub(super) extension_statics: BTreeSet<String>,
+    /// Every capitalised name in a pattern of a module's own `let`
+    /// (`let Version, name = …`) that no scope entry holds. F# reads one as a
+    /// constructor where a case of the name is in scope, and binds it as a value
+    /// where none is, which the walk cannot always tell. Only a lookup past an
+    /// opened module asks for these ([`super::opened_modules`]): any other answers
+    /// a use of one with whatever else has the name (#2191).
+    pub(super) pattern_values: BTreeSet<String>,
     /// For a project module, what an `open` of it adds that the open's fold
     /// ([`Resolver::open_project_namespace_values`]) does not model: its
     /// `extern`s and constructible types, the `[<AutoOpen>]` children whose
@@ -131,6 +138,8 @@ pub(super) struct OpenContributions {
     pub(super) module_opens: Vec<(Vec<String>, Contribution)>,
     /// See [`FileContributions::namespace_opens`].
     pub(super) namespace_opens: Vec<(Vec<String>, Contribution)>,
+    /// See [`FileContributions::pattern_values`].
+    pub(super) pattern_values: BTreeSet<String>,
 }
 
 /// Every name anything declared in `node` can bear: each identifier written

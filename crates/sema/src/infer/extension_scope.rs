@@ -465,6 +465,7 @@ mod tests {
                         public: true,
                         auto_open: false,
                         extension: false,
+                        hidden_cases: Vec::new(),
                     });
                 }
                 for k in 1..=row.enclosing.len() {
@@ -477,6 +478,7 @@ mod tests {
                         public: true,
                         auto_open: false,
                         extension: false,
+                        hidden_cases: Vec::new(),
                     });
                 }
             }

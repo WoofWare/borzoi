@@ -34,13 +34,13 @@
 
 use std::path::Path;
 
+use crate::common::resolve_clean_project as resolve_project;
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{
     AssemblyEnv, DefKind, ProjectItems, Resolution, ResolvedFile, SyntaxRecovery, resolve_file,
-    resolve_project,
 };
 
 /// The parse-recovery record for `src` — the counterpart to the tree-only

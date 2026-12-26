@@ -14,6 +14,7 @@ use crate::names::{Name, NameKey, NameTable, PathId, PathKey};
 #[cfg(feature = "test-support")]
 use crate::names::{rekey_name, rekey_path};
 
+use super::holders::InternalNames;
 use super::{EntityHandle, OpenFoldSurface};
 
 /// The top-level entities declared directly in one exact namespace, indexed
@@ -34,6 +35,9 @@ pub(super) struct NamespaceTypes {
     /// namespace. Every `mark_*` mutator resets it
     /// (`AssemblyEnv::invalidate_fold_surfaces`).
     pub(super) fold_surfaces: OnceLock<Vec<OpenFoldSurface>>,
+    /// Memo for `AssemblyEnv::internal_names` of this namespace, reset with
+    /// the other.
+    internal_names: OnceLock<InternalNames>,
 }
 
 /// Every top-level entity at one exact `(namespace, source name)`. `all` is
@@ -166,10 +170,20 @@ impl TypeIndex {
         self.namespace(namespace).map(|types| &types.fold_surfaces)
     }
 
-    /// Drop every namespace's memoised fold surfaces.
-    pub(super) fn reset_fold_memos(&mut self) {
+    /// `namespace`'s memo of its internal names, `None` when it holds no
+    /// type.
+    pub(super) fn internal_names_memo(
+        &self,
+        namespace: PathKey<'_>,
+    ) -> Option<&OnceLock<InternalNames>> {
+        self.namespace(namespace).map(|types| &types.internal_names)
+    }
+
+    /// Drop every namespace's memos.
+    pub(super) fn reset_memos(&mut self) {
         for types in self.namespaces.values_mut() {
             types.fold_surfaces = OnceLock::new();
+            types.internal_names = OnceLock::new();
         }
     }
 
@@ -187,6 +201,7 @@ impl TypeIndex {
                         by_source_name: rekey_names(from, to, &types.by_source_name),
                         by_il_or_source_name: rekey_names(from, to, &types.by_il_or_source_name),
                         fold_surfaces: OnceLock::new(),
+                        internal_names: OnceLock::new(),
                     },
                 )
             })

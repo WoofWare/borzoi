@@ -1511,6 +1511,7 @@ impl<'a> Resolver<'a> {
     pub(super) fn bare_constructor_unshadowed(&self, name: &str) -> bool {
         !(self.prescan.own_binder_simple_names.contains(name)
             || self.head_entry_staled(name)
+            || self.an_unlisted_name_may_take(name)
             // Every assembly-side surface F# makes bare-visible without an
             // explicit `open` — auto-opened module values, contested contributor
             // surfaces, global union cases — lands in no value frame, so the

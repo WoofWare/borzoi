@@ -31,12 +31,14 @@ use crate::resolve::{ActivePatternShape, DeclineCause};
 use crate::ty::TyTable;
 
 pub(crate) mod existence;
+mod holders;
 mod il_types;
 mod type_index;
 
 pub use existence::ExistenceInput;
 use existence::ExistenceSet;
 
+pub(crate) use holders::{Holder, Holding};
 pub use il_types::IlTypeDefinition;
 use type_index::TypeIndex;
 
@@ -1178,6 +1180,9 @@ pub struct AssemblyEnv {
     /// Lazily-built [`Self::implicit_union_cases`]. A property of the closure,
     /// like [`Self::bare_value_index`], and invalidated with it.
     implicit_union_cases: std::sync::OnceLock<Vec<ImplicitUnionCase>>,
+    /// Lazily-built, for [`Self::manifest_auto_opens_may_lend`], and reset with
+    /// the namespaces' memos ([`Self::invalidate_fold_surfaces`]).
+    manifest_internal_names: std::sync::OnceLock<crate::hash::HashSet<String>>,
     /// Lazily-built [`Self::implicit_seed`]. It reads the env's marks
     /// through [`Self::open_static_entries`], so every `mark_*` mutator
     /// resets it ([`Self::invalidate_fold_surfaces`]).
@@ -5518,14 +5523,16 @@ impl AssemblyEnv {
         self.slot_attribute_alias = std::sync::OnceLock::new();
     }
 
-    /// Drop every namespace's memoised [`Self::open_namespace_fold_surfaces`].
+    /// Drop every namespace's memoised [`Self::open_namespace_fold_surfaces`],
+    /// and the names of what is not public in it.
     ///
     /// Called by every `mark_*` mutator. The fold reads none of what they mark
     /// today, but it is built from helpers shared with code that does, and a
     /// stale surface would be a wrong answer where a rebuild costs one fold per
     /// namespace queried again.
     fn invalidate_fold_surfaces(&mut self) {
-        self.types_by_namespace.reset_fold_memos();
+        self.types_by_namespace.reset_memos();
+        self.manifest_internal_names = std::sync::OnceLock::new();
         self.implicit_seed = std::sync::OnceLock::new();
     }
 
@@ -8308,13 +8315,7 @@ fn member_access(member: &Member) -> Access {
 
 /// Whether a member is `public` — required for a cross-assembly reference.
 fn member_is_public(member: &Member) -> bool {
-    let access = match member {
-        Member::Method(m) => m.access,
-        Member::Field(f) => f.access,
-        Member::Property(p) => p.access,
-        Member::Event(e) => e.access,
-    };
-    access == Access::Public
+    member_access(member) == Access::Public
 }
 
 /// Whether a base-type [`TypeRef`] names `System.Object` — the universal root at

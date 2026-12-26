@@ -57,6 +57,8 @@ struct Child {
 pub struct ExistenceSet {
     /// Every prefix of every namespace and of every entity's path.
     prefixes: HashSet<Vec<String>>,
+    /// Every prefix of every namespace alone.
+    namespaces: HashSet<Vec<String>>,
     /// Every entity's path (namespace, enclosing entities, name).
     entities: HashSet<Vec<String>>,
     /// The entities directly inside each namespace or entity path.
@@ -66,6 +68,12 @@ pub struct ExistenceSet {
     /// namespace and each enclosing module's path. Each brings its target's
     /// extensions wherever the container is opened.
     abbreviation_lenders: HashSet<Vec<String>>,
+    /// The abbreviations that are not public, by what they are directly in. There
+    /// is nothing of them in the metadata.
+    internal_abbreviations: LeftOut,
+    /// The union cases that are not public, by what F# reads them from: their
+    /// union, and the namespace or the module that is directly in.
+    hidden_cases: LeftOut,
     /// Every assembly-level `[<assembly: AutoOpen("…")>]` path, whatever it
     /// names and whether or not name resolution opens it (a namespace another
     /// assembly also declares is contested, and not opened there): each is a
@@ -79,6 +87,35 @@ pub struct ExistenceSet {
     synthetic: bool,
     /// Some assembly's declarations are unknown.
     unknowable: bool,
+}
+
+/// Names of what is not public and the projection leaves out, by the paths of
+/// what holds them. Both are canonical.
+#[derive(Debug, Clone, Default)]
+struct LeftOut {
+    names: HashSet<String>,
+    by_holder: HashMap<Vec<String>, HashSet<String>>,
+}
+
+impl LeftOut {
+    fn add(&mut self, name: &str, holder: &[String]) {
+        self.names.insert(name.to_string());
+        let held = self.by_holder.entry(holder.to_vec()).or_default();
+        held.insert(name.to_string());
+    }
+
+    fn held_by(&self, holder: &[String]) -> Option<&HashSet<String>> {
+        self.by_holder.get(&canonical_path(holder))
+    }
+
+    fn holds(&self, name: &str, holder: impl FnOnce() -> Vec<String>) -> bool {
+        let name = canonical(name);
+        // Most names are in nothing, and a path costs more to make.
+        self.names.contains(name)
+            && self
+                .held_by(&holder())
+                .is_some_and(|held| held.contains(name))
+    }
 }
 
 /// Where one possible extension is declared.
@@ -97,16 +134,16 @@ struct ExtensionSite {
 const ACCESSOR_PREFIXES: [&str; 4] = ["get_", "set_", "add_", "remove_"];
 
 /// `name` in the set's canonical spelling.
-fn canonical(name: &str) -> String {
+pub(super) fn canonical(name: &str) -> &str {
     let bare = name.split('`').next().unwrap_or(name);
     match bare.strip_suffix("Module") {
-        Some(stem) if !stem.is_empty() => stem.to_string(),
-        _ => bare.to_string(),
+        Some(stem) if !stem.is_empty() => stem,
+        _ => bare,
     }
 }
 
 fn canonical_path(path: &[String]) -> Vec<String> {
-    path.iter().map(|s| canonical(s)).collect()
+    path.iter().map(|s| canonical(s).to_string()).collect()
 }
 
 impl ExistenceSet {
@@ -119,6 +156,7 @@ impl ExistenceSet {
                 self.synthetic = true;
                 for root in roots {
                     let namespace = canonical_path(&root.namespace);
+                    self.add_namespace(&namespace);
                     self.add_entity(&namespace, &namespace, root);
                 }
             }
@@ -143,6 +181,15 @@ impl ExistenceSet {
         &self.auto_open_bases
     }
 
+    fn add_namespace(&mut self, namespace: &[String]) {
+        // Longest first, as in [`Self::add_path`].
+        for k in (0..=namespace.len()).rev() {
+            if !self.namespaces.insert(namespace[..k].to_vec()) {
+                break;
+            }
+        }
+    }
+
     fn add_path(&mut self, path: Vec<String>, child: Option<Child>) {
         // Longest first: every prefix of a held path is held, so the first
         // one already present ends the walk, and a wide tree costs one insert
@@ -163,7 +210,7 @@ impl ExistenceSet {
         for row in &index.extensions {
             let namespace = canonical_path(&row.namespace);
             let mut container = namespace.clone();
-            container.extend(row.enclosing.iter().map(|s| canonical(s)));
+            container.extend(row.enclosing.iter().map(|s| canonical(s).to_string()));
             for name in &row.names {
                 self.extensions
                     .entry(name.clone())
@@ -177,8 +224,9 @@ impl ExistenceSet {
         }
         for row in &index.il {
             let mut path = canonical_path(&row.namespace);
-            path.extend(row.enclosing.iter().map(|s| canonical(s)));
-            let name = canonical(&row.name);
+            self.add_namespace(&path);
+            path.extend(row.enclosing.iter().map(|s| canonical(s).to_string()));
+            let name = canonical(&row.name).to_string();
             path.push(name.clone());
             let child = Child {
                 name,
@@ -195,27 +243,36 @@ impl ExistenceSet {
                     let namespace = canonical_path(&row.namespace);
                     if row.kind == PickledEntityKind::Namespace {
                         let mut path = namespace;
-                        path.push(canonical(&row.logical_name));
+                        path.push(canonical(&row.logical_name).to_string());
+                        self.add_namespace(&path);
                         self.add_path(path, None);
                         continue;
                     }
+                    self.add_namespace(&namespace);
                     let abbreviation = row.kind == PickledEntityKind::Abbreviation;
                     let mut parent = namespace;
                     let namespace_len = parent.len();
-                    parent.extend(row.enclosing.iter().map(|s| canonical(s)));
+                    parent.extend(row.enclosing.iter().map(|s| canonical(s).to_string()));
                     if abbreviation && (row.extension || row.auto_open) {
                         for k in namespace_len..=parent.len() {
                             self.abbreviation_lenders.insert(parent[..k].to_vec());
                         }
                     }
-                    let mut spellings = vec![canonical(&row.logical_name)];
-                    let compiled = canonical(&row.compiled_name);
+                    let mut spellings = vec![canonical(&row.logical_name).to_string()];
+                    let compiled = canonical(&row.compiled_name).to_string();
                     if !spellings.contains(&compiled) {
                         spellings.push(compiled);
                     }
                     for name in spellings {
                         let mut path = parent.clone();
                         path.push(name.clone());
+                        if abbreviation && !row.public {
+                            self.internal_abbreviations.add(&name, &parent);
+                        }
+                        for case in row.hidden_cases.iter().map(|case| canonical(case)) {
+                            self.hidden_cases.add(case, &parent);
+                            self.hidden_cases.add(case, &path);
+                        }
                         let child = Child {
                             name,
                             lends_children: row.auto_open && !abbreviation,
@@ -239,9 +296,9 @@ impl ExistenceSet {
         }
         // One walk per distinct spelling: a module's metadata and source
         // names (`MModule`, `M`) are one canonical name.
-        let mut spellings = vec![canonical(&entity.name)];
+        let mut spellings = vec![canonical(&entity.name).to_string()];
         if let Some(source) = &entity.source_name {
-            let source = canonical(source);
+            let source = canonical(source).to_string();
             if !spellings.contains(&source) {
                 spellings.push(source);
             }
@@ -273,6 +330,43 @@ impl ExistenceSet {
     pub(crate) fn names_namespaces_only(&self, path: &[String]) -> bool {
         let path = canonical_path(path);
         !self.unknowable && (1..=path.len()).all(|k| !self.entities.contains(&path[..k]))
+    }
+
+    /// Whether `path` may be a namespace that some assembly declares something
+    /// in, or below, at any accessibility.
+    pub(crate) fn may_name_a_namespace(&self, path: &[String]) -> bool {
+        self.unknowable || self.namespaces.contains(&canonical_path(path))
+    }
+
+    /// The names of the abbreviations and of the union cases that are not public
+    /// and that the namespace or the module `path` holds, as far as the
+    /// assemblies' declarations are known.
+    pub(crate) fn left_out_of(&self, path: &[String]) -> impl Iterator<Item = &String> {
+        [&self.internal_abbreviations, &self.hidden_cases]
+            .into_iter()
+            .filter_map(|left_out| left_out.held_by(path))
+            .flatten()
+    }
+
+    /// Whether an abbreviation called `name` that is not public may be directly in
+    /// the namespace or the module `path` names.
+    pub(crate) fn may_hold_an_internal_abbreviation(
+        &self,
+        name: &str,
+        path: impl FnOnce() -> Vec<String>,
+    ) -> bool {
+        self.unknowable || self.internal_abbreviations.holds(name, path)
+    }
+
+    /// Whether F# may read a union case called `name` that is not public from the
+    /// union, the module or the namespace `path` names. It reads one whoever asks,
+    /// and then says that it is not accessible.
+    pub(crate) fn may_hold_a_hidden_case(
+        &self,
+        name: &str,
+        path: impl FnOnce() -> Vec<String>,
+    ) -> bool {
+        self.unknowable || self.hidden_cases.holds(name, path)
     }
 
     /// Whether opening `path` may lend `name` as a short name through an
@@ -422,6 +516,7 @@ mod tests {
             public: false,
             auto_open: false,
             extension: false,
+            hidden_cases: Vec::new(),
         }
     }
 
