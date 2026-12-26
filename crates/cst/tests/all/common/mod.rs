@@ -1388,6 +1388,21 @@ pub fn assert_asts_match_projecting(source: &str) -> normalised_ast::NormalisedR
     rust
 }
 
+/// [`assert_asts_match`] with FCS parsing as it does under `--compiling-fslib`,
+/// for the inline IL that FSharp.Core alone may write. One process a call.
+pub fn assert_asts_match_compiling_fslib(source: &str) {
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let mut cmd = fcs_dump_command("ast");
+    cmd.arg(tmp.path()).env("BORZOI_FCS_COMPILING_FSLIB", "1");
+    let out = BoundedCommand::new(cmd).run_ok(format_args!("fcs-dump ast (compiling-fslib)"));
+    let json = String::from_utf8(out.stdout).expect("fcs-dump stdout is UTF-8");
+    assert!(
+        assert_verdicts_match_on(source, &json, &parse(source)),
+        "expected FCS to parse cleanly for {source:?}"
+    );
+}
+
 /// Assert our parser and FCS reach the same **verdict** on `source` (both clean
 /// or both erroring) and, when both are clean, the same normalised AST.
 ///

@@ -924,6 +924,16 @@ let private withLangVersion (opts: FSharpParsingOptions) : FSharpParsingOptions 
     | None -> opts
     | Some v -> { opts with LangVersionText = v }
 
+/// Parse as the compiler does under `--compiling-fslib` when
+/// `BORZOI_FCS_COMPILING_FSLIB` is `1`: FCS's lex filter then leaves the
+/// brackets around a `type` keyword open (`LexFilter.fs`'s
+/// `insertComingSoonTokens`), for the inline IL that FSharp.Core alone writes
+/// (`(# "unbox.any !0" type ('T) x : 'T #)`).
+let private withCompilingFSharpCore (opts: FSharpParsingOptions) : FSharpParsingOptions =
+    match Option.ofObj (Environment.GetEnvironmentVariable "BORZOI_FCS_COMPILING_FSLIB") with
+    | Some "1" -> { opts with CompilingFSharpCore = true }
+    | _ -> opts
+
 let private dumpAst (absolute: string) (defines: string list) =
     let text = readRegularText absolute
     let sourceText = SourceText.ofString text
@@ -943,6 +953,7 @@ let private dumpAst (absolute: string) (defines: string list) =
         { parsingOptions0 with
             ConditionalDefines = defines }
         |> withLangVersion
+        |> withCompilingFSharpCore
 
     let parseResults =
         checker.ParseFile(absolute, sourceText, parsingOptions, userOpName = "fcs-dump")
@@ -1014,7 +1025,10 @@ let private dumpAstBatchCore () =
                     // (Forcing a symbol here would instead desync `.fsx` from the
                     // single-file dump.)
                     let parsingOptions =
-                        let opts = { parsingOptions0 with ConditionalDefines = [] } |> withLangVersion
+                        let opts =
+                            { parsingOptions0 with ConditionalDefines = [] }
+                            |> withLangVersion
+                            |> withCompilingFSharpCore
                         match requestLangVersion with
                         | None -> opts
                         | Some v -> { opts with LangVersionText = v }

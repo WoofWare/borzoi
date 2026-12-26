@@ -3,11 +3,11 @@
 //! `SynExpr.LibraryOnlyILAssembly(ilCode, typeArgs, args, retTy, _)`
 //! (`pars.fsy` `inlineAssemblyExpr`). The type operand, the arguments and the
 //! return type are compared; the instruction string is not, since FCS parses it
-//! into IL instructions where our tree keeps the literal. FCS rejects the
-//! `type (T)` operand in the files the oracle parses (FSharp.Core's
-//! `prim-types.fs` uses it), so no case here has one.
+//! into IL instructions where our tree keeps the literal. FCS takes the
+//! `type (T)` operand only when it compiles FSharp.Core, so the cases with one
+//! ask it to.
 
-use crate::common::assert_asts_match;
+use crate::common::{assert_asts_match, assert_asts_match_compiling_fslib};
 
 /// The bare retype: no instruction, one argument, a return type.
 #[test]
@@ -49,5 +49,29 @@ fn diff_inline_il_in_static_optimization_branch() {
         "    anyToString value\n",
         "    when 'T : string = write((# \"\" value : string #))\n",
         "    when 'T : char   = write((# \"\" value : char #))\n",
+    ));
+}
+
+/// The `type (T)` operand, as FSharp.Core writes it. In any other project a
+/// `type` keyword closes the brackets and blocks open around it; here they stay
+/// open, so the right-hand side goes on after it and the declarations after that
+/// are where they should be.
+#[test]
+fn diff_inline_il_type_operand() {
+    assert_asts_match_compiling_fslib(concat!(
+        "module M\n",
+        "let inline unboxPrim<'T> (x: obj) = (# \"unbox.any !0\" type ('T) x : 'T #)\n",
+        "module N =\n",
+        "    let inline get (arr: 'T array) (n: int) =\n",
+        "        if n = 0 then\n",
+        "            (# \"ldelem.any !0\" type ('T) arr n : 'T #)\n",
+        "        else\n",
+        "            (# \"ldelem.any !0\"\n",
+        "                type ('T) arr (n - 1) : 'T #)\n",
+        "    let token () =\n",
+        "        let tok = (# \"ldtoken !0\" type('T) : System.RuntimeTypeHandle #)\n",
+        "        tok\n",
+        "    type T = int\n",
+        "let last = 0\n",
     ));
 }

@@ -5,7 +5,7 @@ use super::{
     AddBlockEnd, Context, Filter, ModuleHeadPrev, NamespacePrev, OffsideDiagnostic,
     OffsideSeverity, Opener, Pos, PushStrictness, Step, TokSpan, TokenContent, TokenTup, Virtual,
 };
-use crate::lexer::TokenKind;
+use crate::lexer::{Token, TokenKind};
 
 /// A declaration keyword that must appear at module/namespace level, not nested
 /// inside a type — FCS's `checkForInvalidDeclsInTypeDefn` keywords. Selects
@@ -290,7 +290,9 @@ impl<'a> Filter<'a> {
         // `Some(equalsEnd)` when `=` is reached.
         if let TokenContent::Real(TokenKind::Type) = &tt.token {
             self.check_invalid_decl_in_type_defn(NestedDeclKeyword::Type, &tt);
-            self.close_expression_contexts(&tt);
+            if !self.at_inline_il_type_argument(&tt) {
+                self.close_expression_contexts(&tt);
+            }
             self.push_ctxt(
                 tt.span,
                 Context::TypeDefns {
@@ -302,6 +304,25 @@ impl<'a> Filter<'a> {
             return Step::Swallow;
         }
         Step::Pass(tt)
+    }
+
+    /// Whether the `type` keyword `tt` begins the type argument of an inline-IL
+    /// expression, `(# "unbox.any !0" type ('T) x : 'T #)`: it follows `(`, `#`
+    /// and a string.
+    ///
+    /// That is the one place a `type` stands in an expression, and FSharp.Core
+    /// alone writes it. Compiling FSharp.Core turns the unwind off for the whole
+    /// file (`compilingFSharpCore`, LexFilter.fs:1586); a source does not say
+    /// that it is FSharp.Core's, so this reads it off the construct. In any
+    /// other project FCS rejects the construct, and this makes us take it.
+    fn at_inline_il_type_argument(&self, tt: &TokenTup) -> bool {
+        let mut before = (0..self.raw.count_starting_before(tt.span.start as usize))
+            .rev()
+            .filter(|&i| !self.raw.kind(i).is_trivia())
+            .map(|i| self.raw.token(i));
+        matches!(before.next(), Some(Some(Token::String)))
+            && matches!(before.next(), Some(Some(Token::Hash)))
+            && matches!(before.next(), Some(Some(Token::LParen)))
     }
 
     /// The part of FCS's `insertComingSoonTokens` (LexFilter.fs:1579-1640)
