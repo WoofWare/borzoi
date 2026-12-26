@@ -3,10 +3,11 @@
 //! numeric token to its `*_LIT` [`SyntaxKind`]. Split out of `parser/mod.rs`;
 //! every entry is a pure function over the literal's source text.
 
+use crate::lexer::is_decimal_digit;
 use crate::syntax::SyntaxKind;
 
-/// `true` if every `_` in `text` is flanked on both sides by a character
-/// `is_digit` calls a digit. Matches FCS's separator rule from `lex.fsl`'s
+/// `true` if every run of `_` in `text` is flanked on both sides by a
+/// character `is_digit` calls a digit. Matches FCS's separator rule from `lex.fsl`'s
 /// `integer = digit ((digit | separator)* digit)?` and the analogous
 /// float/decimal/xinteger productions — separators may appear between
 /// digits but not at digit-run boundaries (start, end, adjacent to `.`,
@@ -14,31 +15,52 @@ use crate::syntax::SyntaxKind;
 /// (e.g. `[0-9][0-9_]*\.[0-9_]*` would accept `1_.5`), so the parser has
 /// to enforce this rule itself.
 pub(super) fn separators_well_placed(text: &str, is_digit: impl Fn(char) -> bool) -> bool {
-    // FCS's `(digit | separator)*` lets `_` runs sit inside a digit run
-    // (`1__2` is well-formed). So for each `_`, walk outward skipping
-    // further `_`s; both sides must land on a digit. A bare run of `_`s
-    // — no neighbouring digit on one side — is rejected (e.g. `_1`,
-    // `1_`, `1_.5`, `1_e10`).
-    let chars: Vec<char> = text.chars().collect();
-    for i in 0..chars.len() {
-        if chars[i] != '_' {
-            continue;
-        }
-        let mut left = i;
-        while left > 0 && chars[left - 1] == '_' {
-            left -= 1;
-        }
-        let prev_ok = left > 0 && is_digit(chars[left - 1]);
-        let mut right = i;
-        while right + 1 < chars.len() && chars[right + 1] == '_' {
-            right += 1;
-        }
-        let next_ok = right + 1 < chars.len() && is_digit(chars[right + 1]);
-        if !(prev_ok && next_ok) {
-            return false;
+    separators_well_placed_counted(text, is_digit, || {})
+}
+
+/// [`separators_well_placed`] in one pass over `text`, calling `step` once
+/// for each character it visits, so a test can bound its work by a count.
+/// FCS's `(digit | separator)*` lets `_` runs sit inside a digit run (`1__2`
+/// is well-formed), so each maximal run of `_`s must have a digit straight
+/// before it and straight after it. A run at either end of the text, or
+/// beside anything else, is rejected (`_1`, `1_`, `1_.5`, `1_e10`).
+fn separators_well_placed_counted(
+    text: &str,
+    is_digit: impl Fn(char) -> bool,
+    mut step: impl FnMut(),
+) -> bool {
+    // Whether the text is in a run of `_`s, and if so whether a digit stood
+    // before the run.
+    let mut run: Option<bool> = None;
+    let mut prev: Option<char> = None;
+    for c in text.chars() {
+        step();
+        if c == '_' {
+            if run.is_none() {
+                run = Some(prev.is_some_and(&is_digit));
+            }
+        } else {
+            if let Some(digit_before) = run.take()
+                && !(digit_before && is_digit(c))
+            {
+                return false;
+            }
+            prev = Some(c);
         }
     }
-    true
+    run.is_none()
+}
+
+/// Whether a decimal literal's value error is its lexeme's, reported by
+/// [`super::numeric_lexeme_diagnostics`] and not where a production takes
+/// the token: `text` (an `Int`, `IntSuffixed`, `Float64`, `Float32` or
+/// `Decimal`, with any folded sign) holds a non-ASCII `\Nd` digit. Those
+/// kinds are spelled in ASCII but for their digits, so that is exactly a
+/// non-ASCII `text`. FCS's lexer reads its value with a .NET parser that takes
+/// ASCII digits only, so it fails whatever the sign, and FCS keeps the kind's
+/// error value: an integer literal is 0 ([`super::int32_exponent_is_zero`]).
+pub(super) fn numeric_value_is_lexical(text: &str) -> bool {
+    !text.is_ascii()
 }
 
 /// `Ok(())` if the lexer's raw decimal-int text is a well-formed F# `Int32`
@@ -55,7 +77,7 @@ pub(super) fn separators_well_placed(text: &str, is_digit: impl Fn(char) -> bool
 /// never rescues.
 pub(super) fn validate_decimal_int(text: &str) -> Result<(), DecimalIntError> {
     let (minus, body) = split_fold_sign(text);
-    if !separators_well_placed(body, |c| c.is_ascii_digit()) {
+    if !separators_well_placed(body, is_decimal_digit) {
         return Err(DecimalIntError::Malformed);
     }
     let cleaned: String = body.chars().filter(|c| *c != '_').collect();
@@ -112,7 +134,7 @@ pub(super) fn float32_body_parses(text: &str) -> bool {
         return false;
     }
     let body = &text[..text.len() - 1];
-    if !separators_well_placed(body, |c| c.is_ascii_digit()) {
+    if !separators_well_placed(body, is_decimal_digit) {
         return false;
     }
     let cleaned: String = body.chars().filter(|c| *c != '_').collect();
@@ -187,7 +209,7 @@ fn xint_split(text: &str) -> (u32, &str) {
 /// Shared between `Token::IntSuffixed` (decimal body) and
 /// `Token::XIntSuffixed` (hex/oct/bin body); each caller pairs the
 /// suffix with its own body decoder + range check.
-fn split_int_suffix(text: &str) -> Option<(SyntaxKind, &str)> {
+pub(super) fn split_int_suffix(text: &str) -> Option<(SyntaxKind, &str)> {
     if let Some(b) = text.strip_suffix("uy") {
         Some((SyntaxKind::BYTE_LIT, b))
     } else if let Some(b) = text.strip_suffix("us") {
@@ -302,7 +324,7 @@ pub(super) fn classify_int_suffixed(text: &str) -> Result<SyntaxKind, IntSuffixe
     // The magnitude is non-negative; a `u64` body is enough for every typed
     // width — including `UInt64`'s `u64::MAX`. Numbers above that overflow
     // u64 parsing and surface as `OutOfRange`.
-    if !separators_well_placed(body, |c| c.is_ascii_digit()) {
+    if !separators_well_placed(body, is_decimal_digit) {
         return Err(IntSuffixedError::OutOfRange);
     }
     let cleaned: String = body.chars().filter(|c| *c != '_').collect();
@@ -370,4 +392,81 @@ pub(super) enum IntSuffixedError {
     /// The decimal magnitude doesn't fit the suffix's type — same shape as
     /// FCS reporting an overflow at parse time.
     OutOfRange,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_decimal_digit, separators_well_placed, separators_well_placed_counted};
+
+    /// The rule as written first: for each `_`, walk outward past the other
+    /// `_`s, and both sides must land on a digit. Quadratic in a run's length,
+    /// and kept only to hold [`separators_well_placed`] to.
+    fn reference(text: &str, is_digit: impl Fn(char) -> bool) -> bool {
+        let chars: Vec<char> = text.chars().collect();
+        for i in 0..chars.len() {
+            if chars[i] != '_' {
+                continue;
+            }
+            let mut left = i;
+            while left > 0 && chars[left - 1] == '_' {
+                left -= 1;
+            }
+            let prev_ok = left > 0 && is_digit(chars[left - 1]);
+            let mut right = i;
+            while right + 1 < chars.len() && chars[right + 1] == '_' {
+                right += 1;
+            }
+            let next_ok = right + 1 < chars.len() && is_digit(chars[right + 1]);
+            if !(prev_ok && next_ok) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Every string of up to seven characters over ASCII and non-ASCII digits,
+    /// `_`, a letter and a `.` gets the reference's answer, for the decimal
+    /// digit class and for an ASCII radix's.
+    #[test]
+    fn separators_well_placed_is_the_reference() {
+        const ALPHABET: [char; 5] = ['1', '\u{663}', '_', 'a', '.'];
+        let mut texts = vec![String::new()];
+        let mut checked = 0;
+        for _ in 0..7 {
+            texts = texts
+                .iter()
+                .flat_map(|t| ALPHABET.iter().map(move |c| format!("{t}{c}")))
+                .collect();
+            for text in &texts {
+                assert_eq!(
+                    separators_well_placed(text, is_decimal_digit),
+                    reference(text, is_decimal_digit),
+                    "{text:?}"
+                );
+                let hex = |c: char| c.is_ascii_hexdigit();
+                assert_eq!(
+                    separators_well_placed(text, hex),
+                    reference(text, hex),
+                    "{text:?}"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 90_000, "{checked}");
+    }
+
+    /// One visit per character, however long the run of `_`s.
+    #[test]
+    fn separators_well_placed_visits_each_character_once() {
+        for n in [1, 16, 16_384] {
+            let text = format!("1{}\u{663}", "_".repeat(n));
+            let mut steps = 0;
+            assert!(separators_well_placed_counted(
+                &text,
+                is_decimal_digit,
+                || steps += 1
+            ));
+            assert_eq!(steps, n + 2, "{n} underscores");
+        }
+    }
 }

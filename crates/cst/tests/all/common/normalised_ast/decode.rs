@@ -419,6 +419,12 @@ pub(super) fn split_num_sign(text: &str) -> (bool, &str) {
 /// folded `±literal` strip the sign with [`split_num_sign`] first and
 /// negate the typed result.
 pub(super) fn decode_int_body(text: &str) -> u64 {
+    // A non-ASCII `\Nd` digit is a `digit` of the literal, but .NET's integer
+    // parsers read ASCII digits only, so FCS fails the literal and gives it
+    // its error value, 0.
+    if !text.is_ascii() {
+        return 0;
+    }
     let (radix, body) =
         if let Some(rest) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
             (16, rest)
@@ -475,6 +481,14 @@ pub(super) fn decode_ieee64(text: &str) -> u64 {
     if let Some(body) = body.strip_suffix("LF") {
         let bits = decode_int_body(body);
         if minus { bits ^ (1u64 << 63) } else { bits }
+    } else if !text.is_ascii() {
+        // A non-ASCII `\Nd` digit fails `Double.Parse`; FCS's error value is
+        // 0.0, which a folded `-` then negates.
+        if minus {
+            (-0.0f64).to_bits()
+        } else {
+            0.0f64.to_bits()
+        }
     } else {
         let cleaned: String = text.chars().filter(|c| *c != '_').collect();
         cleaned
@@ -501,6 +515,14 @@ pub(super) fn decode_ieee32(text: &str) -> u32 {
         let bits = u32::try_from(bits)
             .unwrap_or_else(|_| panic!("XIEEE32 body {body:?} of {text:?} doesn't fit u32"));
         if minus { bits ^ (1u32 << 31) } else { bits }
+    } else if !text.is_ascii() {
+        // A non-ASCII `\Nd` digit fails `Single.Parse`; FCS's error value is
+        // 0.0f, which a folded `-` then negates.
+        if minus {
+            (-0.0f32).to_bits()
+        } else {
+            0.0f32.to_bits()
+        }
     } else {
         let body = &text[..text.len() - 1];
         let cleaned: String = body.chars().filter(|c| *c != '_').collect();
@@ -1010,6 +1032,10 @@ pub(super) fn units_to_bytes(units: &[u16]) -> Vec<u8> {
 /// but the lexer's regex will let any digit run through and the diff
 /// tests are the gating signal if we ever care.
 pub(super) fn canonicalise_decimal_source(text: &str) -> String {
+    // A non-ASCII `\Nd` digit fails `Decimal.Parse`; FCS's error value is 0.
+    if !text.is_ascii() {
+        return "0".to_string();
+    }
     let no_suffix = text.strip_suffix(['m', 'M']).unwrap_or_else(|| {
         panic!("Decimal token {text:?} must end with `m`/`M` (lexer invariant)")
     });
