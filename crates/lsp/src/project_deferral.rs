@@ -206,12 +206,21 @@ impl<'a> ProjectEvaluation<'a> {
     /// The kept references whose compile contribution is inexact, as
     /// [`Self::may_lack_reference_edges`] reads them: none when the edges are
     /// dropped.
+    ///
+    /// A reference is inexact on its own (`workspace::compile_edge_kind`), or
+    /// as one of several to a project not all of which are plain
+    /// (`workspace::contested_duplicates`). One pass over the list.
     pub fn inexact_references(&self, is_entry: bool) -> Vec<&'a ResolvedItem> {
-        self.kept_references()
-            .unwrap_or_default()
+        let items = self.kept_references().unwrap_or_default();
+        let shared = crate::workspace::contested_duplicates(items);
+        let owner = self.edge_owner(is_entry);
+        items
             .iter()
             .filter(|item| {
-                !crate::workspace::compile_edge_kind(item, self.edge_owner(is_entry)).exact
+                !crate::workspace::compile_edge_kind(item, owner).exact
+                    || shared.contains(&crate::paths::path_dedup_key(
+                        &crate::paths::lexically_normalize(&item.include),
+                    ))
             })
             .collect()
     }
@@ -277,9 +286,13 @@ const DISABLE_TRANSITIVE_PROJECT_REFERENCES: &str = "DisableTransitiveProjectRef
 ///   second one), and
 /// - a **transitive** node — if an open project A references B and *B's*
 ///   reference list is untrustworthy, A's `AssemblyEnv` loses C while A itself
-///   is clean.
+///   is clean, and
+/// - a project the walk reaches through more than one reference, not every
+///   one plain, which it cuts to what every one of them allows
+///   (`workspace::contested_targets`): only the entry's own duplicates are
+///   reported here.
 ///
-/// Both are under-reporting, never mis-reporting: nothing false is said, but a
+/// All three are under-reporting, never mis-reporting: nothing false is said, but a
 /// user can lose a reference edge without being told. Closing them needs the
 /// graph's own per-node verdict, which means running
 /// [`crate::workspace::Workspace::project_graph`] — a deliberately *off-cache*
@@ -787,11 +800,18 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
         out.push(Deferral::new(
             DeferredCapability::CompleteReferenceSet,
             DeclineStage::Evaluation,
-            dropped.chain(
-                eval.inexact_references(true)
-                    .into_iter()
-                    .map(|item| render_inexact_reference(item, eval.edge_owner(true))),
-            ),
+            dropped.chain({
+                let owner = eval.edge_owner(true);
+                let shared = crate::workspace::contested_duplicates(
+                    eval.kept_references().unwrap_or_default(),
+                );
+                eval.inexact_references(true).into_iter().map(move |item| {
+                    let key = crate::paths::path_dedup_key(&crate::paths::lexically_normalize(
+                        &item.include,
+                    ));
+                    render_inexact_reference(item, owner, shared.contains(&key))
+                })
+            }),
         ));
     }
 
@@ -808,6 +828,7 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
 fn render_inexact_reference(
     item: &borzoi_msbuild::ResolvedItem,
     owner: crate::workspace::EdgeOwner,
+    shared: bool,
 ) -> String {
     use crate::workspace::{EdgeOwner, TransitiveReferences};
     use borzoi_msbuild::{ItemMetadataValue, ResolvedItem};
@@ -981,6 +1002,13 @@ fn render_inexact_reference(
             "a project that is not F# whose own output alone the build references, where \
              {how_read}"
         ));
+    }
+    if shared {
+        parts.push(
+            "another <ProjectReference> to the same project, which the build may read in its \
+             place"
+                .to_string(),
+        );
     }
     if parts.is_empty() {
         parts.push("metadata the evaluator could not resolve".to_string());

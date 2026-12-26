@@ -1966,3 +1966,66 @@ fn an_include_assets_naming_nothing_is_reported_as_itself() {
         assert!(!causes[0].contains("could not resolve"), "{causes:?}");
     }
 }
+
+/// A project referenced twice, not both times plainly, is reported: the build
+/// reads one of the references in the other's place, by a rule borzoi does
+/// not model. The two references name one project, so they are one cause.
+/// Two plain references say nothing.
+#[test]
+fn a_flagged_duplicate_reference_is_reported() {
+    fn served(items: &[ResolvedItem]) -> Served<'_> {
+        Served {
+            references: certain(items),
+            ..Served::default()
+        }
+    }
+    let parsed = certain_project();
+    let plain = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    let mut flagged = plain.clone();
+    flagged.include_assets = borzoi_msbuild::ItemMetadataValue::known("none");
+    let items = vec![flagged, plain.clone()];
+    let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    let causes = ds[0].causes().recorded();
+    assert_eq!(causes.len(), 1, "{causes:?}");
+    for cause in causes {
+        assert!(
+            cause.contains("another <ProjectReference> to the same project"),
+            "{causes:?}"
+        );
+        assert!(!cause.contains("could not resolve"), "{causes:?}");
+    }
+    let items = vec![plain.clone(), plain];
+    assert!(deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown).is_empty());
+}
+
+/// The explainer reads a project's references in time linear in their
+/// number: `n` references to `n / 2` projects, each pair not both plain,
+/// are all reported with work counted in `n`, not `n²`.
+#[test]
+fn reporting_duplicates_is_linear_in_the_references() {
+    fn served(items: &[ResolvedItem]) -> Served<'_> {
+        Served {
+            references: certain(items),
+            ..Served::default()
+        }
+    }
+    let parsed = certain_project();
+    for n in [200usize, 2000] {
+        let items: Vec<ResolvedItem> = (0..n)
+            .map(|i| {
+                let mut item = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+                item.include = PathBuf::from(format!("/w/L{}/L{}.fsproj", i / 2, i / 2));
+                if i % 2 == 1 {
+                    item.include_assets = borzoi_msbuild::ItemMetadataValue::known("none");
+                }
+                item
+            })
+            .collect();
+        crate::workspace::work::take();
+        let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
+        let ticks = crate::workspace::work::take();
+        assert_eq!(ds.len(), 1, "{ds:?}");
+        assert!(ticks <= 4 * n, "{n}: {ticks}");
+    }
+}

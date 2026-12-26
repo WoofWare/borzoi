@@ -1815,3 +1815,261 @@ fn edge_grid_matches_msbuild() {
         failures.join("\n")
     );
 }
+
+/// The `<ProjectReference>` shapes [`edge_pair_grid_matches_msbuild`] pairs:
+/// plain, each `ReferenceOutputAssembly` reading, each asset filter that
+/// stops or keeps the flow, an `OutputItemType` that adds the output, and
+/// the two shapes the pairs were found with.
+const PAIR_SHAPES: [&str; 12] = [
+    "",
+    " ReferenceOutputAssembly=\"true\"",
+    " ReferenceOutputAssembly=\"false\"",
+    " ReferenceOutputAssembly=\"on\"",
+    " ReferenceOutputAssembly=\" true \"",
+    " IncludeAssets=\"none\"",
+    " IncludeAssets=\";\"",
+    " ExcludeAssets=\"compile\"",
+    " PrivateAssets=\"all\"",
+    " OutputItemType=\"Reference\"",
+    " ReferenceOutputAssembly=\" true \" IncludeAssets=\"none\"",
+    " ReferenceOutputAssembly=\"false\" OutputItemType=\"Reference\"",
+];
+
+/// One pair of [`edge_pair_grid_matches_msbuild`]: the target's kind and the
+/// two shapes, first and second.
+#[derive(Debug, Clone, Copy)]
+struct PairCell {
+    csharp: bool,
+    first: &'static str,
+    second: &'static str,
+}
+
+/// How the two references of a pair reach the target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PairFamily {
+    /// The entry references the target with the first shape, and `Mid`,
+    /// which the entry references plainly, with the second.
+    DirectAndTransitive,
+    /// The entry references the target twice, first with the first shape.
+    DirectTwice,
+    /// `Mid`, which the entry references plainly, references the target
+    /// twice, first with the first shape.
+    TransitiveTwice,
+    /// Two projects the entry references plainly, `Mid` and `Side`, each
+    /// reference the target, `Mid` with the first shape.
+    TwoTransitive,
+}
+
+/// Every ordered pair of [`PAIR_SHAPES`] on two references that reach one
+/// project, F# or C#, held to real builds as [`edge_grid_matches_msbuild`]
+/// holds single references: where NuGet's restore or the common targets
+/// settle which of several references counts, what the env folds through
+/// the target is never more than the build references, and where nothing
+/// about the target is declined, it is exactly that. Four families
+/// ([`PairFamily`]), each one entry over the same 288 targets `P<n>`, each
+/// with its own `Q<n>`; the env's reach is read off the compile-closure
+/// graph it is folded from.
+#[test]
+#[ignore = "builds some 600 projects with real MSBuild (about 8 minutes on four cores)"]
+fn edge_pair_grid_matches_msbuild() {
+    use borzoi::project_graph::EdgeKind;
+    let root = fixture_root("edge-pair-grid");
+    let mut cells = Vec::new();
+    for csharp in [false, true] {
+        for first in PAIR_SHAPES {
+            for second in PAIR_SHAPES {
+                cells.push(PairCell {
+                    csharp,
+                    first,
+                    second,
+                });
+            }
+        }
+    }
+    let ext = |cell: &PairCell| if cell.csharp { "csproj" } else { "fsproj" };
+    let target_name = |n: usize| format!("P{n:03}");
+    let deep_name = |n: usize| format!("Q{n:03}");
+    let target_path = |n: usize| {
+        let name = target_name(n);
+        root.join(&name).join(format!("{name}.{}", ext(&cells[n])))
+    };
+    for (n, cell) in cells.iter().enumerate() {
+        let deep = deep_name(n);
+        write_csproj(&root, &deep, &[]);
+        let deep_ref = format!("../{deep}/{deep}.csproj");
+        if cell.csharp {
+            write_csproj(&root, &target_name(n), &[&deep_ref]);
+        } else {
+            write_fsproj(&root, &target_name(n), &[&deep_ref]);
+        }
+    }
+    let reference = |n: usize, shape: &str| {
+        let name = target_name(n);
+        format!(
+            "    <ProjectReference Include=\"../{name}/{name}.{}\"{shape} />\n",
+            ext(&cells[n])
+        )
+    };
+    let write_project = |name: &str, references: &str| -> PathBuf {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).expect("mkdir pair project");
+        let path = dir.join(format!("{name}.fsproj"));
+        std::fs::write(
+            &path,
+            format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n\
+                 \x20 <PropertyGroup>\n\
+                 \x20   <TargetFramework>net10.0</TargetFramework>\n\
+                 \x20 </PropertyGroup>\n\
+                 \x20 <ItemGroup>\n\
+                 \x20   <Compile Include=\"{name}.fs\" />\n\
+                 {references}\
+                 \x20 </ItemGroup>\n\
+                 </Project>\n"
+            ),
+        )
+        .expect("write pair project");
+        std::fs::write(
+            dir.join(format!("{name}.fs")),
+            format!("module {name}\n\nlet marker = 1\n"),
+        )
+        .expect("write pair source");
+        path
+    };
+    let all = |f: &dyn Fn(usize) -> String| -> String { (0..cells.len()).map(f).collect() };
+
+    let mut failures = Vec::new();
+    let mut graded = 0usize;
+    let mut exact = 0usize;
+    let mut declined_answerable = 0usize;
+    let mut plain_pairs = Vec::new();
+    for family in [
+        PairFamily::DirectAndTransitive,
+        PairFamily::DirectTwice,
+        PairFamily::TransitiveTwice,
+        PairFamily::TwoTransitive,
+    ] {
+        let mut sides = Vec::new();
+        let (app, mid) = match family {
+            PairFamily::DirectAndTransitive => {
+                let mid = write_project("MidA", &all(&|n| reference(n, cells[n].second)));
+                let app = write_project(
+                    "AppA",
+                    &(all(&|n| reference(n, cells[n].first))
+                        + "    <ProjectReference Include=\"../MidA/MidA.fsproj\" />\n"),
+                );
+                (app, Some(mid))
+            }
+            PairFamily::DirectTwice => (
+                write_project(
+                    "AppB",
+                    &all(&|n| reference(n, cells[n].first) + &reference(n, cells[n].second)),
+                ),
+                None,
+            ),
+            PairFamily::TransitiveTwice => {
+                let mid = write_project(
+                    "MidC",
+                    &all(&|n| reference(n, cells[n].first) + &reference(n, cells[n].second)),
+                );
+                let app = write_project(
+                    "AppC",
+                    "    <ProjectReference Include=\"../MidC/MidC.fsproj\" />\n",
+                );
+                (app, Some(mid))
+            }
+            PairFamily::TwoTransitive => {
+                let mid = write_project("MidD", &all(&|n| reference(n, cells[n].first)));
+                let side = write_project("SideD", &all(&|n| reference(n, cells[n].second)));
+                let app = write_project(
+                    "AppD",
+                    "    <ProjectReference Include=\"../MidD/MidD.fsproj\" />\n\
+                     \x20   <ProjectReference Include=\"../SideD/SideD.fsproj\" />\n",
+                );
+                sides.push(side);
+                (app, Some(mid))
+            }
+        };
+        let theirs = build_and_msbuild_references(&app);
+        let their_names = names(&theirs);
+        let mut workspace = server_workspace();
+        let producers = std::collections::BTreeMap::new();
+        let graph =
+            workspace.project_graph_with_producer_tfms(&app, &producers, &workspace.reads_begin());
+        let contested =
+            workspace.contested_compile_targets(&app, &producers, &workspace.reads_begin());
+        let app_inexact = grid_inexact(&mut workspace, &app, true);
+        let mid_inexact = match &mid {
+            Some(mid) => {
+                assert_eq!(
+                    grid_edge(&graph, &app, mid),
+                    Some(EdgeKind::Full),
+                    "the entry follows its plain reference to Mid"
+                );
+                grid_inexact(&mut workspace, mid, false)
+            }
+            None => BTreeSet::new(),
+        };
+        let mut mid_inexact = mid_inexact;
+        for side in &sides {
+            assert_eq!(
+                grid_edge(&graph, &app, side),
+                Some(EdgeKind::Full),
+                "the entry follows its plain reference to Side"
+            );
+            mid_inexact.extend(grid_inexact(&mut workspace, side, false));
+        }
+        let mid_exact = mid
+            .iter()
+            .chain(&sides)
+            .all(|m| !app_inexact.contains(m.file_stem().unwrap().to_string_lossy().as_ref()));
+        for (n, cell) in cells.iter().enumerate() {
+            let target = target_name(n);
+            let deep = deep_name(n);
+            let build = GridReach {
+                target: their_names.contains(target.as_str()),
+                deep: their_names.contains(deep.as_str()),
+            };
+            let deep_path = root.join(&deep).join(format!("{deep}.csproj"));
+            let ours = graph_reach(&graph, &target_path(n), &deep_path);
+            let cell_exact = mid_exact
+                && !contested.contains(&borzoi::paths::path_dedup_key(&target_path(n)))
+                && !app_inexact.contains(target.as_str())
+                && !mid_inexact.contains(target.as_str());
+            graded += 1;
+            let case = format!(
+                "{family:?} {target} ({}): first{:?}, second{:?}: ours {ours:?} \
+                 exact={cell_exact}, the build {build:?}",
+                if cell.csharp { "C#" } else { "F#" },
+                cell.first,
+                cell.second,
+            );
+            if !ours.within(build) {
+                failures.push(format!("unsound: {case}"));
+            } else if cell_exact && ours != build {
+                failures.push(format!("exact but wrong: {case}"));
+            }
+            if cell_exact {
+                exact += 1;
+            } else if ours == build {
+                declined_answerable += 1;
+            }
+            if cell.first.is_empty() && cell.second.is_empty() {
+                plain_pairs.push(case);
+            }
+        }
+    }
+    eprintln!(
+        "edge pair grid: {graded} cells graded, {exact} exact, {} declined, of which the \
+         reach followed was already the build's in {declined_answerable}\nplain pairs:\n{}",
+        graded - exact,
+        plain_pairs.join("\n")
+    );
+    assert!(exact > 0, "no cell is exact, so the grid grades nothing");
+    assert!(
+        failures.is_empty(),
+        "{} of {graded} cells disagree with MSBuild:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}

@@ -62,7 +62,7 @@ use borzoi_msbuild::{
     SdkResolveError, SdkVersion, target_frameworks,
 };
 
-use crate::paths::{lexically_normalize, paths_equal};
+use crate::paths::{PathKey, lexically_normalize, path_dedup_key, paths_equal};
 use crate::project_deferral::{DefinesUnknown, ProjectEvaluation, ReferencesUnknown};
 use crate::project_graph::{
     Edge, EdgeKind, NodeResult, NodeTfm, ProjectGraph, ProjectKind, build_graph, classify,
@@ -3024,6 +3024,7 @@ impl Workspace {
             GraphWalkPurpose::DeclaredStructure,
             observer,
         )
+        .0
     }
 
     /// [`Workspace::project_graph`] with each node's evaluation seeded by the
@@ -3062,6 +3063,7 @@ impl Workspace {
             GraphWalkPurpose::CompileClosure,
             observer,
         )
+        .0
     }
 
     fn project_graph_impl(
@@ -3070,7 +3072,7 @@ impl Workspace {
         producer_tfms: &BTreeMap<PathBuf, String>,
         purpose: GraphWalkPurpose,
         observer: &DatedObserver,
-    ) -> ProjectGraph {
+    ) -> (ProjectGraph, HashMap<PathKey, Option<EdgeKind>>) {
         // The entry is resolved exactly once, with its own path: the builder
         // never re-resolves a visited node, and every non-entry resolve comes
         // through an already-normalised edge target. Compare normalised so an
@@ -3091,7 +3093,15 @@ impl Workspace {
                 observer.absorb((cached.reads.reads().clone(), ReadCounts::default()));
             })
             .map(|cached| cached.evaluated.as_ref());
-        build_graph(entry, |path| {
+        // Each node's answer, and what each reference its served evaluation
+        // reports is on its own ([`ReferenceFact`]), by the node's spelling.
+        let facts: RefCell<HashMap<PathBuf, Vec<Vec<ReferenceFact>>>> =
+            RefCell::new(HashMap::new());
+        let mut resolved: HashMap<PathBuf, NodeResult> = HashMap::new();
+        let mut resolve = |path: &Path| {
+            if let Some(known) = resolved.get(path) {
+                return known.clone();
+            }
             // The map's keys are canonicalised; graph paths are only
             // lexically normalised. A path that fails to canonicalise (not
             // on disk) can't be in the map — fall through to no seed.
@@ -3099,22 +3109,79 @@ impl Workspace {
                 .ok()
                 .and_then(|canon| producer_tfms.get(&canon))
                 .map(String::as_str);
-            let is_entry = lexically_normalize(path) == entry_key;
-            resolve_node_uncached(
+            let key = lexically_normalize(path);
+            let is_entry = key == entry_key;
+            let node_facts = RefCell::new(Vec::new());
+            let result = resolve_node_uncached(
                 path,
                 NodeContext {
                     env: &self.env,
                     extra_build_properties: &self.extra_build_properties,
                     evaluated: &self.evaluated,
                     documents: &self.documents,
+                    facts: &node_facts,
                 },
                 seed_tfm,
                 purpose,
                 is_entry,
                 confirmed_entry.filter(|_| is_entry && path == entry),
                 observer,
-            )
-        })
+            );
+            facts
+                .borrow_mut()
+                .entry(key)
+                .or_default()
+                .extend(node_facts.into_inner());
+            resolved.insert(path.to_path_buf(), result.clone());
+            result
+        };
+        let graph = build_graph(entry, &mut resolve);
+        if purpose != GraphWalkPurpose::CompileClosure {
+            return (graph, HashMap::new());
+        }
+        let cuts = contested_targets(&graph, &entry_key, &facts.borrow());
+        if cuts.is_empty() {
+            return (graph, cuts);
+        }
+        // Walked again over the same nodes' answers, nothing evaluated again,
+        // with each contested target cut to what every reference to it
+        // allows ([`cut_edges`]).
+        let graph = build_graph(entry, |path| {
+            let mut result = resolve(path);
+            if let NodeResult::Resolved {
+                edges,
+                references_incomplete,
+                ..
+            } = &mut result
+            {
+                let is_entry = lexically_normalize(path) == entry_key;
+                cut_edges(edges, &cuts, is_entry);
+                *references_incomplete |= is_entry;
+            }
+            result
+        });
+        (graph, cuts)
+    }
+
+    /// The targets, by [`path_dedup_key`], that the compile closure of
+    /// `entry` cut to what every reference to them allows (`contested_targets`),
+    /// for the tests that grade each target against a real build.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn contested_compile_targets(
+        &self,
+        entry: &Path,
+        producer_tfms: &BTreeMap<PathBuf, String>,
+        observer: &DatedObserver,
+    ) -> Vec<PathKey> {
+        self.project_graph_impl(
+            entry,
+            producer_tfms,
+            GraphWalkPurpose::CompileClosure,
+            observer,
+        )
+        .1
+        .into_keys()
+        .collect()
     }
 }
 
@@ -3127,6 +3194,9 @@ struct NodeContext<'a> {
     extra_build_properties: &'a HashMap<String, String>,
     evaluated: &'a Cell<u64>,
     documents: &'a RefCell<ImportDocuments>,
+    /// Where the node reports what each reference of the evaluation it
+    /// serves is on its own ([`ReferenceFact`]).
+    facts: &'a RefCell<Vec<Vec<ReferenceFact>>>,
 }
 
 /// What a graph walk is *for* — the two consumers need different edge
@@ -3318,7 +3388,19 @@ fn resolve_node_uncached(
         extra_build_properties,
         evaluated,
         documents,
+        facts,
     } = context;
+    // The facts of the evaluations whose edges the node serves, and only
+    // those: a reference of a framework the node is not served under cuts
+    // nothing ([`contested_targets`]).
+    let publish = |served: &[&EvaluatedProject]| {
+        if purpose == GraphWalkPurpose::CompileClosure {
+            let mut facts = facts.borrow_mut();
+            for evaluated in served {
+                facts.push(reference_facts(evaluated, is_entry));
+            }
+        }
+    };
     if !msbuild_observed::exists(observer.observer(), path) {
         return NodeResult::NotFound;
     }
@@ -3364,6 +3446,7 @@ fn resolve_node_uncached(
         // which for a multi-targeted project licenses folding whichever stale
         // TFM directory is lying around. The output name declines with it, as
         // for any TFM-unresolved node.
+        publish(&[outer]);
         return NodeResult::Resolved {
             edges: outer_edges,
             tfm: NodeTfm::Unresolved,
@@ -3373,6 +3456,7 @@ fn resolve_node_uncached(
         };
     }
     if caller_owns_target_framework(extra_build_properties) {
+        publish(&[outer]);
         return NodeResult::Resolved {
             edges: outer_edges,
             tfm: match &outer.chosen_tfm {
@@ -3396,6 +3480,7 @@ fn resolve_node_uncached(
         // edge reads the unpinned `TargetFramework` and has already flipped
         // `project_references_uncertain` (emptying the compile walk's
         // `edges_of`), so an edge that survived is TFM-invariant.
+        publish(&[outer]);
         return NodeResult::Resolved {
             edges: outer_edges,
             tfm: NodeTfm::Unresolved,
@@ -3407,6 +3492,7 @@ fn resolve_node_uncached(
     if let Some(body) = &outer.body_target_framework {
         // The project pins its own TFM: current truth, whatever any old
         // restore recorded.
+        publish(&[outer]);
         return NodeResult::Resolved {
             edges: outer_edges,
             tfm: NodeTfm::Known(body.clone()),
@@ -3435,6 +3521,7 @@ fn resolve_node_uncached(
             (None, None) => Some(NodeTfm::NoneDeclared),
         };
         if let Some(tfm) = tfm {
+            publish(&[outer]);
             return NodeResult::Resolved {
                 edges: outer_edges,
                 output_name: evaluated_output_name(path, outer),
@@ -3453,6 +3540,7 @@ fn resolve_node_uncached(
                 .as_deref()
                 .is_some_and(|c| c.eq_ignore_ascii_case(seed))
             {
+                publish(&[outer]);
                 return NodeResult::Resolved {
                     edges: outer_edges,
                     tfm: NodeTfm::Known(current.clone()),
@@ -3463,7 +3551,11 @@ fn resolve_node_uncached(
             }
             let mut map = extra_build_properties.clone();
             seed_target_framework_global(&mut map, current);
-            return match evaluate_recorded(&map) {
+            let inner = evaluate_recorded(&map);
+            if let Some(inner) = &inner {
+                publish(&[inner]);
+            }
+            return match inner {
                 // The label describes the evaluation, as everywhere else: this
                 // seeded pass may itself turn out not to be an inner build,
                 // and only *it* can tell us — a `TreatAsLocalProperty` reached
@@ -3535,9 +3627,9 @@ fn resolve_node_uncached(
             kinds
                 .entry(target)
                 .and_modify(|k| {
-                    // Two references to one target within a branch:
-                    // the transparent one wins (its flow happens
-                    // regardless of the other's exclusion).
+                    // Two edges to one target within a branch are two
+                    // plain references (`edges_of` merges any others
+                    // into one edge), each `Full`.
                     if kind == EdgeKind::Full {
                         *k = EdgeKind::Full;
                     }
@@ -3549,6 +3641,8 @@ fn resolve_node_uncached(
     let baseline = by_target(&mut outer_edges.iter().map(|e| (e.target.clone(), e.kind)));
     let mut intersection_short = false;
     let mut surviving = outer_edges;
+    // Every evaluation the intersection reads, whose facts it serves.
+    let mut branches: Vec<EvaluatedProject> = Vec::new();
     // Any branch whose list was suppressed leaves the intersection
     // short of edges the real build may take, whichever TFM it picks.
     let mut any_suppressed = outer_suppressed;
@@ -3599,7 +3693,15 @@ fn resolve_node_uncached(
         // evaluate at all — is exactly what must not be missed. The
         // retain below is a no-op on an empty vector, so the only cost
         // is the remaining evaluations.
+        branches.push(branch);
     }
+    // The served edges are the intersection of every evaluation read, so the
+    // facts are all of theirs.
+    publish(
+        &std::iter::once(outer)
+            .chain(branches.iter())
+            .collect::<Vec<_>>(),
+    );
     NodeResult::Resolved {
         edges: surviving,
         tfm: NodeTfm::Unresolved,
@@ -3682,20 +3784,236 @@ fn edges_of(evaluated: &EvaluatedProject, purpose: GraphWalkPurpose, is_entry: b
         return Vec::new();
     };
     let owner = evaluated.evaluation().edge_owner(is_entry);
-    items
-        .iter()
-        .filter_map(|item| {
-            let kind = match purpose {
-                GraphWalkPurpose::DeclaredStructure => EdgeKind::Full,
-                GraphWalkPurpose::CompileClosure => compile_edge_kind(item, owner).edge?,
-            };
-            Some(Edge {
+    if purpose == GraphWalkPurpose::DeclaredStructure {
+        return items
+            .iter()
+            .map(|item| Edge {
                 target: lexically_normalize(&item.include),
                 span: item.span.clone(),
-                kind,
+                kind: EdgeKind::Full,
+            })
+            .collect();
+    }
+    // A project this one references more than once, not every time plainly,
+    // is followed once, where the first of those references stands, as far
+    // as every one of them allows.
+    let shared = contested_duplicates(items);
+    let mut first_of: HashMap<PathKey, usize> = HashMap::new();
+    let mut kinds: Vec<(PathBuf, std::ops::Range<usize>, Option<EdgeKind>)> = Vec::new();
+    for item in items {
+        work::tick();
+        let target = lexically_normalize(&item.include);
+        let kind = compile_edge_kind(item, owner).edge;
+        let key = path_dedup_key(&target);
+        if shared.contains(&key) {
+            if let Some(&at) = first_of.get(&key) {
+                kinds[at].2 = meet(kinds[at].2, kind);
+                continue;
+            }
+            first_of.insert(key, kinds.len());
+        }
+        kinds.push((target, item.span.clone(), kind));
+    }
+    kinds
+        .into_iter()
+        .filter_map(|(target, span, kind)| {
+            Some(Edge {
+                target,
+                span,
+                kind: kind?,
             })
         })
         .collect()
+}
+
+/// Whether a `<ProjectReference>` carries none of the metadata that decides
+/// what the build references through it: no `ReferenceOutputAssembly`, asset
+/// filter or `OutputItemType`, and no P2P metadata borzoi does not model.
+/// Where several references reach one project, NuGet's restore and the
+/// common targets each settle which of them counts by rules of their own
+/// (the first of a project's duplicates; a direct reference over a
+/// transitive one), which borzoi does not model: only references that are
+/// all plain read the same whichever counts.
+pub(crate) fn is_plain_reference(item: &ResolvedItem) -> bool {
+    !item.unmodelled_reference_metadata
+        && [
+            &item.reference_output_assembly,
+            &item.include_assets,
+            &item.exclude_assets,
+            &item.private_assets,
+            &item.output_item_type,
+        ]
+        .into_iter()
+        .all(|v| *v == ItemMetadataValue::ABSENT)
+}
+
+/// The projects, by [`path_dedup_key`], that `items` reference more than once
+/// with some reference that is not plain ([`is_plain_reference`]), in one
+/// pass. Probed (SDK 10.0.401): App referencing Lib first with
+/// `IncludeAssets="none"`, then with `IncludeAssets=";"`, references Lib and
+/// not Deep, and in the other order Deep too.
+pub(crate) fn contested_duplicates(items: &[ResolvedItem]) -> HashSet<PathKey> {
+    let mut seen: HashMap<PathKey, (usize, bool)> = HashMap::new();
+    for item in items {
+        work::tick();
+        let entry = seen
+            .entry(path_dedup_key(&lexically_normalize(&item.include)))
+            .or_insert((0, true));
+        entry.0 += 1;
+        entry.1 &= is_plain_reference(item);
+    }
+    seen.into_iter()
+        .filter(|(_, (count, plain))| *count > 1 && !plain)
+        .map(|(key, _)| key)
+        .collect()
+}
+
+/// What one `<ProjectReference>` of a node is on its own: its target, by
+/// [`path_dedup_key`], whether it is plain ([`is_plain_reference`]), and the
+/// edge [`compile_edge_kind`] gives it alone.
+#[derive(Debug, Clone)]
+struct ReferenceFact {
+    target: PathKey,
+    plain: bool,
+    edge: Option<EdgeKind>,
+}
+
+/// The [`ReferenceFact`]s of every reference the evaluation keeps, read as
+/// an entry's or not.
+fn reference_facts(evaluated: &EvaluatedProject, is_entry: bool) -> Vec<ReferenceFact> {
+    let evaluation = evaluated.evaluation();
+    let owner = evaluation.edge_owner(is_entry);
+    evaluation
+        .kept_references()
+        .unwrap_or_default()
+        .iter()
+        .map(|item| ReferenceFact {
+            target: path_dedup_key(&lexically_normalize(&item.include)),
+            plain: is_plain_reference(item),
+            edge: compile_edge_kind(item, owner).edge,
+        })
+        .collect()
+}
+
+/// The projects, by [`path_dedup_key`], that more than one reference whose
+/// contribution reaches the entry references, where some of those
+/// references is not plain ([`is_plain_reference`]), each with what every one
+/// of them allows on its own ([`meet`]). A reference reaches the entry when
+/// its project is the entry, or a non-entry F# node the walk reaches over
+/// `Full` edges, whose references flow to the entry. NuGet's restore and the
+/// common targets settle which of several such references counts, which
+/// borzoi does not model; probed (SDK 10.0.401): App → Mid → Lib with
+/// `ReferenceOutputAssembly=" true "`, beside App → Lib with
+/// `ReferenceOutputAssembly=" true " IncludeAssets="none"`, references Deep
+/// and not Lib, which no reading of one reference gives. One pass over the
+/// graph's edges and the reached nodes' facts.
+fn contested_targets(
+    graph: &ProjectGraph,
+    entry_key: &Path,
+    facts: &HashMap<PathBuf, Vec<Vec<ReferenceFact>>>,
+) -> HashMap<PathKey, Option<EdgeKind>> {
+    let fsharp: HashMap<&Path, &crate::project_graph::ProjectNode> = graph
+        .nodes
+        .iter()
+        .filter(|n| n.kind == ProjectKind::FSharp)
+        .map(|n| (n.path.as_path(), n))
+        .collect();
+    let mut reached: HashSet<&Path> = HashSet::from([entry_key]);
+    let mut stack: Vec<&Path> = vec![entry_key];
+    while let Some(at) = stack.pop() {
+        let Some(node) = fsharp.get(at) else { continue };
+        for edge in &node.references {
+            work::tick();
+            if edge.kind == EdgeKind::Full
+                && fsharp.contains_key(edge.target.as_path())
+                && reached.insert(edge.target.as_path())
+            {
+                stack.push(edge.target.as_path());
+            }
+        }
+    }
+    // Per target: how many references reach the entry, whether all are
+    // plain, and what all of them allow. A node read under several
+    // frameworks reports each one's references: it holds as many
+    // references to a target as the most any one of them holds.
+    let mut by_target: HashMap<&PathKey, (usize, bool, Option<EdgeKind>)> = HashMap::new();
+    let mut in_node: HashMap<&PathKey, usize> = HashMap::new();
+    for evaluations in reached.iter().filter_map(|n| facts.get(*n)) {
+        let mut node_count: HashMap<&PathKey, usize> = HashMap::new();
+        for evaluation in evaluations {
+            in_node.clear();
+            for fact in evaluation {
+                work::tick();
+                *in_node.entry(&fact.target).or_default() += 1;
+                let entry =
+                    by_target
+                        .entry(&fact.target)
+                        .or_insert((0, true, Some(EdgeKind::Full)));
+                entry.1 &= fact.plain;
+                entry.2 = meet(entry.2, fact.edge);
+            }
+            for (target, count) in in_node.drain() {
+                let most = node_count.entry(target).or_default();
+                *most = (*most).max(count);
+            }
+        }
+        for (target, count) in node_count {
+            work::tick();
+            if let Some(entry) = by_target.get_mut(target) {
+                entry.0 += count;
+            }
+        }
+    }
+    by_target
+        .into_iter()
+        .filter(|(_, (count, plain, _))| *count > 1 && !plain)
+        .map(|(key, (_, _, allowed))| (key.clone(), allowed))
+        .collect()
+}
+
+/// `edges` with each contested target cut to what every reference to it
+/// allows (`cuts`, from [`contested_targets`]): the entry's edge to it met with
+/// that, and another node's edge to it kept only where the cut allows the
+/// whole subtree, so neither the target nor its subtree is reached by a route
+/// the cut does not allow.
+fn cut_edges(edges: &mut Vec<Edge>, cuts: &HashMap<PathKey, Option<EdgeKind>>, is_entry: bool) {
+    edges.retain_mut(|edge| {
+        let Some(allowed) = cuts.get(&path_dedup_key(&edge.target)) else {
+            return true;
+        };
+        if is_entry {
+            match meet(Some(edge.kind), *allowed) {
+                Some(kind) => {
+                    edge.kind = kind;
+                    true
+                }
+                None => false,
+            }
+        } else {
+            *allowed == Some(EdgeKind::Full)
+        }
+    });
+}
+
+/// Units of work the rules over shared projects do, counted in tests so a
+/// wide graph shows they stay linear in the number of references and edges.
+pub(crate) mod work {
+    #[cfg(test)]
+    thread_local! {
+        static TICKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// One unit of work.
+    pub(crate) fn tick() {
+        #[cfg(test)]
+        TICKS.with(|t| t.set(t.get() + 1));
+    }
+
+    /// The units counted on this thread since the last call.
+    #[cfg(test)]
+    pub(crate) fn take() -> usize {
+        TICKS.with(|t| t.replace(0))
+    }
 }
 
 /// What a `<ProjectReference>` contributes to the consumer's **compile**
@@ -7789,12 +8107,14 @@ mod tests {
         );
     }
 
-    /// Diamond (MSBuild probe): the entry excludes compile assets on its own
-    /// edge to C but C is also reachable through a transparent path (A→X→C).
-    /// Any transparent path wins — C's subtree (E) flows — and this must hold
-    /// even though the excluded edge is declared *first*.
+    /// Diamond: the entry excludes compile assets on its own edge to C, and C
+    /// is also reachable through a transparent path (A→X→C). The build
+    /// references C's subtree (E) too (MSBuild probe), but NuGet's restore
+    /// decides that by its rule for a direct dependency met transitively,
+    /// which the walk does not model: it follows only what both references
+    /// allow, C's output, and calls the entry incomplete.
     #[test]
-    fn compile_closure_excluded_target_reachable_transparently_keeps_subtree() {
+    fn compile_closure_excluded_target_reachable_transparently_is_cut_to_its_output() {
         let tmp = TempDir::new().unwrap();
         let a = tmp.path().join("A/A.fsproj");
         let c = tmp.path().join("C/C.fsproj");
@@ -7822,18 +8142,18 @@ mod tests {
                 lexically_normalize(&a),
                 lexically_normalize(&x),
                 lexically_normalize(&c),
-                lexically_normalize(&e),
             ],
         );
+        assert!(compile_closure.nodes[0].references_incomplete);
     }
 
     /// Diamond where **every** path to C excludes compile assets (the
-    /// entry's own edge, and X's transitive edge): C still contributes its
-    /// own output — the entry's direct edge keeps it (MSBuild probe) — but
-    /// its subtree does not, and X's excluded edge contributes nothing at
-    /// all (non-entry exclusion is opaque).
+    /// entry's own edge, and X's transitive edge). The build references C's
+    /// own output (MSBuild probe); X's edge alone would give nothing, and
+    /// the walk follows only what every reference to C allows, so it follows
+    /// none of C and calls the entry incomplete.
     #[test]
-    fn compile_closure_all_excluded_paths_keep_direct_output_only() {
+    fn compile_closure_all_excluded_paths_follow_what_every_reference_allows() {
         let tmp = TempDir::new().unwrap();
         let a = tmp.path().join("A/A.fsproj");
         let c = tmp.path().join("C/C.fsproj");
@@ -7864,14 +8184,56 @@ mod tests {
             ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile_closure),
-            vec![
-                lexically_normalize(&a),
-                lexically_normalize(&x),
-                lexically_normalize(&c),
-            ],
+            vec![lexically_normalize(&a), lexically_normalize(&x)],
         );
+        assert!(compile_closure.nodes[0].references_incomplete);
     }
 
+    /// A target a project references twice, first with no assets and then
+    /// with the default list, is what the first says in the build: its output
+    /// and not its subtree (`edge_pair_grid_matches_msbuild`), and the reverse
+    /// in the other order. The walk follows what both allow, the output alone
+    /// on the entry's edge and nothing one step in, whichever comes first.
+    #[test]
+    fn a_target_referenced_twice_is_followed_as_far_as_both_allow() {
+        let none = r#"<ProjectReference Include="../C/C.fsproj" IncludeAssets="none" />"#;
+        let plain = r#"<ProjectReference Include="../C/C.fsproj" IncludeAssets=";" />"#;
+        for (label, references) in [
+            ("none, then the default", format!("{none}{plain}")),
+            ("the default, then none", format!("{plain}{none}")),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let a = tmp.path().join("A/A.fsproj");
+            let b = tmp.path().join("B/B.fsproj");
+            let c = tmp.path().join("C/C.fsproj");
+            let d = tmp.path().join("D/D.fsproj");
+            write_file(&c, &fsproj_with_refs(&["../D/D.fsproj"]));
+            write_file(&d, &fsproj_with_refs(&[]));
+            let project = format!("<Project><ItemGroup>{references}</ItemGroup></Project>");
+            write_file(&a, &project);
+            let ws = Workspace::default();
+            let graph =
+                ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
+            assert_eq!(
+                node_paths(&graph),
+                vec![lexically_normalize(&a), lexically_normalize(&c)],
+                "{label}"
+            );
+            assert!(graph.nodes[0].references_incomplete, "{label}");
+            // One step in: A references B plainly, and B references C twice.
+            write_file(&a, &fsproj_with_refs(&["../B/B.fsproj"]));
+            write_file(&b, &project);
+            let ws = Workspace::default();
+            let graph =
+                ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
+            assert_eq!(
+                node_paths(&graph),
+                vec![lexically_normalize(&a), lexically_normalize(&b)],
+                "{label}"
+            );
+            assert!(graph.nodes[1].references_incomplete, "{label}");
+        }
+    }
     /// An `ExcludeAssets=compile` edge from the entry to a **C#** target is
     /// dropped from the compile closure entirely: a C# boundary node's
     /// contract is "the sidecar expands its whole transitive subtree", which
@@ -8205,9 +8567,11 @@ mod tests {
 
     /// #1181, on an unseeded multi-target entry, where a blocked edge degrades
     /// to the target's output: an edge one TFM demotes to `OutputOnly` loses
-    /// what flows through it under the other TFM, so the node is incomplete;
-    /// a target referenced twice under every TFM, once blocked and once not,
-    /// survives as `Full` and loses nothing, in either declaration order.
+    /// what flows through it under the other TFM, so the node is incomplete.
+    /// A target referenced twice, once blocked and once not, is what the
+    /// first of the two says in the build (`edge_pair_grid_matches_msbuild`),
+    /// which the walk does not model: it follows the output alone and is
+    /// incomplete, in either declaration order.
     #[test]
     fn an_entry_intersection_compares_each_target_by_its_strongest_edge() {
         let blocked = r#"<ProjectReference Include="../C/C.fsproj" ExcludeAssets="compile" />"#;
@@ -8217,8 +8581,8 @@ mod tests {
             </ProjectReference>"#;
         let cases = [
             ("demoted under one TFM", demoted.to_string(), true),
-            ("blocked, then plain", format!("{blocked}{plain}"), false),
-            ("plain, then blocked", format!("{plain}{blocked}"), false),
+            ("blocked, then plain", format!("{blocked}{plain}"), true),
+            ("plain, then blocked", format!("{plain}{blocked}"), true),
         ];
         for (label, references, incomplete) in cases {
             let tmp = TempDir::new().unwrap();
@@ -8788,6 +9152,349 @@ mod tests {
             assert!(!got.exact, "{field} {entry:?}: {got:?}");
             assert_ne!(got.edge, Some(EdgeKind::Full), "{field} {entry:?}");
         }
+    }
+
+    /// [`contested_targets`] over hand-built graphs: a target the entry
+    /// references and a project the walk follows through also references is
+    /// cut to what every one of those references allows, unless all of them
+    /// are plain; a reference of a project reached only through an
+    /// `OutputOnly` edge, whose references do not flow, contests nothing;
+    /// and a target the entry alone references is its own edge's.
+    #[test]
+    fn contested_targets_are_shared_with_a_followed_project() {
+        use crate::project_graph::{Edge, NodeTfm, ProjectNode};
+        use EdgeKind::{Full, OutputOnly};
+        let node = |path: &str, edges: &[(&str, EdgeKind)]| ProjectNode {
+            path: PathBuf::from(path),
+            kind: ProjectKind::FSharp,
+            references: edges
+                .iter()
+                .map(|(target, kind)| Edge {
+                    target: PathBuf::from(target),
+                    span: 0..0,
+                    kind: *kind,
+                })
+                .collect(),
+            tfm: NodeTfm::NotEvaluated,
+            output_name: None,
+            references_uncertain: false,
+            references_incomplete: false,
+        };
+        let fact = |target: &str, plain: bool, edge: Option<EdgeKind>| ReferenceFact {
+            target: path_dedup_key(Path::new(target)),
+            plain,
+            edge,
+        };
+        let entry = Path::new("/A.fsproj");
+        let run = |a_to_m: EdgeKind, a_l: ReferenceFact, m_l: ReferenceFact| {
+            let mut a_edges = vec![("/M.fsproj", a_to_m)];
+            if let Some(kind) = a_l.edge {
+                a_edges.push(("/L.fsproj", kind));
+            }
+            let mut m_edges = Vec::new();
+            if let Some(kind) = m_l.edge {
+                m_edges.push(("/L.fsproj", kind));
+            }
+            let graph = ProjectGraph {
+                nodes: vec![
+                    node("/A.fsproj", &a_edges),
+                    node("/M.fsproj", &m_edges),
+                    node("/L.fsproj", &[]),
+                ],
+                problems: Vec::new(),
+            };
+            let facts = HashMap::from([
+                (
+                    PathBuf::from("/A.fsproj"),
+                    vec![vec![fact("/M.fsproj", true, Some(a_to_m)), a_l]],
+                ),
+                (PathBuf::from("/M.fsproj"), vec![vec![m_l]]),
+            ]);
+            contested_targets(&graph, entry, &facts)
+        };
+        let l = |kind| HashMap::from([(path_dedup_key(Path::new("/L.fsproj")), kind)]);
+        // The plain diamond the build and the walk agree on.
+        assert_eq!(
+            run(
+                Full,
+                fact("/L.fsproj", true, Some(Full)),
+                fact("/L.fsproj", true, Some(Full))
+            ),
+            HashMap::new()
+        );
+        // A flagged direct reference beside a plain transitive one.
+        assert_eq!(
+            run(
+                Full,
+                fact("/L.fsproj", false, Some(OutputOnly)),
+                fact("/L.fsproj", true, Some(Full))
+            ),
+            l(Some(OutputOnly))
+        );
+        assert_eq!(
+            run(
+                Full,
+                fact("/L.fsproj", false, None),
+                fact("/L.fsproj", true, Some(Full))
+            ),
+            l(None)
+        );
+        // A plain direct reference beside a flagged transitive one.
+        assert_eq!(
+            run(
+                Full,
+                fact("/L.fsproj", true, Some(Full)),
+                fact("/L.fsproj", false, None)
+            ),
+            l(None)
+        );
+        // Mid reached only through its output: its reference does not flow.
+        assert_eq!(
+            run(
+                OutputOnly,
+                fact("/L.fsproj", false, Some(OutputOnly)),
+                fact("/L.fsproj", true, Some(Full))
+            ),
+            HashMap::new()
+        );
+        // Two followed projects, neither the entry, one flagged.
+        let graph = ProjectGraph {
+            nodes: vec![
+                node("/A.fsproj", &[("/M.fsproj", Full), ("/N.fsproj", Full)]),
+                node("/M.fsproj", &[("/L.fsproj", Full)]),
+                node("/N.fsproj", &[]),
+                node("/L.fsproj", &[]),
+            ],
+            problems: Vec::new(),
+        };
+        let a = vec![vec![
+            fact("/M.fsproj", true, Some(Full)),
+            fact("/N.fsproj", true, Some(Full)),
+        ]];
+        let facts = HashMap::from([
+            (PathBuf::from("/A.fsproj"), a.clone()),
+            (
+                PathBuf::from("/M.fsproj"),
+                vec![vec![fact("/L.fsproj", true, Some(Full))]],
+            ),
+            (
+                PathBuf::from("/N.fsproj"),
+                vec![vec![fact("/L.fsproj", false, None)]],
+            ),
+        ]);
+        assert_eq!(contested_targets(&graph, entry, &facts), l(None));
+        // One reference read under two frameworks is one reference.
+        let facts = HashMap::from([
+            (PathBuf::from("/A.fsproj"), a),
+            (
+                PathBuf::from("/M.fsproj"),
+                vec![
+                    vec![fact("/L.fsproj", false, Some(Full))],
+                    vec![fact("/L.fsproj", false, Some(Full))],
+                ],
+            ),
+        ]);
+        assert_eq!(contested_targets(&graph, entry, &facts), HashMap::new());
+    }
+
+    /// [`contested_duplicates`]: a target referenced more than once, not
+    /// every time plainly; plain duplicates read the same whichever counts.
+    #[test]
+    fn contested_duplicates_are_shared_targets_with_a_flagged_reference() {
+        let plain = project_reference_item(None);
+        let flagged = ResolvedItem {
+            include_assets: ItemMetadataValue::known("none"),
+            ..project_reference_item(None)
+        };
+        let other = ResolvedItem {
+            include: PathBuf::from("/proj/C/C.fsproj"),
+            ..flagged.clone()
+        };
+        let target = path_dedup_key(&lexically_normalize(&plain.include));
+        assert!(contested_duplicates(&[plain.clone(), plain.clone()]).is_empty());
+        // One project spelled two ways is one project wherever the platform
+        // compares the spellings equal.
+        let recased = ResolvedItem {
+            include: PathBuf::from("/proj/b/B.fsproj"),
+            ..flagged.clone()
+        };
+        assert_eq!(
+            contested_duplicates(&[plain.clone(), recased.clone()]).len(),
+            usize::from(paths_equal(&plain.include, &recased.include))
+        );
+        let dotted = ResolvedItem {
+            include: PathBuf::from("/proj/./B//B.fsproj"),
+            ..flagged.clone()
+        };
+        assert_eq!(
+            contested_duplicates(&[plain.clone(), dotted]),
+            HashSet::from([target.clone()])
+        );
+        assert!(contested_duplicates(&[flagged.clone(), other.clone()]).is_empty());
+        assert_eq!(
+            contested_duplicates(&[flagged.clone(), plain.clone()]),
+            HashSet::from([target.clone()])
+        );
+        assert_eq!(
+            contested_duplicates(&[plain, other, flagged]),
+            HashSet::from([target])
+        );
+        // Each metadatum that shapes the reference makes it not plain.
+        assert!(is_plain_reference(&project_reference_item(None)));
+        type Field = fn(&mut ResolvedItem) -> &mut ItemMetadataValue;
+        let fields: [Field; 5] = [
+            |i| &mut i.reference_output_assembly,
+            |i| &mut i.include_assets,
+            |i| &mut i.exclude_assets,
+            |i| &mut i.private_assets,
+            |i| &mut i.output_item_type,
+        ];
+        for (n, field) in fields.into_iter().enumerate() {
+            for value in [ItemMetadataValue::known("x"), ItemMetadataValue::Unknown] {
+                let mut item = project_reference_item(None);
+                *field(&mut item) = value;
+                assert!(!is_plain_reference(&item), "field {n}");
+            }
+        }
+        let unmodelled = ResolvedItem {
+            unmodelled_reference_metadata: true,
+            ..project_reference_item(None)
+        };
+        assert!(!is_plain_reference(&unmodelled));
+        assert_eq!(
+            meet(Some(EdgeKind::Full), Some(EdgeKind::OutputOnly)),
+            Some(EdgeKind::OutputOnly)
+        );
+        assert_eq!(meet(Some(EdgeKind::OutputOnly), None), None);
+        assert_eq!(
+            meet(Some(EdgeKind::Full), Some(EdgeKind::Full)),
+            Some(EdgeKind::Full)
+        );
+    }
+    /// The rules over shared projects do work linear in the references and
+    /// edges they read: over a wide graph, the entry and Mid each referencing
+    /// every one of `n` targets (half of the entry's references flagged), and
+    /// over a list of `n` references to `n / 2` projects, the units counted
+    /// grow with `n`, not `n²`.
+    #[test]
+    fn shared_project_rules_are_linear_in_references() {
+        use crate::project_graph::{Edge, NodeTfm, ProjectNode};
+        let node = |path: String, targets: &[String]| ProjectNode {
+            path: PathBuf::from(path),
+            kind: ProjectKind::FSharp,
+            references: targets
+                .iter()
+                .map(|target| Edge {
+                    target: PathBuf::from(target),
+                    span: 0..0,
+                    kind: EdgeKind::Full,
+                })
+                .collect(),
+            tfm: NodeTfm::NotEvaluated,
+            output_name: None,
+            references_uncertain: false,
+            references_incomplete: false,
+        };
+        for n in [200usize, 2000] {
+            let targets: Vec<String> = (0..n).map(|i| format!("/L{i}/L{i}.fsproj")).collect();
+            let mut entry_targets = targets.clone();
+            entry_targets.push("/M/M.fsproj".to_string());
+            let graph = ProjectGraph {
+                nodes: std::iter::once(node("/A/A.fsproj".into(), &entry_targets))
+                    .chain(std::iter::once(node("/M/M.fsproj".into(), &targets)))
+                    .chain(targets.iter().map(|t| node(t.clone(), &[])))
+                    .collect(),
+                problems: Vec::new(),
+            };
+            let fact = |target: &str, plain: bool| ReferenceFact {
+                target: path_dedup_key(Path::new(target)),
+                plain,
+                edge: Some(EdgeKind::Full),
+            };
+            let facts = HashMap::from([
+                (
+                    PathBuf::from("/A/A.fsproj"),
+                    vec![
+                        entry_targets
+                            .iter()
+                            .enumerate()
+                            .map(|(i, t)| fact(t, i % 2 == 0))
+                            .collect(),
+                    ],
+                ),
+                (
+                    PathBuf::from("/M/M.fsproj"),
+                    vec![targets.iter().map(|t| fact(t, true)).collect()],
+                ),
+            ]);
+            work::take();
+            let cuts = contested_targets(&graph, Path::new("/A/A.fsproj"), &facts);
+            let ticks = work::take();
+            assert_eq!(cuts.len(), n / 2);
+            assert!(ticks <= 8 * n + 8, "contested_targets over {n}: {ticks}");
+            let items: Vec<ResolvedItem> = (0..n)
+                .map(|i| ResolvedItem {
+                    include: PathBuf::from(format!("/L{}/L{}.fsproj", i / 2, i / 2)),
+                    include_assets: if i % 2 == 0 {
+                        ItemMetadataValue::ABSENT
+                    } else {
+                        ItemMetadataValue::known("none")
+                    },
+                    ..project_reference_item(None)
+                })
+                .collect();
+            work::take();
+            assert_eq!(contested_duplicates(&items).len(), n / 2);
+            let ticks = work::take();
+            assert!(ticks <= 2 * n, "contested_duplicates over {n}: {ticks}");
+        }
+    }
+
+    /// A node served under one framework reports that build's references
+    /// alone: X, seeded to `net8.0`, references C with no assets only under
+    /// `net10.0`, its first-declared framework, so the entry's plain
+    /// reference to C, beside X's served build, which does not reference C,
+    /// keeps C's subtree, exactly.
+    #[test]
+    fn a_reference_of_a_framework_not_served_contests_nothing() {
+        let tmp = TempDir::new().unwrap();
+        let a = tmp.path().join("A/A.fsproj");
+        let x = tmp.path().join("X/X.fsproj");
+        let c = tmp.path().join("C/C.fsproj");
+        let d = tmp.path().join("D/D.fsproj");
+        write_file(&a, &fsproj_with_refs(&["../C/C.fsproj", "../X/X.fsproj"]));
+        write_file(
+            &x,
+            r#"<Project>
+              <PropertyGroup>
+                <TargetFrameworks>net10.0;net8.0</TargetFrameworks>
+              </PropertyGroup>
+              <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+                <ProjectReference Include="../C/C.fsproj" IncludeAssets="none" />
+              </ItemGroup>
+            </Project>"#,
+        );
+        write_file(&c, &fsproj_with_refs(&["../D/D.fsproj"]));
+        write_file(&d, &fsproj_with_refs(&[]));
+        let producers = BTreeMap::from([(
+            crate::observed::host_fs::canonicalize(&x).unwrap(),
+            "net8.0".to_string(),
+        )]);
+        let ws = Workspace::default();
+        let graph = ws.project_graph_with_producer_tfms(&a, &producers, &ws.reads_begin());
+        let mut nodes = node_paths(&graph);
+        nodes.sort();
+        let mut expected: Vec<PathBuf> = [&a, &c, &d, &x]
+            .iter()
+            .map(|p| lexically_normalize(p))
+            .collect();
+        expected.sort();
+        assert_eq!(nodes, expected);
+        assert!(!graph.nodes[0].references_incomplete);
+        assert!(
+            ws.contested_compile_targets(&a, &producers, &ws.reads_begin())
+                .is_empty()
+        );
     }
 
     /// The entry's `DisableTransitiveProjectReferences` as the SDK reads it:
