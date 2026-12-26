@@ -3,7 +3,8 @@
   <!-- The F# half of the static-overload grid
        (crates/sema/tests/all/static_overload_grid.rs): chains of classes in
        which a derived type's own static `Tail` stands beside a base member of
-       that name, and the static extensions of some of them. `Generated.fs` is
+       that name, and static extensions of some of them and of some of the
+       C# fixture's types. `Generated.fs` is
        NOT checked in: it is emitted from
        crates/sema/tests/all/common/static_overload_corpus.rs before this
        project is built. -->
@@ -19,6 +20,11 @@
 
   <ItemGroup>
     <Compile Include="Generated.fs" />
+  </ItemGroup>
+
+  <!-- Extensions of the C# fixture's types, beside a C# static field. -->
+  <ItemGroup>
+    <ProjectReference Include="../static_overload_cs/StaticOverloadCs.csproj" />
   </ItemGroup>
 
 </Project>

@@ -10,6 +10,7 @@
 //! shapes against FCS.
 
 use crate::common::ensure_assembly_fixture_built;
+use crate::common::resolve_clean_project;
 use borzoi_assembly::{
     AbbreviationTarget, Access, Augmentation, Ecma335Assembly, EcmaView, Entity, EntityKind,
     Member, ModuleValue, SkippedMember, UnionCase, UnionCases,
@@ -20,7 +21,7 @@ use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::test_support::missing::{Gap, lacking};
 use borzoi_sema::{
     AbbreviationVisibility, AssemblyEnv, AssemblyProjectionInput, EntityHandle, ProjectItems,
-    Resolution, ResolvedFile, SemanticClass, SyntaxRecovery, resolve_file, resolve_project,
+    Resolution, ResolvedFile, SemanticClass, SyntaxRecovery, resolve_file,
 };
 use std::path::PathBuf;
 
@@ -371,7 +372,7 @@ fn anonymous_file_type_name_does_not_shadow_a_later_files_assembly_path() {
     let file1 = impl_file("type Calc = int\n");
     let src2 = "module Other\nopen Demo\nlet x = Calc.Answer\n";
     let file2 = impl_file(src2);
-    let proj = resolve_project(&[file1, file2], &env);
+    let proj = resolve_clean_project(&[file1, file2], &env);
     assert!(
         proj.file(1)
             .resolutions()
@@ -391,7 +392,7 @@ fn cross_file_project_item_prefix_is_not_overridden_by_assembly() {
     let env = fixture_env();
     let file1 = impl_file("module Demo\nlet Calc = 1\n");
     let file2 = impl_file("module Other\nlet x = Demo.Calc.Answer\n");
-    let proj = resolve_project(&[file1, file2], &env);
+    let proj = resolve_clean_project(&[file1, file2], &env);
 
     assert!(
         !proj
@@ -415,7 +416,7 @@ fn cross_file_module_prefix_falls_through_to_assembly() {
     let src2 = "module Other\nlet x = Demo.Calc.Answer\n";
     let file1 = impl_file("module Demo.Calc\nlet foo = 1\n");
     let file2 = impl_file(src2);
-    let proj = resolve_project(&[file1, file2], &env);
+    let proj = resolve_clean_project(&[file1, file2], &env);
     let rf = proj.file(1);
 
     let calc = env.lookup_type(&["Demo".to_string()], "Calc", 0).unwrap();
@@ -447,7 +448,7 @@ fn cross_file_nested_module_prefix_does_not_hit_a_colliding_assembly_member() {
     let src2 = "module Other\nlet x = Demo.Calc.Answer\n";
     let file1 = impl_file("module Demo\nmodule Calc =\n    let foo = 1\n");
     let file2 = impl_file(src2);
-    let proj = resolve_project(&[file1, file2], &env);
+    let proj = resolve_clean_project(&[file1, file2], &env);
     let rf = proj.file(1);
 
     assert!(
@@ -470,7 +471,7 @@ fn cross_file_nested_module_under_namespace_qualifies_the_shadow() {
     let src2 = "module Other\nlet x = Demo.Calc.Answer\n";
     let file1 = impl_file("namespace Demo\nmodule Calc =\n    let foo = 1\n");
     let file2 = impl_file(src2);
-    let proj = resolve_project(&[file1, file2], &env);
+    let proj = resolve_clean_project(&[file1, file2], &env);
     let rf = proj.file(1);
 
     assert!(
@@ -492,7 +493,7 @@ fn exact_project_module_path_is_not_overridden_by_assembly() {
     let env = fixture_env();
     let file1 = impl_file("module Demo.Calc\nlet foo = 1\n");
     let file2 = impl_file("module Other\nlet x = Demo.Calc\n");
-    let proj = resolve_project(&[file1, file2], &env);
+    let proj = resolve_clean_project(&[file1, file2], &env);
 
     assert!(
         !proj
@@ -514,7 +515,7 @@ fn value_less_project_module_does_not_shadow_assembly() {
     let src2 = "module Other\nlet x = Demo.Calc.Answer\n";
     let file1 = impl_file("module Demo.Calc\nopen System\n");
     let file2 = impl_file(src2);
-    let proj = resolve_project(&[file1, file2], &env);
+    let proj = resolve_clean_project(&[file1, file2], &env);
 
     match proj.file(1).resolution_at(at(src2, "Demo.Calc.Answer")) {
         Some(Resolution::Member { parent, idx }) => {
@@ -534,7 +535,7 @@ fn shared_root_namespace_does_not_block_assembly_resolution() {
     let env = fixture_env();
     let file1 = impl_file("module Demo.Other\nlet foo = 1\n");
     let file2 = impl_file("module M\nlet x = Demo.Calc.Zero()\n");
-    let proj = resolve_project(&[file1, file2], &env);
+    let proj = resolve_clean_project(&[file1, file2], &env);
 
     assert!(
         proj.file(1)
@@ -960,7 +961,7 @@ fn plain_open_of_a_project_module_suppresses_opened_type_statics() {
     let env = fixture_env();
     let file1 = impl_file("module B\nlet Zero = 0\n");
     let file2 = impl_file("module M\nopen type Demo.Calc\nopen B\nlet x = Zero\n");
-    let proj = resolve_project(&[file1, file2], &env);
+    let proj = resolve_clean_project(&[file1, file2], &env);
     assert!(
         !proj
             .file(1)
@@ -1002,7 +1003,7 @@ fn plain_open_of_a_module_colliding_with_an_assembly_class_is_opaque() {
     let env = fixture_env();
     let file1 = impl_file("module Demo.Calc\nlet Zero = 0\n");
     let file2 = impl_file("module M\nopen type Demo.Sub.Calc\nopen Demo.Calc\nlet x = Zero\n");
-    let proj = resolve_project(&[file1, file2], &env);
+    let proj = resolve_clean_project(&[file1, file2], &env);
     assert!(
         !proj
             .file(1)
@@ -1048,7 +1049,7 @@ fn project_value_does_not_shadow_an_open_type_target() {
     let file1 = impl_file("module Demo\nlet Calc = 1\n");
     let src2 = "module M\nopen type Demo.Calc\nlet x = Zero()\n";
     let file2 = impl_file(src2);
-    let proj = resolve_project(&[file1, file2], &env);
+    let proj = resolve_clean_project(&[file1, file2], &env);
     let calc = env.lookup_type(&["Demo".to_string()], "Calc", 0).unwrap();
     match proj.file(1).resolution_at(at(src2, "Zero")) {
         Some(Resolution::Member { parent, idx }) => {
@@ -1320,7 +1321,7 @@ fn open_of_a_project_module_defers_a_name_an_assembly_open_could_resolve() {
     let env = fixture_env();
     let file1 = impl_file("module B\nlet Calc = 1\n");
     let file2 = impl_file("open Demo\nopen B\nlet x = Calc.Zero\n");
-    let proj = resolve_project(&[file1, file2], &env);
+    let proj = resolve_clean_project(&[file1, file2], &env);
 
     assert!(
         !proj
@@ -1344,7 +1345,7 @@ fn anonymous_file_nested_module_does_not_shadow_a_cross_file_assembly_path() {
     let file1 =
         impl_file("let top = 1\nmodule Demo =\n    module Calc =\n        let placeholder = 1\n");
     let file2 = impl_file("module Other\nlet x = Demo.Calc.Answer\n");
-    let proj = resolve_project(&[file1, file2], &env);
+    let proj = resolve_clean_project(&[file1, file2], &env);
     let rf = proj.file(1);
 
     let src2 = "module Other\nlet x = Demo.Calc.Answer\n";
@@ -1370,7 +1371,7 @@ fn open_resolves_through_a_head_named_like_a_member_less_project_module() {
     let src2 = "open Demo\nlet x = Calc.Answer\n";
     let file1 = impl_file("module Calc\nlet placeholder = 1\n");
     let file2 = impl_file(src2);
-    let proj = resolve_project(&[file1, file2], &env);
+    let proj = resolve_clean_project(&[file1, file2], &env);
     let rf = proj.file(1);
 
     let calc = env.lookup_type(&["Demo".to_string()], "Calc", 0).unwrap();
@@ -1537,7 +1538,7 @@ fn open_of_a_project_namespace_still_opens_the_assembly_namespace() {
     let env = fixture_env();
     let f0 = impl_file("namespace Outer.Demo\ntype T = X | Y\n");
     let src1 = "namespace Outer\nmodule C =\n    open Demo\n    let z = Calc.Zero()\n";
-    let proj = resolve_project(&[f0, impl_file(src1)], &env);
+    let proj = resolve_clean_project(&[f0, impl_file(src1)], &env);
     let rf = proj.file(1);
 
     let i = src1.find("Calc.Zero").expect("use");
@@ -1755,7 +1756,7 @@ fn project_namespace_and_relative_assembly_namespace_both_open() {
     let file1 = impl_file("namespace Sub\n\ntype Marker = int\n");
     let src2 = "namespace Demo\n\nmodule M =\n    open Sub\n    let f (x : Deep) = x\n";
     let file2 = impl_file(src2);
-    let proj = resolve_project(&[file1, file2], &env);
+    let proj = resolve_clean_project(&[file1, file2], &env);
     let rf = proj.file(1);
     let use_range = {
         let s = src2.rfind("Deep").expect("annotation use of Deep");
@@ -2446,7 +2447,7 @@ fn a_module_alias_open_does_not_consult_assembly_types() {
     let env = fixture_env();
     let l0 = "module Zap\nlet placeholder = 1\n";
     let l1 = "module Client\nmodule Alias = Zap\nlet Widget = {| Foo = 3 |}\nopen Alias\nlet x = Widget.Foo\n";
-    let proj = resolve_project(&[impl_file(l0), impl_file(l1)], &env);
+    let proj = resolve_clean_project(&[impl_file(l0), impl_file(l1)], &env);
     let rf = proj.file(1);
     let head = span(l1.find("Widget.Foo").expect("use"), 6);
     let res = rf
@@ -2474,7 +2475,7 @@ fn a_direct_module_open_merged_with_an_assembly_namespace_evicts() {
     let env = fixture_env();
     let l0 = "module Demo\nlet placeholder = 1\n";
     let l1 = "module Client\nlet Calc = {| Answer = 3 |}\nopen Demo\nlet x = Calc.Answer\n";
-    let proj = resolve_project(&[impl_file(l0), impl_file(l1)], &env);
+    let proj = resolve_clean_project(&[impl_file(l0), impl_file(l1)], &env);
     let rf = proj.file(1);
     let head = span(l1.find("Calc.Answer").expect("use"), 4);
     match rf.resolution_at(head) {
@@ -4362,7 +4363,7 @@ fn an_assembly_module_colocated_with_a_project_namespace_wins_the_collision() {
     // folds both halves; the project case is what it binds.
     let file0 = impl_file("namespace Foo\n\ntype T =\n    | Zero\n");
     let file1 = impl_file("open Foo\nlet x = Zero\n");
-    let proj = resolve_project(&[file0, file1], &env);
+    let proj = resolve_clean_project(&[file0, file1], &env);
 
     let src1 = "open Foo\nlet x = Zero\n";
     let i = src1.rfind("Zero").expect("use");
@@ -4416,7 +4417,7 @@ fn an_auto_open_project_type_contests_a_colocated_assembly_modules_value() {
     // the shared fixture template above).
     let file0 = impl_file("namespace Bar\n\n[<AutoOpen>]\ntype T =\n    static member Zero = 1\n");
     let file1 = impl_file("open Bar\nlet x = Zero\n");
-    let proj = resolve_project(&[file0, file1], &env);
+    let proj = resolve_clean_project(&[file0, file1], &env);
 
     let src1 = "open Bar\nlet x = Zero\n";
     let i = src1.rfind("Zero").expect("use");
@@ -4469,7 +4470,7 @@ fn a_project_namespace_type_contests_a_colocated_assembly_modules_value() {
     // rather than commit the assembly's `Zero` as if the project type did not exist.
     let file0 = impl_file("namespace Bar\n\ntype Zero() =\n    member _.X = 1\n");
     let file1 = impl_file("open Bar\nlet x = Zero\n");
-    let proj = resolve_project(&[file0, file1], &env);
+    let proj = resolve_clean_project(&[file0, file1], &env);
 
     let src1 = "open Bar\nlet x = Zero\n";
     let i = src1.rfind("Zero").expect("use");
@@ -4524,7 +4525,7 @@ fn a_higher_hidden_assembly_module_must_shadow_a_lower_project_module() {
     // `M` (lower, enumerated `Zero`). FCS binds the relative case.
     let file0 = impl_file("module M\n\nlet Zero () = 1\n");
     let file1 = impl_file("namespace N\n\nmodule Test =\n    open M\n    let x = Zero\n");
-    let proj = resolve_project(&[file0, file1], &env);
+    let proj = resolve_clean_project(&[file0, file1], &env);
 
     let src1 = "namespace N\n\nmodule Test =\n    open M\n    let x = Zero\n";
     let i = src1.rfind("Zero").expect("use");
@@ -4620,7 +4621,7 @@ fn an_enumerable_union_case_shadows_an_earlier_opens_value() {
     // union case `Red` outranks it.
     let file0 = impl_file("module P\n\nlet Red = 1\n");
     let file1 = impl_file("module Test\nopen P\nopen Tycon.M\nlet x = Red\n");
-    let proj = resolve_project(&[file0, file1], &env);
+    let proj = resolve_clean_project(&[file0, file1], &env);
 
     let src1 = "module Test\nopen P\nopen Tycon.M\nlet x = Red\n";
     let i = src1.rfind("Red").expect("use");
@@ -4664,7 +4665,7 @@ fn an_rqa_unions_cases_do_not_shadow_an_earlier_opens_value() {
 
     let file0 = impl_file("module P\n\nlet Red = 1\n");
     let file1 = impl_file("module Test\nopen P\nopen Tycon.M\nlet x = Red\n");
-    let proj = resolve_project(&[file0, file1], &env);
+    let proj = resolve_clean_project(&[file0, file1], &env);
 
     let src1 = "module Test\nopen P\nopen Tycon.M\nlet x = Red\n";
     let i = src1.rfind("Red").expect("use");
@@ -4706,7 +4707,7 @@ fn an_exception_constructor_shadows_an_earlier_opens_value() {
 
     let file0 = impl_file("module P\n\nlet Boom = 1\n");
     let file1 = impl_file("module Test\nopen P\nopen Tycon.M\nlet x = Boom\n");
-    let proj = resolve_project(&[file0, file1], &env);
+    let proj = resolve_clean_project(&[file0, file1], &env);
 
     let src1 = "module Test\nopen P\nopen Tycon.M\nlet x = Boom\n";
     let i = src1.rfind("Boom").expect("use");
@@ -4841,7 +4842,7 @@ fn a_private_representation_union_shadows_nothing() {
     // inaccessible cross-assembly, so FCS binds the earlier name.
     let file0 = impl_file("module P\n\nlet Hidden = 1\n");
     let file1 = impl_file("module Test\nopen P\nopen Tycon.M\nlet x = Hidden\n");
-    let proj = resolve_project(&[file0, file1], &env);
+    let proj = resolve_clean_project(&[file0, file1], &env);
 
     let src1 = "module Test\nopen P\nopen Tycon.M\nlet x = Hidden\n";
     let i = src1.rfind("Hidden").expect("use");
@@ -5775,7 +5776,7 @@ fn a_cross_kind_type_barrier_defers_an_unrelated_locals_dotted_head() {
 fn token_classifier_classifies_referenced_assembly_symbols() {
     let env = fixture_env();
     let src = "module M\nlet z = Demo.Calc.Zero()\nlet a = Demo.Calc.Answer\n";
-    let proj = resolve_project(&[impl_file(src)], &env);
+    let proj = resolve_clean_project(&[impl_file(src)], &env);
     let classify = proj.token_classifier(0, &env);
 
     // The type the path roots at.
@@ -6354,7 +6355,7 @@ fn an_earlier_files_augmentation_head_does_not_shadow_the_type_it_augments() {
     let env = fixture_env();
     let file1 = impl_file("module M\ntype Demo.Calc with\n    member this.Zz = 1\n");
     let file2 = impl_file("module N\nlet f (v : Demo.Calc) = v\n");
-    let proj = resolve_project(&[file1, file2], &env);
+    let proj = resolve_clean_project(&[file1, file2], &env);
     let calc = env
         .lookup_type(&["Demo".to_string()], "Calc", 0)
         .expect("Demo.Calc in env");
@@ -6402,7 +6403,7 @@ fn a_namespace_rooted_augmentation_head_does_not_shadow_the_type_it_augments() {
     let env = fixture_env();
     let file1 = impl_file("namespace Demo\n\ntype Calc with\n    member this.Zz = 1\n");
     let src2 = "module M\nlet f (v : Demo.Calc) = v\n";
-    let proj = resolve_project(&[file1, impl_file(src2)], &env);
+    let proj = resolve_clean_project(&[file1, impl_file(src2)], &env);
     let calc = env
         .lookup_type(&["Demo".to_string()], "Calc", 0)
         .expect("Demo.Calc in env");
@@ -6448,7 +6449,7 @@ fn an_earlier_files_project_type_still_shadows_the_assembly_when_augmented() {
     let env = fixture_env();
     let file1 = impl_file("namespace Demo\n\ntype Calc = { X : int }\n");
     let src2 = "module M\ntype Demo.Calc with\n    member this.Zz = 1\nlet f (v : Demo.Calc) = v\n";
-    let proj = resolve_project(&[file1, impl_file(src2)], &env);
+    let proj = resolve_clean_project(&[file1, impl_file(src2)], &env);
     let calc = env
         .lookup_type(&["Demo".to_string()], "Calc", 0)
         .expect("Demo.Calc in env");
@@ -6517,7 +6518,7 @@ fn an_earlier_files_augmentation_overload_keeps_a_static_call_off_the_intrinsic(
     let file1 =
         impl_file("namespace Demo\n\ntype Calc with\n    static member Zero (x : int) = x\n");
     let src2 = "module M\nopen Demo\nlet a = Demo.Calc.Zero 5\n";
-    let proj = resolve_project(&[file1, impl_file(src2)], &env);
+    let proj = resolve_clean_project(&[file1, impl_file(src2)], &env);
     let call = {
         let s = src2.rfind("Demo.Calc.Zero").expect("the static call");
         span(s, "Demo.Calc.Zero".len())

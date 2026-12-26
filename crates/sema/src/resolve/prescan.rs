@@ -16,6 +16,7 @@ use borzoi_cst::syntax::{
 
 use super::contributors;
 use super::custom_operations::{self, file_custom_operations, may_be_custom_operation};
+use super::extension_names::OwnExtensions;
 use super::model::ProjectItems;
 use super::{
     abbrev_target_single_ident, attrs_auto_open, dropped_in_namespace,
@@ -142,6 +143,10 @@ pub(super) struct Prescan {
     /// [`FileContributions::extension_statics`](crate::resolve::contributors::FileContributions::extension_statics),
     /// in later ones.
     pub(super) extension_statics: BTreeSet<String>,
+    /// The extension members the file's own text may declare
+    /// ([`OwnExtensions`]), set once the parse's recovery is
+    /// known (`walk_file`).
+    pub(super) own_extensions: OwnExtensions,
 }
 
 impl Prescan {
@@ -168,6 +173,7 @@ impl Prescan {
             own_abbrev_type_simple_names: HashSet::default(),
             own_auto_open_type_names: HashSet::default(),
             extension_statics: BTreeSet::new(),
+            own_extensions: OwnExtensions::default(),
         };
         // EX-3 §2(d): pre-scan every type definition's simple name for the
         // attribute resolution's project-type guard. Whole-file and up front (not

@@ -1,8 +1,7 @@
-//! **Static overloads from a base class** (#2114): a type-qualified path
+//! **Static overloads from elsewhere** (#2114): a type-qualified path
 //! `T.Tail` names the type's own static `Tail`, but F#'s lookup of `Tail` in
-//! `T` also reaches its bases' members of the name, and its overload
-//! resolution may pick one of them. (It reaches the static extensions of `T`
-//! in scope too, which this grid does not plant.)
+//! `T` also reaches its bases' members of the name and the static extensions
+//! of `T` in scope, and its overload resolution may pick one of them.
 //!
 //! [`crate::common::static_overload_corpus`] plants a chain per cell — C# or
 //! F#, the other member one or two levels up, a method, property or field of
@@ -10,12 +9,14 @@
 //! signature, of the same one, of none or of two arguments), property
 //! (plain or indexed) or field, at each accessibility; a level between that
 //! declares the name, of each kind, hiding the base's method or not; each
-//! combination of the type's own and the base's property accessors; and
-//! signatures that differ only in a unit of measure — and calls `Tail` from a
-//! top-level module and from a class deriving from the cell's type, with the
-//! derived method's argument and, where another method of the name takes
-//! another, with that one's, and reads and writes a property whose
-//! accessors vary.
+//! combination of the type's own and the base's property accessors;
+//! signatures that differ only in a unit of measure; and a static method,
+//! property, field or event beside an extension method or property of the
+//! name, opened or not, and an extension method of the name at each place
+//! F# looks for one ([`static_overload_corpus::PlaceCell`]) — and calls `Tail` from a top-level module and from a
+//! class deriving from the cell's type, with the derived method's argument
+//! and, where another method of the name takes another, with that one's, and
+//! reads and writes a property whose accessors vary.
 //!
 //! Each call is held to FCS, **certain-implies-exact**, on both surfaces the
 //! LSP answers a member from: the resolver's record over the whole path, and
@@ -31,7 +32,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::common::corpus_manifest::{check_manifest, regenerate};
-use crate::common::static_overload_corpus::{self, Call, TAIL};
+use crate::common::static_overload_corpus::{self, Call};
 use crate::common::{
     ensure_fsharp_core_dll, ensure_static_overload_corpus_built, ensure_system_runtime_dll,
     fixture_file, invoke_fcs_dump_with_refs, oracle_binders, parse_fcs_types_with_errors,
@@ -56,21 +57,42 @@ fn span(start: usize, end: usize) -> TextRange {
 }
 
 /// The compiled name of the type a member is declared in, without its
-/// generic arity suffix. Every member a probe names is a `Tail`, and a level
-/// declares at most one, so the member is the one its type declares.
-fn declaring(env: &AssemblyEnv, res: Option<Resolution>) -> Option<String> {
+/// generic arity suffix. Every member a call names is its `member`, and a
+/// level declares at most one, so the member is the one its type declares.
+fn declaring(env: &AssemblyEnv, member: &str, res: Option<Resolution>) -> Option<String> {
     match res {
         Some(Resolution::Member { parent, idx }) => {
             assert_eq!(
                 env.member_display_name(parent, idx),
-                TAIL,
+                member,
                 "the member of {} named by a probe",
                 env.entity(parent).name
             );
-            Some(env.entity(parent).name.clone())
+            let chain = env
+                .enclosing_chain_from_root(parent)
+                .expect("a resolved entity is the env's own");
+            let path = chain.iter().map(|&h| {
+                let e = env.entity(h);
+                (e.name.clone(), e.generic_parameters.len())
+            });
+            Some(identity(&env.entity(parent).assembly.name, path))
         }
         _ => None,
     }
+}
+
+/// A declaration as both sides name it: its assembly, and each entity it is
+/// declared in, outermost first, by compiled name (arity suffix dropped) and
+/// generic arity. Two cells' types may share a name in two assemblies, or a
+/// module and a type theirs.
+fn identity(assembly: &str, path: impl Iterator<Item = (String, usize)>) -> String {
+    let path: Vec<String> = path
+        .map(|(name, arity)| match arity {
+            0 => name,
+            n => format!("{name}`{n}"),
+        })
+        .collect();
+    format!("{assembly}:{}", path.join("."))
 }
 
 #[test]
@@ -95,8 +117,11 @@ fn a_static_commits_only_where_fcs_binds_it() {
     let mut fcs_bound = 0usize;
     let mut binder_failures: Vec<String> = Vec::new();
     let mut errors_seen = 0usize;
-    {
-        let (src, calls) = static_overload_corpus::probe_source(&cells);
+    let places = static_overload_corpus::place_cells();
+    let probes = static_overload_corpus::probe_sources(&cells)
+        .into_iter()
+        .chain(places.iter().map(|cell| cell.probe_source()));
+    for (src, calls) in probes {
         let parsed = parse(&src);
         assert!(
             parsed.errors.is_empty(),
@@ -136,16 +161,19 @@ fn a_static_commits_only_where_fcs_binds_it() {
                 .iter()
                 .filter(|u| {
                     !u.is_from_definition
-                        && u.name == TAIL
+                        && u.name == call.member
                         && u.end == path_end
                         && u.start >= path_start
                 })
                 .filter_map(|u| {
-                    let (name, _) = u.declaring_path.as_ref()?.last()?;
-                    Some(match name.rsplit_once('`') {
-                        Some((head, arity)) if arity.parse::<usize>().is_ok() => head.to_string(),
-                        _ => name.clone(),
-                    })
+                    let path = u.declaring_path.as_ref()?.iter().map(|(name, arity)| {
+                        let name = match name.rsplit_once('`') {
+                            Some((head, suffix)) if suffix.parse::<usize>().is_ok() => head,
+                            _ => name,
+                        };
+                        (name.to_string(), *arity)
+                    });
+                    Some(identity(u.assembly.as_deref()?, path))
                 })
                 .collect();
             if !fcs.is_empty() {
@@ -155,13 +183,18 @@ fn a_static_commits_only_where_fcs_binds_it() {
             let surfaces = [
                 (
                     "resolve",
-                    declaring(&env, resolved.resolution_at(span(path_start, path_end))),
+                    declaring(
+                        &env,
+                        call.member,
+                        resolved.resolution_at(span(path_start, path_end)),
+                    ),
                 ),
                 (
                     "infer",
                     declaring(
                         &env,
-                        inferred.member_resolution_at(span(path_end - TAIL.len(), path_end)),
+                        call.member,
+                        inferred.member_resolution_at(span(path_end - call.member.len(), path_end)),
                     ),
                 ),
             ];
@@ -236,4 +269,33 @@ fn a_static_commits_only_where_fcs_binds_it() {
         &manifest,
         &regenerate("static_overload_grid::a_static_commits_only_where_fcs_binds_it"),
     );
+}
+
+/// Every member of its own type that the F# fixture's pickle marks
+/// `[<Extension>]` (not an optional extension) names the `TypeDef` it
+/// compiles into, by that row's `MethodDef` tokens: a row left without them
+/// would count as no type's own, and the `fse` cell would decline where FCS
+/// binds the type's static.
+#[test]
+fn every_pickled_member_extension_names_its_type_def() {
+    let (_, fs_dll) = ensure_static_overload_corpus_built();
+    let fs = std::fs::read(fs_dll).expect("read the F# fixture");
+    let index = Ecma335Assembly::parse(&fs)
+        .expect("parse the F# fixture")
+        .existence_index()
+        .expect("the F# fixture's existence index");
+    let members: Vec<_> = index
+        .extensions
+        .iter()
+        .filter(|r| r.layer == borzoi_assembly::IndexLayer::Pickle && r.instance.is_none())
+        .collect();
+    let unlinked: Vec<_> = members
+        .iter()
+        .filter(|r| r.method_tokens.is_empty())
+        .collect();
+    assert!(
+        members.len() >= 2,
+        "the fixture declares `Pfse` and `Pgen`'s members: {members:?}"
+    );
+    assert!(unlinked.is_empty(), "unlinked: {unlinked:?}");
 }

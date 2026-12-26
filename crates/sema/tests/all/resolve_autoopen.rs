@@ -1818,15 +1818,26 @@ fn a_cross_kind_open_resolves_the_module_halfs_unique_name_and_the_namespace_hal
     );
 
     // The NAMESPACE half (C# fixture): a type reached through the merged reading. An
-    // ordinary namespace open — it must NOT be suppressed by the module half.
+    // ordinary namespace open — it must NOT be suppressed by the module half, so the
+    // type the path roots at is committed. Its static then declines: this env's
+    // extension surface is unknowable (the autoopen fixture's extension index cannot be
+    // read), so an extension of `NsStatic` may join FCS's lookup in the type (#2114).
     let src = "open Demo.ModuleOpen.Merged\nlet t () = FromNamespaceHalf.NsStatic ()\n";
     let rf = resolve(src, &env);
     assert!(
         matches!(
-            rf.resolution_at(at(src, "FromNamespaceHalf.NsStatic")),
-            Some(Resolution::Member { .. })
+            rf.resolution_at(at(src, "FromNamespaceHalf")),
+            Some(Resolution::Entity(_))
         ),
         "the namespace half must not be suppressed by the module half, got {:?}",
+        rf.resolution_at(at(src, "FromNamespaceHalf"))
+    );
+    assert!(
+        matches!(
+            rf.resolution_at(at(src, "FromNamespaceHalf.NsStatic")),
+            None | Some(Resolution::Deferred(_))
+        ),
+        "the static beside an unknowable extension surface declines, got {:?}",
         rf.resolution_at(at(src, "FromNamespaceHalf.NsStatic"))
     );
 }

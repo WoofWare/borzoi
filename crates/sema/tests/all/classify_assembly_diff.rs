@@ -24,7 +24,9 @@ use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
-use borzoi_sema::{AssemblyEnv, SemanticClass, resolve_project};
+use borzoi_sema::{AssemblyEnv, SemanticClass};
+
+use crate::common::resolve_clean_project;
 
 use crate::common::{
     CensusUse, LineIndex, ensure_abbrev_fixture_built, ensure_assembly_fixture_built,
@@ -191,7 +193,7 @@ fn committed_against(
     let parsed = parse(source);
     assert!(parsed.errors.is_empty(), "parse errors in {source:?}");
     let file = ImplFile::cast(parsed.root).expect("impl file");
-    let proj = resolve_project(&[file], &env);
+    let proj = resolve_clean_project(&[file], &env);
     let classify = proj.token_classifier(0, &env);
 
     let idx = LineIndex::new(source);
@@ -300,7 +302,7 @@ fn dump_fcs_ground_truth() {
         println!("\n=== {source:?} ===");
         let env = fixture_env();
         let file = ImplFile::cast(parse(source).root).expect("impl file");
-        let proj = resolve_project(&[file], &env);
+        let proj = resolve_clean_project(&[file], &env);
         let classify = proj.token_classifier(0, &env);
         let idx = LineIndex::new(source);
         for u in &corpus_census()[source] {

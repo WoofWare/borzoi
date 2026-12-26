@@ -36,8 +36,7 @@
 //! calling file, in the main map and the attribute map, is
 //! certain-implies-exact against FCS's records at its range, definitions
 //! included (an `Unresolved` agrees with none, since every program is
-//! clean), except a known commit of the intrinsic at the call
-//! in the cells [`unclaimed`] names; every binder FCS declares in any file is
+//! clean); every binder FCS declares in any file is
 //! one the walk interns or declines; the qualified same-module control calls
 //! and a same-file `[<AutoOpen>]` must commit, so the grid cannot pass by
 //! declining; and each cell's two answers are pinned in
@@ -313,8 +312,6 @@ struct Cell {
     /// Nothing augments `Demo.Calc` and the qualified call is in the same
     /// module: we must commit.
     control: bool,
-    /// See [`unclaimed`].
-    unclaimed: Option<u32>,
     /// Where an augmentation is predicted out of scope at the call, the same
     /// program calling `Zero 5`, which FCS must reject for the intrinsic's
     /// arity: what shows the extension really is absent, since `Zero ()`
@@ -322,53 +319,10 @@ struct Cell {
     absence: Option<(Vec<(String, String)>, TextRange)>,
 }
 
-/// The issue under which committing the intrinsic `Demo.Calc.Zero` at the
-/// call, where FCS binds the extension, is a known defect rather than a
-/// failure, or `None` where it is a failure.
-///
-/// - #1320: the head names its type through a scope the recorded shadow does
-///   not follow. A bare head reaches `Demo.Calc` through an `open` or the
-///   enclosing namespace, and a qualified head is recorded outside its own
-///   module only under its container (`M.Demo.Calc`), not as the root path
-///   it may name.
-///
-/// A rooted head names one path in every container, which is what the grid
-/// holds exact after the head; a `rec` module's own heads are in force from
-/// its start, which is what it holds exact before the head.
-fn unclaimed(head: Head, placement: Placement) -> Option<u32> {
-    match (head, placement) {
-        (Head::None, _) => None,
-        (Head::Opened | Head::Enclosing, _) => Some(1320),
-        (
-            Head::Qualified,
-            Placement::BeforeHead
-            | Placement::BeforeHeadInType
-            | Placement::NestedBeforeHead
-            | Placement::SameModule
-            | Placement::NestedModule,
-        ) => None,
-        (Head::Qualified, _) => Some(1320),
-        (Head::Rooted, _) => None,
-    }
-}
-
 /// The start of FCS's diagnostic for `Demo.Calc.Zero 5` where only the
 /// intrinsic `Zero ()` is in scope.
 const INTRINSIC_ARITY_ERROR: &str =
     "The member or object constructor 'Zero' takes 0 argument(s) but is here given 1.";
-
-/// Whether `res` is the fixture's intrinsic `Demo.Calc.Zero`, the one wrong
-/// target [`unclaimed`] excuses.
-fn is_intrinsic_zero(env: &AssemblyEnv, res: Resolution) -> bool {
-    match res {
-        Resolution::Member { parent, idx } => {
-            env.entity(parent).assembly.name == "SemaAssemblyEnvFixture"
-                && env.entity_full_name(parent) == "Demo.Calc"
-                && env.member_display_name(parent, idx) == "Zero"
-        }
-        _ => false,
-    }
-}
 
 /// One cell's files and probe.
 fn write_cell(
@@ -474,7 +428,6 @@ fn cells() -> Vec<Cell> {
                         control: head == Head::None
                             && placement == Placement::SameModule
                             && call == Call::Qualified,
-                        unclaimed: unclaimed(head, placement),
                         absence: (head != Head::None && !binds_extension)
                             .then(|| write_cell(head, container, placement, call, true)),
                     });
@@ -492,18 +445,14 @@ fn cells() -> Vec<Cell> {
 /// as a definition, names the assembly type). An `Unresolved` claims a name
 /// is absent and agrees with no record, which every program here, checking
 /// cleanly, makes wrong. Every binder FCS declares in any file must be one
-/// the walk interns or declines.
-///
-/// A disagreeing main-map answer that `excused` accepts is a known wrong,
-/// not a failure. Returns the failures and whether any answer was excused.
+/// the walk interns or declines. Returns the failures.
 fn grade_calling_file(
     label: &str,
     env: &AssemblyEnv,
     proj: &borzoi_sema::ResolvedProject,
     written: &[(PathBuf, String)],
     fcs: &[FileUses],
-    excused: impl Fn(TextRange, Resolution) -> bool,
-) -> (Vec<String>, bool) {
+) -> Vec<String> {
     let probe_idx = written.len() - 1;
     let probe_path = &written[probe_idx].0;
     let fu = fcs
@@ -520,7 +469,6 @@ fn grade_calling_file(
             .filter(|u| u.start == start && u.end == end)
             .collect()
     };
-    let mut any_excused = false;
     for (range, res) in proj.file(probe_idx).resolutions() {
         if matches!(res, Resolution::Deferred(_)) {
             continue;
@@ -530,10 +478,6 @@ fn grade_calling_file(
             .iter()
             .any(|u| agrees(env, proj, &file_paths, probe_idx, *res, u))
         {
-            continue;
-        }
-        if excused(*range, *res) {
-            any_excused = true;
             continue;
         }
         failures.push(format!(
@@ -557,7 +501,7 @@ fn grade_calling_file(
             ));
         }
     }
-    (failures, any_excused)
+    failures
 }
 
 /// Every augmentation head spelling, in every container, crossed with every
@@ -659,14 +603,7 @@ fn every_augmentation_head_agrees_with_fcs() {
         }
 
         let proj = resolve_project_files(&project(&rel), &env);
-        let (graded, wrong_call) =
-            grade_calling_file(&cell.label, &env, &proj, &written, &fcs, |range, res| {
-                cell.unclaimed.is_some()
-                    && cell.binds_extension
-                    && range == cell.probe
-                    && is_intrinsic_zero(&env, res)
-            });
-        failures.extend(graded);
+        failures.extend(grade_calling_file(&cell.label, &env, &proj, &written, &fcs));
         // A same-file `[<AutoOpen>]` must commit, so the grading above is
         // never vacuous.
         let caller_src = &cell.files[probe_idx].1;
@@ -691,9 +628,7 @@ fn every_augmentation_head_agrees_with_fcs() {
             .file(probe_idx)
             .resolution_at(cell.probe)
             .filter(|r| !matches!(r, Resolution::Deferred(_) | Resolution::Unresolved));
-        let verdict = if let (true, Some(issue)) = (wrong_call, cell.unclaimed) {
-            format!("wrong (#{issue})")
-        } else if ours.is_some() {
+        let verdict = if ours.is_some() {
             "commit".to_string()
         } else {
             if cell.control {
@@ -761,7 +696,7 @@ fn a_rooted_head_declines_names_of_the_augmented_module() {
         assert_eq!(theirs.full_name.as_deref(), Some("P.Shade.Red"), "{head}");
 
         let proj = resolve_project_files(&project(&rel), &env);
-        let (failures, _) = grade_calling_file(head, &env, &proj, &written, &fcs, |_, _| false);
+        let failures = grade_calling_file(head, &env, &proj, &written, &fcs);
         assert!(failures.is_empty(), "{}", failures.join("\n"));
         let ours = proj
             .file(1)

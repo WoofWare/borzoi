@@ -830,7 +830,11 @@ impl Ecma335Assembly {
                         Err(error) => crate::PickleLayer::Unreadable(error.to_string()),
                         Ok(ccu) => match crate::existence::pickled_rows(&ccu) {
                             Ok((rows, pickled_extensions)) => {
-                                extensions.extend(pickled_extensions);
+                                extensions.extend(crate::existence::link_to_type_defs(
+                                    &self.image,
+                                    &il,
+                                    pickled_extensions,
+                                ));
                                 crate::PickleLayer::Read(rows)
                             }
                             Err(reason) => crate::PickleLayer::Unreadable(reason),
