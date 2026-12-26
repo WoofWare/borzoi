@@ -26,6 +26,10 @@ C# `<ProjectReference>`s are off by default for the same reason (reading one run
 Moreover, NuGet is *astonishingly* complex, and becomes ever more so SDK-by-SDK; most recently they've moved a bunch of the SDK's NuGet restore logic out into runtime C# in MSBuild `Target`s, which means we are getting further and further away from being able to do that ourselves.
 Anyway, once NuGet has produced its `obj/project.assets.json` file, we consume it without further restores needed.
 
+A referenced F# project is read from its last build, so build the projects you reference.
+Once you edit one of its sources (saved or not), the projects that reference it lose every answer that comes from any referenced assembly until you build it again: its build's debug file records a checksum of each source it compiled, and a source in the project's `Compile` list that no longer matches (its open buffer, if you have one open, whatever is saved under it; else the file) means the build may not say what the source now does. Hover says so, naming the source and the build, for most of the names it declines; a declined type name may instead say an `open` could shadow it.
+A source deleted, renamed or added since the build is not noticed, and neither is a build whose debug file records no path that names a file here (a path map, or a build made elsewhere): such a library is served from its build as it is.
+
 Consider setting `BORZOI_LSP_CACHE_DIR="$HOME/.cache/borzoi"`.
 If set, this will speed several things up substantially, most notably the parsing of assemblies your project depends on.
 

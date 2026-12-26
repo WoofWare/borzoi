@@ -18,7 +18,7 @@
 //! - every read of a present DLL of a version whose marker was untouched is
 //!   exempt.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use borzoi_msbuild::observed::ReadCounts;
@@ -26,7 +26,10 @@ use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
 use tempfile::TempDir;
 
-use super::{DllCache, ProjectId, ReferenceSet, SemanticState, build_env_through};
+use super::{
+    DllCache, LibraryBuilds, ProjectId, ReferenceSet, SemanticState, ServedLibraries,
+    build_env_through,
+};
 use crate::assembly_cache::AssemblyCache;
 use crate::vfs::Nanos;
 use crate::workspace::{ReadThrough, Workspace};
@@ -409,9 +412,16 @@ fn a_builds_reads_are_counted_once_whether_or_not_its_env_is_kept() {
             unrecorded: Vec::new(),
             package_folders: vec![nuget.clone()],
             declined: None,
+            compiled: HashMap::new(),
         };
         let (reads, counts) = ws.reads_begin().finish();
-        let (env, again) = state.build_and_cache(key, None, &refs, reads, counts, &ws);
+        let served = ServedLibraries {
+            libraries: LibraryBuilds::default(),
+            freshness: Vec::new(),
+            asked_buffers: false,
+            counts: ReadCounts::default(),
+        };
+        let (env, again) = state.build_and_cache(key, None, &refs, reads, counts, served, &ws);
         assert_eq!(env.dlls.as_ref(), std::slice::from_ref(&dll));
         assert_eq!(
             (again, state.assembly_envs.is_empty()),

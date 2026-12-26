@@ -3012,6 +3012,7 @@ mod tests {
             kind: ProjectKind::FSharp,
             tfm: NodeTfm::NotEvaluated,
             output_name: None,
+            compiled: None,
             references_uncertain: false,
             references_incomplete: false,
             references: targets
@@ -3046,6 +3047,7 @@ mod tests {
                 kind: ProjectKind::FSharp,
                 tfm: NodeTfm::NotEvaluated,
                 output_name: None,
+                compiled: None,
                 references_uncertain: false,
                 references_incomplete: false,
                 references: vec![Edge {
@@ -3083,6 +3085,7 @@ mod tests {
                 kind: ProjectKind::FSharp,
                 tfm: NodeTfm::NotEvaluated,
                 output_name: None,
+                compiled: None,
                 references_uncertain: false,
                 references_incomplete: false,
                 references: vec![Edge {
@@ -3108,6 +3111,7 @@ mod tests {
             kind: ProjectKind::FSharp,
             tfm: NodeTfm::NotEvaluated,
             output_name: None,
+            compiled: None,
             references_uncertain: false,
             references_incomplete: false,
             references: vec![Edge {
@@ -3137,6 +3141,7 @@ mod tests {
                 kind: ProjectKind::FSharp,
                 tfm: NodeTfm::NotEvaluated,
                 output_name: None,
+                compiled: None,
                 references_uncertain: false,
                 references_incomplete: false,
                 references: vec![
@@ -3177,6 +3182,7 @@ mod tests {
                 kind: ProjectKind::FSharp,
                 tfm: NodeTfm::NotEvaluated,
                 output_name: None,
+                compiled: None,
                 references_uncertain: false,
                 references_incomplete: false,
                 references: vec![Edge {
