@@ -1,0 +1,497 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_decl_sequence_grid:: -- --ignored
+"[<AutoOpen>]\n module N = let y = 2\n  [<Literal>]\n let L = 1\n"	terminal@36 ours LET 50..53 fcs OLET 50..53 fcs-accepts
+"[<AutoOpen>]\n module N = let y = 2\n [<Literal>]\n let L = 1\n"	terminal@36 ours LET 49..52 fcs OLET 49..52 fcs-accepts
+"[<AutoOpen>]\n module N = let y = 2\n let f () =\n     1\n"	terminal@33 ours LET 36..39 fcs OLET 36..39 fcs-accepts
+"[<AutoOpen>]\n module N = let y = 2\n let x = 1 in ()\n"	terminal@33 ours LET 36..39 fcs OLET 36..39 fcs-rejects
+"[<AutoOpen>]\n module N = let y = 2\n let x = 1 in\n"	terminal@33 ours LET 36..39 fcs OLET 36..39 fcs-accepts
+"[<AutoOpen>]\n module N = let y = 2\n let x = 1\n"	terminal@33 ours LET 36..39 fcs OLET 36..39 fcs-accepts
+"[<Literal>] let L = 1 module N = begin let y = 1 end\n"	terminal@8 ours MODULE_COMING_SOON 22..28 fcs OBLOCKEND_COMING_SOON 22..28 fcs-accepts
+"[<Literal>] let L = 1 module N = let y = 2\n"	terminal@8 ours MODULE_COMING_SOON 22..28 fcs OBLOCKEND_COMING_SOON 22..28 fcs-accepts
+"[<Literal>] let L = 1 open type System.String\n"	terminal@9 ours TYPE_COMING_SOON 27..31 fcs OBLOCKEND_COMING_SOON 27..31 fcs-rejects
+"[<Literal>] let L = 1 type T = class end\n"	terminal@8 ours TYPE_COMING_SOON 22..26 fcs OBLOCKEND_COMING_SOON 22..26 fcs-accepts
+"[<Literal>] let L = 1 type T = int\n"	terminal@8 ours TYPE_COMING_SOON 22..26 fcs OBLOCKEND_COMING_SOON 22..26 fcs-accepts
+"[<Literal>] let L = 1\n    do ()\n"	terminal@16 ours OBLOCKBEGIN 29..30 fcs LPAREN 29..30 fcs-rejects
+"[<Literal>] let L = 1\n [<AutoOpen>]\nmodule N = let y = 2\n"	terminal@18 ours OBLOCKSEP 36..36 fcs MODULE_COMING_SOON 36..42 fcs-rejects
+"[<Literal>] let L = 1\n [<Literal>]\nlet L = 1\n"	terminal@18 ours OBLOCKSEP 35..35 fcs LET 35..38 fcs-rejects
+"[<Literal>] let L = 1\n do ()\n"	terminal@16 ours OBLOCKBEGIN 26..27 fcs LPAREN 26..27 fcs-rejects
+"[<Literal>] let L = 1\n[<AutoOpen>]\n module N = let y = 2\n"	terminal@15 ours OBLOCKSEP 22..22 fcs LBRACK_LESS 22..24 fcs-rejects
+"[<Literal>] let L = 1\n[<AutoOpen>]\nmodule N = let y = 2\n"	terminal@15 ours OBLOCKSEP 22..22 fcs LBRACK_LESS 22..24 fcs-rejects
+"[<Literal>] let L = 1\n[<Literal>] let L = 1\n"	terminal@15 ours OBLOCKSEP 22..22 fcs LBRACK_LESS 22..24 fcs-rejects
+"[<Literal>] let L = 1\n[<Literal>]\nlet L = 1\n"	terminal@15 ours OBLOCKSEP 22..22 fcs LBRACK_LESS 22..24 fcs-rejects
+"[<Literal>] let L = 1\n[<assembly: A>] ()\n"	terminal@15 ours OBLOCKSEP 22..22 fcs LBRACK_LESS 22..24 fcs-rejects
+"[<Literal>] let L = 1\n[<assembly: A>] do ()\n"	terminal@15 ours OBLOCKSEP 22..22 fcs LBRACK_LESS 22..24 fcs-rejects
+"[<Literal>] let L = 1\n[<assembly: A>] let x = 1 in ()\n"	terminal@15 ours OBLOCKSEP 22..22 fcs LBRACK_LESS 22..24 fcs-rejects
+"[<Literal>] let L = 1\ndo ()\n"	terminal@15 ours OBLOCKSEP 22..22 fcs ODO 22..24 fcs-rejects
+"[<Literal>] let L = 1\nexception E with\n    member x.M = 1\n"	terminal@15 ours OBLOCKSEP 22..22 fcs EXCEPTION 22..31 fcs-rejects
+"[<Literal>] let L = 1\nexception E\n"	terminal@15 ours OBLOCKSEP 22..22 fcs EXCEPTION 22..31 fcs-rejects
+"[<Literal>] let L = 1\nextern int f(int x)\n"	terminal@15 ours OBLOCKSEP 22..22 fcs EXTERN 22..28 fcs-rejects
+"[<Literal>] let L = 1\nlet f () =\n    1\n"	terminal@15 ours OBLOCKSEP 22..22 fcs LET 22..25 fcs-rejects
+"[<Literal>] let L = 1\nlet x = 1 in ()\n"	terminal@15 ours OBLOCKSEP 22..22 fcs LET 22..25 fcs-rejects
+"[<Literal>] let L = 1\nlet x = 1 in\n"	terminal@15 ours OBLOCKSEP 22..22 fcs LET 22..25 fcs-rejects
+"[<Literal>] let L = 1\nlet x = 1\n"	terminal@15 ours OBLOCKSEP 22..22 fcs LET 22..25 fcs-rejects
+"[<Literal>] let L = 1\nmodule N = begin let y = 1 end\n"	terminal@15 ours OBLOCKSEP 22..22 fcs MODULE_COMING_SOON 22..28 fcs-rejects
+"[<Literal>] let L = 1\nmodule N = let y = 2\n"	terminal@15 ours OBLOCKSEP 22..22 fcs MODULE_COMING_SOON 22..28 fcs-rejects
+"[<Literal>] let L = 1\nmodule N =\n    let y = 2\n"	terminal@15 ours OBLOCKSEP 22..22 fcs MODULE_COMING_SOON 22..28 fcs-rejects
+"[<Literal>] let L = 1\nopen System )\n"	terminal@15 ours OBLOCKSEP 22..22 fcs OPEN 22..26 fcs-rejects
+"[<Literal>] let L = 1\nopen System and\n"	terminal@15 ours OBLOCKSEP 22..22 fcs OPEN 22..26 fcs-rejects
+"[<Literal>] let L = 1\nopen System x\n"	terminal@15 ours OBLOCKSEP 22..22 fcs OPEN 22..26 fcs-rejects
+"[<Literal>] let L = 1\nopen System\n"	terminal@15 ours OBLOCKSEP 22..22 fcs OPEN 22..26 fcs-accepts
+"[<Literal>] let L = 1\nopen type System.String\n"	terminal@15 ours OBLOCKSEP 22..22 fcs OPEN 22..26 fcs-rejects
+"[<Literal>] let L = 1\nprintfn \"x\"\n"	terminal@15 ours OBLOCKSEP 22..22 fcs IDENT 22..29 fcs-rejects
+"[<Literal>] let L = 1\ntype T = class end\n"	terminal@15 ours OBLOCKSEP 22..22 fcs TYPE_COMING_SOON 22..26 fcs-rejects
+"[<Literal>] let L = 1\ntype T = int\n"	terminal@15 ours OBLOCKSEP 22..22 fcs TYPE_COMING_SOON 22..26 fcs-rejects
+"[<Literal>] let L = 1\ntype T with\n    member x.M = 1\n"	terminal@15 ours OBLOCKSEP 22..22 fcs TYPE_COMING_SOON 22..26 fcs-rejects
+"[<Literal>] let L = 1\ntype U =\n    | A\n    | B\n"	terminal@15 ours OBLOCKSEP 22..22 fcs TYPE_COMING_SOON 22..26 fcs-rejects
+"[<assembly: A>] do () module N = begin let y = 1 end\n"	terminal@15 ours MODULE_COMING_SOON 22..28 fcs OBLOCKEND_COMING_SOON 22..28 fcs-rejects
+"[<assembly: A>] do () module N = let y = 2\n"	terminal@15 ours MODULE_COMING_SOON 22..28 fcs OBLOCKEND_COMING_SOON 22..28 fcs-rejects
+"[<assembly: A>] do () open type System.String\n"	terminal@16 ours TYPE_COMING_SOON 27..31 fcs OBLOCKEND_COMING_SOON 27..31 fcs-rejects
+"[<assembly: A>] do () type T = class end\n"	terminal@15 ours TYPE_COMING_SOON 22..26 fcs OBLOCKEND_COMING_SOON 22..26 fcs-rejects
+"[<assembly: A>] do () type T = int\n"	terminal@15 ours TYPE_COMING_SOON 22..26 fcs OBLOCKEND_COMING_SOON 22..26 fcs-rejects
+"do () module N = begin let y = 1 end\n"	terminal@10 ours MODULE_COMING_SOON 6..12 fcs OBLOCKEND_COMING_SOON 6..12 fcs-rejects
+"do () module N = let y = 2\n"	terminal@10 ours MODULE_COMING_SOON 6..12 fcs OBLOCKEND_COMING_SOON 6..12 fcs-rejects
+"do () open type System.String\n"	terminal@11 ours TYPE_COMING_SOON 11..15 fcs OBLOCKEND_COMING_SOON 11..15 fcs-rejects
+"do () type T = class end\n"	terminal@10 ours TYPE_COMING_SOON 6..10 fcs OBLOCKEND_COMING_SOON 6..10 fcs-rejects
+"do () type T = int\n"	terminal@10 ours TYPE_COMING_SOON 6..10 fcs OBLOCKEND_COMING_SOON 6..10 fcs-rejects
+"do ()\n     [<AutoOpen>]\n    module N = let y = 2\n"	terminal@13 ours MODULE_COMING_SOON 28..34 fcs OBLOCKEND_COMING_SOON 28..34 fcs-rejects
+"do ()\n    [<AutoOpen>]\n     module N = let y = 2\n"	terminal@13 ours MODULE_COMING_SOON 28..34 fcs OBLOCKEND_COMING_SOON 28..34 fcs-rejects
+"do ()\n    [<AutoOpen>]\n    module N = let y = 2\n"	terminal@13 ours MODULE_COMING_SOON 27..33 fcs OBLOCKEND_COMING_SOON 27..33 fcs-rejects
+"do ()\n    module N = begin let y = 1 end\n"	terminal@10 ours MODULE_COMING_SOON 10..16 fcs OBLOCKEND_COMING_SOON 10..16 fcs-rejects
+"do ()\n    module N = let y = 2\n"	terminal@10 ours MODULE_COMING_SOON 10..16 fcs OBLOCKEND_COMING_SOON 10..16 fcs-rejects
+"do ()\n    module N =\n        let y = 2\n"	terminal@10 ours MODULE_COMING_SOON 10..16 fcs OBLOCKEND_COMING_SOON 10..16 fcs-rejects
+"do ()\n    open type System.String\n"	terminal@11 ours TYPE_COMING_SOON 15..19 fcs OBLOCKEND_COMING_SOON 15..19 fcs-rejects
+"do ()\n    type T = class end\n"	terminal@10 ours TYPE_COMING_SOON 10..14 fcs OBLOCKEND_COMING_SOON 10..14 fcs-rejects
+"do ()\n    type T = int\n"	terminal@10 ours TYPE_COMING_SOON 10..14 fcs OBLOCKEND_COMING_SOON 10..14 fcs-rejects
+"do ()\n    type T with\n        member x.M = 1\n"	terminal@10 ours TYPE_COMING_SOON 10..14 fcs OBLOCKEND_COMING_SOON 10..14 fcs-rejects
+"do ()\n    type U =\n        | A\n        | B\n"	terminal@10 ours TYPE_COMING_SOON 10..14 fcs OBLOCKEND_COMING_SOON 10..14 fcs-rejects
+"exception E with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	terminal@23 ours MODULE_COMING_SOON 58..64 fcs OBLOCKEND_COMING_SOON 58..64 fcs-rejects
+"exception E with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	terminal@23 ours MODULE_COMING_SOON 58..64 fcs OBLOCKEND_COMING_SOON 58..64 fcs-rejects
+"exception E with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	terminal@24 ours MODULE_COMING_SOON 57..63 fcs OBLOCKEND_COMING_SOON 57..63 fcs-rejects
+"exception E with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	terminal@20 ours MODULE_COMING_SOON 40..46 fcs OBLOCKEND_COMING_SOON 40..46 fcs-rejects
+"exception E with\n    member x.M = 1\n    module N = let y = 2\n"	terminal@20 ours MODULE_COMING_SOON 40..46 fcs OBLOCKEND_COMING_SOON 40..46 fcs-rejects
+"exception E with\n    member x.M = 1\n    module N =\n        let y = 2\n"	terminal@20 ours MODULE_COMING_SOON 40..46 fcs OBLOCKEND_COMING_SOON 40..46 fcs-rejects
+"exception E with\n    member x.M = 1\n    open type System.String\n"	terminal@21 ours TYPE_COMING_SOON 45..49 fcs OBLOCKEND_COMING_SOON 45..49 fcs-rejects
+"exception E with\n    member x.M = 1\n    type T = class end\n"	terminal@20 ours TYPE_COMING_SOON 40..44 fcs OBLOCKEND_COMING_SOON 40..44 fcs-rejects
+"exception E with\n    member x.M = 1\n    type T = int\n"	terminal@20 ours TYPE_COMING_SOON 40..44 fcs OBLOCKEND_COMING_SOON 40..44 fcs-rejects
+"exception E with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	terminal@20 ours TYPE_COMING_SOON 40..44 fcs OBLOCKEND_COMING_SOON 40..44 fcs-rejects
+"exception E with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	terminal@20 ours TYPE_COMING_SOON 40..44 fcs OBLOCKEND_COMING_SOON 40..44 fcs-rejects
+"let f () =\n    1\n     [<AutoOpen>]\n    module N = let y = 2\n"	terminal@17 ours MODULE_COMING_SOON 39..45 fcs OBLOCKEND_COMING_SOON 39..45 fcs-rejects
+"let f () =\n    1\n    [<AutoOpen>]\n     module N = let y = 2\n"	terminal@17 ours MODULE_COMING_SOON 39..45 fcs OBLOCKEND_COMING_SOON 39..45 fcs-rejects
+"let f () =\n    1\n    [<AutoOpen>]\n    module N = let y = 2\n"	terminal@18 ours MODULE_COMING_SOON 38..44 fcs OBLOCKEND_COMING_SOON 38..44 fcs-rejects
+"let f () =\n    1\n    module N = begin let y = 1 end\n"	terminal@14 ours MODULE_COMING_SOON 21..27 fcs OBLOCKEND_COMING_SOON 21..27 fcs-rejects
+"let f () =\n    1\n    module N = let y = 2\n"	terminal@14 ours MODULE_COMING_SOON 21..27 fcs OBLOCKEND_COMING_SOON 21..27 fcs-rejects
+"let f () =\n    1\n    module N =\n        let y = 2\n"	terminal@14 ours MODULE_COMING_SOON 21..27 fcs OBLOCKEND_COMING_SOON 21..27 fcs-rejects
+"let f () =\n    1\n    open type System.String\n"	terminal@15 ours TYPE_COMING_SOON 26..30 fcs OBLOCKEND_COMING_SOON 26..30 fcs-rejects
+"let f () =\n    1\n    type T = class end\n"	terminal@14 ours TYPE_COMING_SOON 21..25 fcs OBLOCKEND_COMING_SOON 21..25 fcs-rejects
+"let f () =\n    1\n    type T = int\n"	terminal@14 ours TYPE_COMING_SOON 21..25 fcs OBLOCKEND_COMING_SOON 21..25 fcs-rejects
+"let f () =\n    1\n    type T with\n        member x.M = 1\n"	terminal@14 ours TYPE_COMING_SOON 21..25 fcs OBLOCKEND_COMING_SOON 21..25 fcs-rejects
+"let f () =\n    1\n    type U =\n        | A\n        | B\n"	terminal@14 ours TYPE_COMING_SOON 21..25 fcs OBLOCKEND_COMING_SOON 21..25 fcs-rejects
+"let x = 1 module N = begin let y = 1 end\n"	terminal@5 ours MODULE_COMING_SOON 10..16 fcs OBLOCKEND_COMING_SOON 10..16 fcs-rejects
+"let x = 1 module N = let y = 2\n"	terminal@5 ours MODULE_COMING_SOON 10..16 fcs OBLOCKEND_COMING_SOON 10..16 fcs-rejects
+"let x = 1 open type System.String\n"	terminal@6 ours TYPE_COMING_SOON 15..19 fcs OBLOCKEND_COMING_SOON 15..19 fcs-rejects
+"let x = 1 type T = class end\n"	terminal@5 ours TYPE_COMING_SOON 10..14 fcs OBLOCKEND_COMING_SOON 10..14 fcs-rejects
+"let x = 1 type T = int\n"	terminal@5 ours TYPE_COMING_SOON 10..14 fcs OBLOCKEND_COMING_SOON 10..14 fcs-rejects
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n      [<Literal>]\n     let L = 1\n"	terminal@46 ours LET 77..80 fcs OLET 77..80 fcs-accepts
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n     [<Literal>]\n     let L = 1\n"	terminal@46 ours LET 76..79 fcs OLET 76..79 fcs-accepts
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n     let f () =\n         1\n"	terminal@43 ours LET 59..62 fcs OLET 59..62 fcs-accepts
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n     let x = 1 in ()\n"	terminal@43 ours LET 59..62 fcs OLET 59..62 fcs-rejects
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n     let x = 1 in\n"	terminal@43 ours LET 59..62 fcs OLET 59..62 fcs-accepts
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n     let x = 1\n"	terminal@43 ours LET 59..62 fcs OLET 59..62 fcs-accepts
+"module M =\n    [<Literal>] let L = 1 module N = begin let y = 1 end\n"	terminal@18 ours MODULE_COMING_SOON 37..43 fcs OBLOCKEND_COMING_SOON 37..43 fcs-accepts
+"module M =\n    [<Literal>] let L = 1 module N = let y = 2\n"	terminal@18 ours MODULE_COMING_SOON 37..43 fcs OBLOCKEND_COMING_SOON 37..43 fcs-accepts
+"module M =\n    [<Literal>] let L = 1 open type System.String\n"	terminal@19 ours TYPE_COMING_SOON 42..46 fcs OBLOCKEND_COMING_SOON 42..46 fcs-rejects
+"module M =\n    [<Literal>] let L = 1 type T = class end\n"	terminal@18 ours TYPE_COMING_SOON 37..41 fcs OBLOCKEND_COMING_SOON 37..41 fcs-accepts
+"module M =\n    [<Literal>] let L = 1 type T = int\n"	terminal@18 ours TYPE_COMING_SOON 37..41 fcs OBLOCKEND_COMING_SOON 37..41 fcs-accepts
+"module M =\n    [<Literal>] let L = 1\n        do ()\n"	terminal@26 ours OBLOCKBEGIN 48..49 fcs LPAREN 48..49 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	terminal@28 ours OBLOCKSEP 55..59 fcs MODULE_COMING_SOON 59..65 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n     [<Literal>]\n    let L = 1\n"	terminal@28 ours OBLOCKSEP 54..58 fcs LET 58..61 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n     do ()\n"	terminal@26 ours OBLOCKBEGIN 45..46 fcs LPAREN 45..46 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	terminal@25 ours OBLOCKSEP 37..41 fcs LBRACK_LESS 41..43 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	terminal@25 ours OBLOCKSEP 37..41 fcs LBRACK_LESS 41..43 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    [<AutoOpen>]\n   module N = let y = 2\n"	terminal@25 ours OBLOCKSEP 37..41 fcs LBRACK_LESS 41..43 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    [<Literal>] let L = 1\n"	terminal@25 ours OBLOCKSEP 37..41 fcs LBRACK_LESS 41..43 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    [<Literal>]\n    let L = 1\n"	terminal@25 ours OBLOCKSEP 37..41 fcs LBRACK_LESS 41..43 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    [<Literal>]\n   let L = 1\n"	terminal@25 ours OBLOCKSEP 37..41 fcs LBRACK_LESS 41..43 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    [<assembly: A>] ()\n"	terminal@25 ours OBLOCKSEP 37..41 fcs LBRACK_LESS 41..43 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    [<assembly: A>] do ()\n"	terminal@25 ours OBLOCKSEP 37..41 fcs LBRACK_LESS 41..43 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    [<assembly: A>] let x = 1 in ()\n"	terminal@25 ours OBLOCKSEP 37..41 fcs LBRACK_LESS 41..43 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    do ()\n"	terminal@25 ours OBLOCKSEP 37..41 fcs ODO 41..43 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    exception E with\n        member x.M = 1\n"	terminal@25 ours OBLOCKSEP 37..41 fcs EXCEPTION 41..50 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    exception E\n"	terminal@25 ours OBLOCKSEP 37..41 fcs EXCEPTION 41..50 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    extern int f(int x)\n"	terminal@25 ours OBLOCKSEP 37..41 fcs EXTERN 41..47 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    let f () =\n        1\n"	terminal@25 ours OBLOCKSEP 37..41 fcs LET 41..44 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    let x = 1 in ()\n"	terminal@25 ours OBLOCKSEP 37..41 fcs LET 41..44 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    let x = 1 in\n"	terminal@25 ours OBLOCKSEP 37..41 fcs LET 41..44 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    let x = 1\n"	terminal@25 ours OBLOCKSEP 37..41 fcs LET 41..44 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    module N = begin let y = 1 end\n"	terminal@25 ours OBLOCKSEP 37..41 fcs MODULE_COMING_SOON 41..47 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    module N = let y = 2\n"	terminal@25 ours OBLOCKSEP 37..41 fcs MODULE_COMING_SOON 41..47 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    module N =\n        let y = 2\n"	terminal@25 ours OBLOCKSEP 37..41 fcs MODULE_COMING_SOON 41..47 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    open System )\n"	terminal@25 ours OBLOCKSEP 37..41 fcs OPEN 41..45 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    open System and\n"	terminal@25 ours OBLOCKSEP 37..41 fcs OPEN 41..45 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    open System x\n"	terminal@25 ours OBLOCKSEP 37..41 fcs OPEN 41..45 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    open System\n"	terminal@25 ours OBLOCKSEP 37..41 fcs OPEN 41..45 fcs-accepts
+"module M =\n    [<Literal>] let L = 1\n    open type System.String\n"	terminal@25 ours OBLOCKSEP 37..41 fcs OPEN 41..45 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    printfn \"x\"\n"	terminal@25 ours OBLOCKSEP 37..41 fcs IDENT 41..48 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    type T = class end\n"	terminal@25 ours OBLOCKSEP 37..41 fcs TYPE_COMING_SOON 41..45 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    type T = int\n"	terminal@25 ours OBLOCKSEP 37..41 fcs TYPE_COMING_SOON 41..45 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    type T with\n        member x.M = 1\n"	terminal@25 ours OBLOCKSEP 37..41 fcs TYPE_COMING_SOON 41..45 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n    type U =\n        | A\n        | B\n"	terminal@25 ours OBLOCKSEP 37..41 fcs TYPE_COMING_SOON 41..45 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   [<AutoOpen>]\n    module N = let y = 2\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..42 fcs LBRACK_LESS 40..42 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   [<AutoOpen>]\n   module N = let y = 2\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..42 fcs LBRACK_LESS 40..42 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   [<Literal>] let L = 1\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..42 fcs LBRACK_LESS 40..42 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   [<Literal>]\n   let L = 1\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..42 fcs LBRACK_LESS 40..42 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   [<assembly: A>] ()\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..42 fcs LBRACK_LESS 40..42 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   [<assembly: A>] do ()\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..42 fcs LBRACK_LESS 40..42 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   [<assembly: A>] let x = 1 in ()\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..42 fcs LBRACK_LESS 40..42 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   do ()\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..42 fcs ODO 40..42 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   exception E with\n       member x.M = 1\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..49 fcs EXCEPTION 40..49 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   exception E\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..49 fcs EXCEPTION 40..49 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   extern int f(int x)\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..46 fcs EXTERN 40..46 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   let f () =\n       1\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..43 fcs LET 40..43 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   let x = 1 in ()\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..43 fcs LET 40..43 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   let x = 1 in\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..43 fcs LET 40..43 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   let x = 1\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..43 fcs LET 40..43 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   module N = begin let y = 1 end\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..46 fcs MODULE_COMING_SOON 40..46 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   module N = let y = 2\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..46 fcs MODULE_COMING_SOON 40..46 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   module N =\n       let y = 2\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..46 fcs MODULE_COMING_SOON 40..46 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   open System )\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..44 fcs OPEN 40..44 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   open System and\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..44 fcs OPEN 40..44 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   open System x\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..44 fcs OPEN 40..44 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   open System\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..44 fcs OPEN 40..44 fcs-accepts
+"module M =\n    [<Literal>] let L = 1\n   open type System.String\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..44 fcs OPEN 40..44 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   printfn \"x\"\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..47 fcs IDENT 40..47 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   type T = class end\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..44 fcs TYPE_COMING_SOON 40..44 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   type T = int\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..44 fcs TYPE_COMING_SOON 40..44 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   type T with\n       member x.M = 1\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..44 fcs TYPE_COMING_SOON 40..44 fcs-rejects
+"module M =\n    [<Literal>] let L = 1\n   type U =\n       | A\n       | B\n"	terminal@25 ours OBLOCKEND_COMING_SOON 40..44 fcs TYPE_COMING_SOON 40..44 fcs-rejects
+"module M =\n    [<assembly: A>] do () module N = begin let y = 1 end\n"	terminal@25 ours MODULE_COMING_SOON 37..43 fcs OBLOCKEND_COMING_SOON 37..43 fcs-rejects
+"module M =\n    [<assembly: A>] do () module N = let y = 2\n"	terminal@25 ours MODULE_COMING_SOON 37..43 fcs OBLOCKEND_COMING_SOON 37..43 fcs-rejects
+"module M =\n    [<assembly: A>] do () open type System.String\n"	terminal@26 ours TYPE_COMING_SOON 42..46 fcs OBLOCKEND_COMING_SOON 42..46 fcs-rejects
+"module M =\n    [<assembly: A>] do () type T = class end\n"	terminal@25 ours TYPE_COMING_SOON 37..41 fcs OBLOCKEND_COMING_SOON 37..41 fcs-rejects
+"module M =\n    [<assembly: A>] do () type T = int\n"	terminal@25 ours TYPE_COMING_SOON 37..41 fcs OBLOCKEND_COMING_SOON 37..41 fcs-rejects
+"module M =\n    do () module N = begin let y = 1 end\n"	terminal@20 ours MODULE_COMING_SOON 21..27 fcs OBLOCKEND_COMING_SOON 21..27 fcs-rejects
+"module M =\n    do () module N = let y = 2\n"	terminal@20 ours MODULE_COMING_SOON 21..27 fcs OBLOCKEND_COMING_SOON 21..27 fcs-rejects
+"module M =\n    do () open type System.String\n"	terminal@21 ours TYPE_COMING_SOON 26..30 fcs OBLOCKEND_COMING_SOON 26..30 fcs-rejects
+"module M =\n    do () type T = class end\n"	terminal@20 ours TYPE_COMING_SOON 21..25 fcs OBLOCKEND_COMING_SOON 21..25 fcs-rejects
+"module M =\n    do () type T = int\n"	terminal@20 ours TYPE_COMING_SOON 21..25 fcs OBLOCKEND_COMING_SOON 21..25 fcs-rejects
+"module M =\n    do ()\n         [<AutoOpen>]\n        module N = let y = 2\n"	terminal@23 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57 fcs-rejects
+"module M =\n    do ()\n        [<AutoOpen>]\n         module N = let y = 2\n"	terminal@23 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57 fcs-rejects
+"module M =\n    do ()\n        [<AutoOpen>]\n        module N = let y = 2\n"	terminal@23 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56 fcs-rejects
+"module M =\n    do ()\n        module N = begin let y = 1 end\n"	terminal@20 ours MODULE_COMING_SOON 29..35 fcs OBLOCKEND_COMING_SOON 29..35 fcs-rejects
+"module M =\n    do ()\n        module N = let y = 2\n"	terminal@20 ours MODULE_COMING_SOON 29..35 fcs OBLOCKEND_COMING_SOON 29..35 fcs-rejects
+"module M =\n    do ()\n        module N =\n            let y = 2\n"	terminal@20 ours MODULE_COMING_SOON 29..35 fcs OBLOCKEND_COMING_SOON 29..35 fcs-rejects
+"module M =\n    do ()\n        open type System.String\n"	terminal@21 ours TYPE_COMING_SOON 34..38 fcs OBLOCKEND_COMING_SOON 34..38 fcs-rejects
+"module M =\n    do ()\n        type T = class end\n"	terminal@20 ours TYPE_COMING_SOON 29..33 fcs OBLOCKEND_COMING_SOON 29..33 fcs-rejects
+"module M =\n    do ()\n        type T = int\n"	terminal@20 ours TYPE_COMING_SOON 29..33 fcs OBLOCKEND_COMING_SOON 29..33 fcs-rejects
+"module M =\n    do ()\n        type T with\n            member x.M = 1\n"	terminal@20 ours TYPE_COMING_SOON 29..33 fcs OBLOCKEND_COMING_SOON 29..33 fcs-rejects
+"module M =\n    do ()\n        type U =\n            | A\n            | B\n"	terminal@20 ours TYPE_COMING_SOON 29..33 fcs OBLOCKEND_COMING_SOON 29..33 fcs-rejects
+"module M =\n    exception E with\n        member x.M = 1\n         [<AutoOpen>]\n        module N = let y = 2\n"	terminal@33 ours MODULE_COMING_SOON 85..91 fcs OBLOCKEND_COMING_SOON 85..91 fcs-rejects
+"module M =\n    exception E with\n        member x.M = 1\n        [<AutoOpen>]\n         module N = let y = 2\n"	terminal@33 ours MODULE_COMING_SOON 85..91 fcs OBLOCKEND_COMING_SOON 85..91 fcs-rejects
+"module M =\n    exception E with\n        member x.M = 1\n        [<AutoOpen>]\n        module N = let y = 2\n"	terminal@34 ours MODULE_COMING_SOON 84..90 fcs OBLOCKEND_COMING_SOON 84..90 fcs-rejects
+"module M =\n    exception E with\n        member x.M = 1\n        module N = begin let y = 1 end\n"	terminal@30 ours MODULE_COMING_SOON 63..69 fcs OBLOCKEND_COMING_SOON 63..69 fcs-rejects
+"module M =\n    exception E with\n        member x.M = 1\n        module N = let y = 2\n"	terminal@30 ours MODULE_COMING_SOON 63..69 fcs OBLOCKEND_COMING_SOON 63..69 fcs-rejects
+"module M =\n    exception E with\n        member x.M = 1\n        module N =\n            let y = 2\n"	terminal@30 ours MODULE_COMING_SOON 63..69 fcs OBLOCKEND_COMING_SOON 63..69 fcs-rejects
+"module M =\n    exception E with\n        member x.M = 1\n        open type System.String\n"	terminal@31 ours TYPE_COMING_SOON 68..72 fcs OBLOCKEND_COMING_SOON 68..72 fcs-rejects
+"module M =\n    exception E with\n        member x.M = 1\n        type T = class end\n"	terminal@30 ours TYPE_COMING_SOON 63..67 fcs OBLOCKEND_COMING_SOON 63..67 fcs-rejects
+"module M =\n    exception E with\n        member x.M = 1\n        type T = int\n"	terminal@30 ours TYPE_COMING_SOON 63..67 fcs OBLOCKEND_COMING_SOON 63..67 fcs-rejects
+"module M =\n    exception E with\n        member x.M = 1\n        type T with\n            member x.M = 1\n"	terminal@30 ours TYPE_COMING_SOON 63..67 fcs OBLOCKEND_COMING_SOON 63..67 fcs-rejects
+"module M =\n    exception E with\n        member x.M = 1\n        type U =\n            | A\n            | B\n"	terminal@30 ours TYPE_COMING_SOON 63..67 fcs OBLOCKEND_COMING_SOON 63..67 fcs-rejects
+"module M =\n    let f () =\n        1\n         [<AutoOpen>]\n        module N = let y = 2\n"	terminal@27 ours MODULE_COMING_SOON 66..72 fcs OBLOCKEND_COMING_SOON 66..72 fcs-rejects
+"module M =\n    let f () =\n        1\n        [<AutoOpen>]\n         module N = let y = 2\n"	terminal@27 ours MODULE_COMING_SOON 66..72 fcs OBLOCKEND_COMING_SOON 66..72 fcs-rejects
+"module M =\n    let f () =\n        1\n        [<AutoOpen>]\n        module N = let y = 2\n"	terminal@28 ours MODULE_COMING_SOON 65..71 fcs OBLOCKEND_COMING_SOON 65..71 fcs-rejects
+"module M =\n    let f () =\n        1\n        module N = begin let y = 1 end\n"	terminal@24 ours MODULE_COMING_SOON 44..50 fcs OBLOCKEND_COMING_SOON 44..50 fcs-rejects
+"module M =\n    let f () =\n        1\n        module N = let y = 2\n"	terminal@24 ours MODULE_COMING_SOON 44..50 fcs OBLOCKEND_COMING_SOON 44..50 fcs-rejects
+"module M =\n    let f () =\n        1\n        module N =\n            let y = 2\n"	terminal@24 ours MODULE_COMING_SOON 44..50 fcs OBLOCKEND_COMING_SOON 44..50 fcs-rejects
+"module M =\n    let f () =\n        1\n        open type System.String\n"	terminal@25 ours TYPE_COMING_SOON 49..53 fcs OBLOCKEND_COMING_SOON 49..53 fcs-rejects
+"module M =\n    let f () =\n        1\n        type T = class end\n"	terminal@24 ours TYPE_COMING_SOON 44..48 fcs OBLOCKEND_COMING_SOON 44..48 fcs-rejects
+"module M =\n    let f () =\n        1\n        type T = int\n"	terminal@24 ours TYPE_COMING_SOON 44..48 fcs OBLOCKEND_COMING_SOON 44..48 fcs-rejects
+"module M =\n    let f () =\n        1\n        type T with\n            member x.M = 1\n"	terminal@24 ours TYPE_COMING_SOON 44..48 fcs OBLOCKEND_COMING_SOON 44..48 fcs-rejects
+"module M =\n    let f () =\n        1\n        type U =\n            | A\n            | B\n"	terminal@24 ours TYPE_COMING_SOON 44..48 fcs OBLOCKEND_COMING_SOON 44..48 fcs-rejects
+"module M =\n    let x = 1 module N = begin let y = 1 end\n"	terminal@15 ours MODULE_COMING_SOON 25..31 fcs OBLOCKEND_COMING_SOON 25..31 fcs-rejects
+"module M =\n    let x = 1 module N = let y = 2\n"	terminal@15 ours MODULE_COMING_SOON 25..31 fcs OBLOCKEND_COMING_SOON 25..31 fcs-rejects
+"module M =\n    let x = 1 open type System.String\n"	terminal@16 ours TYPE_COMING_SOON 30..34 fcs OBLOCKEND_COMING_SOON 30..34 fcs-rejects
+"module M =\n    let x = 1 type T = class end\n"	terminal@15 ours TYPE_COMING_SOON 25..29 fcs OBLOCKEND_COMING_SOON 25..29 fcs-rejects
+"module M =\n    let x = 1 type T = int\n"	terminal@15 ours TYPE_COMING_SOON 25..29 fcs OBLOCKEND_COMING_SOON 25..29 fcs-rejects
+"module M =\n    module N = let y = 2 module N = begin let y = 1 end\n"	terminal@25 ours MODULE_COMING_SOON 36..42 fcs OBLOCKEND_COMING_SOON 36..42 fcs-rejects
+"module M =\n    module N = let y = 2 module N = let y = 2\n"	terminal@25 ours MODULE_COMING_SOON 36..42 fcs OBLOCKEND_COMING_SOON 36..42 fcs-rejects
+"module M =\n    module N = let y = 2 open type System.String\n"	terminal@26 ours TYPE_COMING_SOON 41..45 fcs OBLOCKEND_COMING_SOON 41..45 fcs-rejects
+"module M =\n    module N = let y = 2 type T = class end\n"	terminal@25 ours TYPE_COMING_SOON 36..40 fcs OBLOCKEND_COMING_SOON 36..40 fcs-rejects
+"module M =\n    module N = let y = 2 type T = int\n"	terminal@25 ours TYPE_COMING_SOON 36..40 fcs OBLOCKEND_COMING_SOON 36..40 fcs-rejects
+"module M =\n    type T = class end module N = begin let y = 1 end\n"	terminal@30 ours MODULE_COMING_SOON 34..40 fcs OBLOCKEND_COMING_SOON 34..40 fcs-accepts
+"module M =\n    type T = class end module N = let y = 2\n"	terminal@30 ours MODULE_COMING_SOON 34..40 fcs OBLOCKEND_COMING_SOON 34..40 fcs-accepts
+"module M =\n    type T = class end open type System.String\n"	terminal@31 ours TYPE_COMING_SOON 39..43 fcs OBLOCKEND_COMING_SOON 39..43 fcs-rejects
+"module M =\n    type T = class end type T = class end\n"	terminal@30 ours TYPE_COMING_SOON 34..38 fcs OBLOCKEND_COMING_SOON 34..38 fcs-accepts
+"module M =\n    type T = class end type T = int\n"	terminal@30 ours TYPE_COMING_SOON 34..38 fcs OBLOCKEND_COMING_SOON 34..38 fcs-accepts
+"module M =\n    type T = int module N = begin let y = 1 end\n"	terminal@21 ours MODULE_COMING_SOON 28..34 fcs OBLOCKEND_COMING_SOON 28..34 fcs-accepts
+"module M =\n    type T = int module N = let y = 2\n"	terminal@21 ours MODULE_COMING_SOON 28..34 fcs OBLOCKEND_COMING_SOON 28..34 fcs-accepts
+"module M =\n    type T = int open type System.String\n"	terminal@22 ours TYPE_COMING_SOON 33..37 fcs OBLOCKEND_COMING_SOON 33..37 fcs-rejects
+"module M =\n    type T = int type T = class end\n"	terminal@21 ours TYPE_COMING_SOON 28..32 fcs OBLOCKEND_COMING_SOON 28..32 fcs-accepts
+"module M =\n    type T = int type T = int\n"	terminal@21 ours TYPE_COMING_SOON 28..32 fcs OBLOCKEND_COMING_SOON 28..32 fcs-accepts
+"module M =\n    type T with\n        member x.M = 1\n         [<AutoOpen>]\n        module N = let y = 2\n"	terminal@39 ours MODULE_COMING_SOON 80..86 fcs OBLOCKEND_COMING_SOON 80..86 fcs-rejects
+"module M =\n    type T with\n        member x.M = 1\n        [<AutoOpen>]\n         module N = let y = 2\n"	terminal@39 ours MODULE_COMING_SOON 80..86 fcs OBLOCKEND_COMING_SOON 80..86 fcs-rejects
+"module M =\n    type T with\n        member x.M = 1\n        [<AutoOpen>]\n        module N = let y = 2\n"	terminal@40 ours MODULE_COMING_SOON 79..85 fcs OBLOCKEND_COMING_SOON 79..85 fcs-rejects
+"module M =\n    type T with\n        member x.M = 1\n        module N = begin let y = 1 end\n"	terminal@36 ours MODULE_COMING_SOON 58..64 fcs OBLOCKEND_COMING_SOON 58..64 fcs-rejects
+"module M =\n    type T with\n        member x.M = 1\n        module N = let y = 2\n"	terminal@36 ours MODULE_COMING_SOON 58..64 fcs OBLOCKEND_COMING_SOON 58..64 fcs-rejects
+"module M =\n    type T with\n        member x.M = 1\n        module N =\n            let y = 2\n"	terminal@36 ours MODULE_COMING_SOON 58..64 fcs OBLOCKEND_COMING_SOON 58..64 fcs-rejects
+"module M =\n    type T with\n        member x.M = 1\n        open type System.String\n"	terminal@37 ours TYPE_COMING_SOON 63..67 fcs OBLOCKEND_COMING_SOON 63..67 fcs-rejects
+"module M =\n    type T with\n        member x.M = 1\n        type T = class end\n"	terminal@36 ours TYPE_COMING_SOON 58..62 fcs OBLOCKEND_COMING_SOON 58..62 fcs-rejects
+"module M =\n    type T with\n        member x.M = 1\n        type T = int\n"	terminal@36 ours TYPE_COMING_SOON 58..62 fcs OBLOCKEND_COMING_SOON 58..62 fcs-rejects
+"module M =\n    type T with\n        member x.M = 1\n        type T with\n            member x.M = 1\n"	terminal@36 ours TYPE_COMING_SOON 58..62 fcs OBLOCKEND_COMING_SOON 58..62 fcs-rejects
+"module M =\n    type T with\n        member x.M = 1\n        type U =\n            | A\n            | B\n"	terminal@36 ours TYPE_COMING_SOON 58..62 fcs OBLOCKEND_COMING_SOON 58..62 fcs-rejects
+"module M =\n    type U =\n        | A\n        | B\n         [<AutoOpen>]\n        module N = let y = 2\n"	terminal@28 ours MODULE_COMING_SOON 78..84 fcs OBLOCKEND_COMING_SOON 78..84 fcs-rejects
+"module M =\n    type U =\n        | A\n        | B\n        [<AutoOpen>]\n         module N = let y = 2\n"	terminal@28 ours MODULE_COMING_SOON 78..84 fcs OBLOCKEND_COMING_SOON 78..84 fcs-rejects
+"module M =\n    type U =\n        | A\n        | B\n        [<AutoOpen>]\n        module N = let y = 2\n"	terminal@29 ours MODULE_COMING_SOON 77..83 fcs OBLOCKEND_COMING_SOON 77..83 fcs-rejects
+"module M =\n    type U =\n        | A\n        | B\n        module N = begin let y = 1 end\n"	terminal@25 ours MODULE_COMING_SOON 56..62 fcs OBLOCKEND_COMING_SOON 56..62 fcs-rejects
+"module M =\n    type U =\n        | A\n        | B\n        module N = let y = 2\n"	terminal@25 ours MODULE_COMING_SOON 56..62 fcs OBLOCKEND_COMING_SOON 56..62 fcs-rejects
+"module M =\n    type U =\n        | A\n        | B\n        module N =\n            let y = 2\n"	terminal@25 ours MODULE_COMING_SOON 56..62 fcs OBLOCKEND_COMING_SOON 56..62 fcs-rejects
+"module M =\n    type U =\n        | A\n        | B\n        open type System.String\n"	terminal@26 ours TYPE_COMING_SOON 61..65 fcs OBLOCKEND_COMING_SOON 61..65 fcs-rejects
+"module M =\n    type U =\n        | A\n        | B\n        type T = class end\n"	terminal@25 ours TYPE_COMING_SOON 56..60 fcs OBLOCKEND_COMING_SOON 56..60 fcs-rejects
+"module M =\n    type U =\n        | A\n        | B\n        type T = int\n"	terminal@25 ours TYPE_COMING_SOON 56..60 fcs OBLOCKEND_COMING_SOON 56..60 fcs-rejects
+"module M =\n    type U =\n        | A\n        | B\n        type T with\n            member x.M = 1\n"	terminal@25 ours TYPE_COMING_SOON 56..60 fcs OBLOCKEND_COMING_SOON 56..60 fcs-rejects
+"module M =\n    type U =\n        | A\n        | B\n        type U =\n            | A\n            | B\n"	terminal@25 ours TYPE_COMING_SOON 56..60 fcs OBLOCKEND_COMING_SOON 56..60 fcs-rejects
+"module M\n[<AutoOpen>]\n module N = let y = 2\n  [<Literal>]\n let L = 1\n"	terminal@45 ours LET 59..62 fcs OLET 59..62 fcs-accepts
+"module M\n[<AutoOpen>]\n module N = let y = 2\n [<Literal>]\n let L = 1\n"	terminal@45 ours LET 58..61 fcs OLET 58..61 fcs-accepts
+"module M\n[<AutoOpen>]\n module N = let y = 2\n let f () =\n     1\n"	terminal@42 ours LET 45..48 fcs OLET 45..48 fcs-accepts
+"module M\n[<AutoOpen>]\n module N = let y = 2\n let x = 1 in ()\n"	terminal@42 ours LET 45..48 fcs OLET 45..48 fcs-rejects
+"module M\n[<AutoOpen>]\n module N = let y = 2\n let x = 1 in\n"	terminal@42 ours LET 45..48 fcs OLET 45..48 fcs-accepts
+"module M\n[<AutoOpen>]\n module N = let y = 2\n let x = 1\n"	terminal@42 ours LET 45..48 fcs OLET 45..48 fcs-accepts
+"module M\n[<Literal>] let L = 1 module N = begin let y = 1 end\n"	terminal@17 ours MODULE_COMING_SOON 31..37 fcs OBLOCKEND_COMING_SOON 31..37 fcs-accepts
+"module M\n[<Literal>] let L = 1 module N = let y = 2\n"	terminal@17 ours MODULE_COMING_SOON 31..37 fcs OBLOCKEND_COMING_SOON 31..37 fcs-accepts
+"module M\n[<Literal>] let L = 1 open type System.String\n"	terminal@18 ours TYPE_COMING_SOON 36..40 fcs OBLOCKEND_COMING_SOON 36..40 fcs-rejects
+"module M\n[<Literal>] let L = 1 type T = class end\n"	terminal@17 ours TYPE_COMING_SOON 31..35 fcs OBLOCKEND_COMING_SOON 31..35 fcs-accepts
+"module M\n[<Literal>] let L = 1 type T = int\n"	terminal@17 ours TYPE_COMING_SOON 31..35 fcs OBLOCKEND_COMING_SOON 31..35 fcs-accepts
+"module M\n[<Literal>] let L = 1\n    do ()\n"	terminal@25 ours OBLOCKBEGIN 38..39 fcs LPAREN 38..39 fcs-rejects
+"module M\n[<Literal>] let L = 1\n [<AutoOpen>]\nmodule N = let y = 2\n"	terminal@27 ours OBLOCKSEP 45..45 fcs MODULE_COMING_SOON 45..51 fcs-rejects
+"module M\n[<Literal>] let L = 1\n [<Literal>]\nlet L = 1\n"	terminal@27 ours OBLOCKSEP 44..44 fcs LET 44..47 fcs-rejects
+"module M\n[<Literal>] let L = 1\n do ()\n"	terminal@25 ours OBLOCKBEGIN 35..36 fcs LPAREN 35..36 fcs-rejects
+"module M\n[<Literal>] let L = 1\n[<AutoOpen>]\n module N = let y = 2\n"	terminal@24 ours OBLOCKSEP 31..31 fcs LBRACK_LESS 31..33 fcs-rejects
+"module M\n[<Literal>] let L = 1\n[<AutoOpen>]\nmodule N = let y = 2\n"	terminal@24 ours OBLOCKSEP 31..31 fcs LBRACK_LESS 31..33 fcs-rejects
+"module M\n[<Literal>] let L = 1\n[<Literal>] let L = 1\n"	terminal@24 ours OBLOCKSEP 31..31 fcs LBRACK_LESS 31..33 fcs-rejects
+"module M\n[<Literal>] let L = 1\n[<Literal>]\nlet L = 1\n"	terminal@24 ours OBLOCKSEP 31..31 fcs LBRACK_LESS 31..33 fcs-rejects
+"module M\n[<Literal>] let L = 1\n[<assembly: A>] ()\n"	terminal@24 ours OBLOCKSEP 31..31 fcs LBRACK_LESS 31..33 fcs-rejects
+"module M\n[<Literal>] let L = 1\n[<assembly: A>] do ()\n"	terminal@24 ours OBLOCKSEP 31..31 fcs LBRACK_LESS 31..33 fcs-rejects
+"module M\n[<Literal>] let L = 1\n[<assembly: A>] let x = 1 in ()\n"	terminal@24 ours OBLOCKSEP 31..31 fcs LBRACK_LESS 31..33 fcs-rejects
+"module M\n[<Literal>] let L = 1\ndo ()\n"	terminal@24 ours OBLOCKSEP 31..31 fcs ODO 31..33 fcs-rejects
+"module M\n[<Literal>] let L = 1\nexception E with\n    member x.M = 1\n"	terminal@24 ours OBLOCKSEP 31..31 fcs EXCEPTION 31..40 fcs-rejects
+"module M\n[<Literal>] let L = 1\nexception E\n"	terminal@24 ours OBLOCKSEP 31..31 fcs EXCEPTION 31..40 fcs-rejects
+"module M\n[<Literal>] let L = 1\nextern int f(int x)\n"	terminal@24 ours OBLOCKSEP 31..31 fcs EXTERN 31..37 fcs-rejects
+"module M\n[<Literal>] let L = 1\nlet f () =\n    1\n"	terminal@24 ours OBLOCKSEP 31..31 fcs LET 31..34 fcs-rejects
+"module M\n[<Literal>] let L = 1\nlet x = 1 in ()\n"	terminal@24 ours OBLOCKSEP 31..31 fcs LET 31..34 fcs-rejects
+"module M\n[<Literal>] let L = 1\nlet x = 1 in\n"	terminal@24 ours OBLOCKSEP 31..31 fcs LET 31..34 fcs-rejects
+"module M\n[<Literal>] let L = 1\nlet x = 1\n"	terminal@24 ours OBLOCKSEP 31..31 fcs LET 31..34 fcs-rejects
+"module M\n[<Literal>] let L = 1\nmodule N = begin let y = 1 end\n"	terminal@24 ours OBLOCKSEP 31..31 fcs MODULE_COMING_SOON 31..37 fcs-rejects
+"module M\n[<Literal>] let L = 1\nmodule N = let y = 2\n"	terminal@24 ours OBLOCKSEP 31..31 fcs MODULE_COMING_SOON 31..37 fcs-rejects
+"module M\n[<Literal>] let L = 1\nmodule N =\n    let y = 2\n"	terminal@24 ours OBLOCKSEP 31..31 fcs MODULE_COMING_SOON 31..37 fcs-rejects
+"module M\n[<Literal>] let L = 1\nopen System )\n"	terminal@24 ours OBLOCKSEP 31..31 fcs OPEN 31..35 fcs-rejects
+"module M\n[<Literal>] let L = 1\nopen System and\n"	terminal@24 ours OBLOCKSEP 31..31 fcs OPEN 31..35 fcs-rejects
+"module M\n[<Literal>] let L = 1\nopen System x\n"	terminal@24 ours OBLOCKSEP 31..31 fcs OPEN 31..35 fcs-rejects
+"module M\n[<Literal>] let L = 1\nopen System\n"	terminal@24 ours OBLOCKSEP 31..31 fcs OPEN 31..35 fcs-accepts
+"module M\n[<Literal>] let L = 1\nopen type System.String\n"	terminal@24 ours OBLOCKSEP 31..31 fcs OPEN 31..35 fcs-rejects
+"module M\n[<Literal>] let L = 1\nprintfn \"x\"\n"	terminal@24 ours OBLOCKSEP 31..31 fcs IDENT 31..38 fcs-rejects
+"module M\n[<Literal>] let L = 1\ntype T = class end\n"	terminal@24 ours OBLOCKSEP 31..31 fcs TYPE_COMING_SOON 31..35 fcs-rejects
+"module M\n[<Literal>] let L = 1\ntype T = int\n"	terminal@24 ours OBLOCKSEP 31..31 fcs TYPE_COMING_SOON 31..35 fcs-rejects
+"module M\n[<Literal>] let L = 1\ntype T with\n    member x.M = 1\n"	terminal@24 ours OBLOCKSEP 31..31 fcs TYPE_COMING_SOON 31..35 fcs-rejects
+"module M\n[<Literal>] let L = 1\ntype U =\n    | A\n    | B\n"	terminal@24 ours OBLOCKSEP 31..31 fcs TYPE_COMING_SOON 31..35 fcs-rejects
+"module M\n[<assembly: A>] do () module N = begin let y = 1 end\n"	terminal@24 ours MODULE_COMING_SOON 31..37 fcs OBLOCKEND_COMING_SOON 31..37 fcs-rejects
+"module M\n[<assembly: A>] do () module N = let y = 2\n"	terminal@24 ours MODULE_COMING_SOON 31..37 fcs OBLOCKEND_COMING_SOON 31..37 fcs-rejects
+"module M\n[<assembly: A>] do () open type System.String\n"	terminal@25 ours TYPE_COMING_SOON 36..40 fcs OBLOCKEND_COMING_SOON 36..40 fcs-rejects
+"module M\n[<assembly: A>] do () type T = class end\n"	terminal@24 ours TYPE_COMING_SOON 31..35 fcs OBLOCKEND_COMING_SOON 31..35 fcs-rejects
+"module M\n[<assembly: A>] do () type T = int\n"	terminal@24 ours TYPE_COMING_SOON 31..35 fcs OBLOCKEND_COMING_SOON 31..35 fcs-rejects
+"module M\ndo () module N = begin let y = 1 end\n"	terminal@19 ours MODULE_COMING_SOON 15..21 fcs OBLOCKEND_COMING_SOON 15..21 fcs-rejects
+"module M\ndo () module N = let y = 2\n"	terminal@19 ours MODULE_COMING_SOON 15..21 fcs OBLOCKEND_COMING_SOON 15..21 fcs-rejects
+"module M\ndo () open type System.String\n"	terminal@20 ours TYPE_COMING_SOON 20..24 fcs OBLOCKEND_COMING_SOON 20..24 fcs-rejects
+"module M\ndo () type T = class end\n"	terminal@19 ours TYPE_COMING_SOON 15..19 fcs OBLOCKEND_COMING_SOON 15..19 fcs-rejects
+"module M\ndo () type T = int\n"	terminal@19 ours TYPE_COMING_SOON 15..19 fcs OBLOCKEND_COMING_SOON 15..19 fcs-rejects
+"module M\ndo ()\n     [<AutoOpen>]\n    module N = let y = 2\n"	terminal@22 ours MODULE_COMING_SOON 37..43 fcs OBLOCKEND_COMING_SOON 37..43 fcs-rejects
+"module M\ndo ()\n    [<AutoOpen>]\n     module N = let y = 2\n"	terminal@22 ours MODULE_COMING_SOON 37..43 fcs OBLOCKEND_COMING_SOON 37..43 fcs-rejects
+"module M\ndo ()\n    [<AutoOpen>]\n    module N = let y = 2\n"	terminal@22 ours MODULE_COMING_SOON 36..42 fcs OBLOCKEND_COMING_SOON 36..42 fcs-rejects
+"module M\ndo ()\n    module N = begin let y = 1 end\n"	terminal@19 ours MODULE_COMING_SOON 19..25 fcs OBLOCKEND_COMING_SOON 19..25 fcs-rejects
+"module M\ndo ()\n    module N = let y = 2\n"	terminal@19 ours MODULE_COMING_SOON 19..25 fcs OBLOCKEND_COMING_SOON 19..25 fcs-rejects
+"module M\ndo ()\n    module N =\n        let y = 2\n"	terminal@19 ours MODULE_COMING_SOON 19..25 fcs OBLOCKEND_COMING_SOON 19..25 fcs-rejects
+"module M\ndo ()\n    open type System.String\n"	terminal@20 ours TYPE_COMING_SOON 24..28 fcs OBLOCKEND_COMING_SOON 24..28 fcs-rejects
+"module M\ndo ()\n    type T = class end\n"	terminal@19 ours TYPE_COMING_SOON 19..23 fcs OBLOCKEND_COMING_SOON 19..23 fcs-rejects
+"module M\ndo ()\n    type T = int\n"	terminal@19 ours TYPE_COMING_SOON 19..23 fcs OBLOCKEND_COMING_SOON 19..23 fcs-rejects
+"module M\ndo ()\n    type T with\n        member x.M = 1\n"	terminal@19 ours TYPE_COMING_SOON 19..23 fcs OBLOCKEND_COMING_SOON 19..23 fcs-rejects
+"module M\ndo ()\n    type U =\n        | A\n        | B\n"	terminal@19 ours TYPE_COMING_SOON 19..23 fcs OBLOCKEND_COMING_SOON 19..23 fcs-rejects
+"module M\nexception E with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	terminal@32 ours MODULE_COMING_SOON 67..73 fcs OBLOCKEND_COMING_SOON 67..73 fcs-rejects
+"module M\nexception E with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	terminal@32 ours MODULE_COMING_SOON 67..73 fcs OBLOCKEND_COMING_SOON 67..73 fcs-rejects
+"module M\nexception E with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	terminal@33 ours MODULE_COMING_SOON 66..72 fcs OBLOCKEND_COMING_SOON 66..72 fcs-rejects
+"module M\nexception E with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	terminal@29 ours MODULE_COMING_SOON 49..55 fcs OBLOCKEND_COMING_SOON 49..55 fcs-rejects
+"module M\nexception E with\n    member x.M = 1\n    module N = let y = 2\n"	terminal@29 ours MODULE_COMING_SOON 49..55 fcs OBLOCKEND_COMING_SOON 49..55 fcs-rejects
+"module M\nexception E with\n    member x.M = 1\n    module N =\n        let y = 2\n"	terminal@29 ours MODULE_COMING_SOON 49..55 fcs OBLOCKEND_COMING_SOON 49..55 fcs-rejects
+"module M\nexception E with\n    member x.M = 1\n    open type System.String\n"	terminal@30 ours TYPE_COMING_SOON 54..58 fcs OBLOCKEND_COMING_SOON 54..58 fcs-rejects
+"module M\nexception E with\n    member x.M = 1\n    type T = class end\n"	terminal@29 ours TYPE_COMING_SOON 49..53 fcs OBLOCKEND_COMING_SOON 49..53 fcs-rejects
+"module M\nexception E with\n    member x.M = 1\n    type T = int\n"	terminal@29 ours TYPE_COMING_SOON 49..53 fcs OBLOCKEND_COMING_SOON 49..53 fcs-rejects
+"module M\nexception E with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	terminal@29 ours TYPE_COMING_SOON 49..53 fcs OBLOCKEND_COMING_SOON 49..53 fcs-rejects
+"module M\nexception E with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	terminal@29 ours TYPE_COMING_SOON 49..53 fcs OBLOCKEND_COMING_SOON 49..53 fcs-rejects
+"module M\nlet f () =\n    1\n     [<AutoOpen>]\n    module N = let y = 2\n"	terminal@26 ours MODULE_COMING_SOON 48..54 fcs OBLOCKEND_COMING_SOON 48..54 fcs-rejects
+"module M\nlet f () =\n    1\n    [<AutoOpen>]\n     module N = let y = 2\n"	terminal@26 ours MODULE_COMING_SOON 48..54 fcs OBLOCKEND_COMING_SOON 48..54 fcs-rejects
+"module M\nlet f () =\n    1\n    [<AutoOpen>]\n    module N = let y = 2\n"	terminal@27 ours MODULE_COMING_SOON 47..53 fcs OBLOCKEND_COMING_SOON 47..53 fcs-rejects
+"module M\nlet f () =\n    1\n    module N = begin let y = 1 end\n"	terminal@23 ours MODULE_COMING_SOON 30..36 fcs OBLOCKEND_COMING_SOON 30..36 fcs-rejects
+"module M\nlet f () =\n    1\n    module N = let y = 2\n"	terminal@23 ours MODULE_COMING_SOON 30..36 fcs OBLOCKEND_COMING_SOON 30..36 fcs-rejects
+"module M\nlet f () =\n    1\n    module N =\n        let y = 2\n"	terminal@23 ours MODULE_COMING_SOON 30..36 fcs OBLOCKEND_COMING_SOON 30..36 fcs-rejects
+"module M\nlet f () =\n    1\n    open type System.String\n"	terminal@24 ours TYPE_COMING_SOON 35..39 fcs OBLOCKEND_COMING_SOON 35..39 fcs-rejects
+"module M\nlet f () =\n    1\n    type T = class end\n"	terminal@23 ours TYPE_COMING_SOON 30..34 fcs OBLOCKEND_COMING_SOON 30..34 fcs-rejects
+"module M\nlet f () =\n    1\n    type T = int\n"	terminal@23 ours TYPE_COMING_SOON 30..34 fcs OBLOCKEND_COMING_SOON 30..34 fcs-rejects
+"module M\nlet f () =\n    1\n    type T with\n        member x.M = 1\n"	terminal@23 ours TYPE_COMING_SOON 30..34 fcs OBLOCKEND_COMING_SOON 30..34 fcs-rejects
+"module M\nlet f () =\n    1\n    type U =\n        | A\n        | B\n"	terminal@23 ours TYPE_COMING_SOON 30..34 fcs OBLOCKEND_COMING_SOON 30..34 fcs-rejects
+"module M\nlet x = 1 module N = begin let y = 1 end\n"	terminal@14 ours MODULE_COMING_SOON 19..25 fcs OBLOCKEND_COMING_SOON 19..25 fcs-rejects
+"module M\nlet x = 1 module N = let y = 2\n"	terminal@14 ours MODULE_COMING_SOON 19..25 fcs OBLOCKEND_COMING_SOON 19..25 fcs-rejects
+"module M\nlet x = 1 open type System.String\n"	terminal@15 ours TYPE_COMING_SOON 24..28 fcs OBLOCKEND_COMING_SOON 24..28 fcs-rejects
+"module M\nlet x = 1 type T = class end\n"	terminal@14 ours TYPE_COMING_SOON 19..23 fcs OBLOCKEND_COMING_SOON 19..23 fcs-rejects
+"module M\nlet x = 1 type T = int\n"	terminal@14 ours TYPE_COMING_SOON 19..23 fcs OBLOCKEND_COMING_SOON 19..23 fcs-rejects
+"module M\nmodule N = let y = 2 module N = begin let y = 1 end\n"	terminal@24 ours MODULE_COMING_SOON 30..36 fcs OBLOCKEND_COMING_SOON 30..36 fcs-rejects
+"module M\nmodule N = let y = 2 module N = let y = 2\n"	terminal@24 ours MODULE_COMING_SOON 30..36 fcs OBLOCKEND_COMING_SOON 30..36 fcs-rejects
+"module M\nmodule N = let y = 2 open type System.String\n"	terminal@25 ours TYPE_COMING_SOON 35..39 fcs OBLOCKEND_COMING_SOON 35..39 fcs-rejects
+"module M\nmodule N = let y = 2 type T = class end\n"	terminal@24 ours TYPE_COMING_SOON 30..34 fcs OBLOCKEND_COMING_SOON 30..34 fcs-rejects
+"module M\nmodule N = let y = 2 type T = int\n"	terminal@24 ours TYPE_COMING_SOON 30..34 fcs OBLOCKEND_COMING_SOON 30..34 fcs-rejects
+"module M\ntype T = class end module N = begin let y = 1 end\n"	terminal@29 ours MODULE_COMING_SOON 28..34 fcs OBLOCKEND_COMING_SOON 28..34 fcs-accepts
+"module M\ntype T = class end module N = let y = 2\n"	terminal@29 ours MODULE_COMING_SOON 28..34 fcs OBLOCKEND_COMING_SOON 28..34 fcs-accepts
+"module M\ntype T = class end open type System.String\n"	terminal@30 ours TYPE_COMING_SOON 33..37 fcs OBLOCKEND_COMING_SOON 33..37 fcs-rejects
+"module M\ntype T = class end type T = class end\n"	terminal@29 ours TYPE_COMING_SOON 28..32 fcs OBLOCKEND_COMING_SOON 28..32 fcs-accepts
+"module M\ntype T = class end type T = int\n"	terminal@29 ours TYPE_COMING_SOON 28..32 fcs OBLOCKEND_COMING_SOON 28..32 fcs-accepts
+"module M\ntype T = int module N = begin let y = 1 end\n"	terminal@20 ours MODULE_COMING_SOON 22..28 fcs OBLOCKEND_COMING_SOON 22..28 fcs-accepts
+"module M\ntype T = int module N = let y = 2\n"	terminal@20 ours MODULE_COMING_SOON 22..28 fcs OBLOCKEND_COMING_SOON 22..28 fcs-accepts
+"module M\ntype T = int open type System.String\n"	terminal@21 ours TYPE_COMING_SOON 27..31 fcs OBLOCKEND_COMING_SOON 27..31 fcs-rejects
+"module M\ntype T = int type T = class end\n"	terminal@20 ours TYPE_COMING_SOON 22..26 fcs OBLOCKEND_COMING_SOON 22..26 fcs-accepts
+"module M\ntype T = int type T = int\n"	terminal@20 ours TYPE_COMING_SOON 22..26 fcs OBLOCKEND_COMING_SOON 22..26 fcs-accepts
+"module M\ntype T with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	terminal@38 ours MODULE_COMING_SOON 62..68 fcs OBLOCKEND_COMING_SOON 62..68 fcs-rejects
+"module M\ntype T with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	terminal@38 ours MODULE_COMING_SOON 62..68 fcs OBLOCKEND_COMING_SOON 62..68 fcs-rejects
+"module M\ntype T with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	terminal@39 ours MODULE_COMING_SOON 61..67 fcs OBLOCKEND_COMING_SOON 61..67 fcs-rejects
+"module M\ntype T with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	terminal@35 ours MODULE_COMING_SOON 44..50 fcs OBLOCKEND_COMING_SOON 44..50 fcs-rejects
+"module M\ntype T with\n    member x.M = 1\n    module N = let y = 2\n"	terminal@35 ours MODULE_COMING_SOON 44..50 fcs OBLOCKEND_COMING_SOON 44..50 fcs-rejects
+"module M\ntype T with\n    member x.M = 1\n    module N =\n        let y = 2\n"	terminal@35 ours MODULE_COMING_SOON 44..50 fcs OBLOCKEND_COMING_SOON 44..50 fcs-rejects
+"module M\ntype T with\n    member x.M = 1\n    open type System.String\n"	terminal@36 ours TYPE_COMING_SOON 49..53 fcs OBLOCKEND_COMING_SOON 49..53 fcs-rejects
+"module M\ntype T with\n    member x.M = 1\n    type T = class end\n"	terminal@35 ours TYPE_COMING_SOON 44..48 fcs OBLOCKEND_COMING_SOON 44..48 fcs-rejects
+"module M\ntype T with\n    member x.M = 1\n    type T = int\n"	terminal@35 ours TYPE_COMING_SOON 44..48 fcs OBLOCKEND_COMING_SOON 44..48 fcs-rejects
+"module M\ntype T with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	terminal@35 ours TYPE_COMING_SOON 44..48 fcs OBLOCKEND_COMING_SOON 44..48 fcs-rejects
+"module M\ntype T with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	terminal@35 ours TYPE_COMING_SOON 44..48 fcs OBLOCKEND_COMING_SOON 44..48 fcs-rejects
+"module M\ntype U =\n    | A\n    | B\n     [<AutoOpen>]\n    module N = let y = 2\n"	terminal@27 ours MODULE_COMING_SOON 56..62 fcs OBLOCKEND_COMING_SOON 56..62 fcs-rejects
+"module M\ntype U =\n    | A\n    | B\n    [<AutoOpen>]\n     module N = let y = 2\n"	terminal@27 ours MODULE_COMING_SOON 56..62 fcs OBLOCKEND_COMING_SOON 56..62 fcs-rejects
+"module M\ntype U =\n    | A\n    | B\n    [<AutoOpen>]\n    module N = let y = 2\n"	terminal@28 ours MODULE_COMING_SOON 55..61 fcs OBLOCKEND_COMING_SOON 55..61 fcs-rejects
+"module M\ntype U =\n    | A\n    | B\n    module N = begin let y = 1 end\n"	terminal@24 ours MODULE_COMING_SOON 38..44 fcs OBLOCKEND_COMING_SOON 38..44 fcs-rejects
+"module M\ntype U =\n    | A\n    | B\n    module N = let y = 2\n"	terminal@24 ours MODULE_COMING_SOON 38..44 fcs OBLOCKEND_COMING_SOON 38..44 fcs-rejects
+"module M\ntype U =\n    | A\n    | B\n    module N =\n        let y = 2\n"	terminal@24 ours MODULE_COMING_SOON 38..44 fcs OBLOCKEND_COMING_SOON 38..44 fcs-rejects
+"module M\ntype U =\n    | A\n    | B\n    open type System.String\n"	terminal@25 ours TYPE_COMING_SOON 43..47 fcs OBLOCKEND_COMING_SOON 43..47 fcs-rejects
+"module M\ntype U =\n    | A\n    | B\n    type T = class end\n"	terminal@24 ours TYPE_COMING_SOON 38..42 fcs OBLOCKEND_COMING_SOON 38..42 fcs-rejects
+"module M\ntype U =\n    | A\n    | B\n    type T = int\n"	terminal@24 ours TYPE_COMING_SOON 38..42 fcs OBLOCKEND_COMING_SOON 38..42 fcs-rejects
+"module M\ntype U =\n    | A\n    | B\n    type T with\n        member x.M = 1\n"	terminal@24 ours TYPE_COMING_SOON 38..42 fcs OBLOCKEND_COMING_SOON 38..42 fcs-rejects
+"module M\ntype U =\n    | A\n    | B\n    type U =\n        | A\n        | B\n"	terminal@24 ours TYPE_COMING_SOON 38..42 fcs OBLOCKEND_COMING_SOON 38..42 fcs-rejects
+"module N = let y = 2 module N = begin let y = 1 end\n"	terminal@15 ours MODULE_COMING_SOON 21..27 fcs OBLOCKEND_COMING_SOON 21..27 fcs-rejects
+"module N = let y = 2 module N = let y = 2\n"	terminal@15 ours MODULE_COMING_SOON 21..27 fcs OBLOCKEND_COMING_SOON 21..27 fcs-rejects
+"module N = let y = 2 open type System.String\n"	terminal@16 ours TYPE_COMING_SOON 26..30 fcs OBLOCKEND_COMING_SOON 26..30 fcs-rejects
+"module N = let y = 2 type T = class end\n"	terminal@15 ours TYPE_COMING_SOON 21..25 fcs OBLOCKEND_COMING_SOON 21..25 fcs-rejects
+"module N = let y = 2 type T = int\n"	terminal@15 ours TYPE_COMING_SOON 21..25 fcs OBLOCKEND_COMING_SOON 21..25 fcs-rejects
+"namespace N\n[<AutoOpen>]\n module N = let y = 2\n let f () =\n     1\n"	terminal@36 ours LET 48..51 fcs OLET 48..51 fcs-accepts
+"namespace N\n[<Literal>] let L = 1 module N = begin let y = 1 end\n"	terminal@11 ours MODULE_COMING_SOON 34..40 fcs OBLOCKEND_COMING_SOON 34..40 fcs-accepts
+"namespace N\n[<Literal>] let L = 1 module N = let y = 2\n"	terminal@11 ours MODULE_COMING_SOON 34..40 fcs OBLOCKEND_COMING_SOON 34..40 fcs-accepts
+"namespace N\n[<Literal>] let L = 1 open type System.String\n"	terminal@12 ours TYPE_COMING_SOON 39..43 fcs OBLOCKEND_COMING_SOON 39..43 fcs-rejects
+"namespace N\n[<Literal>] let L = 1 type T = class end\n"	terminal@11 ours TYPE_COMING_SOON 34..38 fcs OBLOCKEND_COMING_SOON 34..38 fcs-accepts
+"namespace N\n[<Literal>] let L = 1 type T = int\n"	terminal@11 ours TYPE_COMING_SOON 34..38 fcs OBLOCKEND_COMING_SOON 34..38 fcs-accepts
+"namespace N\n[<Literal>] let L = 1\n [<AutoOpen>]\nmodule N = let y = 2\n"	terminal@21 ours OBLOCKSEP 48..48 fcs MODULE_COMING_SOON 48..54 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\n[<AutoOpen>]\n module N = let y = 2\n"	terminal@18 ours OBLOCKSEP 34..34 fcs LBRACK_LESS 34..36 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\n[<AutoOpen>]\nmodule N = let y = 2\n"	terminal@18 ours OBLOCKSEP 34..34 fcs LBRACK_LESS 34..36 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\n[<Literal>] let L = 1\n"	terminal@18 ours OBLOCKSEP 34..34 fcs LBRACK_LESS 34..36 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\nexception E with\n    member x.M = 1\n"	terminal@18 ours OBLOCKSEP 34..34 fcs EXCEPTION 34..43 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\nexception E\n"	terminal@18 ours OBLOCKSEP 34..34 fcs EXCEPTION 34..43 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\nextern int f(int x)\n"	terminal@18 ours OBLOCKSEP 34..34 fcs EXTERN 34..40 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\nlet f () =\n    1\n"	terminal@18 ours OBLOCKSEP 34..34 fcs LET 34..37 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\nmodule N = begin let y = 1 end\n"	terminal@18 ours OBLOCKSEP 34..34 fcs MODULE_COMING_SOON 34..40 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\nmodule N = let y = 2\n"	terminal@18 ours OBLOCKSEP 34..34 fcs MODULE_COMING_SOON 34..40 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\nopen System )\n"	terminal@18 ours OBLOCKSEP 34..34 fcs OPEN 34..38 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\nopen System and\n"	terminal@18 ours OBLOCKSEP 34..34 fcs OPEN 34..38 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\nopen System x\n"	terminal@18 ours OBLOCKSEP 34..34 fcs OPEN 34..38 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\nopen System\n"	terminal@18 ours OBLOCKSEP 34..34 fcs OPEN 34..38 fcs-accepts
+"namespace N\n[<Literal>] let L = 1\nopen type System.String\n"	terminal@18 ours OBLOCKSEP 34..34 fcs OPEN 34..38 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\ntype T = class end\n"	terminal@18 ours OBLOCKSEP 34..34 fcs TYPE_COMING_SOON 34..38 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\ntype T = int\n"	terminal@18 ours OBLOCKSEP 34..34 fcs TYPE_COMING_SOON 34..38 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\ntype T with\n    member x.M = 1\n"	terminal@18 ours OBLOCKSEP 34..34 fcs TYPE_COMING_SOON 34..38 fcs-rejects
+"namespace N\n[<Literal>] let L = 1\ntype U =\n    | A\n    | B\n"	terminal@18 ours OBLOCKSEP 34..34 fcs TYPE_COMING_SOON 34..38 fcs-rejects
+"namespace N\nexception E with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	terminal@26 ours MODULE_COMING_SOON 70..76 fcs OBLOCKEND_COMING_SOON 70..76 fcs-rejects
+"namespace N\nexception E with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	terminal@26 ours MODULE_COMING_SOON 70..76 fcs OBLOCKEND_COMING_SOON 70..76 fcs-rejects
+"namespace N\nexception E with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	terminal@27 ours MODULE_COMING_SOON 69..75 fcs OBLOCKEND_COMING_SOON 69..75 fcs-rejects
+"namespace N\nexception E with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	terminal@23 ours MODULE_COMING_SOON 52..58 fcs OBLOCKEND_COMING_SOON 52..58 fcs-rejects
+"namespace N\nexception E with\n    member x.M = 1\n    module N = let y = 2\n"	terminal@23 ours MODULE_COMING_SOON 52..58 fcs OBLOCKEND_COMING_SOON 52..58 fcs-rejects
+"namespace N\nexception E with\n    member x.M = 1\n    open type System.String\n"	terminal@24 ours TYPE_COMING_SOON 57..61 fcs OBLOCKEND_COMING_SOON 57..61 fcs-rejects
+"namespace N\nexception E with\n    member x.M = 1\n    type T = class end\n"	terminal@23 ours TYPE_COMING_SOON 52..56 fcs OBLOCKEND_COMING_SOON 52..56 fcs-rejects
+"namespace N\nexception E with\n    member x.M = 1\n    type T = int\n"	terminal@23 ours TYPE_COMING_SOON 52..56 fcs OBLOCKEND_COMING_SOON 52..56 fcs-rejects
+"namespace N\nexception E with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	terminal@23 ours TYPE_COMING_SOON 52..56 fcs OBLOCKEND_COMING_SOON 52..56 fcs-rejects
+"namespace N\nexception E with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	terminal@23 ours TYPE_COMING_SOON 52..56 fcs OBLOCKEND_COMING_SOON 52..56 fcs-rejects
+"namespace N\nlet f () =\n    1\n     [<AutoOpen>]\n    module N = let y = 2\n"	terminal@20 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57 fcs-rejects
+"namespace N\nlet f () =\n    1\n    [<AutoOpen>]\n     module N = let y = 2\n"	terminal@20 ours MODULE_COMING_SOON 51..57 fcs OBLOCKEND_COMING_SOON 51..57 fcs-rejects
+"namespace N\nlet f () =\n    1\n    [<AutoOpen>]\n    module N = let y = 2\n"	terminal@21 ours MODULE_COMING_SOON 50..56 fcs OBLOCKEND_COMING_SOON 50..56 fcs-rejects
+"namespace N\nlet f () =\n    1\n    module N = begin let y = 1 end\n"	terminal@17 ours MODULE_COMING_SOON 33..39 fcs OBLOCKEND_COMING_SOON 33..39 fcs-rejects
+"namespace N\nlet f () =\n    1\n    module N = let y = 2\n"	terminal@17 ours MODULE_COMING_SOON 33..39 fcs OBLOCKEND_COMING_SOON 33..39 fcs-rejects
+"namespace N\nlet f () =\n    1\n    open type System.String\n"	terminal@18 ours TYPE_COMING_SOON 38..42 fcs OBLOCKEND_COMING_SOON 38..42 fcs-rejects
+"namespace N\nlet f () =\n    1\n    type T = class end\n"	terminal@17 ours TYPE_COMING_SOON 33..37 fcs OBLOCKEND_COMING_SOON 33..37 fcs-rejects
+"namespace N\nlet f () =\n    1\n    type T = int\n"	terminal@17 ours TYPE_COMING_SOON 33..37 fcs OBLOCKEND_COMING_SOON 33..37 fcs-rejects
+"namespace N\nlet f () =\n    1\n    type T with\n        member x.M = 1\n"	terminal@17 ours TYPE_COMING_SOON 33..37 fcs OBLOCKEND_COMING_SOON 33..37 fcs-rejects
+"namespace N\nlet f () =\n    1\n    type U =\n        | A\n        | B\n"	terminal@17 ours TYPE_COMING_SOON 33..37 fcs OBLOCKEND_COMING_SOON 33..37 fcs-rejects
+"namespace N\nmodule N = let y = 2 module N = begin let y = 1 end\n"	terminal@18 ours MODULE_COMING_SOON 33..39 fcs OBLOCKEND_COMING_SOON 33..39 fcs-rejects
+"namespace N\nmodule N = let y = 2 module N = let y = 2\n"	terminal@18 ours MODULE_COMING_SOON 33..39 fcs OBLOCKEND_COMING_SOON 33..39 fcs-rejects
+"namespace N\nmodule N = let y = 2 open type System.String\n"	terminal@19 ours TYPE_COMING_SOON 38..42 fcs OBLOCKEND_COMING_SOON 38..42 fcs-rejects
+"namespace N\nmodule N = let y = 2 type T = class end\n"	terminal@18 ours TYPE_COMING_SOON 33..37 fcs OBLOCKEND_COMING_SOON 33..37 fcs-rejects
+"namespace N\nmodule N = let y = 2 type T = int\n"	terminal@18 ours TYPE_COMING_SOON 33..37 fcs OBLOCKEND_COMING_SOON 33..37 fcs-rejects
+"namespace N\ntype T = class end module N = begin let y = 1 end\n"	terminal@23 ours MODULE_COMING_SOON 31..37 fcs OBLOCKEND_COMING_SOON 31..37 fcs-accepts
+"namespace N\ntype T = class end module N = let y = 2\n"	terminal@23 ours MODULE_COMING_SOON 31..37 fcs OBLOCKEND_COMING_SOON 31..37 fcs-accepts
+"namespace N\ntype T = class end open type System.String\n"	terminal@24 ours TYPE_COMING_SOON 36..40 fcs OBLOCKEND_COMING_SOON 36..40 fcs-rejects
+"namespace N\ntype T = class end type T = class end\n"	terminal@23 ours TYPE_COMING_SOON 31..35 fcs OBLOCKEND_COMING_SOON 31..35 fcs-accepts
+"namespace N\ntype T = class end type T = int\n"	terminal@23 ours TYPE_COMING_SOON 31..35 fcs OBLOCKEND_COMING_SOON 31..35 fcs-accepts
+"namespace N\ntype T = int module N = begin let y = 1 end\n"	terminal@14 ours MODULE_COMING_SOON 25..31 fcs OBLOCKEND_COMING_SOON 25..31 fcs-accepts
+"namespace N\ntype T = int module N = let y = 2\n"	terminal@14 ours MODULE_COMING_SOON 25..31 fcs OBLOCKEND_COMING_SOON 25..31 fcs-accepts
+"namespace N\ntype T = int open type System.String\n"	terminal@15 ours TYPE_COMING_SOON 30..34 fcs OBLOCKEND_COMING_SOON 30..34 fcs-rejects
+"namespace N\ntype T = int type T = class end\n"	terminal@14 ours TYPE_COMING_SOON 25..29 fcs OBLOCKEND_COMING_SOON 25..29 fcs-accepts
+"namespace N\ntype T = int type T = int\n"	terminal@14 ours TYPE_COMING_SOON 25..29 fcs OBLOCKEND_COMING_SOON 25..29 fcs-accepts
+"namespace N\ntype T with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	terminal@32 ours MODULE_COMING_SOON 65..71 fcs OBLOCKEND_COMING_SOON 65..71 fcs-rejects
+"namespace N\ntype T with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	terminal@32 ours MODULE_COMING_SOON 65..71 fcs OBLOCKEND_COMING_SOON 65..71 fcs-rejects
+"namespace N\ntype T with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	terminal@33 ours MODULE_COMING_SOON 64..70 fcs OBLOCKEND_COMING_SOON 64..70 fcs-rejects
+"namespace N\ntype T with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	terminal@29 ours MODULE_COMING_SOON 47..53 fcs OBLOCKEND_COMING_SOON 47..53 fcs-rejects
+"namespace N\ntype T with\n    member x.M = 1\n    module N = let y = 2\n"	terminal@29 ours MODULE_COMING_SOON 47..53 fcs OBLOCKEND_COMING_SOON 47..53 fcs-rejects
+"namespace N\ntype T with\n    member x.M = 1\n    open type System.String\n"	terminal@30 ours TYPE_COMING_SOON 52..56 fcs OBLOCKEND_COMING_SOON 52..56 fcs-rejects
+"namespace N\ntype T with\n    member x.M = 1\n    type T = class end\n"	terminal@29 ours TYPE_COMING_SOON 47..51 fcs OBLOCKEND_COMING_SOON 47..51 fcs-rejects
+"namespace N\ntype T with\n    member x.M = 1\n    type T = int\n"	terminal@29 ours TYPE_COMING_SOON 47..51 fcs OBLOCKEND_COMING_SOON 47..51 fcs-rejects
+"namespace N\ntype T with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	terminal@29 ours TYPE_COMING_SOON 47..51 fcs OBLOCKEND_COMING_SOON 47..51 fcs-rejects
+"namespace N\ntype T with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	terminal@29 ours TYPE_COMING_SOON 47..51 fcs OBLOCKEND_COMING_SOON 47..51 fcs-rejects
+"namespace N\ntype U =\n    | A\n    | B\n     [<AutoOpen>]\n    module N = let y = 2\n"	terminal@21 ours MODULE_COMING_SOON 59..65 fcs OBLOCKEND_COMING_SOON 59..65 fcs-rejects
+"namespace N\ntype U =\n    | A\n    | B\n    [<AutoOpen>]\n     module N = let y = 2\n"	terminal@21 ours MODULE_COMING_SOON 59..65 fcs OBLOCKEND_COMING_SOON 59..65 fcs-rejects
+"namespace N\ntype U =\n    | A\n    | B\n    [<AutoOpen>]\n    module N = let y = 2\n"	terminal@22 ours MODULE_COMING_SOON 58..64 fcs OBLOCKEND_COMING_SOON 58..64 fcs-rejects
+"namespace N\ntype U =\n    | A\n    | B\n    module N = begin let y = 1 end\n"	terminal@18 ours MODULE_COMING_SOON 41..47 fcs OBLOCKEND_COMING_SOON 41..47 fcs-rejects
+"namespace N\ntype U =\n    | A\n    | B\n    module N = let y = 2\n"	terminal@18 ours MODULE_COMING_SOON 41..47 fcs OBLOCKEND_COMING_SOON 41..47 fcs-rejects
+"namespace N\ntype U =\n    | A\n    | B\n    open type System.String\n"	terminal@19 ours TYPE_COMING_SOON 46..50 fcs OBLOCKEND_COMING_SOON 46..50 fcs-rejects
+"namespace N\ntype U =\n    | A\n    | B\n    type T = class end\n"	terminal@18 ours TYPE_COMING_SOON 41..45 fcs OBLOCKEND_COMING_SOON 41..45 fcs-rejects
+"namespace N\ntype U =\n    | A\n    | B\n    type T = int\n"	terminal@18 ours TYPE_COMING_SOON 41..45 fcs OBLOCKEND_COMING_SOON 41..45 fcs-rejects
+"namespace N\ntype U =\n    | A\n    | B\n    type T with\n        member x.M = 1\n"	terminal@18 ours TYPE_COMING_SOON 41..45 fcs OBLOCKEND_COMING_SOON 41..45 fcs-rejects
+"namespace N\ntype U =\n    | A\n    | B\n    type U =\n        | A\n        | B\n"	terminal@18 ours TYPE_COMING_SOON 41..45 fcs OBLOCKEND_COMING_SOON 41..45 fcs-rejects
+"type T = class end module N = begin let y = 1 end\n"	terminal@20 ours MODULE_COMING_SOON 19..25 fcs OBLOCKEND_COMING_SOON 19..25 fcs-accepts
+"type T = class end module N = let y = 2\n"	terminal@20 ours MODULE_COMING_SOON 19..25 fcs OBLOCKEND_COMING_SOON 19..25 fcs-accepts
+"type T = class end open type System.String\n"	terminal@21 ours TYPE_COMING_SOON 24..28 fcs OBLOCKEND_COMING_SOON 24..28 fcs-rejects
+"type T = class end type T = class end\n"	terminal@20 ours TYPE_COMING_SOON 19..23 fcs OBLOCKEND_COMING_SOON 19..23 fcs-accepts
+"type T = class end type T = int\n"	terminal@20 ours TYPE_COMING_SOON 19..23 fcs OBLOCKEND_COMING_SOON 19..23 fcs-accepts
+"type T = int module N = begin let y = 1 end\n"	terminal@11 ours MODULE_COMING_SOON 13..19 fcs OBLOCKEND_COMING_SOON 13..19 fcs-accepts
+"type T = int module N = let y = 2\n"	terminal@11 ours MODULE_COMING_SOON 13..19 fcs OBLOCKEND_COMING_SOON 13..19 fcs-accepts
+"type T = int open type System.String\n"	terminal@12 ours TYPE_COMING_SOON 18..22 fcs OBLOCKEND_COMING_SOON 18..22 fcs-rejects
+"type T = int type T = class end\n"	terminal@11 ours TYPE_COMING_SOON 13..17 fcs OBLOCKEND_COMING_SOON 13..17 fcs-accepts
+"type T = int type T = int\n"	terminal@11 ours TYPE_COMING_SOON 13..17 fcs OBLOCKEND_COMING_SOON 13..17 fcs-accepts
+"type T with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	terminal@29 ours MODULE_COMING_SOON 53..59 fcs OBLOCKEND_COMING_SOON 53..59 fcs-rejects
+"type T with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	terminal@29 ours MODULE_COMING_SOON 53..59 fcs OBLOCKEND_COMING_SOON 53..59 fcs-rejects
+"type T with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	terminal@30 ours MODULE_COMING_SOON 52..58 fcs OBLOCKEND_COMING_SOON 52..58 fcs-rejects
+"type T with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	terminal@26 ours MODULE_COMING_SOON 35..41 fcs OBLOCKEND_COMING_SOON 35..41 fcs-rejects
+"type T with\n    member x.M = 1\n    module N = let y = 2\n"	terminal@26 ours MODULE_COMING_SOON 35..41 fcs OBLOCKEND_COMING_SOON 35..41 fcs-rejects
+"type T with\n    member x.M = 1\n    module N =\n        let y = 2\n"	terminal@26 ours MODULE_COMING_SOON 35..41 fcs OBLOCKEND_COMING_SOON 35..41 fcs-rejects
+"type T with\n    member x.M = 1\n    open type System.String\n"	terminal@27 ours TYPE_COMING_SOON 40..44 fcs OBLOCKEND_COMING_SOON 40..44 fcs-rejects
+"type T with\n    member x.M = 1\n    type T = class end\n"	terminal@26 ours TYPE_COMING_SOON 35..39 fcs OBLOCKEND_COMING_SOON 35..39 fcs-rejects
+"type T with\n    member x.M = 1\n    type T = int\n"	terminal@26 ours TYPE_COMING_SOON 35..39 fcs OBLOCKEND_COMING_SOON 35..39 fcs-rejects
+"type T with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	terminal@26 ours TYPE_COMING_SOON 35..39 fcs OBLOCKEND_COMING_SOON 35..39 fcs-rejects
+"type T with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	terminal@26 ours TYPE_COMING_SOON 35..39 fcs OBLOCKEND_COMING_SOON 35..39 fcs-rejects
+"type U =\n    | A\n    | B\n     [<AutoOpen>]\n    module N = let y = 2\n"	terminal@18 ours MODULE_COMING_SOON 47..53 fcs OBLOCKEND_COMING_SOON 47..53 fcs-rejects
+"type U =\n    | A\n    | B\n    [<AutoOpen>]\n     module N = let y = 2\n"	terminal@18 ours MODULE_COMING_SOON 47..53 fcs OBLOCKEND_COMING_SOON 47..53 fcs-rejects
+"type U =\n    | A\n    | B\n    [<AutoOpen>]\n    module N = let y = 2\n"	terminal@19 ours MODULE_COMING_SOON 46..52 fcs OBLOCKEND_COMING_SOON 46..52 fcs-rejects
+"type U =\n    | A\n    | B\n    module N = begin let y = 1 end\n"	terminal@15 ours MODULE_COMING_SOON 29..35 fcs OBLOCKEND_COMING_SOON 29..35 fcs-rejects
+"type U =\n    | A\n    | B\n    module N = let y = 2\n"	terminal@15 ours MODULE_COMING_SOON 29..35 fcs OBLOCKEND_COMING_SOON 29..35 fcs-rejects
+"type U =\n    | A\n    | B\n    module N =\n        let y = 2\n"	terminal@15 ours MODULE_COMING_SOON 29..35 fcs OBLOCKEND_COMING_SOON 29..35 fcs-rejects
+"type U =\n    | A\n    | B\n    open type System.String\n"	terminal@16 ours TYPE_COMING_SOON 34..38 fcs OBLOCKEND_COMING_SOON 34..38 fcs-rejects
+"type U =\n    | A\n    | B\n    type T = class end\n"	terminal@15 ours TYPE_COMING_SOON 29..33 fcs OBLOCKEND_COMING_SOON 29..33 fcs-rejects
+"type U =\n    | A\n    | B\n    type T = int\n"	terminal@15 ours TYPE_COMING_SOON 29..33 fcs OBLOCKEND_COMING_SOON 29..33 fcs-rejects
+"type U =\n    | A\n    | B\n    type T with\n        member x.M = 1\n"	terminal@15 ours TYPE_COMING_SOON 29..33 fcs OBLOCKEND_COMING_SOON 29..33 fcs-rejects
+"type U =\n    | A\n    | B\n    type U =\n        | A\n        | B\n"	terminal@15 ours TYPE_COMING_SOON 29..33 fcs OBLOCKEND_COMING_SOON 29..33 fcs-rejects

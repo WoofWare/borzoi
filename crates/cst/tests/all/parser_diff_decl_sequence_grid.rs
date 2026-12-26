@@ -217,3 +217,70 @@ fn every_declaration_pair_streams() {
         &regenerate_ignored("parser_diff_decl_sequence_grid"),
     );
 }
+
+/// The same cells graded at the parser's input: the terminal stream
+/// `borzoi_cst::parser::fsyacc::terminals` rebuilds from ours against the one
+/// FCS's parser reads (`crate::fsyacc_terminals`). Each divergent cell is
+/// pinned in `tests/manifests/fsyacc_terminals_grid.txt` with its first
+/// differing terminal and FCS's verdict, and must be one whose lex-filter
+/// stream already differs at or before the filtered token our terminal
+/// there comes from (both counted in our filtered stream, with the dropped
+/// tokens put back). So the adaptor adds no divergence of its own before
+/// the lex filter's. Ignored
+/// for its cost, like [`every_declaration_pair_streams`], whose sweep step
+/// runs it.
+#[cfg(feature = "fsyacc-terminals")]
+#[test]
+#[ignore]
+fn every_declaration_pair_streams_fcs_terminals() {
+    use crate::common::corpus_manifest::{check_manifest, regenerate_ignored};
+    use crate::common::{
+        explained_by_the_lex_filter, fcs_parse_symbols, filtered_stream_divergence_index, par_map,
+        terminal_divergence_at,
+    };
+    use borzoi_oracle_harness::manifest::Manifest;
+    let cells = cells();
+    // Under the symbols `ast-batch`, whose verdict each pin carries, parses a
+    // `.fs` file with.
+    let symbols = fcs_parse_symbols(std::path::Path::new("a.fs"));
+    let graded: Vec<Option<(String, String, Option<String>)>> = par_map(cells.len(), |i| {
+        let source = &cells[i];
+        let (how, terminal_start) = terminal_divergence_at(source, &symbols)?;
+        // Both counted as indices in our filtered stream, with the dropped
+        // tokens put back.
+        let unexplained = match filtered_stream_divergence_index(source) {
+            Some(stream_start)
+                if explained_by_the_lex_filter(&how, terminal_start, stream_start) =>
+            {
+                None
+            }
+            Some(stream_start) => Some(format!(
+                "{source:?}: its terminals part at {terminal_start}, its lex-filter streams at {stream_start}"
+            )),
+            None => Some(format!("{source:?}: its lex-filter streams agree")),
+        };
+        Some((
+            format!("{source:?}"),
+            crate::fsyacc_terminals::pin(source, how),
+            unexplained,
+        ))
+    });
+    let mut pinned = Vec::new();
+    let mut unexplained = Vec::new();
+    for (key, value, why) in graded.into_iter().flatten() {
+        pinned.push((key, value));
+        unexplained.extend(why);
+    }
+    let actual = Manifest::from_keyed(pinned).expect("one entry per cell");
+    check_manifest(
+        "fsyacc_terminals_grid",
+        &actual,
+        &regenerate_ignored("parser_diff_decl_sequence_grid"),
+    );
+    assert!(
+        unexplained.is_empty(),
+        "{} cells' terminal streams differ from FCS's before their lex-filter streams do:\n{}",
+        unexplained.len(),
+        unexplained.join("\n")
+    );
+}
