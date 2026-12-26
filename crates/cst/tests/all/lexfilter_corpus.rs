@@ -17,10 +17,13 @@ use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
-use borzoi_cst::directives::{PreprocError, lex_with_symbols};
-use borzoi_cst::lexfilter::filter;
+use borzoi_cst::directives::lex_with_symbols;
+use borzoi_cst::language_version::LanguageVersion;
+use borzoi_cst::lexfilter::filter_collect_swallowed;
+use borzoi_cst::tokens::lex_full_trivia_at;
 use serde::Deserialize;
 
+use crate::common::swallowed::with_swallowed;
 use crate::common::{
     NormalisedToken, corpus_root, fcs_tokens_parser_stream_batch, filtered_kind_name,
     parse_fcs_parser_stream,
@@ -230,33 +233,25 @@ struct BatchEnvelope {
 }
 
 fn run_rust_filter(source: &str) -> Result<Vec<NormalisedToken>, ()> {
-    // The directive driver swallows `#nowarn` / `#warnon` / `#line` and skips
-    // inactive `#if` arms, mirroring FCS's `Compiling | SkipTrivia` lexer
-    // flags — so the raw stream we feed `filter` is already free of the
-    // hash-directive lines that used to dominate the divergence histogram.
-    let symbols: HashSet<String> = HashSet::new();
+    // The directive driver's table, the one the parser reads: it swallows
+    // `#nowarn` / `#warnon` / `#line` and skips inactive `#if` arms, mirroring
+    // FCS's `Compiling | SkipTrivia` lexer flags. The pre-filter skips every
+    // file with a lex error, so each filtered token is a token. The tokens the
+    // filter drops are put back as the `*_IS_HERE` FCS's stream keeps.
     let result = catch_unwind(AssertUnwindSafe(|| {
-        let raw = lex_with_symbols(source, &symbols).map(|(tok, span)| {
-            // The pre-filter rejects any file with a preproc error, so by the
-            // time we reach this function the only error shape that can occur
-            // is `PreprocError::Lex` — which we unwrap back to `LexError` so
-            // `filter` (which takes the raw lexer's error type) is happy.
-            let tok = tok.map_err(|e| match e {
-                PreprocError::Lex(e) => e,
-                other => unreachable!("non-Lex PreprocError after pre-filter: {other:?}"),
-            });
-            (tok, span)
-        });
-        filter(source, raw)
-            .filter_map(|(tok, span)| {
-                let tok = tok.ok()?;
-                Some(NormalisedToken {
-                    kind: filtered_kind_name(&tok),
-                    start: span.start,
-                    end: span.end,
-                })
+        let lang = LanguageVersion::DEFAULT;
+        let raw = lex_full_trivia_at(source, &HashSet::new(), lang).tokens;
+        let (run, swallowed) = filter_collect_swallowed(&raw, lang);
+        let tokens = run
+            .tokens
+            .into_items()
+            .map(|(tok, span)| NormalisedToken {
+                kind: filtered_kind_name(&tok.expect("a file with no lex error")),
+                start: span.start,
+                end: span.end,
             })
-            .collect::<Vec<_>>()
+            .collect();
+        with_swallowed(tokens, &raw, &swallowed)
     }));
     result.map_err(|_| ())
 }
