@@ -3276,6 +3276,33 @@ fn evaluated_output_name(path: &Path, evaluated: &EvaluatedProject) -> Option<St
     }
 }
 
+/// The `Compile` items (with `CompileBefore` and `CompileAfter`) of
+/// `evaluated`, where it is sure of them: the list a referenced library's
+/// debug file is held to (`crate::built_from`). `None` where the item set may
+/// diverge from MSBuild's (`items_uncertain`), and where MSBuild rejects the
+/// project, whose items keep the walk's values.
+fn evaluated_compiled(evaluated: &EvaluatedProject) -> Option<Vec<PathBuf>> {
+    let parsed = &evaluated.parsed;
+    if parsed.items_uncertain || parsed.rejection.is_some() {
+        return None;
+    }
+    Some(
+        parsed
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.kind,
+                    borzoi_msbuild::ItemKind::Compile
+                        | borzoi_msbuild::ItemKind::CompileBefore
+                        | borzoi_msbuild::ItemKind::CompileAfter
+                )
+            })
+            .map(|item| item.include.clone())
+            .collect(),
+    )
+}
+
 /// The graph builder's filesystem-backed resolver, evaluating each project
 /// **fresh** (no caching — see [`Workspace::project_graph`]):
 /// [`NodeResult::NotFound`] if the file is absent, otherwise its
@@ -3381,6 +3408,7 @@ fn resolve_node_uncached(
             edges: outer_edges,
             tfm: NodeTfm::Unresolved,
             output_name: None,
+            compiled: None,
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3393,6 +3421,7 @@ fn resolve_node_uncached(
                 None => NodeTfm::NoneDeclared,
             },
             output_name: evaluated_output_name(path, outer),
+            compiled: evaluated_compiled(outer),
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3413,6 +3442,7 @@ fn resolve_node_uncached(
             edges: outer_edges,
             tfm: NodeTfm::Unresolved,
             output_name: None,
+            compiled: None,
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3424,6 +3454,7 @@ fn resolve_node_uncached(
             edges: outer_edges,
             tfm: NodeTfm::Known(body.clone()),
             output_name: evaluated_output_name(path, outer),
+            compiled: evaluated_compiled(outer),
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3451,6 +3482,7 @@ fn resolve_node_uncached(
             return NodeResult::Resolved {
                 edges: outer_edges,
                 output_name: evaluated_output_name(path, outer),
+                compiled: evaluated_compiled(outer),
                 tfm,
                 references_uncertain: outer_suppressed,
                 references_incomplete: outer_incomplete,
@@ -3470,6 +3502,7 @@ fn resolve_node_uncached(
                     edges: outer_edges,
                     tfm: NodeTfm::Known(current.clone()),
                     output_name: evaluated_output_name(path, outer),
+                    compiled: evaluated_compiled(outer),
                     references_uncertain: outer_suppressed,
                     references_incomplete: outer_incomplete,
                 };
@@ -3486,6 +3519,7 @@ fn resolve_node_uncached(
                     edges: edges_of(&inner, purpose, is_entry),
                     tfm: NodeTfm::Unresolved,
                     output_name: None,
+                    compiled: None,
                     references_uncertain: references_suppressed(&inner),
                     references_incomplete: references_incomplete(&inner, purpose, is_entry),
                 },
@@ -3495,6 +3529,7 @@ fn resolve_node_uncached(
                     // The name must come from the same (inner) evaluation as
                     // the edges: `<AssemblyName>` may itself be TFM-gated.
                     output_name: evaluated_output_name(path, &inner),
+                    compiled: evaluated_compiled(&inner),
                     // The inner evaluation is where these edges came from,
                     // so it is the one whose suppression applies.
                     references_uncertain: references_suppressed(&inner),
@@ -3581,6 +3616,7 @@ fn resolve_node_uncached(
                 edges: Vec::new(),
                 tfm: NodeTfm::Unresolved,
                 output_name: None,
+                compiled: None,
                 // A branch we could not evaluate takes the whole
                 // intersection with it, so the emptied list is a
                 // suppression like any other — not a project that
@@ -3617,6 +3653,7 @@ fn resolve_node_uncached(
         edges: surviving,
         tfm: NodeTfm::Unresolved,
         output_name: None,
+        compiled: None,
         references_uncertain: any_suppressed,
         // Only the compile closure reads completeness ([`references_incomplete`]).
         references_incomplete: purpose == GraphWalkPurpose::CompileClosure
