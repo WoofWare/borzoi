@@ -384,6 +384,27 @@ impl Fs {
         )
     }
 
+    /// The modification time a `stat` of `path` finds now.
+    fn mtime(&self, path: &[u8]) -> Result<i128, Failure> {
+        self.resolve(path)
+            .map(|serial| self.file_stamp(serial).mtime_ns)
+            .map_err(failure)
+    }
+
+    /// What a `stat` of `path` records now of its modification time.
+    fn modified_at(&self, path: &[u8]) -> Observation {
+        Observation::ModifiedAt(self.mtime(path))
+    }
+
+    /// What a `stat` of `path` records now of whether it was modified after
+    /// `instant`.
+    fn modified_after(&self, path: &[u8], instant: i128) -> Observation {
+        Observation::ModifiedAfter {
+            instant,
+            answer: self.mtime(path).map(|at| at > instant),
+        }
+    }
+
     /// Whether `/w/d`, or whatever directory `path` is to be made in, is a
     /// searchable directory.
     fn may_make_in(&self, path: &[u8]) -> bool {
@@ -656,6 +677,10 @@ impl Probe for Rc<RefCell<Fs>> {
     fn answer(&self, path: &Path, query: &Observation) -> Observation {
         match query {
             Observation::Identity(_) => self.borrow().identity(bytes_of(path)),
+            Observation::ModifiedAt(_) => self.borrow().modified_at(bytes_of(path)),
+            Observation::ModifiedAfter { instant, .. } => {
+                self.borrow().modified_after(bytes_of(path), *instant)
+            }
             _ => unreachable!("a checker asks a whole-file read's stamp by its parts: {query:?}"),
         }
     }
@@ -1642,6 +1667,78 @@ fn an_identity_holds_across_events_while_its_file_does() {
     fs.borrow_mut().apply(&Op::Symlink(2, 2));
     assert_state(&fs, b"/w/l", Expect::OtherFileThan(b"/w/a"));
     assert!(!confirm(&fs, &mut checker, &check).0);
+}
+
+/// A file's modification time, and whether it is later than an instant,
+/// are asked again in every generation, a `stat` each and no open, and hold
+/// while their answers do. A write of the bytes the file held, with no watch
+/// event, moves its time: the time's check fails, and so does the
+/// comparison with the time it was read at, which the write puts it after.
+/// Once after the instant, a further such write leaves the comparison
+/// standing: nothing of the file's stamp or bytes speaks for either read but
+/// its own answer.
+#[test]
+fn a_time_and_its_comparison_are_asked_again_and_move_with_a_rewrite() {
+    let (fs, mut checker) = settled();
+    let read = |observation: Observation| Read {
+        path: path_of(b"/w/a").to_path_buf(),
+        observation,
+    };
+    let at = read(fs.borrow().modified_at(b"/w/a"));
+    let Observation::ModifiedAt(Ok(instant)) = at.observation else {
+        panic!("precondition: the file is there: {at:?}");
+    };
+    let after = read(fs.borrow().modified_after(b"/w/a", instant));
+    assert_eq!(
+        after.observation,
+        Observation::ModifiedAfter {
+            instant,
+            answer: Ok(false)
+        },
+        "precondition: a time is no later than itself"
+    );
+    let checks = [&at, &after].map(|read| issue(&checker, read, hints(&checker), Basis::Content));
+    for _ in 0..2 {
+        fs.borrow_mut().clock += SECOND;
+        checker.begin_generation(Nanos(fs.borrow().clock));
+        let before = fs.borrow().opens;
+        assert!(checks.iter().all(|check| checker.holds(check)));
+        assert_eq!(fs.borrow().opens, before, "no file is opened");
+        assert_eq!(checker.counts_so_far().stats, 2, "a `stat` for each read");
+        checker.end_generation();
+    }
+    let bytes = || {
+        let model = fs.borrow();
+        let serial = model.resolve(NAMES[0]).unwrap();
+        model.inodes[&serial].bytes.clone()
+    };
+    let kept = bytes();
+    fs.borrow_mut().clock += SECOND;
+    fs.borrow_mut().apply(&Op::Touch(0));
+    assert_eq!(bytes(), kept, "precondition: the bytes it held");
+    for check in &checks {
+        assert!(!confirm(&fs, &mut checker, check).0);
+    }
+    // Read again, after the instant; written again with its bytes: the
+    // comparison stands, the time does not.
+    let at = read(fs.borrow().modified_at(b"/w/a"));
+    let after = read(fs.borrow().modified_after(b"/w/a", instant));
+    assert!(matches!(
+        after.observation,
+        Observation::ModifiedAfter {
+            answer: Ok(true),
+            ..
+        }
+    ));
+    let [at, after] =
+        [&at, &after].map(|read| issue(&checker, read, hints(&checker), Basis::Content));
+    fs.borrow_mut().clock += SECOND;
+    fs.borrow_mut().apply(&Op::Touch(0));
+    assert!(
+        confirm(&fs, &mut checker, &after).0,
+        "still after the instant"
+    );
+    assert!(!confirm(&fs, &mut checker, &at).0, "another time");
 }
 
 /// A read checked on both bases, the file's stamp moved with its bytes
