@@ -3193,6 +3193,9 @@ pub enum DeclineCause {
     /// The path names a module where F# requires a type, so the annotation is
     /// invalid.
     AuthoritativeModuleLeaf,
+    /// The path ends at a class that a union case compiles to, or may end at one.
+    /// F# has no type there.
+    UnionCaseLeaf,
     /// The name exists only with a different number of type parameters. F# can
     /// select that declaration and report an error about the number of
     /// arguments.
@@ -3379,6 +3382,7 @@ impl DeclineCause {
         DeclineCause::ManifestSurfaceContest,
         DeclineCause::ManifestSurfaceArityFallback,
         DeclineCause::AuthoritativeModuleLeaf,
+        DeclineCause::UnionCaseLeaf,
         DeclineCause::WrongArityOccupant,
         DeclineCause::AssemblyAutoOpenShadow,
         DeclineCause::ProjectAutoOpenShadow,
@@ -3451,6 +3455,7 @@ impl DeclineCause {
             DeclineCause::ManifestSurfaceContest => "manifest_surface_contest",
             DeclineCause::ManifestSurfaceArityFallback => "manifest_surface_arity_fallback",
             DeclineCause::AuthoritativeModuleLeaf => "authoritative_module_leaf",
+            DeclineCause::UnionCaseLeaf => "union_case_leaf",
             DeclineCause::WrongArityOccupant => "wrong_arity_occupant",
             DeclineCause::AssemblyAutoOpenShadow => "assembly_auto_open_shadow",
             DeclineCause::ProjectAutoOpenShadow => "project_auto_open_shadow",
