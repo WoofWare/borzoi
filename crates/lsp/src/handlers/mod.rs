@@ -48,6 +48,20 @@ pub fn single_file_env() -> AssemblyEnv {
     env
 }
 
+/// `file` resolved on its own: no project's items, against
+/// [`single_file_env`], without inference, as hover, references and
+/// go-to-definition read a file no project's folds serve. Each call is one
+/// `single_file.resolve` span, so a request's resolutions can be counted.
+pub(crate) fn resolve_alone(file: &ImplFile) -> ResolvedFile {
+    let _span = tracing::info_span!("single_file.resolve").entered();
+    resolve_file(
+        file,
+        &ProjectItems::default(),
+        &single_file_env(),
+        &SyntaxRecovery::without_inference(),
+    )
+}
+
 /// A byte range as an LSP [`Range`] over `text`.
 pub fn range_to_lsp(text: &str, range: TextRange) -> Range {
     indexed_range_to_lsp(&LineIndex::new(text), range)
