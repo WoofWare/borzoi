@@ -1,4 +1,79 @@
-# Report: #1189, round 2 (two references to one project)
+# Report: #1189, round 3, first half (one reference at a time, nothing new followed)
+
+- **Commit:** `8837cc3` on `claude/reference-contribution-is-the-builds-1189`, one commit on `origin/main` `5041286`. It replaces `5f8388a` there (pushed with a lease pinned to it).
+- **The second half** (two references to one project, with the pair grid) is a separate change on `claude/shared-project-references-decline-1189b`, reported on `claude/cloud-report/1189b`.
+- **How it was built:** my round-1 commit (`9c77f6d`, which has none of the shared-project rule) replayed onto `fa9e47c`. The only conflict was `boundaries.tsv`, where I kept main's rows and my round-1 row. Your copy `38edb36` has the same tree as my round-2 `5f8388a`; this commit is that tree less the shared-project rule and the pair grid (`contested_duplicates`, `contested_targets`, `ReferenceFact`, the second walk, the explainer's duplicate message, and the three unit tests round 2 changed, which are back to `main`'s), plus the changes below. The second credit line is kept, as you asked.
+
+Earlier rounds' reports follow below. Their shared-project material now belongs to `1189b`.
+
+## The narrowed claim
+
+There is one rule. Where `main` follows something the build lacks, the walk now follows less, or the contribution is inexact. Where the build references more than `main` follows, the walk keeps `main`'s edge and calls it inexact.
+
+Round 1 broke this in two places, both found by the pair grid: `" true "` one step in (`main` follows nothing; round 1 followed the whole subtree), and `IncludeAssets=";"` (`main` follows the output alone; round 1 followed everything). The fix is `literal_ceiling`. It holds every edge to what the metadata allows read literally:
+
+- a `ReferenceOutputAssembly` that MSBuild's `==` does not compare `true` allows nothing;
+- an `IncludeAssets` that names no asset kind allows the target's own output alone, on an F# entry edge.
+
+`compile_edge_kind` takes the meet of its answer and that ceiling, and is inexact wherever the ceiling cuts. The rest of round 1 only ever follows less than `main`, and stays: `DisableTransitiveProjectReferences`, `OutputItemType`, the escapes, the C# cases and NuGet's reading of `ReferenceOutputAssembly`.
+
+**Held by a unit property,** `the_walk_follows_no_edge_the_literal_reading_does_not`. It covers 373,248 shapes: 9 `ReferenceOutputAssembly` spellings (padded, spaces, escaped, unknown); 9 spellings of each of the three asset lists (empty, `none`, escaped, non-ASCII, unknown); 4 `OutputItemType`s; every entry policy and non-entry; unmodelled metadata or not; F# or C#. The walk never follows an edge that `literal_edge` (main's reading of the same metadata, copied into the test module) does not. With the ceiling removed it fails, and so do the two pinned tests (`" true "` one step in now no edge and inexact; `IncludeAssets=";"` now `OutputOnly` and inexact).
+
+## Not worse than `main` on any pair
+
+I checked this before taking the pair grid out. The round-2 pair grid (three families, 864 cells: direct and transitive, direct twice, twice one step in) ran on this first half, with no cut targets, and on `origin/main` (a worktree with `inexact_references` made public there). Each run dumped every cell, and the two dumps were compared cell by cell:
+
+| | `main` | first half |
+|---|---|---|
+| cells exact | 864 (`main` declines nothing here) | 321 |
+| cells wrong | **317**: 134 fold something the build lacks; 183 claimed exact while folding less than the build | 60, all folding something the build lacks |
+| by family | 114 direct and transitive, 113 direct twice, 90 twice one step in | 12, 24, 24 |
+
+- **Cells where the first half follows more than `main`:** 0.
+- **Cells exact in the first half that `main` calls inexact:** 0 (vacuously: `main` calls every cell exact).
+- **The first half's 60 wrong cells** are all cells `main` also gets wrong, each followed no further than `main` follows. They are the shared-project cases, which the second half takes up.
+
+An example of `main` alone being wrong: App → P with `ReferenceOutputAssembly="false"`, and App → Mid → P with `ReferenceOutputAssembly="on"`. `main` folds P and Q, exact, and the build has neither (NuGet refuses `on`). The first half fixes that through Mid's reference alone. `ReferenceOutputAssembly="false"` direct with a plain transitive reference is right on `main` (the build has P and Q), and the first half answers it the same way, exact.
+
+## P3: the single grid's reach is read off the graph
+
+`edge_grid_matches_msbuild` now takes our reach from the compile-closure graph the env is folded from (`graph_reach`: the target node, and its own reference's node, or a C# target's whole subtree), instead of composing edge labels. Exactness still comes from `inexact_references` for the entry and for Mid. The helper `GridReach::of` is gone.
+
+## Cost proportional to the references
+
+`render_inexact_reference` looks at its one reference (five field probes), and `deferrals` calls it once per inexact reference after one pass over the list. Nothing in the first half looks at the whole list per reference. The round-2 quadratic (the explainer recomputing the duplicates for each reference) left with the duplicate rule.
+
+## Commands run and results (round 3, first half)
+
+All under `nix develop`, tests under `setpriv --bounding-set=-dac_override,-dac_read_search`.
+
+1. `git fetch origin main refs/reviews/claude/reference-contribution-is-the-builds-1189/2`. `38edb36`'s tree equals `5f8388a`'s.
+2. `git checkout -B … origin/main`, `git cherry-pick 9c77f6d`: conflict in `boundaries.tsv` only, resolved as above.
+3. Added `literal_ceiling`: `cargo test -p borzoi --lib -- workspace::tests project_deferral project_graph` gave **2 failures**, the two tests pinning the wider edges (`" true "` one step in; `IncludeAssets=";"`). I updated them to the capped, inexact answers, then 227 passed.
+4. Added the literal-reading property: passed (373,248 shapes).
+5. The pair grid (temporarily, with a per-cell dump) on the first half: 60 of 864 cells disagree with MSBuild (expected), 321 exact (251 s). On `origin/main` in a worktree: 317 wrong, 864 exact (224 s). The comparison is above.
+6. **A stale artifact:** after the `main` worktree had built into the shared target directory, `cargo test -p borzoi --lib` here failed to compile (`no field output_item_type`) against a `borzoi-msbuild` artifact from the worktree. `cargo clean -p borzoi-msbuild` fixed it. The first-half grid run had finished before the worktree build, so it is not affected.
+7. The mutation removing the ceiling fails `the_walk_follows_no_edge_the_literal_reading_does_not` and the two pinned tests.
+8. `cargo fmt --check`: clean. `cargo clippy --workspace --all-targets --all-features -- -D warnings`: **failed once** (`question_mark` in the test's copy of the literal classifier), fixed, then clean. `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi -p borzoi-msbuild`: clean.
+9. **The first long gate run was spoiled by the same shared target directory:** `cargo test -p borzoi` failed 6 library tests (hostile-name censuses looking for manifests under the deleted `main` worktree's path), because `borzoi-oracle-harness` artifacts from that worktree had been reused. I ran `cargo clean` on every workspace member (13 GB) and ran the whole gate again from clean artifacts. The results below are that run's.
+10. `cargo clippy --workspace --all-targets --all-features -- -D warnings`: clean. `cargo test -p borzoi-oracle-harness hostile::`: 84 passed.
+11. `cargo test -p borzoi-msbuild`: 1658 unit, 445 integration (45 ignored), 1 doctest passed.
+12. `cargo test -p borzoi`: 1168 unit (2 ignored), 772 integration (29 ignored), doctests passed.
+13. `reference_set_msbuild_diff::edge_grid_matches_msbuild` (ignored): passed. **1920 cells, 896 exact, 1024 declined, 476 of the declines following what the build has.** Round 1 had 920 exact and 500 such declines; the cap moved 24 cells, the `" true "`-one-step-in and `IncludeAssets=";"` ones, from exact to inexact.
+14. `bash tools/ci/corpus-sweeps.sh msbuild lsp`: all 11 steps passed.
+15. `origin/main` then moved one commit (`5041286`, `borzoi-assembly`'s PDB source checksums), and the rebase was clean. On the final head `8837cc3`:
+    - passed: `cargo fmt --check`, workspace clippy, `cargo test -p borzoi -p borzoi-msbuild --lib` (1168 and 1658), `reference_set_msbuild_diff::` (24 passed, the grid ignored) and `hostile::` (84);
+    - **not rerun on `8837cc3`:** the full integration suites and the sweeps, which last passed on `fa9e47c`, one commit earlier.
+
+## Not checked (round 3, first half)
+
+- Pairs are not claimed here. The pair grid's 60 first-half failures are `main`'s too; the second half answers them.
+- The whole-project gate, for the same scope reason as before.
+- The CI wiring of the single grid, which you have with the user. `ci.yml` and `corpus-sweeps.sh` are untouched.
+
+---
+
+# Round 2 (two references to one project; now the second half, `1189b`)
 
 - Commit: `5f8388a` on `claude/reference-contribution-is-the-builds-1189`, one commit on `origin/main` `fa9e47c`. It replaces my round-1 commit `9c77f6d` there (pushed with a lease pinned to `9c77f6d`).
 - Started from the coordinator's copy `380a5c2e0` (the parent of `refs/reviews/claude/reference-contribution-is-the-builds-1189/1`; its tree equals my round-1 commit `9c77f6d`), rebased on `origin/main`. The one conflict was in `crates/oracle-harness/src/hostile/boundaries.tsv`: main added a row for `references_refusals.rs`. I kept both rows in path order (`reference_set_msbuild_diff.rs` sorts first).
