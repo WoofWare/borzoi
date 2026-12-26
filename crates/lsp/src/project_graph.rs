@@ -123,6 +123,9 @@ pub enum NodeResult {
         /// See [`ProjectNode::output_name`]; from the same evaluation the
         /// TFM verdict came from.
         output_name: Option<String>,
+        /// See [`ProjectNode::compiled`]; from the same evaluation as
+        /// `output_name`.
+        compiled: Option<Vec<PathBuf>>,
         /// See [`ProjectNode::references_uncertain`].
         references_uncertain: bool,
         /// See [`ProjectNode::references_incomplete`].
@@ -141,6 +144,7 @@ impl NodeResult {
             edges,
             tfm: NodeTfm::NotEvaluated,
             output_name: None,
+            compiled: None,
             references_uncertain: false,
             references_incomplete: false,
         }
@@ -171,6 +175,13 @@ pub struct ProjectNode {
     /// `<AssemblyName>` may leave a stale stem-named DLL on disk, and
     /// folding it would fabricate.
     pub output_name: Option<String>,
+    /// The node's `Compile` items (with `CompileBefore` and `CompileAfter`),
+    /// from the same evaluation as [`Self::output_name`]: the sources the
+    /// build whose output is located compiles, as far as evaluation says.
+    /// `None` wherever `output_name` is, where that evaluation is unsure of
+    /// the list ([`borzoi_msbuild::ParsedProject::items_uncertain`]), and
+    /// where MSBuild rejects the project.
+    pub compiled: Option<Vec<PathBuf>>,
     /// Whether this node's `<ProjectReference>` list was **suppressed** rather
     /// than empty: the evaluator could not trust it
     /// ([`borzoi_msbuild::ParsedProject::project_references()`] withholds it — an
@@ -310,6 +321,7 @@ impl Builder {
                 edges: references,
                 tfm,
                 output_name,
+                compiled,
                 references_uncertain,
                 references_incomplete,
             } => {
@@ -322,6 +334,7 @@ impl Builder {
                     references: references.clone(),
                     tfm,
                     output_name,
+                    compiled,
                     references_uncertain,
                     references_incomplete,
                 });
@@ -396,6 +409,7 @@ impl Builder {
                         references: Vec::new(),
                         tfm: NodeTfm::NotEvaluated,
                         output_name: None,
+                        compiled: None,
                         references_uncertain: false,
                         references_incomplete: false,
                     });
@@ -440,6 +454,7 @@ impl Builder {
                         edges: references,
                         tfm,
                         output_name,
+                        compiled,
                         references_uncertain: _,
                         references_incomplete: _,
                     } => {
@@ -450,6 +465,7 @@ impl Builder {
                             references,
                             tfm,
                             output_name,
+                            compiled,
                             // Reached only through an output-only edge, whose
                             // whole point is that this target's references do
                             // *not* flow to the consumer — MSBuild keeps them
@@ -681,6 +697,7 @@ mod tests {
             edges,
             tfm: NodeTfm::NotEvaluated,
             output_name: None,
+            compiled: None,
             references_uncertain: true,
             references_incomplete: false,
         };

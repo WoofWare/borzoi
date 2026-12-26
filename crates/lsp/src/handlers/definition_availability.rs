@@ -248,7 +248,8 @@ fn declined_cause_sentence(why: ReferencesDeclined) -> &'static str {
 macro_rules! no_built_output_where_looked_for {
     () => {
         "A project this one references has no built output where the analyzer looks for it, \
-         `bin/<configuration>/<target framework>/` beside that project"
+         `bin/<configuration>/<target framework>/` beside that project, or one of its sources \
+         has been saved with other contents since that output was built"
     };
 }
 
@@ -320,7 +321,7 @@ impl UnavailableReason {
             }
             UnavailableReason::ReferencesNotBuilt => concat!(
                 no_built_output_where_looked_for!(),
-                " (usually because it hasn't been built yet), so any name that resolves into a \
+                " (usually because it hasn't been built, or not since that edit), so any name that resolves into a \
                  referenced assembly, or that an `open` after its declaration could bring in \
                  again, could be shadowed by something that project declares — the analyzer \
                  declines all of them rather than guess. Build the referenced projects. ",
@@ -970,6 +971,12 @@ mod tests {
             }
         }
         assert!(UNBUILT_NOTE.contains("no built output"));
+        assert!(UNBUILT_NOTE.contains("saved with other contents since that output was built"));
+        assert!(
+            UnavailableReason::ReferencesNotBuilt
+                .sentence()
+                .contains("saved with other contents since that output was built")
+        );
         assert!(UNBUILT_NOTE.contains("`bin/<configuration>/<target framework>/`"));
         assert!(UNBUILT_NOTE.contains("is not found there even once it is built"));
         assert!(UNBUILT_NOTE.contains("Building the referenced projects may"));

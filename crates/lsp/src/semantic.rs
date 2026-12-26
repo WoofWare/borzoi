@@ -1235,6 +1235,19 @@ impl SemanticState {
         (cached.dlls.to_vec(), retryable)
     }
 
+    /// The reference DLLs the resolution behind `env` handed it, in fold
+    /// order, including any the env then could not read and dropped; `None`
+    /// for an env this state holds no cache entry for. For tests that tell a
+    /// reference served from one lost: [`Self::env_reference_dlls_for_project`]
+    /// lists only the DLLs the env kept.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn env_input_dlls(&self, env: &Arc<AssemblyEnv>) -> Option<Vec<PathBuf>> {
+        self.assembly_envs
+            .values()
+            .find(|entry| Arc::ptr_eq(&entry.cached.env, env))
+            .map(|entry| entry.inputs.dlls().to_vec())
+    }
+
     /// Why the identity set of the env this state serves for `project` is
     /// incomplete, where it is: its cache entry's [`ReferenceShortfall`],
     /// which a fold against the env carries
@@ -3403,7 +3416,8 @@ pub enum ReferenceShortfall {
     /// reference that was located has built output.
     Unread,
     /// Nothing went unread, and some declared project reference has no built
-    /// output where it is looked for (`ReferenceOutcome::NotBuilt`).
+    /// output where it is looked for, or none built since its sources were
+    /// last saved (`ReferenceOutcome::NotBuilt`).
     NotBuilt,
     /// Some reference could not be read, and some declared project reference
     /// has no built output.
@@ -3570,7 +3584,10 @@ enum ReferenceOutcome {
     Resolved(Vec<PathBuf>),
     /// We looked where this project's output should be and found nothing —
     /// usually because nobody has built it. See [`OutputLocation::Absent`] for
-    /// what "should be" can miss.
+    /// what "should be" can miss. Also an output found there whose project
+    /// has a source saved with other contents since that output was built
+    /// ([`crate::built_from::changed_source`]): its types may no longer be
+    /// the project's, and a build clears it just the same.
     ///
     /// Its types are unknown, exactly as an unread DLL's are, so this marks
     /// the env incomplete and every assembly reading defers: a sibling project
@@ -3763,6 +3780,10 @@ struct FsharpRefTarget {
     located_at: PathBuf,
     tfm: NodeTfm,
     output_name: Option<String>,
+    /// The node's `Compile` list, from the same evaluation as `output_name`
+    /// ([`crate::project_graph::ProjectNode::compiled`]): what a built
+    /// output's debug file is held to ([`crate::built_from`]).
+    compiled: Option<Vec<PathBuf>>,
 }
 
 /// Project [`graph`](Workspace::project_graph) nodes → [`GraphRefTargets`],
@@ -3799,6 +3820,7 @@ fn graph_ref_targets(graph: &ProjectGraph, entry: &Path, observer: &Observer) ->
                         located_at: canonicalise_directory(&node.path, observer),
                         tfm: node.tfm.clone(),
                         output_name: node.output_name.clone(),
+                        compiled: node.compiled.clone(),
                     });
                 }
             }
@@ -4502,8 +4524,26 @@ fn fsharp_project_ref_outcome(
     // in: the project simply has not been built. That is the one grade which
     // does *not* mark the env incomplete, so it must be a proven absence —
     // anything the locator could not decide grades as unread instead.
+    //
+    // A build one of whose listed sources was saved with other bytes since
+    // it was made is graded as no build: it may not say what the sources do
+    // now ([`crate::built_from`]). What deciding that reads joins the
+    // resolution's reads, so saving a source resolves again.
     match located {
-        OutputLocation::Found(dll) => ReferenceOutcome::Resolved(vec![dll]),
+        OutputLocation::Found(dll) => {
+            match crate::built_from::changed_source(observer, &dll, t.compiled.as_deref()) {
+                Some(changed) => {
+                    crate::log_warn!(
+                        "a referenced project's source was saved with other bytes since the build found; its output is left out until it is built again",
+                        reference = t.path.display(),
+                        changed = changed.display(),
+                        build = dll.display(),
+                    );
+                    ReferenceOutcome::NotBuilt
+                }
+                None => ReferenceOutcome::Resolved(vec![dll]),
+            }
+        }
         OutputLocation::Absent => ReferenceOutcome::NotBuilt,
         OutputLocation::Undecidable { why, transient } => {
             ReferenceOutcome::Unread { why, transient }
@@ -4628,9 +4668,10 @@ fn locate_fsharp_output_dll(
 
 /// Where a referenced F# project's built output is, or why we cannot say.
 ///
-/// [`Self::Absent`] is the only outcome that grades as
-/// [`ReferenceOutcome::NotBuilt`]. It means **the standard layout held no
-/// matching output** — not that no output exists. A project whose `OutDir` /
+/// [`Self::Absent`] grades as [`ReferenceOutcome::NotBuilt`], and so does a
+/// [`Self::Found`] output one of whose project's sources has changed since it
+/// was built ([`crate::built_from::changed_source`]). `Absent` means **the
+/// standard layout held no matching output** — not that no output exists. A project whose `OutDir` /
 /// `OutputPath` / `AppendTargetFrameworkToOutputPath` puts its assembly
 /// elsewhere is built and still lands here, because deciding otherwise needs
 /// that project's evaluated output path, which the graph node does not carry.
@@ -7477,6 +7518,7 @@ mod tests {
             references: Vec::new(),
             tfm: crate::project_graph::NodeTfm::NotEvaluated,
             output_name: None,
+            compiled: None,
             references_uncertain: false,
             references_incomplete: false,
         }
@@ -7511,6 +7553,7 @@ mod tests {
                 located_at: PathBuf::from("/p/LibA/LibA.fsproj"),
                 tfm: crate::project_graph::NodeTfm::NotEvaluated,
                 output_name: None,
+                compiled: None,
             }]
         );
         assert_eq!(targets.csharp, vec![PathBuf::from("/p/CsLib/CsLib.csproj")]);
@@ -7542,6 +7585,7 @@ mod tests {
                 located_at: crate::observed::host_fs::canonicalize(&dep).unwrap(),
                 tfm: crate::project_graph::NodeTfm::NotEvaluated,
                 output_name: None,
+                compiled: None,
             }]
         );
         assert!(targets.csharp.is_empty());
@@ -7882,6 +7926,7 @@ mod tests {
             path,
             tfm,
             output_name,
+            compiled: None,
         }
     }
 
@@ -8021,6 +8066,7 @@ mod tests {
             located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: Some("Renamed".to_string()),
+            compiled: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &BTreeMap::new());
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8050,6 +8096,7 @@ mod tests {
             located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: None,
+            compiled: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &BTreeMap::new());
         assert!(dlls.is_empty(), "{dlls:?}");
@@ -8080,6 +8127,7 @@ mod tests {
             located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: Some("FsFileName".to_string()),
+            compiled: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &names);
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8106,6 +8154,7 @@ mod tests {
             located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: None,
+            compiled: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &names);
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8285,6 +8334,7 @@ mod tests {
                 located_at: unbuilt,
                 tfm: NodeTfm::Known("net10.0".into()),
                 output_name: None,
+                compiled: None,
             },
             ref_target(stray, NodeTfm::Known("net10.0".into())),
         ];
@@ -8349,6 +8399,7 @@ mod tests {
                     located_at: unbuilt,
                     tfm: NodeTfm::Known("net10.0".into()),
                     output_name: None,
+                    compiled: None,
                 }],
                 &BTreeMap::new()
             ),

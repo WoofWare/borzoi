@@ -576,7 +576,28 @@ fn check(world: &World, reached: &mut Reached) {
         let mut semantic = SemanticState::new();
         let (dlls, reads) =
             semantic.reference_resolution_for_project(&entry, Some(&dotnet), &tfm, &ws);
-        ((tfm, dlls, reads.unrecorded), reads.reads)
+        // The reads of a sibling's build (`borzoi::built_from`) are whole-file
+        // reads recorded by stamp, which a restore moves however it restores
+        // the bytes, so this sweep cannot hold them;
+        // `a_library_build_read_is_in_the_env_read_set` holds them directly.
+        // Here they are only ever the sibling DLLs the resolution returns:
+        // the generated builds have no debug file to read further.
+        let (builds, kept): (Vec<_>, Vec<_>) = reads
+            .reads
+            .reads()
+            .iter()
+            .cloned()
+            .partition(|read| matches!(read.observation, Observation::Stamp(_)));
+        for read in &builds {
+            assert!(
+                dlls.contains(&read.path),
+                "a whole-file read of something but a resolved DLL: {read:?}"
+            );
+        }
+        (
+            (tfm, dlls, reads.unrecorded),
+            kept.into_iter().collect::<ReadSet>(),
+        )
     };
     let ((_, dlls, unrecorded), reads) = compute();
     assert!(unrecorded.is_empty(), "{unrecorded:?}");
@@ -1269,4 +1290,201 @@ fn a_link_retargeted_to_an_identical_copy_fails_validation() {
             );
         }
     }
+}
+
+/// The env's read set holds what reading its F# libraries' builds read: a
+/// sibling compiling `Q.fs`, whose DLL and debug file record it with the
+/// checksum of its bytes. Each perturbation of a file the reading reads (the
+/// source edited or deleted, the debug file replaced by another build's or
+/// deleted, the DLL rewritten) that moves whether the sibling is left out
+/// of the env as changed since its build must leave some read of the env's
+/// read set stale: a read set without the reading's reads would still
+/// validate. Those reads are whole-file reads, recorded by stamp, which every
+/// restore moves, so the sweep that compares read sets ([`sweep_with`])
+/// cannot hold them, and this holds the same rule over them directly.
+#[test]
+fn a_library_build_read_is_in_the_env_read_set() {
+    use borzoi::semantic::ReferenceShortfall;
+    use borzoi_assembly::test_support::debug_file::{
+        WrittenDocument, pe_naming_pdb, portable_pdb, sha256_of,
+    };
+    let tmp = TempDir::new().unwrap();
+    let root = host_fs::canonicalize(tmp.path()).unwrap();
+    // A real framework assembly, so that the env lacks nothing the sibling
+    // does not make it lack.
+    let runtime = root
+        .join("dotnet/packs/Microsoft.NETCore.App.Ref/8.0.0/ref")
+        .join(TFM)
+        .join("System.Runtime.dll");
+    write(&runtime, "");
+    std::fs::write(
+        &runtime,
+        host_fs::read(crate::common::ensure_system_runtime_dll()).unwrap(),
+    )
+    .unwrap();
+    let q = root.join("ws/Q");
+    write(
+        &q.join("Q.fsproj"),
+        &format!(
+            "<Project><PropertyGroup><TargetFramework>{TFM}</TargetFramework><TargetName>Q</TargetName></PropertyGroup><ItemGroup><Compile Include=\"Q.fs\" /></ItemGroup></Project>\n"
+        ),
+    );
+    let source = q.join("Q.fs");
+    write(&source, "module Q\n");
+    let out = q.join("bin/Debug").join(TFM);
+    let pdb = out.join("Q.pdb");
+    let id = [5u8; 20];
+    write(&pdb, "");
+    std::fs::write(
+        &pdb,
+        portable_pdb(
+            id,
+            &[WrittenDocument {
+                name: source.display().to_string(),
+                checksum: Some(sha256_of(b"module Q\n")),
+            }],
+        ),
+    )
+    .unwrap();
+    write(&out.join("Q.dll"), "");
+    std::fs::write(
+        out.join("Q.dll"),
+        pe_naming_pdb(&pdb.display().to_string(), id),
+    )
+    .unwrap();
+    // Built a minute ago, so that any edit the test makes is later.
+    let built = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    let set_built = |dll: &Path| crate::common::host_fs::set_modified(dll, built).unwrap();
+    set_built(&out.join("Q.dll"));
+    let entry = root.join("ws/P/P.fsproj");
+    write(
+        &entry,
+        &format!(
+            "<Project><PropertyGroup><TargetFramework>{TFM}</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"../Q/Q.fsproj\" /></ItemGroup></Project>\n"
+        ),
+    );
+    let assets = serde_json::json!({
+        "version": 3,
+        "targets": { TFM: {
+            "Q/1.0.0": {
+                "type": "project",
+                "framework": ".NETCoreApp,Version=v8.0",
+                "compile": { "bin/placeholder/Q.dll": {} },
+            }
+        } },
+        "libraries": {
+            "Q/1.0.0": {
+                "type": "project",
+                "path": "../Q/Q.fsproj",
+                "msbuildProject": "../Q/Q.fsproj",
+            }
+        },
+        "packageFolders": { root.join("nuget").to_str().unwrap(): {} },
+        "project": { "frameworks": { TFM: { "frameworkReferences": { "Microsoft.NETCore.App": {} } } } },
+    });
+    write(
+        &root.join("ws/P/obj/project.assets.json"),
+        &serde_json::to_string(&assets).unwrap(),
+    );
+    let dotnet = root.join("dotnet");
+    let compute = || {
+        let mut ws = workspace(&root);
+        let tfm = ws.served_tfm_for_project(&entry);
+        let mut semantic = SemanticState::new();
+        let (dlls, _) = semantic.env_reference_dlls_for_project(&entry, Some(&dotnet), &tfm, &ws);
+        let shortfall =
+            semantic.env_reference_shortfall_for_project(&entry, Some(&dotnet), &tfm, &ws);
+        let (reads, _) = semantic.env_reads_for_project(&entry, Some(&dotnet), &tfm, &ws);
+        ((dlls, shortfall), reads.reads.clone())
+    };
+    let ((_, shortfall), reads) = compute();
+    assert_eq!(
+        shortfall, None,
+        "the sibling is served while its source is as its build recorded"
+    );
+    assert!(
+        reads.reads().iter().any(|read| read.path == source),
+        "the env read the sibling's source"
+    );
+    write(&source, "module Q\n\n");
+    assert_eq!(compute().0.1, Some(ReferenceShortfall::NotBuilt));
+    write(&source, "module Q\n");
+    let other_build = portable_pdb(
+        [6u8; 20],
+        &[WrittenDocument {
+            name: source.display().to_string(),
+            checksum: Some(sha256_of(b"other\n")),
+        }],
+    );
+    let dll = out.join("Q.dll");
+    type Perturb<'a> = Box<dyn Fn() + 'a>;
+    let perturbations: Vec<(&str, Perturb)> = vec![
+        (
+            "the source edited",
+            Box::new(|| write(&source, "module Q\n\n")),
+        ),
+        (
+            "the source deleted",
+            Box::new(|| std::fs::remove_file(&source).unwrap()),
+        ),
+        (
+            "the debug file another build's",
+            Box::new(|| std::fs::write(&pdb, &other_build).unwrap()),
+        ),
+        (
+            "the debug file deleted",
+            Box::new(|| std::fs::remove_file(&pdb).unwrap()),
+        ),
+        (
+            "the DLL naming another debug file",
+            Box::new(|| {
+                std::fs::write(&dll, pe_naming_pdb(&pdb.display().to_string(), [6u8; 20])).unwrap();
+                set_built(&dll);
+            }),
+        ),
+    ];
+    let saved: Vec<(PathBuf, Vec<u8>)> = [&source, &pdb, &dll]
+        .into_iter()
+        .map(|path| (path.clone(), host_fs::read(path).unwrap()))
+        .collect();
+    // Each perturbation from the source as built, and again from it edited,
+    // where losing the evidence (the source, the debug file, the DLL's
+    // claim to it) serves the sibling again.
+    let mut moved: Vec<(&str, &str)> = Vec::new();
+    for (from, edited) in [("as built", false), ("edited", true)] {
+        for (what, perturb) in &perturbations {
+            if edited {
+                write(&source, "module Q\n\n\n");
+            }
+            let (base, reads) = compute();
+            perturb();
+            let (after, _) = compute();
+            let stale = reads.first_stale().is_some();
+            assert!(
+                after == base || stale,
+                "{what}, from the source {from}, moved the env ({base:?} to {after:?}) and left every read standing"
+            );
+            if after != base {
+                moved.push((from, *what));
+            }
+            for (path, bytes) in &saved {
+                std::fs::write(path, bytes).unwrap();
+            }
+            set_built(&dll);
+        }
+    }
+    // As built, only an edit is evidence. Edited, every loss of the evidence
+    // (another build's debug file, or none, or a recorded source that names
+    // nothing now) serves the sibling again; editing it once more does not.
+    assert_eq!(
+        moved,
+        [
+            ("as built", "the source edited"),
+            ("edited", "the source deleted"),
+            ("edited", "the debug file another build's"),
+            ("edited", "the debug file deleted"),
+            ("edited", "the DLL naming another debug file"),
+        ],
+        "what moves the env"
+    );
 }

@@ -5409,6 +5409,42 @@ Oracle:
   it, read the file on their first confirmation.
 
 
+### Follow-up: a referenced library's saved sources are checked against its build
+
+An F# project reference is served from its last built DLL, and a source
+saved since that build makes the DLL a build of other sources (#1473). A
+library is left out of its consumers' envs, graded
+`ReferenceOutcome::NotBuilt`, where a source F has changed
+(`crate::built_from`):
+
+1. F is in the `Compile` list of the evaluation that found the output, where
+   that evaluation is sure of the list;
+2. a path the DLL's own debug file records names F, and that path's
+   checksum is not of F's contents;
+3. F's contents are not those of any checksum the build recorded, under any
+   path (a target that substitutes a source and maps it back, or a path map
+   that names one file with another's contents, recorded them elsewhere);
+4. F was modified later than the DLL.
+
+The one assumption is that a build leaves its sources as it compiled them.
+An unsaved edit, a source deleted, renamed or added since the build, a file
+rewritten with the bytes it was built from, and a file edited and given a
+time no later than the DLL's are not seen as changes.
+
+The check runs in `fsharp_project_ref_outcome`, on the `Compile` list the
+graph node carries (`FsharpRefTarget::compiled`), and its reads (the DLL,
+the debug file, each recorded source it compiles) are whole-file reads that
+join the resolution's read set. So with nothing changed a generation costs
+one `stat` per recorded source when it confirms the env; a save of a
+recorded source moves the read set, and the consumer's references are
+resolved again. In the sessions fixture that save costs one resolution and
+no env build (the inputs come out the same once the library is left out
+again). A further edit to the source that left a library out resolves once
+more; an edit to one of its other sources resolves nothing, since the check
+stopped at the first changed source and never read it.
+A consumer with C# references asks the sidecar again on that resolution,
+which answers from its content-addressed cache.
+
 ## Non-goals
 
 - **Semantic diagnostics.** The server publishes syntactic diagnostics only.
