@@ -25,6 +25,7 @@ use super::contributors::{Contribution, FileContributions};
 use super::decl_path::{DeclPath, ExportName};
 use super::extension_names::{Damage, ExtensionNames, MarkerQuestion};
 use super::path_set::{Extended, PathPrefixes, PathSet};
+use super::prescan::PatternCases;
 use super::state::ActivePatternShape;
 use super::unknowables::{Unknowable, Unknowables};
 
@@ -698,6 +699,9 @@ pub struct ProjectItems {
     /// split a parameterized use (`DivBy divisor`) as a same-file one does. Read by
     /// [`Self::active_pattern_shape_of`].
     pub(super) active_pattern_shapes: HashMap<ItemId, ActivePatternShape>,
+    /// The active patterns that the earlier files may define
+    /// ([`FileContributions::active_patterns`]).
+    pub(super) active_patterns: PatternCases,
     /// Each union/enum **case**'s *type-qualified* export path (`["Lib", "Color",
     /// "Red"]` = container + type + case) → its project-global handle. Parallel to
     /// [`Self::value_exports`] (the *value*-namespace history), but keyed by the
@@ -1960,6 +1964,7 @@ impl ProjectItems {
         self.custom_operation_alias_declared |= contributions.declares_custom_operation_alias;
         self.extension_statics
             .extend(contributions.extension_statics.iter().cloned());
+        self.active_patterns.merge(&contributions.active_patterns);
         self.slot_attribute_alias_declared |= contributions.declares_slot_attribute_alias;
         for (path, c) in &contributions.module_opens {
             self.module_open_contributions

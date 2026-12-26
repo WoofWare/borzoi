@@ -732,10 +732,10 @@ pub enum OpenFoldSpace {
 /// only a **total single-case** recognizer — whose split is `frontAndBack`, arity
 /// -free — changes behaviour; a partial one keeps today's fabricate-a-binder.
 ///
-/// Used only by the fold ([`AssemblyEnv::fold_container_into`], for `open
-/// <module>` / `open <namespace>`); the caller has already established the
-/// container is an authoritative F# module.
-fn active_pattern_banana(name: &str) -> Option<(Vec<&str>, ActivePatternShape)> {
+/// The fold ([`AssemblyEnv::fold_container_into`], for `open <module>` / `open
+/// <namespace>`) asks it of an authoritative F# module's vals. Whoever asks only
+/// whether an active pattern of a name may exist needs no such container.
+pub(crate) fn active_pattern_banana(name: &str) -> Option<(Vec<&str>, ActivePatternShape)> {
     let inner = name.strip_prefix('|')?.strip_suffix('|')?;
     let parts: Vec<&str> = inner.split('|').collect();
     // FCS: partial iff the LAST `|`-segment is the wildcard marker `_`.
@@ -761,6 +761,31 @@ fn active_pattern_banana(name: &str) -> Option<(Vec<&str>, ActivePatternShape)> 
         arity: None,
     };
     Some((tags, shape))
+}
+
+/// The parameter count of the recognizer that `member` is, off its argument-group
+/// count, which the F# signature pickle supplies (`MethodLike::arg_group_count` —
+/// FCS's own `ValReprInfo`, not the flattened IL parameter list, which cannot tell
+/// `f a b` from `f (a, b)`). The last group is the value being matched, so the count
+/// is one fewer. Absent for a val the merge did not claim, or a non-F# projection.
+fn active_pattern_arity(member: &Member) -> Option<usize> {
+    match member {
+        Member::Method(m) => m.arg_group_count?.checked_sub(1),
+        _ => None,
+    }
+}
+
+/// Whether `member` is a method that returns an F# `option` or `voption`.
+fn returns_an_option(member: &Member) -> bool {
+    matches!(
+        member,
+        Member::Method(m) if matches!(
+            &m.signature.return_type,
+            TypeRef::Named { namespace, name, .. }
+                if namespace.iter().eq(["Microsoft", "FSharp", "Core"])
+                    && matches!(name.as_str(), "FSharpOption" | "FSharpValueOption")
+        )
+    )
 }
 
 /// Demote to [`OpenFoldTarget::Opaque`] every union case of one fold surface
@@ -1057,6 +1082,8 @@ pub struct AssemblyEnv {
     core_attribute_alias: std::sync::OnceLock<CoreAttributeAliases>,
     /// Memo for [`Self::rejecting_case_names`]: a scan of every entity.
     rejecting_case_name: std::sync::OnceLock<RejectingCaseNames>,
+    /// Memo for [`Self::active_patterns_with`]: a scan of every entity.
+    active_patterns: std::sync::OnceLock<HashMap<String, Vec<ActivePatternShape>>>,
     /// Memo for [`Self::extension_custom_operations`]: the part read off the
     /// entities, a scan of every one.
     extension_custom_operation: std::sync::OnceLock<CustomOperationNames>,
@@ -4404,6 +4431,34 @@ impl AssemblyEnv {
         })
     }
 
+    /// The shapes of the referenced assemblies' active patterns that have the case
+    /// `case`, wherever they are. How many parameters one takes is its type's to say, so
+    /// its argument groups count as its [arity](ActivePatternShape::arity) only where it
+    /// returns an option: one that returned a function would take more, and one that
+    /// returns a `bool` has nothing for a last argument to bind.
+    pub(crate) fn active_patterns_with(&self, case: &str) -> &[ActivePatternShape] {
+        self.active_patterns
+            .get_or_init(|| {
+                let mut out: HashMap<String, Vec<ActivePatternShape>> = HashMap::default();
+                for member in self
+                    .all_handles()
+                    .flat_map(|handle| &self.entity(handle).members)
+                {
+                    let Some((cases, shape)) = active_pattern_banana(member_name(member)) else {
+                        continue;
+                    };
+                    let arity = active_pattern_arity(member).filter(|_| returns_an_option(member));
+                    for case in cases {
+                        let shapes = out.entry(case.to_string()).or_default();
+                        shapes.push(ActivePatternShape { arity, ..shape });
+                    }
+                }
+                out
+            })
+            .get(case)
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// What the referenced assemblies say about renaming `[<AutoOpen>]` and
     /// `[<RequireQualifiedAccess>]` ([`CORE_ATTRIBUTE_NAMES`]). Both are sealed
     /// classes, so only an abbreviation can rename them, and only a type
@@ -5145,22 +5200,11 @@ impl AssemblyEnv {
             if authoritative_module && name.starts_with('|') {
                 match active_pattern_banana(&name) {
                     Some((tags, shape)) => {
-                        // The banana name carries totality and the case list; the
-                        // *arity* comes from the val's argument-group count, which
-                        // the F# signature pickle supplies (`MethodLike::arg_group_count`
-                        // — FCS's own `ValReprInfo`, not the flattened IL parameter
-                        // list, which cannot tell `f a b` from `f (a, b)`). The last
-                        // group is the value being matched, so the recognizer's
-                        // parameter count is one fewer. Absent — a val the merge did
-                        // not claim, or a non-F# projection — the arity stays
-                        // unknown and only the arity-free total single-case split
-                        // applies, as before.
-                        let arity = idx
-                            .and_then(|idx| match self.member_at(handle, idx) {
-                                Member::Method(m) => m.arg_group_count,
-                                _ => None,
-                            })
-                            .and_then(|groups| groups.checked_sub(1));
+                        // The banana name carries totality and the case list. Where
+                        // the arity is unknown, only the arity-free total
+                        // single-case split applies.
+                        let arity =
+                            idx.and_then(|idx| active_pattern_arity(self.member_at(handle, idx)));
                         let shape = ActivePatternShape { arity, ..shape };
                         // The tags carry the recognizer shape. Whether that shape
                         // may actually drive a use-site split is decided at the

@@ -10,8 +10,9 @@ use std::collections::BTreeSet;
 use crate::hash::{HashMap, HashSet};
 
 use borzoi_cst::syntax::{
-    AstNode, AttributeList, ExceptionDefnDecl, ExternDecl, ImplFile, JoinInExpr, ModuleDecl,
-    NestedModuleDecl, SyntaxKind, SyntaxNode, TextRange, TypeDefn, TypeDefnRepr, UnionCase,
+    ActivePatName, AstNode, AttributeList, ExceptionDefnDecl, Expr, ExternDecl, ImplFile,
+    JoinInExpr, ModuleDecl, NestedModuleDecl, SyntaxKind, SyntaxNode, SyntaxToken, TextRange,
+    TypeDefn, TypeDefnRepr, UnionCase,
 };
 
 use super::contributors;
@@ -23,7 +24,7 @@ use super::{
     type_defn_renames_attribute, type_defn_renames_core_attribute,
 };
 use crate::assembly_env::AssemblyEnv;
-use crate::assembly_env::CustomOperationNames;
+use crate::assembly_env::{CustomOperationNames, active_pattern_banana};
 use crate::binders::every_let_pattern_binder_name;
 
 /// The file's prescan facts; see the [module docs](self).
@@ -142,6 +143,8 @@ pub(super) struct Prescan {
     /// [`FileContributions::extension_statics`](crate::resolve::contributors::FileContributions::extension_statics),
     /// in later ones.
     pub(super) extension_statics: BTreeSet<String>,
+    /// The active patterns whose names this file spells.
+    pub(super) active_patterns: SpelledPatterns,
 }
 
 impl Prescan {
@@ -168,6 +171,7 @@ impl Prescan {
             own_abbrev_type_simple_names: HashSet::default(),
             own_auto_open_type_names: HashSet::default(),
             extension_statics: BTreeSet::new(),
+            active_patterns: SpelledPatterns::default(),
         };
         // EX-3 §2(d): pre-scan every type definition's simple name for the
         // attribute resolution's project-type guard. Whole-file and up front (not
@@ -373,10 +377,12 @@ impl Prescan {
         {
             let mut prev_was_into = false;
             for tok in file.syntax().tokens_where(|k| k == SyntaxKind::IDENT_TOK) {
+                let text = id_text(&tok);
                 if prev_was_into {
-                    p.own_binder_simple_names.insert(id_text(&tok).to_string());
+                    p.own_binder_simple_names.insert(text.to_string());
                 }
-                prev_was_into = id_text(&tok) == "into";
+                prev_was_into = text == "into";
+                p.active_patterns.add_quoted(&tok, &text);
             }
         }
         for join in file.syntax().descendants_of::<JoinInExpr>() {
@@ -394,7 +400,90 @@ impl Prescan {
                 p.own_binder_simple_names.insert(id_text(&last).to_string());
             }
         }
+        p.active_patterns.add_bracketed(file.syntax());
         p
+    }
+}
+
+/// The cases of some active patterns.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct PatternCases {
+    /// Those of every one of them.
+    pub(super) all: BTreeSet<String>,
+    /// Those of the partial ones.
+    pub(super) partial: BTreeSet<String>,
+}
+
+impl PatternCases {
+    pub(super) fn merge(&mut self, others: &PatternCases) {
+        self.all.extend(others.all.iter().cloned());
+        self.partial.extend(others.partial.iter().cloned());
+    }
+}
+
+/// The active patterns whose names a file spells (`|Near|_|`, quoted or not). F# makes
+/// an active pattern of any value of such a name, and what binds one spells it, so
+/// however one is defined it is here. One that is only used is too, which adds nothing:
+/// what defines it is in an earlier file or a reference, and counts there.
+#[derive(Debug, Default)]
+pub(super) struct SpelledPatterns {
+    /// All of them: those that a use in the file may be of.
+    pub(super) own: PatternCases,
+    /// Those that it spells outside every expression: those that a later file may see.
+    pub(super) exported: PatternCases,
+}
+
+impl SpelledPatterns {
+    /// What the signature rooted at `root` spells. Later files see what a signature
+    /// declares even where its implementation does not define it yet.
+    pub(super) fn of_signature(root: &SyntaxNode) -> Self {
+        let mut spelled = Self::default();
+        for tok in root.tokens_where(|k| k == SyntaxKind::IDENT_TOK) {
+            spelled.add_quoted(&tok, &id_text(&tok));
+        }
+        spelled.add_bracketed(root);
+        spelled
+    }
+
+    /// Add what the identifier `tok` spells: nothing, unless its `text` is an active
+    /// pattern's name, as in ``` ``|Near|_|`` ```.
+    fn add_quoted(&mut self, tok: &SyntaxToken, text: &str) {
+        if let Some((cases, shape)) = active_pattern_banana(text) {
+            let cases = cases.into_iter().map(str::to_string).collect();
+            self.add(cases, shape.total, tok.parent_ancestors());
+        }
+    }
+
+    /// Add the names under `root` in their usual form, `(|Near|_|)`.
+    fn add_bracketed(&mut self, root: &SyntaxNode) {
+        for name in root.descendants_of::<ActivePatName>() {
+            let (cases, wildcards): (Vec<_>, Vec<_>) = name
+                .case_tokens()
+                .partition(|t| t.kind() == SyntaxKind::IDENT_TOK);
+            let cases = cases.iter().map(|case| id_text(case).to_string()).collect();
+            self.add(cases, wildcards.is_empty(), name.syntax().ancestors());
+        }
+    }
+
+    /// Add one with these `cases`, whose name stands under `ancestors`.
+    fn add(
+        &mut self,
+        cases: BTreeSet<String>,
+        total: bool,
+        mut ancestors: impl Iterator<Item = SyntaxNode>,
+    ) {
+        let added = PatternCases {
+            partial: if total {
+                BTreeSet::new()
+            } else {
+                cases.clone()
+            },
+            all: cases,
+        };
+        self.own.merge(&added);
+        if !ancestors.any(|node| Expr::can_cast(node.kind())) {
+            self.exported.merge(&added);
+        }
     }
 }
 

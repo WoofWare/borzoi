@@ -3,9 +3,14 @@
 > **Status:** Stages 1, 2, 3a, 3b and 3c delivered. What remains is the
 > *assembly auto-open* path: an `[<AutoOpen>]` module's recognizers reached
 > through an assembly-level AutoOpen enter no pattern scope, so their heads
-> decline and their arguments bind. Also open: an eta-reduced partial definition
+> decline. Under a head that declines, whatever the reason, an argument that may
+> be a parameter declines too, and the others bind (`Resolver::may_be_a_parameter`).
+> There the written parameter count is not used: the last argument may be a
+> parameter wherever the file spells, or an earlier one may define, a partial
+> recognizer of the name.
+> Also open: an eta-reduced partial definition
 > (`let (|DivBy|_|) d = mk d`), whose written parameter count is lower than the
-> type's, so `DivBy a b` splits at the written count. Closes the pre-existing
+> type's, so `DivBy a b` splits at the written count (#2156). Closes the pre-existing
 > limitation documented at `crates/sema/src/resolve/types.rs:286-295` (the
 > `define_active_pattern` doc-comment) and flagged as codex finding 3a during the
 > `stage-1-sema-classification` review — see memory
