@@ -566,6 +566,29 @@ pub enum Opener {
 }
 
 impl Opener {
+    /// FCS's `TokenLExprParen` (LexFilter.fs:185): a bracket that is valid in
+    /// an expression.
+    fn is_expression_paren(self) -> bool {
+        match self {
+            Opener::Begin
+            | Opener::Paren
+            | Opener::Brace
+            | Opener::BraceBar
+            | Opener::Brack
+            | Opener::BrackBar
+            | Opener::Quote
+            | Opener::QuoteRaw
+            | Opener::TyparAngle => true,
+            Opener::Sig
+            | Opener::Class
+            | Opener::Struct
+            | Opener::Interface
+            | Opener::InterpFill => false,
+        }
+    }
+}
+
+impl Opener {
     /// FCS's `TokenLExprParen` active pattern (LexFilter.fs:186-190):
     /// BEGIN, LPAREN, LBRACE, LBRACE_BAR, LBRACK, LBRACK_BAR, LQUOTE, LESS
     /// true. Used by `undentationLimit` arms L844-845 / L849-850 to make the
