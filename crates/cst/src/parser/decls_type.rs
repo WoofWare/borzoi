@@ -28,11 +28,10 @@ pub(super) enum TypeAltOperand {
 /// purposes; a named struct keeps them from being transposed.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct TypeDefnReprOutcome {
-    /// `true` iff the body opened **and** closed its offside block — the
-    /// `and`-continuation gate ([`Parser::parse_type_defn`]): a valid chain has
-    /// each body offside (its own block, closed by an `OBLOCKEND` before the
-    /// `and`), whereas an *inline* `type T = int and U = …` keeps the `and`
-    /// inside the first body's still-open block, which FCS rejects.
+    /// `true` iff the body left no offside block open, having closed its own or
+    /// never opened one — the `and`-continuation gate
+    /// ([`Parser::parse_type_defn`]): an *inline* `type T = int and U = …` keeps
+    /// the `and` inside the first body's still-open block, which FCS rejects.
     pub(super) closed_block: bool,
     /// `true` iff the body was an object model (`member …`), which the caller
     /// uses to flag a primary constructor on a non-class repr (FCS's "Only
@@ -104,50 +103,41 @@ impl<'src> Parser<'src> {
         }
         self.emit_text(SyntaxKind::TYPE_TOK, type_span.clone());
         self.raw_pos += 1;
-        let (mut prev_closed, offside_attr) = self.parse_type_defn_name_and_body();
+        // `TYPE tyconDefn` has no separator in it, so the name cannot start a
+        // line at the `type`'s own column. The filtered stream does not hold the
+        // `type`, so the declaration loop has stepped over that separator.
+        let sep = self.filtered.pos().checked_sub(1).and_then(|before| {
+            match self.filtered.tokens().get(before) {
+                Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), span)) => Some(span.clone()),
+                _ => None,
+            }
+        });
+        if let Some(span) = sep.filter(|span| span.start >= type_span.end) {
+            self.errors.push(ParseError {
+                message: "expected the name of the type right of its `type`".to_string(),
+                span,
+            });
+        }
+        let mut prev_closed = self.parse_type_defn_name_and_body();
         self.builder.finish_node(); // TYPE_DEFN
-
-        // Column-0 attributed regime: when a definition's header drains an
-        // after-keyword attribute's trailing offside `BlockSep` (the
-        // `type [<A>]⏎T` / `and [<B>]⏎U` form), the column-0 name makes that
-        // definition's body blockless (no `OBLOCKEND`), so `prev_closed` never
-        // trips. FCS still parses the chain here — the attribute's
-        // `opt_OBLOCKSEP` licenses the column-0 layout, and `typeNameInfo`
-        // (attribute included) applies to *every* `AND tyconDefn`, so a
-        // continuation attribute can license its own blockless body just like
-        // the first definition (ground-truthed via `fcs-dump`). Accumulate the
-        // flag across the chain so a blockless body never severs it. The regime
-        // is gated on an attribute — the bare `type⏎T = int⏎and U` (no
-        // attribute) is an FCS error, and there `offside_attr` stays false so we
-        // leave the `and` for the enclosing loop to flag, matching FCS.
-        let mut column0_regime = offside_attr;
 
         // `and`-chained continuations. Each is its own `TYPE_DEFN` leading with
         // an `AND_TOK`. Inter-definition trivia (the newline before `and`)
         // stays a sibling *within* `TYPE_DEFNS`, so each `TYPE_DEFN` is tight
         // around its keyword/name/body — matching the first definition (whose
         // leading trivia was drained as a sibling above). A continuation is
-        // taken when the previous body's offside block closed (`prev_closed`) —
-        // a valid `and` is offside on its own line, so the prior block closed
-        // before it — *or* when we are in the column-0 regime above (where the
-        // bodies are blockless, so `prev_closed` is uninformative). An *inline*
-        // `type T = int and U = …` with a block-bearing body keeps the `and`
-        // inside the still-open first block, which FCS rejects, so with neither
-        // condition met we leave it for the enclosing loop to flag rather than
-        // splice a bogus chain.
-        loop {
-            if !prev_closed && !column0_regime {
-                break;
-            }
+        // taken when the previous body left no block open (`prev_closed`). An
+        // *inline* `type T = int and U = …` keeps the `and` inside the first
+        // body's block, which FCS rejects, so we leave it for the enclosing loop
+        // to flag rather than splice a bogus chain.
+        while prev_closed {
             let Some((Ok(FilteredToken::Raw(Token::And)), and_span)) = self.peek().cloned() else {
                 break;
             };
             self.drain_raw_up_to(and_span.start);
             self.builder.start_node(SyntaxKind::TYPE_DEFN);
             self.bump_into(SyntaxKind::AND_TOK);
-            let (closed, offside_attr) = self.parse_type_defn_name_and_body();
-            prev_closed = closed;
-            column0_regime |= offside_attr;
+            prev_closed = self.parse_type_defn_name_and_body();
             self.builder.finish_node(); // TYPE_DEFN
         }
 
@@ -158,13 +148,9 @@ impl<'src> Parser<'src> {
     /// type parameters) and its `= <repr>` body, after the leading keyword
     /// (`TYPE_TOK` / `AND_TOK`) has been claimed. Shared by the head and
     /// `and`-chained definitions in [`Self::parse_type_defn`]. Returns
-    /// `(closed_block, offside_attr)`: whether the body's offside block closed
-    /// (see [`Self::parse_type_defn_repr`]) and whether the header drained an
-    /// after-keyword attribute's trailing offside `BlockSep` (the column-0
-    /// offside-name form `type [<A>]⏎T`, which yields a blockless body — see
-    /// [`Self::parse_type_defn_header`]).
-    fn parse_type_defn_name_and_body(&mut self) -> (bool, bool) {
-        let offside_attr = self.parse_type_defn_header();
+    /// whether it left no block open (see [`Self::parse_type_defn_repr`]).
+    fn parse_type_defn_name_and_body(&mut self) -> bool {
+        self.parse_type_defn_header();
         // Optional *after-decls* `when …` constraint clause
         // (`tyconNameAndTyparDecls opt_typeConstraints`, `pars.fsy:1605`) — FCS's
         // `SynComponentInfo.constraints`, as opposed to the inside-`<>` form
@@ -190,7 +176,7 @@ impl<'src> Parser<'src> {
         // slice — the ctor still parses and the augment still recovers.
         if matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::With)), _))) {
             let closed_block = self.parse_type_defn_augmentation();
-            return (closed_block, offside_attr);
+            return closed_block;
         }
         // Bodyless type — `SynTypeDefnSimpleRepr.None`. With no `=` (and no
         // `with`), FCS reduces `tyconDefn` to its bare `typeNameInfo`
@@ -209,7 +195,7 @@ impl<'src> Parser<'src> {
             self.peek(),
             Some((Ok(FilteredToken::Raw(Token::Equals)), _))
         ) {
-            return (true, offside_attr);
+            return true;
         }
         let TypeDefnReprOutcome {
             closed_block,
@@ -228,7 +214,7 @@ impl<'src> Parser<'src> {
                 span,
             });
         }
-        (closed_block, offside_attr)
+        closed_block
     }
 
     /// Parse a type definition's `SynComponentInfo` name and optional type
@@ -1432,9 +1418,8 @@ impl<'src> Parser<'src> {
     /// the two hooks below.
     ///
     /// Returns a [`TypeDefnReprOutcome`]. Its `closed_block` is `true` iff
-    /// the body opened **and** closed its offside block — the `and`-continuation
-    /// gate ([`Self::parse_type_defn`]): a valid chain has each body offside (its
-    /// own block, closed by an `OBLOCKEND` before the `and`), whereas an
+    /// the body left no offside block open, having closed its own or never opened
+    /// one — the `and`-continuation gate ([`Self::parse_type_defn`]): an
     /// *inline* `type T = int and U = …` keeps the `and` inside the first body's
     /// still-open block — FCS rejects that ("Unexpected keyword 'and' in member
     /// definition"), so we must not splice it into a bogus chain.
@@ -1495,6 +1480,9 @@ impl<'src> Parser<'src> {
         let mut admits_bare_members = false;
         // Whether the repr can take a bare member directly at the cursor.
         let mut admits_direct_members = true;
+        // Whether the repr is a lone identifier `A` or an `A of …`, which FCS
+        // reads as the first case of a bar-less union until it sees no `|`.
+        let mut could_be_first_case = false;
         if self.peek_is_record_repr_start() {
             // Record repr — `{ F : T1; … }`, optionally preceded by a repr-level
             // access modifier (`type T = private { … }`). The `{` is a real
@@ -1510,6 +1498,7 @@ impl<'src> Parser<'src> {
             // `| B`. The detection excludes `Ident | null` (a `WithNull`
             // abbreviation, 7.11); the Union-vs-Enum choice is post-hoc.
             admits_bare_members = self.parse_union_or_enum_repr();
+            could_be_first_case = !admits_bare_members;
         } else if self.peek_is_kind_marked_repr_start() {
             // Explicit kind marker — `class … end` / `struct … end` /
             // `interface … end` (phase 9.12). The `class`/`struct`/`interface`
@@ -1579,6 +1568,7 @@ impl<'src> Parser<'src> {
                     ))
                 );
             admits_bare_members = !lone_ident;
+            could_be_first_case = lone_ident;
         } else {
             let span = self
                 .peek()
@@ -1644,6 +1634,38 @@ impl<'src> Parser<'src> {
                 self.errors.push(ParseError {
                     message: DELEGATE_AUGMENTATION_ERROR.to_string(),
                     span: aug_span,
+                });
+            }
+        }
+
+        // A body with no block of its own is `tyconDefnRhs opt_classDefn`
+        // (`pars.fsy:1756`). The lex filter opens none after a definition whose
+        // `type` is right of the line it is on (`[<A>] type T = int`), for an
+        // `and` left of that `type`.
+        if !opened_block {
+            let error = if is_object_model && !explicit_end_form && !is_delegate {
+                // Bare members are `classDefnBlockKindUnspecified`, which
+                // begins with the `OBLOCKBEGIN`.
+                Some("a type's members need a block of their own")
+            } else if could_be_first_case
+                && matches!(
+                    self.peek(),
+                    Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _))
+                )
+            {
+                // The `OBLOCKSEP` is taken for the one before the second case.
+                Some("expected `|` after the first case of a union")
+            } else {
+                None
+            };
+            if let Some(message) = error {
+                let span = self
+                    .peek()
+                    .map(|(_, s)| s.clone())
+                    .unwrap_or_else(|| self.source.len()..self.source.len());
+                self.errors.push(ParseError {
+                    message: message.to_string(),
+                    span,
                 });
             }
         }
@@ -1732,7 +1754,7 @@ impl<'src> Parser<'src> {
         }
 
         TypeDefnReprOutcome {
-            closed_block,
+            closed_block: closed_block || !opened_block,
             is_object_model,
         }
     }
