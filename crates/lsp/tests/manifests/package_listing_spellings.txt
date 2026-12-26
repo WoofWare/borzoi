@@ -1,0 +1,675 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib package_dirs::spelling_tests
+by name, 1.0.0-rc backslash-separator, marker directory	failed, confirmed
+by name, 1.0.0-rc backslash-separator, marker file	failed, confirmed
+by name, 1.0.0-rc backslash-separator, marker links-1	failed, confirmed
+by name, 1.0.0-rc backslash-separator, marker links-25	failed, confirmed
+by name, 1.0.0-rc backslash-separator, marker long-link	failed, confirmed
+by name, 1.0.0-rc backslash-separator, marker missing	failed, confirmed
+by name, 1.0.0-rc backslash-separator, marker racy	failed, confirmed
+by name, 1.0.0-rc curdir, marker directory	listed, trusted by its own version, not committed
+by name, 1.0.0-rc curdir, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, 1.0.0-rc curdir, marker links-1	listed, trusted by its own version, committed
+by name, 1.0.0-rc curdir, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, 1.0.0-rc curdir, marker long-link	listed, trusted by its own version, committed
+by name, 1.0.0-rc curdir, marker missing	listed, confirmed
+by name, 1.0.0-rc curdir, marker racy	listed, confirmed
+by name, 1.0.0-rc dotdot, marker directory	failed, confirmed; listed, trusted by its own version, not committed
+by name, 1.0.0-rc dotdot, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, 1.0.0-rc dotdot, marker links-1	failed, confirmed; listed, trusted by its own version, committed
+by name, 1.0.0-rc dotdot, marker links-25	failed, confirmed; listed, confirmed; listed, trusted by its own version, committed
+by name, 1.0.0-rc dotdot, marker long-link	failed, confirmed; listed, trusted by its own version, committed
+by name, 1.0.0-rc dotdot, marker missing	failed, confirmed; listed, confirmed
+by name, 1.0.0-rc dotdot, marker racy	failed, confirmed; listed, confirmed
+by name, 1.0.0-rc dotdot-through-link, marker directory	listed, trusted by the version its names lead to, not committed
+by name, 1.0.0-rc dotdot-through-link, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+by name, 1.0.0-rc dotdot-through-link, marker links-1	listed, trusted by the version its names lead to, committed
+by name, 1.0.0-rc dotdot-through-link, marker links-25	listed, confirmed; listed, trusted by the version its names lead to, committed
+by name, 1.0.0-rc dotdot-through-link, marker long-link	listed, trusted by the version its names lead to, committed
+by name, 1.0.0-rc dotdot-through-link, marker missing	listed, confirmed
+by name, 1.0.0-rc dotdot-through-link, marker racy	listed, confirmed
+by name, 1.0.0-rc dotdot-through-missing, marker directory	failed, confirmed
+by name, 1.0.0-rc dotdot-through-missing, marker file	failed, confirmed
+by name, 1.0.0-rc dotdot-through-missing, marker links-1	failed, confirmed
+by name, 1.0.0-rc dotdot-through-missing, marker links-25	failed, confirmed
+by name, 1.0.0-rc dotdot-through-missing, marker long-link	failed, confirmed
+by name, 1.0.0-rc dotdot-through-missing, marker missing	failed, confirmed
+by name, 1.0.0-rc dotdot-through-missing, marker racy	failed, confirmed
+by name, 1.0.0-rc doubled-separator, marker directory	listed, trusted by its own version, not committed
+by name, 1.0.0-rc doubled-separator, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, 1.0.0-rc doubled-separator, marker links-1	listed, trusted by its own version, committed
+by name, 1.0.0-rc doubled-separator, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, 1.0.0-rc doubled-separator, marker long-link	listed, trusted by its own version, committed
+by name, 1.0.0-rc doubled-separator, marker missing	listed, confirmed
+by name, 1.0.0-rc doubled-separator, marker racy	listed, confirmed
+by name, 1.0.0-rc escaped-separator, marker directory	failed, confirmed
+by name, 1.0.0-rc escaped-separator, marker file	failed, confirmed
+by name, 1.0.0-rc escaped-separator, marker links-1	failed, confirmed
+by name, 1.0.0-rc escaped-separator, marker links-25	failed, confirmed
+by name, 1.0.0-rc escaped-separator, marker long-link	failed, confirmed
+by name, 1.0.0-rc escaped-separator, marker missing	failed, confirmed
+by name, 1.0.0-rc escaped-separator, marker racy	failed, confirmed
+by name, 1.0.0-rc long-path, marker directory	failed, confirmed
+by name, 1.0.0-rc long-path, marker file	failed, confirmed
+by name, 1.0.0-rc long-path, marker links-1	failed, confirmed
+by name, 1.0.0-rc long-path, marker links-25	failed, confirmed
+by name, 1.0.0-rc long-path, marker long-link	failed, confirmed
+by name, 1.0.0-rc long-path, marker missing	failed, confirmed
+by name, 1.0.0-rc long-path, marker racy	failed, confirmed
+by name, 1.0.0-rc parent-escape, marker directory	failed, confirmed
+by name, 1.0.0-rc parent-escape, marker file	failed, confirmed
+by name, 1.0.0-rc parent-escape, marker links-1	failed, confirmed
+by name, 1.0.0-rc parent-escape, marker links-25	failed, confirmed
+by name, 1.0.0-rc parent-escape, marker long-link	failed, confirmed
+by name, 1.0.0-rc parent-escape, marker missing	failed, confirmed
+by name, 1.0.0-rc parent-escape, marker racy	failed, confirmed
+by name, 1.0.0-rc plain, marker directory	listed, trusted by its own version, not committed
+by name, 1.0.0-rc plain, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, 1.0.0-rc plain, marker links-1	listed, trusted by its own version, committed
+by name, 1.0.0-rc plain, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, 1.0.0-rc plain, marker long-link	listed, trusted by its own version, committed
+by name, 1.0.0-rc plain, marker missing	listed, confirmed
+by name, 1.0.0-rc plain, marker racy	listed, confirmed
+by name, 1.0.0-rc through-link, marker directory	listed, confirmed
+by name, 1.0.0-rc through-link, marker file	failed, confirmed; listed, confirmed
+by name, 1.0.0-rc through-link, marker links-1	listed, confirmed
+by name, 1.0.0-rc through-link, marker links-25	listed, confirmed
+by name, 1.0.0-rc through-link, marker long-link	listed, confirmed
+by name, 1.0.0-rc through-link, marker missing	listed, confirmed
+by name, 1.0.0-rc through-link, marker racy	listed, confirmed
+by name, 1.0.0-rc trailing-separator, marker directory	listed, trusted by its own version, not committed
+by name, 1.0.0-rc trailing-separator, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, 1.0.0-rc trailing-separator, marker links-1	listed, trusted by its own version, committed
+by name, 1.0.0-rc trailing-separator, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, 1.0.0-rc trailing-separator, marker long-link	listed, trusted by its own version, committed
+by name, 1.0.0-rc trailing-separator, marker missing	listed, confirmed
+by name, 1.0.0-rc trailing-separator, marker racy	listed, confirmed
+by name, foo backslash-separator, marker directory	failed, confirmed
+by name, foo backslash-separator, marker file	failed, confirmed
+by name, foo backslash-separator, marker links-1	failed, confirmed
+by name, foo backslash-separator, marker links-25	failed, confirmed
+by name, foo backslash-separator, marker long-link	failed, confirmed
+by name, foo backslash-separator, marker missing	failed, confirmed
+by name, foo backslash-separator, marker racy	failed, confirmed
+by name, foo curdir, marker directory	listed, trusted by its own version, not committed
+by name, foo curdir, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, foo curdir, marker links-1	listed, trusted by its own version, committed
+by name, foo curdir, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, foo curdir, marker long-link	listed, trusted by its own version, committed
+by name, foo curdir, marker missing	listed, confirmed
+by name, foo curdir, marker racy	listed, confirmed
+by name, foo dotdot, marker directory	failed, confirmed; listed, trusted by its own version, not committed
+by name, foo dotdot, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, foo dotdot, marker links-1	failed, confirmed; listed, trusted by its own version, committed
+by name, foo dotdot, marker links-25	failed, confirmed; listed, confirmed; listed, trusted by its own version, committed
+by name, foo dotdot, marker long-link	failed, confirmed; listed, trusted by its own version, committed
+by name, foo dotdot, marker missing	failed, confirmed; listed, confirmed
+by name, foo dotdot, marker racy	failed, confirmed; listed, confirmed
+by name, foo dotdot-through-link, marker directory	listed, trusted by the version its names lead to, not committed
+by name, foo dotdot-through-link, marker file	failed, confirmed; listed, confirmed; listed, trusted by the version its names lead to, committed
+by name, foo dotdot-through-link, marker links-1	listed, trusted by the version its names lead to, committed
+by name, foo dotdot-through-link, marker links-25	listed, confirmed; listed, trusted by the version its names lead to, committed
+by name, foo dotdot-through-link, marker long-link	listed, trusted by the version its names lead to, committed
+by name, foo dotdot-through-link, marker missing	listed, confirmed
+by name, foo dotdot-through-link, marker racy	listed, confirmed
+by name, foo dotdot-through-missing, marker directory	failed, confirmed
+by name, foo dotdot-through-missing, marker file	failed, confirmed
+by name, foo dotdot-through-missing, marker links-1	failed, confirmed
+by name, foo dotdot-through-missing, marker links-25	failed, confirmed
+by name, foo dotdot-through-missing, marker long-link	failed, confirmed
+by name, foo dotdot-through-missing, marker missing	failed, confirmed
+by name, foo dotdot-through-missing, marker racy	failed, confirmed
+by name, foo doubled-separator, marker directory	listed, trusted by its own version, not committed
+by name, foo doubled-separator, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, foo doubled-separator, marker links-1	listed, trusted by its own version, committed
+by name, foo doubled-separator, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, foo doubled-separator, marker long-link	listed, trusted by its own version, committed
+by name, foo doubled-separator, marker missing	listed, confirmed
+by name, foo doubled-separator, marker racy	listed, confirmed
+by name, foo escaped-separator, marker directory	failed, confirmed
+by name, foo escaped-separator, marker file	failed, confirmed
+by name, foo escaped-separator, marker links-1	failed, confirmed
+by name, foo escaped-separator, marker links-25	failed, confirmed
+by name, foo escaped-separator, marker long-link	failed, confirmed
+by name, foo escaped-separator, marker missing	failed, confirmed
+by name, foo escaped-separator, marker racy	failed, confirmed
+by name, foo long-path, marker directory	failed, confirmed
+by name, foo long-path, marker file	failed, confirmed
+by name, foo long-path, marker links-1	failed, confirmed
+by name, foo long-path, marker links-25	failed, confirmed
+by name, foo long-path, marker long-link	failed, confirmed
+by name, foo long-path, marker missing	failed, confirmed
+by name, foo long-path, marker racy	failed, confirmed
+by name, foo parent-escape, marker directory	failed, confirmed
+by name, foo parent-escape, marker file	failed, confirmed
+by name, foo parent-escape, marker links-1	failed, confirmed
+by name, foo parent-escape, marker links-25	failed, confirmed
+by name, foo parent-escape, marker long-link	failed, confirmed
+by name, foo parent-escape, marker missing	failed, confirmed
+by name, foo parent-escape, marker racy	failed, confirmed
+by name, foo plain, marker directory	listed, trusted by its own version, not committed
+by name, foo plain, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, foo plain, marker links-1	listed, trusted by its own version, committed
+by name, foo plain, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, foo plain, marker long-link	listed, trusted by its own version, committed
+by name, foo plain, marker missing	listed, confirmed
+by name, foo plain, marker racy	listed, confirmed
+by name, foo through-link, marker directory	listed, trusted by its own version, not committed
+by name, foo through-link, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, foo through-link, marker links-1	listed, trusted by its own version, committed
+by name, foo through-link, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, foo through-link, marker long-link	listed, trusted by its own version, committed
+by name, foo through-link, marker missing	listed, confirmed
+by name, foo through-link, marker racy	listed, confirmed
+by name, foo trailing-separator, marker directory	listed, trusted by its own version, not committed
+by name, foo trailing-separator, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, foo trailing-separator, marker links-1	listed, trusted by its own version, committed
+by name, foo trailing-separator, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, foo trailing-separator, marker long-link	listed, trusted by its own version, committed
+by name, foo trailing-separator, marker missing	listed, confirmed
+by name, foo trailing-separator, marker racy	listed, confirmed
+by name, lib backslash-separator, marker directory	listed, confirmed; listed, trusted by its own version, not committed
+by name, lib backslash-separator, marker file	failed, confirmed; listed, confirmed; listed, trusted by its own version, committed
+by name, lib backslash-separator, marker links-1	listed, confirmed; listed, trusted by its own version, committed
+by name, lib backslash-separator, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, lib backslash-separator, marker long-link	listed, confirmed; listed, trusted by its own version, committed
+by name, lib backslash-separator, marker missing	listed, confirmed
+by name, lib backslash-separator, marker racy	listed, confirmed
+by name, lib curdir, marker directory	listed, trusted by its own version, not committed
+by name, lib curdir, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, lib curdir, marker links-1	listed, trusted by its own version, committed
+by name, lib curdir, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, lib curdir, marker long-link	listed, trusted by its own version, committed
+by name, lib curdir, marker missing	listed, confirmed
+by name, lib curdir, marker racy	listed, confirmed
+by name, lib dotdot, marker directory	failed, confirmed; listed, trusted by its own version, not committed
+by name, lib dotdot, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, lib dotdot, marker links-1	failed, confirmed; listed, trusted by its own version, committed
+by name, lib dotdot, marker links-25	failed, confirmed; listed, confirmed; listed, trusted by its own version, committed
+by name, lib dotdot, marker long-link	failed, confirmed; listed, trusted by its own version, committed
+by name, lib dotdot, marker missing	failed, confirmed; listed, confirmed
+by name, lib dotdot, marker racy	failed, confirmed; listed, confirmed
+by name, lib dotdot-through-link, marker directory	listed, trusted by the version its names lead to, not committed
+by name, lib dotdot-through-link, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+by name, lib dotdot-through-link, marker links-1	listed, trusted by the version its names lead to, committed
+by name, lib dotdot-through-link, marker links-25	listed, confirmed; listed, trusted by the version its names lead to, committed
+by name, lib dotdot-through-link, marker long-link	listed, trusted by the version its names lead to, committed
+by name, lib dotdot-through-link, marker missing	listed, confirmed
+by name, lib dotdot-through-link, marker racy	listed, confirmed
+by name, lib dotdot-through-missing, marker directory	failed, confirmed
+by name, lib dotdot-through-missing, marker file	failed, confirmed
+by name, lib dotdot-through-missing, marker links-1	failed, confirmed
+by name, lib dotdot-through-missing, marker links-25	failed, confirmed
+by name, lib dotdot-through-missing, marker long-link	failed, confirmed
+by name, lib dotdot-through-missing, marker missing	failed, confirmed
+by name, lib dotdot-through-missing, marker racy	failed, confirmed
+by name, lib doubled-separator, marker directory	listed, trusted by its own version, not committed
+by name, lib doubled-separator, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, lib doubled-separator, marker links-1	listed, trusted by its own version, committed
+by name, lib doubled-separator, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, lib doubled-separator, marker long-link	listed, trusted by its own version, committed
+by name, lib doubled-separator, marker missing	listed, confirmed
+by name, lib doubled-separator, marker racy	listed, confirmed
+by name, lib escaped-separator, marker directory	listed, confirmed
+by name, lib escaped-separator, marker file	failed, confirmed; listed, confirmed
+by name, lib escaped-separator, marker links-1	listed, confirmed
+by name, lib escaped-separator, marker links-25	listed, confirmed
+by name, lib escaped-separator, marker long-link	listed, confirmed
+by name, lib escaped-separator, marker missing	listed, confirmed
+by name, lib escaped-separator, marker racy	listed, confirmed
+by name, lib long-path, marker directory	listed, trusted by its own version, not committed
+by name, lib long-path, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, lib long-path, marker links-1	listed, trusted by its own version, committed
+by name, lib long-path, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, lib long-path, marker long-link	listed, trusted by its own version, committed
+by name, lib long-path, marker missing	listed, confirmed
+by name, lib long-path, marker racy	listed, confirmed
+by name, lib parent-escape, marker directory	listed, confirmed
+by name, lib parent-escape, marker file	failed, confirmed; listed, confirmed
+by name, lib parent-escape, marker links-1	listed, confirmed
+by name, lib parent-escape, marker links-25	listed, confirmed
+by name, lib parent-escape, marker long-link	listed, confirmed
+by name, lib parent-escape, marker missing	listed, confirmed
+by name, lib parent-escape, marker racy	listed, confirmed
+by name, lib plain, marker directory	listed, trusted by its own version, not committed
+by name, lib plain, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, lib plain, marker links-1	listed, trusted by its own version, committed
+by name, lib plain, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, lib plain, marker long-link	listed, trusted by its own version, committed
+by name, lib plain, marker missing	listed, confirmed
+by name, lib plain, marker racy	listed, confirmed
+by name, lib through-link, marker directory	listed, trusted by its own version, not committed
+by name, lib through-link, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, lib through-link, marker links-1	listed, trusted by its own version, committed
+by name, lib through-link, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, lib through-link, marker long-link	listed, trusted by its own version, committed
+by name, lib through-link, marker missing	listed, confirmed
+by name, lib through-link, marker racy	listed, confirmed
+by name, lib trailing-separator, marker directory	listed, trusted by its own version, not committed
+by name, lib trailing-separator, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, lib trailing-separator, marker links-1	listed, trusted by its own version, committed
+by name, lib trailing-separator, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, lib trailing-separator, marker long-link	listed, trusted by its own version, committed
+by name, lib trailing-separator, marker missing	listed, confirmed
+by name, lib trailing-separator, marker racy	listed, confirmed
+by name, nuget backslash-separator, marker directory	failed, confirmed
+by name, nuget backslash-separator, marker file	failed, confirmed
+by name, nuget backslash-separator, marker links-1	failed, confirmed
+by name, nuget backslash-separator, marker links-25	failed, confirmed
+by name, nuget backslash-separator, marker long-link	failed, confirmed
+by name, nuget backslash-separator, marker missing	failed, confirmed
+by name, nuget backslash-separator, marker racy	failed, confirmed
+by name, nuget curdir, marker directory	listed, trusted by its own version, not committed
+by name, nuget curdir, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, nuget curdir, marker links-1	listed, trusted by its own version, committed
+by name, nuget curdir, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, nuget curdir, marker long-link	listed, trusted by its own version, committed
+by name, nuget curdir, marker missing	listed, confirmed
+by name, nuget curdir, marker racy	listed, confirmed
+by name, nuget dotdot, marker directory	failed, confirmed; listed, trusted by its own version, not committed
+by name, nuget dotdot, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, nuget dotdot, marker links-1	failed, confirmed; listed, trusted by its own version, committed
+by name, nuget dotdot, marker links-25	failed, confirmed; listed, confirmed; listed, trusted by its own version, committed
+by name, nuget dotdot, marker long-link	failed, confirmed; listed, trusted by its own version, committed
+by name, nuget dotdot, marker missing	failed, confirmed; listed, confirmed
+by name, nuget dotdot, marker racy	failed, confirmed; listed, confirmed
+by name, nuget dotdot-through-link, marker directory	listed, trusted by the version its names lead to, not committed
+by name, nuget dotdot-through-link, marker file	listed, confirmed; listed, trusted by the version its names lead to, committed
+by name, nuget dotdot-through-link, marker links-1	listed, trusted by the version its names lead to, committed
+by name, nuget dotdot-through-link, marker links-25	listed, confirmed; listed, trusted by the version its names lead to, committed
+by name, nuget dotdot-through-link, marker long-link	listed, trusted by the version its names lead to, committed
+by name, nuget dotdot-through-link, marker missing	listed, confirmed
+by name, nuget dotdot-through-link, marker racy	listed, confirmed
+by name, nuget dotdot-through-missing, marker directory	failed, confirmed
+by name, nuget dotdot-through-missing, marker file	failed, confirmed
+by name, nuget dotdot-through-missing, marker links-1	failed, confirmed
+by name, nuget dotdot-through-missing, marker links-25	failed, confirmed
+by name, nuget dotdot-through-missing, marker long-link	failed, confirmed
+by name, nuget dotdot-through-missing, marker missing	failed, confirmed
+by name, nuget dotdot-through-missing, marker racy	failed, confirmed
+by name, nuget doubled-separator, marker directory	listed, trusted by its own version, not committed
+by name, nuget doubled-separator, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, nuget doubled-separator, marker links-1	listed, trusted by its own version, committed
+by name, nuget doubled-separator, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, nuget doubled-separator, marker long-link	listed, trusted by its own version, committed
+by name, nuget doubled-separator, marker missing	listed, confirmed
+by name, nuget doubled-separator, marker racy	listed, confirmed
+by name, nuget escaped-separator, marker directory	failed, confirmed
+by name, nuget escaped-separator, marker file	failed, confirmed
+by name, nuget escaped-separator, marker links-1	failed, confirmed
+by name, nuget escaped-separator, marker links-25	failed, confirmed
+by name, nuget escaped-separator, marker long-link	failed, confirmed
+by name, nuget escaped-separator, marker missing	failed, confirmed
+by name, nuget escaped-separator, marker racy	failed, confirmed
+by name, nuget long-path, marker directory	failed, confirmed
+by name, nuget long-path, marker file	failed, confirmed
+by name, nuget long-path, marker links-1	failed, confirmed
+by name, nuget long-path, marker links-25	failed, confirmed
+by name, nuget long-path, marker long-link	failed, confirmed
+by name, nuget long-path, marker missing	failed, confirmed
+by name, nuget long-path, marker racy	failed, confirmed
+by name, nuget parent-escape, marker directory	failed, confirmed
+by name, nuget parent-escape, marker file	failed, confirmed
+by name, nuget parent-escape, marker links-1	failed, confirmed
+by name, nuget parent-escape, marker links-25	failed, confirmed
+by name, nuget parent-escape, marker long-link	failed, confirmed
+by name, nuget parent-escape, marker missing	failed, confirmed
+by name, nuget parent-escape, marker racy	failed, confirmed
+by name, nuget plain, marker directory	listed, trusted by its own version, not committed
+by name, nuget plain, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, nuget plain, marker links-1	listed, trusted by its own version, committed
+by name, nuget plain, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, nuget plain, marker long-link	listed, trusted by its own version, committed
+by name, nuget plain, marker missing	listed, confirmed
+by name, nuget plain, marker racy	listed, confirmed
+by name, nuget through-link, marker directory	listed, confirmed
+by name, nuget through-link, marker file	failed, confirmed; listed, confirmed
+by name, nuget through-link, marker links-1	listed, confirmed
+by name, nuget through-link, marker links-25	listed, confirmed
+by name, nuget through-link, marker long-link	listed, confirmed
+by name, nuget through-link, marker missing	listed, confirmed
+by name, nuget through-link, marker racy	listed, confirmed
+by name, nuget trailing-separator, marker directory	listed, trusted by its own version, not committed
+by name, nuget trailing-separator, marker file	failed, confirmed; listed, trusted by its own version, committed
+by name, nuget trailing-separator, marker links-1	listed, trusted by its own version, committed
+by name, nuget trailing-separator, marker links-25	listed, confirmed; listed, trusted by its own version, committed
+by name, nuget trailing-separator, marker long-link	listed, trusted by its own version, committed
+by name, nuget trailing-separator, marker missing	listed, confirmed
+by name, nuget trailing-separator, marker racy	listed, confirmed
+through a link, 1.0.0-rc backslash-separator, marker directory	failed, confirmed
+through a link, 1.0.0-rc backslash-separator, marker file	failed, confirmed
+through a link, 1.0.0-rc backslash-separator, marker links-1	failed, confirmed
+through a link, 1.0.0-rc backslash-separator, marker links-25	failed, confirmed
+through a link, 1.0.0-rc backslash-separator, marker long-link	failed, confirmed
+through a link, 1.0.0-rc backslash-separator, marker missing	failed, confirmed
+through a link, 1.0.0-rc backslash-separator, marker racy	failed, confirmed
+through a link, 1.0.0-rc curdir, marker directory	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc curdir, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc curdir, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc curdir, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc curdir, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc curdir, marker missing	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc curdir, marker racy	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc dotdot, marker directory	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc dotdot, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc dotdot, marker links-1	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc dotdot, marker links-25	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc dotdot, marker long-link	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc dotdot, marker missing	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc dotdot, marker racy	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc dotdot-through-link, marker directory	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc dotdot-through-link, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc dotdot-through-link, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc dotdot-through-link, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc dotdot-through-link, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc dotdot-through-link, marker missing	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc dotdot-through-link, marker racy	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc dotdot-through-missing, marker directory	failed, confirmed
+through a link, 1.0.0-rc dotdot-through-missing, marker file	failed, confirmed
+through a link, 1.0.0-rc dotdot-through-missing, marker links-1	failed, confirmed
+through a link, 1.0.0-rc dotdot-through-missing, marker links-25	failed, confirmed
+through a link, 1.0.0-rc dotdot-through-missing, marker long-link	failed, confirmed
+through a link, 1.0.0-rc dotdot-through-missing, marker missing	failed, confirmed
+through a link, 1.0.0-rc dotdot-through-missing, marker racy	failed, confirmed
+through a link, 1.0.0-rc doubled-separator, marker directory	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc doubled-separator, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc doubled-separator, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc doubled-separator, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc doubled-separator, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc doubled-separator, marker missing	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc doubled-separator, marker racy	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc escaped-separator, marker directory	failed, confirmed
+through a link, 1.0.0-rc escaped-separator, marker file	failed, confirmed
+through a link, 1.0.0-rc escaped-separator, marker links-1	failed, confirmed
+through a link, 1.0.0-rc escaped-separator, marker links-25	failed, confirmed
+through a link, 1.0.0-rc escaped-separator, marker long-link	failed, confirmed
+through a link, 1.0.0-rc escaped-separator, marker missing	failed, confirmed
+through a link, 1.0.0-rc escaped-separator, marker racy	failed, confirmed
+through a link, 1.0.0-rc long-path, marker directory	failed, confirmed
+through a link, 1.0.0-rc long-path, marker file	failed, confirmed
+through a link, 1.0.0-rc long-path, marker links-1	failed, confirmed
+through a link, 1.0.0-rc long-path, marker links-25	failed, confirmed
+through a link, 1.0.0-rc long-path, marker long-link	failed, confirmed
+through a link, 1.0.0-rc long-path, marker missing	failed, confirmed
+through a link, 1.0.0-rc long-path, marker racy	failed, confirmed
+through a link, 1.0.0-rc parent-escape, marker directory	failed, confirmed
+through a link, 1.0.0-rc parent-escape, marker file	failed, confirmed
+through a link, 1.0.0-rc parent-escape, marker links-1	failed, confirmed
+through a link, 1.0.0-rc parent-escape, marker links-25	failed, confirmed
+through a link, 1.0.0-rc parent-escape, marker long-link	failed, confirmed
+through a link, 1.0.0-rc parent-escape, marker missing	failed, confirmed
+through a link, 1.0.0-rc parent-escape, marker racy	failed, confirmed
+through a link, 1.0.0-rc plain, marker directory	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc plain, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc plain, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc plain, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc plain, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc plain, marker missing	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc plain, marker racy	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc through-link, marker directory	listed, confirmed
+through a link, 1.0.0-rc through-link, marker file	failed, confirmed; listed, confirmed
+through a link, 1.0.0-rc through-link, marker links-1	listed, confirmed
+through a link, 1.0.0-rc through-link, marker links-25	listed, confirmed
+through a link, 1.0.0-rc through-link, marker long-link	listed, confirmed
+through a link, 1.0.0-rc through-link, marker missing	listed, confirmed
+through a link, 1.0.0-rc through-link, marker racy	listed, confirmed
+through a link, 1.0.0-rc trailing-separator, marker directory	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc trailing-separator, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc trailing-separator, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc trailing-separator, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc trailing-separator, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc trailing-separator, marker missing	listed, trusted by the version its names lead to, committed
+through a link, 1.0.0-rc trailing-separator, marker racy	listed, trusted by the version its names lead to, committed
+through a link, foo backslash-separator, marker directory	failed, confirmed
+through a link, foo backslash-separator, marker file	failed, confirmed
+through a link, foo backslash-separator, marker links-1	failed, confirmed
+through a link, foo backslash-separator, marker links-25	failed, confirmed
+through a link, foo backslash-separator, marker long-link	failed, confirmed
+through a link, foo backslash-separator, marker missing	failed, confirmed
+through a link, foo backslash-separator, marker racy	failed, confirmed
+through a link, foo curdir, marker directory	listed, trusted by the version its names lead to, committed
+through a link, foo curdir, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, foo curdir, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, foo curdir, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, foo curdir, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, foo curdir, marker missing	listed, trusted by the version its names lead to, committed
+through a link, foo curdir, marker racy	listed, trusted by the version its names lead to, committed
+through a link, foo dotdot, marker directory	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, foo dotdot, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, foo dotdot, marker links-1	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, foo dotdot, marker links-25	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, foo dotdot, marker long-link	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, foo dotdot, marker missing	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, foo dotdot, marker racy	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, foo dotdot-through-link, marker directory	listed, trusted by the version its names lead to, committed
+through a link, foo dotdot-through-link, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, foo dotdot-through-link, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, foo dotdot-through-link, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, foo dotdot-through-link, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, foo dotdot-through-link, marker missing	listed, trusted by the version its names lead to, committed
+through a link, foo dotdot-through-link, marker racy	listed, trusted by the version its names lead to, committed
+through a link, foo dotdot-through-missing, marker directory	failed, confirmed
+through a link, foo dotdot-through-missing, marker file	failed, confirmed
+through a link, foo dotdot-through-missing, marker links-1	failed, confirmed
+through a link, foo dotdot-through-missing, marker links-25	failed, confirmed
+through a link, foo dotdot-through-missing, marker long-link	failed, confirmed
+through a link, foo dotdot-through-missing, marker missing	failed, confirmed
+through a link, foo dotdot-through-missing, marker racy	failed, confirmed
+through a link, foo doubled-separator, marker directory	listed, trusted by the version its names lead to, committed
+through a link, foo doubled-separator, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, foo doubled-separator, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, foo doubled-separator, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, foo doubled-separator, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, foo doubled-separator, marker missing	listed, trusted by the version its names lead to, committed
+through a link, foo doubled-separator, marker racy	listed, trusted by the version its names lead to, committed
+through a link, foo escaped-separator, marker directory	failed, confirmed
+through a link, foo escaped-separator, marker file	failed, confirmed
+through a link, foo escaped-separator, marker links-1	failed, confirmed
+through a link, foo escaped-separator, marker links-25	failed, confirmed
+through a link, foo escaped-separator, marker long-link	failed, confirmed
+through a link, foo escaped-separator, marker missing	failed, confirmed
+through a link, foo escaped-separator, marker racy	failed, confirmed
+through a link, foo long-path, marker directory	failed, confirmed
+through a link, foo long-path, marker file	failed, confirmed
+through a link, foo long-path, marker links-1	failed, confirmed
+through a link, foo long-path, marker links-25	failed, confirmed
+through a link, foo long-path, marker long-link	failed, confirmed
+through a link, foo long-path, marker missing	failed, confirmed
+through a link, foo long-path, marker racy	failed, confirmed
+through a link, foo parent-escape, marker directory	failed, confirmed
+through a link, foo parent-escape, marker file	failed, confirmed
+through a link, foo parent-escape, marker links-1	failed, confirmed
+through a link, foo parent-escape, marker links-25	failed, confirmed
+through a link, foo parent-escape, marker long-link	failed, confirmed
+through a link, foo parent-escape, marker missing	failed, confirmed
+through a link, foo parent-escape, marker racy	failed, confirmed
+through a link, foo plain, marker directory	listed, trusted by the version its names lead to, committed
+through a link, foo plain, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, foo plain, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, foo plain, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, foo plain, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, foo plain, marker missing	listed, trusted by the version its names lead to, committed
+through a link, foo plain, marker racy	listed, trusted by the version its names lead to, committed
+through a link, foo through-link, marker directory	listed, confirmed
+through a link, foo through-link, marker file	failed, confirmed; listed, confirmed
+through a link, foo through-link, marker links-1	listed, confirmed
+through a link, foo through-link, marker links-25	listed, confirmed
+through a link, foo through-link, marker long-link	listed, confirmed
+through a link, foo through-link, marker missing	listed, confirmed
+through a link, foo through-link, marker racy	listed, confirmed
+through a link, foo trailing-separator, marker directory	listed, trusted by the version its names lead to, committed
+through a link, foo trailing-separator, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, foo trailing-separator, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, foo trailing-separator, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, foo trailing-separator, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, foo trailing-separator, marker missing	listed, trusted by the version its names lead to, committed
+through a link, foo trailing-separator, marker racy	listed, trusted by the version its names lead to, committed
+through a link, lib backslash-separator, marker directory	listed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib backslash-separator, marker file	failed, confirmed; listed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib backslash-separator, marker links-1	listed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib backslash-separator, marker links-25	listed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib backslash-separator, marker long-link	listed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib backslash-separator, marker missing	listed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib backslash-separator, marker racy	listed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib curdir, marker directory	listed, trusted by the version its names lead to, committed
+through a link, lib curdir, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib curdir, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, lib curdir, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, lib curdir, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, lib curdir, marker missing	listed, trusted by the version its names lead to, committed
+through a link, lib curdir, marker racy	listed, trusted by the version its names lead to, committed
+through a link, lib dotdot, marker directory	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib dotdot, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib dotdot, marker links-1	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib dotdot, marker links-25	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib dotdot, marker long-link	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib dotdot, marker missing	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib dotdot, marker racy	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib dotdot-through-link, marker directory	listed, trusted by the version its names lead to, committed
+through a link, lib dotdot-through-link, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib dotdot-through-link, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, lib dotdot-through-link, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, lib dotdot-through-link, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, lib dotdot-through-link, marker missing	listed, trusted by the version its names lead to, committed
+through a link, lib dotdot-through-link, marker racy	listed, trusted by the version its names lead to, committed
+through a link, lib dotdot-through-missing, marker directory	failed, confirmed
+through a link, lib dotdot-through-missing, marker file	failed, confirmed
+through a link, lib dotdot-through-missing, marker links-1	failed, confirmed
+through a link, lib dotdot-through-missing, marker links-25	failed, confirmed
+through a link, lib dotdot-through-missing, marker long-link	failed, confirmed
+through a link, lib dotdot-through-missing, marker missing	failed, confirmed
+through a link, lib dotdot-through-missing, marker racy	failed, confirmed
+through a link, lib doubled-separator, marker directory	listed, trusted by the version its names lead to, committed
+through a link, lib doubled-separator, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib doubled-separator, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, lib doubled-separator, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, lib doubled-separator, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, lib doubled-separator, marker missing	listed, trusted by the version its names lead to, committed
+through a link, lib doubled-separator, marker racy	listed, trusted by the version its names lead to, committed
+through a link, lib escaped-separator, marker directory	listed, confirmed
+through a link, lib escaped-separator, marker file	failed, confirmed; listed, confirmed
+through a link, lib escaped-separator, marker links-1	listed, confirmed
+through a link, lib escaped-separator, marker links-25	listed, confirmed
+through a link, lib escaped-separator, marker long-link	listed, confirmed
+through a link, lib escaped-separator, marker missing	listed, confirmed
+through a link, lib escaped-separator, marker racy	listed, confirmed
+through a link, lib long-path, marker directory	listed, trusted by the version its names lead to, committed
+through a link, lib long-path, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib long-path, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, lib long-path, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, lib long-path, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, lib long-path, marker missing	listed, trusted by the version its names lead to, committed
+through a link, lib long-path, marker racy	listed, trusted by the version its names lead to, committed
+through a link, lib parent-escape, marker directory	listed, confirmed
+through a link, lib parent-escape, marker file	failed, confirmed; listed, confirmed
+through a link, lib parent-escape, marker links-1	listed, confirmed
+through a link, lib parent-escape, marker links-25	listed, confirmed
+through a link, lib parent-escape, marker long-link	listed, confirmed
+through a link, lib parent-escape, marker missing	listed, confirmed
+through a link, lib parent-escape, marker racy	listed, confirmed
+through a link, lib plain, marker directory	listed, trusted by the version its names lead to, committed
+through a link, lib plain, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib plain, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, lib plain, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, lib plain, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, lib plain, marker missing	listed, trusted by the version its names lead to, committed
+through a link, lib plain, marker racy	listed, trusted by the version its names lead to, committed
+through a link, lib through-link, marker directory	listed, trusted by the version its names lead to, committed
+through a link, lib through-link, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib through-link, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, lib through-link, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, lib through-link, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, lib through-link, marker missing	listed, trusted by the version its names lead to, committed
+through a link, lib through-link, marker racy	listed, trusted by the version its names lead to, committed
+through a link, lib trailing-separator, marker directory	listed, trusted by the version its names lead to, committed
+through a link, lib trailing-separator, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, lib trailing-separator, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, lib trailing-separator, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, lib trailing-separator, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, lib trailing-separator, marker missing	listed, trusted by the version its names lead to, committed
+through a link, lib trailing-separator, marker racy	listed, trusted by the version its names lead to, committed
+through a link, nuget backslash-separator, marker directory	failed, confirmed
+through a link, nuget backslash-separator, marker file	failed, confirmed
+through a link, nuget backslash-separator, marker links-1	failed, confirmed
+through a link, nuget backslash-separator, marker links-25	failed, confirmed
+through a link, nuget backslash-separator, marker long-link	failed, confirmed
+through a link, nuget backslash-separator, marker missing	failed, confirmed
+through a link, nuget backslash-separator, marker racy	failed, confirmed
+through a link, nuget curdir, marker directory	listed, trusted by the version its names lead to, committed
+through a link, nuget curdir, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, nuget curdir, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, nuget curdir, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, nuget curdir, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, nuget curdir, marker missing	listed, trusted by the version its names lead to, committed
+through a link, nuget curdir, marker racy	listed, trusted by the version its names lead to, committed
+through a link, nuget dotdot, marker directory	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, nuget dotdot, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, nuget dotdot, marker links-1	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, nuget dotdot, marker links-25	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, nuget dotdot, marker long-link	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, nuget dotdot, marker missing	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, nuget dotdot, marker racy	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, nuget dotdot-through-link, marker directory	listed, trusted by the version its names lead to, committed
+through a link, nuget dotdot-through-link, marker file	listed, trusted by the version its names lead to, committed
+through a link, nuget dotdot-through-link, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, nuget dotdot-through-link, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, nuget dotdot-through-link, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, nuget dotdot-through-link, marker missing	listed, trusted by the version its names lead to, committed
+through a link, nuget dotdot-through-link, marker racy	listed, trusted by the version its names lead to, committed
+through a link, nuget dotdot-through-missing, marker directory	failed, confirmed
+through a link, nuget dotdot-through-missing, marker file	failed, confirmed
+through a link, nuget dotdot-through-missing, marker links-1	failed, confirmed
+through a link, nuget dotdot-through-missing, marker links-25	failed, confirmed
+through a link, nuget dotdot-through-missing, marker long-link	failed, confirmed
+through a link, nuget dotdot-through-missing, marker missing	failed, confirmed
+through a link, nuget dotdot-through-missing, marker racy	failed, confirmed
+through a link, nuget doubled-separator, marker directory	listed, trusted by the version its names lead to, committed
+through a link, nuget doubled-separator, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, nuget doubled-separator, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, nuget doubled-separator, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, nuget doubled-separator, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, nuget doubled-separator, marker missing	listed, trusted by the version its names lead to, committed
+through a link, nuget doubled-separator, marker racy	listed, trusted by the version its names lead to, committed
+through a link, nuget escaped-separator, marker directory	failed, confirmed
+through a link, nuget escaped-separator, marker file	failed, confirmed
+through a link, nuget escaped-separator, marker links-1	failed, confirmed
+through a link, nuget escaped-separator, marker links-25	failed, confirmed
+through a link, nuget escaped-separator, marker long-link	failed, confirmed
+through a link, nuget escaped-separator, marker missing	failed, confirmed
+through a link, nuget escaped-separator, marker racy	failed, confirmed
+through a link, nuget long-path, marker directory	failed, confirmed
+through a link, nuget long-path, marker file	failed, confirmed
+through a link, nuget long-path, marker links-1	failed, confirmed
+through a link, nuget long-path, marker links-25	failed, confirmed
+through a link, nuget long-path, marker long-link	failed, confirmed
+through a link, nuget long-path, marker missing	failed, confirmed
+through a link, nuget long-path, marker racy	failed, confirmed
+through a link, nuget parent-escape, marker directory	failed, confirmed
+through a link, nuget parent-escape, marker file	failed, confirmed
+through a link, nuget parent-escape, marker links-1	failed, confirmed
+through a link, nuget parent-escape, marker links-25	failed, confirmed
+through a link, nuget parent-escape, marker long-link	failed, confirmed
+through a link, nuget parent-escape, marker missing	failed, confirmed
+through a link, nuget parent-escape, marker racy	failed, confirmed
+through a link, nuget plain, marker directory	listed, trusted by the version its names lead to, committed
+through a link, nuget plain, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, nuget plain, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, nuget plain, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, nuget plain, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, nuget plain, marker missing	listed, trusted by the version its names lead to, committed
+through a link, nuget plain, marker racy	listed, trusted by the version its names lead to, committed
+through a link, nuget through-link, marker directory	listed, confirmed
+through a link, nuget through-link, marker file	failed, confirmed; listed, confirmed
+through a link, nuget through-link, marker links-1	listed, confirmed
+through a link, nuget through-link, marker links-25	listed, confirmed
+through a link, nuget through-link, marker long-link	listed, confirmed
+through a link, nuget through-link, marker missing	listed, confirmed
+through a link, nuget through-link, marker racy	listed, confirmed
+through a link, nuget trailing-separator, marker directory	listed, trusted by the version its names lead to, committed
+through a link, nuget trailing-separator, marker file	failed, confirmed; listed, trusted by the version its names lead to, committed
+through a link, nuget trailing-separator, marker links-1	listed, trusted by the version its names lead to, committed
+through a link, nuget trailing-separator, marker links-25	listed, trusted by the version its names lead to, committed
+through a link, nuget trailing-separator, marker long-link	listed, trusted by the version its names lead to, committed
+through a link, nuget trailing-separator, marker missing	listed, trusted by the version its names lead to, committed
+through a link, nuget trailing-separator, marker racy	listed, trusted by the version its names lead to, committed

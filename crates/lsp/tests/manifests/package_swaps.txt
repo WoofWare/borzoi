@@ -1,63 +1,167 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib package_swap_tests::an_env_served_later_is_the_one_a_fresh_server_gives -- --include-ignored
-framework link-dotdot b-bare before-resolution,read-0	wrong DLLs, then wrong DLLs (#1800)
-framework link-dotdot b-bare before-resolution,resolved	wrong DLLs, then wrong DLLs (#1800)
-framework link-dotdot b-bare read-0	wrong DLLs, then wrong DLLs (#1800)
-framework link-dotdot b-bare read-0,generation-3	wrong DLLs, then right (#1800)
-framework link-dotdot b-bare resolved	wrong DLLs, then wrong DLLs (#1800)
-framework link-dotdot b-bare resolved,generation-3	wrong DLLs, then right (#1800)
-framework link-dotdot b-marked before-resolution,read-0	wrong DLLs, then wrong DLLs (#1800)
-framework link-dotdot b-marked before-resolution,resolved	wrong DLLs, then wrong DLLs (#1800)
-framework link-dotdot b-marked read-0	wrong DLLs, then wrong DLLs (#1800)
-framework link-dotdot b-marked read-0,generation-3	wrong DLLs, then right (#1800)
-framework link-dotdot b-marked resolved	wrong DLLs, then wrong DLLs (#1800)
-framework link-dotdot b-marked resolved,generation-3	wrong DLLs, then right (#1800)
-framework relink-folder b-bare before-resolution,read-0	wrong DLLs, then wrong DLLs (#1800)
-framework relink-folder b-bare before-resolution,resolved	wrong DLLs, then wrong DLLs (#1800)
-framework relink-folder b-marked before-resolution,read-0	wrong DLLs, then wrong DLLs (#1800)
-framework relink-folder b-marked before-resolution,resolved	wrong DLLs, then wrong DLLs (#1800)
-framework relink-folder b-marked read-0	wrong DLLs, then wrong DLLs (#1800)
-framework relink-folder b-marked read-0,generation-3	wrong DLLs, then right (#1800)
-framework relink-folder b-marked resolved	wrong DLLs, then wrong DLLs (#1800)
-framework relink-folder b-marked resolved,generation-3	wrong DLLs, then right (#1800)
-framework relink-id b-bare before-resolution,read-0	wrong DLLs, then wrong DLLs (#1800)
-framework relink-id b-bare before-resolution,resolved	wrong DLLs, then wrong DLLs (#1800)
-framework relink-id b-marked before-resolution,read-0	wrong DLLs, then wrong DLLs (#1800)
-framework relink-id b-marked before-resolution,resolved	wrong DLLs, then wrong DLLs (#1800)
-framework relink-id b-marked read-0	wrong DLLs, then wrong DLLs (#1800)
-framework relink-id b-marked read-0,generation-3	wrong DLLs, then right (#1800)
-framework relink-id b-marked resolved	wrong DLLs, then wrong DLLs (#1800)
-framework relink-id b-marked resolved,generation-3	wrong DLLs, then right (#1800)
-framework relink-version b-bare before-resolution,read-0	wrong DLLs, then wrong DLLs (#1800)
-framework relink-version b-bare before-resolution,resolved	wrong DLLs, then wrong DLLs (#1800)
-framework relink-version b-marked before-resolution,read-0	wrong DLLs, then wrong DLLs (#1800)
-framework relink-version b-marked before-resolution,resolved	wrong DLLs, then wrong DLLs (#1800)
-framework relink-version b-marked read-0	wrong DLLs, then wrong DLLs (#1800)
-framework relink-version b-marked read-0,generation-3	wrong DLLs, then right (#1800)
-framework relink-version b-marked resolved	wrong DLLs, then wrong DLLs (#1800)
-framework relink-version b-marked resolved,generation-3	wrong DLLs, then right (#1800)
-framework rename-folder b-bare before-resolution,read-0	wrong DLLs, then wrong DLLs (#1800)
-framework rename-folder b-bare before-resolution,resolved	wrong DLLs, then wrong DLLs (#1800)
-framework rename-folder b-marked before-resolution,read-0	wrong DLLs, then wrong DLLs (#1800)
-framework rename-folder b-marked before-resolution,resolved	wrong DLLs, then wrong DLLs (#1800)
-framework rename-folder b-marked read-0	wrong DLLs, then wrong DLLs (#1800)
-framework rename-folder b-marked read-0,generation-3	wrong DLLs, then right (#1800)
-framework rename-folder b-marked resolved	wrong DLLs, then wrong DLLs (#1800)
-framework rename-folder b-marked resolved,generation-3	wrong DLLs, then right (#1800)
-framework rename-id b-bare before-resolution,read-0	wrong DLLs, then wrong DLLs (#1800)
-framework rename-id b-bare before-resolution,resolved	wrong DLLs, then wrong DLLs (#1800)
-framework rename-id b-marked before-resolution,read-0	wrong DLLs, then wrong DLLs (#1800)
-framework rename-id b-marked before-resolution,resolved	wrong DLLs, then wrong DLLs (#1800)
-framework rename-id b-marked read-0	wrong DLLs, then wrong DLLs (#1800)
-framework rename-id b-marked read-0,generation-3	wrong DLLs, then right (#1800)
-framework rename-id b-marked resolved	wrong DLLs, then wrong DLLs (#1800)
-framework rename-id b-marked resolved,generation-3	wrong DLLs, then right (#1800)
-framework rename-version b-bare before-resolution,read-0	wrong DLLs, then wrong DLLs (#1800)
-framework rename-version b-bare before-resolution,resolved	wrong DLLs, then wrong DLLs (#1800)
-framework rename-version b-marked before-resolution,read-0	wrong DLLs, then wrong DLLs (#1800)
-framework rename-version b-marked before-resolution,resolved	wrong DLLs, then wrong DLLs (#1800)
-framework rename-version b-marked read-0	wrong DLLs, then wrong DLLs (#1800)
-framework rename-version b-marked read-0,generation-3	wrong DLLs, then right (#1800)
-framework rename-version b-marked resolved	wrong DLLs, then wrong DLLs (#1800)
-framework rename-version b-marked resolved,generation-3	wrong DLLs, then right (#1800)
+framework finish	8 cells
+framework finish-in-sdk	8 cells
+framework finish-in-sdk b-marked contents-read	wrong DLLs, then wrong DLLs
+framework finish-in-sdk b-marked generation-2	wrong DLLs, then wrong DLLs
+framework finish-in-sdk b-marked generation-3	right, then wrong DLLs
+framework finish-in-sdk b-marked read-0	wrong DLLs, then wrong DLLs
+framework finish-in-sdk b-marked read-1	wrong DLLs, then wrong DLLs
+framework finish-in-sdk b-marked resolved	wrong DLLs, then wrong DLLs
+framework link-dotdot	58 cells
+framework link-dotdot b-bare before-resolution,read-0	wrong DLLs, then wrong DLLs
+framework link-dotdot b-bare before-resolution,resolved	wrong DLLs, then wrong DLLs
+framework link-dotdot b-bare read-0	wrong DLLs, then wrong DLLs
+framework link-dotdot b-bare read-0,generation-3	wrong DLLs, then right
+framework link-dotdot b-bare resolved	wrong DLLs, then wrong DLLs
+framework link-dotdot b-bare resolved,generation-3	wrong DLLs, then right
+framework link-dotdot b-marked before-resolution,read-0	wrong DLLs, then wrong DLLs
+framework link-dotdot b-marked before-resolution,resolved	wrong DLLs, then wrong DLLs
+framework link-dotdot b-marked read-0	wrong DLLs, then wrong DLLs
+framework link-dotdot b-marked read-0,generation-3	wrong DLLs, then right
+framework link-dotdot b-marked resolved	wrong DLLs, then wrong DLLs
+framework link-dotdot b-marked resolved,generation-3	wrong DLLs, then right
+framework longer-to-folder	29 cells
+framework longer-to-folder b-marked contents-read	wrong DLLs, then wrong DLLs
+framework longer-to-folder b-marked contents-read,generation-3	wrong DLLs, then right
+framework longer-to-folder b-marked generation-2	wrong DLLs, then wrong DLLs
+framework longer-to-folder b-marked generation-2,generation-3	wrong DLLs, then right
+framework longer-to-folder b-marked generation-3	right, then wrong DLLs
+framework longer-to-folder b-marked read-1	wrong DLLs, then wrong DLLs
+framework longer-to-folder b-marked read-1,generation-3	wrong DLLs, then right
+framework relink-folder	58 cells
+framework relink-folder b-bare before-resolution,read-0	wrong DLLs, then wrong DLLs
+framework relink-folder b-bare before-resolution,resolved	wrong DLLs, then wrong DLLs
+framework relink-folder b-marked before-resolution,read-0	wrong DLLs, then wrong DLLs
+framework relink-folder b-marked before-resolution,resolved	wrong DLLs, then wrong DLLs
+framework relink-folder b-marked read-0	wrong DLLs, then wrong DLLs
+framework relink-folder b-marked read-0,generation-3	wrong DLLs, then right
+framework relink-folder b-marked resolved	wrong DLLs, then wrong DLLs
+framework relink-folder b-marked resolved,generation-3	wrong DLLs, then right
+framework relink-id	58 cells
+framework relink-id b-bare before-resolution,read-0	wrong DLLs, then wrong DLLs
+framework relink-id b-bare before-resolution,resolved	wrong DLLs, then wrong DLLs
+framework relink-id b-marked before-resolution,read-0	wrong DLLs, then wrong DLLs
+framework relink-id b-marked before-resolution,resolved	wrong DLLs, then wrong DLLs
+framework relink-id b-marked read-0	wrong DLLs, then wrong DLLs
+framework relink-id b-marked read-0,generation-3	wrong DLLs, then right
+framework relink-id b-marked resolved	wrong DLLs, then wrong DLLs
+framework relink-id b-marked resolved,generation-3	wrong DLLs, then right
+framework relink-version	58 cells
+framework relink-version b-bare before-resolution,read-0	wrong DLLs, then wrong DLLs
+framework relink-version b-bare before-resolution,resolved	wrong DLLs, then wrong DLLs
+framework relink-version b-marked before-resolution,read-0	wrong DLLs, then wrong DLLs
+framework relink-version b-marked before-resolution,resolved	wrong DLLs, then wrong DLLs
+framework relink-version b-marked read-0	wrong DLLs, then wrong DLLs
+framework relink-version b-marked read-0,generation-3	wrong DLLs, then right
+framework relink-version b-marked resolved	wrong DLLs, then wrong DLLs
+framework relink-version b-marked resolved,generation-3	wrong DLLs, then right
+framework rename-folder	58 cells
+framework rename-folder b-bare before-resolution,read-0	wrong DLLs, then wrong DLLs
+framework rename-folder b-bare before-resolution,resolved	wrong DLLs, then wrong DLLs
+framework rename-folder b-marked before-resolution,read-0	wrong DLLs, then wrong DLLs
+framework rename-folder b-marked before-resolution,resolved	wrong DLLs, then wrong DLLs
+framework rename-folder b-marked read-0	wrong DLLs, then wrong DLLs
+framework rename-folder b-marked read-0,generation-3	wrong DLLs, then right
+framework rename-folder b-marked resolved	wrong DLLs, then wrong DLLs
+framework rename-folder b-marked resolved,generation-3	wrong DLLs, then right
+framework rename-id	58 cells
+framework rename-id b-bare before-resolution,read-0	wrong DLLs, then wrong DLLs
+framework rename-id b-bare before-resolution,resolved	wrong DLLs, then wrong DLLs
+framework rename-id b-marked before-resolution,read-0	wrong DLLs, then wrong DLLs
+framework rename-id b-marked before-resolution,resolved	wrong DLLs, then wrong DLLs
+framework rename-id b-marked read-0	wrong DLLs, then wrong DLLs
+framework rename-id b-marked read-0,generation-3	wrong DLLs, then right
+framework rename-id b-marked resolved	wrong DLLs, then wrong DLLs
+framework rename-id b-marked resolved,generation-3	wrong DLLs, then right
+framework rename-version	58 cells
+framework rename-version b-bare before-resolution,read-0	wrong DLLs, then wrong DLLs
+framework rename-version b-bare before-resolution,resolved	wrong DLLs, then wrong DLLs
+framework rename-version b-marked before-resolution,read-0	wrong DLLs, then wrong DLLs
+framework rename-version b-marked before-resolution,resolved	wrong DLLs, then wrong DLLs
+framework rename-version b-marked read-0	wrong DLLs, then wrong DLLs
+framework rename-version b-marked read-0,generation-3	wrong DLLs, then right
+framework rename-version b-marked resolved	wrong DLLs, then wrong DLLs
+framework rename-version b-marked resolved,generation-3	wrong DLLs, then right
+framework rewrite-racy	29 cells
+listed link-dotdot	60 cells
+listed link-dotdot b-bare contents-read	wrong DLLs, then wrong DLLs
+listed link-dotdot b-bare contents-read,generation-3	wrong DLLs, then right
+listed link-dotdot b-bare generation-2	wrong DLLs, then wrong DLLs
+listed link-dotdot b-bare generation-2,generation-3	wrong DLLs, then right
+listed link-dotdot b-bare generation-3	right, then wrong DLLs
+listed link-dotdot b-bare read-0	wrong DLLs, then wrong DLLs
+listed link-dotdot b-bare read-0,generation-3	wrong DLLs, then right
+listed link-dotdot b-bare read-1	wrong DLLs, then wrong DLLs
+listed link-dotdot b-bare read-1,generation-3	wrong DLLs, then right
+listed link-dotdot b-bare resolved	wrong DLLs, then wrong DLLs
+listed link-dotdot b-bare resolved,generation-3	wrong DLLs, then right
+listed link-dotdot b-marked contents-read	wrong DLLs, then wrong DLLs
+listed link-dotdot b-marked contents-read,generation-3	wrong DLLs, then right
+listed link-dotdot b-marked generation-2	wrong DLLs, then wrong DLLs
+listed link-dotdot b-marked generation-2,generation-3	wrong DLLs, then right
+listed link-dotdot b-marked generation-3	right, then wrong DLLs
+listed link-dotdot b-marked read-0	wrong DLLs, then wrong DLLs
+listed link-dotdot b-marked read-0,generation-3	wrong DLLs, then right
+listed link-dotdot b-marked read-1	wrong DLLs, then wrong DLLs
+listed link-dotdot b-marked read-1,generation-3	wrong DLLs, then right
+listed link-dotdot b-marked resolved	wrong DLLs, then wrong DLLs
+listed link-dotdot b-marked resolved,generation-3	wrong DLLs, then right
+listed relink-folder	60 cells
+listed relink-folder b-marked contents-read	wrong DLLs, then wrong DLLs
+listed relink-folder b-marked contents-read,generation-3	wrong DLLs, then right
+listed relink-folder b-marked read-0	wrong DLLs, then wrong DLLs
+listed relink-folder b-marked read-0,generation-3	wrong DLLs, then right
+listed relink-folder b-marked read-1	wrong DLLs, then wrong DLLs
+listed relink-folder b-marked read-1,generation-3	wrong DLLs, then right
+listed relink-folder b-marked resolved	wrong DLLs, then wrong DLLs
+listed relink-folder b-marked resolved,generation-3	wrong DLLs, then right
+packages finish	14 cells
+packages finish-in-packs	14 cells
+packages finish-in-sdk	10 cells
+packages finish-in-sdk b-marked contents-read	wrong DLLs, then wrong DLLs
+packages finish-in-sdk b-marked generation-2	wrong DLLs, then wrong DLLs
+packages finish-in-sdk b-marked generation-3	right, then wrong DLLs
+packages link-dotdot	92 cells
+packages longer-to-dotnet	106 cells
+packages longer-to-dotnet b-marked contents-read	wrong DLLs, then wrong DLLs
+packages longer-to-dotnet b-marked contents-read,generation-3	wrong DLLs, then right
+packages longer-to-dotnet b-marked generation-2	wrong DLLs, then wrong DLLs
+packages longer-to-dotnet b-marked generation-2,generation-3	wrong DLLs, then right
+packages longer-to-dotnet b-marked generation-3	right, then wrong DLLs
+packages longer-to-dotnet b-marked look-again-0	wrong DLLs, then wrong DLLs
+packages longer-to-dotnet b-marked look-again-0,generation-3	wrong DLLs, then right
+packages longer-to-dotnet b-marked look-again-1	wrong DLLs, then wrong DLLs
+packages longer-to-dotnet b-marked look-again-1,generation-3	wrong DLLs, then right
+packages longer-to-folder	92 cells
+packages longer-to-folder b-marked contents-read	wrong DLLs, then wrong DLLs
+packages longer-to-folder b-marked contents-read,generation-3	wrong DLLs, then right
+packages longer-to-folder b-marked generation-2	wrong DLLs, then wrong DLLs
+packages longer-to-folder b-marked generation-2,generation-3	wrong DLLs, then right
+packages longer-to-folder b-marked generation-3	right, then wrong DLLs
+packages longer-to-folder b-marked look-again-0	wrong DLLs, then wrong DLLs
+packages longer-to-folder b-marked look-again-0,generation-3	wrong DLLs, then right
+packages longer-to-folder b-marked look-again-1	wrong DLLs, then wrong DLLs
+packages longer-to-folder b-marked look-again-1,generation-3	wrong DLLs, then right
+packages longer-to-folder b-marked read-1	wrong DLLs, then wrong DLLs
+packages longer-to-folder b-marked read-1,generation-3	wrong DLLs, then right
+packages longer-to-folder b-marked read-2	wrong DLLs, then wrong DLLs
+packages longer-to-folder b-marked read-2,generation-3	wrong DLLs, then right
+packages longer-to-folder b-marked read-3	wrong DLLs, then wrong DLLs
+packages longer-to-folder b-marked read-3,generation-3	wrong DLLs, then right
+packages relink-folder	184 cells
+packages relink-id	184 cells
+packages relink-version	184 cells
+packages rename-folder	184 cells
+packages rename-id	184 cells
+packages rename-version	184 cells
+packages rewrite-racy	92 cells
+twice link-dotdot	92 cells
+twice relink-folder	134 cells
+twice relink-id	134 cells
+twice relink-version	134 cells
+twice rename-folder	134 cells
+twice rename-id	134 cells
+twice rename-version	134 cells
+twice rewrite-racy	67 cells
