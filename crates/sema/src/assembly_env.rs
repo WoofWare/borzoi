@@ -6828,9 +6828,11 @@ impl AssemblyEnv {
     /// The three outcomes:
     ///
     /// - exactly one candidate at `handle`'s own level, **static** and decidably
-    ///   present ⇒ [`StaticLookup::Resolved`];
+    ///   present, beside no base's member of the name
+    ///   (`own_static_is_the_whole_group`) ⇒ [`StaticLookup::Resolved`];
     /// - one or more own-level static candidates that do not meet that bar — an
-    ///   overload set, a metadata ambiguity, or an undecidable augmentation (whose
+    ///   overload set, a lone static beside a base's member of the name, a
+    ///   metadata ambiguity, or an undecidable augmentation (whose
     ///   name is *occupied*, we simply cannot say by what) ⇒ [`StaticLookup::Uncertain`];
     /// - no own-level static candidate, but the name is still reachable by FCS's
     ///   qualified lookup (`qualified_path_occupied` — for a *type*, the
@@ -6851,7 +6853,14 @@ impl AssemblyEnv {
             .map(|(i, m)| (i, self.presence_of(handle, m, Channel::Qualified)))
             .filter(|(_, p)| *p != Presence::Absent);
         match (candidates.next(), candidates.next()) {
-            (Some((idx, Presence::Present)), None) => StaticLookup::Resolved(MemberIndex::new(idx)),
+            (Some((idx, Presence::Present)), None) => {
+                let idx = MemberIndex::new(idx);
+                if self.own_static_is_the_whole_group(handle, idx, name) {
+                    StaticLookup::Resolved(idx)
+                } else {
+                    StaticLookup::Uncertain
+                }
+            }
             // Occupied, but not uniquely selectable (a second candidate) or not
             // decidable at all (`Presence::Uncertain`).
             (Some(_), _) => StaticLookup::Uncertain,
@@ -6860,6 +6869,55 @@ impl AssemblyEnv {
             (None, _) if self.qualified_path_occupied(handle, name) => StaticLookup::Uncertain,
             (None, _) => StaticLookup::Absent,
         }
+    }
+
+    /// Whether `idx`, the one public static named `name` that `handle` itself
+    /// declares, is all FCS's qualified lookup of `name` through `handle` can
+    /// find among the type's own members and its bases'. The extensions in
+    /// scope, which that lookup reaches too, are not asked here.
+    ///
+    /// It is, without asking how FCS merges or hides members across levels,
+    /// exactly when no base declares a member of the name at all, of any kind
+    /// and either membership kind (private ones aside, which no other assembly
+    /// sees), and every level could be read: the base chain is known to its
+    /// root, and no level dropped a member of the name it could not decode.
+    /// Hiding by signature, a property over a property and accessors are never
+    /// reasoned about: a base's member of the name declines the lookup.
+    ///
+    /// A **field** is the one member that stands alone beside its bases' members
+    /// of the name: `static_overload_grid` shows FCS binding the type's own
+    /// field at every depth it plants and beside every kind of member, in the
+    /// base and in a level between.
+    ///
+    /// A module's contents have no hierarchy FCS walks, so its own static is
+    /// always the whole answer.
+    fn own_static_is_the_whole_group(
+        &self,
+        handle: EntityHandle,
+        idx: MemberIndex,
+        name: &str,
+    ) -> bool {
+        let entity = self.entity(handle);
+        if entity.kind == EntityKind::Module && !self.fsharp_signature_unreliable(handle) {
+            return true;
+        }
+        if matches!(entity.members[idx.index()], Member::Field(_)) {
+            return true;
+        }
+        let chain = match self.base_chain(handle) {
+            BaseChain::Complete(c) => c,
+            BaseChain::ObjectCapped(c) if !is_object_method_name(name) => c,
+            BaseChain::ObjectCapped(_) | BaseChain::Incomplete => return false,
+        };
+        !chain
+            .iter()
+            .any(|&level| self.has_skipped_member(level, name))
+            && !chain.iter().skip(1).any(|&level| {
+                self.entity(level)
+                    .members
+                    .iter()
+                    .any(|m| member_name(m) == name && member_access(m) != Access::Private)
+            })
     }
 
     /// The uniquely-selectable public static named `name`, or `None` when the lookup
