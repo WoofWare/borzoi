@@ -58,9 +58,6 @@ exists.
 - **Shebang `#!` accepted anywhere** — FCS restricts it to line 1; we accept it
   as a comment at any position (Logos can't express the positional anchor, and
   accepting it is harmless). (`4c10d1d`)
-- **Trailing-separator numerals accepted** — `1_`, `0xFF_`, `1e_` lex as one
-  numeric token; FCS's strict `digit ((digit|sep)* digit)?` shape rejects them.
-  (`4c10d1d`)
 
 ## Lex-filter (offside)
 
