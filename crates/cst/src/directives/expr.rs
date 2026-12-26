@@ -26,28 +26,26 @@ use std::fmt;
 
 use crate::lexer::ident::leading_ident;
 
-/// A parsed `#if` / `#elif` expression.
+/// A parsed `#if` / `#elif` expression: the steps that evaluate it. There is no tree,
+/// so whatever is done with one takes no more stack for a deeper expression.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Expr {
-    Ident(String),
-    Not(Box<Expr>),
-    And(Box<Expr>, Box<Expr>),
-    Or(Box<Expr>, Box<Expr>),
+pub struct Condition {
+    steps: Vec<Step>,
 }
 
-impl Expr {
-    pub fn ident(s: impl Into<String>) -> Self {
-        Self::Ident(s.into())
-    }
+/// What a step does with the one truth value there is, which is that of the operand
+/// read last. A skip goes to the step at its index, which is a later one.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Step {
+    Lookup(String),
+    Not,
+    /// Past the right operand of a `&&` whose left is false.
+    SkipIfFalse(usize),
+    /// Past the right operand of a `||` whose left is true.
+    SkipIfTrue(usize),
+}
 
-    pub fn and(a: Self, b: Self) -> Self {
-        Self::And(Box::new(a), Box::new(b))
-    }
-
-    pub fn or(a: Self, b: Self) -> Self {
-        Self::Or(Box::new(a), Box::new(b))
-    }
-
+impl Condition {
     /// Evaluate the expression under a symbol lookup. Mirrors FCS's
     /// `LexerIfdefEval`: an identifier is true iff `lookup(name)` returns
     /// true. Case-sensitive (`HashSet<String>` semantics; F# define
@@ -55,60 +53,24 @@ impl Expr {
     ///
     /// `lookup` is a closure rather than a `HashSet` so callers can plug
     /// in any source of truth (a set, a Vec, an env-var probe) without
-    /// allocating. Typical use: `expr.eval(|n| symbols.contains(n))`. It may
-    /// record what it is asked (`FnMut`); it is asked about each name in
+    /// allocating. Typical use: `condition.eval(|n| symbols.contains(n))`. It
+    /// may record what it is asked (`FnMut`); it is asked about each name in
     /// evaluation order, the right operand of `&&` and `||` only when the
     /// left does not decide.
     pub fn eval(&self, mut lookup: impl FnMut(&str) -> bool) -> bool {
-        // Indirection through a `&mut` shim lets the recursive helper take
-        // `&mut impl FnMut` without needing the bound to be `Copy`. The
-        // public signature stays clean (no `&mut` at the call site).
-        self.eval_inner(&mut lookup)
-    }
-
-    fn eval_inner(&self, lookup: &mut impl FnMut(&str) -> bool) -> bool {
-        match self {
-            Self::Ident(name) => lookup(name),
-            Self::Not(e) => !e.eval_inner(lookup),
-            Self::And(a, b) => a.eval_inner(lookup) && b.eval_inner(lookup),
-            Self::Or(a, b) => a.eval_inner(lookup) || b.eval_inner(lookup),
-        }
-    }
-
-    /// Print the expression in a fully-parenthesised canonical form that
-    /// always round-trips through [`parse_if_expr`]. Not intended for
-    /// diagnostics — every binary op is wrapped in `(...)` and every `!`
-    /// in `(!...)`, which is unambiguous but ugly. Pretty-printing for
-    /// diagnostics is deferred until a consumer needs it.
-    pub fn to_canonical_string(&self) -> String {
-        let mut out = String::new();
-        self.write_canonical(&mut out);
-        out
-    }
-
-    fn write_canonical(&self, out: &mut String) {
-        match self {
-            Self::Ident(s) => out.push_str(s),
-            Self::Not(e) => {
-                out.push_str("(!");
-                e.write_canonical(out);
-                out.push(')');
-            }
-            Self::And(a, b) => {
-                out.push('(');
-                a.write_canonical(out);
-                out.push_str(" && ");
-                b.write_canonical(out);
-                out.push(')');
-            }
-            Self::Or(a, b) => {
-                out.push('(');
-                a.write_canonical(out);
-                out.push_str(" || ");
-                b.write_canonical(out);
-                out.push(')');
+        let mut value = false;
+        let mut next = 0;
+        while let Some(step) = self.steps.get(next) {
+            next += 1;
+            match step {
+                Step::Lookup(name) => value = lookup(name),
+                Step::Not => value = !value,
+                Step::SkipIfFalse(to) if !value => next = *to,
+                Step::SkipIfTrue(to) if value => next = *to,
+                Step::SkipIfFalse(_) | Step::SkipIfTrue(_) => {}
             }
         }
+        value
     }
 }
 
@@ -164,25 +126,6 @@ impl fmt::Display for ParseError {
 }
 
 impl std::error::Error for ParseError {}
-
-impl std::ops::Not for Expr {
-    type Output = Self;
-
-    fn not(self) -> Self {
-        Self::Not(Box::new(self))
-    }
-}
-
-/// Parse a single `#if` / `#elif` expression body.
-///
-/// `input` is the expression text only — the `#if` / `#elif` prefix has
-/// already been consumed by the caller.
-pub fn parse_if_expr(input: &str) -> Result<Expr, ParseError> {
-    let mut p = Parser::new(input);
-    let expr = p.parse_or()?;
-    p.expect_eof()?;
-    Ok(expr)
-}
 
 // ============================================================================
 // Tokenizer
@@ -304,101 +247,335 @@ impl<'a> Tokenizer<'a> {
 // Parser
 // ============================================================================
 
-struct Parser<'a> {
-    tok: Tokenizer<'a>,
-    peeked: Option<(Tok<'a>, usize)>,
+/// What waits for the operand after it to end.
+enum Pending {
+    Not,
+    /// An operator, and the index of its skip, whose target is where its right operand
+    /// ends.
+    And(usize),
+    Or(usize),
+    /// A `(`, at this offset.
+    Open(usize),
 }
 
-impl<'a> Parser<'a> {
-    fn new(input: &'a str) -> Self {
-        Self {
-            tok: Tokenizer::new(input),
-            peeked: None,
-        }
-    }
-
-    fn peek(&mut self) -> Result<&(Tok<'a>, usize), ParseError> {
-        if self.peeked.is_none() {
-            self.peeked = Some(self.tok.next_token()?);
-        }
-        Ok(self.peeked.as_ref().expect("just populated"))
-    }
-
-    fn bump(&mut self) -> Result<(Tok<'a>, usize), ParseError> {
-        match self.peeked.take() {
-            Some(t) => Ok(t),
-            None => self.tok.next_token(),
-        }
-    }
-
-    fn parse_or(&mut self) -> Result<Expr, ParseError> {
-        let mut left = self.parse_and()?;
-        while matches!(self.peek()?.0, Tok::Or) {
-            self.bump()?;
-            let right = self.parse_and()?;
-            left = Expr::or(left, right);
-        }
-        Ok(left)
-    }
-
-    fn parse_and(&mut self) -> Result<Expr, ParseError> {
-        let mut left = self.parse_not()?;
-        while matches!(self.peek()?.0, Tok::And) {
-            self.bump()?;
-            let right = self.parse_not()?;
-            left = Expr::and(left, right);
-        }
-        Ok(left)
-    }
-
-    fn parse_not(&mut self) -> Result<Expr, ParseError> {
-        if matches!(self.peek()?.0, Tok::Not) {
-            self.bump()?;
-            let inner = self.parse_not()?;
-            Ok(!inner)
-        } else {
-            self.parse_primary()
-        }
-    }
-
-    fn parse_primary(&mut self) -> Result<Expr, ParseError> {
-        let (tok, pos) = self.bump()?;
-        match tok {
-            Tok::Ident(s) => Ok(Expr::Ident(s.to_string())),
+/// Parse a single `#if` / `#elif` expression body.
+///
+/// `input` is the expression text only — the `#if` / `#elif` prefix has
+/// already been consumed by the caller.
+///
+/// What is open is on the heap, so an expression of any length is parsed.
+pub fn parse_if_expr(input: &str) -> Result<Condition, ParseError> {
+    let mut tokens = Tokenizer::new(input);
+    let mut steps = Vec::new();
+    let mut pending = Vec::new();
+    loop {
+        // An operand is due.
+        let (tok, at) = tokens.next_token()?;
+        let kind = match tok {
+            Tok::Ident(name) => {
+                steps.push(Step::Lookup(name.to_owned()));
+                read_operators(&mut tokens, &mut steps, &mut pending)?;
+                if pending.is_empty() {
+                    return Ok(Condition { steps });
+                }
+                continue;
+            }
+            Tok::Not => {
+                pending.push(Pending::Not);
+                continue;
+            }
             Tok::LParen => {
-                let inner = self.parse_or()?;
-                let (close, close_pos) = self.bump()?;
-                match close {
-                    Tok::RParen => Ok(inner),
-                    Tok::Eof => Err(ParseError {
-                        at: pos,
-                        kind: ParseErrorKind::UnclosedParen,
-                    }),
-                    _ => Err(ParseError {
-                        at: close_pos,
-                        kind: ParseErrorKind::UnexpectedToken,
-                    }),
+                pending.push(Pending::Open(at));
+                continue;
+            }
+            Tok::Eof => ParseErrorKind::UnexpectedEof,
+            Tok::And | Tok::Or | Tok::RParen => ParseErrorKind::UnexpectedToken,
+        };
+        return Err(ParseError { at, kind });
+    }
+}
+
+/// Reads on from the end of an operand, to the next `&&` or `||`, which it leaves
+/// pending, or to the end of the expression, where nothing is.
+fn read_operators(
+    tokens: &mut Tokenizer<'_>,
+    steps: &mut Vec<Step>,
+    pending: &mut Vec<Pending>,
+) -> Result<(), ParseError> {
+    loop {
+        let (tok, at) = tokens.next_token()?;
+        // Whatever binds as tightly as `tok` has its last operand now.
+        while let Some(ended) = pending.pop_if(|p| {
+            !matches!(
+                (p, &tok),
+                (Pending::Open(_), _) | (Pending::Or(_), Tok::And)
+            )
+        }) {
+            let end = steps.len();
+            match ended {
+                Pending::Not => steps.push(Step::Not),
+                Pending::And(skip) => steps[skip] = Step::SkipIfFalse(end),
+                Pending::Or(skip) => steps[skip] = Step::SkipIfTrue(end),
+                Pending::Open(_) => unreachable!("not popped"),
+            }
+        }
+        // The skip's target is set when its operator is popped.
+        let skip = steps.len();
+        match tok {
+            Tok::And => {
+                pending.push(Pending::And(skip));
+                steps.push(Step::SkipIfFalse(skip));
+                return Ok(());
+            }
+            Tok::Or => {
+                pending.push(Pending::Or(skip));
+                steps.push(Step::SkipIfTrue(skip));
+                return Ok(());
+            }
+            _ => {}
+        }
+        let (at, kind) = match (pending.pop(), tok) {
+            (Some(_), Tok::RParen) => continue,
+            (None, Tok::Eof) => return Ok(()),
+            (Some(Pending::Open(open)), Tok::Eof) => (open, ParseErrorKind::UnclosedParen),
+            (Some(_), _) => (at, ParseErrorKind::UnexpectedToken),
+            (None, _) => (at, ParseErrorKind::UnexpectedTrailingTokens),
+        };
+        return Err(ParseError { at, kind });
+    }
+}
+
+/// The grammar as FCS writes it: a tree, read by a function for each precedence, and
+/// evaluated by recursion. What [`parse_if_expr`] and [`Condition::eval`] are held to.
+#[cfg(test)]
+pub(crate) mod reference {
+    use super::{Condition, ParseError, ParseErrorKind, Step, Tok, Tokenizer};
+
+    /// A `#if` / `#elif` expression as a tree.
+    #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+    pub(crate) enum Expr {
+        Ident(String),
+        Not(Box<Expr>),
+        And(Box<Expr>, Box<Expr>),
+        Or(Box<Expr>, Box<Expr>),
+    }
+
+    impl Expr {
+        pub fn ident(s: impl Into<String>) -> Self {
+            Self::Ident(s.into())
+        }
+
+        pub fn and(a: Self, b: Self) -> Self {
+            Self::And(Box::new(a), Box::new(b))
+        }
+
+        pub fn or(a: Self, b: Self) -> Self {
+            Self::Or(Box::new(a), Box::new(b))
+        }
+
+        /// Evaluate the expression under a symbol lookup. Mirrors FCS's
+        /// `LexerIfdefEval`: an identifier is true iff `lookup(name)` returns
+        /// true. Case-sensitive (`HashSet<String>` semantics; F# define
+        /// constants are case-sensitive).
+        ///
+        /// `lookup` is a closure rather than a `HashSet` so callers can plug
+        /// in any source of truth (a set, a Vec, an env-var probe) without
+        /// allocating. Typical use: `expr.eval(|n| symbols.contains(n))`. It may
+        /// record what it is asked (`FnMut`); it is asked about each name in
+        /// evaluation order, the right operand of `&&` and `||` only when the
+        /// left does not decide.
+        pub fn eval(&self, mut lookup: impl FnMut(&str) -> bool) -> bool {
+            // Indirection through a `&mut` shim lets the recursive helper take
+            // `&mut impl FnMut` without needing the bound to be `Copy`. The
+            // public signature stays clean (no `&mut` at the call site).
+            self.eval_inner(&mut lookup)
+        }
+
+        fn eval_inner(&self, lookup: &mut impl FnMut(&str) -> bool) -> bool {
+            match self {
+                Self::Ident(name) => lookup(name),
+                Self::Not(e) => !e.eval_inner(lookup),
+                Self::And(a, b) => a.eval_inner(lookup) && b.eval_inner(lookup),
+                Self::Or(a, b) => a.eval_inner(lookup) || b.eval_inner(lookup),
+            }
+        }
+
+        /// The steps that evaluate this.
+        pub(crate) fn condition(&self) -> Condition {
+            let mut steps = Vec::new();
+            self.push_steps(&mut steps);
+            Condition { steps }
+        }
+
+        fn push_steps(&self, steps: &mut Vec<Step>) {
+            match self {
+                Self::Ident(name) => steps.push(Step::Lookup(name.clone())),
+                Self::Not(e) => {
+                    e.push_steps(steps);
+                    steps.push(Step::Not);
+                }
+                Self::And(a, b) | Self::Or(a, b) => {
+                    a.push_steps(steps);
+                    let skip = steps.len();
+                    steps.push(Step::Not);
+                    b.push_steps(steps);
+                    let to = steps.len();
+                    steps[skip] = match self {
+                        Self::And(..) => Step::SkipIfFalse(to),
+                        _ => Step::SkipIfTrue(to),
+                    };
                 }
             }
-            Tok::Eof => Err(ParseError {
-                at: pos,
-                kind: ParseErrorKind::UnexpectedEof,
-            }),
-            _ => Err(ParseError {
-                at: pos,
-                kind: ParseErrorKind::UnexpectedToken,
-            }),
+        }
+
+        /// Print the expression in a fully-parenthesised canonical form that
+        /// always round-trips through [`parse_if_expr`]. Not intended for
+        /// diagnostics — every binary op is wrapped in `(...)` and every `!`
+        /// in `(!...)`, which is unambiguous but ugly. Pretty-printing for
+        /// diagnostics is deferred until a consumer needs it.
+        pub fn to_canonical_string(&self) -> String {
+            let mut out = String::new();
+            self.write_canonical(&mut out);
+            out
+        }
+
+        fn write_canonical(&self, out: &mut String) {
+            match self {
+                Self::Ident(s) => out.push_str(s),
+                Self::Not(e) => {
+                    out.push_str("(!");
+                    e.write_canonical(out);
+                    out.push(')');
+                }
+                Self::And(a, b) => {
+                    out.push('(');
+                    a.write_canonical(out);
+                    out.push_str(" && ");
+                    b.write_canonical(out);
+                    out.push(')');
+                }
+                Self::Or(a, b) => {
+                    out.push('(');
+                    a.write_canonical(out);
+                    out.push_str(" || ");
+                    b.write_canonical(out);
+                    out.push(')');
+                }
+            }
         }
     }
 
-    fn expect_eof(&mut self) -> Result<(), ParseError> {
-        let (tok, pos) = self.bump()?;
-        match tok {
-            Tok::Eof => Ok(()),
-            _ => Err(ParseError {
-                at: pos,
-                kind: ParseErrorKind::UnexpectedTrailingTokens,
-            }),
+    impl std::ops::Not for Expr {
+        type Output = Self;
+
+        fn not(self) -> Self {
+            Self::Not(Box::new(self))
+        }
+    }
+
+    pub(crate) fn parse(input: &str) -> Result<Expr, ParseError> {
+        let mut p = Parser::new(input);
+        let expr = p.parse_or()?;
+        p.expect_eof()?;
+        Ok(expr)
+    }
+
+    struct Parser<'a> {
+        tok: Tokenizer<'a>,
+        peeked: Option<(Tok<'a>, usize)>,
+    }
+
+    impl<'a> Parser<'a> {
+        fn new(input: &'a str) -> Self {
+            Self {
+                tok: Tokenizer::new(input),
+                peeked: None,
+            }
+        }
+
+        fn peek(&mut self) -> Result<&(Tok<'a>, usize), ParseError> {
+            if self.peeked.is_none() {
+                self.peeked = Some(self.tok.next_token()?);
+            }
+            Ok(self.peeked.as_ref().expect("just populated"))
+        }
+
+        fn bump(&mut self) -> Result<(Tok<'a>, usize), ParseError> {
+            match self.peeked.take() {
+                Some(t) => Ok(t),
+                None => self.tok.next_token(),
+            }
+        }
+
+        fn parse_or(&mut self) -> Result<Expr, ParseError> {
+            let mut left = self.parse_and()?;
+            while matches!(self.peek()?.0, Tok::Or) {
+                self.bump()?;
+                let right = self.parse_and()?;
+                left = Expr::or(left, right);
+            }
+            Ok(left)
+        }
+
+        fn parse_and(&mut self) -> Result<Expr, ParseError> {
+            let mut left = self.parse_not()?;
+            while matches!(self.peek()?.0, Tok::And) {
+                self.bump()?;
+                let right = self.parse_not()?;
+                left = Expr::and(left, right);
+            }
+            Ok(left)
+        }
+
+        fn parse_not(&mut self) -> Result<Expr, ParseError> {
+            if matches!(self.peek()?.0, Tok::Not) {
+                self.bump()?;
+                let inner = self.parse_not()?;
+                Ok(!inner)
+            } else {
+                self.parse_primary()
+            }
+        }
+
+        fn parse_primary(&mut self) -> Result<Expr, ParseError> {
+            let (tok, pos) = self.bump()?;
+            match tok {
+                Tok::Ident(s) => Ok(Expr::Ident(s.to_string())),
+                Tok::LParen => {
+                    let inner = self.parse_or()?;
+                    let (close, close_pos) = self.bump()?;
+                    match close {
+                        Tok::RParen => Ok(inner),
+                        Tok::Eof => Err(ParseError {
+                            at: pos,
+                            kind: ParseErrorKind::UnclosedParen,
+                        }),
+                        _ => Err(ParseError {
+                            at: close_pos,
+                            kind: ParseErrorKind::UnexpectedToken,
+                        }),
+                    }
+                }
+                Tok::Eof => Err(ParseError {
+                    at: pos,
+                    kind: ParseErrorKind::UnexpectedEof,
+                }),
+                _ => Err(ParseError {
+                    at: pos,
+                    kind: ParseErrorKind::UnexpectedToken,
+                }),
+            }
+        }
+
+        fn expect_eof(&mut self) -> Result<(), ParseError> {
+            let (tok, pos) = self.bump()?;
+            match tok {
+                Tok::Eof => Ok(()),
+                _ => Err(ParseError {
+                    at: pos,
+                    kind: ParseErrorKind::UnexpectedTrailingTokens,
+                }),
+            }
         }
     }
 }
@@ -409,6 +586,7 @@ impl<'a> Parser<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::reference::{self, Expr};
     use super::*;
     use proptest::prelude::*;
     use std::collections::HashSet;
@@ -417,9 +595,13 @@ mod tests {
         Expr::ident(s)
     }
 
+    fn ok(e: Expr) -> Result<Condition, ParseError> {
+        Ok(e.condition())
+    }
+
     /// Evaluate against a fixed symbol set. Convenience helper used by
     /// example tests so call sites read as `eval_with(&e, &["DEFINED"])`.
-    fn eval_with(e: &Expr, symbols: &[&str]) -> bool {
+    fn eval_with(e: &Condition, symbols: &[&str]) -> bool {
         let set: HashSet<&str> = symbols.iter().copied().collect();
         e.eval(|n| set.contains(n))
     }
@@ -428,42 +610,42 @@ mod tests {
 
     #[test]
     fn parses_bare_identifier() {
-        assert_eq!(parse_if_expr("FOO"), Ok(id("FOO")));
+        assert_eq!(parse_if_expr("FOO"), ok(id("FOO")));
     }
 
     #[test]
     fn parses_underscore_and_apostrophe_identifiers() {
-        assert_eq!(parse_if_expr("_FOO"), Ok(id("_FOO")));
-        assert_eq!(parse_if_expr("foo'bar"), Ok(id("foo'bar")));
-        assert_eq!(parse_if_expr("F123"), Ok(id("F123")));
+        assert_eq!(parse_if_expr("_FOO"), ok(id("_FOO")));
+        assert_eq!(parse_if_expr("foo'bar"), ok(id("foo'bar")));
+        assert_eq!(parse_if_expr("F123"), ok(id("F123")));
     }
 
     #[test]
     fn treats_true_and_false_as_idents() {
         // Per ExtendedIfGrammar.fs e18/e19: `#if true` is `Ident("true")`,
         // not a boolean literal.
-        assert_eq!(parse_if_expr("true"), Ok(id("true")));
-        assert_eq!(parse_if_expr("false"), Ok(id("false")));
+        assert_eq!(parse_if_expr("true"), ok(id("true")));
+        assert_eq!(parse_if_expr("false"), ok(id("false")));
     }
 
     #[test]
     fn ignores_leading_and_trailing_whitespace() {
-        assert_eq!(parse_if_expr("  FOO  "), Ok(id("FOO")));
-        assert_eq!(parse_if_expr("\tFOO\t"), Ok(id("FOO")));
+        assert_eq!(parse_if_expr("  FOO  "), ok(id("FOO")));
+        assert_eq!(parse_if_expr("\tFOO\t"), ok(id("FOO")));
     }
 
     #[test]
     fn parses_unary_not() {
-        assert_eq!(parse_if_expr("!FOO"), Ok(!id("FOO")));
-        assert_eq!(parse_if_expr("! FOO"), Ok(!id("FOO")));
-        assert_eq!(parse_if_expr("!!FOO"), Ok(!!id("FOO")));
-        assert_eq!(parse_if_expr("!!!FOO"), Ok(!!!id("FOO")));
+        assert_eq!(parse_if_expr("!FOO"), ok(!id("FOO")));
+        assert_eq!(parse_if_expr("! FOO"), ok(!id("FOO")));
+        assert_eq!(parse_if_expr("!!FOO"), ok(!!id("FOO")));
+        assert_eq!(parse_if_expr("!!!FOO"), ok(!!!id("FOO")));
     }
 
     #[test]
     fn parses_and_and_or() {
-        assert_eq!(parse_if_expr("A && B"), Ok(Expr::and(id("A"), id("B"))));
-        assert_eq!(parse_if_expr("A || B"), Ok(Expr::or(id("A"), id("B"))));
+        assert_eq!(parse_if_expr("A && B"), ok(Expr::and(id("A"), id("B"))));
+        assert_eq!(parse_if_expr("A || B"), ok(Expr::or(id("A"), id("B"))));
     }
 
     #[test]
@@ -471,19 +653,19 @@ mod tests {
         // A || B && C → Or(A, And(B, C))
         assert_eq!(
             parse_if_expr("A || B && C"),
-            Ok(Expr::or(id("A"), Expr::and(id("B"), id("C"))))
+            ok(Expr::or(id("A"), Expr::and(id("B"), id("C"))))
         );
         // A && B || C → Or(And(A, B), C)
         assert_eq!(
             parse_if_expr("A && B || C"),
-            Ok(Expr::or(Expr::and(id("A"), id("B")), id("C")))
+            ok(Expr::or(Expr::and(id("A"), id("B")), id("C")))
         );
     }
 
     #[test]
     fn not_binds_tighter_than_and() {
         // !A && B → And(Not(A), B)
-        assert_eq!(parse_if_expr("!A && B"), Ok(Expr::and(!id("A"), id("B"))));
+        assert_eq!(parse_if_expr("!A && B"), ok(Expr::and(!id("A"), id("B"))));
     }
 
     #[test]
@@ -491,11 +673,11 @@ mod tests {
         // A && B && C → And(And(A, B), C)
         assert_eq!(
             parse_if_expr("A && B && C"),
-            Ok(Expr::and(Expr::and(id("A"), id("B")), id("C")))
+            ok(Expr::and(Expr::and(id("A"), id("B")), id("C")))
         );
         assert_eq!(
             parse_if_expr("A || B || C"),
-            Ok(Expr::or(Expr::or(id("A"), id("B")), id("C")))
+            ok(Expr::or(Expr::or(id("A"), id("B")), id("C")))
         );
     }
 
@@ -504,19 +686,19 @@ mod tests {
         // (A || B) && C → And(Or(A, B), C)
         assert_eq!(
             parse_if_expr("(A || B) && C"),
-            Ok(Expr::and(Expr::or(id("A"), id("B")), id("C")))
+            ok(Expr::and(Expr::or(id("A"), id("B")), id("C")))
         );
         // Redundant parens are transparent.
-        assert_eq!(parse_if_expr("(FOO)"), Ok(id("FOO")));
-        assert_eq!(parse_if_expr("((FOO))"), Ok(id("FOO")));
+        assert_eq!(parse_if_expr("(FOO)"), ok(id("FOO")));
+        assert_eq!(parse_if_expr("((FOO))"), ok(id("FOO")));
     }
 
     #[test]
     fn trailing_line_comment_terminates_expression() {
-        assert_eq!(parse_if_expr("FOO // a comment"), Ok(id("FOO")));
+        assert_eq!(parse_if_expr("FOO // a comment"), ok(id("FOO")));
         assert_eq!(
             parse_if_expr("A && B // tail"),
-            Ok(Expr::and(id("A"), id("B")))
+            ok(Expr::and(id("A"), id("B")))
         );
     }
 
@@ -612,17 +794,17 @@ mod tests {
 
     #[test]
     fn eval_ident_is_lookup_membership() {
-        assert!(eval_with(&id("X"), &["X"]));
-        assert!(!eval_with(&id("X"), &[]));
-        assert!(!eval_with(&id("X"), &["Y", "Z"]));
+        assert!(eval_with(&id("X").condition(), &["X"]));
+        assert!(!eval_with(&id("X").condition(), &[]));
+        assert!(!eval_with(&id("X").condition(), &["Y", "Z"]));
     }
 
     #[test]
     fn eval_is_case_sensitive() {
         // F# define constants are case-sensitive; `DEBUG` and `Debug` are
         // distinct symbols.
-        assert!(!eval_with(&id("DEBUG"), &["debug"]));
-        assert!(eval_with(&id("Debug"), &["Debug"]));
+        assert!(!eval_with(&id("DEBUG").condition(), &["debug"]));
+        assert!(eval_with(&id("Debug").condition(), &["Debug"]));
     }
 
     /// Each entry is `(name, expression source, expected eval under
@@ -672,6 +854,166 @@ mod tests {
                 "{label}: eval({source:?}, {{DEFINED}}) = {got}, expected {expected}"
             );
         }
+    }
+
+    // ---- held to the reference ----
+
+    /// A token of each kind, and what is no token.
+    const TOKENS: [&str; 7] = ["ident", "!", "&&", "||", "(", ")", "@"];
+
+    /// `tokens` as text. Each identifier has a name of its own, so that the names a
+    /// condition asks for say where it asks.
+    fn text_of(tokens: &[&str]) -> String {
+        let words = tokens.iter().enumerate().map(|(i, tok)| match *tok {
+            "ident" => format!("x{i} "),
+            other => format!("{other} "),
+        });
+        words.collect()
+    }
+
+    /// The value, and each name asked for, in order.
+    type Evaluated = (bool, Vec<String>);
+
+    /// Evaluates with `eval`, which is given a lookup. Of the names, the `n`th asked for
+    /// is defined if the `n % 64`th bit of `defined` is set.
+    fn evaluated(
+        defined: u64,
+        eval: impl FnOnce(&mut dyn FnMut(&str) -> bool) -> bool,
+    ) -> Evaluated {
+        let mut asked = Vec::new();
+        let value = eval(&mut |name| {
+            asked.push(name.to_owned());
+            defined >> ((asked.len() - 1) % 64) & 1 == 1
+        });
+        (value, asked)
+    }
+
+    /// Asserts that `text` is the error that the reference says it is, or is evaluated
+    /// as the reference is for each of `defined`. Says whether it is a condition.
+    fn agrees(text: &str, defined: impl IntoIterator<Item = u64>) -> bool {
+        match (parse_if_expr(text), reference::parse(text)) {
+            (Err(ours), Err(theirs)) => {
+                assert_eq!(ours, theirs, "{text:?}");
+                false
+            }
+            (Ok(ours), Ok(theirs)) => {
+                for defined in defined {
+                    assert_eq!(
+                        evaluated(defined, |lookup| ours.eval(lookup)),
+                        evaluated(defined, |lookup| theirs.eval(lookup)),
+                        "{text:?}, {defined:b}"
+                    );
+                }
+                true
+            }
+            (ours, theirs) => panic!("{text:?}: {ours:?}, but the reference {theirs:?}"),
+        }
+    }
+
+    /// Every string of up to six tokens, under every answer to what it asks.
+    #[test]
+    fn every_short_string_is_as_the_reference_says() {
+        let mut conditions = Vec::new();
+        for length in 0..=6 {
+            let strings = TOKENS.len().pow(length);
+            let is_condition = |mut nth: usize| {
+                let mut tokens = Vec::new();
+                for _ in 0..length {
+                    tokens.push(TOKENS[nth % TOKENS.len()]);
+                    nth /= TOKENS.len();
+                }
+                // Six tokens have at most three operands.
+                agrees(&text_of(&tokens), 0..8)
+            };
+            conditions.push((0..strings).filter(|nth| is_condition(*nth)).count());
+        }
+        // By length, as the grammar's own rules count them.
+        assert_eq!(conditions, [0, 1, 1, 4, 7, 21, 46]);
+    }
+
+    /// Strings of many tokens, about half of them conditions: operands under `!` and
+    /// `(`, each `(` closed somewhere after, and then perhaps one token changed.
+    fn arb_tokens() -> impl Strategy<Value = Vec<&'static str>> {
+        let operator = prop_oneof![Just("&&"), Just("||")];
+        let prefix = proptest::collection::vec(prop_oneof![Just("!"), Just("(")], 0..4);
+        let operands = proptest::collection::vec((operator, prefix, 0..4_usize), 1..24);
+        let change = proptest::option::of((any::<prop::sample::Index>(), 0..3, 0..TOKENS.len()));
+        (operands, change).prop_map(|(operands, change)| {
+            let mut tokens = Vec::new();
+            let mut open = 0;
+            for (i, (operator, prefix, closed)) in operands.into_iter().enumerate() {
+                if i > 0 {
+                    tokens.push(operator);
+                }
+                open += prefix.iter().filter(|tok| **tok == "(").count();
+                tokens.extend(prefix);
+                tokens.push("ident");
+                let closed = closed.min(open);
+                tokens.extend(std::iter::repeat_n(")", closed));
+                open -= closed;
+            }
+            tokens.extend(std::iter::repeat_n(")", open));
+            if let Some((at, how, tok)) = change {
+                let at = at.index(tokens.len());
+                match how {
+                    0 => tokens.insert(at, TOKENS[tok]),
+                    1 => tokens[at] = TOKENS[tok],
+                    _ => drop(tokens.remove(at)),
+                }
+            }
+            tokens
+        })
+    }
+
+    /// Every way a condition nests or chains: what stands before its last operand for
+    /// each repeat, and what stands after for each.
+    const REPEATED: [(&str, &str); 7] = [
+        ("!", ""),
+        ("(", ")"),
+        ("!(", ")"),
+        ("(!", ")"),
+        ("A && ", ""),
+        ("A || ", ""),
+        ("A && (B || ", ")"),
+    ];
+
+    /// A condition of any length is parsed, evaluated, cloned, compared, shown and freed
+    /// on a small stack.
+    #[test]
+    fn a_condition_of_any_length_is_answered() {
+        let repeats = 300_001;
+        let answers = move || {
+            for (before, after) in REPEATED {
+                let text = format!("{}Z{}", before.repeat(repeats), after.repeat(repeats));
+                let condition = parse_if_expr(&text).unwrap();
+                // Nothing before `Z` decides, so it is asked for last and decides all.
+                let mut asked = 0;
+                for z in [false, true] {
+                    let value = condition.eval(|name| {
+                        asked += 1;
+                        match name {
+                            "Z" => z,
+                            "A" => !before.starts_with("A ||"),
+                            _ => false,
+                        }
+                    });
+                    assert_eq!(value, z != before.contains('!'), "{before:?}");
+                }
+                let names = before.matches(['A', 'B']).count();
+                assert_eq!(asked, 2 * (1 + repeats * names), "{before:?}");
+                assert_eq!(condition.clone(), condition);
+                assert!(format!("{condition:?}").contains("Z"));
+
+                let unclosed = parse_if_expr(&text[..text.len() - after.len()]);
+                assert_eq!(unclosed.is_err(), !after.is_empty(), "{before:?}");
+            }
+        };
+        std::thread::Builder::new()
+            .stack_size(256 << 10)
+            .spawn(answers)
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     // ---- property tests ----
@@ -736,17 +1078,26 @@ mod tests {
     }
 
     fn ev(e: &Expr, s: &HashSet<String>) -> bool {
-        e.eval(|n| s.contains(n))
+        e.condition().eval(|n| s.contains(n))
     }
 
     proptest! {
+        /// A long string is as the reference says it is.
+        #[test]
+        fn a_long_string_is_as_the_reference_says(
+            tokens in arb_tokens(),
+            defined in proptest::collection::vec(any::<u64>(), 8),
+        ) {
+            agrees(&text_of(&tokens), defined);
+        }
+
         /// Round-trip: any `Expr` we can build re-parses from its canonical
         /// form back into itself. This is the central correctness property.
         #[test]
         fn canonical_string_round_trips(e in arb_expr()) {
             let s = e.to_canonical_string();
             let parsed = parse_if_expr(&s).expect("canonical form must parse");
-            prop_assert_eq!(parsed, e);
+            prop_assert_eq!(parsed, e.condition());
         }
 
         /// Totality: the parser never panics on arbitrary short input, half of
@@ -765,7 +1116,7 @@ mod tests {
         fn surrounding_whitespace_is_ignored(e in arb_expr()) {
             let s = e.to_canonical_string();
             let padded = format!(" \t  {s}  \t ");
-            prop_assert_eq!(parse_if_expr(&padded).unwrap(), e);
+            prop_assert_eq!(parse_if_expr(&padded).unwrap(), e.condition());
         }
 
         /// Trailing line comments are dropped before the parser sees them.
@@ -773,7 +1124,7 @@ mod tests {
         fn trailing_line_comment_is_ignored(e in arb_expr()) {
             let s = e.to_canonical_string();
             let with_comment = format!("{s} // a trailing comment with && || ! ( )");
-            prop_assert_eq!(parse_if_expr(&with_comment).unwrap(), e);
+            prop_assert_eq!(parse_if_expr(&with_comment).unwrap(), e.condition());
         }
 
         // ---- eval: algebraic laws ----

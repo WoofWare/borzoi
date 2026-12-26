@@ -63,8 +63,7 @@
 //! `#ifdef`, `#elseif`, `#load`, `#r`, `#light`, …: not handled — the
 //! recogniser returns `None`, and the caller continues normal lexing.
 
-use super::expr::{ParseError as ExprParseError, parse_if_expr};
-use crate::directives::expr::Expr;
+use super::expr::{Condition, ParseError as ExprParseError, parse_if_expr};
 use crate::language_version::{LanguageFeature, LanguageVersion};
 use std::ops::Range;
 
@@ -94,8 +93,8 @@ pub struct WarningArgument {
 /// (`#nowarn` / `#warnon` / `#line`) that the driver silently consumes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Directive {
-    If(Expr),
-    Elif(Expr),
+    If(Condition),
+    Elif(Condition),
     Else,
     EndIf,
     /// `#nowarn ...` — suppress the listed warning(s) for the rest of the
@@ -691,6 +690,7 @@ fn parse_warning_number(arg: &str) -> Option<WarningArgument> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::directives::expr::reference::Expr;
     use proptest::prelude::*;
 
     // ---- example tests: well-formed directives ----
@@ -698,14 +698,14 @@ mod tests {
     #[test]
     fn recognises_bare_if() {
         let r = recognise_directive("#if FOO", 0).unwrap().unwrap();
-        assert_eq!(r.directive, Directive::If(Expr::ident("FOO")));
+        assert_eq!(r.directive, Directive::If(Expr::ident("FOO").condition()));
         assert_eq!(r.range, 0..7);
     }
 
     #[test]
     fn recognises_bare_elif() {
         let r = recognise_directive("#elif BAR", 0).unwrap().unwrap();
-        assert_eq!(r.directive, Directive::Elif(Expr::ident("BAR")));
+        assert_eq!(r.directive, Directive::Elif(Expr::ident("BAR").condition()));
         assert_eq!(r.range, 0..9);
     }
 
@@ -726,7 +726,7 @@ mod tests {
     #[test]
     fn leading_spaces_are_allowed() {
         let r = recognise_directive("   #if FOO", 0).unwrap().unwrap();
-        assert_eq!(r.directive, Directive::If(Expr::ident("FOO")));
+        assert_eq!(r.directive, Directive::If(Expr::ident("FOO").condition()));
         assert_eq!(r.range, 0..10);
     }
 
@@ -740,7 +740,7 @@ mod tests {
     #[test]
     fn mixed_leading_whitespace_is_allowed() {
         let r = recognise_directive(" \t #if FOO", 0).unwrap().unwrap();
-        assert_eq!(r.directive, Directive::If(Expr::ident("FOO")));
+        assert_eq!(r.directive, Directive::If(Expr::ident("FOO").condition()));
         assert_eq!(r.range, 0..10);
     }
 
@@ -753,13 +753,13 @@ mod tests {
             Expr::and(Expr::ident("A"), Expr::ident("B")),
             !Expr::ident("C"),
         );
-        assert_eq!(r.directive, Directive::If(expected));
+        assert_eq!(r.directive, Directive::If(expected.condition()));
     }
 
     #[test]
     fn trailing_comment_on_if_is_consumed() {
         let r = recognise_directive("#if FOO // why", 0).unwrap().unwrap();
-        assert_eq!(r.directive, Directive::If(Expr::ident("FOO")));
+        assert_eq!(r.directive, Directive::If(Expr::ident("FOO").condition()));
         assert_eq!(r.range, 0..14);
     }
 
@@ -787,7 +787,7 @@ mod tests {
     #[test]
     fn directive_does_not_consume_newline() {
         let r = recognise_directive("#if FOO\nbar", 0).unwrap().unwrap();
-        assert_eq!(r.directive, Directive::If(Expr::ident("FOO")));
+        assert_eq!(r.directive, Directive::If(Expr::ident("FOO").condition()));
         assert_eq!(r.range, 0..7);
     }
 
@@ -795,7 +795,7 @@ mod tests {
     fn directive_at_inner_line_start_is_recognised() {
         let src = "x\n#if FOO";
         let r = recognise_directive(src, 2).unwrap().unwrap();
-        assert_eq!(r.directive, Directive::If(Expr::ident("FOO")));
+        assert_eq!(r.directive, Directive::If(Expr::ident("FOO").condition()));
         assert_eq!(r.range, 2..9);
     }
 
@@ -894,7 +894,7 @@ mod tests {
         // The `\r` must not end up inside the expression body.
         let src = "#if FOO\r\nbar";
         let r = recognise_directive(src, 0).unwrap().unwrap();
-        assert_eq!(r.directive, Directive::If(Expr::ident("FOO")));
+        assert_eq!(r.directive, Directive::If(Expr::ident("FOO").condition()));
         assert_eq!(r.range, 0..7);
     }
 
@@ -928,7 +928,7 @@ mod tests {
         // as a newline, so this layer must too.
         let src = "#if FOO\rbar";
         let r = recognise_directive(src, 0).unwrap().unwrap();
-        assert_eq!(r.directive, Directive::If(Expr::ident("FOO")));
+        assert_eq!(r.directive, Directive::If(Expr::ident("FOO").condition()));
         assert_eq!(r.range, 0..7);
     }
 
@@ -955,7 +955,7 @@ mod tests {
         // `\u{FEFF}` is the UTF-8 BOM, three bytes (EF BB BF).
         let src = "\u{FEFF}#if FOO";
         let r = recognise_directive(src, 0).unwrap().unwrap();
-        assert_eq!(r.directive, Directive::If(Expr::ident("FOO")));
+        assert_eq!(r.directive, Directive::If(Expr::ident("FOO").condition()));
         assert_eq!(r.range, 0..src.len());
     }
 
@@ -1624,7 +1624,7 @@ mod tests {
         fn well_formed_if_round_trips(e in arb_small_expr()) {
             let s = format!("#if {}", e.to_canonical_string());
             let r = recognise_directive(&s, 0).expect("recognised").expect("ok");
-            prop_assert_eq!(r.directive, Directive::If(e));
+            prop_assert_eq!(r.directive, Directive::If(e.condition()));
         }
 
         /// Same for `#elif`.
@@ -1632,7 +1632,7 @@ mod tests {
         fn well_formed_elif_round_trips(e in arb_small_expr()) {
             let s = format!("#elif {}", e.to_canonical_string());
             let r = recognise_directive(&s, 0).expect("recognised").expect("ok");
-            prop_assert_eq!(r.directive, Directive::Elif(e));
+            prop_assert_eq!(r.directive, Directive::Elif(e.condition()));
         }
 
         /// `#nowarn` swallows arbitrary trailing text (FCS `anystring`), as

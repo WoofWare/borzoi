@@ -43,7 +43,7 @@ use std::collections::VecDeque;
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 
-use crate::directives::expr::Expr;
+use crate::directives::expr::Condition;
 use crate::directives::line::{
     Directive, DirectiveError, DirectiveErrorKind, DirectiveKind, Recognised, recognise_directive,
     recognise_warn_directive_mid_line,
@@ -930,7 +930,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
         self.invalidate_lexer();
     }
 
-    fn eval_expr(&mut self, e: &Expr) -> bool {
+    fn eval_expr(&mut self, e: &Condition) -> bool {
         e.eval(|name| self.symbols.contains(name))
     }
 
