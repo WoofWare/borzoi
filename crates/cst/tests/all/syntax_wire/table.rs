@@ -4,7 +4,7 @@
 //!
 //! The syntax wire suite's table, from the locks: every node type, enum and
 //! accessor of every distinct published facade that has a place on the wire, to
-//! ask of what was read.
+//! ask of the facade and of what was read.
 
 use super::Case;
 

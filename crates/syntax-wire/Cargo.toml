@@ -4,8 +4,26 @@ version = "0.1.0"
 edition = "2024"
 license.workspace = true
 
+[dependencies]
+borzoi-cst = { workspace = true, optional = true, features = [
+    "v4_6",
+    "v4_7",
+    "v5",
+    "v6",
+    "v7",
+    "v8",
+    "v9",
+    "v10",
+    "v11",
+] }
+
+[features]
+# The host's side, `write`: a parse as bytes. The reader, which is what a source
+# generator links, is built without it and depends on nothing.
+write = ["dep:borzoi-cst"]
+
 # The crate's tests are `borzoi-cst`'s (`tests/all/syntax_wire/`), beside the
-# facades' locks, which they hold the schemas to.
+# corpus and the facades they are over.
 [lib]
 test = false
 doctest = false

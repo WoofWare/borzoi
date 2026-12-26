@@ -9,7 +9,7 @@ What a tree holds is what the *facade* of its language version answers: the type
 syntax tree that `borzoi-cst` publishes for each version of F# and never breaks
 ([`ast-versioning-plan.md`](ast-versioning-plan.md)). Each distinct facade has a
 schema here, `crates/syntax-wire/schemas/<facade>.txt`, which `tools/astgen` writes
-from the facade's lock. `crates/syntax-wire` reads the bytes.
+from the facade's lock. `crates/syntax-wire` writes and reads the bytes.
 
 **Nothing here is promised yet.** A wire starts with the digest of the schema it
 is written to, and a reader refuses any other. A published facade's lock may gain

@@ -1,15 +1,19 @@
-//! The wire form of a facade's syntax tree (`borzoi-syntax-wire`), held to its
-//! schema.
+//! The wire form of a facade's syntax tree (`borzoi-syntax-wire`), held to the
+//! facade and to its schema.
 //!
-//! Two programs meet here: the crate's reader; and [`schema`], an encoder, a
-//! decoder and a generator that know the format from the schemas and
-//! `docs/syntax-wire.md` and nothing else. Every question is asked by [`table`],
-//! which astgen generates from the locks, so no node type, enum or accessor is
-//! left out by hand. The properties, for every distinct published facade:
+//! Three programs meet here: the crate's writer and reader; [`schema`], an
+//! encoder, a decoder and a generator that know the format from the schemas and
+//! `docs/syntax-wire.md` and nothing else; and the facades of `borzoi-cst`. Every
+//! question is asked by [`table`], which astgen generates from the locks, so no
+//! node type, enum or accessor is left out by hand. The properties, for every
+//! distinct published facade:
 //!
+//! - of every corpus file our parser takes, at every published version, each
+//!   accessor of each node answers alike on the parse and on what was read of what
+//!   was written, and two answers that are one node in the parse are one node
+//!   there ([`written`]);
 //! - of every file drawn from the schema, each accessor answers with what was
-//!   drawn, and two answers that are one node there are one node when read
-//!   ([`drawn`]);
+//!   drawn ([`drawn`]);
 //! - of any bytes near a wire, the reader takes those that are a file of the
 //!   schema and refuses the rest ([`drawn`]);
 //! - the reader's memory is in proportion to the wire, and its stack does not
@@ -20,16 +24,19 @@ mod bounds;
 mod drawn;
 mod locks;
 mod schema;
+mod written;
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use borzoi_cst::language_version::LanguageVersion;
+use borzoi_cst::parser::Parse;
+use borzoi_cst::syntax::{SyntaxNode, SyntaxToken, TextRange};
 use borzoi_syntax_wire::ReadError;
 
 use schema::Schema;
 
-/// What an accessor answers, whichever of the two answers it.
+/// What an accessor answers, whichever of the three answers it.
 pub enum Answer<'a> {
     Bool(bool),
     Number(i64),
@@ -54,6 +61,7 @@ type Ask<'a> = Box<dyn Fn() -> Vec<(String, Answer<'a>)> + 'a>;
 /// Which node of its tree a node is.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Id {
+    Parsed(SyntaxNode),
     /// What the reader prints for the node, which holds its place in the wire.
     Read(String),
     Drawn(usize),
@@ -139,7 +147,7 @@ fn equal_as_printed<T: PartialEq + std::fmt::Debug>(answers: &[T]) {
     assert!(reflexive);
 }
 
-/// A type an accessor of the reader answers in.
+/// A type an accessor answers in, of a facade or of the reader.
 trait Asked<'a> {
     fn asked(self) -> Answer<'a>;
 }
@@ -168,6 +176,19 @@ impl<'a> Asked<'a> for &str {
     }
 }
 
+impl<'a> Asked<'a> for SyntaxToken {
+    fn asked(self) -> Answer<'a> {
+        Answer::Text(self.text().to_owned())
+    }
+}
+
+/// No range is on the wire.
+impl<'a> Asked<'a> for (&'static str, TextRange) {
+    fn asked(self) -> Answer<'a> {
+        Answer::Text(self.0.to_owned())
+    }
+}
+
 impl<'a, T: Asked<'a>> Asked<'a> for Option<T> {
     fn asked(self) -> Answer<'a> {
         Answer::Option(self.map(|v| Box::new(v.asked())))
@@ -188,6 +209,8 @@ pub struct Case {
     pub schema: &'static str,
     /// The digest the reader names.
     pub digest: u64,
+    /// The root of a parse at one of the versions.
+    pub parsed: fn(&Parse) -> Answer<'static>,
     /// Gives a callback the root of what these bytes hold.
     pub read: Read,
 }
@@ -205,12 +228,26 @@ macro_rules! facade_case {
                 ".txt"
             )),
             digest: ::borzoi_syntax_wire::$facade::File::SCHEMA,
+            parsed: |parse| {
+                let root = parse.view::<::borzoi_cst::syntax::$facade::ParsedInput>();
+                super::Asked::asked(root.expect("a parse at the facade's version"))
+            },
             read: |bytes, then| {
                 let file = ::borzoi_syntax_wire::$facade::File::read(bytes)?;
                 then(super::Asked::asked(file.root()));
                 Ok(())
             },
         }
+    };
+}
+
+/// What an accessor of the facade answers, given how it answers.
+macro_rules! parsed_answer {
+    (one, $answer:expr) => {
+        super::Asked::asked($answer)
+    };
+    (iter, $answer:expr) => {
+        super::Answer::List($answer.map(super::Asked::asked).collect())
     };
 }
 
@@ -228,6 +265,19 @@ macro_rules! read_answer {
 
 macro_rules! node_answers {
     ($facade:ident, $name:ident, [$($field:ident: $form:ident),*]) => {
+        impl<'a> super::Asked<'a> for ::borzoi_cst::syntax::$facade::$name {
+            fn asked(self) -> super::Answer<'a> {
+                super::Answer::Node(super::Node {
+                    ty: stringify!($name).to_owned(),
+                    id: super::Id::Parsed(::borzoi_cst::syntax::AstNode::syntax(&self).clone()),
+                    ask: Box::new(move || {
+                        let _node = &self;
+                        vec![$((stringify!($field).to_owned(), parsed_answer!($form, _node.$field()))),*]
+                    }),
+                })
+            }
+        }
+
         impl<'a> super::Asked<'a> for ::borzoi_syntax_wire::$facade::$name<'a> {
             fn asked(self) -> super::Answer<'a> {
                 super::Answer::Node(super::Node {
@@ -245,6 +295,7 @@ macro_rules! node_answers {
 
 macro_rules! enum_answers {
     ($facade:ident, $name:ident, [$($variant:ident),+]) => {
+        enum_answers!(@ ::borzoi_cst::syntax::$facade::$name, [$($variant),+]);
         enum_answers!(@ ::borzoi_syntax_wire::$facade::$name<'a>, [$($variant),+]);
     };
     (@ $of:ty, [$($variant:ident),+]) => {
@@ -263,6 +314,7 @@ macro_rules! enum_answers {
 
 macro_rules! value_answers {
     ($facade:ident, $name:ident, [$($life:lifetime)?], [$($variants:tt)+]) => {
+        value_answers!(@ ::borzoi_cst::syntax::$facade::$name, [$($variants)+]);
         value_answers!(@ ::borzoi_syntax_wire::$facade::$name<$($life)?>, [$($variants)+]);
     };
     (@ $of:ty, [$($variant:ident $(($($v:ident),+))? $({ $($n:ident),+ })?),+]) => {

@@ -1,6 +1,7 @@
 //! The published facades' wire form (`docs/syntax-wire.md`): from each distinct
-//! facade's lock, its schema, the reader's types (`crates/syntax-wire`), and the
-//! test suite's table of every accessor.
+//! facade's lock, its schema, the reader's types (`crates/syntax-wire`), what the
+//! writer writes of each node, and the test suite's table of every accessor on
+//! both sides.
 //!
 //! A lock is a graph: an accessor may answer with a node that another answers
 //! with too. So the wire is a list of nodes that refer to each other, and a node
@@ -35,10 +36,18 @@ fn reader_path(module: &str) -> String {
     format!("{CRATE}/src/generated/{module}.rs")
 }
 
+fn writer_path(module: &str) -> String {
+    format!("{CRATE}/src/generated/write/{module}.rs")
+}
+
 /// Every file that is of the distinct published facade `module` alone,
 /// repo-relative. A facade that is no longer one leaves them behind.
 pub fn paths_of(module: &str) -> Vec<String> {
-    vec![schema_path(module), reader_path(module)]
+    vec![
+        schema_path(module),
+        reader_path(module),
+        writer_path(module),
+    ]
 }
 
 /// The shapes an accessor answers in on the wire, and the ones a value enum's
@@ -558,18 +567,118 @@ fn reader_mod(surfaces: &[Surface]) -> String {
             ));
         }
     }
+    out.push_str("#[cfg(feature = \"write\")]\npub(crate) mod write;\n");
+    reformat(&out)
+}
+
+// ---- the writer ----
+
+/// What the writer writes of each of a facade's types.
+fn writer(s: &Surface) -> String {
+    let module = &s.module;
+    let mut out = format!(
+        "{HEADER}//!\n\
+         //! Generated from `crates/cst/facades/{module}.lock`: each node type's accessors, in\n\
+         //! the order of `crates/syntax-wire/schemas/{module}.txt`.\n\n\
+         use borzoi_cst::syntax::{module};\n\n\
+         use crate::write::{{Answer, Value, list, write_enum, write_node}};\n\n"
+    );
+    for (tag, (name, fields)) in s.nodes.iter().enumerate() {
+        let reads: Vec<String> = fields
+            .iter()
+            .map(|f| match f.shape {
+                Shape::Iter(_) => format!("list(n.{}())", f.name),
+                _ => format!("n.{}().into_wire()", f.name),
+            })
+            .collect();
+        let node = if reads.is_empty() { "_n" } else { "n" };
+        out.push_str(&format!(
+            "write_node!({module}::{name} = {tag}, |{node}| [{}]);\n",
+            reads.join(", ")
+        ));
+    }
+    out.push('\n');
+    for (name, variants) in &s.enums {
+        let variants: Vec<&str> = variants.iter().map(|(v, _)| v.as_str()).collect();
+        out.push_str(&format!(
+            "write_enum!({module}::{name} {{ {} }});\n",
+            variants.join(", ")
+        ));
+    }
+    for (name, variants) in &s.values {
+        out.push_str(&format!(
+            "\nimpl Answer for {module}::{name} {{\nfn into_wire(self) -> Value {{\nmatch self {{\n"
+        ));
+        for (tag, v) in variants.iter().enumerate() {
+            let bound: Vec<String> = v
+                .fields
+                .iter()
+                .map(|f| match v.named {
+                    true => f.name.clone(),
+                    false => format!("v{}", f.name),
+                })
+                .collect();
+            let pattern = match (bound.is_empty(), v.named) {
+                (true, _) => String::new(),
+                (false, true) => format!("{{ {} }}", bound.join(", ")),
+                (false, false) => format!("({})", bound.join(", ")),
+            };
+            let values: Vec<String> = bound.iter().map(|b| format!("{b}.into_wire()")).collect();
+            out.push_str(&format!(
+                "{module}::{name}::{}{pattern} => Value::Variant({tag}, vec![{}]),\n",
+                v.name,
+                values.join(", ")
+            ));
+        }
+        out.push_str("}\n}\n}\n");
+    }
+    reformat(&out)
+}
+
+/// Which facade writes a parse of each language version.
+fn writer_mod(surfaces: &[Surface], unpublished: &[&Version]) -> String {
+    let mut out = format!(
+        "{HEADER}//!\n//! What the writer writes of a parse, by its language version.\n\n\
+         use borzoi_cst::language_version::LanguageVersion;\n\
+         use borzoi_cst::parser::Parse;\n\n\
+         use crate::write::{{Child, root_of}};\n\n"
+    );
+    for s in surfaces {
+        out.push_str(&format!("mod {};\n", s.module));
+    }
+    out.push_str(
+        "\n/// The schema and the root of `parse`, as its version's facade reads it, or `None` if that\n\
+         /// version has no published one.\n\
+         pub(crate) fn root(parse: &Parse) -> Option<(u64, Child)> {\nmatch parse.lang {\n",
+    );
+    for s in surfaces {
+        for v in &s.serves {
+            out.push_str(&format!(
+                "LanguageVersion::{lang} => Some((\n\
+                 crate::{module}::File::SCHEMA,\n\
+                 root_of::<borzoi_cst::syntax::{module}::ParsedInput>(parse),\n)),\n",
+                lang = v.variant,
+                module = s.module,
+            ));
+        }
+    }
+    for v in unpublished {
+        out.push_str(&format!("LanguageVersion::{} => None,\n", v.variant));
+    }
+    out.push_str("}\n}\n");
     reformat(&out)
 }
 
 // ---- the tests' table ----
 
-/// Every type of every facade, for the suite to ask each accessor of (`crates/cst/tests/all/syntax_wire`, whose macros it invokes).
+/// Every type of every facade, on both sides, for the suite to ask each accessor
+/// of (`crates/cst/tests/all/syntax_wire`, whose macros it invokes).
 fn table(surfaces: &[Surface]) -> String {
     let mut out = format!(
         "{HEADER}//!\n\
          //! The syntax wire suite's table, from the locks: every node type, enum and\n\
          //! accessor of every distinct published facade that has a place on the wire, to\n\
-         //! ask of what was read.\n\n"
+         //! ask of the facade and of what was read.\n\n"
     );
     out.push_str("use super::Case;\n\n");
     out.push_str("pub const FACADES: &[Case] = &[\n");
@@ -633,8 +742,12 @@ fn table(surfaces: &[Surface]) -> String {
 }
 
 /// Every generated file of the wire, `(repo-relative path, contents)`, from the
-/// distinct published facades ascending.
-pub fn outputs(heads: &[Head<'_>]) -> Result<Vec<(String, String)>, String> {
+/// distinct published facades ascending, and the versions no published one
+/// serves.
+pub fn outputs(
+    heads: &[Head<'_>],
+    unpublished: &[&Version],
+) -> Result<Vec<(String, String)>, String> {
     let surfaces = heads
         .iter()
         .map(|h| Surface::of(h).map_err(|e| format!("the `{}` facade's wire: {e}", h.module)))
@@ -644,11 +757,16 @@ pub fn outputs(heads: &[Head<'_>]) -> Result<Vec<(String, String)>, String> {
         let schema = schema(s);
         let module = &s.module;
         out.push((reader_path(module), reader(s, digest(&schema))));
+        out.push((writer_path(module), writer(s)));
         out.push((schema_path(module), schema));
     }
     out.push((
         format!("{CRATE}/src/generated/mod.rs"),
         reader_mod(&surfaces),
+    ));
+    out.push((
+        format!("{CRATE}/src/generated/write/mod.rs"),
+        writer_mod(&surfaces, unpublished),
     ));
     out.push((TABLE_PATH.to_string(), table(&surfaces)));
     Ok(out)
