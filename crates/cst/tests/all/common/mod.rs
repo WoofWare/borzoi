@@ -37,7 +37,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use borzoi_cst::language_version::LanguageVersion;
-use borzoi_cst::lexer::Token;
+use borzoi_cst::lexer::{LexError, Token};
 use borzoi_cst::lexfilter::{FilteredToken, OffsideSeverity, Virtual, filter_collect_swallowed};
 use borzoi_cst::parser::{
     FileKind, Parse, ParseOptions, parse, parse_sig, parse_with_options, parse_with_symbols,
@@ -373,6 +373,98 @@ pub fn fcs_tokens_parser_stream_batch(source: &Path) -> String {
 pub fn fcs_tokens_parser_stream_batch_at(source: &Path, lang_text: &str) -> String {
     parser_stream_pool(Oracle::for_lang_text(lang_text))
         .request_line(&format!("{}\t{lang_text}", source.display()))
+}
+
+/// The terminals FCS's parser reads for the file at `path`, whose text is
+/// `source`, at `<LangVersion>` `lang_text`, by FsYacc's names
+/// (`token_to_string`), `*_COMING_SOON` copies included: the shared
+/// parser-stream pool's terminals request.
+pub fn fcs_terminals_at(
+    path: &Path,
+    source: &str,
+    lang_text: &str,
+    symbols: &HashSet<String>,
+) -> Vec<NormalisedToken> {
+    let mut symbols: Vec<&str> = symbols.iter().map(String::as_str).collect();
+    symbols.sort_unstable();
+    assert!(
+        symbols
+            .iter()
+            .all(|s| !s.is_empty() && !s.contains([';', '\t'])),
+        "a symbol the terminals request cannot carry: {symbols:?}"
+    );
+    let request = if symbols.is_empty() {
+        format!("{}\t{lang_text}\tterminals", path.display())
+    } else {
+        format!(
+            "{}\t{lang_text}\tterminals\t{}",
+            path.display(),
+            symbols.join(";")
+        )
+    };
+    let json = parser_stream_pool(Oracle::Current).request_line(&request);
+    if json.contains("\"Error\"") && !json.contains("\"Tokens\"") {
+        panic!(
+            "fcs-dump has no terminal stream for {}: {json}",
+            path.display()
+        );
+    }
+    parse_fcs_dump(&json, source)
+}
+
+/// The conditional-compilation symbols FCS's `ParseFile`, and so the
+/// `ast-batch` oracle, defines for the file at `path`: `INTERACTIVE` and
+/// `EDITING` for a `.fsx` script, `COMPILED` and `EDITING` otherwise. A
+/// stream graded against that oracle's tree or verdict is built under them.
+pub fn fcs_parse_symbols(path: &Path) -> HashSet<String> {
+    let script = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("fsx"));
+    let kind = if script { "INTERACTIVE" } else { "COMPILED" };
+    [kind, "EDITING"].map(String::from).into()
+}
+
+/// Where the terminal stream FCS's parser reads for `source` at the default
+/// language version, with `symbols` defined, first differs from the one
+/// [`borzoi_cst::parser::fsyacc::terminals::terminals`] rebuilds from ours, by
+/// name or by span, `*_COMING_SOON` and `*_IS_HERE` copies included:
+/// `terminal@<i> ours <name> <start>..<end> fcs <name> <start>..<end>`
+/// (`<end>` past a stream's last terminal), or `None` when the two are equal.
+#[cfg(feature = "fsyacc-terminals")]
+pub fn terminal_divergence(source: &str, symbols: &HashSet<String>) -> Option<String> {
+    terminal_divergence_at(source, symbols).map(|(how, _)| how)
+}
+
+/// [`terminal_divergence`], with the byte offset our terminal there starts
+/// at (the end of the source past our last one).
+#[cfg(feature = "fsyacc-terminals")]
+pub fn terminal_divergence_at(source: &str, symbols: &HashSet<String>) -> Option<(String, usize)> {
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create temp .fs file");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let lang = LanguageVersion::DEFAULT;
+    let fcs = fcs_terminals_at(tmp.path(), source, &lang.to_string(), symbols);
+    let ours = borzoi_cst::parser::fsyacc::terminals::terminals(source, symbols, lang);
+    let at = ours
+        .iter()
+        .zip(&fcs)
+        .position(|(o, f)| o.name != f.kind || o.span != (f.start..f.end));
+    let at = match at {
+        Some(at) => at,
+        None if ours.len() == fcs.len() => return None,
+        None => ours.len().min(fcs.len()),
+    };
+    let ours_here = ours
+        .get(at)
+        .map_or("<end>".to_string(), |t| format!("{} {:?}", t.name, t.span));
+    let fcs_here = fcs.get(at).map_or("<end>".to_string(), |t| {
+        format!("{} {:?}", t.kind, t.start..t.end)
+    });
+    let ours_start = ours.get(at).map_or(source.len(), |t| t.span.start);
+    Some((
+        format!("terminal@{at} ours {ours_here} fcs {fcs_here}"),
+        ours_start,
+    ))
 }
 
 /// [`fcs_ast_batch`] at the `<LangVersion>` `lang_text`, which the request
@@ -798,6 +890,19 @@ struct FcsAstDiagnostic {
     /// severity, not just span + message.
     #[serde(rename = "Severity")]
     severity: String,
+}
+
+/// Whether FCS's parse of an `ast-batch` record had errors, or `None` for a
+/// record with no verdict (an `Error` record for a file FCS cannot parse).
+pub fn fcs_parse_verdict(json: &str) -> Option<bool> {
+    #[derive(Deserialize)]
+    struct Status {
+        #[serde(rename = "ParseHadErrors")]
+        parse_had_errors: Option<bool>,
+    }
+    serde_json::from_str::<Status>(json)
+        .expect("fcs-dump ast parse status shape")
+        .parse_had_errors
 }
 
 pub fn fcs_parse_had_errors(json: &str) -> bool {
@@ -2032,19 +2137,32 @@ fn filtered_streams_at(
             (d.span.start, d.span.end, sev.to_string(), d.message.clone())
         })
         .collect();
+    // At an unterminated string or comment FCS's lexer hands its lex filter
+    // the end of the file, so its stream holds nothing for that token; a
+    // character FCS's lexer does not know is named as no token of FCS's is,
+    // so the streams part there. The dropped ones are taken out after the
+    // swallowed tokens are put back by index.
+    const UNTERMINATED: &str = "<unterminated>";
     let rust_tokens: Vec<NormalisedToken> = run
         .tokens
         .into_items()
-        .map(|(tok, span)| {
-            let tok = tok.unwrap_or_else(|e| panic!("rust lex error {e:?} in {source:?}"));
-            NormalisedToken {
-                kind: filtered_kind_name(&tok),
-                start: span.start,
-                end: span.end,
-            }
+        .map(|(tok, span)| NormalisedToken {
+            kind: match tok {
+                Ok(tok) => filtered_kind_name(&tok),
+                Err(LexError::UnterminatedString | LexError::UnterminatedComment) => {
+                    UNTERMINATED.to_string()
+                }
+                Err(LexError::Unknown) => "<unknown character>".to_string(),
+            },
+            start: span.start,
+            end: span.end,
         })
         .collect();
-    let rust_tokens = swallowed::with_swallowed(rust_tokens, &raw, &swallowed);
+    let rust_tokens: Vec<NormalisedToken> =
+        swallowed::with_swallowed(rust_tokens, &raw, &swallowed)
+            .into_iter()
+            .filter(|t| t.kind != UNTERMINATED)
+            .collect();
 
     let fcs_offside: Offside =
         fcs_diagnostics_with_severity(&fcs_ast_batch_at(path, lang_text), source, 58)
@@ -2052,6 +2170,29 @@ fn filtered_streams_at(
             .map(|(s, msg, sev)| (s.start, s.end, sev, msg))
             .collect();
     ((rust_tokens, rust_offside), (fcs_tokens, fcs_offside))
+}
+
+/// The byte offset of our token where our lex-filter stream for `source`
+/// first differs from FCS's at the default language version (the end of the
+/// source past our last token), or `None` when the streams agree.
+pub fn filtered_stream_divergence_start(source: &str) -> Option<usize> {
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create temp .fs file");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let ((rust_tokens, _), (fcs_tokens, _)) = filtered_streams_at(
+        tmp.path(),
+        source,
+        LanguageVersion::DEFAULT,
+        &LanguageVersion::DEFAULT.to_string(),
+    );
+    if rust_tokens == fcs_tokens {
+        return None;
+    }
+    let at = rust_tokens
+        .iter()
+        .zip(&fcs_tokens)
+        .position(|(r, f)| r != f)
+        .unwrap_or(rust_tokens.len().min(fcs_tokens.len()));
+    Some(rust_tokens.get(at).map_or(source.len(), |t| t.start))
 }
 
 /// How our lex-filter's output at [`LanguageVersion::DEFAULT`] first differs

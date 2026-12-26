@@ -70,6 +70,7 @@ crates/cst/tests/all/facade_properties/mod.rs	pending	3
 crates/cst/tests/all/fcs_divergence.rs	pending	3
 crates/cst/tests/all/fcs_record_stack_bound.rs	pending	3
 crates/cst/tests/all/filtered_table.rs	pending	3
+crates/cst/tests/all/fsyacc_terminal_pairs_grid.rs	not-applicable	its domain is closed and swept whole: one text of each form of token the lexer tells apart (every token kind, each literal suffix and operator class that names a terminal, each interpolated-string part with and without a byte suffix, the unterminated and unknown tokens), in every ordered pair under each of four separators, with an operand glued after a sign, with no final line break, and glued after a type application, in one one-line `let`; it grades which terminal a token is beside its neighbour, so no hostile name, path, file state, environment or wire value reaches it, and hostile source text around the line, which changes no pair, is the lexer, lex-filter and parser harnesses' to grade
 crates/cst/tests/all/kind_name_totality.rs	pending	3
 crates/cst/tests/all/langversion_gate.rs	pending	3
 crates/cst/tests/all/layout_perturbation_sweep.rs	pending	3
