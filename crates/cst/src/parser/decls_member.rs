@@ -682,9 +682,7 @@ impl<'src> Parser<'src> {
                 let next = self.next_non_trivia_raw_at_pos_with_span().map(|(_, s)| s);
                 self.errors.push(ParseError {
                     message: "attributes on this member are a later phase-10.7 slice".to_string(),
-                    span: next
-                        .clone()
-                        .unwrap_or(self.source.len()..self.source.len()),
+                    span: next.clone().unwrap_or(self.source.len()..self.source.len()),
                 });
                 // `parse_attribute_lists` left `raw_pos` on the trivia after the
                 // final `>]`; drain it onto the carrier keyword so the deferred

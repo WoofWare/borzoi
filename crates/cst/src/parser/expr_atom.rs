@@ -37,6 +37,15 @@ enum BraceBody {
     Computation,
 }
 
+/// What [`Parser::parse_module_let`] found a module-level `let` to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ModuleLet {
+    /// `let x = e`: a flat `LET_DECL` (`SynModuleDecl.Let`).
+    Definition,
+    /// `let x = e in body`: an `EXPR_DECL` (`SynModuleDecl.Expr`).
+    Expression,
+}
+
 impl<'src> Parser<'src> {
     /// Parse one atomic expression — the level below tuple-formation —
     /// followed by any postfix tail ([`Self::parse_postfix_tail`]) — FCS's
@@ -1008,26 +1017,38 @@ impl<'src> Parser<'src> {
     /// [`Self::parse_let_or_use_expr`] (`close_binder_binding` +
     /// `parse_seq_block_body`), wrapped in `EXPR_DECL > LET_OR_USE_EXPR`.
     ///
+    /// With `attributes = Some(checkpoint)` the caller has emitted the `let`'s
+    /// leading `ATTRIBUTE_LIST`s after the checkpoint, and they become the first
+    /// children of the `LET_DECL`. They cannot decorate the expression form,
+    /// which the caller has ruled out ([`Self::module_let_is_inline_in_expr`]).
+    ///
+    /// `only_definition` is for a `let` straight after another definition, where
+    /// `moduleDefns` has no expression: this one takes no body, whatever follows.
+    ///
     /// Caller must have verified `peek()` is `Virtual::Let` or (at body top
-    /// level) a raw `Token::Let`/`Token::Use`. Returns whether the next
-    /// declaration may follow with no separator (see
-    /// [`Self::close_module_let_block`]).
-    pub(super) fn parse_module_let(&mut self) -> bool {
+    /// level) a raw `Token::Let`/`Token::Use`. Returns which of the two it was.
+    pub(super) fn parse_module_let(
+        &mut self,
+        attributes: Option<Checkpoint>,
+        only_definition: bool,
+    ) -> ModuleLet {
+        let takes_body = attributes.is_none() && !only_definition;
         let let_span = self
             .peek()
             .map(|(_, s)| s.clone())
             .expect("parse_module_let invoked without a peeked let token");
         // Leading trivia stays a sibling of the eventual decl node (mirror
         // `parse_module_decl` / `parse_let_decl_at`); take the checkpoint past
-        // it so the retroactive wrapper covers only the decl's own tokens.
+        // it so the retroactive wrapper covers only the decl's own tokens. After
+        // attributes the trivia is inside the decl.
         self.drain_raw_up_to(let_span.start);
-        let cp = self.builder.checkpoint();
+        let cp = attributes.unwrap_or_else(|| self.builder.checkpoint());
         let block_let = matches!(
             self.peek(),
             Some((Ok(FilteredToken::Virtual(Virtual::Let)), _))
         );
-        // Whether the group's last binding owns the close at the cursor, and
-        // whether the group parsed cleanly, decide whether the declaration
+        // Whether the group's last binding owns the close at the cursor, and, for
+        // a light `let`, whether the group parsed cleanly, decide whether the declaration
         // takes it (`close_module_let_block`).
         self.last_binding_owns_close = false;
         let errors_before = self.errors.len();
@@ -1071,22 +1092,20 @@ impl<'src> Parser<'src> {
                 Some((Ok(FilteredToken::Raw(Token::In)), _)) => true,
                 _ => false,
             });
-        // A layout `DeclEnd` (no `in`) directly followed by a real token, with
+        // A layout `DeclEnd` (no `in`) directly followed by an expression, with
         // no `Virtual::BlockSep` between: LexFilter inserts no separator before
         // an infix token at the enclosing block's column (`isInfix` in
         // `LexFilter.fs`'s `CtxtSeqBlock` rule), so `let x =⏎  a⏎+ b` reaches
         // the grammar as `hardwhiteLetBindings` followed by an expression, which
         // `declExpr` parses as the `let`'s body — `SynModuleDecl.Expr(LetOrUse(…,
-        // +b))`, with the operator in prefix position.
+        // +b))`, with the operator in prefix position. A light `let` there is the
+        // body too, not the next definition: FsYacc shifts `OLET`.
         let layout_body_idx = self.binding_terminator_index().filter(|&term_idx| {
-            explicit_in_terminator.is_none()
+            takes_body
+                && explicit_in_terminator.is_none()
                 && (self.filtered.tokens().kind_at(term_idx)
                     == Some(FilteredKind::Virtual(Virtual::DeclEnd)))
-                && matches!(
-                    self.filtered.tokens().get(term_idx + 1),
-                    Some((Ok(FilteredToken::Raw(_)), _))
-                )
-                && self.expr_start_at(term_idx + 1)
+                && self.let_body_starts_at(term_idx + 1)
         });
         if layout_body_idx.is_some() {
             self.close_binder_binding();
@@ -1095,7 +1114,7 @@ impl<'src> Parser<'src> {
             self.builder.start_node_at(cp, SyntaxKind::LET_OR_USE_EXPR);
             self.builder.finish_node(); // LET_OR_USE_EXPR
             self.builder.finish_node(); // EXPR_DECL
-            return false;
+            return ModuleLet::Expression;
         }
         if let Some(term_idx) = explicit_in_terminator {
             // The expression form (`let x = e in body`) is the only shape where
@@ -1113,8 +1132,8 @@ impl<'src> Parser<'src> {
             // like `let a = 0 in do ()` or `let a = 0 in ..3`. (Both terminator
             // shapes are a single filtered token, so the body — if any — is at
             // `term_idx + 1` either way.)
-            let body_follows = self.expr_start_at(term_idx + 1);
-            if body_follows {
+            let body_follows = self.let_body_starts_at(term_idx + 1);
+            if body_follows && takes_body {
                 // `let x = e in body` → SynModuleDecl.Expr(SynExpr.LetOrUse).
                 // Consume the RHS close + `in` (+ `DeclEnd`), parse the body, then
                 // wrap retroactively (mirrors `parse_let_or_use_expr`'s tail).
@@ -1125,7 +1144,19 @@ impl<'src> Parser<'src> {
                 self.builder.start_node_at(cp, SyntaxKind::LET_OR_USE_EXPR);
                 self.builder.finish_node(); // LET_OR_USE_EXPR
                 self.builder.finish_node(); // EXPR_DECL
-                return false;
+                return ModuleLet::Expression;
+            }
+            // A raw `let` has only the expression form (`defnBindings IN
+            // typedSequentialExpr`): an `in` with no body after it is an error.
+            // It is a light `let` alone whose `in` may end the definition, as its
+            // `ODECLEND`.
+            if let Some((Ok(FilteredToken::Raw(Token::In)), span)) =
+                self.filtered.tokens().get(term_idx)
+            {
+                self.errors.push(ParseError {
+                    message: "expected expression after `let … in`".to_string(),
+                    span,
+                });
             }
             // Decl-flat `let x = e in⏎ <sibling>`: a flat `SynModuleDecl.Let`.
             // Claim the swallowed `in` as a clean `IN_TOK` (+ the RHS-close
@@ -1135,40 +1166,44 @@ impl<'src> Parser<'src> {
             self.builder.start_node_at(cp, SyntaxKind::LET_DECL);
             self.builder.finish_node();
             self.close_binder_binding();
-            // A declaration straight after the `in` (`let x = 1 in exception
-            // E`) needs no separator: FCS shifts its keyword as the next one.
-            // An `extern`, or attribute lists before anything but a `let`,
-            // `type` or `module` (`in [<assembly: A>] ()`), is not one, so the
-            // loop decides.
-            return match self.peek() {
-                Some((Ok(FilteredToken::Raw(Token::Extern)), _)) => false,
-                Some((Ok(FilteredToken::Raw(Token::LBrackLess)), _)) => {
-                    let mut sig = self.significant_raw_from_cursor().peekable();
-                    while matches!(sig.peek(), Some(Token::LBrackLess)) {
-                        sig.next();
-                        // A targeted list (`[<assembly: A>]`) is a declaration
-                        // of its own, which the loop decides on.
-                        let head: Vec<_> = sig.by_ref().take(2).collect();
-                        if matches!(head.as_slice(), [Token::Ident(_), Token::Colon]) {
-                            return false;
-                        }
-                        if !matches!(head.as_slice(), [.., Token::GreaterRBrack]) {
-                            sig.by_ref().find(|t| matches!(t, Token::GreaterRBrack));
-                        }
-                    }
-                    matches!(
-                        sig.next(),
-                        Some(Token::Let | Token::Use | Token::Type | Token::Module)
-                    )
-                }
-                _ => self.at_module_decl_keyword(),
-            };
+            return ModuleLet::Definition;
         }
         // Plain `let x = e` (no explicit `in`) or a recovered RHS: a flat
         // `SynModuleDecl.Let`.
         self.builder.start_node_at(cp, SyntaxKind::LET_DECL);
         self.builder.finish_node();
-        clean && owns_block && self.close_module_let_block(block_let)
+        if owns_block && (clean || !block_let) {
+            self.close_module_let_block(block_let);
+        }
+        ModuleLet::Definition
+    }
+
+    /// Whether the body of a module-level `let` starts at filtered index `idx`,
+    /// just past the binding's terminator: an expression does, with two
+    /// exceptions. The `type` or `module` LexFilter swallows shows only as the
+    /// name after it, which would pass for one (`let x = 1 in type T = int`).
+    /// And a `let` that is not light, after an `ODECLEND`, is the next
+    /// definition (`LET` has a lower precedence than `decl_let` in `pars.fsy`,
+    /// so FsYacc ends this one).
+    fn let_body_starts_at(&self, idx: usize) -> bool {
+        let next_definition = matches!(
+            self.filtered.tokens().get(idx),
+            Some((Ok(FilteredToken::Raw(Token::Let | Token::Use)), _))
+        ) && self.filtered.tokens().kind_at(idx - 1)
+            == Some(FilteredKind::Virtual(Virtual::DeclEnd));
+        self.expr_start_at(idx) && !next_definition && !self.follows_swallowed_keyword(idx)
+    }
+
+    /// Whether a `type` or `module` keyword LexFilter swallowed stands right
+    /// before the filtered token at `idx`.
+    fn follows_swallowed_keyword(&self, idx: usize) -> bool {
+        let Some(span) = self.filtered.tokens().span_at(idx) else {
+            return false;
+        };
+        (0..self.raw_tokens.count_starting_before(span.start))
+            .rev()
+            .find(|&i| !self.raw_tokens.kind(i).is_trivia())
+            .is_some_and(|i| matches!(self.raw_tokens.token(i), Some(Token::Type | Token::Module)))
     }
 
     /// Whether the cursor is at a module-level declaration's keyword: one on
@@ -1184,10 +1219,10 @@ impl<'src> Parser<'src> {
         )
     }
 
-    /// Take a cleanly parsed module-level `let`'s RHS-close `BlockEnd`, the
-    /// block its last binding opened (FCS: a binding owns its `oblockend`), so
-    /// that the declaration loop never mistakes it for its body's close. The
-    /// loop tells the two apart by an `ODECLEND` following, which a raw `let`
+    /// Take a module-level `let`'s RHS-close `BlockEnd`, the block its last
+    /// binding opened (FCS: a binding owns its `oblockend`), so that the
+    /// declaration loop never mistakes it for its body's close. The loop tells
+    /// the two apart by an `ODECLEND` following, which a raw `let`
     /// has none of, and which the stream need not put directly after it.
     ///
     /// A block `let` then needs its `hardwhiteDefnBindingsTerminator`
@@ -1197,19 +1232,18 @@ impl<'src> Parser<'src> {
     /// mode discards tokens flat, with no block counting, through the first
     /// `ODECLEND`. Otherwise the `ODECLEND` stays the loop's.
     ///
-    /// After an error inside the binding the loop decides, as before: how
-    /// FCS's parser recovers depends on where its yacc error arises, which our
-    /// error list does not say. Each virtual is bumped as the loop bumps
+    /// After an error inside a block `let` the loop decides instead: how FCS's
+    /// parser recovers depends on where its yacc error arises, which our error
+    /// list does not say, and the `ODECLEND` still tells the loop whose block
+    /// end it is. A raw `let` (`[<A>] let w = )`) has nothing after it to tell
+    /// by, so this takes its block end whatever was inside. Each virtual is bumped as the loop bumps
     /// layout, after the trivia before it, so the tree is the loop's.
-    ///
-    /// Returns whether the token it stopped at is a declaration keyword that
-    /// FCS shifts as the next declaration with no separator before it.
-    fn close_module_let_block(&mut self, block_let: bool) -> bool {
+    fn close_module_let_block(&mut self, block_let: bool) {
         if !matches!(
             self.peek(),
             Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
         ) {
-            return false;
+            return;
         }
         self.bump_layout_virtual();
         if !block_let
@@ -1218,7 +1252,7 @@ impl<'src> Parser<'src> {
                 Some((Ok(FilteredToken::Virtual(Virtual::DeclEnd)), _)) | None
             )
         {
-            return false;
+            return;
         }
         if let Some((_, span)) = self.peek().cloned() {
             self.errors.push(ParseError {
@@ -1232,20 +1266,19 @@ impl<'src> Parser<'src> {
         // module-level declaration, so panic mode discards nothing: the loop
         // parses it.
         if self.at_module_decl_keyword() {
-            return true;
+            return;
         }
         while let Some((res, _)) = self.peek().cloned() {
             match res {
                 Ok(FilteredToken::Virtual(v)) => {
                     self.bump_layout_virtual();
                     if v == Virtual::DeclEnd {
-                        return false;
+                        return;
                     }
                 }
                 _ => self.bump_into(SyntaxKind::ERROR),
             }
         }
-        false
     }
 
     /// The filtered index of the final binding's terminator — the first token
@@ -1304,21 +1337,27 @@ impl<'src> Parser<'src> {
         let mut depth: i32 = 0;
         let mut saw_block = false;
         let mut i = self.filtered.pos() + 1;
-        while let Some((res, span)) = self.filtered.tokens().get(i) {
+        while let Some((res, _)) = self.filtered.tokens().get(i) {
             match res {
                 Ok(FilteredToken::Virtual(Virtual::BlockBegin)) => {
                     depth += 1;
                     saw_block = true;
                 }
                 Ok(FilteredToken::Virtual(Virtual::BlockEnd)) => depth -= 1,
+                // Past the RHS block with no terminator, a `let` is the next
+                // definition: the terminators after it are its own.
+                Ok(
+                    FilteredToken::Virtual(Virtual::Let)
+                    | FilteredToken::Raw(Token::Let | Token::Use),
+                ) if depth <= 0 && saw_block => return false,
                 // The binding's RHS block has closed (back to the `let`'s own
-                // level) and an explicit `in` terminator follows: the expression
-                // form iff a real body starts right after it.
-                Ok(FilteredToken::Virtual(Virtual::DeclEnd)) if depth <= 0 && saw_block => {
-                    return span.start < span.end && self.expr_start_at(i + 1);
-                }
-                Ok(FilteredToken::Raw(Token::In)) if depth <= 0 && saw_block => {
-                    return self.expr_start_at(i + 1);
+                // level) and its terminator follows: the expression form iff a real
+                // body starts right after it. That may be so with no `in` too (an
+                // infix operator's line, `let x =⏎  a⏎+ b`).
+                Ok(FilteredToken::Virtual(Virtual::DeclEnd) | FilteredToken::Raw(Token::In))
+                    if depth <= 0 && saw_block =>
+                {
+                    return self.let_body_starts_at(i + 1);
                 }
                 // A dedent to a sibling declaration (or end of input) with no
                 // intervening body — decl-flat, so the attribute attaches.

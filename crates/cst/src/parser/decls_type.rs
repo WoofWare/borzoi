@@ -1959,6 +1959,7 @@ impl<'src> Parser<'src> {
         // earlier span). So an empty block claims its `end` iff the opening
         // `OBLOCKBEGIN` coincides with this `OEND`; an offside `end` is left to the
         // caller's stray-token recovery, matching FCS's rejection.
+        let mut ended = false;
         if let Some((Ok(FilteredToken::Virtual(Virtual::End)), end_span)) = self.peek().cloned()
             && matches!(
                 self.next_non_trivia_raw_at_pos_with_span(),
@@ -1971,6 +1972,7 @@ impl<'src> Parser<'src> {
             self.emit_text(SyntaxKind::END_TOK, end_span);
             self.raw_pos += 1;
             self.filtered.advance();
+            ended = true;
         }
         if matches!(
             self.peek(),
@@ -1978,6 +1980,21 @@ impl<'src> Parser<'src> {
         ) {
             self.builder.token(SyntaxKind::ERROR, "");
             self.filtered.advance();
+            ended = true;
+        }
+        // `declEnd` is not optional after a type's or exception's members. A line
+        // right of the definition but left of its members closes the block and
+        // not the definition (`type T with⏎    member x.M = 1⏎ let y = 2`), and
+        // FCS's parser fails there.
+        if closed_block && empty_block_takes_end && !ended {
+            let span = self
+                .peek()
+                .map(|(_, s)| s.clone())
+                .unwrap_or_else(|| self.source.len()..self.source.len());
+            self.errors.push(ParseError {
+                message: "the members of this `with` end before the definition does".to_string(),
+                span,
+            });
         }
         closed_block
     }

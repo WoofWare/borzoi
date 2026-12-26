@@ -1440,15 +1440,15 @@ struct Parser<'src> {
     errors: Vec<ParseError>,
     /// Whether the binding [`Self::parse_binding_with_modifiers`] finished
     /// last owns the `OBLOCKEND` at the cursor: its RHS opened an offside
-    /// block after the `=` and closed it cleanly ([`Self::rhs_closed_cleanly`]).
-    /// A failed head, no block, or leftovers own none. A binding nested in
+    /// block after the `=` and that is its end ([`Self::rhs_at_own_end`]). A
+    /// failed head, no block, or an end inside a nested block own none. A binding nested in
     /// another's RHS finishes first, so after a `let` group this is its last
     /// binding's.
     last_binding_owns_close: bool,
     /// Whether the RHS [`Self::parse_let_equals_rhs`] parsed last opened a
-    /// block and its gatherer stopped exactly at that block's `BlockEnd`,
-    /// with nothing left for the recovery drain.
-    rhs_closed_cleanly: bool,
+    /// block and left the cursor at that block's own `BlockEnd`, the one that
+    /// balances its `BlockBegin`, whether or not it parsed everything between.
+    rhs_at_own_end: bool,
     /// How many of [`Self::errors`] report a construct FCS's grammar recovers
     /// in place ([`Self::push_in_place_recovery_error`]): an unfinished
     /// operator, a guardless `when`, a pattern path ending in a dot, an
