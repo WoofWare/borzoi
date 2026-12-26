@@ -291,6 +291,91 @@ const LAYOUT: &[&str] = &[
     ",",
 ];
 
+/// Whole phrases again, for the declaration grammar: each begins, carries or
+/// ends a declaration, or opens one of the brackets a `type` or `module`
+/// keyword closes.
+///
+/// Three things put the parser's two streams out of step here, and neither
+/// [`WIDE`] nor [`LAYOUT`] builds them. A `type` or `module` ends the blocks
+/// open around it, so an `OBLOCKEND` stands before a token that follows it
+/// directly in the source: that takes the keyword inside a bracket, as in
+/// inline IL. A line left of the file's first token leaves the lex filter with
+/// no context, and it then passes a `module` through instead of swallowing it:
+/// that takes an indented first line with a declaration on each. And an
+/// attribute list is followed by a carrier found by raw lookahead, so a layout
+/// token between them must be one that a declaration left open.
+const DECLS: &[&str] = &[
+    "module M\n",
+    "module N = ",
+    "module ",
+    "namespace N\n",
+    "namespace ",
+    "type T = ",
+    "type T ",
+    "type ",
+    "exception E ",
+    "exception ",
+    "extern int f(int x) ",
+    "extern ",
+    "open System ",
+    "open type ",
+    "open ",
+    "[<A>] ",
+    "[<A>]\n",
+    "[<assembly: A>] ",
+    "[<type: ",
+    "[<",
+    ">]",
+    "let x = ",
+    "let y = 2 ",
+    "do ",
+    "do () ",
+    "in ",
+    "and ",
+    "member _.M = ",
+    "member val P = 1 ",
+    "static ",
+    "abstract M : int ",
+    "val x : int ",
+    "inherit C() ",
+    "new() = ",
+    "interface I ",
+    "with ",
+    "begin ",
+    "struct ",
+    "class ",
+    "sig ",
+    "end ",
+    "private ",
+    "rec ",
+    "(# \"x\" ",
+    "(# \"x\" type (",
+    "#) ",
+    "#nowarn \"1\" ",
+    "(",
+    ")",
+    "{ ",
+    " }",
+    "{| ",
+    "|}",
+    "<@ ",
+    "@>",
+    "@>|}",
+    "| A ",
+    "= ",
+    ": ",
+    "-> ",
+    "int ",
+    "x ",
+    "1 ",
+    ";",
+    ";;",
+    "\n",
+    "\n  ",
+    "\n    ",
+    " ",
+];
+
 /// One failing input, keyed by *cause* rather than by spelling: a sweep that
 /// reported every source reaching one broken guard would print thousands of
 /// lines describing a single defect.
@@ -586,6 +671,33 @@ fn the_known_raw_claim_witnesses_parse() {
     assert_no_failures("known raw-claim witnesses", &census);
 }
 
+/// The shapes in which the declaration grammar met one token twice, or not at
+/// all: a `type` or `module` claimed off the raw stream where the lex filter
+/// passes it through, a carrier found past a layout virtual, or debris that
+/// took more than its share of a token the lex filter splits. Pinned by
+/// spelling, as above.
+#[test]
+fn the_known_declaration_witnesses_parse() {
+    let mut census = Census::default();
+    for src in [
+        // Inline IL: the `type` ends the blocks around it, so an `OBLOCKEND`
+        // became the type argument's `LPAREN_TOK`.
+        "let x = (# \"unbox.any !0\" type (",
+        // The attributes' carrier found past the `End` the first `exception`'s
+        // `with` left.
+        "module Module\n\nexception  with [<A>]\n\nexception B",
+        // A line left of the file's first token: no context is open there, and
+        // the lex filter passes the `module` through.
+        " [<AutoOpen>]\nmodule N = let y = 2\ndo ()",
+        "namespace  ;; X\n\nmodule Y =\n    begin end",
+        // The debris after the stray `do` ends inside the split `@>|}`.
+        "{| do a = <@ 3 @>|}",
+    ] {
+        probe(src, &mut census);
+    }
+    assert_no_failures("known declaration witnesses", &census);
+}
+
 /// The pieces of a unit-of-measure annotation: the atoms, the operators of
 /// `measureTypeExpr`, the brackets whose adjacency LexFilter marks, and the
 /// tokens that end LexFilter's `<`…`>` adjacency walk.
@@ -626,6 +738,14 @@ fn fresh_seed_random_sources_parse_without_panicking() {
 #[ignore = "fresh-seed sweep; run explicitly when touching the parser"]
 fn fresh_seed_random_layout_phrases_parse_without_panicking() {
     fresh_seed_walk("layout", LAYOUT);
+}
+
+/// A fresh-seed random walk over [`DECLS`]'s phrases, which build the
+/// declarations that [`LAYOUT`]'s expressions do not.
+#[test]
+#[ignore = "fresh-seed sweep; run explicitly when touching the parser"]
+fn fresh_seed_random_declaration_phrases_parse_without_panicking() {
+    fresh_seed_walk("declarations", DECLS);
 }
 
 /// Parse random concatenations of 3 to 12 pieces of `alphabet`.

@@ -259,8 +259,7 @@ impl<'src> Parser<'src> {
                 self.builder.start_node(SyntaxKind::TYPE_DEFN);
             }
         }
-        self.emit_text(SyntaxKind::TYPE_TOK, type_span.clone());
-        self.raw_pos += 1;
+        self.claim_swallowed_keyword(SyntaxKind::TYPE_TOK, type_span);
         let (mut prev_closed, offside_attr) = self.parse_sig_type_defn_name_and_body();
         self.builder.finish_node(); // TYPE_DEFN
 

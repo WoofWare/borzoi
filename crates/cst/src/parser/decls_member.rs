@@ -601,21 +601,23 @@ impl<'src> Parser<'src> {
                     )
                 )
             {
-                let span = self
-                    .next_non_trivia_raw_at_pos_with_span()
-                    .map(|(_, s)| s)
-                    .unwrap_or_else(|| self.source.len()..self.source.len());
+                let next = self.next_non_trivia_raw_at_pos_with_span().map(|(_, s)| s);
                 self.errors.push(ParseError {
                     message: "attributes on this member are a later phase-10.7 slice".to_string(),
-                    span: span.clone(),
+                    span: next
+                        .clone()
+                        .unwrap_or(self.source.len()..self.source.len()),
                 });
                 // `parse_attribute_lists` left `raw_pos` on the trivia after the
                 // final `>]`; drain it onto the carrier keyword so the deferred
                 // item parser sees a clean cursor (e.g. `parse_interface_member`
                 // asserts `raw_pos` is *at* its keyword). The `member`/`new` parsers
                 // drain leading trivia themselves, so this is only needed on the
-                // deferred path.
-                self.drain_raw_up_to(span.start);
+                // deferred path. With no token next (the end, or a lex error, which
+                // the filtered stream carries) there is no carrier to drain to.
+                if let Some(next) = next {
+                    self.drain_raw_up_to(next.start);
+                }
             }
             // A member/`let` has an offside `= <expr>` RHS block (leaving a
             // RHS-close `OBLOCKEND`); a `val` field has none.
@@ -2384,9 +2386,7 @@ impl<'src> Parser<'src> {
             _ => None,
         };
         if let Some(type_span) = swallowed_type_span {
-            self.drain_raw_up_to(type_span.start);
-            self.emit_text(SyntaxKind::TYPE_TOK, type_span.clone());
-            self.raw_pos += 1;
+            self.claim_swallowed_keyword(SyntaxKind::TYPE_TOK, type_span.clone());
             // FCS's `openDecl` target is `appTypeWithoutNull`
             // (`pars.fsy:1402`), NOT the full `typ`: top-level `->`, `*`, and
             // `| null` *terminate* the open target rather than extend it
