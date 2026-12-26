@@ -1751,9 +1751,10 @@ impl<'src> Parser<'src> {
         }
         // Curried argument patterns — the shared function-form sweep (which also
         // handles an adjacent paren arg `member this.M(x)` via the
-        // `HighPrecedenceParenApp` virtual). The raw lookahead stops at `=` (not
-        // an atomic-pat start) for an arg-less member.
-        let args = self.sweep_curried_arg_pats();
+        // `HighPrecedenceParenApp` virtual, and a glued list where the head
+        // ends after it). The raw lookahead stops at `=` (not an atomic-pat
+        // start) for an arg-less member.
+        let args = self.sweep_member_curried_arg_pats();
         self.builder.finish_node(); // LONG_IDENT_PAT
         MemberHead::named(has_typars || args > 0)
     }

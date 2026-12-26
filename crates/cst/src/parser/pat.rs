@@ -39,6 +39,22 @@ pub(super) enum DottedOpNameHead {
     ActivePat,
 }
 
+/// Whether `v` is one of the lex filter's adjacency markers before a pattern
+/// argument: `HIGH_PRECEDENCE_PAREN_APP` before a `(` glued to the token
+/// before it, or `HIGH_PRECEDENCE_BRACK_APP` before a `[` glued to an
+/// identifier. FCS's pattern grammar takes either after a head name
+/// (`atomicPatternLongIdent HIGH_PRECEDENCE_*_APP atomicPatsOrNamePatPairs`)
+/// and after an atomic argument, with the "Successive patterns" error
+/// (`atomicPattern HIGH_PRECEDENCE_*_APP atomicPatterns`, pars.fsy:3786-3833).
+/// The bracket marker only ever follows an identifier, so it never precedes
+/// `[|` and never follows a parenthesised argument.
+fn is_adjacent_app_marker(v: Virtual) -> bool {
+    matches!(
+        v,
+        Virtual::HighPrecedenceParenApp | Virtual::HighPrecedenceBrackApp
+    )
+}
+
 impl<'src> Parser<'src> {
     /// `pars.fsy:5006 headBindingPattern` — the LHS of a single
     /// `localBinding`. Returns `true` on success (a `NAMED_PAT`,
@@ -371,15 +387,16 @@ impl<'src> Parser<'src> {
         let is_function_form = !dotted_head
             && head_ident_end.is_some_and(|end| {
                 let after = self.next_non_trivia_filtered_after_pos();
-                // An atomic-pat-start *or* the `HighPrecedenceParenApp` virtual,
-                // which LexFilter inserts before an *adjacent* paren arg (`f(x)`,
-                // `f()`). The virtual is filtered-only, so the raw-after guard below
+                // An atomic-pat-start *or* an adjacency marker, which LexFilter
+                // inserts before an *adjacent* paren or list arg
+                // (`HighPrecedenceParenApp` for `f(x)`, `f()`;
+                // `HighPrecedenceBrackApp` for `f[x]`). The virtual is filtered-only, so the raw-after guard below
                 // still sees the `(` it precedes (a paren-pattern start) and gates
                 // promotion; a spaced `f (x)` has no virtual and matches the `Raw`
                 // arm directly.
                 let after_starts_pat = after.as_ref().is_some_and(|ft| {
                     matches!(ft, FilteredToken::Raw(t) if raw_starts_atomic_pat(t))
-                        || matches!(ft, FilteredToken::Virtual(Virtual::HighPrecedenceParenApp))
+                        || matches!(ft, FilteredToken::Virtual(v) if is_adjacent_app_marker(*v))
                 });
                 let raw_after = self.next_non_trivia_raw_after(end);
                 // A sign-folded arg (`let f -1 = …`) surfaces the folded literal in
@@ -450,23 +467,42 @@ impl<'src> Parser<'src> {
     /// raw-stream gate stops at `,` (a tuple boundary), a LexFilter-swallowed
     /// `)`, `=`, etc.
     ///
-    /// An *adjacent* parenthesised arg (`f(x)`, `this.M(x)`, `f()`) is preceded
-    /// by LexFilter's `HighPrecedenceParenApp` virtual (a spaced `f (x)` has
-    /// none); the raw gate sees the `(` past it, so we consume the virtual
-    /// zero-width before `try_emit_atomic_pat` so the paren pattern parses.
+    /// An *adjacent* parenthesised or list arg (`f(x)`, `this.M(x)`, `f()`,
+    /// `f[x]`) is preceded by one of LexFilter's adjacency markers,
+    /// `HighPrecedenceParenApp` before a `(` and `HighPrecedenceBrackApp`
+    /// before a `[` (a spaced `f (x)` / `f [x]` has none); the raw gate sees
+    /// the bracket past it, so we consume the virtual zero-width before
+    /// `try_emit_atomic_pat` so the pattern parses.
     ///
-    /// The HPA is only valid (silent) when it applies to the head *name*
-    /// (`f(x)`) or to a *paren* arg (the curried high-precedence chain
+    /// A marker is only valid (silent) when it applies to the head *name*
+    /// (`f(x)`, `f[x]`) or to a *paren* arg (the curried high-precedence chain
     /// `f(x)(y)` / `f (x)(y)`). After a non-paren atomic arg an adjacent paren
-    /// is two successive patterns — FCS reports "Successive patterns should be
-    /// separated by spaces or tupled" and recovers by parsing the paren anyway
-    /// (`f x(y)` → `[Named x; Paren y]`, with an error). We mirror that:
-    /// `prev_permits_hpa` starts `true` (the head name) and afterwards tracks
-    /// whether the last arg was a paren; an HPA where it is `false` records the
-    /// diagnostic but still parses the paren.
+    /// or list is two successive patterns — FCS reports "Successive patterns
+    /// should be separated by spaces or tupled" and recovers by parsing the
+    /// argument anyway (`f x(y)` → `[Named x; Paren y]`, `f x[b]` likewise,
+    /// with an error). We mirror that: `prev_permits_hpa` starts `true` (the
+    /// head name) and afterwards tracks whether the last arg was a paren; a
+    /// marker where it is `false` records the diagnostic but still parses the
+    /// argument. (The lex filter emits the bracket marker only after an
+    /// identifier, so it never follows a paren arg.)
     ///
-    /// Returns how many args it parsed.
+    /// Returns how many args it parsed: a glued list counts as one, as FCS's
+    /// accessor rules (FS1184, FS1185) count it.
     pub(super) fn sweep_curried_arg_pats(&mut self) -> usize {
+        self.sweep_curried_arg_pats_with(false)
+    }
+
+    /// [`Self::sweep_curried_arg_pats`] for a member head
+    /// (`member this.M[b] = …`). A glued list is taken as an argument only
+    /// where an `=`, a return type's `:` or an accessor `with` follows its
+    /// `]` ([`Self::glued_list_ends_member_head`]); elsewhere (`member
+    /// this.M[b]` cut short at the end of its line) the sweep stops at the
+    /// marker, and the head recovers as it does without one.
+    pub(super) fn sweep_member_curried_arg_pats(&mut self) -> usize {
+        self.sweep_curried_arg_pats_with(true)
+    }
+
+    fn sweep_curried_arg_pats_with(&mut self, member_head: bool) -> usize {
         let mut prev_permits_hpa = true;
         let mut args = 0;
         while self
@@ -475,11 +511,17 @@ impl<'src> Parser<'src> {
             .is_some_and(raw_starts_atomic_pat)
             || self.folded_signed_literal_at_cursor()
         {
-            // Skip the `HighPrecedenceParenApp` virtual of an adjacent paren arg
-            // so the cursor lands on the `(`.
-            if let Some((Ok(FilteredToken::Virtual(Virtual::HighPrecedenceParenApp)), span)) =
-                self.peek().cloned()
+            // Skip the adjacency marker of an adjacent paren or list arg so
+            // the cursor lands on the `(` or `[`.
+            if let Some((Ok(FilteredToken::Virtual(v)), span)) = self.peek().cloned()
+                && is_adjacent_app_marker(v)
             {
+                if member_head
+                    && v == Virtual::HighPrecedenceBrackApp
+                    && !self.glued_list_ends_member_head()
+                {
+                    break;
+                }
                 if !prev_permits_hpa {
                     self.errors.push(ParseError {
                         message: "Successive patterns should be separated by spaces or tupled"
@@ -503,6 +545,53 @@ impl<'src> Parser<'src> {
             args += 1;
         }
         args
+    }
+
+    /// With the cursor at the `HIGH_PRECEDENCE_BRACK_APP` before a glued `[`,
+    /// whether the token after the list's matching `]` is an `=`, a `:` or a
+    /// `with`, which end a member head. Scans the raw stream from the `[`
+    /// to its `]`, so each glued list of a member head is read once more;
+    /// a lex error, the end of input or a mismatched closer answers `false`.
+    fn glued_list_ends_member_head(&self) -> bool {
+        let mut depth = 0usize;
+        for i in self.raw_pos..self.raw_tokens.len() {
+            if self.raw_tokens.span(i).start < self.raw_consumed_end
+                || self.raw_tokens.kind(i).is_trivia()
+            {
+                continue;
+            }
+            let Some(token) = self.raw_tokens.token(i) else {
+                return false;
+            };
+            match token {
+                Token::LBrack
+                | Token::LBrackBar
+                | Token::LParen
+                | Token::LBrace
+                | Token::LBraceBar => depth += 1,
+                Token::RBrack
+                | Token::BarRBrack
+                | Token::RParen
+                | Token::RBrace
+                | Token::BarRBrace => {
+                    let Some(rest) = depth.checked_sub(1) else {
+                        return false;
+                    };
+                    depth = rest;
+                    if depth == 0 {
+                        let span = self.raw_tokens.span(i);
+                        return token == Token::RBrack
+                            && matches!(
+                                self.next_non_trivia_raw_after(span.end),
+                                Some(Token::Equals | Token::Colon | Token::With)
+                            );
+                    }
+                }
+                _ if depth == 0 => return false,
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Emit an active-pattern name binding head when the cursor is at one,

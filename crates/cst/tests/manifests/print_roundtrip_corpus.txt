@@ -4821,7 +4821,7 @@ tests/fsharp/core/queriesLeafExpressionConvert/test.fsx	kept=125 dropped=535
 tests/fsharp/core/queriesNullableOperators/test.fsx	kept=33 dropped=175
 tests/fsharp/core/queriesOverIEnumerable/test.fsx	kept=197 dropped=37
 tests/fsharp/core/queriesOverIQueryable/test.fsx	kept=488 dropped=84
-tests/fsharp/core/quotes/test.fsx	parse errors
+tests/fsharp/core/quotes/test.fsx	kept=314 dropped=583
 tests/fsharp/core/quotesDebugInfo/test.fsx	kept=18 dropped=20
 tests/fsharp/core/quotesInMultipleModules/module1.fsx	kept=1 dropped=2
 tests/fsharp/core/quotesInMultipleModules/module2.fsx	kept=13 dropped=1

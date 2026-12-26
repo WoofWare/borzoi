@@ -1,0 +1,19 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_glued_brack_pat_grid::glued_brack_pattern_recovery
+type T() =⏎    member this.M[|b|] | do | loses Expr `do ()`
+type T() =⏎    member this.M[|b|] | first | loses Let `let after = 2`
+type T() =⏎    member this.M[|b|] | let | loses Let `let after = 2`
+type T() =⏎    member this.M[|b|] | semi | loses Let `let after = 2`
+type T() =⏎    member this.P[|b|] | do | loses Expr `do ()`
+type T() =⏎    member this.P[|b|] | first | loses Let `let after = 2`
+type T() =⏎    member this.P[|b|] | let | loses Let `let after = 2`
+type T() =⏎    member this.P[|b|] | semi | loses Let `let after = 2`
+type T() =⏎    static member M[|b|] | do | loses Expr `do ()`
+type T() =⏎    static member M[|b|] | first | loses Let `let after = 2`
+type T() =⏎    static member M[|b|] | let | loses Let `let after = 2`
+type T() =⏎    static member M[|b|] | semi | loses Let `let after = 2`
+type T() =⏎    static member P[|b|] | do | loses Expr `do ()`
+type T() =⏎    static member P[|b|] | first | loses Let `let after = 2`
+type T() =⏎    static member P[|b|] | let | loses Let `let after = 2`
+type T() =⏎    static member P[|b|] | semi | loses Let `let after = 2`
