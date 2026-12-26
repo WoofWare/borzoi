@@ -1,5 +1,4 @@
-//! Conversion of a Target Framework Moniker's long form to its short form,
-//! and the platform split of a short form.
+//! Conversion of a Target Framework Moniker's long form to its short form.
 //!
 //! `project.assets.json` carries the *long* form in
 //! `targets[<consumer>][<lib>].framework` (e.g. `.NETStandard,Version=v2.0`),
@@ -38,50 +37,9 @@ pub fn short_framework_name(moniker: &str) -> Option<String> {
     (NuGetFramework::parse(&short).ok()? == framework).then_some(short)
 }
 
-/// Split a short-form TFM into its base and optional platform suffix.
-///
-/// The suffix is everything after the *first* hyphen: NuGet's TFM
-/// grammar is `<base>(-<platform>[<version>])?`, so further hyphens in
-/// the tail belong to the platform name (e.g. an OS+version pair) and
-/// stay together. Examples:
-///
-/// - `net8.0-windows7.0` → (`net8.0`, Some(`windows7.0`))
-/// - `net8.0` → (`net8.0`, None)
-/// - `netstandard2.0` → (`netstandard2.0`, None)
-///
-/// Lossless: joining the two halves with `-` reconstructs the input.
-/// Inputs without a hyphen (the common case) round-trip as `(input, None)`.
-pub fn split_platform(short_tfm: &str) -> (&str, Option<&str>) {
-    match short_tfm.split_once('-') {
-        Some((base, plat)) => (base, Some(plat)),
-        None => (short_tfm, None),
-    }
-}
-
-/// Extract the platform-name portion of a platform suffix: the leading
-/// run of ASCII alphabetics before any digit or other character. The
-/// remainder is the platform's version, which NuGet's compatibility
-/// rules treat as orderable within a platform family.
-///
-/// - `windows` → `windows`
-/// - `windows7.0` → `windows`
-/// - `windows10.0.19041.0` → `windows`
-/// - `android` → `android`
-///
-/// Same-family comparison is enough for the consumer-side gating in
-/// `pick_producer_tfm`: callers that need to *order* versions must do
-/// their own parsing.
-pub fn platform_family(suffix: &str) -> &str {
-    let end = suffix
-        .find(|c: char| !c.is_ascii_alphabetic())
-        .unwrap_or(suffix.len());
-    &suffix[..end]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proptest::prelude::*;
 
     #[test]
     fn a_name_with_no_comma_is_returned_unchanged() {
@@ -169,71 +127,6 @@ mod tests {
                     }
                 }
             }
-        }
-    }
-
-    #[test]
-    fn split_platform_no_suffix() {
-        assert_eq!(split_platform("net8.0"), ("net8.0", None));
-        assert_eq!(split_platform("netstandard2.0"), ("netstandard2.0", None));
-        assert_eq!(split_platform("netcoreapp3.1"), ("netcoreapp3.1", None));
-        assert_eq!(split_platform("net472"), ("net472", None));
-        assert_eq!(split_platform(""), ("", None));
-    }
-
-    #[test]
-    fn split_platform_with_suffix() {
-        assert_eq!(
-            split_platform("net8.0-windows"),
-            ("net8.0", Some("windows"))
-        );
-        assert_eq!(
-            split_platform("net8.0-windows7.0"),
-            ("net8.0", Some("windows7.0"))
-        );
-        assert_eq!(
-            split_platform("net8.0-android"),
-            ("net8.0", Some("android"))
-        );
-        // Only the *first* hyphen splits — RIDs and OS versions all live
-        // in the suffix as a single opaque tail. That matches NuGet's
-        // moniker grammar: `<base>(-<platform>[<version>])?`.
-        assert_eq!(
-            split_platform("net8.0-windows-extra"),
-            ("net8.0", Some("windows-extra"))
-        );
-    }
-
-    #[test]
-    fn platform_family_extracts_alpha_prefix() {
-        assert_eq!(platform_family("windows"), "windows");
-        assert_eq!(platform_family("windows7.0"), "windows");
-        assert_eq!(platform_family("windows10.0.19041.0"), "windows");
-        assert_eq!(platform_family("android"), "android");
-        assert_eq!(platform_family("ios13.0"), "ios");
-        assert_eq!(platform_family(""), "");
-        // Leading non-alpha: empty family. Defensive — real NuGet
-        // suffixes start with a platform name, but the helper is
-        // total over arbitrary strings.
-        assert_eq!(platform_family("7.0"), "");
-    }
-
-    proptest! {
-        // Joining the base with the suffix (via `-`) must reproduce the
-        // input exactly. Catches any future cleverness that strips or
-        // normalises components of the suffix.
-        #[test]
-        fn split_platform_roundtrips(
-            base in "[a-z]+[0-9]+\\.[0-9]+",
-            suffix in proptest::option::of("[a-z]+[0-9.]*")
-        ) {
-            let s = match &suffix {
-                Some(p) => format!("{base}-{p}"),
-                None => base.clone(),
-            };
-            let (got_base, got_suffix) = split_platform(&s);
-            prop_assert_eq!(got_base, &base);
-            prop_assert_eq!(got_suffix, suffix.as_deref());
         }
     }
 }

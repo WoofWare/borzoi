@@ -9,13 +9,11 @@ use borzoi_msbuild::observed::{self as msbuild_observed, Failure, Observer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-pub use closure::transitive_project_tfms;
+pub use closure::{DeclaredFramework, ProjectFrameworks, transitive_project_tfms};
 pub use enumerate::{Reference, enumerate_one, enumerate_one_for_tfm};
 pub use error::ProjectAssetsError;
 pub use framework::resolve_framework;
 pub use raw::{RawAssets, RawLibrary, RawProject, RawProjectFramework, RawTargetEntry};
-
-use crate::project_assets::enumerate::lookup_target_for_tfm;
 
 /// The result of recursively resolving a project's compile-time references.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -302,81 +300,32 @@ fn resolve_assemblies_impl(
 }
 
 /// Build the closure-wide TFM map from on-disk `project.assets.json`
-/// files alone. Disk-side counterpart to [`transitive_project_tfms`]:
+/// files alone: [`transitive_project_tfms`] over the top's assets file, each
+/// other project's read from `obj/project.assets.json` beside it as the walk
+/// reaches it ([`closure::ProjectFrameworks::of`]; a project whose file does
+/// not read is left out of the map, as is every project it alone leads to).
 ///
-/// 1. Read `obj/project.assets.json` next to `top_csproj_path`.
-/// 2. For every project-kind target entry, look the producer csproj up
-///    via `msbuildProject` (preferred) or `path`, then read *that*
-///    producer's own assets file to extract the keys of
-///    `project.frameworks` — the producer's declared TFM list.
-/// 3. Hand the resulting `producer_declared_tfms` map to
-///    [`transitive_project_tfms`] for the actual resolution (including
-///    Phase 2b platform-suffix recovery).
-///
-/// The returned map keys every closure node — the top csproj included —
-/// to the short-form TFM NuGet selected for it. NuGet's restore already
-/// flattens `<ProjectReference>` transitively into the consumer's
-/// `targets`, so a one-level loop here covers an arbitrarily deep
-/// chain.
-///
-/// Path keys are built as `top_csproj_path.parent().join(rel)` and are
-/// *not* canonicalised. This matches the keying convention of
-/// [`transitive_project_tfms`], so a caller can use either function and
-/// get path-equal keys for the same producers.
+/// The map keys the top under `consumer_tfm` and each other project, by its
+/// path with `.` and `..` resolved by their text, under the alias of the
+/// build of it that is decided; the caller canonicalises.
 ///
 /// # Errors
 ///
-/// - [`ProjectAssetsError::Io`] / [`ProjectAssetsError::Json`] if any
-///   assets file is unreadable or malformed. The path on the error is
-///   the offending file (top *or* producer), so the caller can tell
-///   which `dotnet restore` to re-run.
-/// - Plus every variant [`transitive_project_tfms`] can surface,
-///   verbatim (e.g. [`ProjectAssetsError::RestoreMismatch`] when a
-///   producer's declared TFMs have drifted from what restore recorded).
+/// - [`ProjectAssetsError::Io`] / [`ProjectAssetsError::Json`] if the top's
+///   assets file is unreadable or malformed.
+/// - Every variant [`transitive_project_tfms`] can surface, verbatim.
 pub fn resolve_transitive_project_tfms(
     top_csproj_path: &Path,
     consumer_tfm: &str,
     observer: &Observer,
 ) -> Result<BTreeMap<PathBuf, String>, ProjectAssetsError> {
     let top_assets = read_raw_assets(&assets_path_for(top_csproj_path), observer)?;
-    let target = lookup_target_for_tfm(&top_assets, consumer_tfm)?;
-    let top_dir = top_csproj_path
-        .parent()
-        .expect("top csproj path has a parent directory");
-
-    let mut declared: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
-    for (name_version, entry) in target {
-        if entry.kind != "project" {
-            continue;
-        }
-        let library = top_assets.libraries.get(name_version).ok_or_else(|| {
-            ProjectAssetsError::LibraryEntryMissing {
-                name_version: name_version.clone(),
-            }
-        })?;
-        // Same precedence as `transitive_project_tfms`: `msbuildProject`
-        // preserves on-disk casing on case-sensitive filesystems where
-        // NuGet's lowercased `path` would canonicalise to a missing file.
-        let rel = library
-            .msbuild_project
-            .as_deref()
-            .or(library.path.as_deref())
-            .ok_or_else(|| ProjectAssetsError::ProjectRefMissingPath {
-                name_version: name_version.clone(),
-            })?;
-        let producer_csproj = top_dir.join(rel);
-        // Two `name_version`s can point to the same csproj if NuGet
-        // recorded it under multiple ids (rare but legal). Reading the
-        // producer's assets twice would be wasteful and the second pass
-        // would just overwrite identical data; skip.
-        if declared.contains_key(&producer_csproj) {
-            continue;
-        }
-        let producer_assets = read_raw_assets(&assets_path_for(&producer_csproj), observer)?;
-        let tfms: Vec<String> = producer_assets.project.frameworks.keys().cloned().collect();
-        declared.insert(producer_csproj, tfms);
-    }
-    transitive_project_tfms(&top_assets, consumer_tfm, top_csproj_path, &declared)
+    transitive_project_tfms(&top_assets, consumer_tfm, top_csproj_path, &mut |project| {
+        let dir = project.parent()?;
+        read_raw_assets(&assets_path_for(project), observer)
+            .ok()
+            .map(|assets| ProjectFrameworks::of(&assets, dir))
+    })
 }
 
 fn assets_path_for(csproj_path: &Path) -> PathBuf {
@@ -1311,8 +1260,8 @@ mod tests {
         .expect("resolve A→B closure");
         // Path keys mirror `transitive_project_tfms`: top is the exact
         // path the caller passed in (no canonicalisation), producer is
-        // `<top_dir>/<rel>`.
-        let expected_b = proj_a.parent().unwrap().join("../B/B.fsproj");
+        // `<top_dir>/<rel>` with `..` resolved by its text.
+        let expected_b = root.join("B/B.fsproj");
         assert_eq!(
             map,
             BTreeMap::from([
@@ -1375,8 +1324,8 @@ mod tests {
             &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve A→B→C closure");
-        let expected_b = proj_a.parent().unwrap().join("../B/B.fsproj");
-        let expected_c = proj_a.parent().unwrap().join("../C/C.fsproj");
+        let expected_b = root.join("B/B.fsproj");
+        let expected_c = root.join("C/C.fsproj");
         assert_eq!(
             map,
             BTreeMap::from([
@@ -1391,7 +1340,7 @@ mod tests {
     /// declares `[net8.0, net6.0]` and NuGet picked `net8.0` for the
     /// consumer (recorded in A's assets file as the producer's
     /// `framework`). The helper consults B's own assets to learn the
-    /// declared TFMs and the Phase 2b picker reproduces NuGet's choice.
+    /// builds, and NuGet's choice between them is reproduced.
     #[test]
     fn resolve_transitive_project_tfms_picks_producer_tfm_from_disk() {
         let tmp = TempDir::new().unwrap();
@@ -1430,7 +1379,7 @@ mod tests {
             &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve A→B (multi-TFM B) closure");
-        let expected_b = proj_a.parent().unwrap().join("../B/B.fsproj");
+        let expected_b = root.join("B/B.fsproj");
         assert_eq!(
             map,
             BTreeMap::from([
@@ -1441,22 +1390,20 @@ mod tests {
     }
 
     /// Producer wasn't restored: its `obj/project.assets.json` is
-    /// missing on disk. Surface that as the standard `Io` error keyed
-    /// on the *producer's* assets path so the caller can tell which
-    /// `dotnet restore` to run, not the top one.
+    /// missing on disk, so which of its builds the top references is not
+    /// known. It is left out of the map, which the sidecar refuses a
+    /// closure for, and the top stays.
     #[test]
-    fn resolve_transitive_project_tfms_missing_producer_assets_is_io_error() {
+    fn resolve_transitive_project_tfms_leaves_out_a_producer_with_no_assets() {
         let tmp = TempDir::new().unwrap();
         let root = tmp.path();
         let pkgs = root.join("pkgs");
         fs::create_dir_all(&pkgs).unwrap();
-
         let proj_a = root.join("A/A.fsproj");
         let proj_b = root.join("B/B.fsproj");
         touch(&proj_a);
         touch(&proj_b);
         // No B/obj/project.assets.json — B has never been restored.
-
         write_assets(
             &root.join("A/obj/project.assets.json"),
             "net10.0",
@@ -1465,22 +1412,13 @@ mod tests {
             &["../B/B.fsproj"],
             None,
         );
-
-        match resolve_transitive_project_tfms(
+        let map = resolve_transitive_project_tfms(
             &proj_a,
             "net10.0",
             &Unobserved::Harness.msbuild_observer(),
-        ) {
-            Err(ProjectAssetsError::Io { path, source }) => {
-                let expected = root.join("A/../B/obj/project.assets.json");
-                assert_eq!(
-                    path, expected,
-                    "Io error path must point at the missing producer assets file, not the top one"
-                );
-                assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
-            }
-            other => panic!("expected Io NotFound on producer assets, got {other:?}"),
-        }
+        )
+        .expect("the top's file reads");
+        assert_eq!(map, BTreeMap::from([(proj_a, "net10.0".to_string())]));
     }
 
     /// Top assets file is missing entirely. Same shape as the
@@ -1509,33 +1447,16 @@ mod tests {
     /// Multi-hop platform-suffix mix: A on `net8.0-windows` references
     /// a bare-only B, which itself references a multi-TFM C declaring
     /// `[net8.0, net8.0-windows]`. NuGet flattens A→B→C into A's target
-    /// list and records *only the base* `.NETCoreApp,Version=v8.0` in
-    /// each `framework` field (per Phase 2b's documented invariant —
-    /// confirmed empirically with `dotnet restore` against this exact
-    /// shape).
-    ///
-    /// A pre-merge codex review (sidecar-callers-derive-project-tfms,
-    /// 2026-05-27) worried this would resolve C to `net8.0-windows`
-    /// instead of `net8.0`, on the theory that the immediate parent B
-    /// is bare and C should inherit B's choice. An empirical experiment
-    /// (set up A→B→C exactly as here, ran `dotnet build`) showed
-    /// otherwise: MSBuild builds C *twice* (once as `net8.0` for B,
-    /// once as `net8.0-windows` for A's direct view via the flattened
-    /// ref), and csc compiles A with `/reference` pointing at the
-    /// `net8.0-windows/ref/C.dll`. So `net8.0-windows` *is* the right
-    /// answer for the root consumer's compile-time view of C, and the
-    /// current `pick_producer_tfm` semantics — thread the root TFM
-    /// into every entry of the flat target list — match MSBuild's
-    /// actual behaviour.
-    ///
-    /// The sidecar's one-DLL-per-project emit model can't faithfully
-    /// represent C-built-under-two-TFMs; resolving A's view to the
-    /// windows variant is the right single-emit answer for this
-    /// closure. This test pins that behaviour and the experimental
-    /// reasoning behind it so a future refactor doesn't quietly flip
-    /// the result.
+    /// list, and the SDK makes C a reference of A's build too
+    /// (`IncludeTransitiveProjectReferences`). An experiment (this shape,
+    /// `dotnet build`) showed MSBuild builds C *twice*: as `net8.0` for B,
+    /// and as `net8.0-windows` for A, whose compiler is handed the
+    /// `net8.0-windows` build. The sidecar emits one build of each project,
+    /// which cannot stand for both, so C is left out of the map: the
+    /// builds that reference it choose it apart. B, which only A
+    /// references, is named.
     #[test]
-    fn resolve_transitive_project_tfms_multi_hop_suffix_mix_threads_root_tfm() {
+    fn resolve_transitive_project_tfms_multi_hop_suffix_mix_leaves_out_a_project_built_twice() {
         let tmp = TempDir::new().unwrap();
         let root = tmp.path();
         let pkgs = root.join("pkgs");
@@ -1578,11 +1499,14 @@ mod tests {
         });
         fs::write(&a_assets, serde_json::to_string_pretty(&a_doc).unwrap()).unwrap();
 
-        // B is bare-only. C declares both TFMs.
-        write_multi_tfm_producer_assets(
+        // B is bare-only and references C. C declares both TFMs.
+        write_assets(
             &root.join("B/obj/project.assets.json"),
-            &["net8.0"],
+            "net8.0",
             &pkgs,
+            &[],
+            &["../C/C.fsproj"],
+            None,
         );
         write_multi_tfm_producer_assets(
             &root.join("C/obj/project.assets.json"),
@@ -1596,19 +1520,15 @@ mod tests {
             &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve A→B→C closure with platform-suffix mix");
-        let expected_b = proj_a.parent().unwrap().join("../B/B.fsproj");
-        let expected_c = proj_a.parent().unwrap().join("../C/C.fsproj");
+        let expected_b = root.join("B/B.fsproj");
         assert_eq!(
             map,
             BTreeMap::from([
                 (proj_a, "net8.0-windows".to_string()),
                 (expected_b, "net8.0".to_string()),
-                (expected_c, "net8.0-windows".to_string()),
             ]),
-            "A's compile-time view of C goes through the flattened ref \
-             at A's TFM; csc gets `net8.0-windows/ref/C.dll`. The \
-             single-emit model picks that variant. See the docstring \
-             for the empirical justification.",
+            "C is built twice, as `net8.0` for B and as `net8.0-windows` for A; \
+             one emit cannot stand for both. See the docstring.",
         );
     }
 

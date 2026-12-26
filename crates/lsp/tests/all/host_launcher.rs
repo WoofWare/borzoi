@@ -120,7 +120,7 @@ fn write(path: &Path, text: &str) {
 
 /// The two projects under `root`, neither naming an SDK: one with nothing
 /// restored, so its env runs the on-demand restore, and one restored, with a
-/// reference to a C# project, so its env asks the sidecar.
+/// reference to a C# project, restored too, so its env asks the sidecar.
 fn projects(root: &Path) -> (PathBuf, PathBuf) {
     let unrestored = root.join("work/unrestored/App.fsproj");
     write(&unrestored, "<Project />");
@@ -153,6 +153,19 @@ fn projects(root: &Path) -> (PathBuf, PathBuf) {
     write(
         &referencing.with_file_name("obj/project.assets.json"),
         &assets.to_string(),
+    );
+    // The C# project is restored too, so which of its builds the
+    // referencing project's build references is decided.
+    let lib_assets = serde_json::json!({
+        "version": 3,
+        "targets": { "net10.0": {} },
+        "libraries": {},
+        "packageFolders": { packages.to_str().unwrap(): {} },
+        "project": { "frameworks": { "net10.0": {} } },
+    });
+    write(
+        &root.join("work/Lib/obj/project.assets.json"),
+        &lib_assets.to_string(),
     );
     (unrestored, referencing)
 }

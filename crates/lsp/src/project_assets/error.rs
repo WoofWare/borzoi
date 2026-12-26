@@ -54,26 +54,11 @@ pub enum ProjectAssetsError {
         name_version: String,
         framework: String,
     },
-    /// Phase 2b platform-suffix recovery surfaced a mismatch: the
-    /// producer's declared TFMs (its own `project.frameworks` keys) do
-    /// not include one whose base matches the producer TFM NuGet recorded
-    /// in the consumer's assets file — or multiple match but none has
-    /// the same platform suffix as the consumer. Either the producer's
-    /// `<TargetFrameworks>` was edited since `dotnet restore` last ran,
-    /// or the consumer's assets file was hand-edited. Re-run restore.
-    RestoreMismatch {
-        producer_path: PathBuf,
-        consumer_tfm: String,
-        base_producer_tfm: String,
-        producer_declared: Vec<String>,
-    },
-    /// Caller passed a producer-declared-TFMs map to
-    /// `transitive_project_tfms` that omits an entry for a closure node.
-    /// Programming error: callers must supply declared TFMs for every
-    /// producer csproj in the closure (Phase 3 wiring loads them
-    /// transitively from `obj/project.assets.json` on disk).
-    ProducerAssetsNotProvided {
-        producer_path: PathBuf,
+    /// The closure walk was asked for a build of its top project that the
+    /// top's assets file records under no `project.frameworks` entry, so
+    /// the framework it really targets is not known.
+    ConsumerFrameworkMissing {
+        tfm: String,
     },
 }
 
@@ -158,24 +143,10 @@ impl fmt::Display for ProjectAssetsError {
                     "project reference {name_version} has no `framework` field in its target entry (was it restored?)"
                 )
             }
-            ProjectAssetsError::RestoreMismatch {
-                producer_path,
-                consumer_tfm,
-                base_producer_tfm,
-                producer_declared,
-            } => {
+            ProjectAssetsError::ConsumerFrameworkMissing { tfm } => {
                 write!(
                     f,
-                    "producer {} declares [{}] but consumer (TFM {consumer_tfm}) recorded base producer TFM {base_producer_tfm}; re-run `dotnet restore`",
-                    producer_path.display(),
-                    producer_declared.join(", "),
-                )
-            }
-            ProjectAssetsError::ProducerAssetsNotProvided { producer_path } => {
-                write!(
-                    f,
-                    "no declared-TFMs entry provided for producer {}",
-                    producer_path.display()
+                    "the assets file records no framework entry for the build `{tfm}`"
                 )
             }
         }
