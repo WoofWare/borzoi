@@ -18,8 +18,12 @@
 //! each with its issue. They must still diverge, so the predicate cannot outlive
 //! the defect it records.
 
-use crate::common::assert_parse_verdicts_match;
+use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
+use crate::common::{assert_parse_verdicts_match, fcs_ast_batch, fcs_parse_had_errors};
+use borzoi_cst::parser::parse;
 use borzoi_oracle_harness::panic_silence::{catch_unwind_silent, take_silenced_panic};
+use std::io::Write;
+use tempfile::NamedTempFile;
 
 /// The shape of a representation, as far as [`known`] needs to tell them apart.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -167,14 +171,8 @@ fn known(cell: &Cell) -> Option<&'static str> {
         (Item::Let, Equal) if matches!(cell.shape, Shape::LoneCase | Shape::InlineIl) => {
             Some("#647")
         }
-        // An item indented deeper than (or on the line of) an object model's
-        // last member, before a module-level declaration. On its line a `do`
-        // agrees.
-        (Item::Member | Item::Override, Greater)
-            if cell.trailer && cell.shape == Shape::ObjectModel =>
-        {
-            Some("#647")
-        }
+        // A `do` indented deeper than an object model's last member, before a
+        // module-level declaration.
         (Item::Do, Greater)
             if cell.trailer && cell.shape == Shape::ObjectModel && !cell.same_line =>
         {
@@ -292,4 +290,97 @@ fn bare_members_after_every_representation() {
         accepted > 0 && accepted < total,
         "{accepted} of {total} cells accepted: the grid has degenerated"
     );
+}
+
+/// Members with a right-hand side.
+const RHS_MEMBERS: &[&str] = &[
+    "member _.M = 1",
+    "member _.M() = 1",
+    "static member S = 1",
+    "override _.ToString() = \"\"",
+    "member val P = 1",
+    "member val P = 1 with get, set",
+];
+
+/// Where members stand: a type's body, and the `with` of each definition that
+/// takes one.
+const CARRIERS: &[&str] = &[
+    "type T(a: int) =\n    ",
+    "type T with ",
+    "type T with\n    ",
+    "type T = { A: int } with ",
+    "exception E with ",
+];
+
+/// Two members with no line of the second's own between them: on one line, with
+/// or without a `;`, or the second on a line indented past the first. The lex
+/// filter opens a block for the first's right-hand side and none for the
+/// second's, so the `OBLOCKEND` after the second is its carrier's: taking it for
+/// the member's own would put what follows in the wrong place. A module-level
+/// declaration after the two pins that.
+#[test]
+fn a_second_member_with_no_line_of_its_own() {
+    let mut total = 0;
+    let mut accepted = 0;
+    let mut failures = Vec::new();
+    for carrier in CARRIERS {
+        for first in RHS_MEMBERS {
+            for second in RHS_MEMBERS.iter().chain(&["member _.G with get () = 1"]) {
+                for between in ["; ", " ", "\n        "] {
+                    for trailer in ["", "\nlet z = 0"] {
+                        let source = format!("{carrier}{first}{between}{second}{trailer}\n");
+                        total += 1;
+                        match catch_unwind_silent(|| assert_parse_verdicts_match(&source)) {
+                            Ok(verdict) => accepted += usize::from(verdict),
+                            Err(_) => failures.push(
+                                take_silenced_panic()
+                                    .and_then(|p| p.message.lines().next().map(str::to_owned))
+                                    .unwrap_or(source),
+                            ),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {total} sources diverge from FCS:\n{}",
+        failures.len(),
+        failures.join("\n"),
+    );
+    assert!(
+        accepted > 0 && accepted < total,
+        "{accepted} of {total} sources accepted: the grid has degenerated"
+    );
+}
+
+/// After two such members, a declaration on a line right of the enclosing
+/// module's edge and left of the type's ends the type with no separator before
+/// it. FCS accepts it. So must we, though our declaration loop has no place for
+/// one, and the type keeps it as a member.
+#[test]
+fn a_declaration_with_no_separator_after_two_members() {
+    for source in [
+        "module A = begin
+    type T() =
+        member _.M = 1; member _.N = 2
+ let y = 1
+end
+",
+        " type T with member _.M = 1; member _.N = 2
+let y = 1
+",
+    ] {
+        let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        tmp.write_all(source.as_bytes()).expect("write source");
+        let json = fcs_ast_batch(tmp.path());
+        assert!(!fcs_parse_had_errors(&json), "FCS rejects {source:?}");
+        let parse = parse(source);
+        assert!(parse.errors.is_empty(), "{source:?}: {:?}", parse.errors);
+        assert!(
+            normalise_parse(&parse) != normalise_fcs_dump(&json),
+            "{source:?} has FCS's tree now: move it to `a_second_member_with_no_line_of_its_own`"
+        );
+    }
 }
