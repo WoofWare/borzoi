@@ -681,6 +681,8 @@ impl<D: Disk> Vfs<D> {
             parsed = parses.parsed,
             parses_reused = parses.reused,
             envs_built = envs.built,
+            library_builds_read = envs.library_builds_read,
+            library_buffers_hashed = envs.library_buffers_hashed,
             av_opens = envs.validation.opens,
             av_stats = envs.validation.stats,
             av_listings = envs.validation.listings,

@@ -1845,6 +1845,13 @@ impl Workspace {
         self.counted_to_envs(|| self.checker.count(through.calls.opens, through.calls.stats));
     }
 
+    /// Count what reading for an env's confirmation through an observer of
+    /// its own cost (an F# library's build read again): the envs' to pay
+    /// for, inside a generation.
+    pub fn count_env_reads(&self, counts: ReadCounts) {
+        self.counted_to_envs(|| self.checker.count_reads(counts));
+    }
+
     /// `asked`'s answer, what it cost the checker being the envs' to pay for,
     /// not the evaluations'.
     fn counted_to_envs<T>(&self, asked: impl FnOnce() -> T) -> T {
@@ -3263,6 +3270,75 @@ fn evaluated_output_name(path: &Path, evaluated: &EvaluatedProject) -> Option<St
     }
 }
 
+/// The `Compile` items (with `CompileBefore` and `CompileAfter`) of
+/// `evaluated`, where it is sure of them and sure the build records each
+/// under its own path: the list a referenced library's debug file is held to
+/// (`crate::built_from`). `None` where the item set may diverge from
+/// MSBuild's (`items_uncertain`), where MSBuild rejects the project (whose
+/// items keep the walk's values), and where the build may remap a source's
+/// path ([`remaps_no_path`]): a remapped path can name another item, whose
+/// checksum the debug file then does not record.
+fn evaluated_compiled(evaluated: &EvaluatedProject) -> Option<Vec<PathBuf>> {
+    let parsed = &evaluated.parsed;
+    if parsed.items_uncertain || parsed.rejection.is_some() || !remaps_no_path(parsed) {
+        return None;
+    }
+    Some(
+        parsed
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.kind,
+                    borzoi_msbuild::ItemKind::Compile
+                        | borzoi_msbuild::ItemKind::CompileBefore
+                        | borzoi_msbuild::ItemKind::CompileAfter
+                )
+            })
+            .map(|item| item.include.clone())
+            .collect(),
+    )
+}
+
+/// Whether `parsed`'s build is certain to hand fsc no `--pathmap`, so that
+/// its debug file records each source under the path it was compiled by.
+/// The SDK hands fsc `$(PathMap)`, and writes `PathMap` at build time only
+/// in `_SetPathMapFromSourceRoots`, under
+/// `'$(DeterministicSourcePaths)' == 'true'` (`borzoi_msbuild::fsc`'s
+/// register of the `<Fsc>` invocation's parameters and the SDK's build-time
+/// writes to them). So: `PathMap` is certainly empty, `DeterministicSourcePaths`
+/// is certainly not `true` (compared as that condition compares it, without
+/// regard to case), and nothing the walk did not see could change either at
+/// build time: no hidden content, no SDK file imported from outside the SDK,
+/// no document outside the SDK (or a workload manifest) that writes either
+/// property in a target, or defines the compile target or registers the
+/// compiler's task. Anything less is no evidence.
+fn remaps_no_path(parsed: &borzoi_msbuild::ParsedProject) -> bool {
+    use borzoi_msbuild::PropertyRead;
+    let path_map_empty = match parsed.property("PathMap") {
+        PropertyRead::Unset => true,
+        PropertyRead::Value(value) => value.is_empty(),
+        PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => false,
+    };
+    let source_paths_kept = match parsed.property("DeterministicSourcePaths") {
+        PropertyRead::Unset => true,
+        PropertyRead::Value(value) => !value.eq_ignore_ascii_case("true"),
+        PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => false,
+    };
+    let unseen_writes = |defined: &borzoi_msbuild::ForeignDefinitions| {
+        defined.writes_property_at_build_time("PathMap")
+            || defined.writes_property_at_build_time("DeterministicSourcePaths")
+            || defined.defines_target("CoreCompile")
+            || defined.defines_task("Fsc")
+    };
+    path_map_empty
+        && source_paths_kept
+        && parsed.hidden_content.is_none()
+        && parsed.sdk_files_imported_from_outside.is_empty()
+        && !unseen_writes(&parsed.foreign_definitions)
+        && !unseen_writes(&parsed.workload_definitions)
+}
+
 /// The graph builder's filesystem-backed resolver, evaluating each project
 /// **fresh** (no caching — see [`Workspace::project_graph`]):
 /// [`NodeResult::NotFound`] if the file is absent, otherwise its
@@ -3368,6 +3444,7 @@ fn resolve_node_uncached(
             edges: outer_edges,
             tfm: NodeTfm::Unresolved,
             output_name: None,
+            compiled: None,
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3380,6 +3457,7 @@ fn resolve_node_uncached(
                 None => NodeTfm::NoneDeclared,
             },
             output_name: evaluated_output_name(path, outer),
+            compiled: evaluated_compiled(outer),
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3400,6 +3478,7 @@ fn resolve_node_uncached(
             edges: outer_edges,
             tfm: NodeTfm::Unresolved,
             output_name: None,
+            compiled: None,
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3411,6 +3490,7 @@ fn resolve_node_uncached(
             edges: outer_edges,
             tfm: NodeTfm::Known(body.clone()),
             output_name: evaluated_output_name(path, outer),
+            compiled: evaluated_compiled(outer),
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3438,6 +3518,7 @@ fn resolve_node_uncached(
             return NodeResult::Resolved {
                 edges: outer_edges,
                 output_name: evaluated_output_name(path, outer),
+                compiled: evaluated_compiled(outer),
                 tfm,
                 references_uncertain: outer_suppressed,
                 references_incomplete: outer_incomplete,
@@ -3457,6 +3538,7 @@ fn resolve_node_uncached(
                     edges: outer_edges,
                     tfm: NodeTfm::Known(current.clone()),
                     output_name: evaluated_output_name(path, outer),
+                    compiled: evaluated_compiled(outer),
                     references_uncertain: outer_suppressed,
                     references_incomplete: outer_incomplete,
                 };
@@ -3473,6 +3555,7 @@ fn resolve_node_uncached(
                     edges: edges_of(&inner, purpose, is_entry),
                     tfm: NodeTfm::Unresolved,
                     output_name: None,
+                    compiled: None,
                     references_uncertain: references_suppressed(&inner),
                     references_incomplete: references_incomplete(&inner, purpose, is_entry),
                 },
@@ -3482,6 +3565,7 @@ fn resolve_node_uncached(
                     // The name must come from the same (inner) evaluation as
                     // the edges: `<AssemblyName>` may itself be TFM-gated.
                     output_name: evaluated_output_name(path, &inner),
+                    compiled: evaluated_compiled(&inner),
                     // The inner evaluation is where these edges came from,
                     // so it is the one whose suppression applies.
                     references_uncertain: references_suppressed(&inner),
@@ -3568,6 +3652,7 @@ fn resolve_node_uncached(
                 edges: Vec::new(),
                 tfm: NodeTfm::Unresolved,
                 output_name: None,
+                compiled: None,
                 // A branch we could not evaluate takes the whole
                 // intersection with it, so the emptied list is a
                 // suppression like any other — not a project that
@@ -3604,6 +3689,7 @@ fn resolve_node_uncached(
         edges: surviving,
         tfm: NodeTfm::Unresolved,
         output_name: None,
+        compiled: None,
         references_uncertain: any_suppressed,
         // Only the compile closure reads completeness ([`references_incomplete`]).
         references_incomplete: purpose == GraphWalkPurpose::CompileClosure

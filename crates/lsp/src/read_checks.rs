@@ -745,6 +745,16 @@ impl<D: Probe> ReadChecks<D> {
         self.counts.set(counts);
     }
 
+    /// Count `more`, what a reader outside the checker read on its behalf.
+    pub fn count_reads(&self, more: ReadCounts) {
+        let mut counts = self.counts.get();
+        counts.opens += more.opens;
+        counts.stats += more.stats;
+        counts.listings += more.listings;
+        counts.canonicalizations += more.canonicalizations;
+        self.counts.set(counts);
+    }
+
     fn count_stat(&self) {
         let mut counts = self.counts.get();
         counts.stats += 1;

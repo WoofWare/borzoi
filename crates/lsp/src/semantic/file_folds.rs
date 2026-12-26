@@ -34,8 +34,8 @@ use borzoi_sema::{
 };
 
 use super::{
-    InferredPrefix, PrefixInference, ProjectParses, ReferenceShortfall, ResolvedPrefix,
-    SemanticState,
+    InferredPrefix, OutOfDateLibrary, PrefixInference, ProjectParses, ReferenceShortfall,
+    ResolvedPrefix, SemanticState,
 };
 use crate::inbox::{Superseded, Watch};
 use crate::vfs::Vfs;
@@ -96,6 +96,8 @@ pub struct FileResolution {
     env: Arc<AssemblyEnv>,
     /// Why `env`'s identity set is incomplete, where it is.
     shortfall: Option<ReferenceShortfall>,
+    /// The referenced F# libraries left out of the env as out of date.
+    out_of_date: Arc<[OutOfDateLibrary]>,
     idx: usize,
 }
 
@@ -123,6 +125,12 @@ impl FileResolution {
     /// complete.
     pub fn reference_shortfall(&self) -> Option<ReferenceShortfall> {
         self.shortfall
+    }
+
+    /// The referenced F# libraries left out of [`Self::env`] because a
+    /// source has changed since their build.
+    pub fn out_of_date_libraries(&self) -> &[OutOfDateLibrary] {
+        &self.out_of_date
     }
 
     /// The located item's identifier classes
@@ -257,6 +265,7 @@ impl FileResolution {
             resolved: prefix.resolved,
             env: prefix.env,
             shortfall: prefix.shortfall,
+            out_of_date: Arc::clone(&prefix.out_of_date),
             idx: located.idx,
         })
     }
