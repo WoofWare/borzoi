@@ -1,0 +1,11 @@
+[package]
+name = "borzoi-syntax-wire"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+
+# The crate's tests are `borzoi-cst`'s (`tests/all/syntax_wire/`), beside the
+# facades' locks, which they hold the schemas to.
+[lib]
+test = false
+doctest = false
