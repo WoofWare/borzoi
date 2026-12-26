@@ -491,7 +491,9 @@ impl<'src> Parser<'src> {
         // dropped from the projected module list; any other non-empty anonymous
         // prefix is FS0222.
         let mut seen_non_hash_decl = false;
+        let mut file_block = self.file_block(header_present);
         while let Some((res, span)) = self.peek().cloned() {
+            self.check_after_file_block(&mut file_block);
             // A verbose-syntax `module X = begin … end` signature body ends at the
             // real `end` token, before the body-closing OBLOCKEND — mirror the
             // impl loop. `parse_nested_module_body` consumes the `end`/OBLOCKEND.
@@ -672,6 +674,7 @@ impl<'src> Parser<'src> {
                         // out of this arm so it falls to the error path.
                         self.parse_named_module_header();
                         header_parsed = true;
+                        file_block = self.file_block(true);
                     }
                     // An attributed `val` signature (`[<Literal>] val x : int`,
                     // FCS's `SynValSig.attributes`). Route through the shared
@@ -876,11 +879,13 @@ impl<'src> Parser<'src> {
         // still pending and is consumed by the virtual arm below; the
         // `!seen_decl` re-base there resets `depth`/`depth_pos` past that leading
         // scaffolding so the body top level still reads as depth 0.
+        let mut file_block = self.file_block(header_present);
         let mut depth = 0i32;
         let mut depth_pos = self.filtered.pos();
         let mut line_ends = LineEnd::default();
         while let Some((res, span)) = self.peek().cloned() {
             self.advance_block_depth(&mut depth, &mut depth_pos);
+            self.check_after_file_block(&mut file_block);
             // A verbose-syntax `module X = begin … end` body ends at the real
             // `end` token (the body decls sit *inside* both the OBLOCKBEGIN block
             // and the `begin`/`end` pair, so `end` arrives before the body-closing
@@ -1329,6 +1334,7 @@ impl<'src> Parser<'src> {
                     }
                     self.parse_named_module_header();
                     header_parsed = true;
+                    file_block = self.file_block(true);
                     needs_sep = false;
                 } else if self.at_module_body_end(begin_delimited)
                     || (self.raw_module_head_eq().is_none()
@@ -2124,6 +2130,42 @@ impl<'src> Parser<'src> {
                         | FilteredToken::Raw(Token::Let | Token::Use))
                 )
             })
+    }
+
+    /// Where the block of the file's `module` or `namespace` opens: the
+    /// `OBLOCKBEGIN` at the cursor, straight after the header.
+    fn file_block(&self, after_header: bool) -> Option<usize> {
+        (after_header
+            && matches!(
+                self.peek(),
+                Some((Ok(FilteredToken::Virtual(Virtual::BlockBegin)), _))
+            ))
+        .then(|| self.filtered.pos())
+    }
+
+    /// Report the token at the cursor where the file's own block, opened at
+    /// `file_block`, has closed before it: `moduleDefnsOrExprPossiblyEmptyOrBlock`
+    /// (`pars.fsy:1220`) is `OBLOCKBEGIN … oblockend opt_OBLOCKSEP`, and only
+    /// another `namespace` may follow. `module M⏎  let x = 1⏎let y = 2` closes it
+    /// at the second `let`. What follows is still read as the module's.
+    fn check_after_file_block(&mut self, file_block: &mut Option<usize>) {
+        let pos = self.filtered.pos();
+        if !file_block.is_some_and(|open| pos > open && self.block_balance(open, pos) == 0) {
+            return;
+        }
+        if let Some((res, span)) = self.peek().cloned()
+            && !matches!(
+                res,
+                Ok(FilteredToken::Virtual(Virtual::BlockSep)
+                    | FilteredToken::Raw(Token::Namespace))
+            )
+        {
+            *file_block = None;
+            self.errors.push(ParseError {
+                message: "expected the end of the file after its module's block".to_string(),
+                span,
+            });
+        }
     }
 
     pub(super) fn bump_layout_virtual(&mut self) {
