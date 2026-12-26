@@ -5409,6 +5409,45 @@ Oracle:
   it, read the file on their first confirmation.
 
 
+### Follow-up: a referenced library's sources are confirmed against its build
+
+An F# project reference is served from its last built DLL, and an edit to
+its sources, saved or not, makes that DLL a build of other sources (#1473).
+A library is out of date, and left out of its consumers' envs, only where a
+source is in its `Compile` list (the graph's own node for it, under the
+framework whose output is served, where the evaluation is sure of the
+list), the DLL's own debug file records it under a path that names that
+same file, and the file or the open buffer over it differs from the
+recorded checksum (`crate::built_from`). Anything else is no evidence: a
+recorded path that names nothing, a recorded file the project does not
+compile (the generated files under `obj`), an uncertain list, a missing or
+foreign debug file. So a deleted, renamed or added source is not noticed.
+
+Each cached env therefore keeps, beside `resolution` and `contents`, one
+set of checks per library, `built_from`: what reading that library's build
+read (the DLL, its debug file, and each recorded source it compiles). The
+reads are a pass over the resolution's edges once it returns, so a change
+to a library's source reads that library's build again alone and never
+resolves the references again (which would ask the C# sidecar, #278); and
+they join the env's `EnvReads`, so the read-set soundness sweep holds them
+to the disk. What reading them costs is in the env resolution's counts
+when an env is built or kept, and in the generation's env validation
+counts when an env is confirmed.
+
+The open buffers are the one input of an env that is not a read. Each
+generation that confirms an env asks each library's `Freshness` again with
+the documents (`built_from::freshness`), from verdicts already read: a
+buffer is hashed once while its text is the same. An answer that leaves out
+other libraries than the env was built under is a moved resolution: the
+existing path resolves again and builds the env with that library left out
+(or served again). With nothing changed a generation costs one `stat` per
+recorded source it compiles, no open, no build read and no buffer hashed
+(`EnvCounts::library_builds_read`, `library_buffers_hashed`). A second edit
+to a library already left out resolves nothing again. Outside a generation
+an env is served as it is; with no documents (the `&Workspace` entry
+points) the last answer about buffers stands unless the disk moved, which
+is then decided from the disk alone.
+
 ## Non-goals
 
 - **Semantic diagnostics.** The server publishes syntactic diagnostics only.

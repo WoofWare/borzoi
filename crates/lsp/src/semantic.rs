@@ -11,6 +11,7 @@
 //! confirmed against its inputs when read (`docs/incremental-lsp-plan.md`,
 //! Stage 7), so nothing here is told when an input changes.
 
+use crate::built_from::{BufferMemo, BuildReading, Freshness, freshness, read_build};
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::parses::{ParseMemo, SourceParse};
 use crate::vfs::Vfs;
@@ -675,6 +676,14 @@ pub struct SemanticState {
     /// Compile-order folds computed in the open generation
     /// ([`Self::end_generation`]).
     folds: u64,
+    /// What [`SemanticCounts::library_builds_read`] counts.
+    library_builds_read: u64,
+    /// Each open buffer's verdict against a referenced F# library's recorded
+    /// checksum, so an unchanged buffer is hashed once
+    /// (`crate::built_from`).
+    buffer_memo: BufferMemo,
+    /// [`BufferMemo::hashed`] when the open generation began.
+    buffers_hashed_at_begin: u64,
     /// A project's cached parses that validation found stale under the
     /// evaluation they were built from, kept until the rebuild that follows
     /// compares them with what it read, to decide whether the change owes a
@@ -700,6 +709,15 @@ pub struct SemanticCounts {
     pub env_resolutions: u64,
     /// Compile-order folds computed, cold or incremental.
     pub folds: u64,
+    /// Referenced F# libraries' builds read (each DLL, its debug file and
+    /// the recorded sources it compiles), for an env built, kept or
+    /// confirmed: a library whose build did not move since it was last read
+    /// is not read again.
+    pub library_builds_read: u64,
+    /// Open buffers hashed against a library's recorded checksums: a buffer
+    /// whose text did not change since it was last hashed is not hashed
+    /// again.
+    pub library_buffers_hashed: u64,
 }
 
 /// The most entries, names, paths and types together, an env's tables hold
@@ -788,6 +806,8 @@ impl SemanticState {
         self.envs_resolved_again = 0;
         self.env_resolutions = 0;
         self.folds = 0;
+        self.library_builds_read = 0;
+        self.buffers_hashed_at_begin = self.buffer_memo.hashed();
     }
 
     /// End the generation, returning what the parse memo did, and how many
@@ -800,6 +820,8 @@ impl SemanticState {
             envs_resolved_again: std::mem::take(&mut self.envs_resolved_again),
             env_resolutions: std::mem::take(&mut self.env_resolutions),
             folds: std::mem::take(&mut self.folds),
+            library_builds_read: std::mem::take(&mut self.library_builds_read),
+            library_buffers_hashed: self.buffer_memo.hashed() - self.buffers_hashed_at_begin,
         }
     }
 
@@ -1023,7 +1045,8 @@ impl SemanticState {
     ///   so cross-project resolution works once the sibling is built — even
     ///   before a restore records the edge. A missing/unbuilt output is
     ///   skipped, and marks the env incomplete
-    ///   (`ReferenceOutcome::NotBuilt`). An edge present only in stale assets (the
+    ///   (`ReferenceOutcome::NotBuilt`), and so is one whose recorded sources
+    ///   changed since its build (`ReferenceOutcome::OutOfDate`). An edge present only in stale assets (the
     ///   `<ProjectReference>` was removed) is **not** folded: that would be
     ///   fabrication, not degradation.
     /// - **C# graph edges (`.csproj`)** are consulted via the sidecar, only
@@ -1060,6 +1083,7 @@ impl SemanticState {
             target_framework,
             workspace,
             self.restore_env(workspace),
+            None,
             &Watch::unwatched(),
         ))
         .0
@@ -1074,11 +1098,15 @@ impl SemanticState {
         self.on_demand_restore_enabled.then(|| workspace.env())
     }
 
-    /// The reference-DLL set [`Self::assembly_env_for_project`] would build its
-    /// env from: package + framework DLLs from the assets file, F#
-    /// `<ProjectReference>` output DLLs, and C# `<ProjectReference>` sidecar
-    /// metadata DLLs, in that order. Same degradation rules as the env build
-    /// (D5: anything unresolvable is absent, never fabricated).
+    /// The reference-DLL set the resolution behind
+    /// [`Self::assembly_env_for_project`] gives: package + framework DLLs from
+    /// the assets file, F# `<ProjectReference>` output DLLs, and C#
+    /// `<ProjectReference>` sidecar metadata DLLs, in that order. Same
+    /// degradation rules as the env build (D5: anything unresolvable is
+    /// absent, never fabricated). It is the resolution's, before the env
+    /// leaves out an F# library whose sources have changed since its build
+    /// (`served_libraries`), which [`Self::env_reference_dlls_for_project`]
+    /// reflects.
     ///
     /// This is the *observability* surface for the composed set: the
     /// `dotnet build` reference-set differential oracle
@@ -1174,9 +1202,33 @@ impl SemanticState {
         )
     }
 
+    /// Read the builds of the F# libraries `refs` serves from a DLL, ask each
+    /// whether its sources have changed since, given the open documents
+    /// `docs` (`None`: none were given), and grade each that has
+    /// [`ReferenceOutcome::OutOfDate`] in `refs`.
+    fn served_libraries(
+        &mut self,
+        refs: &mut ReferenceSet,
+        docs: Option<&Vfs>,
+        workspace: &Workspace,
+    ) -> ServedLibraries {
+        let (libraries, counts) = LibraryBuilds::read(refs, workspace);
+        self.library_builds_read += libraries.builds.len() as u64;
+        let freshness = libraries.freshness(docs, &mut self.buffer_memo);
+        libraries.leave_out_changed(refs, &freshness);
+        ServedLibraries {
+            libraries,
+            freshness,
+            asked_buffers: docs.is_some(),
+            counts,
+        }
+    }
+
     /// [`Self::reference_dlls_for_project`], and what resolving them read:
     /// the read set the env built from them would carry, less the DLLs'
-    /// own stamps, which the env build records as it reads each one. The
+    /// own stamps, which the env build records as it reads each one, and
+    /// less what reading its F# libraries' builds reads
+    /// (`LibraryBuilds`), which the env's [`EnvReads`] holds. The
     /// read-set soundness tests hold it to the file system.
     pub fn reference_resolution_for_project(
         &mut self,
@@ -1230,6 +1282,7 @@ impl SemanticState {
             target_framework,
             workspace,
             restore_env,
+            None,
             &Watch::unwatched(),
         ));
         (cached.dlls.to_vec(), retryable)
@@ -1267,6 +1320,7 @@ impl SemanticState {
             target_framework,
             workspace,
             restore_env,
+            None,
             &Watch::unwatched(),
         ));
         cached.shortfall
@@ -1290,6 +1344,7 @@ impl SemanticState {
             target_framework,
             workspace,
             restore_env,
+            None,
             &Watch::unwatched(),
         ));
         (cached.reads, retryable)
@@ -1315,6 +1370,7 @@ impl SemanticState {
             target_framework,
             workspace,
             restore_env,
+            None,
             &Watch::unwatched(),
         ));
         self.assembly_envs
@@ -1325,6 +1381,7 @@ impl SemanticState {
                     .resolution
                     .reads()
                     .chain(entry.contents.reads())
+                    .chain(entry.built_from.iter().flat_map(EnvChecks::reads))
                     .cloned()
                     .collect()
             })
@@ -1342,6 +1399,9 @@ impl SemanticState {
     /// request retry. A cache *hit* is always `false` — only stable envs are
     /// ever cached.
     ///
+    /// `docs` are the open documents, where the caller has them: `None`
+    /// means none were given, not that none are open.
+    ///
     /// Stops, once `watch` sees a notification, between resolving the
     /// references and building the env: the two units of a miss.
     #[allow(clippy::too_many_arguments)]
@@ -1353,6 +1413,7 @@ impl SemanticState {
         target_framework: &ServedTfm,
         workspace: &Workspace,
         restore_env: Option<&SdkDiscoveryEnv>,
+        docs: Option<&Vfs>,
         watch: &Watch,
     ) -> Result<(CachedAssemblyEnv, bool), Superseded> {
         // Key on the three *value* inputs the resolution is run under. Without
@@ -1396,11 +1457,11 @@ impl SemanticState {
             }),
             target_framework.clone(),
         );
-        let lookup = self.confirmed_env(&key, workspace);
+        let lookup = self.confirmed_env(&key, workspace, docs);
         if let EnvLookup::Served(cached) = lookup {
             return Ok((cached, false));
         }
-        let refs = self.resolve_references(
+        let mut refs = self.resolve_references(
             project,
             dotnet_root,
             target_framework,
@@ -1410,6 +1471,7 @@ impl SemanticState {
         );
         let (resolution_reads, counts) = resolving.finish();
         let resolution_reads = with_root_reads(resolution_reads, root_reads);
+        let served = self.served_libraries(&mut refs, docs, workspace);
         if matches!(lookup, EnvLookup::ResolutionMoved)
             && let Some(kept) = self.keep_if_resolved_alike(
                 &key,
@@ -1417,6 +1479,7 @@ impl SemanticState {
                 &refs,
                 resolution_reads.clone(),
                 counts,
+                served.clone(),
                 workspace,
             )
         {
@@ -1426,7 +1489,15 @@ impl SemanticState {
         // stops here resolves again; an entry the comparison found moved is
         // already dropped.
         watch.check()?;
-        Ok(self.build_and_cache(key, dotnet_root, &refs, resolution_reads, counts, workspace))
+        Ok(self.build_and_cache(
+            key,
+            dotnet_root,
+            &refs,
+            resolution_reads,
+            counts,
+            served,
+            workspace,
+        ))
     }
 
     /// Build the env `refs` describe (resolved under `key`, reading
@@ -1441,8 +1512,15 @@ impl SemanticState {
         refs: &ReferenceSet,
         resolution_reads: DatedReads,
         counts: msbuild_observed::ReadCounts,
+        served: ServedLibraries,
         workspace: &Workspace,
     ) -> (CachedAssemblyEnv, bool) {
+        let ServedLibraries {
+            libraries,
+            freshness,
+            asked_buffers,
+            counts: library_counts,
+        } = served;
         let id = key.0.clone();
         let project = id.as_path();
         let began = resolution_reads.began();
@@ -1476,15 +1554,17 @@ impl SemanticState {
             reads: resolution_reads
                 .clone()
                 .union(contents_reads.clone())
-                .into_reads(),
+                .into_reads()
+                .union(libraries.read_set()),
             unrecorded: refs.unrecorded.clone(),
         };
-        crate::observed::report_env_resolution(counts + contents_counts, &reads);
+        crate::observed::report_env_resolution(counts + contents_counts + library_counts, &reads);
         self.envs_built += 1;
         self.env_contents_opens += contents_counts.opens;
         let cached = CachedAssemblyEnv {
             env: Arc::new(env),
             shortfall,
+            out_of_date: refs.out_of_date_libraries(),
             dlls: dlls.into(),
             reads: Arc::new(reads),
         };
@@ -1514,6 +1594,7 @@ impl SemanticState {
                 &packages,
                 &through,
             );
+            let built_from = libraries.checks(workspace, &id, dotnet_root, &refs.package_folders);
             self.assembly_envs.insert(
                 key,
                 EnvEntry {
@@ -1522,6 +1603,11 @@ impl SemanticState {
                     resolution,
                     contents,
                     contents_reads: contents_reads.into_reads(),
+                    resolution_reads: resolution_reads.into_reads(),
+                    libraries,
+                    built_from,
+                    freshness,
+                    asked_buffers,
                     // Read in this generation, so confirmed for it, as of
                     // the events that had arrived when its reads began.
                     confirmed_in: workspace.generation(),
@@ -1548,8 +1634,15 @@ impl SemanticState {
         refs: &ReferenceSet,
         reads: DatedReads,
         counts: msbuild_observed::ReadCounts,
+        served: ServedLibraries,
         workspace: &Workspace,
     ) -> Option<CachedAssemblyEnv> {
+        let ServedLibraries {
+            libraries,
+            freshness,
+            asked_buffers,
+            counts: library_counts,
+        } = served;
         let _span =
             tracing::info_span!(ENV_RESOLVED_AGAIN_SPAN, project = %key.0.as_path().display())
                 .entered();
@@ -1564,12 +1657,21 @@ impl SemanticState {
             return None;
         }
         entry.resolution = workspace.env_checks(&key.0, dotnet_root, &refs.package_folders, &reads);
+        entry.built_from = libraries.checks(workspace, &key.0, dotnet_root, &refs.package_folders);
         let began = reads.began();
+        entry.resolution_reads = reads.reads().clone();
         let reads = EnvReads {
-            reads: reads.into_reads().union(entry.contents_reads.clone()),
+            reads: reads
+                .into_reads()
+                .union(entry.contents_reads.clone())
+                .union(libraries.read_set()),
             unrecorded: refs.unrecorded.clone(),
         };
-        crate::observed::report_env_resolution(counts, &reads);
+        entry.libraries = libraries;
+        entry.freshness = freshness;
+        entry.asked_buffers = asked_buffers;
+        entry.cached.out_of_date = refs.out_of_date_libraries();
+        crate::observed::report_env_resolution(counts + library_counts, &reads);
         entry.cached.reads = Arc::new(reads);
         if workspace.generation().is_some() {
             entry.confirmed_in = workspace.generation();
@@ -1587,10 +1689,20 @@ impl SemanticState {
     /// references read, and an entry for which that fails is left for the
     /// caller to resolve again and compare
     /// ([`Self::keep_if_resolved_alike`]).
+    ///
+    /// `docs` are the open documents, where the caller has them: `None`
+    /// means none were given, not that none are open. Between the two, the
+    /// env's F# libraries' builds are confirmed: where what reading them
+    /// read moved, they alone are read again; and with the documents, or
+    /// where the disk moved, each library's [`Freshness`] is asked again
+    /// (with no documents, of the disk alone). An answer other than the one
+    /// the env was built under is a resolution that moved: a library is
+    /// left out, or served, that was not.
     fn confirmed_env(
         &mut self,
         key: &(ProjectId, Option<PathBuf>, ServedTfm),
         workspace: &Workspace,
+        docs: Option<&Vfs>,
     ) -> EnvLookup {
         let generation = workspace.generation();
         let Some(entry) = self.assembly_envs.get_mut(key) else {
@@ -1602,7 +1714,8 @@ impl SemanticState {
         let confirmed = generation.is_some()
             && entry.confirmed_in == generation
             && !event_since
-            && workspace.owns(&entry.contents);
+            && workspace.owns(&entry.contents)
+            && (entry.asked_buffers || docs.is_none());
         if confirmed {
             return EnvLookup::Served(entry.cached.clone());
         }
@@ -1615,6 +1728,79 @@ impl SemanticState {
             self.drop_env(&env);
             return EnvLookup::Absent;
         }
+        if generation.is_some() {
+            // Each library whose build's reads moved is read again, alone,
+            // and held apart until it is found to leave the env as it is: an
+            // entry whose answer moved keeps the readings it was built
+            // under, so that they are read, and asked, again until it is
+            // replaced.
+            let mut moved: Vec<(usize, LibraryBuild)> = Vec::new();
+            for (i, checks) in entry.built_from.iter().enumerate() {
+                if !workspace.confirm_env(checks, event_since) {
+                    let (build, counts) = entry.libraries.builds[i].read_again(workspace);
+                    workspace.count_env_reads(counts);
+                    self.library_builds_read += 1;
+                    moved.push((i, build));
+                }
+            }
+            if !moved.is_empty() || docs.is_some() {
+                let memo = &mut self.buffer_memo;
+                let freshness: Vec<Freshness> = entry
+                    .libraries
+                    .builds
+                    .iter()
+                    .enumerate()
+                    .map(|(i, build)| {
+                        let build = moved
+                            .iter()
+                            .find(|(j, _)| *j == i)
+                            .map_or(build, |(_, again)| again);
+                        freshness(
+                            &build.reading,
+                            |path| docs.and_then(|docs| docs.path_buffer(path)),
+                            memo,
+                        )
+                    })
+                    .collect();
+                if !same_libraries_left_out(&freshness, &entry.freshness) {
+                    return EnvLookup::ResolutionMoved;
+                }
+                // The same libraries are left out; which of a library's
+                // sources is named as changed may have moved.
+                if freshness != entry.freshness {
+                    entry.cached.out_of_date = entry
+                        .libraries
+                        .builds
+                        .iter()
+                        .zip(&freshness)
+                        .filter_map(|(build, verdict)| match verdict {
+                            Freshness::Changed(changed) => Some(OutOfDateLibrary {
+                                project: build.project.clone(),
+                                changed: changed.clone(),
+                                build: build.dll.clone(),
+                            }),
+                            Freshness::Unchanged => None,
+                        })
+                        .collect();
+                }
+                entry.freshness = freshness;
+            }
+            if !moved.is_empty() {
+                for (i, build) in moved {
+                    entry.built_from[i] =
+                        workspace.env_checks(&key.0, key.1.as_deref(), &[], &build.reads);
+                    entry.libraries.builds[i] = build;
+                }
+                entry.cached.reads = Arc::new(EnvReads {
+                    reads: entry
+                        .resolution_reads
+                        .clone()
+                        .union(entry.contents_reads.clone())
+                        .union(entry.libraries.read_set()),
+                    unrecorded: entry.cached.reads.unrecorded.clone(),
+                });
+            }
+        }
         if !workspace.confirm_env(&entry.resolution, event_since) {
             return EnvLookup::ResolutionMoved;
         }
@@ -1623,6 +1809,7 @@ impl SemanticState {
         if generation.is_some() {
             entry.confirmed_in = generation;
             entry.confirmed_at = workspace.epoch();
+            entry.asked_buffers = docs.is_some();
         }
         EnvLookup::Served(entry.cached.clone())
     }
@@ -1638,6 +1825,9 @@ impl SemanticState {
     /// again first: an env under another key than the one the project
     /// would choose now is not served, whatever it holds.
     ///
+    /// `docs` are the open documents, where the caller has them: `None`
+    /// means none were given, not that none are open.
+    ///
     /// Stops, once `watch` sees a notification, before resolving again and
     /// before building the env that replaces one resolved differently: each
     /// is a unit.
@@ -1646,6 +1836,7 @@ impl SemanticState {
         env: &Arc<AssemblyEnv>,
         project: &Path,
         workspace: &mut Workspace,
+        docs: Option<&Vfs>,
         watch: &Watch,
     ) -> Result<FoldEnv, Superseded> {
         let key = self
@@ -1656,7 +1847,7 @@ impl SemanticState {
         let mut replaced = None;
         let served = match key {
             None => false,
-            Some(key) => match self.confirmed_env(&key, workspace) {
+            Some(key) => match self.confirmed_env(&key, workspace, docs) {
                 EnvLookup::Served(_) => true,
                 EnvLookup::Absent => false,
                 EnvLookup::ResolutionMoved => {
@@ -1681,7 +1872,7 @@ impl SemanticState {
                         watch.check()?;
                         let workspace: &Workspace = workspace;
                         let restore_env = self.restore_env(workspace);
-                        let refs = self.resolve_references(
+                        let mut refs = self.resolve_references(
                             key.0.as_path(),
                             dotnet_root.as_deref(),
                             &target_framework,
@@ -1691,6 +1882,7 @@ impl SemanticState {
                         );
                         let (reads, counts) = resolving.finish();
                         let reads = with_root_reads(reads, root_reads);
+                        let libraries = self.served_libraries(&mut refs, docs, workspace);
                         let kept = self
                             .keep_if_resolved_alike(
                                 &key,
@@ -1698,6 +1890,7 @@ impl SemanticState {
                                 &refs,
                                 reads.clone(),
                                 counts,
+                                libraries.clone(),
                                 workspace,
                             )
                             .is_some();
@@ -1721,6 +1914,7 @@ impl SemanticState {
                                 &refs,
                                 reads,
                                 counts,
+                                libraries,
                                 workspace,
                             );
                             replaced = Some((rebuilt, retryable));
@@ -1867,7 +2061,7 @@ impl SemanticState {
                 && prefix.resolved.len() >= want_len
             {
                 let prefix = prefix.clone();
-                match self.env_still_served(&prefix.env, project, workspace, watch)? {
+                match self.env_still_served(&prefix.env, project, workspace, Some(docs), watch)? {
                     FoldEnv::Served => {
                         lookup_span.record("cache_hit", true);
                         watch.check()?;
@@ -1930,10 +2124,16 @@ impl SemanticState {
                 &target_framework,
                 workspace,
                 restore_env,
+                Some(docs),
                 watch,
             )?,
         };
-        let CachedAssemblyEnv { env, shortfall, .. } = served;
+        let CachedAssemblyEnv {
+            env,
+            shortfall,
+            out_of_date,
+            ..
+        } = served;
         watch.check()?;
         // The fold horizon: `.file(up_to_index)` and everything it can
         // reference (files `0..up_to_index`), nothing after. The *whole*
@@ -2046,6 +2246,7 @@ impl SemanticState {
                     resolved: Arc::clone(&resolved),
                     env: Arc::clone(&env),
                     shortfall,
+                    out_of_date: Arc::clone(&out_of_date),
                     parses: parses.clone(),
                 },
             );
@@ -2084,6 +2285,7 @@ impl SemanticState {
             resolved,
             env,
             shortfall,
+            out_of_date,
             parses,
         }))
     }
@@ -3057,6 +3259,8 @@ pub struct ResolvedPrefix {
     env: Arc<AssemblyEnv>,
     /// Why `env`'s identity set is incomplete, where it is.
     shortfall: Option<ReferenceShortfall>,
+    /// The referenced F# libraries left out of `env` as out of date.
+    out_of_date: Arc<[OutOfDateLibrary]>,
     parses: ProjectParses,
 }
 
@@ -3076,6 +3280,12 @@ impl ResolvedPrefix {
     /// complete.
     pub fn reference_shortfall(&self) -> Option<ReferenceShortfall> {
         self.shortfall
+    }
+
+    /// The referenced F# libraries left out of [`Self::env`] because a
+    /// source has changed since their build.
+    pub fn out_of_date_libraries(&self) -> &[OutOfDateLibrary] {
+        &self.out_of_date
     }
 
     /// The parses the fold ran over: the whole Compile list, of which
@@ -3187,9 +3397,40 @@ struct CachedAssemblyEnv {
     /// `Some` exactly when `env`'s identity set is incomplete
     /// ([`build_env`]).
     shortfall: Option<ReferenceShortfall>,
+    /// The referenced F# libraries left out of `env` because a source has
+    /// changed since their build ([`ReferenceOutcome::OutOfDate`]), for
+    /// what the user is told.
+    out_of_date: Arc<[OutOfDateLibrary]>,
     dlls: Arc<[PathBuf]>,
     /// What the resolution that built `env` read.
     reads: Arc<EnvReads>,
+}
+
+/// A referenced F# library left out of an env because one of its sources has
+/// changed since the build whose output was found
+/// (`ReferenceOutcome::OutOfDate`): what the user is told, which building
+/// the project clears.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutOfDateLibrary {
+    /// The library's project file.
+    pub project: PathBuf,
+    /// The source that changed, as the library's `Compile` list spells it.
+    pub changed: PathBuf,
+    /// The build's output: the DLL left out.
+    pub build: PathBuf,
+}
+
+impl ReferenceSet {
+    /// The libraries [`Self::out_of_date`] grades, as the user is told them.
+    fn out_of_date_libraries(&self) -> Arc<[OutOfDateLibrary]> {
+        self.out_of_date()
+            .map(|(project, changed, build)| OutOfDateLibrary {
+                project: project.to_path_buf(),
+                changed: changed.to_path_buf(),
+                build: build.to_path_buf(),
+            })
+            .collect()
+    }
 }
 
 /// A cached portable-PDB image ([`SemanticState::pdb_images`]): the checks
@@ -3199,7 +3440,10 @@ type PdbImage = (CacheChecks, Option<Arc<[u8]>>);
 
 /// One cached env and what it depends on
 /// ([`SemanticState::assembly_envs`]): what it was built from, what
-/// resolving that read, and what building the env from it read.
+/// resolving that read, what reading its F# libraries' builds read, and
+/// what building the env from it read. The open buffers, which decide
+/// whether a library's sources have changed since its build, are the one
+/// input that is not a read: they are asked again in each generation.
 #[derive(Debug)]
 struct EnvEntry {
     cached: CachedAssemblyEnv,
@@ -3218,6 +3462,28 @@ struct EnvEntry {
     /// The read set behind `contents`, which joins a new resolution's in
     /// `cached.reads`.
     contents_reads: ReadSet,
+    /// The read set behind `resolution`, which joins a new reading of the
+    /// libraries' builds in `cached.reads`.
+    resolution_reads: ReadSet,
+    /// The F# libraries the resolution served from a built DLL, as their
+    /// builds were last read, and what reading them read.
+    libraries: LibraryBuilds,
+    /// What to confirm before trusting each of `libraries` again, in its
+    /// order: what reading its build read (the DLL, its debug file and the
+    /// recorded sources it compiles). A library whose checks fail is read
+    /// again, and nothing else is.
+    built_from: Vec<EnvChecks>,
+    /// Each library's [`Freshness`] the env was built under, in
+    /// `libraries`' order: a library `Changed` here is left out of it. The
+    /// open buffers are the one input of this that is not a read, so it is
+    /// asked again with the documents in each generation that confirms the
+    /// env ([`SemanticState::confirmed_env`]).
+    freshness: Vec<Freshness>,
+    /// Whether the confirmation `confirmed_in` records asked `freshness`
+    /// with the open documents. One made without them (by a caller that has
+    /// none) does not confirm the env for a caller that has them, even in
+    /// the same generation.
+    asked_buffers: bool,
     /// The generation that last confirmed `checks` (or that built the env);
     /// `None` when it was built outside a generation.
     confirmed_in: Option<u64>,
@@ -3227,6 +3493,180 @@ struct EnvEntry {
     /// confirmation covers the installed contents it trusts too
     /// ([`Workspace::confirm_env`]'s `after_event`).
     confirmed_at: crate::read_checks::Epoch,
+}
+
+/// The F# libraries a resolution serves from a built DLL, each with what
+/// reading its build found (`crate::built_from::read_build`) and what that
+/// read. A pass over the resolution's edges once it returns, so the
+/// resolution itself reads none of it. Each library's reads are its own, so
+/// one whose DLL, debug file or sources moved is read again alone.
+#[derive(Debug, Clone, Default)]
+struct LibraryBuilds {
+    builds: Vec<LibraryBuild>,
+}
+
+/// One F# library's build, as [`LibraryBuilds`] read it.
+#[derive(Debug, Clone)]
+struct LibraryBuild {
+    /// The library's project file, as its edge names it.
+    project: PathBuf,
+    /// The DLL the resolution found for it.
+    dll: PathBuf,
+    /// Its `Compile` list, from the graph's own node for it, under the
+    /// target framework whose output is served; `None` where the evaluation
+    /// is unsure of it.
+    compiled: Option<Vec<PathBuf>>,
+    reading: BuildReading,
+    /// What reading it read: the DLL, its debug file and each recorded
+    /// source in the list.
+    reads: DatedReads,
+}
+
+impl LibraryBuilds {
+    /// The builds of the F# libraries `refs` serves from a DLL, each read
+    /// through an observer of its own, and what reading them cost.
+    fn read(
+        refs: &ReferenceSet,
+        workspace: &Workspace,
+    ) -> (LibraryBuilds, msbuild_observed::ReadCounts) {
+        let mut counts = msbuild_observed::ReadCounts::default();
+        let builds = refs
+            .edges
+            .iter()
+            .filter_map(|edge| match &edge.outcome {
+                ReferenceOutcome::Resolved(dlls) if is_fsharp_project(&edge.project) => {
+                    match dlls.as_slice() {
+                        [dll] => Some((edge.project.clone(), dll.clone())),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .map(|(project, dll)| {
+                let compiled = refs.compiled.get(&project).cloned().flatten();
+                let (build, spent) = LibraryBuild::read(project, dll, compiled, workspace);
+                counts = counts + spent;
+                build
+            })
+            .collect();
+        (LibraryBuilds { builds }, counts)
+    }
+
+    /// The read set of every library's build.
+    fn read_set(&self) -> ReadSet {
+        self.builds.iter().fold(ReadSet::default(), |set, build| {
+            set.union(build.reads.reads().clone())
+        })
+    }
+
+    /// What to confirm before trusting each library's reading again, in
+    /// `builds`' order.
+    fn checks(
+        &self,
+        workspace: &Workspace,
+        project: &ProjectId,
+        dotnet_root: Option<&Path>,
+        package_folders: &[PathBuf],
+    ) -> Vec<EnvChecks> {
+        self.builds
+            .iter()
+            .map(|build| workspace.env_checks(project, dotnet_root, package_folders, &build.reads))
+            .collect()
+    }
+
+    /// Each library's [`Freshness`], given the open documents `docs`: with
+    /// none given, as the disk alone says. A buffer is hashed once while
+    /// its text is unchanged (`memo`).
+    fn freshness(&self, docs: Option<&Vfs>, memo: &mut BufferMemo) -> Vec<Freshness> {
+        self.builds
+            .iter()
+            .map(|build| {
+                freshness(
+                    &build.reading,
+                    |path| docs.and_then(|docs| docs.path_buffer(path)),
+                    memo,
+                )
+            })
+            .collect()
+    }
+
+    /// `refs` with the edge of each library `freshness` says has changed
+    /// graded [`ReferenceOutcome::OutOfDate`], and its DLL out of the env's
+    /// list.
+    fn leave_out_changed(&self, refs: &mut ReferenceSet, freshness: &[Freshness]) {
+        for (build, verdict) in self.builds.iter().zip(freshness) {
+            let Freshness::Changed(changed) = verdict else {
+                continue;
+            };
+            for edge in &mut refs.edges {
+                if edge.project == build.project
+                    && edge.outcome == ReferenceOutcome::Resolved(vec![build.dll.clone()])
+                {
+                    edge.outcome = ReferenceOutcome::OutOfDate {
+                        changed: changed.clone(),
+                        dll: build.dll.clone(),
+                    };
+                }
+            }
+            let still_served = edge_dlls(&refs.edges).contains(&build.dll);
+            if !still_served {
+                refs.dlls.retain(|dll| *dll != build.dll);
+            }
+        }
+    }
+}
+
+impl LibraryBuild {
+    /// Read the build of `project` whose DLL is `dll`.
+    fn read(
+        project: PathBuf,
+        dll: PathBuf,
+        compiled: Option<Vec<PathBuf>>,
+        workspace: &Workspace,
+    ) -> (LibraryBuild, msbuild_observed::ReadCounts) {
+        let observer = workspace.reads_begin();
+        let reading = read_build(observer.observer(), &dll, compiled.as_deref());
+        let (reads, counts) = observer.finish();
+        (
+            LibraryBuild {
+                project,
+                dll,
+                compiled,
+                reading,
+                reads,
+            },
+            counts,
+        )
+    }
+
+    /// The same library's build, read again.
+    fn read_again(&self, workspace: &Workspace) -> (LibraryBuild, msbuild_observed::ReadCounts) {
+        LibraryBuild::read(
+            self.project.clone(),
+            self.dll.clone(),
+            self.compiled.clone(),
+            workspace,
+        )
+    }
+}
+
+/// Whether two answers about the same libraries leave the same ones out:
+/// which recorded source of a library left out changed first is the log's,
+/// not the env's.
+fn same_libraries_left_out(a: &[Freshness], b: &[Freshness]) -> bool {
+    let left_out = |f: &Freshness| matches!(f, Freshness::Changed(_));
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| left_out(a) == left_out(b))
+}
+
+/// What [`SemanticState::served_libraries`] found: the libraries' builds,
+/// each one's [`Freshness`], whether that was asked with the open
+/// documents, and what reading the builds cost.
+#[derive(Debug, Clone)]
+struct ServedLibraries {
+    libraries: LibraryBuilds,
+    freshness: Vec<Freshness>,
+    asked_buffers: bool,
+    counts: msbuild_observed::ReadCounts,
 }
 
 /// What became of the env a cached fold was folded against
@@ -3264,7 +3704,10 @@ pub const ENV_RESOLVED_AGAIN_SPAN: &str = "semantic.env_resolved_again";
 /// What one resolution of an assembly env read
 /// (`docs/incremental-lsp-plan.md`, D3, Stage 6a): every query it recorded,
 /// with its answer, and the readers that answered part of it without
-/// recording what they read.
+/// recording what they read. The reads of its F# libraries' builds
+/// (`LibraryBuilds`) are among them. The open buffers, which decide
+/// whether such a library's sources have changed since its build, are the
+/// one input that is not a read.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct EnvReads {
     /// The recorded queries: the project-graph walk's probes and the read
@@ -3299,7 +3742,10 @@ pub const UNRECORDED_CSHARP: &str = "the C# sources the sidecar compiled";
 /// evaluations behind it. So a cached env whose resolution's reads moved
 /// (the `.fsproj` edited, a referenced project's evaluation run again, an
 /// assets file rewritten) is resolved again, and kept when the resolution
-/// gives equal inputs ([`SemanticState::confirmed_env`]).
+/// gives equal inputs ([`SemanticState::confirmed_env`]). Which F# libraries
+/// are left out as changed since their builds is among the inputs (in
+/// `dlls` and `out_of_date`), and it turns on the open buffers, the one input
+/// that is not a read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum EnvInputs {
     /// The resolution reached the project's references.
@@ -3315,6 +3761,10 @@ enum EnvInputs {
         /// too. It is kept apart from `incomplete` because it decides the
         /// env's [`ReferenceShortfall`], which is cached with the env.
         not_built: bool,
+        /// Some F# project reference's sources have changed since its last
+        /// build, so its output is left out ([`ReferenceOutcome::OutOfDate`]):
+        /// incomplete as for `not_built`, and kept apart for the same reason.
+        out_of_date: bool,
     },
     /// The resolution declined for `why` ([`ReferenceSet::declined`]): the
     /// env holds no DLL, and every reference the build has is missing from
@@ -3342,6 +3792,7 @@ impl EnvInputs {
                 dlls: refs.dlls.clone(),
                 incomplete,
                 not_built: refs.not_built().next().is_some(),
+                out_of_date: refs.out_of_date().next().is_some(),
             },
         }
     }
@@ -3403,6 +3854,17 @@ fn build_assembly_env(
             references = format_args!("{not_built:?}"),
         );
     }
+    // A library whose sources moved past its build is left out as an unbuilt
+    // one is; the log names the source that moved and the build it moved past.
+    for (reference, changed, dll) in refs.out_of_date() {
+        crate::log_warn!(
+            "a referenced project's source has changed since the build whose output was found; its output is left out until the project is built again",
+            project = project.display(),
+            reference = reference.display(),
+            changed = changed.display(),
+            build = dll.display(),
+        );
+    }
     build_env(&EnvInputs::of(refs), cache, packages, observer)
 }
 
@@ -3421,6 +3883,10 @@ pub enum ReferenceShortfall {
     /// Some reference could not be read, and some declared project reference
     /// has no built output.
     UnreadAndNotBuilt,
+    /// Nothing went unread and every declared project reference has built
+    /// output, but some project's sources have changed since its last build,
+    /// so its output is left out (`ReferenceOutcome::OutOfDate`).
+    OutOfDate,
     /// The resolution declined, so the env holds none of the project's
     /// references ([`DeclinedReferences`]). A declined resolution reaches no
     /// project-reference output, so no reference is graded unbuilt beside it.
@@ -3526,17 +3992,21 @@ fn build_env(
         EnvInputs::Resolved {
             incomplete,
             not_built,
+            out_of_date,
             ..
         } => {
             // A DLL `build_env_from_dll_paths` could not name is unread too.
             let unread = incomplete || env.identities_incomplete();
-            let shortfall = match (unread, not_built) {
-                (false, false) => None,
-                (true, false) => Some(ReferenceShortfall::Unread),
-                (false, true) => Some(ReferenceShortfall::NotBuilt),
-                (true, true) => Some(ReferenceShortfall::UnreadAndNotBuilt),
+            // An out-of-date library is named only where nothing else is
+            // missing: what is unread, or unbuilt, says more.
+            let shortfall = match (unread, not_built, out_of_date) {
+                (false, false, false) => None,
+                (false, false, true) => Some(ReferenceShortfall::OutOfDate),
+                (true, false, _) => Some(ReferenceShortfall::Unread),
+                (false, true, _) => Some(ReferenceShortfall::NotBuilt),
+                (true, true, _) => Some(ReferenceShortfall::UnreadAndNotBuilt),
             };
-            (shortfall, incomplete || not_built)
+            (shortfall, incomplete || not_built || out_of_date)
         }
         // Every reference the build has is missing from the env, and any of
         // them may declare anything.
@@ -3580,7 +4050,29 @@ fn build_env(
 enum ReferenceOutcome {
     /// The edge contributed these DLLs. A C# edge contributes its whole
     /// transitive closure, so this is not always a single path; an F# one is.
+    ///
+    /// An F# one is served on the assumption that its DLL is a build of the
+    /// project's sources as the server is shown them. What is checked is the
+    /// checksum the build's debug file records for each source in the
+    /// project's `Compile` list that it records under a path naming that
+    /// file, against the file and any open buffer over it
+    /// ([`Self::OutOfDate`], `crate::built_from`). Not seen: a source
+    /// deleted, renamed or added since the build; a changed `#if` symbol, or
+    /// any other project, package or compiler change; a library rebuilt
+    /// against a newer build of its own references; a build with no debug
+    /// file of its own, or whose recorded paths name no file here (a path
+    /// map, a build made elsewhere); a project whose `Compile` list its
+    /// evaluation is unsure of; a source that cannot be read; an unsaved
+    /// edit to a file that is not UTF-8; and a source edited while the
+    /// compiler was running, since the checksum is taken when the debug file
+    /// is written.
     Resolved(Vec<PathBuf>),
+    /// An F# project's build was found (`dll`), but one of its sources has
+    /// changed since (`changed`, as its `Compile` list spells it): its DLL
+    /// is left out, and the env is incomplete as for an unbuilt project
+    /// ([`Self::NotBuilt`]). Building the project clears this
+    /// ([`ReferenceShortfall::OutOfDate`]).
+    OutOfDate { changed: PathBuf, dll: PathBuf },
     /// We looked where this project's output should be and found nothing —
     /// usually because nobody has built it. See [`OutputLocation::Absent`] for
     /// what "should be" can miss.
@@ -3643,6 +4135,10 @@ struct ReferenceSet {
     package_folders: Vec<PathBuf>,
     /// Why the resolution declined, where it did ([`Self::declined`]).
     declined: Option<ReferencesDeclined>,
+    /// Each F# project reference's `Compile` list, by the project its edge
+    /// names ([`FsharpRefTarget::compiled`]): what decides whether the
+    /// library's sources have changed since its build (`served_libraries`).
+    compiled: HashMap<PathBuf, Option<Vec<PathBuf>>>,
 }
 
 impl ReferenceSet {
@@ -3664,6 +4160,7 @@ impl ReferenceSet {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: Some(why),
+            compiled: HashMap::new(),
         }
     }
 
@@ -3672,7 +4169,9 @@ impl ReferenceSet {
     fn unread(&self) -> impl Iterator<Item = (&Path, &'static str)> {
         self.edges.iter().filter_map(|e| match e.outcome {
             ReferenceOutcome::Unread { why, .. } => Some((e.project.as_path(), why)),
-            ReferenceOutcome::Resolved(_) | ReferenceOutcome::NotBuilt => None,
+            ReferenceOutcome::Resolved(_)
+            | ReferenceOutcome::NotBuilt
+            | ReferenceOutcome::OutOfDate { .. } => None,
         })
     }
 
@@ -3697,7 +4196,24 @@ impl ReferenceSet {
     fn not_built(&self) -> impl Iterator<Item = &Path> {
         self.edges.iter().filter_map(|e| match e.outcome {
             ReferenceOutcome::NotBuilt => Some(e.project.as_path()),
-            ReferenceOutcome::Resolved(_) | ReferenceOutcome::Unread { .. } => None,
+            ReferenceOutcome::Resolved(_)
+            | ReferenceOutcome::Unread { .. }
+            | ReferenceOutcome::OutOfDate { .. } => None,
+        })
+    }
+
+    /// The referenced projects whose sources have changed since their last
+    /// build ([`ReferenceOutcome::OutOfDate`]), each with the source that
+    /// changed: a grade apart from [`Self::not_built`] only in what the user
+    /// is told.
+    fn out_of_date(&self) -> impl Iterator<Item = (&Path, &Path, &Path)> {
+        self.edges.iter().filter_map(|e| match &e.outcome {
+            ReferenceOutcome::OutOfDate { changed, dll } => {
+                Some((e.project.as_path(), changed.as_path(), dll.as_path()))
+            }
+            ReferenceOutcome::Resolved(_)
+            | ReferenceOutcome::NotBuilt
+            | ReferenceOutcome::Unread { .. } => None,
         })
     }
 }
@@ -3709,7 +4225,9 @@ fn edge_dlls(edges: &[ReferenceEdge]) -> Vec<PathBuf> {
         .iter()
         .filter_map(|e| match &e.outcome {
             ReferenceOutcome::Resolved(paths) => Some(paths.iter().cloned()),
-            ReferenceOutcome::NotBuilt | ReferenceOutcome::Unread { .. } => None,
+            ReferenceOutcome::NotBuilt
+            | ReferenceOutcome::Unread { .. }
+            | ReferenceOutcome::OutOfDate { .. } => None,
         })
         .flatten()
         .collect();
@@ -3776,6 +4294,9 @@ struct FsharpRefTarget {
     located_at: PathBuf,
     tfm: NodeTfm,
     output_name: Option<String>,
+    /// The node's `Compile` list, from the same evaluation as `output_name`
+    /// ([`crate::project_graph::ProjectNode::compiled`]).
+    compiled: Option<Vec<PathBuf>>,
 }
 
 /// Project [`graph`](Workspace::project_graph) nodes → [`GraphRefTargets`],
@@ -3812,6 +4333,7 @@ fn graph_ref_targets(graph: &ProjectGraph, entry: &Path, observer: &Observer) ->
                         located_at: canonicalise_directory(&node.path, observer),
                         tfm: node.tfm.clone(),
                         output_name: node.output_name.clone(),
+                        compiled: node.compiled.clone(),
                     });
                 }
             }
@@ -3826,8 +4348,9 @@ fn graph_ref_targets(graph: &ProjectGraph, entry: &Path, observer: &Observer) ->
 
 /// The composed reference-DLL set for `project`: the assets file's package +
 /// framework DLLs, the F# `<ProjectReference>` output DLLs, and the C#
-/// `<ProjectReference>` sidecar metadata DLLs, in that order. This is
-/// **exactly** the list [`build_assembly_env`] folds into the env — split out
+/// `<ProjectReference>` sidecar metadata DLLs, in that order. This is the
+/// list [`build_assembly_env`] folds into the env before out-of-date
+/// libraries are left out (`ReferenceOutcome::OutOfDate`) — split out
 /// so the reference-set differential oracle (and any debugging surface) can
 /// observe the set itself rather than the parsed env, whose per-DLL
 /// degradations would hide composition bugs.
@@ -4075,6 +4598,11 @@ fn resolve_reference_dlls(
         unrecorded,
         package_folders: resolved.package_folders,
         declined: None,
+        compiled: ref_targets
+            .fsharp
+            .iter()
+            .map(|target| (target.path.clone(), target.compiled.clone()))
+            .collect(),
     };
     ReferenceSet {
         retryable: set.retryable || set.has_transient_failure(),
@@ -7490,6 +8018,7 @@ mod tests {
             references: Vec::new(),
             tfm: crate::project_graph::NodeTfm::NotEvaluated,
             output_name: None,
+            compiled: None,
             references_uncertain: false,
             references_incomplete: false,
         }
@@ -7524,6 +8053,7 @@ mod tests {
                 located_at: PathBuf::from("/p/LibA/LibA.fsproj"),
                 tfm: crate::project_graph::NodeTfm::NotEvaluated,
                 output_name: None,
+                compiled: None,
             }]
         );
         assert_eq!(targets.csharp, vec![PathBuf::from("/p/CsLib/CsLib.csproj")]);
@@ -7555,6 +8085,7 @@ mod tests {
                 located_at: crate::observed::host_fs::canonicalize(&dep).unwrap(),
                 tfm: crate::project_graph::NodeTfm::NotEvaluated,
                 output_name: None,
+                compiled: None,
             }]
         );
         assert!(targets.csharp.is_empty());
@@ -7895,6 +8426,7 @@ mod tests {
             path,
             tfm,
             output_name,
+            compiled: None,
         }
     }
 
@@ -8034,6 +8566,7 @@ mod tests {
             located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: Some("Renamed".to_string()),
+            compiled: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &BTreeMap::new());
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8063,6 +8596,7 @@ mod tests {
             located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: None,
+            compiled: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &BTreeMap::new());
         assert!(dlls.is_empty(), "{dlls:?}");
@@ -8093,6 +8627,7 @@ mod tests {
             located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: Some("FsFileName".to_string()),
+            compiled: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &names);
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8119,6 +8654,7 @@ mod tests {
             located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: None,
+            compiled: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &names);
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8179,6 +8715,7 @@ mod tests {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: None,
+            compiled: HashMap::new(),
         };
         assert_eq!(set.unread().count(), 1);
         assert!(
@@ -8201,6 +8738,7 @@ mod tests {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: None,
+            compiled: HashMap::new(),
         };
         assert_eq!(set.unread().count(), 1);
         assert!(!set.has_transient_failure());
@@ -8298,6 +8836,7 @@ mod tests {
                 located_at: unbuilt,
                 tfm: NodeTfm::Known("net10.0".into()),
                 output_name: None,
+                compiled: None,
             },
             ref_target(stray, NodeTfm::Known("net10.0".into())),
         ];
@@ -8362,6 +8901,7 @@ mod tests {
                     located_at: unbuilt,
                     tfm: NodeTfm::Known("net10.0".into()),
                     output_name: None,
+                    compiled: None,
                 }],
                 &BTreeMap::new()
             ),
@@ -8431,6 +8971,7 @@ mod tests {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: None,
+            compiled: HashMap::new(),
         };
         assert_eq!(
             set.unread().collect::<Vec<_>>(),
@@ -8467,6 +9008,7 @@ mod tests {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: None,
+            compiled: HashMap::new(),
         };
 
         let unbuilt = set(vec![edge("A.fsproj", ReferenceOutcome::NotBuilt)]);
@@ -8517,16 +9059,33 @@ mod tests {
         // a name nothing declares (the missing assembly may declare it); the
         // cause names each grade that holds; and with neither the env is
         // complete.
-        for (incomplete, not_built, shortfall) in [
-            (false, false, None),
-            (false, true, Some(ReferenceShortfall::NotBuilt)),
-            (true, false, Some(ReferenceShortfall::Unread)),
-            (true, true, Some(ReferenceShortfall::UnreadAndNotBuilt)),
+        // An out-of-date library is named only where nothing is unread or
+        // unbuilt.
+        for (incomplete, not_built, out_of_date, shortfall) in [
+            (false, false, false, None),
+            (false, true, false, Some(ReferenceShortfall::NotBuilt)),
+            (true, false, false, Some(ReferenceShortfall::Unread)),
+            (
+                true,
+                true,
+                false,
+                Some(ReferenceShortfall::UnreadAndNotBuilt),
+            ),
+            (false, false, true, Some(ReferenceShortfall::OutOfDate)),
+            (false, true, true, Some(ReferenceShortfall::NotBuilt)),
+            (true, false, true, Some(ReferenceShortfall::Unread)),
+            (
+                true,
+                true,
+                true,
+                Some(ReferenceShortfall::UnreadAndNotBuilt),
+            ),
         ] {
             let inputs = EnvInputs::Resolved {
                 dlls: Vec::new(),
                 incomplete,
                 not_built,
+                out_of_date,
             };
             let (env, got, kept, _) = build_env(
                 &inputs,
@@ -8602,6 +9161,7 @@ mod tests {
                 &ServedTfm::NoneDeclared,
                 &ws,
                 None,
+                None,
                 &Watch::unwatched(),
             ));
             assert_eq!(
@@ -8635,6 +9195,7 @@ mod tests {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: None,
+            compiled: HashMap::new(),
         });
         let (env, shortfall, _, _) = build_env(
             &reached_nothing,
@@ -8869,6 +9430,118 @@ mod tests {
             "expected the referenced project's `MiniLibFs` namespace in the env; \
              env len = {}",
             env.len()
+        );
+    }
+
+    /// A referenced F# library whose compiled source has gained a byte since
+    /// its build is left out: its edge is `OutOfDate`, naming the source and
+    /// the build, and its DLL is not in the env's list; the env says why it
+    /// is short. Before the edit the same library is served, and a recorded
+    /// source the project does not compile changes nothing.
+    #[test]
+    fn a_library_whose_source_changed_since_its_build_is_left_out() {
+        use borzoi_assembly::test_support::debug_file::{
+            WrittenDocument, pe_naming_pdb, portable_pdb, sha256_of,
+        };
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let sibling_dir = root.join("MiniLibFs");
+        let source = sibling_dir.join("Lib.fs");
+        write(&source, "module Lib\n");
+        let generated = sibling_dir.join("obj/Generated.fs");
+        write(&generated, "module Generated\n");
+        let id = [9u8; 20];
+        let pdb = sibling_dir.join("bin/Release/net10.0/MiniLibFs.pdb");
+        write(&pdb, "");
+        std::fs::write(
+            &pdb,
+            portable_pdb(
+                id,
+                &[
+                    WrittenDocument {
+                        name: source.display().to_string(),
+                        checksum: Some(sha256_of(b"module Lib\n")),
+                    },
+                    WrittenDocument {
+                        name: generated.display().to_string(),
+                        checksum: Some(sha256_of(b"module Generated\n")),
+                    },
+                ],
+            ),
+        )
+        .unwrap();
+        let sibling = built_fsproj(
+            &sibling_dir,
+            "MiniLibFs",
+            "Release",
+            "net10.0",
+            &pe_naming_pdb(&pdb.display().to_string(), id),
+        );
+        write(
+            &sibling,
+            "<Project><ItemGroup><Compile Include=\"Lib.fs\" /></ItemGroup></Project>",
+        );
+        let dll = sibling_dir.join("bin/Release/net10.0/MiniLibFs.dll");
+        let proj = root.join("App.fsproj");
+        write(&proj, &fsproj_with_refs(&["MiniLibFs/MiniLibFs.fsproj"]));
+        let dotnet_root = root.join("dotnet");
+        std::fs::create_dir_all(&dotnet_root).unwrap();
+        write_app_assets(&root, true);
+
+        let resolve = || {
+            let workspace = Workspace::default();
+            let mut sema = SemanticState::new();
+            let mut refs = sema.resolve_references(
+                &proj,
+                Some(&dotnet_root),
+                &ServedTfm::NoneDeclared,
+                &workspace,
+                None,
+                &workspace.reads_begin(),
+            );
+            sema.served_libraries(&mut refs, None, &workspace);
+            refs
+        };
+        let lib_edge = |refs: &ReferenceSet| {
+            refs.edges
+                .iter()
+                .find(|edge| edge.project.ends_with("MiniLibFs/MiniLibFs.fsproj"))
+                .expect("the library's edge")
+                .outcome
+                .clone()
+        };
+        let before = resolve();
+        assert_eq!(
+            lib_edge(&before),
+            ReferenceOutcome::Resolved(vec![dll.clone()])
+        );
+        assert!(before.dlls.contains(&dll));
+
+        // A recorded file the project does not compile changes nothing.
+        write(&generated, "module Generated\n\n");
+        assert_eq!(
+            lib_edge(&resolve()),
+            ReferenceOutcome::Resolved(vec![dll.clone()])
+        );
+
+        write(&source, "module Lib\n\n");
+        let after = resolve();
+        assert_eq!(
+            lib_edge(&after),
+            ReferenceOutcome::OutOfDate {
+                changed: source.clone(),
+                dll: dll.clone(),
+            }
+        );
+        assert!(!after.dlls.contains(&dll), "{:?}", after.dlls);
+        assert_eq!(
+            SemanticState::new().env_reference_shortfall_for_project(
+                &proj,
+                Some(&dotnet_root),
+                &ServedTfm::NoneDeclared,
+                &Workspace::default(),
+            ),
+            Some(ReferenceShortfall::OutOfDate)
         );
     }
 

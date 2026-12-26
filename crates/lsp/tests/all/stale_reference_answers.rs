@@ -25,10 +25,20 @@
 //! the reference state's answer at the same byte: the edited build's for the
 //! states whose sources hold the edit, the original build's for the others.
 //! A row is `WRONG` where a state commits to an answer the reference does not
-//! give. [`KNOWN_WRONG`] lists exactly those rows: today the consumer is
-//! served the edited libraries' last DLLs as they are. Every other state
-//! still answers where the reference does, so a fix that declines everything
-//! fails here.
+//! give. A library a source of which has changed since its build is left out
+//! of the consumer's env, so what its last DLL said is declined, and the
+//! hover over a name it declines says why and names the changed source of
+//! each library left out and the build it changed since. The rows still
+//! `WRONG` are exactly [`KNOWN_WRONG`]: the edit saved under renamed source
+//! files, which no recorded source shows, so the libraries are served as
+//! built. Every other state still answers where the reference does, so a fix
+//! that declines everything fails here.
+//!
+//! The edited states edit the three libraries together, so they do not tell
+//! them apart: once `Lib` alone is left out the env is incomplete, and every
+//! name read from any assembly is declined, `Deep`'s and `Screened`'s
+//! included. That each is noticed on its own shows only in the hover, which
+//! names all three.
 //!
 //! `tests/manifests/stale_reference_answers.txt` pins every row.
 //!
@@ -39,6 +49,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use borzoi::handlers::definition_availability::{
+    Analysis, DefinitionUnavailable, UnavailableReason,
+};
 use borzoi::server::State;
 use borzoi::uri::UriExt as _;
 use borzoi_oracle_harness::manifest::{Manifest, check};
@@ -145,6 +158,7 @@ let c = DeepAnswers.answer
 let d = DeepAnswers.getAnswer ()
 let e = ScreenedAnswers.answer
 let f = ScreenedAnswers.getAnswer ()
+let g = System.String.Empty
 ",
     references: &["Lib", "Mid", "Screened"],
 };
@@ -231,74 +245,9 @@ const STATES: [StateName; 8] = [
 ];
 
 /// The rows where a state commits to an answer its reference does not give,
-/// by key: today a library edited since its build is still served from its
-/// last DLL.
+/// by key: the edit saved under renamed files, which goes unseen, as a source
+/// the build recorded that names no file now is no evidence.
 const KNOWN_WRONG: &[&str] = &[
-    "App saved edit definition at 2:17-3:1 \"answer\\n\"",
-    "App saved edit definition at 2:9-2:17 \"Answers.\"",
-    "App saved edit definition at 3:9-3:27 \"Answers.getAnswer \"",
-    "App saved edit definition at 4:21-5:1 \"answer\\n\"",
-    "App saved edit definition at 4:9-4:21 \"DeepAnswers.\"",
-    "App saved edit definition at 5:9-5:31 \"DeepAnswers.getAnswer \"",
-    "App saved edit definition at 6:25-7:1 \"answer\\n\"",
-    "App saved edit definition at 6:9-6:25 \"ScreenedAnswers.\"",
-    "App saved edit definition at 7:9-7:35 \"ScreenedAnswers.getAnswer \"",
-    "App saved edit hover at 2:17-3:1 \"answer\\n\"",
-    "App saved edit hover at 2:5-2:7 \"a \"",
-    "App saved edit hover at 3:17-3:27 \"getAnswer \"",
-    "App saved edit hover at 3:5-3:7 \"b \"",
-    "App saved edit hover at 4:21-5:1 \"answer\\n\"",
-    "App saved edit hover at 4:5-4:7 \"c \"",
-    "App saved edit hover at 5:21-5:31 \"getAnswer \"",
-    "App saved edit hover at 5:5-5:7 \"d \"",
-    "App saved edit hover at 6:25-7:1 \"answer\\n\"",
-    "App saved edit hover at 6:5-6:7 \"e \"",
-    "App saved edit hover at 7:25-7:35 \"getAnswer \"",
-    "App saved edit hover at 7:5-7:7 \"f \"",
-    "App saved edit, new server definition at 2:17-3:1 \"answer\\n\"",
-    "App saved edit, new server definition at 2:9-2:17 \"Answers.\"",
-    "App saved edit, new server definition at 3:9-3:27 \"Answers.getAnswer \"",
-    "App saved edit, new server definition at 4:21-5:1 \"answer\\n\"",
-    "App saved edit, new server definition at 4:9-4:21 \"DeepAnswers.\"",
-    "App saved edit, new server definition at 5:9-5:31 \"DeepAnswers.getAnswer \"",
-    "App saved edit, new server definition at 6:25-7:1 \"answer\\n\"",
-    "App saved edit, new server definition at 6:9-6:25 \"ScreenedAnswers.\"",
-    "App saved edit, new server definition at 7:9-7:35 \"ScreenedAnswers.getAnswer \"",
-    "App saved edit, new server hover at 2:17-3:1 \"answer\\n\"",
-    "App saved edit, new server hover at 2:5-2:7 \"a \"",
-    "App saved edit, new server hover at 3:17-3:27 \"getAnswer \"",
-    "App saved edit, new server hover at 3:5-3:7 \"b \"",
-    "App saved edit, new server hover at 4:21-5:1 \"answer\\n\"",
-    "App saved edit, new server hover at 4:5-4:7 \"c \"",
-    "App saved edit, new server hover at 5:21-5:31 \"getAnswer \"",
-    "App saved edit, new server hover at 5:5-5:7 \"d \"",
-    "App saved edit, new server hover at 6:25-7:1 \"answer\\n\"",
-    "App saved edit, new server hover at 6:5-6:7 \"e \"",
-    "App saved edit, new server hover at 7:25-7:35 \"getAnswer \"",
-    "App saved edit, new server hover at 7:5-7:7 \"f \"",
-    "App unsaved edit definition at 2:17-3:1 \"answer\\n\"",
-    "App unsaved edit definition at 2:9-2:17 \"Answers.\"",
-    "App unsaved edit definition at 3:9-3:27 \"Answers.getAnswer \"",
-    "App unsaved edit definition at 4:21-5:1 \"answer\\n\"",
-    "App unsaved edit definition at 4:9-4:21 \"DeepAnswers.\"",
-    "App unsaved edit definition at 5:9-5:31 \"DeepAnswers.getAnswer \"",
-    "App unsaved edit definition at 6:25-7:1 \"answer\\n\"",
-    "App unsaved edit definition at 6:9-6:25 \"ScreenedAnswers.\"",
-    "App unsaved edit definition at 7:9-7:35 \"ScreenedAnswers.getAnswer \"",
-    "App unsaved edit hover at 2:17-3:1 \"answer\\n\"",
-    "App unsaved edit hover at 2:5-2:7 \"a \"",
-    "App unsaved edit hover at 3:17-3:27 \"getAnswer \"",
-    "App unsaved edit hover at 3:5-3:7 \"b \"",
-    "App unsaved edit hover at 4:21-5:1 \"answer\\n\"",
-    "App unsaved edit hover at 4:5-4:7 \"c \"",
-    "App unsaved edit hover at 5:21-5:31 \"getAnswer \"",
-    "App unsaved edit hover at 5:5-5:7 \"d \"",
-    "App unsaved edit hover at 6:25-7:1 \"answer\\n\"",
-    "App unsaved edit hover at 6:5-6:7 \"e \"",
-    "App unsaved edit hover at 7:25-7:35 \"getAnswer \"",
-    "App unsaved edit hover at 7:5-7:7 \"f \"",
-    // A rename hides the edit from the recorded checksums: these stay
-    // wrong once a library whose sources changed is left out.
     "App renamed edit definition at 2:17-3:1 \"answer\\n\"",
     "App renamed edit definition at 2:9-2:17 \"Answers.\"",
     "App renamed edit definition at 3:9-3:27 \"Answers.getAnswer \"",
@@ -718,7 +667,7 @@ fn rows(
 }
 
 #[test]
-fn a_consumer_is_answered_from_an_edited_librarys_last_build() {
+fn a_library_edited_since_its_build_answers_nothing() {
     for consumer in CONSUMERS {
         assert!(
             consumer.source.is_ascii(),
@@ -840,4 +789,69 @@ fn a_consumer_is_answered_from_an_edited_librarys_last_build() {
         wrong, known,
         "the wrong rows are not KNOWN_WRONG (left: wrong now, right: listed)"
     );
+    // Where an edited state declines a name read from a referenced
+    // assembly, the hover says why, and names each library left out with
+    // the source that changed and the build it changed since.
+    let out_of_date = DefinitionUnavailable {
+        reason: UnavailableReason::ReferencesOutOfDate,
+        analysis: Analysis::Project,
+    }
+    .explain();
+    // `String`, a framework type: no edited library declares it, and an
+    // env short of one declines it all the same.
+    let head = APP
+        .source
+        .find("String.Empty")
+        .expect("App names `System.String`");
+    for (state, reading) in &readings {
+        let hover = &reading[0][head].hover;
+        let left_out =
+            state.edited() && !matches!(state, StateName::Rebuilt | StateName::RenamedEdit);
+        if left_out {
+            let HoverAnswer::Explains(_, text) = hover else {
+                panic!(
+                    "{} declines `String` as an env short of an out-of-date library: {hover:?}",
+                    state.label()
+                );
+            };
+            assert!(text.starts_with(&out_of_date), "{}: {text}", state.label());
+            // Each edited library named once, by one of its edited sources
+            // (the first its debug file records) and its build.
+            for library in EDITED {
+                let named = |file: &str| {
+                    format!(
+                        "`{}`: `{}` has changed since `{}` was built.",
+                        root.join(library.name)
+                            .join(format!("{}.fsproj", library.name))
+                            .display(),
+                        root.join(library.name).join(file).display(),
+                        root.join(library.name)
+                            .join("bin")
+                            .join(borzoi::BUILD_CONFIGURATION)
+                            .join("net10.0")
+                            .join(format!("{}.dll", library.name))
+                            .display(),
+                    )
+                };
+                let lines = library
+                    .sources
+                    .iter()
+                    .filter(|(file, _, _)| text.contains(&named(file)))
+                    .count();
+                assert_eq!(
+                    lines,
+                    1,
+                    "{}: {text}\nnames {}",
+                    state.label(),
+                    library.name
+                );
+            }
+        } else {
+            assert!(
+                matches!(hover, HoverAnswer::Describes(..)),
+                "{} answers `String`: {hover:?}",
+                state.label()
+            );
+        }
+    }
 }

@@ -15,9 +15,10 @@
 //! current checksums and a new id.
 //!
 //! The written DLL is a PE with no CLI header, which the env skips as a
-//! native DLL, as it would any: the env's shortfall then tells the two cases
-//! apart, `None` while Lib's output is in the env and `Some(NotBuilt)` once
-//! it is left out ([`lib_left_out`]).
+//! native DLL, as it would any. So each ask reads, beside the env's
+//! shortfall, whether Lib's DLL is among the references the served env was
+//! handed: `None` with the DLL there while Lib is served, and
+//! `Some(OutOfDate)` with it gone once Lib is left out ([`lib_left_out`]).
 //!
 //! Script steps ([`Step`]): open, change, undo or close a buffer of
 //! `Lib.fs`; write `Lib.fs`, with or without a watch event; delete it;
@@ -25,13 +26,15 @@
 //! generation of its own, through `resolved_prefix_and_env_watched` with the
 //! server's documents, as a request does.
 //!
-//! Today the long-lived server always agrees with a fresh one, because Lib
-//! is never left out; and it disagrees with the model wherever the model
-//! says Lib's sources have changed. [`LEFT_OUT_WHEN_CHANGED`] pins which.
+//! The long-lived server leaves Lib out exactly where a fresh one does, and
+//! exactly where the model says Lib's sources have changed since its build.
 
 use std::path::{Path, PathBuf};
 
+use borzoi::built_from::{BufferMemo, Freshness, freshness, read_build};
 use borzoi::inbox::Watch;
+use borzoi::observed::held_still::hold_ancestors_still;
+use borzoi::observed::{Generation, Unobserved};
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::ReferenceShortfall;
 use borzoi::server::State;
@@ -47,11 +50,6 @@ use tempfile::TempDir;
 
 use crate::common::host_fs;
 
-/// Whether the server leaves out a library whose sources have changed since
-/// its build. Until it does, every ask where the model says Lib is left out
-/// is one where the server serves it.
-const LEFT_OUT_WHEN_CHANGED: bool = false;
-
 const TFM: &str = "net10.0";
 
 fn write(path: &Path, bytes: &[u8]) {
@@ -64,6 +62,7 @@ struct Fixture {
     _tmp: TempDir,
     root: PathBuf,
     app: PathBuf,
+    lib_dir: PathBuf,
     lib_source: PathBuf,
     lib_dll: PathBuf,
     lib_pdb: PathBuf,
@@ -145,6 +144,7 @@ fn fixture() -> Fixture {
         app,
         lib_dll: out.join("Lib.dll"),
         lib_pdb: out.join("Lib.pdb"),
+        lib_dir,
         lib_source,
     };
     rebuild(&fixture, 0);
@@ -201,6 +201,11 @@ struct Ask {
 }
 
 fn ask(state: &mut State, fixture: &Fixture) -> Ask {
+    ask_counted(state, fixture).0
+}
+
+/// [`ask`], and what the generation cost.
+fn ask_counted(state: &mut State, fixture: &Fixture) -> (Ask, Generation) {
     state.begin_generation();
     let prefix = state
         .semantic
@@ -218,21 +223,27 @@ fn ask(state: &mut State, fixture: &Fixture) -> Ask {
         .semantic
         .env_input_dlls(prefix.env())
         .expect("the env the request was served is cached");
-    state.end_generation();
-    Ask {
-        shortfall,
-        lib_served: dlls.contains(&fixture.lib_dll),
-    }
+    let generation = state.end_generation();
+    (
+        Ask {
+            shortfall,
+            lib_served: dlls.contains(&fixture.lib_dll),
+        },
+        generation,
+    )
 }
 
-/// Whether Lib is left out of App's env: its DLL is not among the env's,
-/// and the env says it is short of a build. A served Lib leaves the env
-/// short of nothing, so a Lib quietly lost, with no shortfall, fails here.
+/// Whether Lib is left out of App's env as out of date: its DLL is not among
+/// the env's, and the env says it is short of a library changed since its
+/// build. A served Lib leaves the env short of nothing, so a Lib quietly
+/// lost, with no shortfall, fails here.
 fn lib_left_out(ask: Ask) -> bool {
     match (ask.shortfall, ask.lib_served) {
         (None, true) => false,
-        (Some(ReferenceShortfall::NotBuilt), false) => true,
-        other => panic!("Lib is served with the env complete, or left out as unbuilt: {other:?}"),
+        (Some(ReferenceShortfall::OutOfDate), false) => true,
+        other => {
+            panic!("Lib is served with the env complete, or left out as out of date: {other:?}")
+        }
     }
 }
 
@@ -415,11 +426,21 @@ fn run(script: &[Step]) -> Vec<(bool, bool, bool)> {
 }
 
 /// The fixture is what the session test needs: with its DLL in place, Lib's
-/// DLL is among the env's and the env is complete; with it deleted, Lib is
-/// left out as not built.
+/// DLL is among the env's and the env is complete; with `Lib.fs` edited,
+/// `crate::built_from` reads the build as changed and Lib is left out as
+/// out of date; with the DLL deleted, it is left out as not built.
 #[test]
 fn the_fixture_tells_a_left_out_library_from_a_served_one() {
     let fixture = fixture();
+    let read = || {
+        let reading = read_build(
+            &Unobserved::Harness.msbuild_observer(),
+            &fixture.lib_dll,
+            Some(std::slice::from_ref(&fixture.lib_source)),
+        );
+        freshness(&reading, |_| None, &mut BufferMemo::default())
+    };
+    assert_eq!(read(), Freshness::Unchanged);
     assert_eq!(
         ask(&mut server(&fixture), &fixture),
         Ask {
@@ -427,6 +448,16 @@ fn the_fixture_tells_a_left_out_library_from_a_served_one() {
             lib_served: true
         },
         "with Lib's output in place, it is in App's env, which is complete"
+    );
+    write(&fixture.lib_source, format!("{FIRST_SOURCE} ").as_bytes());
+    assert_eq!(read(), Freshness::Changed(fixture.lib_source.clone()));
+    assert_eq!(
+        ask(&mut server(&fixture), &fixture),
+        Ask {
+            shortfall: Some(ReferenceShortfall::OutOfDate),
+            lib_served: false
+        },
+        "with its source edited, Lib is left out as out of date"
     );
     std::fs::remove_file(&fixture.lib_dll).unwrap();
     assert_eq!(
@@ -439,8 +470,8 @@ fn the_fixture_tells_a_left_out_library_from_a_served_one() {
     );
 }
 
-/// The smallest script: ask, edit `Lib.fs` on disk with no event, ask. Both
-/// asks serve Lib; the model says the second should leave it out.
+/// The smallest script: ask, edit `Lib.fs` on disk with no event, ask. The
+/// first ask serves Lib, and the second leaves it out.
 #[test]
 fn an_unannounced_edit_to_the_library() {
     let asks = run(&[
@@ -451,13 +482,7 @@ fn an_unannounced_edit_to_the_library() {
         },
         Step::Ask,
     ]);
-    assert_eq!(
-        asks,
-        vec![
-            (false, false, false),
-            (LEFT_OUT_WHEN_CHANGED, LEFT_OUT_WHEN_CHANGED, true)
-        ]
-    );
+    assert_eq!(asks, vec![(false, false, false), (true, true, true)]);
 }
 
 /// The orders that take a change back, each pinned, as the generated
@@ -466,7 +491,7 @@ fn an_unannounced_edit_to_the_library() {
 /// while the change stands and again once it is gone.
 #[test]
 fn a_change_taken_back() {
-    let edited = (LEFT_OUT_WHEN_CHANGED, LEFT_OUT_WHEN_CHANGED, true);
+    let edited = (true, true, true);
     let back = (false, false, false);
     for script in [
         vec![Step::Open, Step::Change, Step::Ask, Step::Undo, Step::Ask],
@@ -513,7 +538,7 @@ fn a_long_session_agrees_with_a_fresh_server_and_the_model() {
             }
             for (i, (long, fresh, model)) in run(&script).into_iter().enumerate() {
                 model_leaves_out.set(model_leaves_out.get() || model);
-                let wanted = model && LEFT_OUT_WHEN_CHANGED;
+                let wanted = model;
                 if long != fresh || long != wanted {
                     failures.borrow_mut().push(format!(
                         "ask {i} of {script:?}: long-lived {long}, fresh {fresh}, model {model}"
@@ -537,10 +562,9 @@ fn a_long_session_agrees_with_a_fresh_server_and_the_model() {
 }
 
 /// What each kind of step does to the model's answer, one fixed script per
-/// row, so that a wrong model fails while the server's answer is fixed by
-/// [`LEFT_OUT_WHEN_CHANGED`]. Each script ends with an ask, whose model
-/// answer the row gives; the server's answer is the model's when it leaves
-/// a changed library out, and `false` until then.
+/// row, so that a wrong model fails however the server answers. Each script
+/// ends with an ask, whose model answer the row gives, and the server's
+/// answer, long-lived or fresh, is the model's.
 #[test]
 fn each_step_moves_the_model_as_the_rule_says() {
     let write = |text, event| Step::Write { text, event };
@@ -601,7 +625,7 @@ fn each_step_moves_the_model_as_the_rule_says() {
             script.push(Step::Ask);
         }
         let asks = run(&script);
-        let served = model && LEFT_OUT_WHEN_CHANGED;
+        let served = model;
         assert_eq!(
             asks.last(),
             Some(&(served, served, model)),
@@ -661,7 +685,7 @@ fn every_change_to_a_library_file_is_answered_as_a_fresh_server_answers_it() {
                     }],
                 )
             };
-            let other_build = build_id_of(7);
+            let other_build = build_id(7);
             write(&fixture.lib_source, edit);
             let (path, after): (&Path, Vec<u8>) = match target {
                 Target::Source => (
@@ -682,7 +706,7 @@ fn every_change_to_a_library_file_is_answered_as_a_fresh_server_answers_it() {
                         Some(Change::SameStampResize) => {
                             [pe_naming_pdb(&pdb_name, other_build), vec![0; 4]].concat()
                         }
-                        _ => pe_naming_pdb(&pdb_name, build_id_of(0)),
+                        _ => pe_naming_pdb(&pdb_name, build_id(0)),
                     },
                 ),
                 Target::DebugFile => (
@@ -694,7 +718,7 @@ fn every_change_to_a_library_file_is_answered_as_a_fresh_server_answers_it() {
                         }
                         // The DLL's own, recording the edit as built.
                         Some(Change::SameStampResize) => portable_pdb(
-                            build_id_of(0),
+                            build_id(0),
                             &[
                                 WrittenDocument {
                                     name: fixture.lib_source.display().to_string(),
@@ -710,7 +734,7 @@ fn every_change_to_a_library_file_is_answered_as_a_fresh_server_answers_it() {
                                 },
                             ],
                         ),
-                        _ => recording(build_id_of(0), FIRST_SOURCE.as_bytes()),
+                        _ => recording(build_id(0), FIRST_SOURCE.as_bytes()),
                     },
                 ),
             };
@@ -762,6 +786,10 @@ fn every_change_to_a_library_file_is_answered_as_a_fresh_server_answers_it() {
                     shortfall: Some(ReferenceShortfall::NotBuilt),
                     ..
                 } => "not built",
+                Ask {
+                    shortfall: Some(ReferenceShortfall::OutOfDate),
+                    ..
+                } => "out of date",
                 Ask { .. } => "other",
             };
             census.reached(
@@ -775,27 +803,355 @@ fn every_change_to_a_library_file_is_answered_as_a_fresh_server_answers_it() {
 }
 
 /// What a server answers once `change` is made to `target`, in
-/// [`every_change_to_a_library_file_is_answered_as_a_fresh_server_answers_it`]:
-/// Lib is served unless its DLL is gone. Nothing reads the debug file or
-/// the source yet.
+/// [`every_change_to_a_library_file_is_answered_as_a_fresh_server_answers_it`],
+/// where `Lib.fs` holds an edit its build did not record: Lib is left out
+/// while its own build records the source and the source differs, served
+/// where the build says nothing of it (another build's debug file or DLL,
+/// or none) or the source names nothing or holds the recorded bytes, and
+/// not built once its DLL is gone.
 fn expected_after(
     target: Target,
     change: Option<borzoi_oracle_harness::hostile::fs::Change>,
 ) -> Ask {
     use borzoi_oracle_harness::hostile::fs::Change;
+    let served = Ask {
+        shortfall: None,
+        lib_served: true,
+    };
     match (target, change) {
+        (_, None) => LEFT_OUT,
+        (Target::Source, Some(Change::SameStampRewrite | Change::SameStampReplace)) => served,
+        (Target::Source, Some(Change::SameStampResize | Change::Appears)) => LEFT_OUT,
+        (Target::Source, Some(Change::Disappears)) => served,
+        (
+            Target::Dll,
+            Some(Change::SameStampRewrite | Change::SameStampResize | Change::SameStampReplace),
+        ) => served,
+        (Target::Dll, Some(Change::Appears)) => LEFT_OUT,
         (Target::Dll, Some(Change::Disappears)) => Ask {
             shortfall: Some(ReferenceShortfall::NotBuilt),
             lib_served: false,
         },
-        _ => Ask {
-            shortfall: None,
-            lib_served: true,
-        },
+        (Target::DebugFile, Some(Change::Appears)) => LEFT_OUT,
+        (Target::DebugFile, Some(_)) => served,
     }
 }
 
 /// The id of Lib's build number `build`, as [`rebuild`] writes it.
-fn build_id_of(build: u8) -> [u8; 20] {
+fn build_id(build: u8) -> [u8; 20] {
     std::array::from_fn(|i| build.wrapping_add(i as u8))
+}
+
+/// Write Lib's debug file under `id`, recording each of `sources` with the
+/// checksum of its bytes.
+fn write_debug_file(fixture: &Fixture, id: [u8; 20], sources: &[(&Path, &[u8])]) {
+    let documents: Vec<WrittenDocument> = sources
+        .iter()
+        .map(|(path, bytes)| WrittenDocument {
+            name: path.display().to_string(),
+            checksum: Some(sha256_of(bytes)),
+        })
+        .collect();
+    write(&fixture.lib_pdb, &portable_pdb(id, &documents));
+}
+
+/// Write Lib's project, compiling `Lib.fs` and then each of `more` (file
+/// names in its directory).
+fn write_lib_project(fixture: &Fixture, more: &[&str]) {
+    let compiles: String = std::iter::once("Lib.fs")
+        .chain(more.iter().copied())
+        .map(|file| format!("<Compile Include=\"{file}\" />"))
+        .collect();
+    write(
+        &fixture.lib_dir.join("Lib.fsproj"),
+        format!(
+            "<Project><PropertyGroup><TargetFramework>{TFM}</TargetFramework><TargetName>Lib</TargetName></PropertyGroup><ItemGroup>{compiles}</ItemGroup></Project>\n"
+        )
+        .as_bytes(),
+    );
+}
+
+/// The left-out answer, and the served one.
+const LEFT_OUT: Ask = Ask {
+    shortfall: Some(ReferenceShortfall::OutOfDate),
+    lib_served: false,
+};
+const SERVED: Ask = Ask {
+    shortfall: None,
+    lib_served: true,
+};
+
+/// A second edit to a library already left out reads its build again and
+/// resolves nothing: no env is built, kept by resolving, or resolved.
+#[test]
+fn a_second_edit_to_a_library_left_out_resolves_nothing_again() {
+    let fixture = fixture();
+    let mut long_lived = server(&fixture);
+    assert_eq!(ask(&mut long_lived, &fixture), SERVED);
+    write(&fixture.lib_source, TEXTS[1].as_bytes());
+    assert_eq!(ask(&mut long_lived, &fixture), LEFT_OUT);
+    write(&fixture.lib_source, TEXTS[2].as_bytes());
+    let (asked, generation) = ask_counted(&mut long_lived, &fixture);
+    assert_eq!(asked, LEFT_OUT);
+    assert_eq!(
+        (
+            generation.envs.built,
+            generation.envs.resolved_again,
+            generation.envs.resolutions,
+            generation.envs.library_builds_read,
+        ),
+        (0, 0, 0, 1),
+        "{generation:?}"
+    );
+}
+
+/// What confirming App's env costs a generation in which nothing changed,
+/// once every stamp has outlived the racy window, with Lib compiling and
+/// its build recording `recorded` sources and a buffer open over `Lib.fs`
+/// holding its text: the env's checks' opens and `stat`s.
+fn unchanged_cost(recorded: usize) -> (u64, u64) {
+    let fixture = fixture();
+    let mut sources = vec![(fixture.lib_source.clone(), FIRST_SOURCE.as_bytes().to_vec())];
+    let mut names = Vec::new();
+    for i in 1..recorded {
+        let name = format!("Extra{i}.fs");
+        let path = fixture.lib_dir.join(&name);
+        let text = format!("module Extra{i}\n").into_bytes();
+        write(&path, &text);
+        sources.push((path, text));
+        names.push(name);
+    }
+    write_lib_project(
+        &fixture,
+        &names.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    let borrowed: Vec<(&Path, &[u8])> = sources
+        .iter()
+        .map(|(path, bytes)| (path.as_path(), bytes.as_slice()))
+        .collect();
+    write_debug_file(&fixture, build_id(0), &borrowed);
+    let mut long_lived = server(&fixture);
+    let uri = Uri::from_file_path(&fixture.lib_source).expect("Lib.fs's URI");
+    long_lived.docs.insert(uri, FIRST_SOURCE.to_string());
+    assert_eq!(ask(&mut long_lived, &fixture), SERVED);
+    std::thread::sleep(
+        borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+    );
+    // Concurrent tests make and remove directories beside the fixture's
+    // ancestors, whose stamps the witnesses hold: held still, the count is
+    // the fixture's own.
+    let _still = hold_ancestors_still(&fixture.root);
+    // The first confirmation after the window takes the stamps' witnesses.
+    ask(&mut long_lived, &fixture);
+    let (asked, generation) = ask_counted(&mut long_lived, &fixture);
+    assert_eq!(asked, SERVED);
+    assert_eq!(
+        (
+            generation.envs.built,
+            generation.envs.library_builds_read,
+            generation.envs.library_buffers_hashed,
+        ),
+        (0, 0, 0),
+        "nothing moved, so no library is read and no buffer hashed: {generation:?}"
+    );
+    (
+        generation.envs.validation.opens,
+        generation.envs.validation.stats,
+    )
+}
+
+/// With nothing changed, a generation confirms a library's build by one
+/// `stat` per recorded source it compiles, opens nothing, reads no build and
+/// hashes no buffer: each further recorded source in the library's
+/// directory costs exactly one more `stat`. The whole count also holds the
+/// witnesses of the temporary directory's ancestors, whose depth is the
+/// machine's, so the increment is what is pinned.
+#[test]
+fn an_unchanged_library_costs_one_stat_per_recorded_source() {
+    // Each count is the least of two measurements: a test running beside
+    // this one can still add a confirmation's worth of reads to one.
+    let costs: Vec<(u64, u64)> = (1..=3)
+        .map(|recorded| {
+            (0..2)
+                .map(|_| unchanged_cost(recorded))
+                .min()
+                .expect("two measurements")
+        })
+        .collect();
+    assert!(
+        costs.iter().all(|(opens, _)| *opens == 0),
+        "no open: {costs:?}"
+    );
+    assert_eq!(
+        costs
+            .windows(2)
+            .map(|w| i128::from(w[1].1) - i128::from(w[0].1))
+            .collect::<Vec<_>>(),
+        vec![1, 1],
+        "one stat per recorded source: {costs:?}"
+    );
+}
+
+/// A buffer whose text changes is hashed once for each text, and one that
+/// does not is not hashed again.
+#[test]
+fn a_buffer_is_hashed_once_per_text() {
+    let fixture = fixture();
+    let uri = Uri::from_file_path(&fixture.lib_source).expect("Lib.fs's URI");
+    let mut long_lived = server(&fixture);
+    long_lived
+        .docs
+        .insert(uri.clone(), format!("{FIRST_SOURCE}let edit = 1\n"));
+    let (asked, first) = ask_counted(&mut long_lived, &fixture);
+    assert_eq!(asked, LEFT_OUT);
+    assert_eq!(first.envs.library_buffers_hashed, 1, "{first:?}");
+    let (asked, again) = ask_counted(&mut long_lived, &fixture);
+    assert_eq!(asked, LEFT_OUT);
+    assert_eq!(again.envs.library_buffers_hashed, 0, "{again:?}");
+    long_lived.docs.insert(uri, FIRST_SOURCE.to_string());
+    let (asked, undone) = ask_counted(&mut long_lived, &fixture);
+    assert_eq!(asked, SERVED);
+    assert_eq!(undone.envs.library_buffers_hashed, 1, "{undone:?}");
+}
+
+/// A debug file added beside an unchanged DLL, replaced, or deleted is
+/// noticed: the long-lived server leaves Lib out exactly where a fresh one
+/// does.
+#[test]
+fn a_debug_file_moved_beside_an_unchanged_dll_is_noticed() {
+    let fixture = fixture();
+    let both = |long_lived: &mut State| {
+        let long = ask(long_lived, &fixture);
+        let fresh = ask(&mut server(&fixture), &fixture);
+        assert_eq!(long, fresh);
+        long
+    };
+    let mut long_lived = server(&fixture);
+    let first = FIRST_SOURCE.as_bytes();
+    std::fs::remove_file(&fixture.lib_pdb).unwrap();
+    assert_eq!(both(&mut long_lived), SERVED, "no debug file, no evidence");
+    write(&fixture.lib_source, TEXTS[1].as_bytes());
+    assert_eq!(both(&mut long_lived), SERVED, "still no evidence");
+    // Added, recording the source as first built: the edit shows.
+    write_debug_file(&fixture, build_id(0), &[(&fixture.lib_source, first)]);
+    assert_eq!(both(&mut long_lived), LEFT_OUT, "added");
+    // Replaced by one of another build: no evidence.
+    write_debug_file(&fixture, build_id(1), &[(&fixture.lib_source, first)]);
+    assert_eq!(both(&mut long_lived), SERVED, "replaced by another build's");
+    // Replaced by the DLL's own again, then deleted.
+    write_debug_file(&fixture, build_id(0), &[(&fixture.lib_source, first)]);
+    assert_eq!(both(&mut long_lived), LEFT_OUT, "replaced by the DLL's own");
+    std::fs::remove_file(&fixture.lib_pdb).unwrap();
+    assert_eq!(both(&mut long_lived), SERVED, "deleted");
+}
+
+/// Lib's `Compile` list decides which recorded sources count: an edit to a
+/// recorded source Lib no longer compiles is no evidence, and one Lib
+/// compiles again is.
+#[test]
+fn only_a_source_the_library_compiles_counts() {
+    let fixture = fixture();
+    let other = fixture.lib_dir.join("Other.fs");
+    write(&other, b"module Other\n");
+    write_lib_project(&fixture, &["Other.fs"]);
+    write_debug_file(
+        &fixture,
+        build_id(0),
+        &[
+            (&fixture.lib_source, FIRST_SOURCE.as_bytes()),
+            (&other, b"module Other\n"),
+        ],
+    );
+    let mut long_lived = server(&fixture);
+    assert_eq!(ask(&mut long_lived, &fixture), SERVED);
+    write(&other, b"module Other\nlet x = 1\n");
+    assert_eq!(ask(&mut long_lived, &fixture), LEFT_OUT);
+    write_lib_project(&fixture, &[]);
+    let both = |long_lived: &mut State| {
+        let long = ask(long_lived, &fixture);
+        assert_eq!(long, ask(&mut server(&fixture), &fixture));
+        long
+    };
+    assert_eq!(both(&mut long_lived), SERVED, "no longer compiled");
+    write_lib_project(&fixture, &["Other.fs"]);
+    assert_eq!(both(&mut long_lived), LEFT_OUT, "compiled again");
+}
+
+/// Inside one generation, an env a caller with no documents judged from the
+/// disk alone does not answer a request that has them: an unsaved edit to
+/// `Lib.fs` still leaves Lib out.
+#[test]
+fn an_answer_without_the_buffers_does_not_answer_a_request_with_them() {
+    let fixture = fixture();
+    let uri = Uri::from_file_path(&fixture.lib_source).expect("Lib.fs's URI");
+    let mut long_lived = server(&fixture);
+    assert_eq!(ask(&mut long_lived, &fixture), SERVED);
+    long_lived
+        .docs
+        .insert(uri, format!("{FIRST_SOURCE}let edit = 1\n"));
+    long_lived.begin_generation();
+    let root = long_lived.workspace.dotnet_root_for_project(&fixture.app);
+    let tfm = long_lived.workspace.served_tfm_for_project(&fixture.app);
+    let without_buffers = long_lived.semantic.env_reference_shortfall_for_project(
+        &fixture.app,
+        root.as_deref(),
+        &tfm,
+        &long_lived.workspace,
+    );
+    let with_buffers = long_lived
+        .semantic
+        .resolved_prefix_and_env_watched(
+            &fixture.app,
+            0,
+            &mut long_lived.workspace,
+            &long_lived.docs,
+            &Watch::unwatched(),
+        )
+        .unwrap_or_else(|_| panic!("an unwatched request is never superseded"))
+        .expect("App resolves")
+        .reference_shortfall();
+    long_lived.end_generation();
+    assert_eq!(
+        (without_buffers, with_buffers),
+        (None, Some(ReferenceShortfall::OutOfDate))
+    );
+}
+
+/// Which of a library's sources changed first moves while the library stays
+/// left out: an edit to one source, then to another, then the first undone.
+/// None of those resolves App's references again or builds its env.
+#[test]
+fn another_source_changing_in_a_library_left_out_resolves_nothing_again() {
+    let fixture = fixture();
+    let other = fixture.lib_dir.join("Other.fs");
+    write(&other, b"module Other\n");
+    write_lib_project(&fixture, &["Other.fs"]);
+    write_debug_file(
+        &fixture,
+        build_id(0),
+        &[
+            (&fixture.lib_source, FIRST_SOURCE.as_bytes()),
+            (&other, b"module Other\n"),
+        ],
+    );
+    let mut long_lived = server(&fixture);
+    assert_eq!(ask(&mut long_lived, &fixture), SERVED);
+    write(&fixture.lib_source, TEXTS[1].as_bytes());
+    assert_eq!(ask(&mut long_lived, &fixture), LEFT_OUT);
+    write(&other, b"module Other\nlet x = 1\n");
+    let (second, after_second) = ask_counted(&mut long_lived, &fixture);
+    write(&fixture.lib_source, FIRST_SOURCE.as_bytes());
+    let (undone, after_undo) = ask_counted(&mut long_lived, &fixture);
+    assert_eq!((second, undone), (LEFT_OUT, LEFT_OUT));
+    for generation in [after_second, after_undo] {
+        assert_eq!(
+            (
+                generation.envs.built,
+                generation.envs.resolved_again,
+                generation.envs.resolutions
+            ),
+            (0, 0, 0),
+            "{generation:?}"
+        );
+    }
 }

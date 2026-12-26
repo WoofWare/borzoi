@@ -291,6 +291,8 @@ impl State {
                 resolved_again: semantic.envs_resolved_again,
                 resolutions: semantic.env_resolutions,
                 validation: counts.envs,
+                library_builds_read: semantic.library_builds_read,
+                library_buffers_hashed: semantic.library_buffers_hashed,
             },
             semantic.folds,
             counts.hostfxr,

@@ -242,6 +242,7 @@ fn project_unavailable(prefix: Option<&FilePrefix>, text: &str, byte: usize) -> 
         byte,
         Analysis::Project,
         inference.resolution().reference_shortfall(),
+        inference.resolution().out_of_date_libraries(),
     ))
 }
 
@@ -269,7 +270,16 @@ fn single_file_unavailable(
     // No project, so no assembly env worth inferring against: the member
     // side-table would be empty anyway. The env read nothing, which
     // `analysis` already says, so no reference shortfall is added.
-    let hover = unavailable_hover(&resolved, None, file.syntax(), text, byte, analysis, None);
+    let hover = unavailable_hover(
+        &resolved,
+        None,
+        file.syntax(),
+        text,
+        byte,
+        analysis,
+        None,
+        &[],
+    );
     if hover.is_some() || !is_signature_buffer(uri) {
         return hover;
     }
@@ -293,7 +303,10 @@ fn is_signature_buffer(uri: &lsp_types::Uri) -> bool {
 /// symbol / identifier it concerns. `None` when there's nothing to explain.
 /// `shortfall` is why the env `file` was resolved against is incomplete,
 /// where it is
-/// ([`DefinitionUnavailable::in_env`](super::definition_availability::DefinitionUnavailable::in_env)).
+/// ([`DefinitionUnavailable::in_env`](super::definition_availability::DefinitionUnavailable::in_env)),
+/// and `out_of_date` the libraries it lacks for a source changed since
+/// their build, which the explanation names.
+#[allow(clippy::too_many_arguments)]
 fn unavailable_hover(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
@@ -302,10 +315,11 @@ fn unavailable_hover(
     byte: usize,
     analysis: Analysis,
     shortfall: Option<ReferenceShortfall>,
+    out_of_date: &[crate::semantic::OutOfDateLibrary],
 ) -> Option<Hover> {
     let explanation = classify(file, inferred, root, byte, analysis)?.in_env(shortfall);
     let range = explanation_range(file, inferred, root, byte)?;
-    Some(make_hover(explanation.explain(), text, range))
+    Some(make_hover(explanation.explain_in(out_of_date), text, range))
 }
 
 /// Project-level hover: the cursor's file is in a fully-evaluated project,

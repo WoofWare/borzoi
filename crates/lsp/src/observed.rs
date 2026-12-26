@@ -194,6 +194,16 @@ pub struct EnvCounts {
     /// own open ([`ENV_RESOLUTION_EVENT`] reports that). Files and directories
     /// opened, paths `stat`ed, directories listed and paths canonicalised.
     pub validation: borzoi_msbuild::observed::ReadCounts,
+    /// Referenced F# libraries' builds read, for an env built, kept or
+    /// confirmed (`crate::built_from`): a library whose build did not move
+    /// since it was last read is not read again. What reading one costs is
+    /// in [`ENV_RESOLUTION_EVENT`]'s counts for an env built or kept, and in
+    /// `validation` for one confirmed.
+    pub library_builds_read: u64,
+    /// Open buffers hashed against a referenced library's recorded
+    /// checksums: one whose text did not change since it was last hashed is
+    /// not hashed again.
+    pub library_buffers_hashed: u64,
 }
 
 /// The host's file system, as the [`crate::vfs::Vfs`] reads it.

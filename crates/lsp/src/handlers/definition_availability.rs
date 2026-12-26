@@ -27,7 +27,9 @@ use borzoi_sema::FcsRange as _;
 use borzoi_sema::{DeferredReason, InferredFile, Resolution, ResolvedFile};
 
 use super::served_resolution_with_range;
-use crate::semantic::{DeclinedReferences, ReferenceShortfall, ReferencesDeclined};
+use crate::semantic::{
+    DeclinedReferences, OutOfDateLibrary, ReferenceShortfall, ReferencesDeclined,
+};
 
 /// Why go-to-definition produced no navigable location under the cursor. Each
 /// variant is a distinct, honest reason we declined — the closed set mirrors
@@ -79,6 +81,13 @@ pub enum UnavailableReason {
     /// of the same name from an assembly or file the analysis hasn't read.
     /// [`classify`] never gives it; [`DefinitionUnavailable::in_env`] does.
     OpenedOverUnread,
+    /// [`Self::IncompleteAssemblies`] where nothing went unread and nothing
+    /// is unbuilt, and what is missing is the output of a referenced project
+    /// whose sources have changed since its last build
+    /// ([`ReferenceShortfall::OutOfDate`]): rebuilding it is what clears
+    /// this. [`classify`] never gives it; [`DefinitionUnavailable::in_env`]
+    /// does.
+    ReferencesOutOfDate,
     /// The name resolves to nothing in any scope or import we model
     /// ([`Resolution::Unresolved`]). Sema reserves this for Phase 4 and does
     /// not produce it yet; carried so the mapping is total the day it does.
@@ -131,7 +140,9 @@ impl DefinitionUnavailable {
     /// This explanation where the env the file was resolved against is short
     /// for `shortfall`: an [`UnavailableReason::IncompleteAssemblies`] whose
     /// env lacks only unbuilt project references says so
-    /// ([`UnavailableReason::ReferencesNotBuilt`]); a file of a project whose
+    /// ([`UnavailableReason::ReferencesNotBuilt`]), and one whose env lacks
+    /// only out-of-date libraries says that
+    /// ([`UnavailableReason::ReferencesOutOfDate`]); a file of a project whose
     /// env is short of exactly unbuilt project references says, after the
     /// reason's own sentence, that building them may answer, wherever a
     /// missing assembly may be behind the reason
@@ -152,6 +163,9 @@ impl DefinitionUnavailable {
             }
             (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::NotBuilt)) => {
                 UnavailableReason::ReferencesNotBuilt
+            }
+            (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::OutOfDate)) => {
+                UnavailableReason::ReferencesOutOfDate
             }
             (reason, _) => reason,
         };
@@ -185,6 +199,26 @@ impl DefinitionUnavailable {
         if let Some(note) = note {
             body.push_str("\n\n");
             body.push_str(&note);
+        }
+        body
+    }
+}
+
+impl DefinitionUnavailable {
+    /// [`Self::explain`], naming, where the reason is
+    /// [`UnavailableReason::ReferencesOutOfDate`], each library `out_of_date`
+    /// lists: which of its sources changed since which build.
+    pub fn explain_in(&self, out_of_date: &[OutOfDateLibrary]) -> String {
+        let mut body = self.explain();
+        if self.reason == UnavailableReason::ReferencesOutOfDate {
+            for library in out_of_date {
+                body.push_str(&format!(
+                    "\n\n`{}`: `{}` has changed since `{}` was built.",
+                    library.project.display(),
+                    library.changed.display(),
+                    library.build.display(),
+                ));
+            }
         }
         body
     }
@@ -287,6 +321,9 @@ impl UnavailableReason {
             // Only a file analysed on its own gets it, and its own sentence
             // says what the analysis hasn't read.
             UnavailableReason::OpenedOverUnread => false,
+            // `in_env` gives it only where nothing is unbuilt, and its own
+            // sentence says to build the referenced project.
+            UnavailableReason::ReferencesOutOfDate => false,
         }
     }
 
@@ -330,6 +367,14 @@ impl UnavailableReason {
                 "An `open` after this name's declaration may bring in another of the same name \
                  from an assembly or file this analysis hasn't read, so the analyzer declines to \
                  guess which one it refers to."
+            }
+            UnavailableReason::ReferencesOutOfDate => {
+                "A project this one references has a source that has changed since the build \
+                 whose output the analyzer found, so that output may no longer say what its \
+                 sources do, and any name that resolves into a referenced assembly could be \
+                 shadowed by something it now declares — the analyzer declines all of them \
+                 rather than guess. Building the referenced project clears this. A source \
+                 deleted, renamed or added since the build is not noticed."
             }
             UnavailableReason::Unresolved => {
                 "This name resolves to nothing in any scope or import the analyzer models."
@@ -495,6 +540,7 @@ mod tests {
     use borzoi_cst::syntax::{AstNode, ImplFile};
     use borzoi_sema::{ProjectItems, SyntaxRecovery, resolve_file};
     use proptest::prelude::*;
+    use std::path::PathBuf;
 
     /// Parse `src` and resolve it as the handlers do a buffer analysed alone
     /// (against [`crate::handlers::single_file_env`]), returning the resolved file and its
@@ -729,7 +775,7 @@ mod tests {
 
     /// Every reason, each once: the match fails to compile on a variant this
     /// list lacks.
-    const REASONS: [UnavailableReason; 8] = {
+    const REASONS: [UnavailableReason; 9] = {
         let all = [
             UnavailableReason::UnboundName,
             UnavailableReason::QualifiedAccess,
@@ -737,6 +783,7 @@ mod tests {
             UnavailableReason::IncompleteAssemblies,
             UnavailableReason::ReferencesNotBuilt,
             UnavailableReason::OpenedOverUnread,
+            UnavailableReason::ReferencesOutOfDate,
             UnavailableReason::Unresolved,
             UnavailableReason::UntrackedName,
         ];
@@ -747,6 +794,7 @@ mod tests {
             | UnavailableReason::IncompleteAssemblies
             | UnavailableReason::ReferencesNotBuilt
             | UnavailableReason::OpenedOverUnread
+            | UnavailableReason::ReferencesOutOfDate
             | UnavailableReason::Unresolved
             | UnavailableReason::UntrackedName => all,
         }
@@ -785,6 +833,7 @@ mod tests {
                     Some(ReferenceShortfall::Unread),
                     Some(ReferenceShortfall::NotBuilt),
                     Some(ReferenceShortfall::UnreadAndNotBuilt),
+                    Some(ReferenceShortfall::OutOfDate),
                 ]
                 .into_iter()
                 .chain(declined_shortfalls().map(|d| Some(ReferenceShortfall::Declined(d))))
@@ -798,6 +847,10 @@ mod tests {
                             UnavailableReason::IncompleteAssemblies,
                             Some(ReferenceShortfall::NotBuilt),
                         ) => UnavailableReason::ReferencesNotBuilt,
+                        (
+                            UnavailableReason::IncompleteAssemblies,
+                            Some(ReferenceShortfall::OutOfDate),
+                        ) => UnavailableReason::ReferencesOutOfDate,
                         _ => reason,
                     };
                     let want_analysis = match (reason, analysis, shortfall) {
@@ -967,6 +1020,12 @@ mod tests {
                     assert!(!note, "{reason:?}: {body}");
                     assert!(!body.contains("uild"), "{reason:?}: {body}");
                 }
+                // `in_env` gives it only where nothing is unbuilt; under this
+                // shortfall it keeps its own sentence, with no second note.
+                UnavailableReason::ReferencesOutOfDate => {
+                    assert!(!note, "{reason:?}: {body}");
+                    assert!(body.ends_with(reason.sentence()), "{reason:?}: {body}");
+                }
             }
         }
         assert!(UNBUILT_NOTE.contains("no built output"));
@@ -987,6 +1046,43 @@ mod tests {
             .in_env(shortfall)
             .explain();
             assert!(!body.contains(UNBUILT_NOTE), "{shortfall:?}: {body}");
+        }
+    }
+
+    /// The out-of-date explanation says the sources changed and to rebuild,
+    /// and neither that a reference has no built output nor that one could
+    /// not be read, which are the other causes' texts.
+    #[test]
+    fn the_out_of_date_explanation_says_to_rebuild() {
+        let stale = UnavailableReason::ReferencesOutOfDate.sentence();
+        assert!(stale.contains("has changed since the build"), "{stale}");
+        assert!(
+            stale.contains("Building the referenced project clears this"),
+            "{stale}"
+        );
+        assert!(stale.contains("deleted, renamed or added"), "{stale}");
+        assert!(!stale.contains("no built output"), "{stale}");
+        assert!(!stale.contains("couldn't be read"), "{stale}");
+        // Each library left out is named with the source that changed and
+        // the build it changed since, under this reason and no other.
+        let library = OutOfDateLibrary {
+            project: PathBuf::from("/w/Lib/Lib.fsproj"),
+            changed: PathBuf::from("/w/Lib/Answers.fs"),
+            build: PathBuf::from("/w/Lib/bin/Debug/net10.0/Lib.dll"),
+        };
+        let named = "`/w/Lib/Lib.fsproj`: `/w/Lib/Answers.fs` has changed since \
+                     `/w/Lib/bin/Debug/net10.0/Lib.dll` was built.";
+        for reason in REASONS {
+            let body = DefinitionUnavailable {
+                reason,
+                analysis: Analysis::Project,
+            }
+            .explain_in(std::slice::from_ref(&library));
+            assert_eq!(
+                body.ends_with(named),
+                reason == UnavailableReason::ReferencesOutOfDate,
+                "{reason:?}: {body}"
+            );
         }
     }
 
