@@ -15,7 +15,7 @@ pub(crate) enum Value {
     I32(i32),
     Text(Box<str>),
     /// The node of this index, whose type is one the schema allows here.
-    Node(u32),
+    Node(usize),
     /// An option of nothing. An option of something is that thing.
     Absent,
     List(Box<[Value]>),
@@ -130,7 +130,7 @@ pub(crate) fn node<'t>(tree: &'t Tree, value: &Value) -> NodeRef<'t> {
     match value {
         Value::Node(index) => NodeRef {
             tree,
-            index: *index as usize,
+            index: *index,
         },
         _ => mistyped(value),
     }

@@ -277,14 +277,20 @@ fn schema(s: &Surface) -> String {
 }
 
 /// The digest a wire of `schema` starts with: the 64-bit FNV-1a hash of the words
-/// of the document's table of values and of the schema, comments left out, each
-/// followed by a space.
+/// of the document's table of values and of the schema, its comments and its
+/// `Language` left out, each followed by a space. A version that joins the facade
+/// so leaves the schema of the versions it joins as it was.
 fn digest(schema: &str) -> u64 {
     let (_, table) = DOCUMENT
         .split_once("| --- | --- |\n")
         .expect("the document has a table of values");
     let table = table.lines().take_while(|line| line.starts_with('|'));
-    let schema = schema.lines().filter(|line| !line.starts_with("--"));
+    let (before, languages) = schema
+        .split_once("Language =\n")
+        .expect("a schema has its languages");
+    let (_, after) = languages.split_once("\n\n").expect("and its nodes");
+    let schema = before.lines().chain(after.lines());
+    let schema = schema.filter(|line| !line.starts_with("--"));
     table
         .chain(schema)
         .flat_map(str::split_whitespace)
@@ -630,4 +636,40 @@ pub fn outputs(heads: &[Head<'_>]) -> Result<Vec<(String, String)>, String> {
     ));
     out.push((TABLE_PATH.to_string(), table(&surfaces)));
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::facade::{checked_in_lock, versions};
+    use crate::lock;
+
+    /// A version published as an alias joins its head's facade. The head's wires
+    /// are what they were, so its schema is too, and a generator built before
+    /// takes them still.
+    #[test]
+    fn a_version_that_joins_a_facade_leaves_its_schema() {
+        let versions = versions();
+        let named = |module: &str| versions.iter().find(|v| v.module() == module).unwrap();
+        let (v11, later) = (named("v11"), named("preview"));
+        let lock = lock::parse(&checked_in_lock(v11).unwrap()).unwrap();
+        let schema_of = |serves: Vec<&Version>| {
+            let module = "v11".to_string();
+            let lock = &lock;
+            schema(
+                &Surface::of(&Head {
+                    module,
+                    lock,
+                    serves,
+                })
+                .unwrap(),
+            )
+        };
+        let (alone, joined) = (schema_of(vec![v11]), schema_of(vec![v11, later]));
+        assert_ne!(alone, joined);
+        assert_eq!(digest(&alone), digest(&joined));
+        // Anything else is another schema.
+        let other = alone.replacen("expr:&Expr?", "expr:&Expr", 1);
+        assert_ne!(digest(&alone), digest(&other));
+    }
 }

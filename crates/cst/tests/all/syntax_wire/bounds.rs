@@ -24,7 +24,7 @@ fn v11() -> &'static (&'static Case, Schema) {
 }
 
 /// The smallest value of a field, whose references are to the node just before.
-fn smallest(ty: &Ty, here: usize, schema: &Schema) -> Value {
+pub fn smallest(ty: &Ty, here: usize, schema: &Schema) -> Value {
     match ty {
         Ty::Bool => Value::Bool(false),
         Ty::U32 | Ty::I32 => Value::Number(0),

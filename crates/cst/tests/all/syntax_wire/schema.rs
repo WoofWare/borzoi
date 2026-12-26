@@ -93,10 +93,18 @@ impl Schema {
             .expect("the document has a table of values");
         let table: Vec<&str> = table.lines().take_while(|l| l.starts_with('|')).collect();
         assert!(table.len() > 8, "the table has {} rows", table.len());
+        // The languages are no part of a schema's digest: a version may join them.
+        let mut in_languages = false;
+        let digested = lines.iter().filter(|words| {
+            if words.last() == Some(&"=") {
+                in_languages = words[0] == "Language";
+            }
+            !in_languages
+        });
         let digest = table
             .iter()
             .flat_map(|row| row.split_whitespace())
-            .chain(lines.iter().flatten().copied())
+            .chain(digested.flatten().copied())
             .flat_map(|word| word.bytes().chain(*b" "))
             .fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
                 (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)

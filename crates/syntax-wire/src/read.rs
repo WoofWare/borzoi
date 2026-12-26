@@ -254,7 +254,7 @@ impl Reader<'_> {
                     .and_then(|back| here.checked_sub(back))
                     .ok_or(Malformed::NoSuchNode(back))?;
                 self.check_type(self.nodes[index].ty, types)?;
-                Value::Node(index.try_into().map_err(|_| Malformed::OutOfRange)?)
+                Value::Node(index)
             }
             Elem::Value(variants) => {
                 let tag = self.tag(variants.len())?;

@@ -13,7 +13,7 @@ use crate::schema::{Elem, Facade, Field, NodeType, Shape, Variant};
 use crate::tree::{Answer, Tree, Value, file, node_enum, node_type, variant};
 
 static FACADE: Facade = Facade {
-    schema: 0x2b73dbabf29d9fce,
+    schema: 0x3803843ebc7c0ce7,
     languages: &[Language::V5_0, Language::V6_0, Language::V7_0],
     nodes: NODES,
     root: PARSED_INPUT,

@@ -129,6 +129,18 @@ impl Answer<'_> {
     }
 }
 
+/// Holds the reader's equality to what it prints, which names a node by its place:
+/// each answer is equal to itself, and to the one after it if they print alike.
+fn equal_as_printed<T: PartialEq + std::fmt::Debug>(answers: &[T]) {
+    for pair in answers.windows(2) {
+        let alike = format!("{:?}", pair[0]) == format!("{:?}", pair[1]);
+        assert_eq!(pair[0] == pair[1], alike, "{pair:?}");
+    }
+    #[allow(clippy::eq_op)]
+    let reflexive = answers.iter().all(|a| a == a);
+    assert!(reflexive);
+}
+
 /// A type an accessor of the reader answers in.
 trait Asked<'a> {
     fn asked(self) -> Answer<'a>;
@@ -205,13 +217,16 @@ macro_rules! facade_case {
     };
 }
 
-macro_rules! answer {
+/// What an accessor of the reader answers, given how it answers.
+macro_rules! read_answer {
     (one, $answer:expr) => {
         super::Asked::asked($answer)
     };
-    (iter, $answer:expr) => {
-        super::Answer::List($answer.map(super::Asked::asked).collect())
-    };
+    (iter, $answer:expr) => {{
+        let answers: Vec<_> = $answer.collect();
+        super::equal_as_printed(&answers);
+        super::Asked::asked(answers)
+    }};
 }
 
 macro_rules! node_answers {
@@ -223,7 +238,7 @@ macro_rules! node_answers {
                     id: super::Id::Read(format!("{self:?}")),
                     ask: Box::new(move || {
                         let _node = self;
-                        vec![$((stringify!($field).to_owned(), answer!($form, _node.$field()))),*]
+                        vec![$((stringify!($field).to_owned(), read_answer!($form, _node.$field()))),*]
                     }),
                 })
             }

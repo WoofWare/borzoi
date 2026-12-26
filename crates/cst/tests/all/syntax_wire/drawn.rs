@@ -315,3 +315,79 @@ fn each_malformed_wire_is_refused_for_its_own_reason() {
         "no syntax tree: OutOfRange at byte 17, in node 0, a ArrayType, its `rank`"
     );
 }
+
+/// Handles to one node are equal however it was reached, and hash alike; those to
+/// two are not, though the nodes hold the same.
+#[test]
+fn a_node_is_equal_to_itself_alone() {
+    use std::hash::{BuildHasher, RandomState};
+
+    use borzoi_syntax_wire::v11::{self, Expr, ModuleDecl, ParsedInput, RecordExprItem};
+
+    let (_, schema) = super::case_of(LanguageVersion::V11_0).expect("a published facade");
+    let node = |name: &str, set: &[(&str, Value)]| {
+        let ty = schema.nodes.iter().position(|(n, _)| n == name).unwrap();
+        let fields = schema.nodes[ty].1.iter();
+        let values = fields.map(|f| {
+            let given = set.iter().find(|(name, _)| *name == f.name);
+            given.map_or_else(
+                || super::bounds::smallest(&f.ty, 0, schema),
+                |(_, v)| v.clone(),
+            )
+        });
+        (ty, values.collect())
+    };
+    let list = |nodes: &[usize]| Value::List(nodes.iter().map(|n| Value::Node(*n)).collect());
+    let nodes = vec![
+        node("RecordField", &[]),
+        node("RecordField", &[]),
+        node(
+            "RecordExpr",
+            &[("fields", list(&[0, 1])), ("items", list(&[0, 1]))],
+        ),
+        node(
+            "ExprDecl",
+            &[("expr", Value::Option(Some(Box::new(Value::Node(2)))))],
+        ),
+        node("ModuleOrNamespace", &[("decls", list(&[3]))]),
+        node("ImplFile", &[("modules", list(&[4]))]),
+    ];
+    let language = schema.languages[0].0;
+    let bytes = File { language, nodes }.encoded(schema);
+    let (file, again) = (
+        v11::File::read(&bytes).unwrap(),
+        v11::File::read(&bytes).unwrap(),
+    );
+    let record = |file: &v11::File| {
+        let ParsedInput::ImplFile(root) = file.root() else {
+            panic!("an implementation file")
+        };
+        let decl = root.modules().next().unwrap().decls().next();
+        let Some(ModuleDecl::Expr(decl)) = decl else {
+            panic!("an expression")
+        };
+        let Some(Expr::Record(record)) = decl.expr() else {
+            panic!("a record")
+        };
+        let fields: Vec<String> = record.fields().map(|f| format!("{f:?}")).collect();
+        assert_eq!(fields, ["RecordField#0", "RecordField#1"]);
+        let hash = RandomState::new();
+        for (i, field) in record.fields().enumerate() {
+            for (j, item) in record.items().enumerate() {
+                let RecordExprItem::Field(item) = item else {
+                    panic!("a field")
+                };
+                assert_eq!(field == item, i == j);
+                assert!(i != j || hash.hash_one(field) == hash.hash_one(item));
+            }
+        }
+    };
+    record(&file);
+    record(&again);
+    assert_eq!(file.root(), file.root());
+    assert_ne!(
+        file.root(),
+        again.root(),
+        "two files read of the same bytes"
+    );
+}

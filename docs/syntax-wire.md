@@ -40,6 +40,8 @@ order, with nothing between or around them:
 A schema gives a record as `Name = field:type …`, and a union as `Name =` and a
 line for each variant. What follows `--` is a comment. Every schema has these:
 
+- `Language` has a variant for each version of F# the facade is of. A version's tag
+  is the same in every schema.
 - `File` is the whole wire. Its `nodes` are every node of the tree, each after
   every node it refers to. The last is the root, an `&ParsedInput`.
 - `Node` is a union with a variant for each of the facade's node types, whose
@@ -76,5 +78,7 @@ bound on nesting to state.
 ## The schema's digest
 
 `schema` is the 64-bit FNV-1a hash of the words of the table of values above, its
-header left out, and then of the schema's, its comments left out; each word is
-followed by a space.
+header left out, and then of the schema's, its comments and its `Language` left
+out; each word is followed by a space. A version of F# published later whose syntax
+tree is an earlier one's joins that facade's `Language`, and changes nothing about
+the wires of the versions there before it.
