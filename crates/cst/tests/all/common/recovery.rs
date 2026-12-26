@@ -1375,7 +1375,7 @@ pub fn crlf_units_differ(source: &str) -> Option<String> {
 /// another module is pinned and no more (`docs/parser-recovery-oracle.md`,
 /// "What recovery must match"). Members are held one by one, by their number, so
 /// keeping one more is never a regression. Where FCS accepts a source, we must
-/// accept it with FCS's tree.
+/// accept it with FCS's tree, and on none may we panic.
 ///
 /// `accepted` names the losses `main` does not have, each with its reason at the
 /// call site. `update` is the command that regenerates the manifest, for the
@@ -1395,21 +1395,24 @@ pub fn check_recovery_grid_against_fcs(
         let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
         tmp.write_all(source.as_bytes()).expect("write source");
         let json = fcs_ast_batch(tmp.path());
-        let parse = borzoi_cst::parser::parse(source);
+        // A parse that panics keeps nothing.
+        let parse = catch_unwind_silent(|| borzoi_cst::parser::parse(source)).ok();
         let mut lines = Vec::new();
         let mut lost = Vec::new();
         let mut wrong = None;
-        if !fcs_parse_had_errors(&json) {
+        if parse.is_none() {
+            wrong = Some(format!("{source:?}: we panic"));
+        } else if let Some(parse) = parse.as_ref().filter(|_| !fcs_parse_had_errors(&json)) {
             if !parse.errors.is_empty() {
                 wrong = Some(format!(
                     "{source:?}: FCS accepts, we report {:?}",
                     parse.errors
                 ));
-            } else if normalise_parse(&parse) != normalise_fcs_dump(&json) {
+            } else if normalise_parse(parse) != normalise_fcs_dump(&json) {
                 wrong = Some(format!("{source:?}: both accept, with different trees"));
             }
         }
-        let ours = our_units(&parse);
+        let ours = parse.as_ref().map_or_else(Vec::new, our_units);
         for unit in fcs_units(&json, source) {
             if unit.key.kind == "Module" && unit.key.scope.is_empty() {
                 continue;
@@ -1434,7 +1437,7 @@ pub fn check_recovery_grid_against_fcs(
         };
         let (fcs, ours) = (
             count(&|| normalise_fcs_dump(&json)),
-            count(&|| normalise_parse(&parse)),
+            parse.as_ref().map_or(0, |p| count(&|| normalise_parse(p))),
         );
         if ours < fcs {
             lines.push(format!("{name} | keeps {ours} of FCS's {fcs} members"));
@@ -1459,7 +1462,7 @@ pub fn check_recovery_grid_against_fcs(
     super::corpus_manifest::check_manifest(grid, &actual, update);
     assert!(
         wrong.is_empty(),
-        "{} sources FCS accepts differ from FCS:\n{}",
+        "{} sources differ from FCS where it accepts them, or panic:\n{}",
         wrong.len(),
         wrong.join("\n")
     );

@@ -259,8 +259,7 @@ impl<'src> Parser<'src> {
                 self.builder.start_node(SyntaxKind::TYPE_DEFN);
             }
         }
-        self.emit_text(SyntaxKind::TYPE_TOK, type_span.clone());
-        self.raw_pos += 1;
+        self.claim_swallowed_keyword(SyntaxKind::TYPE_TOK, type_span);
         let (mut prev_closed, offside_attr) = self.parse_sig_type_defn_name_and_body();
         self.builder.finish_node(); // TYPE_DEFN
 
@@ -1057,6 +1056,7 @@ impl<'src> Parser<'src> {
     /// a deferred member kind), leaving it for the caller.
     pub(super) fn parse_sig_member_block_items(&mut self) {
         loop {
+            self.skip_lex_errors_before_item();
             // Leading attribute lists on a member sig (slice 8). In member position
             // a leading `[<` can only be an attributed member sig, so parse the
             // lists under a checkpoint and thread it into the member node (opened at

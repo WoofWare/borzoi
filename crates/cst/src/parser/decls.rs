@@ -649,16 +649,13 @@ impl<'src> Parser<'src> {
                 // the body-closing `OBLOCKEND` / EOF. `raw_module_head_eq()` scans
                 // the *raw* stream and would cross that boundary to an *outer*
                 // sibling `module B = …`, reparenting it inside this body. Only
-                // claim a module head when a real token is still present here; a
-                // dangling end-of-body attribute run falls to the error arm.
-                let head = if matches!(
-                    self.peek(),
-                    None | Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
-                ) {
-                    None
-                } else {
-                    self.raw_module_head_eq()
-                };
+                // claim a module head that nothing on the filtered stream stands
+                // before; a dangling end-of-body attribute run falls to the error
+                // arm.
+                let head = self
+                    .swallowed_keyword_follows_block_seps()
+                    .then(|| self.raw_module_head_eq())
+                    .flatten();
                 match head {
                     Some(true) => {
                         self.parse_nested_module_decl_at(Some(cp), true);
@@ -1168,7 +1165,9 @@ impl<'src> Parser<'src> {
                     needs_sep = true;
                     seen_decl = true;
                     seen_non_hash_decl = true;
-                } else if self.raw_leading_type_defn() {
+                } else if self.raw_leading_type_defn()
+                    && self.swallowed_keyword_follows_block_seps()
+                {
                     // Type-header carrier (phase 10.7a): `[<…>] type T = …`. The
                     // attribute lists attach to the type definition's
                     // `SynComponentInfo`. Skip a `BlockSep` sitting *between the
@@ -1199,11 +1198,7 @@ impl<'src> Parser<'src> {
                     needs_sep = true;
                     seen_decl = true;
                     seen_non_hash_decl = true;
-                } else if !matches!(
-                    self.peek(),
-                    None | Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
-                ) && matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Exception))
-                {
+                } else if self.keyword_follows_block_seps(|t| matches!(t, Token::Exception)) {
                     // Exception-header carrier (phase 10.7m): `[<A>]⏎exception E`.
                     // The attribute lists attach to `SynExceptionDefnRepr.attributes`
                     // (FCS's leading `$1`). Unlike `type`/`module`, `exception` is
@@ -1214,12 +1209,12 @@ impl<'src> Parser<'src> {
                     // *not* `bump_layout_virtual` (there is no swallowed keyword
                     // riding the virtual's span to preserve). `parse_exception_defn_at`
                     // then bumps the real keyword and wraps the attribute lists into
-                    // the `EXCEPTION_DEFN` via the checkpoint. The filtered-peek-is-
-                    // not-end-of-scope guard mirrors the nested-module carrier: the
-                    // raw lookahead would otherwise cross a body-closing `OBLOCKEND`
-                    // and wrongly claim an *outer* scope's `exception` (a trailing
-                    // `[<…>]` at a nested body's end is a standalone `Attributes`
-                    // decl, handled by the gate below).
+                    // the `EXCEPTION_DEFN` via the checkpoint. The lookahead is on
+                    // the filtered stream: a raw one would cross a body-closing
+                    // `OBLOCKEND` and wrongly claim an *outer* scope's `exception` (a
+                    // trailing `[<…>]` at a nested body's end is a standalone
+                    // `Attributes` decl, handled by the gate below), or any other
+                    // layout virtual before the keyword, and then bump that.
                     while matches!(
                         self.peek(),
                         Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _))
@@ -1230,11 +1225,7 @@ impl<'src> Parser<'src> {
                     needs_sep = true;
                     seen_decl = true;
                     seen_non_hash_decl = true;
-                } else if !matches!(
-                    self.peek(),
-                    None | Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
-                ) && matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Extern))
-                {
+                } else if self.keyword_follows_block_seps(|t| matches!(t, Token::Extern)) {
                     // Extern-prototype carrier: `[<DllImport(…)>]⏎extern int puts(…)`.
                     // The attribute lists attach to the lowered `SynBinding.attributes`
                     // (FCS's `SynModuleDecl.Let`). Like `exception`, `extern` is not
@@ -1244,8 +1235,8 @@ impl<'src> Parser<'src> {
                     // plain `bump_into(ERROR)` (no swallowed keyword riding the
                     // virtual's span). `parse_extern_decl_at` then bumps the real
                     // keyword and wraps the attribute lists into the `EXTERN_DECL` via
-                    // the checkpoint. The filtered-peek-is-not-end-of-scope guard
-                    // mirrors the exception carrier.
+                    // the checkpoint. The filtered lookahead mirrors the exception
+                    // carrier's.
                     while matches!(
                         self.peek(),
                         Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _))
@@ -1256,18 +1247,15 @@ impl<'src> Parser<'src> {
                     needs_sep = true;
                     seen_decl = true;
                     seen_non_hash_decl = true;
-                } else if !matches!(
-                    self.peek(),
-                    None | Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
-                ) && self.raw_module_head_eq() == Some(true)
+                } else if self.raw_module_head_eq() == Some(true)
+                    && self.swallowed_keyword_follows_block_seps()
                 {
                     // Nested module-header carrier (phase 10.7d):
                     // `[<AutoOpen>]⏎module Inner = …`. The attribute lists attach
                     // to the nested module's `SynComponentInfo.attributes` (FCS
-                    // field 0). The filtered-peek-is-not-end-of-scope guard
-                    // mirrors the standalone gate below: `raw_module_head_eq()`
-                    // peeks the *raw* stream, which would cross a body-closing
-                    // `OBLOCKEND` and wrongly claim the *outer* scope's `module`
+                    // field 0). `raw_module_head_eq()` peeks the *raw* stream,
+                    // which would cross a body-closing `OBLOCKEND` and wrongly
+                    // claim the *outer* scope's `module`, hence the filtered check
                     // (an `[<assembly: …>]` at the end of a nested body followed by
                     // a sibling `module B` is a standalone `Attributes` decl, not a
                     // carrier for `B`). Skip a `BlockSep` sitting *between the
@@ -1298,6 +1286,7 @@ impl<'src> Parser<'src> {
                     && !header_parsed
                     && !seen_decl
                     && self.raw_module_head_eq() == Some(false)
+                    && self.swallowed_keyword_follows_block_seps()
                 {
                     // Whole-file module-header carrier (phase 10.7e):
                     // `[<AutoOpen>]⏎module Foo` (a `module` head with *no* `=`,
@@ -1785,7 +1774,13 @@ impl<'src> Parser<'src> {
         // What the debris absorbed past its last filtered token, so the raw
         // cursor stands where the declaration loop resumes: a swallowed
         // `module` keyword after it is then the next raw token.
+        // A raw token LexFilter split (`@>|}`) may be absorbed only in part: its
+        // later pieces are still the filtered stream's.
         if let Some(end) = absorbed_end {
+            let end = match self.peek() {
+                Some((_, span)) => end.min(span.start),
+                None => end,
+            };
             self.drain_raw_up_to(end);
         }
         separated
@@ -1885,9 +1880,7 @@ impl<'src> Parser<'src> {
         // `module` directly from the raw stream (it never reached the filtered
         // stream, so `bump_into` would mark it ERROR — mirror
         // `parse_let_head_and_bindings`'s raw-`let` claim).
-        self.drain_raw_up_to(module_span.start);
-        self.emit_text(SyntaxKind::MODULE_TOK, module_span.clone());
-        self.raw_pos += 1;
+        self.claim_swallowed_keyword(SyntaxKind::MODULE_TOK, module_span);
 
         // After-keyword attributes (phase 10.7k): `module [<A>] Foo` — FCS's
         // `moduleKeyword opt_attributes …`. They become direct children of the
@@ -2126,6 +2119,36 @@ impl<'src> Parser<'src> {
             })
     }
 
+    /// Whether no filtered token but `OBLOCKSEP`s stands before the `type` or
+    /// `module` keyword next on the raw stream: any other layout virtual there
+    /// (a dedent's `OBLOCKEND`, an `OEND`) ends the scope the cursor is in, and
+    /// the keyword is an enclosing one's.
+    fn swallowed_keyword_follows_block_seps(&self) -> bool {
+        let Some((_, keyword)) = self.next_non_trivia_raw_at_pos_with_span() else {
+            return false;
+        };
+        self.filtered
+            .tokens()
+            .items_from(self.filtered.pos())
+            .take_while(|(_, span)| span.start <= keyword.start)
+            .all(|(res, span)| match res {
+                Ok(FilteredToken::Virtual(v)) => v == Virtual::BlockSep,
+                // The keyword itself, passed through.
+                Ok(FilteredToken::Raw(_)) => span == keyword,
+                Err(_) => false,
+            })
+    }
+
+    /// Whether the filtered cursor reaches a real token `is_keyword` accepts
+    /// once any `OBLOCKSEP`s are skipped.
+    fn keyword_follows_block_seps(&self, is_keyword: impl Fn(&Token<'src>) -> bool) -> bool {
+        self.filtered
+            .tokens()
+            .items_from(self.filtered.pos())
+            .find(|(res, _)| !matches!(res, Ok(FilteredToken::Virtual(Virtual::BlockSep))))
+            .is_some_and(|(res, _)| matches!(res, Ok(FilteredToken::Raw(t)) if is_keyword(&t)))
+    }
+
     pub(super) fn bump_layout_virtual(&mut self) {
         if self.raw_module_head_eq().is_some() || self.raw_leading_type_defn() {
             self.builder.token(SyntaxKind::ERROR, "");
@@ -2186,8 +2209,7 @@ impl<'src> Parser<'src> {
         // mark it ERROR).
         self.drain_raw_up_to(module_span.start);
         let cp = outer_cp.unwrap_or_else(|| self.builder.checkpoint());
-        self.emit_text(SyntaxKind::MODULE_TOK, module_span.clone());
-        self.raw_pos += 1;
+        self.claim_swallowed_keyword(SyntaxKind::MODULE_TOK, module_span);
 
         // After-keyword attributes (phase 10.7k): `module [<A>] M = …` — FCS's
         // `moduleKeyword opt_attributes …`. They sit between `MODULE_TOK` and the

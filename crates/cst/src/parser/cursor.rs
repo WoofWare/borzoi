@@ -231,6 +231,27 @@ impl<'src> Parser<'src> {
             && !self.raw_tokens.kind(self.raw_pos).is_trivia()
     }
 
+    /// The next piece of a split raw token of which an earlier piece has been
+    /// bumped ([`Self::raw_pos_is_a_split_token`]), with its span. Layout tokens
+    /// may stand between the two (`{|let= @>|}`: the `@>` closes the `let`'s
+    /// block, before the `|}`).
+    fn rest_of_split_token(&self) -> Option<(Token<'src>, Range<usize>)> {
+        if !self.raw_pos_is_a_split_token() {
+            return None;
+        }
+        let end = self.raw_tokens.span(self.raw_pos).end;
+        self.filtered
+            .tokens()
+            .items_from(self.filtered.pos())
+            .find_map(|(res, span)| match res {
+                Ok(FilteredToken::Virtual(_)) => None,
+                Ok(FilteredToken::Raw(t)) => Some(Some((t, span))),
+                Err(_) => Some(None),
+            })
+            .flatten()
+            .filter(|(_, span)| span.start < end)
+    }
+
     /// The first significant raw token at or after index `from` whose span
     /// starts at or after byte `skip_before`, with its span. Trivia is skipped;
     /// a lexer error ends the scan with `None`, as does the end of the stream.
@@ -287,18 +308,32 @@ impl<'src> Parser<'src> {
     /// The productions gate on the *raw* stream as well as the filtered one, so
     /// a raw-stream lookahead can approve a `bump_into` while the filtered
     /// cursor is parked on a layout virtual, which would then land as a
-    /// zero-width real token. [`stamp_mismatch`] catches that whole class here:
-    /// a debug build panics, so the differential suites fail loudly; a release
-    /// build stamps `ERROR` and records the internal error as a parse error,
-    /// keeping the tree lossless and the file marked broken rather than
-    /// handing consumers a zero-width identifier or keyword.
+    /// zero-width real token. [`stamp_mismatch`] catches that whole class here.
+    /// The converse, a production taking a raw token that the filtered stream
+    /// still carries, leaves a filtered token whose text the tree already
+    /// holds, which is caught here too. A debug build panics on either, so the
+    /// differential suites fail loudly; a release build stamps `ERROR` and
+    /// records the internal error as a parse error, keeping the tree lossless
+    /// and the file marked broken rather than handing consumers a zero-width
+    /// identifier or keyword.
     #[track_caller]
     pub(super) fn bump_into(&mut self, kind: SyntaxKind) {
         let Some((res, span)) = self.filtered.current().cloned() else {
             return;
         };
         let is_virtual = matches!(&res, Ok(FilteredToken::Virtual(_)));
-        let kind = match stamp_mismatch(&res, kind) {
+        // A real token whose text the tree already holds was claimed off the raw
+        // stream, or drained from it, while the filtered stream still carried
+        // it: every filtered token is consumed once.
+        let consumed_twice = !is_virtual && !span.is_empty() && span.end <= self.raw_consumed_end;
+        let mismatch = if consumed_twice {
+            Some(format!(
+                "{res:?} is in the tree already, met again as {kind:?}"
+            ))
+        } else {
+            stamp_mismatch(&res, kind)
+        };
+        let kind = match mismatch {
             None => kind,
             Some(message) => {
                 if cfg!(debug_assertions) {
@@ -361,6 +396,26 @@ impl<'src> Parser<'src> {
             self.builder.token(kind, "");
         } else {
             self.emit_text(kind, span);
+        }
+    }
+
+    /// Claim the `type` or `module` keyword at raw span `span` as `kind`, after
+    /// the trivia before it.
+    ///
+    /// LexFilter swallows the keyword, so it is on the raw stream alone, except
+    /// where it passes one through as itself (a `module` with no context open,
+    /// `LexFilter.fs`'s `MODULE, _ :: _`): there the filtered stream still
+    /// carries it, and that token is consumed with the raw one, so that no
+    /// production meets the keyword twice.
+    pub(super) fn claim_swallowed_keyword(&mut self, kind: SyntaxKind, span: Range<usize>) {
+        self.drain_raw_up_to(span.start);
+        self.emit_text(kind, span.clone());
+        self.raw_pos += 1;
+        if matches!(
+            self.peek(),
+            Some((Ok(FilteredToken::Raw(Token::Type | Token::Module)), s)) if *s == span
+        ) {
+            self.filtered.advance();
         }
     }
 
@@ -583,10 +638,8 @@ impl<'src> Parser<'src> {
     /// errors count as stoppers (return `None`).
     pub(super) fn next_non_trivia_raw_at_pos(&self) -> Option<Token<'src>> {
         let consumed = self.raw_consumed_end;
-        if self.raw_pos_is_a_split_token()
-            && let Some((Ok(FilteredToken::Raw(t)), _)) = self.peek()
-        {
-            return Some(t.clone());
+        if let Some((t, _)) = self.rest_of_split_token() {
+            return Some(t);
         }
         self.significant_raw_from(self.raw_pos, consumed)
             .map(|(t, _)| t)
@@ -611,11 +664,9 @@ impl<'src> Parser<'src> {
     pub(super) fn nth_significant_raw_at_pos(&self, n: usize) -> Option<Token<'src>> {
         let consumed = self.raw_consumed_end;
         let mut shift = 0;
-        if self.raw_pos_is_a_split_token()
-            && let Some((Ok(FilteredToken::Raw(t)), _)) = self.peek()
-        {
+        if let Some((t, _)) = self.rest_of_split_token() {
             if n == 0 {
-                return Some(t.clone());
+                return Some(t);
             }
             shift = 1;
         }
@@ -641,10 +692,8 @@ impl<'src> Parser<'src> {
         &self,
     ) -> Option<(Token<'src>, Range<usize>)> {
         let consumed = self.raw_consumed_end;
-        if self.raw_pos_is_a_split_token()
-            && let Some((Ok(FilteredToken::Raw(t)), span)) = self.peek()
-        {
-            return Some((t.clone(), span.clone()));
+        if let Some(rest) = self.rest_of_split_token() {
+            return Some(rest);
         }
         self.significant_raw_from(self.raw_pos, consumed)
     }

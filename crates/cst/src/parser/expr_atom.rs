@@ -265,7 +265,9 @@ impl<'src> Parser<'src> {
                     // wrapper (FCS's `Paren(LibraryOnlyILAssembly)`).
                     // `raw_after_lparen_starts_expr` admits `Hash` too, so the
                     // gating lookaheads agree this `(` starts an atom.
-                    Some(Token::Hash) => self.parse_inline_il_expr(),
+                    Some(Token::Hash) if self.hash_follows_directly() => {
+                        self.parse_inline_il_expr()
+                    }
                     Some(Token::RParen) => self.parse_const_expr(),
                     // Everything else `peek_is_expr_start` admitted — a
                     // paren-wrapped expression body (incl. a block `let`/`use`,
@@ -4844,6 +4846,15 @@ impl<'src> Parser<'src> {
         matches!(self.next_non_trivia_raw_at_pos(), Some(Token::RParen))
     }
 
+    /// Whether a `#` is the filtered token after the one at the cursor, with no
+    /// layout token between (`(⏎#` left of the block it is in has one).
+    fn hash_follows_directly(&self) -> bool {
+        matches!(
+            self.next_non_trivia_filtered_after_pos(),
+            Some(FilteredToken::Raw(Token::Hash))
+        )
+    }
+
     /// Skip any offside layout separators (`Virtual::BlockSep`) the lex-filter
     /// inserted between inline-IL tokens on a continuation line. Inside `(# … #)`
     /// the value arguments are space/newline-separated, not `;`-sequenced, so a
@@ -4917,14 +4928,16 @@ impl<'src> Parser<'src> {
             _ => None,
         };
         if let Some(type_span) = type_kw_span {
-            self.drain_raw_up_to(type_span.start);
-            self.emit_text(SyntaxKind::TYPE_TOK, type_span);
-            self.raw_pos += 1;
+            self.claim_swallowed_keyword(SyntaxKind::TYPE_TOK, type_span);
             self.skip_inline_il_layout();
             // The `(` must be the *immediate* raw token. Testing `peek()` alone
             // would, for `(# "x" type) (T)` (the closing `)` is swallowed), read
             // the following parenthesised expression as the type argument.
-            if matches!(self.next_non_trivia_raw_at_pos(), Some(Token::LParen)) {
+            // It must be the next filtered token too: the `type` ends the blocks
+            // open around it, so an `OBLOCKEND` may stand before the `(`.
+            if matches!(self.next_non_trivia_raw_at_pos(), Some(Token::LParen))
+                && self.next_tokens_unbroken(1)
+            {
                 self.bump_into(SyntaxKind::LPAREN_TOK);
                 self.parse_type();
                 self.bump_swallowed_rparen(SyntaxKind::RPAREN_TOK);

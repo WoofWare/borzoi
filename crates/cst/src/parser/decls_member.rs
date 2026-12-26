@@ -117,6 +117,10 @@ impl<'src> Parser<'src> {
             // it and consuming the `OBLOCKEND` as a phantom keyword. Stop here so
             // the loop ends and the caller handles the close.
             Some((Ok(FilteredToken::Virtual(_)), _)) => return None,
+            // Nor is a lex error, which the raw scan passes over. The item after
+            // it is one of this body's if no layout token but a separator is
+            // between them ([`Self::skip_lex_errors_before_item`]).
+            Some((Err(_), _)) if !self.item_follows_lex_errors() => return None,
             _ => {}
         }
         // The item parsers bump their leading keyword run (`static member val`,
@@ -173,6 +177,50 @@ impl<'src> Parser<'src> {
             return None;
         }
         self.classify_object_model_item_from_raw()
+    }
+
+    /// Whether the cursor is on text that is no token (a stray `§`) with an item of
+    /// the same body after it.
+    fn item_follows_lex_errors(&self) -> bool {
+        let tokens = self.filtered.tokens();
+        let mut pos = self.filtered.pos();
+        let mut errors = 0;
+        loop {
+            match tokens.get(pos) {
+                Some((Err(_), _)) => errors += 1,
+                Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _)) if errors > 0 => {}
+                Some((
+                    Ok(FilteredToken::Virtual(
+                        Virtual::Let | Virtual::Do | Virtual::InterfaceMember,
+                    )),
+                    _,
+                )) => return errors > 0,
+                Some((Ok(FilteredToken::Raw(_)), _)) => {
+                    return errors > 0 && self.classify_object_model_item_from_raw().is_some();
+                }
+                _ => return false,
+            }
+            pos += 1;
+        }
+    }
+
+    /// Consume the text that is no token before an item, and the separators after
+    /// it. The body goes on past it, as FCS's does.
+    pub(super) fn skip_lex_errors_before_item(&mut self) {
+        if !self.item_follows_lex_errors() {
+            return;
+        }
+        while let Some((token, span)) = self.peek().cloned() {
+            match token {
+                Err(_) => self.errors.push(ParseError {
+                    message: "unexpected token".to_string(),
+                    span,
+                }),
+                Ok(FilteredToken::Virtual(Virtual::BlockSep)) => {}
+                Ok(_) => break,
+            }
+            self.bump_into(SyntaxKind::ERROR);
+        }
     }
 
     /// The raw-stream half of [`Self::classify_object_model_item`]: classify
@@ -553,6 +601,7 @@ impl<'src> Parser<'src> {
     /// [`Self::peek_is_object_model_start`].
     pub(super) fn parse_member_block_items(&mut self) {
         loop {
+            self.skip_lex_errors_before_item();
             // Leading attribute lists on a member (phase 10.7f). In repr/member
             // position a leading `[<` can only be an attributed member, so parse
             // the lists under a checkpoint and attach them to the member node (the
@@ -601,21 +650,21 @@ impl<'src> Parser<'src> {
                     )
                 )
             {
-                let span = self
-                    .next_non_trivia_raw_at_pos_with_span()
-                    .map(|(_, s)| s)
-                    .unwrap_or_else(|| self.source.len()..self.source.len());
+                let next = self.next_non_trivia_raw_at_pos_with_span().map(|(_, s)| s);
                 self.errors.push(ParseError {
                     message: "attributes on this member are a later phase-10.7 slice".to_string(),
-                    span: span.clone(),
+                    span: next.clone().unwrap_or(self.source.len()..self.source.len()),
                 });
                 // `parse_attribute_lists` left `raw_pos` on the trivia after the
                 // final `>]`; drain it onto the carrier keyword so the deferred
                 // item parser sees a clean cursor (e.g. `parse_interface_member`
                 // asserts `raw_pos` is *at* its keyword). The `member`/`new` parsers
                 // drain leading trivia themselves, so this is only needed on the
-                // deferred path.
-                self.drain_raw_up_to(span.start);
+                // deferred path. With no token next (the end, or a lex error, which
+                // the filtered stream carries) there is no carrier to drain to.
+                if let Some(next) = next {
+                    self.drain_raw_up_to(next.start);
+                }
             }
             // A member/`let` has an offside `= <expr>` RHS block (leaving a
             // RHS-close `OBLOCKEND`); a `val` field has none.
@@ -2404,9 +2453,7 @@ impl<'src> Parser<'src> {
             _ => None,
         };
         if let Some(type_span) = swallowed_type_span {
-            self.drain_raw_up_to(type_span.start);
-            self.emit_text(SyntaxKind::TYPE_TOK, type_span.clone());
-            self.raw_pos += 1;
+            self.claim_swallowed_keyword(SyntaxKind::TYPE_TOK, type_span.clone());
             // FCS's `openDecl` target is `appTypeWithoutNull`
             // (`pars.fsy:1402`), NOT the full `typ`: top-level `->`, `*`, and
             // `| null` *terminate* the open target rather than extend it

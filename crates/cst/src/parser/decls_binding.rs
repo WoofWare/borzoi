@@ -358,9 +358,7 @@ impl<'src> Parser<'src> {
         {
             let type_span = type_span.clone();
             self.builder.start_node(SyntaxKind::ATTRIBUTE_TARGET);
-            self.drain_raw_up_to(type_span.start);
-            self.emit_text(SyntaxKind::IDENT_TOK, type_span);
-            self.raw_pos += 1;
+            self.claim_swallowed_keyword(SyntaxKind::IDENT_TOK, type_span);
             self.bump_into(SyntaxKind::COLON_TOK);
             self.builder.finish_node();
         }

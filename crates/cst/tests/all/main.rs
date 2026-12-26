@@ -119,6 +119,7 @@ mod parser_diff_sig_files;
 mod parser_diff_slot_grid;
 mod parser_diff_srtp_support_matrix;
 mod parser_diff_static_optimization;
+mod parser_diff_stream_step_grid;
 mod parser_diff_strings;
 mod parser_diff_struct_expr;
 mod parser_diff_struct_pat;
