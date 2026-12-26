@@ -81,7 +81,7 @@ All were run through `nix develop --command …`, with tests under `setpriv --bo
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | ok |
 | `cargo clippy -p borzoi-sema --lib -- -D warnings` | ok |
 | `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi-sema` | ok |
-| `cargo test -p borzoi-sema` | **still running when this report was pushed**: the lib tests passed (370). The integration result will be added to this report. |
+| `cargo test -p borzoi-sema` | lib: 370 passed. The integration binary was **killed by SIGKILL** after about 33 min, with no test failed up to then. It was very likely out of memory: it ran beside another branch's full suite on a 15 GB machine. A rerun on its own follows, and this report will be updated with its result. |
 
 ## Not run
 
