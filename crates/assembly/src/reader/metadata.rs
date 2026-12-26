@@ -7,6 +7,7 @@
 //! later stages walk to build the owned `Image`. No table rows are decoded
 //! here.
 
+use std::cell::Cell;
 use std::ops::Range;
 
 use super::Error;
@@ -54,6 +55,43 @@ pub(crate) struct MetadataFile<'a> {
     /// CLI-header `Resources` data-directory RVA and size (II.25.3.3).
     pub resources_rva: u32,
     pub resources_size: u32,
+    /// What the parse has copied or decoded out of the heaps and the embedded
+    /// resources so far, against [`copy_budget`] of the image.
+    budget: CopyBudget,
+}
+
+/// How many bytes a parse may copy or decode out of the `#Strings` and `#Blob`
+/// heaps and the embedded resources, counted over every row, for an image of
+/// `file_len` bytes: [`COPY_BUDGET_FILE_MULTIPLE`] times the file, and
+/// [`COPY_BUDGET_SLACK`] more.
+///
+/// Many rows may name one heap entry (II.24.2.4) or one resource, so a reader
+/// that copies per row could hold row count × entry size from a small file.
+/// Past the budget the parse refuses the image
+/// ([`Error::CopyBudgetExceeded`]) rather than hold that.
+pub(crate) fn copy_budget(file_len: usize) -> usize {
+    file_len
+        .saturating_mul(COPY_BUDGET_FILE_MULTIPLE)
+        .saturating_add(COPY_BUDGET_SLACK)
+}
+
+/// See [`copy_budget`]: the multiple of the file's length.
+///
+/// Measured over the .NET 10 reference pack and 2,170 assemblies of 165
+/// NuGet packages (`projection_skip_sweep` and `bcl_ref_pack_sweep` print
+/// it as `[copy-census]`): no parse charged more than 1.93 times its file
+/// (`netstandard.dll`, whose forwarders each read their assembly
+/// reference), nor came within 10% of this budget.
+const COPY_BUDGET_FILE_MULTIPLE: usize = 16;
+
+/// See [`copy_budget`]: the constant on top, for a file too small for the
+/// multiple to cover what reading any row at all charges.
+const COPY_BUDGET_SLACK: usize = 256 * 1024;
+
+/// The bytes copied or decoded so far, and the most there may be.
+struct CopyBudget {
+    limit: usize,
+    used: Cell<usize>,
 }
 
 /// CLI (COM descriptor) data directory index within the PE optional header.
@@ -313,7 +351,47 @@ impl<'a> MetadataFile<'a> {
             sections,
             resources_rva,
             resources_size,
+            budget: CopyBudget {
+                limit: copy_budget(image.len()),
+                used: Cell::new(0),
+            },
         })
+    }
+
+    /// Count `bytes` against the parse's [`copy_budget`], refusing the image
+    /// once it is spent.
+    pub(crate) fn charge(&self, bytes: usize) -> Result<(), Error> {
+        let used = self
+            .budget
+            .used
+            .get()
+            .checked_add(bytes)
+            .filter(|&used| used <= self.budget.limit)
+            .ok_or(Error::CopyBudgetExceeded)?;
+        self.budget.used.set(used);
+        Ok(())
+    }
+
+    /// How many bytes the parse has [charged](Self::charge) so far.
+    pub(crate) fn charged_bytes(&self) -> usize {
+        self.budget.used.get()
+    }
+
+    /// The `#Strings` entry at `offset`, copied, and charged to the budget.
+    /// [`Self::string_at`] borrows it uncharged, for a comparison.
+    pub(crate) fn owned_string(&self, offset: u32) -> Result<String, Error> {
+        let s = self.string_at(offset)?;
+        self.charge(s.len())?;
+        Ok(s.to_owned())
+    }
+
+    /// The `#Blob` entry at `offset`, charged to the budget, for a caller that
+    /// copies or decodes it. [`Self::blob_at`] borrows it uncharged, for a
+    /// comparison.
+    pub(crate) fn charged_blob(&self, offset: u32) -> Result<&'a [u8], Error> {
+        let b = self.blob_at(offset)?;
+        self.charge(b.len())?;
+        Ok(b)
     }
 
     /// Resolve an RVA to the file-backed bytes it maps to, bounded to the
@@ -323,6 +401,9 @@ impl<'a> MetadataFile<'a> {
     }
 
     /// The NUL-terminated UTF-8 string at `offset` in `#Strings`.
+    ///
+    /// Uncharged: read it this way only to compare it, and through
+    /// [`Self::owned_string`] to keep it.
     pub(crate) fn string_at(&self, offset: u32) -> Result<&'a str, Error> {
         let rest = self
             .strings
@@ -336,6 +417,9 @@ impl<'a> MetadataFile<'a> {
     }
 
     /// The length-prefixed blob at `offset` in `#Blob` (II.24.2.4).
+    ///
+    /// Uncharged: read it this way only to compare it, and through
+    /// [`Self::charged_blob`] to copy or decode it.
     pub(crate) fn blob_at(&self, offset: u32) -> Result<&'a [u8], Error> {
         Ok(&self.blobs[self.blob_range(offset)?])
     }

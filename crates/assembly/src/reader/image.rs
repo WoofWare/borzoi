@@ -6,9 +6,12 @@
 //! gathers their owned results into an [`Image`]. It borrows nothing of the
 //! input buffer.
 //!
-//! It is **total over structurally-valid metadata**: it fails only when the
-//! PE/CLI/metadata structure itself is malformed (the structural [`Error`]
-//! variants). Per-item signature and custom-attribute failures are stored as
+//! It is **total over structurally-valid metadata within its copy budget**:
+//! it fails when the PE/CLI/metadata structure itself is malformed (the
+//! structural [`Error`] variants), and also refuses a structurally valid
+//! image whose copies out of its heaps and resources spend the budget
+//! ([`Error::CopyBudgetExceeded`]), so an `Err` is no proof that the file is
+//! corrupt. Per-item signature and custom-attribute failures are stored as
 //! `Result`s inside the data, never raised here.
 //!
 //! `Image`/`parse` are `pub(crate)` for now: the crate's consumer-facing API is
@@ -54,6 +57,10 @@ pub(crate) struct Image {
     pub(crate) resources: Vec<ManifestResource>,
     /// Forwarder `ExportedType` rows — the facade-assembly redirects.
     pub(crate) type_forwarders: Vec<RawTypeForwarder>,
+    /// How many bytes the parse copied or decoded out of the heaps and the
+    /// embedded resources, all charged to its copy budget
+    /// ([`super::metadata::copy_budget`]).
+    pub(crate) charged_bytes: usize,
 }
 
 /// Read an assembly from its PE bytes into an owned [`Image`].
@@ -80,5 +87,6 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Image, Error> {
         member_refs: types.member_refs,
         resources,
         type_forwarders,
+        charged_bytes: md.charged_bytes(),
     })
 }
