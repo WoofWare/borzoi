@@ -384,6 +384,20 @@ impl Fs {
         )
     }
 
+    /// What a `stat` of `path` and of `than` records now of the order of
+    /// their times.
+    fn newer_than(&self, path: &[u8], than: &[u8]) -> Observation {
+        let mtime = |path: &[u8]| {
+            self.resolve(path)
+                .map(|serial| self.file_stamp(serial).mtime_ns)
+                .map_err(failure)
+        };
+        Observation::NewerThan {
+            than: path_of(than).to_path_buf(),
+            answer: mtime(path).and_then(|path| Ok(path > mtime(than)?)),
+        }
+    }
+
     /// Whether `/w/d`, or whatever directory `path` is to be made in, is a
     /// searchable directory.
     fn may_make_in(&self, path: &[u8]) -> bool {
@@ -656,6 +670,9 @@ impl Probe for Rc<RefCell<Fs>> {
     fn answer(&self, path: &Path, query: &Observation) -> Observation {
         match query {
             Observation::Identity(_) => self.borrow().identity(bytes_of(path)),
+            Observation::NewerThan { than, .. } => {
+                self.borrow().newer_than(bytes_of(path), bytes_of(than))
+            }
             _ => unreachable!("a checker asks a whole-file read's stamp by its parts: {query:?}"),
         }
     }
@@ -1641,6 +1658,56 @@ fn an_identity_holds_across_events_while_its_file_does() {
     // `/w/l` retargeted to another file.
     fs.borrow_mut().apply(&Op::Symlink(2, 2));
     assert_state(&fs, b"/w/l", Expect::OtherFileThan(b"/w/a"));
+    assert!(!confirm(&fs, &mut checker, &check).0);
+}
+
+/// An order of two files' times is asked again in every generation, two
+/// `stat`s and no open, and holds while the order does. A write of the
+/// bytes a file held, with no watch event, moves its time past the other's,
+/// and the check fails: nothing of either file's stamp or bytes speaks for
+/// the order but the order itself.
+#[test]
+fn an_order_of_times_is_asked_again_and_fails_when_a_rewrite_turns_it() {
+    let (fs, mut checker) = settled();
+    let read = Read {
+        path: path_of(b"/w/a").to_path_buf(),
+        observation: fs.borrow().newer_than(b"/w/a", b"/w/b"),
+    };
+    let Observation::NewerThan {
+        answer: Ok(newer), ..
+    } = read.observation
+    else {
+        panic!("precondition: both files are there: {read:?}");
+    };
+    let check = issue(&checker, &read, hints(&checker), Basis::Content);
+    for _ in 0..2 {
+        fs.borrow_mut().clock += SECOND;
+        checker.begin_generation(Nanos(fs.borrow().clock));
+        let before = fs.borrow().opens;
+        assert!(checker.holds(&check));
+        assert_eq!(fs.borrow().opens, before, "no file is opened");
+        assert_eq!(checker.counts_so_far().stats, 2, "a `stat` of each file");
+        checker.end_generation();
+    }
+    // The older of the two written again with its own bytes, within the
+    // window a stamp is racy in, and no event.
+    let older = if newer { 1 } else { 0 };
+    let bytes = |name: usize| {
+        let model = fs.borrow();
+        let serial = model.resolve(NAMES[name]).unwrap();
+        model.inodes[&serial].bytes.clone()
+    };
+    let kept = bytes(older);
+    fs.borrow_mut().apply(&Op::Touch(older));
+    assert_eq!(bytes(older), kept, "precondition: the bytes it held");
+    assert_eq!(
+        fs.borrow().newer_than(b"/w/a", b"/w/b"),
+        Observation::NewerThan {
+            than: PathBuf::from("/w/b"),
+            answer: Ok(!newer),
+        },
+        "precondition: the order turned"
+    );
     assert!(!confirm(&fs, &mut checker, &check).0);
 }
 
