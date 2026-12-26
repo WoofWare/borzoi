@@ -1,132 +1,133 @@
-# Report: 2c, the terminal stream FCS's parser reads (#2)
+# Report: 2c round 2, the terminal stream FCS's parser reads (#2)
 
-**Branch:** `claude/fsyacc-terminals-2c`, one commit `e0cbb5cc` on
-`claude/dropped-tokens-recorded-2b2` (`4c371a87`, the head of its review record
-`refs/reviews/claude/dropped-tokens-recorded-2b2/1`), on `main` at `a6b183fc`, where 2a has
-landed. It was the overnight change's terminal-stream part, with the fixes below and the
-message rewritten.
+**Branch:** `claude/fsyacc-terminals-2c`, one commit `63c99f0f` on `4c371a87` (2b2). Started from
+round 1's head `fe630d65`; its two credit lines are kept.
 
-## What's in it
+## The five findings, each shown first
 
-- **Product:** two `sign_fold` functions are now `pub(super)`, so the adaptor can share them.
-  Nothing else in the product changes.
-- **Test-only (`fsyacc-reference`):** `parser::fsyacc::terminals`, the adaptor from our
-  filtered stream to FsYacc's terminals. It reads the dropped tokens from
-  `filter_collect_swallowed` (`terminals_of(raw, run, swallowed, lang)`), not from `FilterRun`.
-- **Tests:**
-  - the `fsyacc_terminals` group (4 tests);
-  - the ignored grid `every_declaration_pair_streams_fcs_terminals` and
-    `fsyacc_terminals_over_the_corpus`;
-  - `common::{fcs_parse_symbols, fcs_terminals_at, terminal_divergence[_at],
-    fcs_parse_verdict}`;
-  - three manifests;
-  - in `tools/fcs-dump`, a `terminals` request in `tokens-lexfilter-internal-batch`, which
-    carries the symbols.
+All the adaptor fixes are test-only (`parser::fsyacc::terminals`). The new test
+`neighbours_and_forms_read_as_fcs_reads_them` holds 10 sources to FCS. Before the fixes, all 10
+failed:
 
-## 1. Terminal streams under the conditional-compilation symbols (review finding 1)
-
-**Shown first:** FlagCheck.fsx's text reads as `EOF` alone under no symbols. Under a script's
-symbols it reads as `IDENT STRING EOF`, the program `ast-batch` grades. The overnight code read
-both sides under no symbols.
-
-**Fix:**
-- `common::fcs_parse_symbols(path)`: `COMPILED`+`EDITING` for `.fs`/`.fsi`, and
-  `INTERACTIVE`+`EDITING` for a script, as FCS's `ParseFile` defines them.
-- Our adaptor gets them through `terminals(source, symbols, lang)`, and FCS's side in the
-  request line.
-- The fixtures, the grid and the corpus all use them, with per-file symbols in the corpus.
-
-**Held by:** `a_script_is_read_under_a_scripts_symbols`. Mutation: with no symbols for FCS's
-side, it fails with `terminal@0 ours IDENT fcs EOF`. I first wrote its expected stream as
-`IDENT STRING ODECLEND EOF`, which was a guess and wrong; FCS agrees with ours.
-
-## 2. What 2b left out: every dropped token's place, by span (coordinator, round 2)
-
-**Change:** `terminal_divergence_at` compares the full streams, `*_COMING_SOON` and
-`*_IS_HERE` copies included, by name **and span**. A pin is the first difference:
-`terminal@<i> ours <name> <span> fcs <name> <span>`. The overnight version compared names only.
-
-**What that showed first:** with spans, the corpus pins went from 59 to 769 files. 660 of the
-new ones were block ends at the end of a file **without a final line break**:
-- Ours writes such a block end empty at the end, e.g. `18661..18661`.
-- FCS spans the file's last line, `18635..18661` in `buildtools/fslex/Lexing.fs`.
-- With a final line break, the last line is empty and the two agree. That's why no fixture
-  showed it.
-- FCS's `EOF` itself is empty at the end. My first attempt gave `EOF` the last line too, and
-  843 files then differed at `EOF`, which showed me that.
-
-**Fix in the adaptor** (test-only; the lex filter's product stream is unchanged): every terminal
-our filter writes empty at the end of the file takes the last line's span, and `EOF` stays
-empty. `the_blocks_closed_at_the_end_span_the_last_line` holds it against FCS, with and without
-a final line break. Without the rule it fails with
-`terminal@5 ours OBLOCKEND_COMING_SOON 13..13 fcs OBLOCKEND_COMING_SOON 8..13`.
-
-**Manifests now** (all three regenerated, and passing unchanged on the final base):
-
-| Manifest | Lines | What moved |
-|---|---|---|
-| `fsyacc_terminals.txt` | 2 | The two `#light` lines, now with spans |
-| `fsyacc_terminals_grid.txt` | 494 (69 `fcs-accepts`) | Same cells at the same index and names as before; every line only gains its spans |
-| `fsyacc_terminals_corpus.txt` | 81 (10 `fcs-accepts`, 71 `fcs-rejects`) | The 59 old files, at the same index and names, with spans; and 22 new ones that part only at a span |
-
-All 22 new corpus files part at a virtual token whose span our lex filter writes differently
-from FCS's:
-- a block separator, e.g. `Do 03.fs`: `ours OBLOCKSEP 23..31 fcs OBLOCKSEP 30..31`;
-- a block end, e.g. `ilwrite.fs`: `ours OBLOCKEND_COMING_SOON 77826..77827 fcs … 77826..77830`;
-- a block begin, e.g. `du_with01.fs`.
-
-Their first differences by kind (counted over all 81):
-
-| First difference | Files |
+| Source | Before (ours / FCS) |
 |---|---|
-| `ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON` (rejects) | 18 |
-| `ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON` (rejects) | 14 |
-| `OBLOCKSEP` span (rejects) | 14 |
-| `ours LEX_FAILURE fcs IDENT` (rejects) | 12 |
-| `OBLOCKEND_COMING_SOON` span (accepts) | 6 |
+| `let x = (\|) null` | `BAR_JUST_BEFORE_NULL` / `BAR` |
+| `let f = function \|⏎  null -> 2` | `BAR` / `BAR_JUST_BEFORE_NULL` |
+| `$"abc"B`, `$"a{x}"B`, `$"""abc"""B`, `$@"abc"B` | `INTERP_STRING_BEGIN_END`/`_END` / `BYTEARRAY` |
+| `let x = -(*`, `let x = -"` | `ADJACENT_PREFIX_OP` / `MINUS` |
+| BOM + `let x = 1`, no final line break | block end `0..12` / `3..12` |
+| `let x = "a␍b"`, no final line break | block end `11..13` / `0..13` |
 
-The first two rows are the expression-context unwind before a `module`/`type` that FCS makes
-and ours doesn't.
+1. **P2, the grid-base build.** The adaptor and every test that needs it are now behind a new
+   test-only feature, `fsyacc-terminals = ["fsyacc-reference"]`, which arrives with the adaptor
+   and which the crate's self dev-dependency turns on. Before: the reviewer's compile failure
+   against `4c371a87` (`fsyacc-reference` without the adaptor). After: `bash
+   tools/cst-grid-base.sh 4c371a87` exits 0 and writes all 7 base files. I reverted those base
+   files, not committed them: they differ only because `main` has moved since its bases were
+   made, as in 2a. `crates/cst/AGENTS.md` mentions the feature.
+2. **P2, `|` before `null`:** the lookahead is the next significant **raw** token (the next
+   token FCS's lexer reads), not the next filtered one.
+3. **P2, byte interpolations:** each `*BytesBeginEnd` form, and `InterpEndBytes`, map to
+   `BYTEARRAY`.
+4. **P3, unterminated neighbour:** adjacency is false when the next raw token is an
+   unterminated string or comment.
+5. **P3, end-of-file spans:** only LF starts a line, and the first line starts after a BOM.
 
-**Also fixed:** a newly pinned file can be one `ast-batch` can't parse at all (it answers with
-an `Error` record). The verdict is read with a typed `fcs_parse_verdict`, which returns `None`
-there and pins `fcs-error`. None is pinned now. A `serde_json::Value` parse of the whole record
-hit the recursion limit on deep files, so the parse is typed.
+## The pair grid (the coordinator's request)
 
-## 3. A sentence I took out of the message
+`tests/all/fsyacc_terminal_pairs_grid.rs`:
 
-The message I first pushed (`e3613163`) said that the corpus's differing files are
-"computed once per test process (`corpus_terminal_divergences`)". That memo arrives in 2d,
-which is where review finding 3 put it; 2c doesn't have it. I removed the sentence and pushed
-`e0cbb5cc`, with the tree unchanged.
+**Samples:** 210 `SAMPLES`:
+- every keyword, bracket and punctuation token;
+- each literal suffix that names a different terminal (`1y`…`1un`, `0x1uy`, `0x1lf`, `1I`,
+  `1m`, `1.0f`, `1..`, `1a`, `'a'B`, `"a"B` …);
+- an operator of each class lex.fsl names, plus the ones the lex filter rewrites beside a
+  neighbour (`-`, `+`, `-.`, `+.`, `%`, `%%`, `&`, `&&`), and glued and long forms
+  (`$!`, `?>=`, `.+`, `<<<`, `>>>`);
+- every interpolated string's parts, with and without a byte suffix, the triple, verbatim and
+  extended forms included;
+- comments, the unterminated string, triple, verbatim and interpolated strings and comment, and
+  an unknown character.
 
-## 4. Two defects of mine, found by the first gate on this branch (fixed)
+`every_token_kind_has_a_sample` checks that together the samples lex to every `TokenKind` and
+to each of the three error kinds.
 
-- `cargo fmt` hadn't been run after my edits.
-- The `terminals.rs` unit test still called `terminals(source, lang)` with two arguments.
+**Cells:** every ordered pair, with `""`, `" "`, `"\n"` or `")"` between, in `let x = …⏎`:
+176,400 cells.
 
-## Figures in the message, checked
+**Cost:** about 40 s for the whole grid on this 4-core machine, one FCS request per cell. So I
+didn't batch cells into shared sources, which can't be isolated in general: an unterminated
+token or an open bracket reaches the rest of the file.
 
-- 241 lex-filter fixtures (counted with a temporary `eprintln!`, not committed), plus the 2
-  `#light` sources: the only lines in `fsyacc_terminals.txt`.
-- 494/69, and 81/10 with the 59/22 split: counted from the manifests above.
-- The adaptor's names (`$!` → INFIX_COMPARE_OP, YIELD, UINT8, LEX_FAILURE,
-  BAR_JUST_BEFORE_NULL): read in `terminals.rs`.
+**Where it runs:**
+- The whole grid (`every_pair_reads_as_fcs_reads_it`, ignored) is in the
+  **`decl-sequence-streams`** sweep step. CI's workflow names the steps itself, and I may not
+  edit `.github/workflows`, so a new step wouldn't run in CI. The step now passes two filters
+  (`ignored_filters`), and its comment says ~12 min.
+- A covering set (each sample on each side of each separator, 840 cells) runs in the ordinary
+  suite against the same manifest (`a_covering_set_of_pairs_reads_as_fcs_reads_it`).
+
+**Rule:** exact on names and spans. A differing cell is pinned in `fsyacc_terminal_pairs.txt`
+(10,856 cells) and must be explained by the lex filter, as in the declaration grid. Its
+lex-filter stream parts no later, unless the terminal is a `*_COMING_SOON`/`*_IS_HERE` copy.
+
+**Result:** no cell is unexplained, so with this round's four adaptor fixes the grid finds
+nothing further. The pins by first difference:
+
+| First difference | Cells |
+|---|---|
+| `OBLOCKBEGIN` span | 4,764 |
+| `OBLOCKSEP` span | 1,949 |
+| `TYPE_COMING_SOON`/`MODULE_COMING_SOON` against FCS's block end (the unwind) | 1,192 each |
+| `OBLOCKEND_COMING_SOON` span | 905 |
+| `OBLOCKSEP` against `GREATER_RBRACK` | 190 |
+| `OLET`/`LET` | 122 |
+| `OBINDER`/`BINDER` | 122 |
+
+The rest are small. All of these are lex-filter differences.
+
+**Would it have found this round's bugs?** Yes. I undid each fix and reran the whole grid:
+
+| Fix undone | Manifest | Unexplained (generated from scratch) |
+|---|---|---|
+| `null` lookahead | 2 lines move | 1 cell, `let x = \|)null` |
+| Byte interpolations | 3,164 lines move | not run |
+| Unterminated neighbour | 24 lines move | 24 cells, e.g. `let x = &&"a` |
+| End-of-file lines | nothing moves | — |
+
+Every cell ends with a line break, so the grid can't see finding 5; the new test holds it.
+
+**Change to the lex-filter comparison** (common's `filtered_streams_at`, test-only): it
+panicked on a lex error in our stream. It now reads one as FCS does:
+- nothing for an unterminated string or comment, where FCS's lexer ends the file;
+- a name of no FCS token for an unknown character, so the streams part there.
+
+Without this, 5,207 cells were "unexplained" only because the comparison refused them. The 230
+lex-filter tests, `decl-sequence-streams`, and the corpus grading are unchanged by it.
+
+**Hostile table:** the new grid has a row in `boundaries.tsv`. I first wrote it `pending 3`,
+as the declaration grid has, and the harness's own test refused it: a new generator may not add
+to the pending backlog (235 against 234). It is now `not-applicable`, with the reason the lexer
+grids give: a closed domain swept whole, one line, where hostile text around the line changes no
+pair.
+
+## Manifests
+
+| Manifest | Change |
+|---|---|
+| `fsyacc_terminals.txt`, `fsyacc_terminals_grid.txt`, `fsyacc_terminals_corpus.txt` | None from this round's fixes (81 corpus pins, 10 FCS-accepted) |
+| `fsyacc_terminal_pairs.txt` | New, 10,856 lines |
 
 ## Commands (all in `nix develop`; tests under `setpriv --bounding-set=-dac_override,-dac_read_search`)
 
-On `e3613163`, whose tree `e0cbb5cc` keeps (only the message changed):
+On `b5b1a23b`, which differs from `63c99f0f` only in that `boundaries.tsv` row:
 - `cargo fmt --check`; workspace clippy (`--all-targets --all-features -D warnings`);
   featureless `cargo clippy -p borzoi-cst --lib`; both `cargo doc -p borzoi-cst` runs: ok.
-- `cargo test -p borzoi-cst`: 1350 unit and 4175 integration tests pass.
-- `bash tools/ci/corpus-sweeps.sh cst`: all 13 steps ok, including `decl-sequence-streams`
-  (2 tests) and `parser-corpus-diff` (3 tests, the terminal corpus grading among them).
-- `fcs-dump` changes, so: `borzoi-sema`'s `fcs_dump_unresolved_sdk::` (4 tests, the mode
-  table) and `borzoi`'s `fcs_bridge::` (3 tests): ok. I didn't run the whole sema/lsp suites;
-  2c changes no product code they use.
+- `cargo test -p borzoi-cst`: 1350 unit and 4178 integration tests pass.
+- `bash tools/ci/corpus-sweeps.sh cst`: all 13 steps ok. `decl-sequence-streams` now runs 3
+  tests, the whole pair grid among them.
+- `borzoi-sema`'s `fcs_dump_unresolved_sdk::` (4 tests) and `borzoi`'s `fcs_bridge::`
+  (3 tests): ok.
+- `cargo test -p borzoi-oracle-harness`: 1 failure, the pending row above.
 
-## Not checked
-
-- Only the default language version is graded.
-- The 22 span-only pins are lex-filter span differences, which this branch pins but doesn't
-  change.
+On `63c99f0f`: `cargo test -p borzoi-oracle-harness` passes (257 + 7).
