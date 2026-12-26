@@ -1,0 +1,78 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_hash_directive_args_grid::
+"#foo &&\nlet x = 0\n" | loses the next declaration
+"#foo &\nlet x = 0\n" | loses the next declaration
+"#foo ( A.B\nlet x = 0\n" | loses the next declaration
+"#foo ( \"hi\"\nlet x = 0\n" | loses the next declaration
+"#foo (\nlet x = 0\n" | loses the next declaration
+"#foo +\nlet x = 0\n" | loses the next declaration
+"#foo ..^\nlet x = 0\n" | loses the next declaration
+"#foo ;; A.B\nlet x = 0\n" | loses the next declaration
+"#foo ;; \"hi\"\nlet x = 0\n" | loses the next declaration
+"#foo <@ A.B\nlet x = 0\n" | loses the next declaration
+"#foo <@ \"hi\"\nlet x = 0\n" | loses the next declaration
+"#foo <@@ A.B\nlet x = 0\n" | loses the next declaration
+"#foo <@@ \"hi\"\nlet x = 0\n" | loses the next declaration
+"#foo <@@\nlet x = 0\n" | loses the next declaration
+"#foo <@\nlet x = 0\n" | loses the next declaration
+"#foo A.B &&\nlet x = 0\n" | loses the next declaration
+"#foo A.B &\nlet x = 0\n" | loses the next declaration
+"#foo A.B (\nlet x = 0\n" | loses the next declaration
+"#foo A.B +\nlet x = 0\n" | loses the next declaration
+"#foo A.B ..^\nlet x = 0\n" | loses the next declaration
+"#foo A.B <@@\nlet x = 0\n" | loses the next declaration
+"#foo A.B <@\nlet x = 0\n" | loses the next declaration
+"#foo A.B [<\nlet x = 0\n" | loses the next declaration
+"#foo A.B [\nlet x = 0\n" | loses the next declaration
+"#foo A.B [|\nlet x = 0\n" | loses the next declaration
+"#foo A.B begin\nlet x = 0\n" | loses the next declaration
+"#foo A.B function\nlet x = 0\n" | loses the next declaration
+"#foo A.B {\nlet x = 0\n" | loses the next declaration
+"#foo A.B {|\nlet x = 0\n" | loses the next declaration
+"#foo [ A.B\nlet x = 0\n" | loses the next declaration
+"#foo [ \"hi\"\nlet x = 0\n" | loses the next declaration
+"#foo [< A.B\nlet x = 0\n" | loses the next declaration
+"#foo [<A>] let y = 1\nlet x = 0\n" | a definition after the directive diverges
+"#foo [<\nlet x = 0\n" | loses the next declaration
+"#foo [\nlet x = 0\n" | loses the next declaration
+"#foo [| A.B\nlet x = 0\n" | loses the next declaration
+"#foo [| \"hi\"\nlet x = 0\n" | loses the next declaration
+"#foo [|\nlet x = 0\n" | loses the next declaration
+"#foo \"hi\" &&\nlet x = 0\n" | loses the next declaration
+"#foo \"hi\" &\nlet x = 0\n" | loses the next declaration
+"#foo \"hi\" (\nlet x = 0\n" | loses the next declaration
+"#foo \"hi\" +\nlet x = 0\n" | loses the next declaration
+"#foo \"hi\" ..^\nlet x = 0\n" | loses the next declaration
+"#foo \"hi\" <@@\nlet x = 0\n" | loses the next declaration
+"#foo \"hi\" <@\nlet x = 0\n" | loses the next declaration
+"#foo \"hi\" [<A>] let y = 1\nlet x = 0\n" | a definition after the directive diverges
+"#foo \"hi\" [<\nlet x = 0\n" | loses the next declaration
+"#foo \"hi\" [\nlet x = 0\n" | loses the next declaration
+"#foo \"hi\" [|\nlet x = 0\n" | loses the next declaration
+"#foo \"hi\" begin\nlet x = 0\n" | loses the next declaration
+"#foo \"hi\" function\nlet x = 0\n" | loses the next declaration
+"#foo \"hi\" let rec f () = ()\nlet x = 0\n" | a definition after the directive diverges
+"#foo \"hi\" let y = 1\nlet x = 0\n" | a definition after the directive diverges
+"#foo \"hi\" module M = N\nlet x = 0\n" | a definition after the directive diverges
+"#foo \"hi\" module M = begin end\nlet x = 0\n" | a definition after the directive diverges
+"#foo \"hi\" type A.B\nlet x = 0\n" | a definition after the directive diverges
+"#foo \"hi\" type T = int\nlet x = 0\n" | a definition after the directive diverges
+"#foo \"hi\" {\nlet x = 0\n" | loses the next declaration
+"#foo \"hi\" {|\nlet x = 0\n" | loses the next declaration
+"#foo begin A.B\nlet x = 0\n" | loses the next declaration
+"#foo begin \"hi\"\nlet x = 0\n" | loses the next declaration
+"#foo begin\nlet x = 0\n" | loses the next declaration
+"#foo function\nlet x = 0\n" | loses the next declaration
+"#foo let rec f () = ()\nlet x = 0\n" | a definition after the directive diverges
+"#foo let y = 1\nlet x = 0\n" | a definition after the directive diverges
+"#foo module M = N\nlet x = 0\n" | a definition after the directive diverges
+"#foo module M = begin end\nlet x = 0\n" | a definition after the directive diverges
+"#foo type A.B\nlet x = 0\n" | a definition after the directive diverges
+"#foo type T = int\nlet x = 0\n" | a definition after the directive diverges
+"#foo { A.B\nlet x = 0\n" | loses the next declaration
+"#foo { \"hi\"\nlet x = 0\n" | loses the next declaration
+"#foo {\nlet x = 0\n" | loses the next declaration
+"#foo {| A.B\nlet x = 0\n" | loses the next declaration
+"#foo {| \"hi\"\nlet x = 0\n" | loses the next declaration
+"#foo {|\nlet x = 0\n" | loses the next declaration

@@ -617,8 +617,9 @@ fn hash_directive_is_adjacent_light(h: &HashDirectiveDecl) -> bool {
 
 /// Project a `#`-directive (FCS's `SynModuleDecl.HashDirective`). The directive
 /// name is the first `IDENT_TOK`; each argument (in source order) is a string /
-/// `int32` literal (a `CONST_EXPR`, decoded via [`normalise_const`]) or a source
-/// identifier (a later `IDENT_TOK`, e.g. `__SOURCE_DIRECTORY__`).
+/// `int32` literal (a `CONST_EXPR`, decoded via [`normalise_const`]), an
+/// identifier or source identifier (a later `IDENT_TOK`, e.g.
+/// `__SOURCE_DIRECTORY__`), or a `pathOp` (a `LONG_IDENT`).
 fn normalise_hash_directive(h: &HashDirectiveDecl) -> NormalisedDecl {
     let (ident, args) = normalise_hash_directive_payload(h);
     NormalisedDecl::HashDirective { ident, args }
@@ -655,6 +656,12 @@ fn normalise_hash_directive_payload(
                     ident = strip_backticks(t.text()).to_string();
                     seen_name = true;
                 }
+            }
+            borzoi_cst::syntax::NodeOrToken::Node(n) if n.kind() == SyntaxKind::LONG_IDENT => {
+                let path = LongIdent::cast(n).expect("a LONG_IDENT node casts");
+                args.push(NormalisedHashDirectiveArg::LongIdent(
+                    long_ident_segment_texts(&path),
+                ));
             }
             borzoi_cst::syntax::NodeOrToken::Node(n) => {
                 if let Some(c) = ConstExpr::cast(n) {

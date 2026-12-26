@@ -1,6 +1,7 @@
 //! Long-identifier paths, attribute lists, and `let` binding productions (the
 //! binding LHS; the `= <expr>` RHS lives in [`super::expr`]).
 
+use super::pat::DottedOpNameHead;
 use super::*;
 
 impl<'src> Parser<'src> {
@@ -623,12 +624,26 @@ impl<'src> Parser<'src> {
     }
 
     /// Parse a `#`-directive (FCS's `hashDirective: HASH IDENT hashDirectiveArgs`,
-    /// `pars.fsy:482`) into a [`SyntaxKind::HASH_DIRECTIVE_DECL`] —
+    /// `pars.fsy:483`) into a [`SyntaxKind::HASH_DIRECTIVE_DECL`] —
     /// `SynModuleDecl.HashDirective(ParsedHashDirective(ident, args, _), _)`. The
-    /// directive name is a single `IDENT_TOK`; each argument
-    /// (`hashDirectiveArg: string | INT32 | IDENT`) is a string literal or `int32`
-    /// (a `CONST_EXPR`, reusing [`Self::parse_const_expr`]) or a source identifier
-    /// such as `__SOURCE_DIRECTORY__` (an `IDENT_TOK`). Caller has verified the
+    /// directive name is a single `IDENT_TOK`. The arguments are FCS's
+    /// `hashDirectiveArg` (`pars.fsy:499`), each one of:
+    ///
+    /// - `string`: a `STRING` literal (regular, verbatim or triple-quoted; a
+    ///   byte string is `BYTEARRAY`, so not an argument), a
+    ///   `CONST_EXPR` read by [`Self::parse_const_expr`];
+    /// - `INT32` ([`token_is_int32_exponent`], and `2147483648`, which FCS's
+    ///   lexer gives as a marked `Int32.MinValue` and this rule takes
+    ///   unmarked), a `CONST_EXPR` likewise;
+    /// - `IDENT` or `sourceIdentifier` (`__SOURCE_DIRECTORY__`, `__LINE__`, …),
+    ///   an `IDENT_TOK`;
+    /// - `pathOp`: an identifier followed by `.`, or an `opName` (`(+)`,
+    ///   `(|A|_|)`), a `LONG_IDENT` ([`Self::parse_hash_directive_path`]).
+    ///   A lone identifier is `IDENT`, which FCS's grammar lists first.
+    ///
+    /// The arguments end at the first other token. What may follow them on the
+    /// same line is the declaration loop's to judge: another module definition
+    /// (`#I "/tmp" let x = 1`), but not an expression. Caller has verified the
     /// cursor is at the raw `#` (`Token::Hash`).
     pub(super) fn parse_hash_directive(&mut self) {
         let hash_span = self
@@ -657,37 +672,94 @@ impl<'src> Parser<'src> {
                 span,
             });
         }
-        // Arguments (`hashDirectiveArg*`): string / int literals and source
-        // identifiers, on the directive's own line. Stops at the line-ending layout
-        // virtual (`ODECLEND` / `OBLOCKSEP`) or any non-argument token.
         loop {
             match self.peek() {
+                // A byte string (`"s"B`) is `BYTEARRAY`, not `string`.
                 Some((
                     Ok(FilteredToken::Raw(
-                        Token::String
-                        | Token::VerbatimString
-                        | Token::TripleString
-                        | Token::Int(_)
-                        | Token::MalformedNumeric(_)
-                        | Token::XInt(_),
+                        Token::String | Token::VerbatimString | Token::TripleString,
                     )),
-                    _,
-                )) => self.parse_const_expr(),
-                // A source identifier (`__SOURCE_DIRECTORY__` / `__SOURCE_FILE__` /
-                // `__LINE__`, lexed as `Token::KeywordString`) or a plain ident —
-                // FCS's `ParsedHashDirectiveArgument.SourceIdentifier`. Emitted as
-                // `IDENT_TOK`; the normaliser reads its text (post-name `IDENT_TOK`s
-                // are the source-identifier args).
-                Some((
-                    Ok(FilteredToken::Raw(
-                        Token::Ident(_) | Token::QuotedIdent(_) | Token::KeywordString(_),
-                    )),
-                    _,
-                )) => self.bump_into(SyntaxKind::IDENT_TOK),
+                    span,
+                )) if !self.source[span.clone()].ends_with('B') => self.parse_const_expr(),
+                // `Int32.MaxValue + 1`, which FCS's `INT32` carries as
+                // `Int32.MinValue` and this rule takes without the range error
+                // the constant rule reports.
+                Some((Ok(FilteredToken::Raw(Token::Int(t) | Token::IntSuffixed(t))), _))
+                    if is_unsigned_int32_bad_max(t) =>
+                {
+                    self.builder.start_node(SyntaxKind::CONST_EXPR);
+                    self.bump_into(SyntaxKind::INT32_LIT);
+                    self.builder.finish_node();
+                }
+                Some((Ok(FilteredToken::Raw(t)), _)) if token_is_int32_exponent(t) => {
+                    self.parse_const_expr();
+                }
+                Some((Ok(FilteredToken::Raw(Token::KeywordString(_))), _)) => {
+                    self.bump_into(SyntaxKind::IDENT_TOK);
+                }
+                Some((Ok(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_))), _)) => {
+                    if matches!(
+                        self.next_non_trivia_filtered_after_pos(),
+                        Some(FilteredToken::Raw(Token::Dot))
+                    ) {
+                        self.parse_hash_directive_path();
+                    } else {
+                        self.bump_into(SyntaxKind::IDENT_TOK);
+                    }
+                }
+                _ if self.opname_pat_kind_at(self.filtered.pos()).is_some() => {
+                    self.parse_hash_directive_path();
+                }
                 _ => break,
             }
         }
         self.builder.finish_node(); // HASH_DIRECTIVE_DECL
+    }
+
+    /// One `pathOp` argument of a `#`-directive (`pars.fsy:7155`), as a
+    /// `LONG_IDENT`: `ident (DOT ident)* [DOT opName]`, or a lone `opName`.
+    /// An operator name's tokens and an active-pattern name's
+    /// `ACTIVE_PAT_NAME` go inside the `LONG_IDENT`, as in an expression's
+    /// path. A `.` with no identifier or `opName` after it is FCS's
+    /// `ident DOT` recovery: the path keeps the segments before it, and the
+    /// missing identifier is reported at the dot's end. The cursor is at the
+    /// head identifier or `opName`.
+    fn parse_hash_directive_path(&mut self) {
+        self.builder.start_node(SyntaxKind::LONG_IDENT);
+        let mut at_opname = self.opname_pat_kind_at(self.filtered.pos());
+        if at_opname.is_none() {
+            self.bump_into(SyntaxKind::IDENT_TOK);
+            while matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::Dot)), _))) {
+                let dot_end = self.peek().map_or(self.source.len(), |(_, s)| s.end);
+                self.bump_into(SyntaxKind::DOT_TOK);
+                at_opname = self.opname_pat_kind_at(self.filtered.pos());
+                if at_opname.is_some() {
+                    break;
+                }
+                if matches!(
+                    self.peek(),
+                    Some((
+                        Ok(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_))),
+                        _
+                    ))
+                ) {
+                    self.bump_into(SyntaxKind::IDENT_TOK);
+                } else {
+                    self.errors.push(ParseError {
+                        message: "expected an identifier after `.`".to_string(),
+                        span: dot_end..dot_end,
+                    });
+                    break;
+                }
+            }
+        }
+        match at_opname {
+            Some(DottedOpNameHead::Operator { is_star: true }) => self.consume_star_op_value(),
+            Some(DottedOpNameHead::Operator { is_star: false }) => self.consume_paren_op_value(),
+            Some(DottedOpNameHead::ActivePat) => self.parse_active_pat_name(),
+            None => {}
+        }
+        self.builder.finish_node(); // LONG_IDENT
     }
 
     /// Parse the comma-separated `externArgs` (FCS's `externArgs`) into

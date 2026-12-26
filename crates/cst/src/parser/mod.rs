@@ -183,8 +183,8 @@ use escapes::{
 };
 use numeric::{
     DecimalIntError, IntSuffixedError, classify_suffixed_int, float32_body_parses,
-    separators_well_placed, validate_decimal_int, validate_xieee32, validate_xieee64,
-    validate_xint_int32,
+    is_unsigned_int32_bad_max, separators_well_placed, validate_decimal_int, validate_xieee32,
+    validate_xieee64, validate_xint_int32,
 };
 use pat::PatCtx;
 use tree_builder::TreeBuilder;

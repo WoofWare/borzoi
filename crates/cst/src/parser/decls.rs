@@ -879,7 +879,14 @@ impl<'src> Parser<'src> {
         let mut depth = 0i32;
         let mut depth_pos = self.filtered.pos();
         let mut line_ends = LineEnd::default();
+        // Set by a `#`-directive for the next token only. FCS's `moduleDefns:
+        // moduleDefnOrDirective moduleDefns` lets a module definition follow a
+        // directive with no separator (`#I "/tmp" let x = 1`), but an
+        // expression declaration needs one (`moduleDefnsOrExpr`), so an
+        // expression start there is an error, as on a row `needs_sep` guards.
+        let mut after_directive = false;
         while let Some((res, span)) = self.peek().cloned() {
+            let follows_directive = std::mem::take(&mut after_directive);
             self.advance_block_depth(&mut depth, &mut depth_pos);
             // A verbose-syntax `module X = begin … end` body ends at the real
             // `end` token (the body decls sit *inside* both the OBLOCKBEGIN block
@@ -1096,10 +1103,12 @@ impl<'src> Parser<'src> {
                 }
                 self.parse_hash_directive();
                 // A `#`-directive's args have a natural end, so FCS lets the next
-                // declaration follow *without* a separator (`#I "/tmp" let x = 1`,
-                // `#I "/tmp" #load "a.fs"`). Leave `needs_sep = false` so the loop
-                // dispatches the following construct directly.
+                // module definition follow *without* a separator (`#I "/tmp" let x
+                // = 1`, `#I "/tmp" #load "a.fs"`). Leave `needs_sep = false` so the
+                // loop dispatches it directly; `after_directive` refuses an
+                // expression there.
                 needs_sep = false;
+                after_directive = true;
                 seen_decl = true;
                 continue;
             }
@@ -1480,16 +1489,19 @@ impl<'src> Parser<'src> {
                 // tokens sit deeper than this body's offside line, so they
                 // cannot begin a declaration of it; FCS never makes one of
                 // them either. Same handling as a same-line continuation.
-                if needs_sep || depth > 0 {
+                if needs_sep || depth > 0 || follows_directive {
                     // Same-line continuation that couldn't be absorbed by
-                    // the prior decl. Record an error and bump as ERROR;
-                    // keep `needs_sep` true so any further dangling raws on
-                    // this row also error rather than starting fresh decls.
+                    // the prior decl, or an expression straight after a
+                    // directive's arguments. Record an error and bump as
+                    // ERROR; `needs_sep` (kept, or set after a directive)
+                    // makes any further dangling raws on this row error too
+                    // rather than start fresh decls.
                     self.errors.push(ParseError {
                         message: "unexpected token".to_string(),
                         span,
                     });
                     self.bump_into(SyntaxKind::ERROR);
+                    needs_sep |= follows_directive;
                     continue;
                 }
                 self.parse_module_decl();
