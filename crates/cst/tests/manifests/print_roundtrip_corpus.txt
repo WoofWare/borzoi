@@ -4167,7 +4167,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/NONTERM/typedSe
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/NONTERM/typedSeqExprBlock01b.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/NONTERM/typedSeqExprBlock02.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/NONTERM/typedSeqExprBlock02b.fs	parse errors
-tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/du_with01.fs	kept=1 dropped=0
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/du_with01.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/for_in01.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/for_in_range01.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/if01.fs	parse errors

@@ -5132,7 +5132,7 @@ tests/service/data/SyntaxTree/SynType/Typed LetBang 13.fs	alone 92f38ec6e217e152
 tests/service/data/SyntaxTree/SynType/Typed LetBang 14.fs	alone 92f38ec6e217e152/0 dir none
 tests/service/data/SyntaxTree/SynType/Typed LetBang 15.fs	alone 92f38ec6e217e152/0 dir none
 tests/service/data/SyntaxTree/SynType/Typed LetBang 16.fs	alone 92f38ec6e217e152/0 dir none
-tests/service/data/SyntaxTree/SynType/Typed LetBang 17.fs	alone 0a44708462dc3a1e/0 dir none
+tests/service/data/SyntaxTree/SynType/Typed LetBang 17.fs	alone 92f38ec6e217e152/0 dir none
 tests/service/data/SyntaxTree/SynType/Typed LetBang 18.fs	alone 92f38ec6e217e152/0 dir none
 tests/service/data/SyntaxTree/SynType/Typed LetBang 19.fs	alone 92f38ec6e217e152/0 dir none
 tests/service/data/SyntaxTree/SynType/Typed LetBang 20.fs	alone 92f38ec6e217e152/0 dir none
