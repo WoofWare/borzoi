@@ -30,6 +30,8 @@ mod filtered_table;
 mod flat_tree_reference;
 mod flat_tree_scans;
 mod fsyacc_tables;
+mod fsyacc_terminal_pairs_grid;
+mod fsyacc_terminals;
 mod kind_name_totality;
 mod language_features;
 mod langversion_gate;

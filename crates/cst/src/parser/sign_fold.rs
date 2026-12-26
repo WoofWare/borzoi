@@ -98,6 +98,14 @@ fn glued_to_atomic_end(raw_tokens: &RawTokens<'_>, op_span: &Span) -> bool {
 /// The merged token is the literal's kind spanning both, whose text is the
 /// sign and the digits.
 fn folds_at(raw_tokens: &RawTokens<'_>, filtered: &FilteredTokens<'_>, i: usize) -> bool {
+    // Non-adjacent-left, against the raw stream.
+    folds_rightward(filtered, i) && !glued_to_atomic_end(raw_tokens, &filtered.span(i))
+}
+
+/// Whether the op at filtered index `i` is a `-` or `+` glued to a literal
+/// after it that a sign folds into: [`folds_at`] without its look to the
+/// left.
+pub(super) fn folds_rightward(filtered: &FilteredTokens<'_>, i: usize) -> bool {
     if i + 1 >= filtered.len() {
         return false;
     }
@@ -114,11 +122,7 @@ fn folds_at(raw_tokens: &RawTokens<'_>, filtered: &FilteredTokens<'_>, i: usize)
     if lit_span.start != op_span.end {
         return false;
     }
-    if !folds_into(filtered, i + 1) {
-        return false;
-    }
-    // Non-adjacent-left, against the raw stream.
-    !glued_to_atomic_end(raw_tokens, &op_span)
+    folds_into(filtered, i + 1)
 }
 
 /// Fold every adjacent `±literal` pair in `filtered` into a single signed
