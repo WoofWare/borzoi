@@ -681,6 +681,7 @@
 1108 | is not compared
 11085 | FCS accepts, we reject
 11085 | loses Let@88 `let y = 1`
+11086 | is not compared
 11087 | loses NestedModule@9 `module M`
 11088 | loses Let@218 `let k =`
 11093 | is not compared
@@ -2464,6 +2465,7 @@
 3154 | loses Types@195 `type T with member _.P = 1; member _.Q = 2`
 3154 | loses member 7 of 8
 3154 | loses member 8 of 8
+3155 | is not compared
 3157 | loses Exception@68 `exception E of int with`
 3160 | loses Let@83 `let y = 1`
 3161 | FCS accepts, we reject
@@ -2618,6 +2620,7 @@
 3379 | places Let@114 `let z = 3` in module[0], FCS in module[0]/nested@0
 3379 | places NestedModule@85 `module C =` in module[0], FCS in module[0]/nested@0
 3380 | loses NestedModule@20 `module M`
+3386 | is not compared
 3386 | loses Types@21 `type U = {`
 3390 | FCS accepts, we reject
 3392 | loses Exception@15 `exception E`

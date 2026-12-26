@@ -290,4 +290,11 @@ fn random_edits_recover_no_worse_than_on_main() {
 }
 
 /// Lines `main` does not have, each with its reason.
-const ACCEPTED: &[&str] = &[];
+const ACCEPTED: &[&str] = &[
+    // A `{` with a stray `)` as the first thing after it. The braces are empty now, a
+    // tree that the comparison does not model, and what follows them is a
+    // declaration; the braces of `main` take it in.
+    "11086 | is not compared",
+    "3155 | is not compared",
+    "3386 | is not compared",
+];
