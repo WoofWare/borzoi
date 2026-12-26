@@ -2,8 +2,87 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Status: work in progress.** The code is written and measured. The crate's tests are running on the
-result; their outcome, and what each moved line means, comes in the next update.
+**Status.** The parts that can land now have their own branches and reports: `claude/cloud-report/2124a` is out, and
+2124b to 2124h follow. This report is about the rest. Below the next section is my earlier report as it was; its
+counts leave out type members and modules.
+
+## For the decision: does the rest of the stack land before the engine?
+
+This is about `only-light-lets`, `type-and-module-lines`, `module-decls` and `inline-il`. The numbers are the whole
+stack against `main`, counted again on 26 December, with type members and with the module each declaration is in.
+They replace the "3,456 lost, 11,513 kept" further down.
+
+| set | right on `main`, now lost | right on `main`, now in another module | wrong module on `main`, now lost | right now, and not on `main` |
+|---|---|---|---|---|
+| half-typed files (8,897) | **193** | 122 | 21 | **2,202** |
+| the tests' own sources (205,753) | **1,144** | 1,198 | 2,312 | **15,554** |
+| class members (27,000) | 1 | 0 | 0 | 180 |
+| corpus (6,761 files) | 1 | 1 | 0 | 41 |
+
+So two thirds of the 3,456 were declarations that `main` also has wrong: it keeps them, in a module that isn't
+theirs. On files that somebody is part way through typing, the stack gets seven declarations right for each one it
+gets wrong. It also reads about 2,550 valid sources in the tests that `main` rejects.
+
+### What somebody typing would meet
+
+I cut three ordinary files at every column of every line, and also put 35 unfinished lines before each line, at its
+column and one level deeper. In 128 of the 8,897 files something is worse; in 830 something is better. "Better" here
+counts the files with the same line being typed.
+
+| lost | moved | better | when | short source | what goes |
+|---|---|---|---|---|---|
+| 135 | 9 | 183 | a `let` typed deeper than the line after it, between the lines of a record, a union or a `match` | `type Item =⏎    { Name: string⏎          let w⏎      Price: decimal }⏎type Kind = \| A` | `Kind` |
+| 16 | 0 | 14 | `module` with no name yet, over a body that is there already, in a file that has a `module` line | `module Shop⏎module⏎    let empty = []⏎    let total = 1` | `empty`, `total` |
+| 0 | 87 | 209 | a `{`, `[` or `(` alone on a line, among a class's `let`s | `type T() =⏎    let a = 1⏎    {⏎module Store =⏎    let get id =⏎        try⏎    module Inner =` | `Inner` moves out of `Store` |
+| 42 | 26 | 1,796 | everything else, 1 to 8 for each kind of line | | mostly one each |
+
+- **The first isn't ordinary.** Nobody means to write a `let` inside a record. It happens when a line is typed or
+  pasted at the wrong depth, and goes when the line is moved.
+- **The second is ordinary, but short.** It happens while a module that has a body is being renamed, and goes when
+  the name's first letter is typed.
+- **The third is ordinary, and mild.** The names are all there, one module too far out.
+
+### What the tests' own sources lose
+
+Most of these put a stray symbol on a right-hand side, and then more code.
+
+| lost | moved | wrong on `main`, now lost | better | shape | short source | what goes | would typing ordinary code meet it? |
+|---|---|---|---|---|---|---|---|
+| 272 | 125 | 126 | 41 | an unfinished expression, then a deeper `let` | `module A =⏎    foo⏎        let inner = 1⏎    let after = 2⏎let z = 2` | `after`, `z` | **yes**, sometimes: a word typed above an indented block |
+| 188 | 363 | 1,134 | 3,484 | a broken type, then a deeper line | `module M⏎module A =⏎    type T = *⏎        let q = 9⏎    let x = 1` | `x` | hardly |
+| 183 | 20 | 140 | 2,295 | a broken bracket, then a declaration on its line | `let a = (0 )⏎    ; let w = 1⏎let x = 1⏎let z = 3` | `x`, `z` | no |
+| 156 | 0 | 585 | 2,311 | a broken lambda or `match` arm, then the same | `let a = fun x -> ) let w = 1⏎let x = 1⏎let z = 3` | `x`, `z` | no |
+| 66 | 351 | 42 | 2,037 | other broken types, or a `type` after a broken line | `module M⏎module A =⏎    let w = module⏎    type V = int⏎    let x = 1` | `V` and `x` move | no |
+| 17 | 125 | 108 | 703 | an attributed `let` on one line, then a deeper `let` | `module M⏎module A =⏎    [<A>] let w =⏎        let q = 9⏎    let x = 1` | `x` moves | **yes**, but not with the attribute on its own line, where nothing is lost |
+| 11 | 2 | 8 | 0 | a definition after an expression, on its line | `module A =⏎    a let b = 1⏎    let x = 1⏎let z = 3` | `x`, `z` | no |
+| 251 | 212 | 169 | 4,683 | the rest | `module M⏎let a = if 0 then type⏎w⏎let x = 1` | `w` | no |
+
+**The first row is the only shape where the stack is worse on balance.** Everywhere else it gains more than it
+loses. Each of these is what F#'s parser does with an error, not its grammar, so I have written no rule for them.
+
+**What I'd do:** land it before the engine. The half-typed files are the closest I have to real use, and there it is
+better by seven to one. The case for waiting is that the engine would bring back these losses too, and until then
+the first row stays.
+
+### What the crate's own tests say of it
+
+The library tests all pass (1,343). In the integration tests, what fails is eight manifests that need
+regenerating. I have regenerated them in a worktree and not committed them, since they wait for this decision. The
+counts are lines of the diff, so an item that changes counts in both columns.
+
+| manifest | lines removed | lines added |
+|---|---|---|
+| `nested_module_scope` | 6,535 | 3,446 |
+| `rhs_error_grid` | 6,358 | 1,085 |
+| `decl_sequence_grid` | 2,336 | 0 |
+| `module_recover_grid` | 813 | 356 |
+| `unfinished_followers` | 395 | 17 |
+| `debris_grid` | 54 | 431 |
+| `directive_run_grid` | 1 | 1 |
+| `seq_separators` | 1 | 1 |
+
+`debris_grid` is the one that gets worse on balance: 418 of its new lines are lost declarations. `directive_run_grid`
+newly accepts one source, `cr-after-1`, where we don't report FS1171. All this was measured on `a6b183f`.
 
 ## What could land before the engine
 
