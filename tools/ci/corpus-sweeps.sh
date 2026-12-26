@@ -56,7 +56,7 @@ steps=(
   "sema attr-resolution"             # ~25 s
   "sema silent-region"               # ~1.5 min
   "sema auto-open-member"            # ~10 min
-  "sema infer-corpus-diff"           # ~30 s
+  "sema infer-corpus-diff"           # ~2.5 min
   "sema infer-corpus-dump"           # ~40 s
   "sema infer-incremental"           # ~9 min
   "sema infer-extension-damage"      # ~4 min
@@ -128,7 +128,11 @@ run_step() { # name
     attr-resolution) ignored --test all attr_resolution_sweep:: ;;
     silent-region) ignored --test all silent_region_sweep:: ;;
     auto-open-member) ignored --test all auto_open_member_sweep:: ;;
-    infer-corpus-diff) ignored --test all infer_corpus_diff:: ;;
+    infer-corpus-diff)
+      # What inference publishes, held to FCS: over the corpus, and over every
+      # program of the grids whose covering parts the ordinary suite runs.
+      ignored_filters infer_corpus_diff:: infer_case_arguments_diff::
+      ;;
     infer-corpus-dump) ignored --test all infer_corpus_dump:: ;;
     infer-incremental)
       # The incremental inference differential over a corpus sample, and the

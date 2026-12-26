@@ -21,6 +21,7 @@ pub mod fold_matrix;
 pub mod fsharp_member_corpus;
 pub mod generator;
 pub mod head_corpus;
+pub mod infer_answers;
 pub mod measure_corpus;
 pub mod measure_fn_corpus;
 pub mod member_hiding_corpus;

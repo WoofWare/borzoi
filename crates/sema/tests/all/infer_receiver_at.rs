@@ -260,3 +260,18 @@ fn a_declaration_after_a_recovery_records_nothing() {
         receivers(&inferred)
     );
 }
+
+#[test]
+fn a_case_counts_the_fields_a_stray_comma_leaves_out() {
+    // FCS gives a tuple an error element for each comma with none after it,
+    // and checks no field of a case on the wrong number.
+    for (fields, expected) in [
+        ("\"s\".Length, 1", Some(STRING)),
+        ("\"s\".Length,", Some(STRING)),
+        ("\"s\".Length, 1,", None),
+        ("\"s\".Length,, 1", None),
+    ] {
+        let src = format!("module M\ntype F = X of int * int | Y\nlet f b = X ({fields})\n");
+        assert_eq!(receiver_at(&src, "\"s\".").as_deref(), expected, "{src}");
+    }
+}
