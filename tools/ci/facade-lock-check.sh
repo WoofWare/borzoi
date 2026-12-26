@@ -23,9 +23,9 @@
 # A consumer fixture under crates/cst/tests/all/facade_consumers/ (other than
 # its generated mod.rs) present at the base must be byte-identical at HEAD.
 # A frozen wire under crates/cst/tests/all/syntax_wire/frozen/ present at the base
-# is still there at HEAD, and byte-identical unless its facade's lock or the wire's
-# format (docs/syntax-wire.md) changed: either is another schema, which refuses the
-# wires written before it.
+# is still there at HEAD, and byte-identical unless it is of another schema: each
+# wire starts with its schema's digest, and a reader refuses any other's. (That the
+# digest is the reader's is what cst's `syntax_wire::frozen` checks.)
 # A lock first stamped, or a fixture or a wire first added, since the base is a
 # publication, and passes.
 #
@@ -48,7 +48,6 @@ export LC_ALL=C
 locks_dir=crates/cst/facades
 fixtures_dir=crates/cst/tests/all/facade_consumers
 wires_dir=crates/cst/tests/all/syntax_wire/frozen
-wire_format=docs/syntax-wire.md
 epoch_file=tools/astgen/src/facade.rs
 
 die() {
@@ -164,15 +163,16 @@ while IFS= read -r path; do
   fi
 done < <(git ls-tree --name-only "$base" "$fixtures_dir/")
 
-# Whether PATH is the same file at the base and at HEAD.
-same() { [[ "$(git rev-parse -q --verify "$base:$1")" == "$(git rev-parse -q --verify "HEAD:$1")" ]]; }
+# The digest of the schema the frozen wires on stdin are of: the first follows its
+# length, which takes four bytes, and starts with it.
+schema_digest() { od -An -v -tx1 -j4 -N8 | tr -d ' \n'; }
 
 while IFS= read -r path; do
-  lock="$locks_dir/$(basename "$path" .wire).lock"
   if ! git cat-file -e "HEAD:$path" 2>/dev/null; then
     fail "$path is a frozen wire, and deleted"
-  elif ! same "$path" && same "$lock" && same "$wire_format"; then
-    fail "$path is a frozen wire, and edited, though neither $lock nor $wire_format is"
+  elif [[ "$(git rev-parse "$base:$path")" != "$(git rev-parse "HEAD:$path")" &&
+    "$(show "$base" "$path" | schema_digest)" == "$(show HEAD "$path" | schema_digest)" ]]; then
+    fail "$path is a frozen wire, and edited, though its schema is the same"
   fi
 done < <(git ls-tree --name-only "$base" "$wires_dir/")
 

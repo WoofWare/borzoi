@@ -5,13 +5,15 @@
 //! generator is built against a schema and given bytes by a host built later, so a
 //! change under which these are refused, or read otherwise, is one that every
 //! generator already built would meet. It may be meant (the facade's lock gained
-//! an accessor, or the format changed): then they are written again, with
+//! an accessor, or the format changed): then the schema has another digest, and
+//! those of its facade are written again, with
 //!
 //! ```sh
 //! BORZOI_FREEZE_WIRES=1 nix develop -c cargo test -p borzoi-cst --test all syntax_wire::frozen::
 //! ```
 //!
-//! `tools/ci/facade-lock-check.sh` lets them change with one of those two alone.
+//! which leaves the wires of every other schema as they are.
+//! `tools/ci/facade-lock-check.sh` lets no wire change that is of the same schema.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -64,7 +66,11 @@ fn split(mut bytes: &[u8]) -> Vec<&[u8]> {
 fn frozen_bytes_keep_reading() {
     for (case, schema) in CASES.iter() {
         let path = path(case.module);
-        if std::env::var_os("BORZOI_FREEZE_WIRES").is_some() {
+        let is_of_schema = std::fs::read(&path).is_ok_and(|bytes| {
+            let digest = bytes.get(4..12);
+            digest == Some(&schema.digest.to_le_bytes())
+        });
+        if !is_of_schema && std::env::var_os("BORZOI_FREEZE_WIRES").is_some() {
             let mut bytes = Vec::new();
             for wire in draw(schema) {
                 bytes.extend((wire.len() as u32).to_le_bytes());
