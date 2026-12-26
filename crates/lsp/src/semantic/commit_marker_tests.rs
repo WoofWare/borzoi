@@ -247,7 +247,7 @@ fn run(
     for (i, (dll, _, present)) in fixture.dlls.iter().enumerate() {
         make_ops_at(i);
         let observer = reads.began().observer();
-        let (.., one) =
+        let (.., one, _) =
             build_env_through(std::iter::once(dll.as_path()), used, &packages, &observer);
         through.absorb(one);
         let (read, counts) = observer.finish();
