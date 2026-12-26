@@ -1084,6 +1084,45 @@ pub struct ActivePatternShape {
     pub arity: Option<usize>,
 }
 
+/// Active patterns by the names of their cases, with the parameter count of each
+/// partial one ([`ActivePatternShape::arity`]). Only an active pattern reads an
+/// argument of a use as a parameter, an expression, and not as a pattern.
+///
+/// It answers for a use whose recognizer the walk has not found, as
+/// [`Resolver::split_active_pattern_args`] does for one that it has.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ParameterisedPatterns(HashMap<String, Vec<Option<usize>>>);
+
+impl ParameterisedPatterns {
+    /// Take in a recognizer of `shape` that has the case `case`.
+    pub(crate) fn add(&mut self, case: &str, shape: ActivePatternShape) {
+        let counts = self.0.entry(case.to_string()).or_default();
+        if !shape.total && !counts.contains(&shape.arity) {
+            counts.push(shape.arity);
+        }
+    }
+
+    pub(crate) fn merge(&mut self, others: ParameterisedPatterns) {
+        for (case, others) in others.0 {
+            let counts = self.0.entry(case).or_default();
+            for count in others {
+                if !counts.contains(&count) {
+                    counts.push(count);
+                }
+            }
+        }
+    }
+
+    /// Whether one of the name `case`, applied to `args` arguments, may read the
+    /// one at `index` as a parameter. The last is a pattern to a total one, and to
+    /// a partial one that has a parameter for each of the others.
+    pub(crate) fn may_read(&self, case: &str, args: usize, index: usize) -> bool {
+        self.0.get(case).is_some_and(|counts| {
+            index + 1 < args || counts.iter().any(|&count| count != Some(args - 1))
+        })
+    }
+}
+
 /// One file's walk, its state split by how long each part lives, so a
 /// method can borrow one part while it writes another:
 ///

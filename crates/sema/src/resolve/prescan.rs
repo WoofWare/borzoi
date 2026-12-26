@@ -10,17 +10,19 @@ use std::collections::BTreeSet;
 use crate::hash::{HashMap, HashSet};
 
 use borzoi_cst::syntax::{
-    AstNode, AttributeList, ExceptionDefnDecl, ExternDecl, ImplFile, JoinInExpr, ModuleDecl,
-    NestedModuleDecl, SyntaxKind, SyntaxNode, TextRange, TypeDefn, TypeDefnRepr, UnionCase,
+    ActivePatName, AstNode, AttributeList, ExceptionDefnDecl, ExternDecl, ImplFile, JoinInExpr,
+    ModuleDecl, NestedModuleDecl, Pat, SyntaxKind, SyntaxNode, TextRange, TypeDefn, TypeDefnRepr,
+    UnionCase,
 };
 
 use super::contributors;
 use super::custom_operations::{self, file_custom_operations, may_be_custom_operation};
 use super::model::ProjectItems;
+use super::state::ParameterisedPatterns;
 use super::{
-    abbrev_target_single_ident, attrs_auto_open, dropped_in_namespace,
-    exception_named_like_core_attribute, id_text, is_type_augmentation,
-    type_defn_renames_attribute, type_defn_renames_core_attribute,
+    abbrev_target_single_ident, active_pattern_param_arity, active_pattern_shape_of,
+    attrs_auto_open, dropped_in_namespace, exception_named_like_core_attribute, id_text,
+    is_type_augmentation, type_defn_renames_attribute, type_defn_renames_core_attribute,
 };
 use crate::assembly_env::AssemblyEnv;
 use crate::assembly_env::CustomOperationNames;
@@ -142,6 +144,8 @@ pub(super) struct Prescan {
     /// [`FileContributions::extension_statics`](crate::resolve::contributors::FileContributions::extension_statics),
     /// in later ones.
     pub(super) extension_statics: BTreeSet<String>,
+    /// The active patterns this file defines, in any scope of it.
+    pub(super) parameterised_patterns: ParameterisedPatterns,
 }
 
 impl Prescan {
@@ -168,6 +172,7 @@ impl Prescan {
             own_abbrev_type_simple_names: HashSet::default(),
             own_auto_open_type_names: HashSet::default(),
             extension_statics: BTreeSet::new(),
+            parameterised_patterns: ParameterisedPatterns::default(),
         };
         // EX-3 §2(d): pre-scan every type definition's simple name for the
         // attribute resolution's project-type guard. Whole-file and up front (not
@@ -392,6 +397,16 @@ impl Prescan {
         for ext in file.syntax().descendants_of::<ExternDecl>() {
             if let Some(last) = ext.name().and_then(|n| n.idents().last()) {
                 p.own_binder_simple_names.insert(id_text(&last).to_string());
+            }
+        }
+        for name in file.syntax().descendants_of::<ActivePatName>() {
+            let head = name.syntax().parent().and_then(Pat::cast);
+            let arity = head.as_ref().and_then(active_pattern_param_arity);
+            let shape = active_pattern_shape_of(&name, arity);
+            for case in name.case_tokens() {
+                if case.kind() == SyntaxKind::IDENT_TOK {
+                    p.parameterised_patterns.add(&id_text(&case), shape);
+                }
             }
         }
         p

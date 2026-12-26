@@ -27,7 +27,7 @@ use borzoi_assembly::{
 use crate::def::SemanticClass;
 use crate::hash::{HashMap, HashSet};
 use crate::names::{NameKey, NameTable, PathIdSet, PathKey, PathMap};
-use crate::resolve::{ActivePatternShape, DeclineCause};
+use crate::resolve::{ActivePatternShape, DeclineCause, ParameterisedPatterns};
 use crate::ty::TyTable;
 
 pub(crate) mod existence;
@@ -763,6 +763,18 @@ fn active_pattern_banana(name: &str) -> Option<(Vec<&str>, ActivePatternShape)> 
     Some((tags, shape))
 }
 
+/// The parameter count of the recognizer that `member` is, off its argument-group
+/// count, which the F# signature pickle supplies (`MethodLike::arg_group_count` —
+/// FCS's own `ValReprInfo`, not the flattened IL parameter list, which cannot tell
+/// `f a b` from `f (a, b)`). The last group is the value being matched, so the count
+/// is one fewer. Absent for a val the merge did not claim, or a non-F# projection.
+fn active_pattern_arity(member: &Member) -> Option<usize> {
+    match member {
+        Member::Method(m) => m.arg_group_count?.checked_sub(1),
+        _ => None,
+    }
+}
+
 /// Demote to [`OpenFoldTarget::Opaque`] every union case of one fold surface
 /// whose order against a same-named entry of the **same** surface the fold
 /// cannot vouch for.
@@ -1057,6 +1069,8 @@ pub struct AssemblyEnv {
     core_attribute_alias: std::sync::OnceLock<CoreAttributeAliases>,
     /// Memo for [`Self::rejecting_case_names`]: a scan of every entity.
     rejecting_case_name: std::sync::OnceLock<RejectingCaseNames>,
+    /// Memo for [`Self::parameterised_patterns`]: a scan of every entity.
+    parameterised_pattern: std::sync::OnceLock<ParameterisedPatterns>,
     /// Memo for [`Self::extension_custom_operations`]: the part read off the
     /// entities, a scan of every one.
     extension_custom_operation: std::sync::OnceLock<CustomOperationNames>,
@@ -4404,6 +4418,30 @@ impl AssemblyEnv {
         })
     }
 
+    /// The referenced assemblies' active patterns by name, wherever they are: what
+    /// a pattern head the walk did not resolve may be to FCS.
+    pub(crate) fn parameterised_patterns(&self) -> &ParameterisedPatterns {
+        self.parameterised_pattern.get_or_init(|| {
+            let mut out = ParameterisedPatterns::default();
+            for member in self
+                .all_handles()
+                .flat_map(|handle| &self.entity(handle).members)
+            {
+                let Some((cases, shape)) = active_pattern_banana(member_name(member)) else {
+                    continue;
+                };
+                let shape = ActivePatternShape {
+                    arity: active_pattern_arity(member),
+                    ..shape
+                };
+                for case in cases {
+                    out.add(case, shape);
+                }
+            }
+            out
+        })
+    }
+
     /// What the referenced assemblies say about renaming `[<AutoOpen>]` and
     /// `[<RequireQualifiedAccess>]` ([`CORE_ATTRIBUTE_NAMES`]). Both are sealed
     /// classes, so only an abbreviation can rename them, and only a type
@@ -5145,22 +5183,11 @@ impl AssemblyEnv {
             if authoritative_module && name.starts_with('|') {
                 match active_pattern_banana(&name) {
                     Some((tags, shape)) => {
-                        // The banana name carries totality and the case list; the
-                        // *arity* comes from the val's argument-group count, which
-                        // the F# signature pickle supplies (`MethodLike::arg_group_count`
-                        // — FCS's own `ValReprInfo`, not the flattened IL parameter
-                        // list, which cannot tell `f a b` from `f (a, b)`). The last
-                        // group is the value being matched, so the recognizer's
-                        // parameter count is one fewer. Absent — a val the merge did
-                        // not claim, or a non-F# projection — the arity stays
-                        // unknown and only the arity-free total single-case split
-                        // applies, as before.
-                        let arity = idx
-                            .and_then(|idx| match self.member_at(handle, idx) {
-                                Member::Method(m) => m.arg_group_count,
-                                _ => None,
-                            })
-                            .and_then(|groups| groups.checked_sub(1));
+                        // The banana name carries totality and the case list. Where
+                        // the arity is unknown, only the arity-free total
+                        // single-case split applies.
+                        let arity =
+                            idx.and_then(|idx| active_pattern_arity(self.member_at(handle, idx)));
                         let shape = ActivePatternShape { arity, ..shape };
                         // The tags carry the recognizer shape. Whether that shape
                         // may actually drive a use-site split is decided at the

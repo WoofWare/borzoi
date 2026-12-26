@@ -327,7 +327,7 @@ pub(super) struct Indexes {
     /// pattern whose qualified head the walk could not resolve, nor show
     /// certain to resolve to a union case, or whose head resolves to a case
     /// FCS may reject by its attributes
-    /// ([`Resolver::mark_undecided_pattern_args`](crate::resolve::Resolver::mark_undecided_pattern_args)).
+    /// ([`Resolver::mark_undecided_pattern`](crate::resolve::Resolver::mark_undecided_pattern)).
     /// FCS binds nothing under a qualified head it cannot resolve, and binds
     /// the arguments as usual under one it can, so whether each occurrence
     /// binds is unknown: the binder-interning loops make each an
