@@ -26,10 +26,10 @@ use borzoi::handlers::{served_resolution_with_range, smallest_resolution_with_ra
 use borzoi::project_assets::{
     AssetsFile, resolve_assemblies_for_tfm, resolve_assemblies_root_only,
 };
-use borzoi::project_deferral::ProjectEvaluation;
+use borzoi::project_deferral::{FoldOutcome, FoldRefusal, ProjectEvaluation};
 use borzoi::sdk_discovery::{HostfxrHelper, SdkDiscoveryEnv};
-use borzoi::semantic::{ProjectParses, SemanticState};
-use borzoi::workspace::Workspace;
+use borzoi::semantic::{ProjectId, ProjectParses, SemanticState};
+use borzoi::workspace::{Workspace, implicit_symbols};
 use borzoi_msbuild::{
     CompileConditionReason, CompileItemUncertaintyCause, CompileItemUncertaintyCauseKind,
     Diagnostic, DiagnosticKind, DiagnosticOrigin, ImportFailReason, ParsedProject, SdkVersion,
@@ -170,6 +170,9 @@ pub enum LoadSkip {
     ItemsUncertain {
         details: LoadUncertaintyDetails,
     },
+    /// The LSP declines the project because its `DefineConstants` are not known:
+    /// a file asks about a symbol they leave undecided, or the evaluation it
+    /// serves is not the build's.
     DefineConstantsUncertain {
         details: LoadUncertaintyDetails,
     },
@@ -312,19 +315,27 @@ pub fn load_lsp_project_with_options(
         });
     }
     // The served build's defines, as the LSP takes them: the evaluator's
-    // verdict with the served-build facts folded in.
-    let define_constants = match workspace.project_evaluation(project) {
+    // verdict with the served-build facts folded in. Where that leaves some
+    // undecided, the ones the LSP parses under: the fold below refuses the
+    // project if a file asks about another, and otherwise each file has one
+    // reading whatever the build defines.
+    let (define_constants, defines_decided) = match workspace.project_evaluation(project) {
         ProjectEvaluation::Evaluated {
             defines: Verdict::Certain(defines),
             ..
-        } => defines.to_vec(),
+        } => (defines.to_vec(), true),
         ProjectEvaluation::Evaluated {
             defines: Verdict::Unknown(_),
             ..
         } => {
-            return Err(LoadSkip::DefineConstantsUncertain {
-                details: define_constants_uncertainty_details(&parsed),
-            });
+            let implicit = implicit_symbols(false);
+            let mut known: Vec<String> = workspace
+                .symbols_for_project(project)
+                .into_iter()
+                .filter(|symbol| !implicit.contains(symbol))
+                .collect();
+            known.sort();
+            (known, false)
         }
         ProjectEvaluation::Failed => return Err(LoadSkip::ProjectEvaluationFailed),
     };
@@ -341,8 +352,23 @@ pub fn load_lsp_project_with_options(
     let (fcs_extra_refs, project_assets) = fcs_extra_refs(project, &mut workspace, &mut semantic)?;
     let parses = semantic
         .parses_for_project(project, &mut workspace, &docs)
-        .cloned()
-        .ok_or(LoadSkip::SemanticUnavailable)?;
+        .cloned();
+    let Some(parses) = parses else {
+        let id = ProjectId::new(project);
+        let asked =
+            match semantic.fold_outcome(&id, workspace.evaluation_id(&id)) {
+                FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { file, names }) => Some(
+                    format!("{} asks about `{}`", file.display(), names.join("`, `")),
+                ),
+                // The Compile items are certain, so what the evaluation leaves
+                // unknown, if anything, is the defines.
+                FoldOutcome::Refused(FoldRefusal::ProjectEvaluation) if !defines_decided => None,
+                _ => return Err(LoadSkip::SemanticUnavailable),
+            };
+        return Err(LoadSkip::DefineConstantsUncertain {
+            details: define_constants_uncertainty_details(&parsed, asked),
+        });
+    };
     let resolved = semantic
         .resolved_project_for(project, &mut workspace, &docs)
         .ok_or(LoadSkip::SemanticUnavailable)?;
@@ -497,7 +523,12 @@ fn items_uncertainty_details(parsed: &ParsedProject) -> LoadUncertaintyDetails {
     }
 }
 
-fn define_constants_uncertainty_details(parsed: &ParsedProject) -> LoadUncertaintyDetails {
+/// Why `parsed`'s defines are uncertain, where `asked` says which file asks
+/// about which undecided symbol.
+fn define_constants_uncertainty_details(
+    parsed: &ParsedProject,
+    asked: Option<String>,
+) -> LoadUncertaintyDetails {
     let diagnostics = parsed
         .diagnostics
         .iter()
@@ -512,7 +543,7 @@ fn define_constants_uncertainty_details(parsed: &ParsedProject) -> LoadUncertain
         .count()
         .saturating_sub(3);
     LoadUncertaintyDetails {
-        causes: Vec::new(),
+        causes: asked.into_iter().collect(),
         compile_conditions: Vec::new(),
         diagnostics,
         omitted_details: omitted_diagnostics,

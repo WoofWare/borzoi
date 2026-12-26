@@ -796,6 +796,90 @@ fn lsp_loader_applies_explicit_msbuild_properties() {
     );
 }
 
+/// A project whose `DefineConstants` the walk cannot decide (`RoslynTargetsPath`
+/// is a toolset name it does not seed), and whose second file is `b`.
+fn undecided_symbols_project(b: &str) -> (TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("Undecided.fsproj");
+    write(
+        &project,
+        r#"<Project>
+  <PropertyGroup>
+    <DefineConstants Condition="'$(RoslynTargetsPath)' == 'x'">MAYBE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="A.fs" />
+    <Compile Include="B.fs" />
+  </ItemGroup>
+</Project>
+"#,
+    );
+    write(&tmp.path().join("A.fs"), "module A\nlet x = 1\n");
+    write(&tmp.path().join("B.fs"), b);
+    (tmp, project)
+}
+
+/// Second files of [`undecided_symbols_project`] that ask about no undecided
+/// symbol: every build defines `COMPILED`.
+const ASK_ABOUT_NOTHING_UNDECIDED: [&str; 2] = [
+    "module B\nlet y = A.x\n",
+    "module B\n#if COMPILED\nlet y = A.x\n#endif\n",
+];
+
+/// Undecided symbols cost a project its comparison only where a file asks about
+/// one, which is when the LSP declines it: otherwise each file has one reading
+/// whatever the build defines, the LSP serves it, and so it is compared.
+#[test]
+fn undecided_symbols_no_file_asks_about_leave_the_project_loaded() {
+    for b in ASK_ABOUT_NOTHING_UNDECIDED {
+        let (_tmp, project) = undecided_symbols_project(b);
+        let loaded = load_lsp_project(&project).expect("the LSP serves this project");
+        assert_eq!(loaded.parses.paths().len(), 2);
+        assert_eq!(loaded.define_constants, Vec::<String>::new());
+    }
+}
+
+#[test]
+#[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
+fn a_project_with_undecided_symbols_is_compared_with_fcs() {
+    for b in ASK_ABOUT_NOTHING_UNDECIDED {
+        let (_tmp, project) = undecided_symbols_project(b);
+        let loaded = load_lsp_project(&project).expect("the LSP serves this project");
+        let json = UsesProjectOracle::for_fixtures()
+            .uses_project(&loaded)
+            .expect("FCS answers");
+        let sources: Vec<(PathBuf, Arc<str>)> = loaded
+            .parses
+            .paths()
+            .iter()
+            .cloned()
+            .zip(loaded.parses.texts().iter().cloned())
+            .collect();
+        let fcs = parse_project_uses(&json, &sources).expect("parse FCS uses");
+        let comparison = compare(&loaded, &fcs);
+        assert_eq!(comparison.fcs_error_files, Vec::<FcsErrorFile>::new());
+        assert_eq!(comparison.divergences, Vec::new());
+        assert_eq!(comparison.assembly_divergences, Vec::new());
+        assert_eq!(comparison.reverse_divergences, Vec::new());
+        assert!(comparison.matches > 0, "`A.x` is compared: {b:?}");
+    }
+}
+
+#[test]
+fn an_undecided_symbol_a_file_asks_about_skips_the_project() {
+    let (_tmp, project) =
+        undecided_symbols_project("module B\n#if MAYBE\nlet y = A.x\n#endif\nlet z = 1\n");
+    match load_lsp_project(&project) {
+        Err(LoadSkip::DefineConstantsUncertain { details }) => {
+            let details = details.to_string();
+            assert!(details.contains("B.fs"), "{details}");
+            assert!(details.contains("MAYBE"), "{details}");
+            assert!(details.contains("RoslynTargetsPath"), "{details}");
+        }
+        other => panic!("expected a define-constants-uncertain skip, got {other:?}"),
+    }
+}
+
 #[test]
 fn lsp_loader_reports_import_failure_for_uncertain_compile_items() {
     let tmp = tempfile::tempdir().expect("tempdir");
