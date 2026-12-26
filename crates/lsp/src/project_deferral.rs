@@ -173,8 +173,7 @@ impl<'a> ProjectEvaluation<'a> {
     /// so the assembly env built from them is incomplete: the list may lack
     /// references the build has
     /// ([`ReferencesUnknown::Incomplete`]), or a kept
-    /// reference's compile contribution turns on metadata the evaluator could
-    /// not resolve, or on significant P2P metadata the walk does not model
+    /// reference's compile contribution is inexact
     /// (`workspace::CompileContribution::exact`), read for an entry edge or
     /// not as `is_entry` says. The predicate `workspace::references_incomplete`
     /// applies (modulo the same walk-purpose gate). Never together with
@@ -207,7 +206,7 @@ impl<'a> ProjectEvaluation<'a> {
     /// The kept references whose compile contribution is inexact, as
     /// [`Self::may_lack_reference_edges`] reads them: none when the edges are
     /// dropped.
-    fn inexact_references(&self, is_entry: bool) -> Vec<&ResolvedItem> {
+    pub fn inexact_references(&self, is_entry: bool) -> Vec<&'a ResolvedItem> {
         self.kept_references()
             .unwrap_or_default()
             .iter()
@@ -267,9 +266,9 @@ pub enum DeferredCapability {
     ProjectReferenceEdges,
     /// A complete set of referenced assemblies. The project's
     /// `<ProjectReference>` edges are kept and followed, but the list may lack
-    /// references the build has, or a reference's compile contribution turns
-    /// on metadata the evaluator could not resolve (or the walk does not
-    /// model), so the build may reference assemblies the `AssemblyEnv` lacks,
+    /// references the build has, or a kept reference's compile contribution
+    /// is inexact (`workspace::CompileContribution::exact`), so the build may
+    /// reference assemblies the `AssemblyEnv` lacks,
     /// and the env is marked incomplete: a name it does not find is not proof
     /// the build lacks it.
     ///
@@ -759,14 +758,17 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
 /// Why a kept reference's compile contribution is not known: the reference,
 /// and the metadata it turns on. Derived from the classifier
 /// (`workspace::compile_edge_kind`), as the entry project's own report reads
-/// it: a metadatum is named only where resolving it, with the rest as they
-/// are, could change what the reference contributes, so an unknown filter a
-/// known one already decides, or a `PrivateAssets` an entry edge does not
-/// read, is never named.
+/// it. Every setting that is itself in doubt is named, whether or not the
+/// others are too: one that, alone on a plain reference to an F# project,
+/// leaves the contribution inexact. So two known settings each enough to make
+/// it inexact are both named, and a `PrivateAssets` an entry edge does not
+/// read is not. An unknown metadatum is named where resolving it, with the
+/// rest as they are, could change what the reference contributes, so one a
+/// known filter already decides is not.
 fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
     use borzoi_msbuild::{ItemMetadataValue, ResolvedItem};
     type Field = fn(&mut ResolvedItem) -> &mut ItemMetadataValue;
-    let fields: [(&str, Field, &[&str]); 4] = [
+    let fields: [(&str, Field, &[&str]); 5] = [
         (
             "ReferenceOutputAssembly",
             |item| &mut item.reference_output_assembly,
@@ -787,8 +789,29 @@ fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
             |item| &mut item.private_assets,
             &["compile", "runtime"],
         ),
+        (
+            "OutputItemType",
+            |item| &mut item.output_item_type,
+            &["Analyzer", "Reference"],
+        ),
     ];
     let original = crate::workspace::compile_edge_kind(item, true);
+    // Whether the value this reference holds for `field`, alone on a plain
+    // reference to an F# project, leaves the contribution inexact.
+    let in_doubt = |field: Field| {
+        let mut probe = ResolvedItem {
+            include: item.include.with_extension("fsproj"),
+            reference_output_assembly: ItemMetadataValue::ABSENT,
+            exclude_assets: ItemMetadataValue::ABSENT,
+            include_assets: ItemMetadataValue::ABSENT,
+            private_assets: ItemMetadataValue::ABSENT,
+            output_item_type: ItemMetadataValue::ABSENT,
+            unmodelled_reference_metadata: false,
+            ..item.clone()
+        };
+        *field(&mut probe) = field(&mut item.clone()).clone();
+        !crate::workspace::compile_edge_kind(&probe, true).exact
+    };
     let what: Vec<&str> = fields
         .into_iter()
         .filter(|(_, field, values)| {
@@ -822,6 +845,96 @@ fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
     }
     if item.unmodelled_reference_metadata {
         parts.push("P2P metadata borzoi does not model".to_string());
+    }
+    // A known metadatum is named where it is itself in doubt.
+    let matters = in_doubt;
+    if let ItemMetadataValue::Known(Some(v)) = &item.reference_output_assembly
+        && matters(|item| &mut item.reference_output_assembly)
+    {
+        match crate::workspace::nuget_keeps_reference(v) {
+            None => parts.push(format!(
+                "ReferenceOutputAssembly={v:?}, which borzoi cannot read as NuGet's restore does"
+            )),
+            Some(kept) if kept != (borzoi_msbuild::msbuild_boolean(v) == Some(true)) => {
+                parts.push(format!(
+                    "ReferenceOutputAssembly=\"{v}\", which the build and NuGet's restore \
+                     read apart"
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    let unread_lists: Vec<String> = [
+        ("IncludeAssets", (|item| &mut item.include_assets) as Field),
+        ("ExcludeAssets", |item| &mut item.exclude_assets),
+        ("PrivateAssets", |item| &mut item.private_assets),
+    ]
+    .into_iter()
+    .filter_map(|(name, field)| {
+        let mut probe = item.clone();
+        let ItemMetadataValue::Known(Some(v)) = field(&mut probe) else {
+            return None;
+        };
+        let why = if !v.is_ascii() {
+            "a token outside ASCII"
+        } else if crate::workspace::holds_escape(v) {
+            "an escape NuGet's restore decodes again"
+        } else {
+            return None;
+        };
+        matters(field).then(|| format!("{name}: {why}"))
+    })
+    .collect();
+    if !unread_lists.is_empty() {
+        parts.push(format!(
+            "asset lists borzoi cannot read as NuGet does ({})",
+            unread_lists.join("; ")
+        ));
+    }
+    if let ItemMetadataValue::Known(Some(v)) = &item.include_assets
+        && v.split(';').all(|token| token.trim().is_empty())
+        && matters(|item| &mut item.include_assets)
+    {
+        parts.push(format!(
+            "IncludeAssets=\"{v}\", which names no asset kind: NuGet's restore reads it as its \
+             default, every asset, so what flows through the reference may be more than borzoi \
+             follows"
+        ));
+    }
+    if let ItemMetadataValue::Known(Some(v)) = &item.output_item_type
+        && matters(|item| &mut item.output_item_type)
+    {
+        parts.push(format!(
+            "OutputItemType=\"{v}\", whose items may add its output to the compiler's \
+             references"
+        ));
+    }
+    // A C# target is followed only with its whole subtree, and a target of
+    // another kind not at all, so where the build references its output
+    // alone the env can follow nothing. Said only where that is exactly what the build references
+    // through it: the same reference to an F# project, whatever its
+    // `OutputItemType` may add to the output, is an exact `OutputOnly`.
+    let as_fsharp = ResolvedItem {
+        include: item.include.with_extension("fsproj"),
+        output_item_type: ItemMetadataValue::ABSENT,
+        ..item.clone()
+    };
+    let as_fsharp = crate::workspace::compile_edge_kind(&as_fsharp, true);
+    let how_read = match crate::project_graph::classify(&item.include) {
+        crate::project_graph::ProjectKind::FSharp => None,
+        crate::project_graph::ProjectKind::CSharp => {
+            Some("borzoi reads a C# project only with its references")
+        }
+        crate::project_graph::ProjectKind::Other => Some("borzoi reads no project of its kind"),
+    };
+    if let Some(how_read) = how_read
+        && as_fsharp.exact
+        && as_fsharp.edge == Some(crate::project_graph::EdgeKind::OutputOnly)
+    {
+        parts.push(format!(
+            "a project that is not F# whose own output alone the build references, where \
+             {how_read}"
+        ));
     }
     if parts.is_empty() {
         parts.push("metadata the evaluator could not resolve".to_string());

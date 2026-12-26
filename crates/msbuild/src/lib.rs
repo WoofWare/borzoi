@@ -341,6 +341,14 @@ pub struct ResolvedItem {
     /// to this project's own consumers. (MSBuild's default,
     /// `contentfiles;analyzers;build`, does not cover `compile`.)
     pub private_assets: ItemMetadataValue,
+    /// `OutputItemType` metadata, same shape and population rules as
+    /// [`ResolvedItem::exclude_assets`]: the item type the common targets
+    /// *also* emit the referenced project's output into, whatever
+    /// `ReferenceOutputAssembly` says. A type that feeds
+    /// `ResolveAssemblyReference` (`Reference`, say) puts the output on
+    /// `ReferencePath` even under `ReferenceOutputAssembly="false"` (probed,
+    /// SDK 10.0.401).
+    pub output_item_type: ItemMetadataValue,
     /// `true` when a [`ItemKind::ProjectReference`] element carries P2P
     /// metadata this evaluator recognises as *significant but unmodelled* —
     /// `BuildReference`, `Targets`, `SetConfiguration`/`SetPlatform`/
@@ -357,6 +365,33 @@ pub struct ResolvedItem {
     pub unmodelled_reference_metadata: bool,
     /// Byte span of the originating XML element in the project source.
     pub span: Range<usize>,
+}
+
+impl ResolvedItem {
+    /// Every metadatum the walk publishes by value, each with the name
+    /// MSBuild knows it by. The item is taken apart whole, so a field added
+    /// to [`ResolvedItem`] does not compile until it is listed here or named
+    /// as no metadatum: what a grader holds to MSBuild cannot leave one out.
+    pub fn published_metadata(&self) -> [(&'static str, &ItemMetadataValue); 5] {
+        let ResolvedItem {
+            kind: _,
+            include: _,
+            reference_output_assembly,
+            exclude_assets,
+            include_assets,
+            private_assets,
+            output_item_type,
+            unmodelled_reference_metadata: _,
+            span: _,
+        } = self;
+        [
+            ("ReferenceOutputAssembly", reference_output_assembly),
+            ("ExcludeAssets", exclude_assets),
+            ("IncludeAssets", include_assets),
+            ("PrivateAssets", private_assets),
+            ("OutputItemType", output_item_type),
+        ]
+    }
 }
 
 /// Whether a [`PackageReference`] targets packages via `Include` (declaring
