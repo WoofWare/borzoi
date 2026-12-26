@@ -99,18 +99,15 @@ impl<'src> Parser<'src> {
         // the loop's `Virtual::BlockSep` fallthrough and be mis-accepted as a
         // fresh top-level decl.
         //
-        // The block is closed cleanly when the gatherer stopped at *its*
-        // `BlockEnd` with nothing left to drain: every block opened inside the
-        // RHS since `rhs_start` has closed (a nested production may leave an
-        // inner binding's `BlockEnd` for its caller, and the drain counts no
-        // blocks).
-        let before_drain = self.filtered.pos();
+        // The cursor is at the block's own `BlockEnd` when every block opened
+        // inside the RHS since `rhs_start` has closed: a nested production may
+        // leave an inner binding's `BlockEnd` for its caller, and the drain
+        // stops at whichever comes first.
         if opened_block {
             self.drain_let_rhs_block();
         }
-        self.rhs_closed_cleanly = opened_block
-            && self.filtered.pos() == before_drain
-            && self.block_balance(rhs_start, before_drain) == 0
+        self.rhs_at_own_end = opened_block
+            && self.block_balance(rhs_start, self.filtered.pos()) == 0
             && matches!(
                 self.peek(),
                 Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
@@ -1520,7 +1517,14 @@ impl<'src> Parser<'src> {
     /// infix at the outer Pratt layer. The LParen-body lookahead still
     /// peers for a minus-level starter (paren-expr body is a full
     /// expression), so `f (-x)` parses correctly as `App(f, Paren(-x))`.
+    ///
+    /// No argument lies past a `type` or `module` keyword, which LexFilter
+    /// swallows: after `let L = 1` with no block around the `1`, `⏎type T = int`
+    /// shows only its `T`.
     pub(super) fn peek_starts_app_arg(&self) -> bool {
+        if self.at_swallowed_keyword() {
+            return false;
+        }
         match self.peek() {
             // A paren *argument* (`f (let x = 1 in x)`, `f (-x)`, `f ()`) — the
             // body is a full expression, so use the shared `(`-after predicate

@@ -31,7 +31,7 @@ impl<'src> Parser<'src> {
             builder: TreeBuilder::new(),
             errors: Vec::new(),
             last_binding_owns_close: false,
-            rhs_closed_cleanly: false,
+            rhs_at_own_end: false,
             in_place_recoveries: 0,
             warnings: Vec::new(),
             interp_nest: Vec::new(),
