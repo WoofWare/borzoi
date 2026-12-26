@@ -66,6 +66,8 @@ assert_eq "print-wire routes to cst"  "$(expect cst)"           "$(classify 'cra
 assert_eq "its document routes to cst" "$(expect cst)"          "$(classify 'docs/print-wire.md')"
 assert_eq "syntax-wire routes to cst" "$(expect cst)"           "$(classify 'crates/syntax-wire/schemas/v11.txt')"
 assert_eq "its document routes to cst too" "$(expect cst)"      "$(classify 'docs/syntax-wire.md')"
+assert_eq "generator routes to cst"   "$(expect cst)"           "$(classify 'crates/generator/src/wire.rs')"
+assert_eq "its protocol routes to cst" "$(expect cst)"          "$(classify 'docs/generator-protocol.md')"
 assert_eq "sema crate"               "$(expect sema)"          "$(classify 'crates/sema/src/infer/mod.rs')"
 assert_eq "spawn is workspace"       "$(expect workspace)"     "$(classify 'crates/spawn/src/lib.rs')"
 assert_eq "oracle-harness is workspace" "$(expect workspace)"  "$(classify 'crates/oracle-harness/src/lib.rs')"

@@ -4,6 +4,7 @@ members = [
     "crates/assembly",
     "crates/corpus-diff",
     "crates/cst",
+    "crates/generator",
     "crates/lsp",
     "crates/msbuild",
     "crates/nuget",
@@ -30,6 +31,7 @@ borzoi = { path = "crates/lsp" }
 borzoi-assembly = { path = "crates/assembly" }
 borzoi-astgen = { path = "tools/astgen" }
 borzoi-cst = { path = "crates/cst" }
+borzoi-generator = { path = "crates/generator" }
 borzoi-msbuild = { path = "crates/msbuild" }
 borzoi-nuget = { path = "crates/nuget" }
 borzoi-oracle-harness = { path = "crates/oracle-harness" }

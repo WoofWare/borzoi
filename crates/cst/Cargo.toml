@@ -101,6 +101,9 @@ borzoi-cst = { path = ".", features = [
     "v11",
     "unstable-preview",
 ] }
+# What a source generator and its host say, held to its document, beside the two
+# wires it carries.
+borzoi-generator.workspace = true
 borzoi-oracle-harness.workspace = true
 # The printer the `print_roundtrip` oracle grades against FCS, with the
 # unchecked constructors that let it show F# refuses what the tree refuses.

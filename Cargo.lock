@@ -228,6 +228,7 @@ version = "0.1.0"
 dependencies = [
  "borzoi-astgen",
  "borzoi-cst",
+ "borzoi-generator",
  "borzoi-oracle-harness",
  "borzoi-print",
  "borzoi-print-wire",
@@ -244,6 +245,10 @@ dependencies = [
  "tempfile",
  "text-size",
 ]
+
+[[package]]
+name = "borzoi-generator"
+version = "0.1.0"
 
 [[package]]
 name = "borzoi-msbuild"
