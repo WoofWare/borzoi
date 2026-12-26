@@ -44,7 +44,9 @@ use std::ops::Range;
 use logos::{Logos, SpannedIter};
 
 use super::{
-    InterpKind, LexError, Span, Token, callbacks::single_quote_escape_len, numeric::numeric_lexeme,
+    InterpKind, LexError, Span, Token,
+    callbacks::single_quote_escape_len,
+    numeric::{Digits, numeric_lexeme},
 };
 
 /// Delimiter shape of the enclosing interpolated string. The byte-walker
@@ -134,6 +136,17 @@ pub struct InterpDriver<'a> {
     /// remembering it keeps a long run of dots linear rather than rescanned
     /// from each token in it.
     no_operator_before: usize,
+    /// The digits a numeric lexeme takes ([`numeric::Digits`]): ASCII alone
+    /// from a `#` token to the end of its line, which is the end of the first
+    /// token after it whose text holds a line break (a comment's or a
+    /// string's too), and FCS's elsewhere. A directive's arguments take ASCII
+    /// digits alone until #2152 reads such a number as FCS does. Every `#`
+    /// token narrows its line, since the parser reads `# foo` and a bare `#`
+    /// as directives too, so a `#` that starts no directive (a flexible type,
+    /// `#seq<int>`) narrows it as well: a known gap.
+    ///
+    /// [`numeric::Digits`]: super::Digits
+    digits: Digits,
 }
 
 impl<'a> InterpDriver<'a> {
@@ -174,7 +187,21 @@ impl<'a> InterpDriver<'a> {
             frames,
             extended_interpolation,
             no_operator_before: 0,
+            digits: Digits::Bmp,
         }
+    }
+
+    /// The digits this driver's numeric lexemes take now. The directive
+    /// driver hands them to the driver it recreates at a later position on
+    /// the same line ([`Self::with_digits`]).
+    pub(crate) fn digits(&self) -> Digits {
+        self.digits
+    }
+
+    /// This driver, taking `digits` until the end of its first line.
+    pub(crate) fn with_digits(mut self, digits: Digits) -> Self {
+        self.digits = digits;
+        self
     }
 
     /// The `$` count of an extended interpolated-string opener (`$$"""`, two
@@ -347,6 +374,20 @@ impl<'a> Iterator for InterpDriver<'a> {
     type Item = (Result<Token<'a>, LexError>, Span);
 
     fn next(&mut self) -> Option<Self::Item> {
+        let item = self.next_token()?;
+        let (tok, span) = &item;
+        if self.source[span.clone()].contains(['\n', '\r']) {
+            self.digits = Digits::Bmp;
+        } else if matches!(tok, Ok(Token::Hash)) {
+            self.digits = Digits::Ascii;
+        }
+        Some(item)
+    }
+}
+
+impl<'a> InterpDriver<'a> {
+    /// The next token, before [`Iterator::next`] updates [`Self::digits`].
+    fn next_token(&mut self) -> Option<(Result<Token<'a>, LexError>, Span)> {
         if let Some(end) = self.leading_bom.take() {
             return Some((Ok(Token::Whitespace), 0..end));
         }
@@ -357,7 +398,14 @@ impl<'a> Iterator for InterpDriver<'a> {
         // lexeme is FCS's longest match from there.
         if let Ok(Token::Int(_)) = &tok {
             let text = &self.source[abs.start..];
-            let (token, len) = numeric_lexeme(text);
+            // Where only ASCII digits are digits, a non-ASCII one starts no
+            // token: it is an unknown character, alone.
+            if self.digits == Digits::Ascii && !text.starts_with(|c: char| c.is_ascii_digit()) {
+                let end = abs.start + text.chars().next().map_or(0, char::len_utf8);
+                self.restart_inner(end);
+                return Some((Err(LexError::Unknown), abs.start..end));
+            }
+            let (token, len) = numeric_lexeme(text, self.digits);
             let end = abs.start + len;
             if end != abs.end {
                 self.restart_inner(end);

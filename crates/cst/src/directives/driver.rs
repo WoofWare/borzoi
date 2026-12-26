@@ -50,6 +50,7 @@ use crate::directives::line::{
 };
 use crate::directives::line_store::{LineDirective, LineDirectiveStore, line_index};
 use crate::language_version::{LanguageFeature, LanguageVersion};
+use crate::lexer::Digits;
 use crate::lexer::interp::{FileStart, Frame as InterpFrame, InterpDriver};
 use crate::lexer::{LexError, Token};
 use crate::syntax::SyntaxKind;
@@ -409,6 +410,10 @@ struct DriverCore<'a, 'b> {
     /// `}` rather than mis-tokenising it as a stray `RBrace`. Empty
     /// when no fill is active.
     pending_interp_frames: Vec<InterpFrame>,
+    /// Where the discarded [`InterpDriver`] stopped and the digits its
+    /// numeric lexemes took there ([`InterpDriver::digits`]), for the next
+    /// one: they hold on only if no line break lies between.
+    pending_digits: Option<(usize, Digits)>,
     /// `#line` directives seen in active branches, in source order. Built
     /// up as a side effect of scanning; consumed by a later stage that
     /// remaps diagnostic spans (see `docs/completed/line-directive-remap-plan.md`).
@@ -722,6 +727,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             ident_end: None,
             lexer: None,
             pending_interp_frames: Vec::new(),
+            pending_digits: None,
             line_directives: LineDirectiveStore::new(),
             line_scan_offset: 0,
             line_scan_line: 0,
@@ -957,6 +963,21 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             Some(state) => state.next_pos != self.pos,
         };
         if recreate {
+            let left = match &self.lexer {
+                Some(state) => Some((state.next_pos, state.iter.digits())),
+                None => self.pending_digits.take(),
+            };
+            let digits = match left {
+                Some((from, digits))
+                    if self
+                        .source
+                        .get(from..self.pos)
+                        .is_some_and(|between| !between.contains(['\n', '\r'])) =>
+                {
+                    digits
+                }
+                _ => Digits::Bmp,
+            };
             // Hand the preserved interp-frame stack (if any) to the new
             // driver so a fill that straddled the directive boundary
             // keeps its `}` recognition. Drained on use — once the next
@@ -975,7 +996,8 @@ impl<'a, 'b> DriverCore<'a, 'b> {
                 frames,
                 self.extended_interpolation,
                 file_start,
-            );
+            )
+            .with_digits(digits);
             self.lexer = Some(LexerState {
                 base: self.pos,
                 next_pos: self.pos,
@@ -998,6 +1020,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
         // stack so the eventual `}` lex-resolves correctly.
         if let Some(state) = self.lexer.as_ref() {
             self.pending_interp_frames = state.iter.snapshot_frames();
+            self.pending_digits = Some((state.next_pos, state.iter.digits()));
         }
         self.lexer = None;
     }

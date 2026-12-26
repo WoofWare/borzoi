@@ -128,6 +128,40 @@ fn separators_in_numeric_literals() {
     assert_eq!(toks("1_0e1_0"), vec![Token::Float64("1_0e1_0")]);
 }
 
+/// `lex.fsl`'s `digit` is `\Nd`, BMP only: a non-ASCII decimal digit such as
+/// `٣` (U+0663 ARABIC-INDIC DIGIT THREE) starts and continues a numeric
+/// literal as `0`-`9` do (#1346). Radix bodies stay ASCII.
+#[test]
+fn non_ascii_decimal_digits_are_digits() {
+    assert_eq!(
+        lex("\u{663}").collect::<Vec<_>>(),
+        vec![(Ok(Token::Int("\u{663}")), 0..2)]
+    );
+    assert_eq!(toks("1\u{663}"), vec![Token::Int("1\u{663}")]);
+    assert_eq!(toks("\u{663}x"), vec![Token::MalformedNumeric("\u{663}x")]);
+    assert_eq!(toks("\u{663}I"), vec![Token::BigNum("\u{663}I")]);
+    assert_eq!(
+        toks("\u{663}_\u{663}I"),
+        vec![Token::BigNum("\u{663}_\u{663}I")]
+    );
+    assert_eq!(
+        toks("1.\u{663}e\u{663}"),
+        vec![Token::Float64("1.\u{663}e\u{663}")]
+    );
+    assert_eq!(toks("\u{663}m"), vec![Token::Decimal("\u{663}m")]);
+    assert_eq!(toks("\u{663}y"), vec![Token::IntSuffixed("\u{663}y")]);
+    assert_eq!(
+        toks("\u{663}..1"),
+        vec![Token::IntDotDot("\u{663}.."), Token::Int("1")]
+    );
+    // A radix body takes ASCII digits only, so the digit after `0x1` is an
+    // identifier character and makes the literal malformed.
+    assert_eq!(
+        toks("0x1\u{663}"),
+        vec![Token::MalformedNumeric("0x1\u{663}")]
+    );
+}
+
 #[test]
 fn radix_suffix_respects_base() {
     // `0b102uy` and `0o9L` are not valid binary/octal literals — the digit
