@@ -142,8 +142,8 @@ run_step() { # name
     lsp-parser-corpus) ignored --test all parser_corpus_sweep:: ;;
     path-equal-buffers)
       # With it, the library's own deep sweeps: every three swaps of a package's
-      # directory around an env build, and every two changes on a mount whose
-      # stamps never show one.
+      # directory around an env build, and every two changes to files under
+      # two mounts, one of whose stamps may never show a change.
       nix develop --command cargo test -p "$pkg" --lib --test all -- --ignored --nocapture \
         path_equal_buffers::deep_ package_swap_tests::deep_ read_checks::tests::mounts::deep_
       ;;

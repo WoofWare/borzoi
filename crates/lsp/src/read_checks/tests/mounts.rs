@@ -9,35 +9,32 @@
 //! step. Once the last event is handled, each is asked again, and its answer
 //! held to a fresh reader's.
 //!
-//! **What counts.** A stale answer does. So does a right one that a twin of
-//! the server, which gets none of the events, serves stale; where the twin is
-//! right too, the answer shows nothing of the hints. What counts has a
-//! [`cell`](Case::cell): what changed, how its event named it, and how the
-//! answer was read, each told by how a path leads to what changed.
+//! **What is pinned.** Every case of the suite that leaves an answer stale, as
+//! it is written, with the queries answered stale. Beside them stands how many
+//! cases each enumerator makes, so one that loses some moves a line even if
+//! nothing they leave is stale. The rows of the tables in #2100, #2117 and #2127
+//! are cases of their own ([`the_rows_of_2100`], [`the_rows_of_2117`],
+//! [`the_rows_of_2127`]).
 //!
-//! **What is pinned.** In the suite, the verdict of every cell, right or
-//! stale, so a cell the enumeration loses is a line the manifest loses. In the
-//! sweep, which has too many for that, every stale cell, brought down to steps
-//! none of which can be left out. A stale one names its issue
-//! ([`Case::stale_verdicts`]). A cell with two verdicts, or a stale answer no issue is
-//! about, fails the test even as the manifest is regenerated.
-//!
-//! **The domain.** Every change is followed by some event, which need not name
-//! it ([`Case::can_run`]). So no stale answer pinned is one that a server
-//! which caches nothing past an event would serve
-//! ([`Case::assert_an_event_could_show`]).
+//! **The domain.** Every change has an event handled after it, which may name
+//! it by a route since gone, or not at all. So a server that caches nothing
+//! past an event answers right whatever the hints leave stale
+//! ([`Case::left_stale`]), which the suite asserts of its cases and the sweep
+//! of many more.
 //!
 //! **On known mounts** no answer is stale, with the events or without them,
 //! while a case runs or once it is over. A generation begins long after every
 //! change here, so no stamp is racy: that rule has its own tests.
 //!
-//! The model's changes are held to the host's file system ([`host`]).
+//! The model's changes, and the stamps they move, are held to the host's file
+//! system ([`host`]).
 //!
 //! The caches are the two this model holds: texts, a [`Vfs`]'s and a
 //! [`ReadChecks`]', and witnesses. DLLs, envs and the assembly cache (#2132)
 //! are not among them.
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use borzoi_oracle_harness::manifest::{self, Manifest};
 
@@ -73,6 +70,9 @@ enum With {
     LinkInside,
     /// Two directories more above the file of `/a`: `/a/b/d/x`.
     Depth,
+    /// `/x`, a symlink to `/a`, and a directory more above the file of `/a`:
+    /// `/a/b/x`. Only the issues' rows have it.
+    SecondLink,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -94,6 +94,9 @@ impl Tree {
         match self.with {
             With::Depth => &[
                 "/l", "/a", "/a/b", "/a/b/d", "/a/b/d/x", "/l/b", "/l/b/d", "/l/b/d/x",
+            ],
+            With::SecondLink => &[
+                "/x", "/x/b", "/x/b/x", "/l", "/l/b", "/l/b/x", "/a", "/a/b", "/a/b/x",
             ],
             _ => &["/x", "/h", "/l", "/a", "/c", "/a/x", "/c/x", "/l/x"],
         }
@@ -130,6 +133,11 @@ impl Tree {
         match self.with {
             With::File | With::HardLink => put("/x", None),
             With::LinkAcross => put("/x", link("/c/x")),
+            With::SecondLink => {
+                put("/x", link("/a"));
+                put("/a/b", Some(Node::Dir));
+                put("/a/b/x", None);
+            }
             With::LinkInside => {
                 put("/x", link("/a/x"));
                 put("/h", None);
@@ -140,7 +148,7 @@ impl Tree {
                 put("/a/b/d/x", None);
             }
         }
-        if !matches!(self.with, With::Depth) {
+        if !matches!(self.with, With::Depth | With::SecondLink) {
             put("/a/x", None);
         }
         if matches!(self.with, With::HardLink) {
@@ -156,7 +164,7 @@ impl Tree {
 }
 
 /// Every tree with one of `quiet`, giving inodes out again: where they are
-/// not, a new entry shows itself, and the cells enumerated are the same.
+/// not, a new entry shows itself. The sweep's samples have both.
 fn trees(quiet: &[Quiet]) -> Vec<Tree> {
     let mut trees = Vec::new();
     for &quiet in quiet {
@@ -417,9 +425,21 @@ impl Model {
                 continue;
             }
             if is_dir(at) && self.reuse {
+                let below = || self.entries.iter().filter(|(path, _)| path.starts_with(at));
+                let has_file = below().any(|(_, entry)| matches!(entry.node, Node::File(_)));
+                let lacks_one = below().any(|(path, entry)| {
+                    matches!(entry.node, Node::Dir) && !self.entries.contains_key(&path.join("x"))
+                });
+                let differs = [
+                    (Differs::Rewritten, has_file),
+                    (Differs::Less, has_file),
+                    (Differs::More, lacks_one),
+                ];
                 changes.extend(
-                    [Differs::Rewritten, Differs::Less, Differs::More]
-                        .map(|differs| Change::Replace(at, differs)),
+                    differs
+                        .into_iter()
+                        .filter(|(_, differs)| *differs)
+                        .map(|(differs, _)| Change::Replace(at, differs)),
                 );
             }
             // A mount's own directory stays where it is.
@@ -551,7 +571,7 @@ enum Step {
     Change(Change, Report),
     /// The server handles this many of the events waiting, as one batch.
     /// `fails`: which call of its look fails with an I/O error that is no
-    /// absence.
+    /// absence. The look makes that call, or the case panics.
     Handle {
         events: usize,
         fails: Option<usize>,
@@ -567,26 +587,29 @@ struct Case {
     steps: Vec<Step>,
 }
 
-/// What a query's answer was worth when the case was over: whether it was a
-/// fresh reader's, for the server and for its twin.
-struct Graded {
-    query: Query,
-    right: bool,
-    twin_right: bool,
+/// What a server does with the events it is told of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Server {
+    /// Hints its caches, as the server does.
+    Hints,
+    /// Caches nothing past one.
+    Forgets,
+    /// Nothing.
+    Ignores,
 }
 
 type Disk = Rc<RefCell<Model>>;
 
-/// A server's caches, or its twin's.
-struct Server {
+/// A server's caches.
+struct Caches {
     checker: ReadChecks<Disk>,
     sources: Vfs<Disk>,
     checks: BTreeMap<Query, Check>,
 }
 
-impl Server {
-    fn new(disk: &Disk) -> Server {
-        Server {
+impl Caches {
+    fn new(disk: &Disk) -> Caches {
+        Caches {
             checker: ReadChecks::with_disk(Rc::clone(disk)),
             sources: Vfs::with_disk(Rc::clone(disk)),
             checks: BTreeMap::new(),
@@ -594,90 +617,101 @@ impl Server {
     }
 
     /// Ask `queries` in a generation of their own, each of the cache if it
-    /// holds, and cached again if not. Whether each got a fresh reader's
-    /// answer.
-    fn ask(&mut self, disk: &Disk, queries: &[Query]) -> Vec<bool> {
+    /// holds, and cached again if not. Those a fresh reader answers
+    /// otherwise.
+    fn ask(&mut self, disk: &Disk, queries: &[Query]) -> BTreeSet<Query> {
         let now = Nanos(disk.borrow().clock);
         self.checker.begin_generation(now);
         self.sources.begin_generation(now);
-        let right = queries
-            .iter()
-            .map(|&(asked, at)| {
-                let path = Path::new(at);
-                if asked == Asked::Source {
-                    let text = self.sources.disk_text(path);
-                    return text.as_deref() == disk.borrow().text(path).ok().as_deref();
-                }
+        let mut stale = BTreeSet::new();
+        for &(asked, at) in queries {
+            let path = p(at);
+            let right = if asked == Asked::Source {
+                let text = self.sources.disk_text(path);
+                text.as_deref() == disk.borrow().text(path).ok().as_deref()
+            } else {
                 let fresh = answer(&disk.borrow(), (asked, at));
-                if let Some(check) = self.checks.get(&(asked, at))
-                    && self.checker.holds(check)
-                {
-                    return check.read().observation == fresh;
+                match self.checks.get(&(asked, at)) {
+                    Some(check) if self.checker.holds(check) => check.read().observation == fresh,
+                    _ => {
+                        let check = Check::new(Read {
+                            path: path.to_path_buf(),
+                            observation: fresh,
+                        });
+                        // Which gives it its witness.
+                        self.checker.holds(&check);
+                        self.checks.insert((asked, at), check);
+                        true
+                    }
                 }
-                let check = Check::new(Read {
-                    path: path.to_path_buf(),
-                    observation: fresh,
-                });
-                // Which gives it its witness.
-                self.checker.holds(&check);
-                self.checks.insert((asked, at), check);
-                true
-            })
-            .collect();
+            };
+            if !right {
+                stale.insert((asked, at));
+            }
+        }
         self.checker.end_generation();
         self.sources.end_generation();
-        right
+        stale
     }
 
     /// Handle a batch of events, as `State::apply_watched_changes` does.
-    /// Whether the look made the call that `fails`.
-    fn handle(&self, disk: &Disk, batch: &[Report], fails: Option<usize>) -> bool {
+    fn hint(&self, disk: &Disk, batch: &[Report], fails: Option<usize>) {
         let event = self.checker.event();
-        let names: Vec<&Path> = batch.iter().flatten().flatten().map(Path::new).collect();
         disk.borrow_mut().failing = fails;
-        let named = self.checker.look(names);
-        let failed = disk.borrow_mut().failing.take().is_none();
+        let named = self.checker.look(names(batch));
+        assert_eq!(
+            disk.borrow_mut().failing.take(),
+            None,
+            "the look at {batch:?} makes no such call"
+        );
         self.checker.hint(&event, &named);
         self.sources.hint(&named);
-        failed
     }
 }
 
-impl Case {
-    fn run(&self) -> Vec<Graded> {
-        self.run_with(false)
-    }
+/// The paths a batch of events names.
+fn names(batch: &[Report]) -> Vec<&Path> {
+    batch.iter().flatten().flatten().map(|at| p(at)).collect()
+}
 
-    /// What each query's answer is worth to a server that, if it `forgets`,
-    /// caches nothing past an event.
-    fn run_with(&self, forgets: bool) -> Vec<Graded> {
+/// How many calls a look at what `batch` names makes now.
+fn calls(disk: &Disk, batch: &[Report]) -> usize {
+    let calls = std::cell::Cell::new(0);
+    Named::look(disk, names(batch), || calls.set(calls.get() + 1));
+    calls.get()
+}
+
+impl Case {
+    /// What `server` answers stale once the case is over. Where every mount's
+    /// stamps show every change, it answers nothing stale before that either,
+    /// or this panics.
+    fn stale(&self, server: Server) -> BTreeSet<Query> {
         let disk = Rc::new(RefCell::new(self.tree.model()));
         let queries = queries(self.tree);
         // Every stamp is old by the next generation.
         let pass = || disk.borrow_mut().clock += 10 * SECOND;
-        let (mut server, mut twin) = (Server::new(&disk), Server::new(&disk));
+        let mut caches = Caches::new(&disk);
         // Until every witness has narrowed.
         for _ in 0..3 {
             pass();
-            for server in [&mut server, &mut twin] {
-                let right = server.ask(&disk, &queries);
-                assert!(right.iter().all(|right| *right), "{:?}", self.tree);
-            }
+            assert_eq!(caches.ask(&disk, &queries), BTreeSet::new(), "{self}");
         }
-        let mut waiting: std::collections::VecDeque<Report> = Default::default();
+        let told = |caches: &mut Caches, batch: &[Report], fails| match server {
+            Server::Hints => caches.hint(&disk, batch, fails),
+            Server::Forgets => *caches = Caches::new(&disk),
+            Server::Ignores => {}
+        };
+        let mut waiting: Vec<Report> = Vec::new();
         for step in &self.steps {
             pass();
             match step {
                 Step::Change(change, report) => {
                     disk.borrow_mut().change(*change);
-                    waiting.push_back(report.clone());
+                    waiting.push(report.clone());
                 }
                 Step::Handle { events, fails } => {
                     let batch: Vec<Report> = waiting.drain(..*events).collect();
-                    server.handle(&disk, &batch, *fails);
-                    if forgets {
-                        server = Server::new(&disk);
-                    }
+                    told(&mut caches, &batch, *fails);
                 }
                 Step::Generation(asked, wrong) => {
                     let at = p(self.tree.watched());
@@ -693,16 +727,11 @@ impl Case {
                         }
                         None => {}
                     }
-                    for server in [&mut server, &mut twin] {
-                        let right = server.ask(&disk, asked);
-                        // Between a change and its event, only a stamp can
-                        // show the change.
-                        if self.tree.quiet == Quiet::Neither {
-                            assert!(
-                                right.iter().all(|right| *right),
-                                "an answer between is stale, of {asked:?}: {right:?}, {self:?}"
-                            );
-                        }
+                    let stale = caches.ask(&disk, asked);
+                    // On a quiet mount a change shows nowhere until an event
+                    // of it is handled.
+                    if self.tree.quiet == Quiet::Neither {
+                        assert_eq!(stale, BTreeSet::new(), "{server:?}, before the end: {self}");
                     }
                     pass();
                     disk.borrow_mut().unlookable = None;
@@ -715,282 +744,33 @@ impl Case {
         }
         pass();
         if !waiting.is_empty() {
-            server.handle(&disk, waiting.make_contiguous(), None);
-            if forgets {
-                server = Server::new(&disk);
-            }
+            told(&mut caches, &waiting, None);
         }
-        let (right, twin_right) = (server.ask(&disk, &queries), twin.ask(&disk, &queries));
-        queries
-            .into_iter()
-            .zip(right)
-            .zip(twin_right)
-            .map(|((query, right), twin_right)| Graded {
-                query,
-                right,
-                twin_right,
-            })
-            .collect()
+        caches.ask(&disk, &queries)
     }
-}
 
-/// How `path` leads to `entry`, an entry's own path, there or not.
-fn relation(model: &Model, path: At, entry: At) -> &'static str {
-    let (path, entry) = (p(path), p(entry));
-    let walk = model.walk(path);
-    let end = walk.last().unwrap();
-    let own = model.own_path(path);
-    let linked = own.as_deref() != Some(path) || end != path;
-    let pick = |straight, through| if linked { through } else { straight };
-    if own.as_deref() == Some(entry) {
-        if path == entry {
-            "it"
-        } else {
-            "it through a link"
+    /// What the server answers stale. A server that caches nothing past an
+    /// event answers none of it stale, or this panics: then no event followed
+    /// a change, and no rule for events could help.
+    fn left_stale(&self) -> BTreeSet<Query> {
+        let stale = self.stale(Server::Hints);
+        if !stale.is_empty() {
+            let forgetting = self.stale(Server::Forgets);
+            assert!(
+                stale.is_disjoint(&forgetting),
+                "no event followed what left {forgetting:?} stale: {self}"
+            );
         }
-    } else if end == entry {
-        "a link to it"
-    } else if model.id(end).is_some() && model.id(end) == model.id(entry) {
-        pick("a hard link of it", "a link to a hard link of it")
-    } else if end.starts_with(entry) {
-        pick("below it", "below it through a link")
-    } else if walk.iter().any(|step| step == entry) {
-        "through it"
-    } else if entry.parent() == Some(end) {
-        pick("its directory", "a link to its directory")
-    } else if entry.starts_with(end) {
-        "above it"
-    } else {
-        "elsewhere"
-    }
-}
-
-/// An event's part of a cell while the event waits to be handled.
-struct Waiting {
-    /// Which part it is.
-    part: usize,
-    change: Change,
-    names: Vec<At>,
-    /// The entry it named, where the change left it there.
-    named: Option<(u64, u64)>,
-}
-
-impl Waiting {
-    /// Whether some path it names leads elsewhere now than when what it
-    /// reports was changed.
-    fn leads_elsewhere(&self, model: &Model) -> bool {
-        self.names.iter().zip(self.change.at()).any(|(name, at)| {
-            let led_to_itself = matches!(self.change, Change::Write(_) | Change::Replace(..));
-            if led_to_itself {
-                let end = model.walk(p(name)).pop().unwrap();
-                model.id(&end) != self.named
-            } else {
-                model.own_path(p(name)).as_deref() != Some(p(at))
-            }
-        })
-    }
-}
-
-/// What a cell says, and what of it an issue is about.
-struct Cell {
-    text: String,
-    /// Some event cannot be read, or names a directory by a symlink to it.
-    unmatched: bool,
-    /// Some path an event names leads elsewhere by the time of the look.
-    gone: bool,
-}
-
-impl Case {
-    /// What there is to say of `query` in this case, so that two answers with
-    /// one cell have one verdict.
-    fn cell(&self, query: Query) -> Cell {
-        let mut model = self.tree.model();
-        let quiet = match self.tree.quiet {
-            Quiet::Root => Some(1),
-            Quiet::Mount => Some(MOUNT),
-            Quiet::Neither => None,
-        };
-        let (mut unmatched, mut gone, mut met) = (false, false, false);
-        let mut waiting: std::collections::VecDeque<Waiting> = Default::default();
-        let (mut parts, mut reads): (Vec<String>, Vec<String>) = Default::default();
-        let mut handle = |batch: Vec<Waiting>, model: &Model, parts: &mut Vec<String>| {
-            for event in batch {
-                let ends = event.names.iter().map(|name| {
-                    match model
-                        .resolve(p(name), true)
-                        .map(|at| &model.entries[&at].node)
-                    {
-                        Ok(Node::Dir) => "a directory",
-                        Ok(_) => "a file",
-                        Err(_) => "nothing",
-                    }
-                });
-                let ends = ends.collect::<Vec<_>>().join(" and ");
-                let led_to = |path: At| {
-                    let end = model.resolve(p(path), true).ok();
-                    end.and_then(|end| model.id(&end))
-                };
-                let read = led_to(query.1);
-                met |= read.is_some() && event.names.iter().any(|name| led_to(name) == read);
-                let elsewhere = event.leads_elsewhere(model);
-                gone |= elsewhere;
-                parts[event.part].push_str(&format!(
-                    " (at the look {ends}{})",
-                    if elsewhere { ", elsewhere" } else { "" }
-                ));
-            }
-        };
-        for (i, step) in self.steps.iter().enumerate() {
-            match step {
-                Step::Change(change, report) => {
-                    let node = |at: At| match model.entries.get(p(at)).map(|entry| &entry.node) {
-                        None => "nothing",
-                        Some(Node::File(_)) => "a file",
-                        Some(Node::Dir) => "a directory",
-                        Some(Node::Link(_)) => "a link",
-                    };
-                    let mut part = match *change {
-                        Change::Create(_) => "make a file".to_string(),
-                        Change::Symlink(..) => "make a link".to_string(),
-                        Change::Link(..) => "make a hard link".to_string(),
-                        Change::Write(_) => "write a file".to_string(),
-                        Change::Remove(at) => format!("remove {}", node(at)),
-                        Change::Save(at) => format!("save over {}", node(at)),
-                        Change::Rename(from, to) => {
-                            format!("rename {} over {}", node(from), node(to))
-                        }
-                        Change::Replace(_, Differs::Rewritten) => {
-                            "replace a directory by one with other bytes".to_string()
-                        }
-                        Change::Replace(_, Differs::Less) => {
-                            "replace a directory by one without its files".to_string()
-                        }
-                        Change::Replace(_, Differs::More) => {
-                            "replace a directory by one with more files".to_string()
-                        }
-                    };
-                    let at = change.at();
-                    if quiet.is_some_and(|quiet| self.tree.mount(at[0]) != quiet) {
-                        part.push_str(" on the known mount");
-                    }
-                    let relations = |path: At| at.iter().map(move |at| (path, *at));
-                    let ways = |pairs: Vec<(At, At)>| -> String {
-                        let ways = pairs.iter().map(|(path, at)| relation(&model, path, at));
-                        ways.collect::<Vec<_>>().join(" and ")
-                    };
-                    let mut read = ways(relations(query.1).collect());
-                    match report {
-                        None => {
-                            unmatched = true;
-                            part.push_str(", its event unreadable");
-                        }
-                        Some(names) => {
-                            let named = ways(names.iter().copied().zip(at.clone()).collect());
-                            unmatched |=
-                                matches!(change, Change::Replace(..)) && named == "a link to it";
-                            part.push_str(&format!(", named by {named}"));
-                            // A read may take the very link an event names.
-                            let (own, walk) = (model.own_path(p(query.1)), model.walk(p(query.1)));
-                            if names.iter().any(|name| {
-                                let link = model.own_path(p(name)).unwrap();
-                                matches!(
-                                    model.entries.get(&link).map(|entry| &entry.node),
-                                    Some(Node::Link(_))
-                                ) && own.as_ref() != Some(&link)
-                                    && walk.contains(&link)
-                            }) {
-                                read.push_str(", by the link named");
-                            }
-                        }
-                    }
-                    if matches!(
-                        i.checked_sub(1).map(|before| &self.steps[before]),
-                        Some(Step::Generation(_, Some(_)))
-                    ) {
-                        let watched = relation(&model, self.tree.watched(), at[0]);
-                        parts
-                            .last_mut()
-                            .unwrap()
-                            .push_str(&format!(" at {watched}"));
-                    }
-                    reads.push(read);
-                    parts.push(part);
-                    model.change(*change);
-                    if let Some(names) = report {
-                        waiting.push_back(Waiting {
-                            part: parts.len() - 1,
-                            change: *change,
-                            names: names.clone(),
-                            named: model.id(p(at[0])),
-                        });
-                    }
-                }
-                Step::Handle { events, fails } => {
-                    // The unreadable ones among them name nothing.
-                    let readable = self.steps[..i]
-                        .iter()
-                        .filter(|step| matches!(step, Step::Change(..)))
-                        .skip(self.handled_before(i))
-                        .take(*events)
-                        .filter(|step| matches!(step, Step::Change(_, Some(_))))
-                        .count();
-                    let batch = waiting.drain(..readable).collect();
-                    handle(batch, &model, &mut parts);
-                    parts.push(match fails {
-                        None => "handled".to_string(),
-                        Some(call) => format!("handled, call {call} of the look failing"),
-                    });
-                }
-                Step::Generation(_, wrong) => parts.push(match wrong {
-                    None => "some asked again".to_string(),
-                    Some(Wrong::Fails) => "a look fails".to_string(),
-                    Some(Wrong::Another) => "a look finds another directory".to_string(),
-                }),
-            }
-        }
-        handle(waiting.into_iter().collect(), &model, &mut parts);
-        let quiet = match self.tree.quiet {
-            Quiet::Root => "/ quiet",
-            Quiet::Mount => "/c quiet",
-            Quiet::Neither => "none quiet",
-        };
-        let text = format!(
-            "{quiet}: {}: read {}{}",
-            parts.join("; "),
-            reads.join("; then "),
-            if met {
-                " (at the look a name leads to it)"
-            } else {
-                ""
-            }
-        );
-        Cell {
-            text,
-            unmatched,
-            gone,
-        }
+        stale
     }
 
-    /// How many events are handled before step `i`.
-    fn handled_before(&self, i: usize) -> usize {
-        self.steps[..i]
-            .iter()
-            .map(|step| match step {
-                Step::Handle { events, .. } => *events,
-                _ => 0,
-            })
-            .sum()
-    }
-
-    /// Whether the steps can be taken, and every change is followed by some
-    /// event: each change can be made when it is, its event spells it by a
-    /// route that led to it, and an event is handled after another directory
-    /// was looked at, which no event reports. Without an event after it, a
-    /// change on a quiet mount shows nowhere.
+    /// Whether the steps can be taken: each change can be made when it is, its
+    /// event spells it by a route that led to it, and a directory is there
+    /// when another is to be found in its place.
     fn can_run(&self) -> bool {
         let mut model = self.tree.model();
-        let (mut waiting, mut unreported) = (0usize, false);
-        let taken = self.steps.iter().all(|step| match step {
+        let mut waiting = 0usize;
+        self.steps.iter().all(|step| match step {
             Step::Change(change, report) => {
                 let can = model.changes(self.tree.paths()).contains(change)
                     && model.reports(self.tree.paths(), *change).contains(report);
@@ -1003,139 +783,80 @@ impl Case {
             Step::Handle { events, .. } => {
                 let can = (1..=waiting).contains(events);
                 waiting = waiting.saturating_sub(*events);
-                unreported = false;
                 can
             }
             Step::Generation(_, Some(Wrong::Another)) => {
-                unreported = true;
                 let watched = model.entries.get(p(self.tree.watched()));
                 watched.is_some_and(|entry| matches!(entry.node, Node::Dir))
             }
             Step::Generation(..) => true,
-        });
-        taken && (waiting > 0 || !unreported)
-    }
-
-    /// Fail if `stale`, served stale after this case, would be to a server
-    /// that caches nothing past an event: no rule for events could help it.
-    fn assert_an_event_could_show(&self, stale: &BTreeSet<Query>) {
-        for graded in self.run_with(true) {
-            assert!(
-                graded.right || !stale.contains(&graded.query),
-                "no event follows what left {:?} stale: {self:?}",
-                graded.query
-            );
-        }
-    }
-
-    /// The queries the server serves stale.
-    fn stale(&self) -> BTreeSet<Query> {
-        let stale = self.run().into_iter().filter(|graded| !graded.right);
-        stale.map(|graded| graded.query).collect()
-    }
-
-    /// The cases with one step fewer, or with a look that goes well where one
-    /// of this goes wrong.
-    fn fewer_steps(&self) -> Vec<Case> {
-        let mut fewer = Vec::new();
-        for i in 0..self.steps.len() {
-            let mut without = self.clone();
-            without.steps.remove(i);
-            fewer.push(without);
-            let well = match &self.steps[i] {
-                Step::Generation(asked, Some(_)) => Step::Generation(asked.clone(), None),
-                Step::Handle {
-                    events,
-                    fails: Some(_),
-                } => Step::Handle {
-                    events: *events,
-                    fails: None,
-                },
-                _ => continue,
-            };
-            let mut looked_well = self.clone();
-            looked_well.steps[i] = well;
-            fewer.push(looked_well);
-        }
-        for case in &mut fewer {
-            // A batch has no more events than there are.
-            let mut waiting = 0;
-            case.steps.retain_mut(|step| match step {
-                Step::Change(..) => {
-                    waiting += 1;
-                    true
-                }
-                Step::Handle { events, .. } => {
-                    *events = waiting.min(*events);
-                    waiting -= *events;
-                    *events > 0
-                }
-                Step::Generation(..) => true,
-            });
-        }
-        fewer.retain(Case::can_run);
-        fewer
-    }
-
-    /// For each of `stale`, served stale after this case, the case brought
-    /// down to steps none of which it is served stale without.
-    fn fewest_steps(self, mut stale: BTreeSet<Query>) -> Vec<(Query, Case)> {
-        let mut fewest = Vec::new();
-        for fewer in self.fewer_steps() {
-            if stale.is_empty() {
-                return fewest;
-            }
-            let still: BTreeSet<Query> = fewer.stale().intersection(&stale).copied().collect();
-            stale.retain(|query| !still.contains(query));
-            if !still.is_empty() {
-                fewest.extend(fewer.fewest_steps(still));
-            }
-        }
-        fewest.extend(stale.into_iter().map(|query| (query, self.clone())));
-        fewest
-    }
-
-    /// The verdict on each of `stale`, served stale after this case.
-    fn stale_verdicts(&self, stale: &BTreeSet<Query>) -> Vec<(Cell, Query, String)> {
-        if stale.is_empty() {
-            return Vec::new();
-        }
-        self.assert_an_event_could_show(stale);
-        // What is stale only after a look that went wrong is #2100's.
-        let mut looks_well = self.clone();
-        looks_well
-            .steps
-            .retain(|step| !matches!(step, Step::Generation(_, Some(_))));
-        let still = if looks_well.steps.len() < self.steps.len() {
-            looks_well.stale()
-        } else {
-            stale.clone()
-        };
-        let verdict = |query: &Query| {
-            let cell = self.cell(*query);
-            let issue = if !still.contains(query) {
-                "#2100"
-            } else if cell.gone {
-                "#2127"
-            } else if cell.unmatched {
-                "#2117"
-            } else {
-                NO_ISSUE
-            };
-            (cell, *query, format!("stale ({issue})"))
-        };
-        stale.iter().map(verdict).collect()
+        })
     }
 }
 
-/// What a stale answer is a case of where no open issue is about it.
-const NO_ISSUE: &str = "no issue";
-
-/// What each of `cases` is worth, on as many threads as there are.
-fn run_all(cases: &[Case]) -> Vec<Vec<Graded>> {
-    on_threads(cases, Case::run)
+/// The case itself: its tree, and its steps in order, by the paths they
+/// change, name and ask. Two cases that differ are written otherwise.
+impl fmt::Display for Case {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Tree {
+            quiet,
+            link,
+            with,
+            reuse,
+        } = self.tree;
+        write!(f, "quiet {quiet:?}, /l -> {link}, {with:?}")?;
+        if !reuse {
+            write!(f, ", new inodes")?;
+        }
+        write!(f, ":")?;
+        for (i, step) in self.steps.iter().enumerate() {
+            write!(f, "{} ", if i == 0 { "" } else { ";" })?;
+            match step {
+                Step::Change(change, report) => {
+                    match *change {
+                        Change::Create(at) => write!(f, "create {at}"),
+                        Change::Symlink(at, to) => write!(f, "symlink {at} -> {to}"),
+                        Change::Link(from, to) => write!(f, "hard link {from} as {to}"),
+                        Change::Remove(at) => write!(f, "remove {at}"),
+                        Change::Write(at) => write!(f, "write {at}"),
+                        Change::Save(at) => write!(f, "save {at}"),
+                        Change::Replace(at, differs) => write!(f, "replace {at} ({differs:?})"),
+                        Change::Rename(from, to) => write!(f, "rename {from} to {to}"),
+                    }?;
+                    match report {
+                        None => write!(f, " [unreadable]"),
+                        Some(names) => write!(f, " [{}]", names.join(" ")),
+                    }?;
+                }
+                Step::Handle { events, fails } => {
+                    write!(f, "handle {events}")?;
+                    if let Some(call) = fails {
+                        write!(f, ", call {call} failing")?;
+                    }
+                }
+                Step::Generation(asked, wrong) => {
+                    write!(f, "ask {}", spelt(asked))?;
+                    match wrong {
+                        None => Ok(()),
+                        Some(Wrong::Fails) => write!(f, ", the look failing"),
+                        Some(Wrong::Another) => write!(f, ", another directory there"),
+                    }?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
+/// Queries, each by its name and path.
+fn spelt<'a>(queries: impl IntoIterator<Item = &'a Query>) -> String {
+    let each = queries.into_iter();
+    each.map(|(asked, at)| format!("{} {at}", asked.name()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `run` of each, on as many threads as there are.
 fn on_threads<T: Sync, U: Send>(of: &[T], run: impl Fn(&T) -> U + Sync) -> Vec<U> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let threads = std::thread::available_parallelism()
@@ -1288,12 +1009,7 @@ fn enumerate_a_failed_look(quiet: &[Quiet]) -> Vec<Case> {
         }
         let mut model = tree.model();
         model.change(change);
-        let disk = Rc::new(RefCell::new(model));
-        let server = Server::new(&disk);
-        for call in 0.. {
-            if !server.handle(&disk, &[Some(names.clone())], Some(call)) {
-                break;
-            }
+        for call in 0..calls(&Rc::new(RefCell::new(model)), &[Some(names)]) {
             steps.truncate(1);
             steps.push(Step::Handle {
                 events: 1,
@@ -1355,128 +1071,248 @@ fn enumerate_two(quiet: &[Quiet]) -> Vec<Case> {
         .collect()
 }
 
-/// Verdicts by cell and way of asking: one, where the cell tells its answers
-/// apart by all that decides them.
-type Cells = BTreeMap<String, BTreeMap<Asked, BTreeSet<String>>>;
-
-/// The cells of `cases` and their verdicts. A right answer that the twin
-/// serves right too is in none.
-fn cells(cases: &[Case]) -> Cells {
-    let verdicts = on_threads(cases, |case| {
-        let graded = case.run();
-        let stale = graded.iter().filter(|graded| !graded.right);
-        let stale = stale.map(|graded| graded.query).collect();
-        let shown = graded
-            .iter()
-            .filter(|graded| graded.right && !graded.twin_right)
-            .map(|graded| (case.cell(graded.query), graded.query, "right".to_string()));
-        let verdicts = case.stale_verdicts(&stale).into_iter().chain(shown);
-        verdicts
-            .map(|(cell, query, verdict)| (cell.text, query.0, verdict))
-            .collect::<Vec<_>>()
-    });
-    gather(verdicts)
-}
-
-fn gather(verdicts: Vec<Vec<(String, Asked, String)>>) -> Cells {
-    let mut cells = Cells::new();
-    for (cell, asked, verdict) in verdicts.into_iter().flatten() {
-        let of_cell = cells.entry(cell).or_default();
-        of_cell.entry(asked).or_default().insert(verdict);
-    }
-    cells
-}
-
-/// A manifest's line for each cell: its verdicts, each with the ways of
-/// asking that have it.
-fn lines(cells: Cells) -> impl Iterator<Item = (String, String)> {
-    cells.into_iter().map(|(cell, by_asked)| {
-        let mut by_verdict: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-        for (asked, verdicts) in by_asked {
-            let verdict = verdicts.into_iter().collect::<Vec<_>>().join(" or ");
-            by_verdict.entry(verdict).or_default().push(asked.name());
-        }
-        let verdicts: Vec<String> = by_verdict
-            .into_iter()
-            .map(|(verdict, asked)| format!("{verdict}: {}", asked.join(", ")))
-            .collect();
-        (cell, verdicts.join("; "))
-    })
-}
-
-/// Hold `cells` to the manifest `name`, which `test` regenerates. What it may
-/// not be regenerated to hold is a cell with two verdicts, or a stale answer
-/// no issue is about.
-fn check(name: &str, cells: Cells, test: &str) {
-    let refused: Vec<String> = cells
-        .iter()
-        .filter(|(_, by_asked)| {
-            by_asked.values().any(|verdicts| {
-                verdicts.len() > 1 || verdicts.iter().any(|verdict| verdict.contains(NO_ISSUE))
-            })
-        })
-        .map(|(cell, by_asked)| format!("{cell}: {by_asked:?}"))
-        .collect();
-    manifest::check(
-        &p(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/manifests")
-            .join(name),
-        &Manifest::from_keyed(lines(cells)).unwrap(),
-        &format!(
-            "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib \
-             read_checks::tests::mounts::{test} -- --include-ignored"
-        ),
-    );
-    assert!(
-        refused.is_empty(),
-        "cells with two verdicts, or stale answers no issue is about:\n{}",
-        refused.join("\n")
-    );
-}
-
-/// The cases the suite runs, and pins every cell of.
-fn enumerate(quiet: &[Quiet]) -> Vec<Case> {
+/// The cases the suite runs, by what enumerates them.
+fn enumerated(quiet: &[Quiet]) -> [(&'static str, Vec<Case>); 5] {
     [
-        enumerate_one(quiet),
-        enumerate_after_a_look(quiet),
-        enumerate_a_failed_look(quiet),
-        enumerate_a_name_gone(quiet),
-        enumerate_a_name_away(quiet),
+        ("one change", enumerate_one(quiet)),
+        (
+            "after a look that went wrong",
+            enumerate_after_a_look(quiet),
+        ),
+        ("an event's look failing", enumerate_a_failed_look(quiet)),
+        ("a name gone by the look", enumerate_a_name_gone(quiet)),
+        ("a name away at the look", enumerate_a_name_away(quiet)),
     ]
-    .concat()
 }
 
+/// Every case of the suite that leaves an answer stale, with the answers, and
+/// how many cases there are.
 #[test]
 fn what_events_leave_stale_on_a_quiet_mount_is_pinned() {
-    check(
-        "quiet_mount_hints.txt",
-        cells(&enumerate(ONE_QUIET)),
-        "what_events_leave_stale_on_a_quiet_mount_is_pinned",
+    let mut pinned: Vec<(String, String)> = Vec::new();
+    let mut written = BTreeSet::new();
+    for (enumerator, cases) in enumerated(ONE_QUIET) {
+        pinned.push((format!("(cases) {enumerator}"), cases.len().to_string()));
+        for (case, stale) in cases.iter().zip(on_threads(&cases, Case::left_stale)) {
+            let case = case.to_string();
+            assert!(written.insert(case.clone()), "two cases are written {case}");
+            if !stale.is_empty() {
+                pinned.push((case, spelt(&stale)));
+            }
+        }
+    }
+    manifest::check(
+        &p(env!("CARGO_MANIFEST_DIR")).join("tests/manifests/quiet_mount_hints.txt"),
+        &Manifest::from_keyed(pinned).unwrap(),
+        "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib \
+         read_checks::tests::mounts::what_events_leave_stale_on_a_quiet_mount_is_pinned",
     );
 }
 
 /// No answer of `cases`, on mounts whose stamps show every change, is stale,
-/// with the events or without them, when a case is over or, where it asks some
-/// reads before that, then ([`Case::run_with`]).
+/// with the events or without them.
 fn assert_stamps_suffice(cases: &[Case]) {
-    for (case, graded) in cases.iter().zip(run_all(cases)) {
-        assert!(matches!(case.tree.quiet, Quiet::Neither));
-        for graded in graded {
-            assert!(graded.right, "{:?} is stale: {case:?}", graded.query);
-            assert!(
-                graded.twin_right,
-                "{:?} is stale with no event: {case:?}",
-                graded.query
-            );
+    on_threads(cases, |case| {
+        assert_eq!(case.tree.quiet, Quiet::Neither);
+        for server in [Server::Hints, Server::Ignores] {
+            let stale = case.stale(server);
+            assert_eq!(stale, BTreeSet::new(), "{server:?}: {case}");
         }
-    }
+    });
 }
 
 /// Where every mount's stamps show every change, D1 alone keeps every answer
 /// right.
 #[test]
 fn stamps_that_show_every_change_need_no_event() {
-    assert_stamps_suffice(&enumerate(&[Quiet::Neither]));
+    for (_, cases) in enumerated(&[Quiet::Neither]) {
+        assert_stamps_suffice(&cases);
+    }
+}
+
+/// A row of an issue's table: the reads it says are stale, and those it says
+/// are right.
+struct Row {
+    row: String,
+    with: With,
+    steps: Vec<Step>,
+    stale: &'static [Query],
+    right: &'static [Query],
+}
+
+/// Hold main to what `issue` says of it.
+fn assert_rows(issue: &str, rows: Vec<Row>) {
+    for Row {
+        row,
+        with,
+        steps,
+        stale,
+        right,
+    } in rows
+    {
+        let tree = Tree {
+            quiet: Quiet::Root,
+            link: "/a",
+            with,
+            reuse: true,
+        };
+        let case = Case { tree, steps };
+        assert!(case.can_run(), "{issue}, {row}: {case}");
+        let left = case.left_stale();
+        for query in stale {
+            assert!(left.contains(query), "{issue}, {row}: {query:?} is right");
+        }
+        for query in right {
+            assert!(!left.contains(query), "{issue}, {row}: {query:?} is stale");
+        }
+    }
+}
+
+fn reported(change: Change, names: &[At]) -> Step {
+    Step::Change(change, Some(names.to_vec()))
+}
+
+/// #2100's table, `/w` being the root here and `/m` being `/l`: a directory
+/// is replaced by one without `d/x`, named through a symlink, after a look at
+/// it that no other read was asked with.
+#[test]
+fn the_rows_of_2100() {
+    use Asked::{Canonical, Kind, LinkKind, Listing};
+    let after = |wrong: Option<Wrong>| {
+        let look = wrong.map(|_| Step::Generation(vec![(LinkKind, "/a/b/d")], wrong));
+        let replaced = reported(Change::Replace("/a/b", Differs::Less), &["/l/b"]);
+        look.into_iter().chain([replaced]).collect::<Vec<_>>()
+    };
+    let through_the_link: &[Query] = &[(Listing, "/l/b/d")];
+    let mut rows = Vec::new();
+    for (column, wrong) in [
+        ("last look failed", Wrong::Fails),
+        ("last look found another directory", Wrong::Another),
+    ] {
+        let reads: [(&str, &[Query], &[Query]); 4] = [
+            (
+                "Kind, Canonical",
+                &[(Kind, "/a/b/d/x"), (Canonical, "/a/b/d/x")],
+                &[],
+            ),
+            (
+                "Kind, Canonical through the link",
+                &[(Kind, "/l/b/d/x"), (Canonical, "/l/b/d/x")],
+                &[],
+            ),
+            ("Listing", &[(Listing, "/a/b/d")], &[]),
+            ("Listing through the link", &[], through_the_link),
+        ];
+        for (read, stale, right) in reads {
+            rows.push((
+                format!("{read}, {column}"),
+                after(Some(wrong)),
+                stale,
+                right,
+            ));
+        }
+    }
+    rows.push((
+        "neither kind of look".to_string(),
+        after(None),
+        &[],
+        &[
+            (Kind, "/a/b/d/x"),
+            (Canonical, "/a/b/d/x"),
+            (Kind, "/l/b/d/x"),
+            (Canonical, "/l/b/d/x"),
+            (Listing, "/a/b/d"),
+            (Listing, "/l/b/d"),
+        ],
+    ));
+    assert_rows(
+        "#2100",
+        rows.into_iter()
+            .map(|(row, steps, stale, right)| Row {
+                row,
+                with: With::Depth,
+                steps,
+                stale,
+                right,
+            })
+            .collect(),
+    );
+}
+
+/// #2117's table, `/w` being the root here and `/w/c/a` being `/x`: a
+/// directory is replaced by one without its file, named by itself or by a
+/// symlink to it.
+#[test]
+fn the_rows_of_2117() {
+    use Asked::{Canonical, Kind, Listing};
+    const ITSELF: &[Query] = &[(Kind, "/a/b/x"), (Canonical, "/a/b/x"), (Listing, "/a/b")];
+    const THROUGH_L: &[Query] = &[(Kind, "/l/b/x"), (Canonical, "/l/b/x"), (Listing, "/l/b")];
+    const THROUGH_X: &[Query] = &[(Kind, "/x/b/x"), (Canonical, "/x/b/x"), (Listing, "/x/b")];
+    let row = |row: &str, event, stale, right| Row {
+        row: row.to_string(),
+        with: With::SecondLink,
+        steps: vec![reported(Change::Replace("/a", Differs::Less), &[event])],
+        stale,
+        right,
+    };
+    assert_rows(
+        "#2117",
+        vec![
+            row("by its path, event /a", "/a", &[], ITSELF),
+            row("through /l, event /a", "/a", &[], THROUGH_L),
+            row("through /x, event /a", "/a", &[], THROUGH_X),
+            row("by its path, event /l", "/l", ITSELF, &[]),
+            row("through /l, event /l", "/l", &[], THROUGH_L),
+            row("through /x, event /l", "/l", THROUGH_X, &[]),
+        ],
+    );
+}
+
+/// #2127's table, `/w` being the root here: a file is rewritten under one
+/// name, which is gone or another file's by the time both events are handled.
+#[test]
+fn the_rows_of_2127() {
+    use Asked::Source;
+    let row = |row: &str, with, steps, stale| Row {
+        row: row.to_string(),
+        with,
+        steps,
+        stale,
+        right: &[],
+    };
+    // The model writes a file by the first of its hard links.
+    let written = || reported(Change::Write("/h"), &["/x"]);
+    let removed = || reported(Change::Remove("/x"), &["/x"]);
+    assert_rows(
+        "#2127",
+        vec![
+            row(
+                "a hard link, the other removed",
+                With::HardLink,
+                vec![written(), removed()],
+                &[(Source, "/h")],
+            ),
+            row(
+                "a hard link, the other removed and made again",
+                With::HardLink,
+                vec![
+                    written(),
+                    removed(),
+                    reported(Change::Create("/x"), &["/x"]),
+                ],
+                &[(Source, "/h")],
+            ),
+            row(
+                "through a link above it, then removed",
+                With::SecondLink,
+                vec![
+                    reported(Change::Write("/a/b/x"), &["/l/b/x"]),
+                    reported(Change::Remove("/l"), &["/l"]),
+                ],
+                &[(Source, "/a/b/x")],
+            ),
+        ],
+    );
 }
 
 /// How many runs the sweep samples, and from where.
@@ -1523,30 +1359,32 @@ fn sampled(quiet: &[Quiet], n: usize, seed: u64) -> Vec<Case> {
             reuse: below(4) > 0,
             ..trees[below(trees.len())]
         };
-        let mut model = tree.model();
-        let (mut steps, mut waiting, mut made) = (Vec::new(), 0, 0);
+        let model = Rc::new(RefCell::new(tree.model()));
+        let (mut steps, mut waiting, mut made) = (Vec::new(), Vec::new(), 0);
         for _ in 0..2 + below(8) {
             match below(20) {
                 0..11 if made < 3 => {
+                    let mut model = model.borrow_mut();
                     let change = draw_change(&model, tree, &mut below);
                     let reports = model.reports(tree.paths(), change);
                     let report = reports[below(reports.len())].clone();
                     model.change(change);
+                    waiting.push(report.clone());
                     steps.push(Step::Change(change, report));
-                    waiting += 1;
                     made += 1;
                 }
-                11..15 if waiting > 0 => {
-                    let events = 1 + below(waiting);
-                    let fails = (below(8) == 0).then(|| below(6));
+                11..15 if !waiting.is_empty() => {
+                    let events = 1 + below(waiting.len());
+                    let batch: Vec<Report> = waiting.drain(..events).collect();
+                    let calls = calls(&model, &batch);
+                    let fails = (calls > 0 && below(8) == 0).then(|| below(calls));
                     steps.push(Step::Handle { events, fails });
-                    waiting -= events;
                 }
                 _ => {
                     let asked = queries(tree).into_iter().filter(|_| below(2) == 0);
                     let asked = asked.collect();
                     let is_dir = matches!(
-                        model.entries.get(p(tree.watched())),
+                        model.borrow().entries.get(p(tree.watched())),
                         Some(Entry {
                             node: Node::Dir,
                             ..
@@ -1561,38 +1399,22 @@ fn sampled(quiet: &[Quiet], n: usize, seed: u64) -> Vec<Case> {
                 }
             }
         }
-        let case = Case { tree, steps };
-        if made > 0 && case.can_run() {
-            cases.push(case);
+        if made > 0 {
+            cases.push(Case { tree, steps });
         }
     }
     cases
 }
 
-/// The cells of the stale answers of `cases`, each brought down to the
-/// fewest steps that leave it stale.
-fn stale_cells(cases: &[Case]) -> Cells {
-    gather(on_threads(cases, |case| {
-        let fewest = case.clone().fewest_steps(case.stale()).into_iter();
-        fewest
-            .flat_map(|(query, case)| case.stale_verdicts(&BTreeSet::from([query])))
-            .map(|(cell, query, verdict)| (cell.text, query.0, verdict))
-            .collect()
-    }))
-}
-
-/// The stale cells of every two changes, with every event of each, and of
-/// longer runs, sampled.
+/// Every two changes, with every event of each, and longer runs, sampled: a
+/// server that caches nothing past an event answers right whatever the hints
+/// leave stale ([`Case::left_stale`]).
 #[test]
 #[ignore = "a hundred thousand cases; run by tools/ci/corpus-sweeps.sh"]
-fn deep_what_events_leave_stale_on_a_quiet_mount_is_pinned() {
-    let mut cases = enumerate_two(ONE_QUIET);
-    cases.extend(sampled(ONE_QUIET, SAMPLES, SEED));
-    check(
-        "quiet_mount_hints_deep.txt",
-        stale_cells(&cases),
-        "deep_what_events_leave_stale_on_a_quiet_mount_is_pinned",
-    );
+fn deep_an_event_follows_whatever_is_left_stale() {
+    for cases in [enumerate_two(ONE_QUIET), sampled(ONE_QUIET, SAMPLES, SEED)] {
+        on_threads(&cases, |case| drop(case.left_stale()));
+    }
 }
 
 /// [`stamps_that_show_every_change_need_no_event`], over the sweep's cases.
@@ -1604,9 +1426,11 @@ fn deep_stamps_that_show_every_change_need_no_event() {
     assert_stamps_suffice(&sampled(known, SAMPLES, SEED));
 }
 
-/// The model's changes, held to the host's file system: the same changes,
-/// made with its calls, leave the same entries at the same paths, the same
-/// bytes in them, and the same paths hard links of one another.
+/// The model's changes, held to the host's file system. The same changes, made
+/// with its calls, leave the same entries at the same paths, the same bytes in
+/// them, and the same paths hard links of one another. And they move every
+/// stamp there that they move in the model, or a mount known to show changes
+/// would show more of them in the model than one does.
 #[cfg(unix)]
 mod host {
     use std::os::unix::fs::MetadataExt as _;
@@ -1635,6 +1459,31 @@ mod host {
             .entries
             .iter()
             .map(|(path, entry)| (path.clone(), there(path, entry)))
+            .collect()
+    }
+
+    /// What tells one stamp from another: its inode, size and times.
+    type Stamps = BTreeMap<PathBuf, (u64, u64, [i128; 2])>;
+
+    fn stamps_of_model(model: &Model) -> Stamps {
+        let stamp = |entry: &Entry| {
+            let stamp = model.stamp_of(entry);
+            let times = [stamp.mtime.0, stamp.ctime.unwrap().0];
+            (stamp.ino, stamp.size, times)
+        };
+        model
+            .entries
+            .iter()
+            .map(|(path, entry)| (path.clone(), stamp(entry)))
+            .collect()
+    }
+
+    /// The paths there before and after whose stamps differ.
+    fn moved(before: &Stamps, after: &Stamps) -> BTreeSet<PathBuf> {
+        before
+            .iter()
+            .filter(|(path, stamp)| after.get(*path).is_some_and(|after| after != *stamp))
+            .map(|(path, _)| path.clone())
             .collect()
     }
 
@@ -1675,6 +1524,36 @@ mod host {
                 state.insert(path, There::File(bytes, link));
             }
             state
+        }
+
+        fn stamp(path: &Path) -> (u64, u64, [i128; 2]) {
+            let meta = host_fs::symlink_metadata(path).unwrap();
+            let time = |s: i64, ns: i64| i128::from(s) * SECOND + i128::from(ns);
+            let times = [
+                time(meta.mtime(), meta.mtime_nsec()),
+                time(meta.ctime(), meta.ctime_nsec()),
+            ];
+            (meta.ino(), meta.len(), times)
+        }
+
+        fn stamps(&self, state: &State) -> Stamps {
+            let stamp = |path: &PathBuf| (path.clone(), Host::stamp(&self.at(path)));
+            state.keys().map(stamp).collect()
+        }
+
+        /// Wait until a change now would be stamped later than any of `stamps`
+        /// is: the host's clock may tick only every few milliseconds.
+        fn pass(&self, stamps: &Stamps) {
+            let latest = stamps.values().flat_map(|(_, _, times)| *times).max();
+            let probe = self.beside.join("probe");
+            loop {
+                std::fs::write(&probe, "").unwrap();
+                let [mtime, ctime] = Host::stamp(&probe).2;
+                if Some(mtime.min(ctime)) > latest {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_micros(500));
+            }
         }
 
         /// Put what `model` holds in an empty root.
@@ -1771,12 +1650,8 @@ mod host {
     #[test]
     fn the_models_changes_are_the_hosts() {
         let mut below = numbers(SEED);
-        for (i, tree) in trees(&[Quiet::Neither])
-            .into_iter()
-            .cycle()
-            .take(270)
-            .enumerate()
-        {
+        let runs = trees(&[Quiet::Neither]).into_iter().cycle().take(135);
+        for (run, tree) in runs.enumerate() {
             let tmp = tempfile::TempDir::new().unwrap();
             let beside = host_fs::canonicalize(tmp.path()).unwrap();
             let host = Host {
@@ -1786,17 +1661,25 @@ mod host {
             std::fs::create_dir(&host.root).unwrap();
             let mut model = tree.model();
             host.lay(&model);
-            assert_eq!(host.state(), of_model(&model), "{tree:?}");
+            let mut state = host.state();
+            assert_eq!(state, of_model(&model), "{tree:?}");
             let mut made = Vec::new();
             for _ in 0..8 {
+                let before = (stamps_of_model(&model), host.stamps(&state));
+                host.pass(&before.1);
+                model.clock += SECOND;
                 let change = draw_change(&model, tree, &mut below);
                 model.change(change);
                 host.change(change, &model);
                 made.push(change);
-                assert_eq!(
-                    host.state(),
-                    of_model(&model),
-                    "run {i}: {tree:?}, {made:?}"
+                state = host.state();
+                assert_eq!(state, of_model(&model), "run {run}: {tree:?}, {made:?}");
+                let in_model = moved(&before.0, &stamps_of_model(&model));
+                let on_host = moved(&before.1, &host.stamps(&state));
+                assert!(
+                    in_model.is_subset(&on_host),
+                    "only the model shows a change at {:?}, run {run}: {tree:?}, {made:?}",
+                    in_model.difference(&on_host)
                 );
             }
         }

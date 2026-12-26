@@ -5590,10 +5590,11 @@ Oracle:
   the notification reaches the server's own sources.
 - `read_checks::tests::mounts`: what is not matched, over two mounts, one of
   whose stamps never show a change. `tests/manifests/quiet_mount_hints.txt` pins
-  the verdict of every cell of one change and of the routes above, and
-  `quiet_mount_hints_deep.txt` the stale cells of two changes and of sampled
-  runs, each stale one with its issue. Where every mount's stamps show every
-  change, nothing is stale, with the events or without them.
+  each case of one change, or of the routes above, that leaves an answer stale;
+  the rows of the tables in #2100, #2117 and #2127 are tests by name. Some event
+  follows whatever is left stale, in these and in every two changes and sampled
+  longer runs. Where every mount's stamps show every change, nothing is stale,
+  with the events or without them.
 
 
 ## Non-goals
