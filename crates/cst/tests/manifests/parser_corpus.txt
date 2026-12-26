@@ -746,7 +746,6 @@ tests/service/data/SyntaxTree/UnionCase/Missing name 09.fs	errors
 tests/service/data/SyntaxTree/UnionCase/Recover Function Type 01.fs	errors
 tests/service/data/SyntaxTree/UnionCase/Recover Function Type 02.fs	errors
 tests/service/data/SyntaxTree/UnionCase/Recover Function Type 03.fs	errors
-tests/service/data/TestTP/ProvidedTypes.fs	errors
 vsintegration/ItemTemplates/CodeFile/Template/File.fs	errors
 vsintegration/ProjectTemplates/LibraryProject/Template/Library1.fs	errors
 vsintegration/ProjectTemplates/LibraryProject/Template/Script.fsx	errors
