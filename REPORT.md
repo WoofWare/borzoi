@@ -225,3 +225,7 @@ All passed, through `nix develop` with tests under `setpriv`:
 - `corpus-sweeps.sh lsp`.
 
 One flake, reported plainly: `an_unchanged_library_costs_one_stat_per_recorded_source` failed once (`[(0, 17), (0, 79), (0, 80)]`) while another `cargo test` process ran at the same time. It passed twice alone and in the full gate. Its guard holds the fixture's ancestors still against threads in its own process, not against another process making directories in the same temporary directory. A CI job runs one test process, so this should not show there, but the guard's reach is worth knowing.
+
+### The whole-project gate
+
+I ran `bash tools/ci/project-corpus-gate.sh` (every step, outside `nix develop`, materialising the pinned corpus under a temporary cache) on `5a8166c`. It exited 0, and every step's tests pass: resolution, corpus-diff tests, assembly projection, existence index, restore graph, restore cone, xml-doc source and project load. No corpus manifest moved.
