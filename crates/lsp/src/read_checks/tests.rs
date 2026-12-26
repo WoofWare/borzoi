@@ -1,9 +1,10 @@
 //! [`ReadChecks`] against a model file system with a generated clock.
 //!
-//! The model holds files, directories and absolute symlinks. A change to a
-//! directory's entries stamps the directory with the clock rounded down to a
-//! generated granularity up to [`RACY_WINDOW`], so the property covers
-//! coarse-clock filesystems the machine running the tests does not have.
+//! The model holds files, directories, absolute symlinks and hard links, on
+//! one mount, or on more ([`mounts`]). A change to a directory's entries
+//! stamps the directory with the clock rounded down to a generated
+//! granularity up to [`RACY_WINDOW`], so the property covers coarse-clock
+//! filesystems the machine running the tests does not have.
 
 use crate::observed::Unobserved;
 use std::cell::RefCell;
