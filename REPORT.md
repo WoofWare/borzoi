@@ -1,10 +1,85 @@
 # Report for 2084a: a union case's argument, read as FCS reads it
 
-Commit: `3746a01698ea467042fd2214926e57184459f121` on `claude/case-arguments-2084a`, one commit on `main` at
-`55629dd6`, which holds 2081a.
-Fixes #2084.
+Commit: `b4c81d6895df8a9093683621e5a76d71b0cabfa5` on `claude/case-arguments-2084a`, one commit on `main` at `8b90ee66`.
+It is `02380770f`, with round 2's finding fixed. Fixes #2084.
 
-## What was wrong
+**Best merged with 2081b and 2081c, or just before them.** On its own it makes #2081's hole
+reachable from one more place, in programs FCS rejects. See "What it uncovers".
+
+## Round 2's three points
+
+**1. The wrong type in valid programs: confirmed, and fixed.** With
+`type D = B of obj | C of string`, `let f p = (B) (C p)` was published as `'a -> D`, for
+`string -> D`. It was wider than the one shape. Of sixteen small nested programs,
+`02380770f` had seven wrong, and `main` has six of those right.
+
+A case whose equality with the expected type fails now ends the prefix
+(`Incomplete::CaseConversion`), and its fields are not walked. I looked for a case where
+"neither equal nor convertible" is certain. Any type may declare an `op_Implicit`, and
+inference doesn't read those, so there is none, and every such failure declines. That is the
+whole rule.
+
+It does close the `obj` part of #2076: `let f p : obj = C p` and the three other shapes I
+tried publish nothing now. I didn't widen the change for it.
+
+**2. Nesting in the grid.** Eleven elements that are themselves a case or an exception, under
+every head and in every place. New heads give the outer field each kind of type: `obj`, the
+case's own, an interface, and one it converts to by `op_Implicit`. A new place expects `obj`.
+
+| Over the first version of the grid, 95,148 programs | `02380770f` | now |
+|---|---|---|
+| Right on `main`, wrong here | 792 | 0 |
+| of these, in a program FCS accepts | 608 | 0 |
+| Wrong in any program FCS accepts | 789 | 0 |
+
+`02380770f` also fails the part of the grid that the ordinary suite runs, with 12 failures.
+
+I left cells out where a nested case meets a type inference doesn't know, or a tuple or a
+`"s".Length` meets a type not its own. They are #2081: FCS rejects them all, and all but one
+are wrong on `main` too. That one publishes a member where `main` has nothing. 2081c puts
+them back.
+
+**3. Cost.** `covering` (in `oracle-harness`) picks part of a grid in which any two settings
+that meet still do. The ordinary suite runs that: 1366 programs in 10 s on four cores. The
+whole, now 57,492 programs, runs in the existing `infer-corpus-diff` step in 135 s beside the
+corpus comparison. Both use the same expectations. Files hold 200 programs, not 40, which
+cuts FCS's cost by about a quarter. 2081c's grids get the same. 2081b's has 535 programs, so
+I left it whole.
+
+## What it uncovers
+
+    let x = if b then box 1 else A 1
+    if b then 1 else A ("s".Length)
+
+The first line now ends the prefix. The second then has its fields walked, though FCS rejects
+it before them, and `Length` is published. `main` publishes nothing here, but does after
+`let k = [ 1 ]`, which ends the prefix there too. This is #2081's own example. I didn't close
+it here, as that is 2081c's rule. With 2081c on top, nothing in any of these sets is newly
+wrong.
+
+## The generated sets, with nested cases
+
+I put nested cases among the pieces of the 35 sets. 4622 of their 7192 files changed, with
+413,228 answers on `main`:
+
+| | Types | Binders | Members | Receivers |
+|---|---|---|---|---|
+| Right, now wrong: `02380770f` | 3 | 1394 | 0 | 0 |
+| Right, now wrong | 0 | 2 | 0 | 0 |
+| Nothing, now wrong | 0 | 12 | 33 | 33 |
+| Wrong, now right | 0 | 481 | 0 | 0 |
+| Wrong, now nothing | 675 | 1566 | 2222 | 2284 |
+| Nothing, now right | 784 | 1204 | 352 | 375 |
+| Right, now nothing | 3388 | 10622 | 944 | 944 |
+
+FCS rejects every program with something newly wrong. They are the shape above, and a case as
+an operand of an `=` whose other side is of another type (`Two ("a" + "b" = Zf q)`), which
+`main` gets wrong where it stands alone.
+
+FCS accepts 523 of the functions that lost an answer. I read a sample, not all. Those
+hold a case that has to convert, or something that looks like a named field.
+
+## What was wrong, and what changed
 
 Inference checked every argument of a union case against the case's fields. FCS does so for
 some only. With `type D = A of obj * int | B`, the valid
@@ -12,10 +87,6 @@ some only. With `type D = A of obj * int | B`, the valid
     let f p = A (if true then (p, 1) else ("s", 1))
 
 was published as `string -> D`, where FCS gives `obj -> D`.
-
-## What changed
-
-`case_application` gives one of three answers.
 
 | The argument | Read as |
 |---|---|
@@ -25,89 +96,46 @@ was published as `string -> D`, where FCS gives `obj -> D`.
 
 An `exception` constructor's argument is read the same way.
 
-## Where I left the plan
-
-- **`Function` is modelled, not declined.** Declining would leave #2084's own program without
-  a type, and would lose `UPair (id (1, "a"))`, which `infer_union_case_diff` requires. The
-  function's domain is made without the freedom a written field has, so there is no `exact`
-  flag.
-- **The named-field rule has two more certain "no"s.** As worded, an application under a
-  dotted name counts as naming a field, so `Some (List.map f xs)` would decline. An operator
-  that is a dotted name, or a single token that is neither `=` nor `op_Equality`, is
-  positional. Each has cases in the grid that must be typed.
-
-## What it costs
-
-No corpus answer: 25426 (each file alone) and 20283 (by directory), as on `main`.
-
-Over 35 sets of generated programs, 613,352 answers on `main`:
-
-| | Types | Binders | Members | Receivers |
-|---|---|---|---|---|
-| Wrong, now right | 0 | 1394 | 0 | 0 |
-| Wrong, now nothing | 734 | 1399 | 2399 | 2553 |
-| Nothing, now right | 2140 | 2940 | 538 | 585 |
-| Right, now nothing | 1407 | 4533 | 221 | 221 |
-| Now wrong | 0 | 0 | 0 | 0 |
-
-FCS accepts 149 of the functions that lost an answer. In 148 an element is `x = e` and the
-case has no field `x`, as in `Some (x = 1)`. FCS then reads an equality. Inference doesn't
-read field names, so it can't tell. The other is
-`T (if c then ("s".IndexOf("t".Trim()), 1) else (1, 1))`, with one field in `T`. Its argument
-is now walked and `main` walked nothing there. The overloaded `IndexOf` ends the prefix, so
-the function's own type is withheld.
-
-Many wrong answers are left in these sets, which were made to find them. All are on `main`
-too, and the later changes remove most. Some are in valid programs: `let f p : obj =
-A (mono p)` is still published as `'a -> obj`, where FCS gives `bool -> obj`. That is #2076.
-
-## The test
-
-`infer_case_arguments_diff` crosses how the case is named, what it is applied to and where it
-stands: 32,856 programs, graded on every type, binder, member and receiver. None is wrong,
-and 8114 members are published, so it doesn't pass by saying nothing. A second test holds the
-type of an argument not written as the fields. `infer_receiver_at` gains the case of a stray
-comma, `X ("s".Length, 1,)`, where FCS counts the comma's empty place.
+No corpus answer is lost: 25426 (each file alone) and 20283 (by directory), as on `main`.
 
 ## Mutations
 
-Failures are the grid's, unless a test is named.
+On the covering part, which the ordinary suite runs.
 
 | Mutation | Result |
 |---|---|
-| Every argument read as the fields (`main`) | caught, 3324 failures |
-| A function of the fields typed as a written case | caught, 450 |
-| A case in parentheses read as one that is not | caught, 368 |
-| Unchecked fields walked | caught, 1788 |
-| The prefix kept past unchecked fields | caught, 48 |
-| A wrong number of fields read as the fields | caught, 1456 |
-| A named field, the only one, read as its value | caught, 1269 |
-| A named field of several read as its value | caught, 684 |
-| Fields walked after their result failed to relate | caught, 1047 |
-| Exceptions read as functions | caught, 252 |
-| An abbreviated exception's fields counted | caught, 84 |
+| The prefix kept past a case that may convert (`02380770f`) | caught, 12 failures |
+| Unknown fields of a constructor in parentheses unchecked (round 1) | caught, by `a_constructor_in_parentheses_has_its_argument_checked` |
+| Every argument read as the fields (`main`) | caught, 108 failures |
+| A function of the fields typed as a written case | caught, 6 failures |
+| A case in parentheses read as one | caught, 4 failures |
+| Unchecked fields walked | caught, 48 failures |
+| The prefix kept past unchecked fields | caught, 3 failures |
+| A wrong number of fields read as the fields | caught, 62 failures |
+| A named field of one read as its value | caught, 46 failures |
+| A named field of several read as its value | caught, 34 failures |
+| Fields walked after their result failed to relate | caught, 68 failures |
+| Exceptions read as functions | caught, 20 failures |
+| An abbreviated exception's fields counted | caught, 15 failures |
 | Stray commas not counted | caught, by `a_case_counts_the_fields_a_stray_comma_leaves_out` |
-| `op_Equality` not read as `=` | caught, 418 |
-| Any operator read as `=` | caught, 33 |
-| A dotted operator read as `=` | caught, 9 |
-| Any first argument read as a name | caught, 18 |
-| An operator of several tokens, such as `(=)`, not read as `=` | **not caught** |
+| `op_Equality` not read as `=` | caught, 21 failure |
+| An operator of several tokens not read as `=` | **not caught** |
+| Any operator read as `=` | caught, 6 failures |
+| A dotted operator read as `=` | caught, 1 failure |
+| Any first argument read as a name | caught, 3 failures |
 
-The last four rows and "stray commas" were run on the final tests. The other counts are from
-before the last edit to the grid, which put some elements in parentheses, so that "any operator"
-and "a dotted operator" are caught. The last row makes no visible difference: inference doesn't type `(=)` as a
+The one that is not caught makes no visible difference: inference doesn't type `(=)` as a
 value, so it publishes nothing either way. The rule stays because FCS does read `(=) x e` as
 naming a field.
 
 ## Manifests
 
 Three lines of `infer_corpus_dump.txt` move, in the reasons a binding gives for ending early.
-No answer moves.
+No answer moves. Round 2's fix moves none.
 
 ## Commands
 
-On the pushed commit, but for those marked (1). Those ran on `28473d77`, the same patch before it was
-rebased from `b2992ead` to `55629dd6`, without a conflict.
+All on the pushed commit.
 
 | Command | Result |
 |---|---|
@@ -117,22 +145,19 @@ rebased from `b2992ead` to `55629dd6`, without a conflict.
 | `cargo doc` with `-D warnings`: `borzoi-sema` with all features and with none, and `borzoi-oracle-harness` | clean |
 | `cargo test -p borzoi-sema --lib` | 370 passed |
 | `cargo test -p borzoi-oracle-harness` | passed |
-| `cargo test -p borzoi-sema --test all -- infer_ named_argument resolve_named all_case_groups` | 439 passed |
-| `fold_field_census` | passed (1) |
-| `corpus-sweeps.sh sema`, all 8 steps | passed (1). The corpus comparison and the corpus dump passed on the pushed commit too |
-| `cargo test -p borzoi` | 1161 unit and 771 integration tests passed, and the 4 in its other targets (1) |
-| `corpus-sweeps.sh lsp` | all 6 steps passed (1) |
+| `cargo test -p borzoi-sema --test all -- infer_ named_argument resolve_named all_case_groups` | 440 passed |
+| `fold_field_census` | passed |
+| `corpus-sweeps.sh sema`, all 8 steps, the whole grid among them | passed |
+| `cargo test -p borzoi` | 1187 unit and 775 integration tests passed, and the 4 in its other targets |
+| `corpus-sweeps.sh lsp` | all 5 steps passed. A first run was cut off by a two-hour limit, not by a failure |
+| `corpus-sweeps.test.sh` | passed |
 
 ## Not checked
 
-- An exception's own type is still not modelled. Where another type is expected, that is left
-  to 2081c.
-- The groups of `--test all` not named above were not run on this commit. All of them passed
-  on 2081a.
-- The comparison over generated programs and the mutations were made before the rebase.
-- `project-corpus-gate.sh`. No `codex` review was run, as the brief asks.
-
-## What to look at
-
-`may_name_a_field` and `may_be_equals` in `resolve/exprs.rs`. Everything they call positional
-is walked and published.
+- Valid programs where a nested case converts now get no answer, as in `(B) (C p)`. `main` has
+  many of them right. The corpus holds none.
+- An exception's own type is still not modelled.
+- The groups of `--test all` not named above.
+- The newest `main`. Six commits landed during these checks, one of them in the resolver
+  (`192bb833`). This merges with them without a conflict.
+- `project-corpus-gate.sh`. I ran no `codex` review, as the brief asks.
