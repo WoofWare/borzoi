@@ -1626,7 +1626,7 @@ impl<'src> Parser<'src> {
     /// glued `(*)`) or active-pattern (`(|Foo|Bar|)`) name — or `None`. Shared by
     /// [`Self::peek_dotted_opname_pat_head`]'s lookahead and
     /// [`Self::open_dotted_opname_pat_head`]'s segment walk.
-    fn opname_pat_kind_at(&self, idx: usize) -> Option<DottedOpNameHead> {
+    pub(super) fn opname_pat_kind_at(&self, idx: usize) -> Option<DottedOpNameHead> {
         if self.filtered.tokens().kind_at(idx)
             == Some(FilteredKind::Token(TokenKind::LParenStarRParen))
         {

@@ -269,7 +269,8 @@ pub enum NormalisedDecl {
 }
 
 /// One `ParsedHashDirectiveArgument` (`SyntaxTrivia`/`SyntaxTree`): a string
-/// literal, an `int32`, or a source identifier (`__SOURCE_DIRECTORY__` &co.).
+/// literal, an `int32`, an identifier, a `pathOp` path, or a source identifier
+/// (`__SOURCE_DIRECTORY__` &co.).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NormalisedHashDirectiveArg {
     /// `ParsedHashDirectiveArgument.String(value, kind, range)`. The value is
@@ -284,6 +285,11 @@ pub enum NormalisedHashDirectiveArg {
     /// `ParsedHashDirectiveArgument.Ident(ident, range)` — a plain identifier
     /// argument (`#nowarn FS`, `#time on`). The `idText` (backticks stripped).
     Ident(String),
+    /// `ParsedHashDirectiveArgument.LongIdent(path, range)` — a `pathOp`
+    /// argument (`#foo A.B`, `#foo (+)`): the `SynLongIdent`'s segments, an
+    /// operator by its source spelling and an active-pattern name folded
+    /// (`|A|_|`).
+    LongIdent(Vec<String>),
     /// `ParsedHashDirectiveArgument.SourceIdentifier(ident, value, range)` — a
     /// source-location identifier such as `__SOURCE_DIRECTORY__`. `ident` is the
     /// source spelling. `value` is FCS's expanded value, canonicalised after the

@@ -81,6 +81,7 @@ mod parser_diff_functions;
 mod parser_diff_global;
 mod parser_diff_global_pat;
 mod parser_diff_hash_directive;
+mod parser_diff_hash_directive_args_grid;
 mod parser_diff_ifdef;
 mod parser_diff_inherit_record;
 mod parser_diff_inline_il;

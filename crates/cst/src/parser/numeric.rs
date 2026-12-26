@@ -245,6 +245,18 @@ fn int_value_in_range(kind: SyntaxKind, value: u64, hex_bit_pattern: bool) -> bo
 
 /// FCS string form of `Int32.MaxValue + 1` = `string(1UL <<< 31)`.
 const INT32_BAD_MAX: &str = "2147483648";
+/// `true` if `text` (a `Token::Int`, or a `Token::IntSuffixed` with the
+/// `INT32` suffix `l`) is `Int32.MaxValue + 1` with no sign: FCS's lexer makes
+/// it the `INT32` `Int32.MinValue` marked "bad" (`isInt32BadMax`,
+/// `lex.fsl:413`, `:423`), comparing the text with its separators removed. A
+/// rule that reads the mark reports the range error; a `#` directive's
+/// argument does not (`hashDirectiveArg: INT32`, `let n, _ = $1`).
+pub(super) fn is_unsigned_int32_bad_max(text: &str) -> bool {
+    let body = text.strip_suffix('l').unwrap_or(text);
+    separators_well_placed(body, |c| c.is_ascii_digit())
+        && body.chars().filter(|c| *c != '_').eq(INT32_BAD_MAX.chars())
+}
+
 /// FCS string form of `Int64.MaxValue + 1` = `string(1UL <<< 63)`.
 const INT64_BAD_MAX: &str = "9223372036854775808";
 

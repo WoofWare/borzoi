@@ -1,6 +1,7 @@
 //! Long-identifier paths, attribute lists, and `let` binding productions (the
 //! binding LHS; the `= <expr>` RHS lives in [`super::expr`]).
 
+use super::pat::DottedOpNameHead;
 use super::*;
 
 impl<'src> Parser<'src> {
@@ -623,13 +624,28 @@ impl<'src> Parser<'src> {
     }
 
     /// Parse a `#`-directive (FCS's `hashDirective: HASH IDENT hashDirectiveArgs`,
-    /// `pars.fsy:482`) into a [`SyntaxKind::HASH_DIRECTIVE_DECL`] —
+    /// `pars.fsy:483`) into a [`SyntaxKind::HASH_DIRECTIVE_DECL`] —
     /// `SynModuleDecl.HashDirective(ParsedHashDirective(ident, args, _), _)`. The
-    /// directive name is a single `IDENT_TOK`; each argument
-    /// (`hashDirectiveArg: string | INT32 | IDENT`) is a string literal or `int32`
-    /// (a `CONST_EXPR`, reusing [`Self::parse_const_expr`]) or a source identifier
-    /// such as `__SOURCE_DIRECTORY__` (an `IDENT_TOK`). Caller has verified the
-    /// cursor is at the raw `#` (`Token::Hash`).
+    /// directive name is a single `IDENT_TOK`. The arguments are FCS's
+    /// `hashDirectiveArg` (`pars.fsy:499`), each one of:
+    ///
+    /// - `string`: a `STRING` literal (regular, verbatim or triple-quoted; a
+    ///   byte string is `BYTEARRAY`, so not an argument), a
+    ///   `CONST_EXPR` read by [`Self::parse_const_expr`];
+    /// - `INT32` ([`token_is_int32_exponent`], and `2147483648`, which FCS's
+    ///   lexer gives as a marked `Int32.MinValue` and this rule takes
+    ///   unmarked), a `CONST_EXPR` likewise;
+    /// - `IDENT` or `sourceIdentifier` (`__SOURCE_DIRECTORY__`, `__LINE__`, …),
+    ///   an `IDENT_TOK`;
+    /// - `pathOp`: an identifier followed by `.`, or an `opName` (`(+)`,
+    ///   `(|A|_|)`), a `LONG_IDENT` ([`Self::parse_hash_directive_path`]).
+    ///   A lone identifier is `IDENT`, which FCS's grammar lists first.
+    ///
+    /// The arguments end at the first other token, and
+    /// [`Self::parse_hash_directive_args`] says what may follow them. A
+    /// directive FCS's lexer consumes is read by
+    /// [`Self::parse_hash_directive_args_lexer_consumed`]. Caller has verified
+    /// the cursor is at the raw `#` (`Token::Hash`).
     pub(super) fn parse_hash_directive(&mut self) {
         let hash_span = self
             .peek()
@@ -639,55 +655,229 @@ impl<'src> Parser<'src> {
         self.builder.start_node(SyntaxKind::HASH_DIRECTIVE_DECL);
         self.bump_into(SyntaxKind::HASH_TOK);
         // Directive name.
-        if matches!(
-            self.peek(),
-            Some((
-                Ok(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_))),
-                _,
-            ))
-        ) {
-            self.bump_into(SyntaxKind::IDENT_TOK);
+        let name = match self.peek() {
+            Some((Ok(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_))), span)) => {
+                let span = span.clone();
+                self.bump_into(SyntaxKind::IDENT_TOK);
+                Some((&self.source[span.clone()], span))
+            }
+            _ => {
+                let span = self
+                    .peek()
+                    .map(|(_, s)| s.clone())
+                    .unwrap_or_else(|| self.source.len()..self.source.len());
+                self.errors.push(ParseError {
+                    message: "expected a directive name after `#`".to_string(),
+                    span,
+                });
+                None
+            }
+        };
+        // FCS's lexer consumes `#light` and `#indent` glued to the `#`, with
+        // `"on"` / `"off"` or the line end after them (`lex.fsl:1002-1011`),
+        // so its parser never sees them, and no argument rule applies.
+        let lexer_consumed = name.is_some_and(|(text, span)| {
+            span.start == hash_span.end && matches!(text, "light" | "indent")
+        });
+        if lexer_consumed {
+            self.parse_hash_directive_args_lexer_consumed();
         } else {
-            let span = self
-                .peek()
-                .map(|(_, s)| s.clone())
-                .unwrap_or_else(|| self.source.len()..self.source.len());
-            self.errors.push(ParseError {
-                message: "expected a directive name after `#`".to_string(),
-                span,
-            });
+            self.parse_hash_directive_args(hash_span.start);
         }
-        // Arguments (`hashDirectiveArg*`): string / int literals and source
-        // identifiers, on the directive's own line. Stops at the line-ending layout
-        // virtual (`ODECLEND` / `OBLOCKSEP`) or any non-argument token.
+        self.builder.finish_node(); // HASH_DIRECTIVE_DECL
+    }
+
+    /// A `#`-directive's `hashDirectiveArgs` (`pars.fsy:494-505`), as listed
+    /// on [`Self::parse_hash_directive`].
+    ///
+    /// What may follow the arguments on their line is the declaration loop's
+    /// question, and it answers it for the arguments
+    /// [`Self::parse_hash_directive_args_lexer_consumed`] reads. So where this
+    /// reading differs from that one (a path past its first segment, an
+    /// operator name, an `l`-suffixed `INT32`, `Int32.MaxValue + 1`, which
+    /// the constant rule rejects, and a byte string, which is an error here),
+    /// the next token must start a line, no further right than the
+    /// directive's `#` at `hash_start`, or be a `;` or `;;` that ends the
+    /// line. Otherwise the rest of the line is an
+    /// error, read as debris up to that line, as the declaration loop reads
+    /// a row after an error. Reading more must not make an error after it
+    /// disappear (`#foo A.B(1)`, whose `.B` is an error to that loop, would
+    /// otherwise be a directive and an expression).
+    fn parse_hash_directive_args(&mut self, hash_start: usize) {
+        let mut took_more = false;
         loop {
             match self.peek() {
                 Some((
                     Ok(FilteredToken::Raw(
-                        Token::String
-                        | Token::VerbatimString
-                        | Token::TripleString
-                        | Token::Int(_)
-                        | Token::MalformedNumeric(_)
-                        | Token::XInt(_),
+                        Token::String | Token::VerbatimString | Token::TripleString,
                     )),
-                    _,
-                )) => self.parse_const_expr(),
-                // A source identifier (`__SOURCE_DIRECTORY__` / `__SOURCE_FILE__` /
-                // `__LINE__`, lexed as `Token::KeywordString`) or a plain ident —
-                // FCS's `ParsedHashDirectiveArgument.SourceIdentifier`. Emitted as
-                // `IDENT_TOK`; the normaliser reads its text (post-name `IDENT_TOK`s
-                // are the source-identifier args).
-                Some((
-                    Ok(FilteredToken::Raw(
-                        Token::Ident(_) | Token::QuotedIdent(_) | Token::KeywordString(_),
-                    )),
-                    _,
-                )) => self.bump_into(SyntaxKind::IDENT_TOK),
+                    span,
+                )) => {
+                    if self.source[span.clone()].ends_with('B') {
+                        took_more = true;
+                        self.errors.push(ParseError {
+                            message: "a byte string is not a directive argument".to_string(),
+                            span: span.clone(),
+                        });
+                        self.bump_into(SyntaxKind::ERROR);
+                    } else {
+                        self.parse_const_expr();
+                    }
+                }
+                Some((Ok(FilteredToken::Raw(Token::Int(b) | Token::IntSuffixed(b))), _))
+                    if is_unsigned_int32_bad_max(b) =>
+                {
+                    took_more = true;
+                    self.builder.start_node(SyntaxKind::CONST_EXPR);
+                    self.bump_into(SyntaxKind::INT32_LIT);
+                    self.builder.finish_node();
+                }
+                Some((Ok(FilteredToken::Raw(t)), _)) if token_is_int32_exponent(t) => {
+                    took_more |= !Self::lexer_consumed_directive_takes(t);
+                    self.parse_const_expr();
+                }
+                Some((Ok(FilteredToken::Raw(Token::KeywordString(_))), _)) => {
+                    self.bump_into(SyntaxKind::IDENT_TOK);
+                }
+                Some((Ok(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_))), _)) => {
+                    if matches!(
+                        self.next_non_trivia_filtered_after_pos(),
+                        Some(FilteredToken::Raw(Token::Dot))
+                    ) {
+                        took_more = true;
+                        self.parse_hash_directive_path();
+                    } else {
+                        self.bump_into(SyntaxKind::IDENT_TOK);
+                    }
+                }
+                _ if self.opname_pat_kind_at(self.filtered.pos()).is_some() => {
+                    took_more = true;
+                    self.parse_hash_directive_path();
+                }
                 _ => break,
             }
         }
-        self.builder.finish_node(); // HASH_DIRECTIVE_DECL
+        if !took_more {
+            return;
+        }
+        // A separator ending the line ends it too (`#foo A.B ;;`).
+        if let Some((Token::Semi | Token::SemiSemi, sep)) =
+            self.next_non_trivia_raw_at_pos_with_span()
+            && self
+                .next_non_trivia_raw_after_with_span(sep.end)
+                .is_none_or(|(_, s)| self.starts_line_left_of(s.start, hash_start))
+        {
+            return;
+        }
+        let mut reported = false;
+        while let Some((tok, span)) = self.peek().cloned() {
+            let next = match tok {
+                Ok(FilteredToken::Raw(_)) | Err(_) => Some(span),
+                Ok(_) => self.next_non_trivia_raw_at_pos_with_span().map(|(_, s)| s),
+            };
+            let Some(next) = next.filter(|s| !self.starts_line_left_of(s.start, hash_start)) else {
+                break;
+            };
+            if !reported {
+                reported = true;
+                self.errors.push(ParseError {
+                    message: "unexpected token after a directive's arguments".to_string(),
+                    span: next,
+                });
+            }
+            self.bump_into(SyntaxKind::ERROR);
+        }
+    }
+
+    /// Whether the token at `at` is the first on its line, in a column no
+    /// further right than that of `anchor`.
+    fn starts_line_left_of(&self, at: usize, anchor: usize) -> bool {
+        let column = |byte: usize| {
+            let line_start = self.source[..byte].rfind('\n').map_or(0, |i| i + 1);
+            (line_start, self.source[line_start..byte].chars().count())
+        };
+        let (line_start, at_column) = column(at);
+        self.source[line_start..at].trim().is_empty() && at_column <= column(anchor).1
+    }
+
+    /// Whether [`Self::parse_hash_directive_args_lexer_consumed`] takes `t`
+    /// as an argument.
+    fn lexer_consumed_directive_takes(t: &Token<'_>) -> bool {
+        matches!(
+            t,
+            Token::String
+                | Token::VerbatimString
+                | Token::TripleString
+                | Token::Int(_)
+                | Token::MalformedNumeric(_)
+                | Token::XInt(_)
+                | Token::Ident(_)
+                | Token::QuotedIdent(_)
+                | Token::KeywordString(_)
+        )
+    }
+
+    /// The arguments of a directive FCS's lexer consumes (`#light`,
+    /// `#indent`): string and integer literals, identifiers and source
+    /// identifiers, as single tokens. What follows on the line is the
+    /// declaration loop's.
+    fn parse_hash_directive_args_lexer_consumed(&mut self) {
+        while let Some((Ok(FilteredToken::Raw(t)), _)) = self.peek()
+            && Self::lexer_consumed_directive_takes(t)
+        {
+            match t {
+                Token::Ident(_) | Token::QuotedIdent(_) | Token::KeywordString(_) => {
+                    self.bump_into(SyntaxKind::IDENT_TOK);
+                }
+                _ => self.parse_const_expr(),
+            }
+        }
+    }
+
+    /// One `pathOp` argument of a `#`-directive (`pars.fsy:7155`), as a
+    /// `LONG_IDENT`: `ident (DOT ident)* [DOT opName]`, or a lone `opName`.
+    /// An operator name's tokens and an active-pattern name's
+    /// `ACTIVE_PAT_NAME` go inside the `LONG_IDENT`, as in an expression's
+    /// path. A `.` with no identifier or `opName` after it is FCS's
+    /// `ident DOT` recovery: the path keeps the segments before it, and the
+    /// missing identifier is reported at the dot's end. The cursor is at the
+    /// head identifier or `opName`.
+    fn parse_hash_directive_path(&mut self) {
+        self.builder.start_node(SyntaxKind::LONG_IDENT);
+        let mut at_opname = self.opname_pat_kind_at(self.filtered.pos());
+        if at_opname.is_none() {
+            self.bump_into(SyntaxKind::IDENT_TOK);
+            while matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::Dot)), _))) {
+                let dot_end = self.peek().map_or(self.source.len(), |(_, s)| s.end);
+                self.bump_into(SyntaxKind::DOT_TOK);
+                at_opname = self.opname_pat_kind_at(self.filtered.pos());
+                if at_opname.is_some() {
+                    break;
+                }
+                if matches!(
+                    self.peek(),
+                    Some((
+                        Ok(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_))),
+                        _
+                    ))
+                ) {
+                    self.bump_into(SyntaxKind::IDENT_TOK);
+                } else {
+                    self.errors.push(ParseError {
+                        message: "expected an identifier after `.`".to_string(),
+                        span: dot_end..dot_end,
+                    });
+                    break;
+                }
+            }
+        }
+        match at_opname {
+            Some(DottedOpNameHead::Operator { is_star: true }) => self.consume_star_op_value(),
+            Some(DottedOpNameHead::Operator { is_star: false }) => self.consume_paren_op_value(),
+            Some(DottedOpNameHead::ActivePat) => self.parse_active_pat_name(),
+            None => {}
+        }
+        self.builder.finish_node(); // LONG_IDENT
     }
 
     /// Parse the comma-separated `externArgs` (FCS's `externArgs`) into

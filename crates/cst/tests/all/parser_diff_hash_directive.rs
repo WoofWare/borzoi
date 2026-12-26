@@ -2,8 +2,10 @@
 //! FCS's `hashDirective: HASH IDENT hashDirectiveArgs` (`pars.fsy:482`), i.e.
 //! `SynModuleDecl.HashDirective(ParsedHashDirective(ident, args, _), _)`. The
 //! normaliser compares the directive name and the argument list (string / int32
-//! literals and source identifiers such as `__SOURCE_DIRECTORY__`), including
-//! the canonicalised source-identifier expansion.
+//! literals, identifiers, `pathOp` paths and source identifiers such as
+//! `__SOURCE_DIRECTORY__`), including the canonicalised source-identifier
+//! expansion. `parser_diff_hash_directive_args_grid` draws every token kind as
+//! an argument.
 
 use crate::common::{assert_asts_match, assert_asts_match_allow_errors};
 
