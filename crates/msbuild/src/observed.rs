@@ -298,6 +298,7 @@ impl Observer {
                 counts.stats += 1;
             }
             Observation::Stamp(_) => counts.opens += 1,
+            Observation::NewerThan { .. } => counts.stats += 2,
             Observation::Listing(_) => counts.listings += 1,
             Observation::Canonical(_) => counts.canonicalizations += 1,
             // No file-system call: its asker counts its asks.
@@ -512,6 +513,17 @@ pub enum Observation {
         limit: u64,
         answer: Result<BytesDigest, Failure>,
     },
+    /// Whether the file the read's path leads to was last modified later
+    /// than the file `than` leads to, both followed through symlinks (a
+    /// `stat` of each), or the first of the two `stat`s that failed
+    /// ([`newer_than`]): for a reader whose answer turns on that order and
+    /// on nothing else of either file. It is asked again to be confirmed, so
+    /// a file written again with the bytes it held can move it, and a change
+    /// that leaves both times as they were cannot.
+    NewerThan {
+        than: PathBuf,
+        answer: Result<bool, Failure>,
+    },
     /// What the hostfxr library at the read's path answered when asked which
     /// SDK `hostfxr_resolve_sdk2(exe_dir, working_dir, 0)` resolves, or that
     /// it gave no answer ([`hostfxr`]). No file-system call answers it, so
@@ -562,6 +574,10 @@ pub fn answer_now(path: &Path, query: &Observation) -> Option<Observation> {
         Observation::Prefix { limit, .. } => Observation::Prefix {
             limit: *limit,
             answer: bytes_answer(&prefix_of(path, *limit)),
+        },
+        Observation::NewerThan { than, .. } => Observation::NewerThan {
+            than: than.clone(),
+            answer: newer_now(path, than),
         },
         Observation::Hostfxr { .. } => return None,
     })
@@ -1029,6 +1045,14 @@ fn stamp_of(path: &Path) -> Result<FileStamp, Failure> {
         .map_err(|e| Failure::of(&e))
 }
 
+/// What a [`Observation::NewerThan`] read of `path` against `than` answers
+/// now.
+fn newer_now(path: &Path, than: &Path) -> Result<bool, Failure> {
+    let path = stamp_of(path)?;
+    let than = stamp_of(than)?;
+    Ok(path.mtime_ns > than.mtime_ns)
+}
+
 /// `path` opened for reading, with the open file's metadata, when it names a
 /// regular file, following symlinks: the open every whole-file read here
 /// makes. A caller that reads files through a counted disk of its own (the
@@ -1288,6 +1312,24 @@ pub fn identity(observer: &Observer, path: &Path) -> Result<FileId, Failure> {
     let result = stamp_of(path).map(|stamp| stamp.id());
     observer.record(path, Observation::Identity(result.clone()));
     result
+}
+
+/// Whether the file `path` leads to was last modified later than the file
+/// `than` leads to: a `stat` of each, following symlinks, recorded as an
+/// [`Observation::NewerThan`] read of `path`. The answer is the order of the
+/// two times alone, so the read holds while that order does, whatever else
+/// becomes of either file; a reader that depends on more of a file reads
+/// that too.
+pub fn newer_than(observer: &Observer, path: &Path, than: &Path) -> Result<bool, Failure> {
+    let answer = newer_now(path, than);
+    observer.record(
+        path,
+        Observation::NewerThan {
+            than: than.to_path_buf(),
+            answer: answer.clone(),
+        },
+    );
+    answer
 }
 
 /// The file's [`FileStamp`] ([`std::fs::metadata`]), counted as a `stat`

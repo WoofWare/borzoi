@@ -40,6 +40,13 @@
 //! its own (installing a new SDK version, or retargeting a link to a tree of
 //! its own, say) through `extra`.
 //!
+//! Each order of two files' times the read set recorded
+//! ([`Observation::NewerThan`]) is turned over: each of the two files under
+//! `root`, in turn, given a modification time on the other side of the
+//! other's, its bytes as they were. Restoring a file puts its modification
+//! time back with its bytes, so that a restore leaves such an order as it
+//! found it.
+//!
 //! One such rule the sweep cannot make by itself, since `std` cannot make a
 //! FIFO: every regular file replaced by a link to a FIFO the caller made
 //! outside `root` ([`fifo_perturbations`]). Opening a FIFO to read it blocks
@@ -80,6 +87,10 @@ pub enum Edit {
     /// file system then resolves the link to the file made; otherwise the
     /// perturbation is skipped.
     CreateTarget { link: PathBuf, within: PathBuf },
+    /// Give the regular file this modification time, leaving its bytes as
+    /// they are. Made only where the path names a regular file itself (not a
+    /// symlink); otherwise the perturbation is skipped.
+    Retime(PathBuf, std::time::SystemTime),
 }
 
 impl Edit {
@@ -89,7 +100,8 @@ impl Edit {
             Edit::Write(path, _)
             | Edit::Delete(path)
             | Edit::Link(path, _)
-            | Edit::CreateTarget { link: path, .. } => path,
+            | Edit::CreateTarget { link: path, .. }
+            | Edit::Retime(path, _) => path,
         }
     }
 }
@@ -114,6 +126,9 @@ pub enum Why {
     Relink,
     /// A regular file replaced by a link to a FIFO ([`fifo_perturbations`]).
     Fifo,
+    /// A file given a modification time on the other side of another's,
+    /// where the read set recorded their order.
+    Retime,
     /// The caller's own.
     Extra,
 }
@@ -516,6 +531,10 @@ pub fn perturbations(root: &Path, read_set: &ReadSet) -> Vec<Perturbation> {
             | Observation::Prefix {
                 answer: Err(failure),
                 ..
+            }
+            | Observation::NewerThan {
+                answer: Err(failure),
+                ..
             } => failure.is_absent(),
             _ => false,
         };
@@ -527,6 +546,13 @@ pub fn perturbations(root: &Path, read_set: &ReadSet) -> Vec<Perturbation> {
                 edits: vec![Edit::Write(path.clone(), PROPERTY_FILE.to_vec())],
             });
         }
+        if let Observation::NewerThan {
+            than,
+            answer: Ok(newer),
+        } = &read.observation
+        {
+            out.extend(retimes(&path, inside(than).as_deref(), than, *newer));
+        }
         if let Observation::Listing(Ok(_)) = &read.observation {
             for name in ["zz_perturbed.fs", "zz_perturbed.props"] {
                 out.push(Perturbation {
@@ -535,6 +561,41 @@ pub fn perturbations(root: &Path, read_set: &ReadSet) -> Vec<Perturbation> {
                 });
             }
         }
+    }
+    out
+}
+
+/// The perturbations that turn over a recorded order of two files' times
+/// (`newer`: whether `path` was modified later than `than`): `path`, which
+/// lies under the root, given a time on the other side of `than`'s, and
+/// `than` likewise where it lies under the root too (`than_inside`). Only
+/// regular files are retimed; the edit skips anything else.
+fn retimes(path: &Path, than_inside: Option<&Path>, than: &Path, newer: bool) -> Vec<Perturbation> {
+    let second = std::time::Duration::from_secs(1);
+    let time = |path: &Path| {
+        host_fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .ok()
+    };
+    let (Some(path_at), Some(than_at)) = (time(path), time(than)) else {
+        return Vec::new();
+    };
+    // Equal times are not newer, so each side's boundary is the other's time.
+    let mut out = vec![Perturbation {
+        why: Why::Retime,
+        edits: vec![Edit::Retime(
+            path.to_path_buf(),
+            if newer { than_at } else { than_at + second },
+        )],
+    }];
+    if let Some(than) = than_inside {
+        out.push(Perturbation {
+            why: Why::Retime,
+            edits: vec![Edit::Retime(
+                than.to_path_buf(),
+                if newer { path_at } else { path_at - second },
+            )],
+        });
     }
     out
 }
@@ -766,8 +827,10 @@ enum Prior {
         /// The topmost directory the perturbation had to create, if any.
         created: Option<PathBuf>,
     },
-    /// Its bytes and permissions.
-    File(Vec<u8>, std::fs::Permissions),
+    /// Its bytes, permissions and modification time.
+    File(Vec<u8>, std::fs::Permissions, std::time::SystemTime),
+    /// A regular file only retimed ([`Edit::Retime`]): its modification time.
+    Time(std::time::SystemTime),
     Dir(PathBuf),
     /// A symlink, with its target.
     Link(PathBuf),
@@ -789,12 +852,29 @@ fn apply(edits: &[Edit]) -> Result<Undo, Undo> {
             continue;
         }
         let path = edit.path();
+        if let Edit::Retime(path, at) = edit {
+            let Ok(meta) = host_fs::symlink_metadata(path) else {
+                return Err(Undo { priors });
+            };
+            let Ok(was) = meta.modified() else {
+                return Err(Undo { priors });
+            };
+            if !meta.is_file() {
+                return Err(Undo { priors });
+            }
+            let made = set_modified(path, *at);
+            priors.push((path.clone(), Prior::Time(was)));
+            if made.is_err() {
+                return Err(Undo { priors });
+            }
+            continue;
+        }
         let prior = match host_fs::symlink_metadata(path) {
-            Ok(meta) if meta.is_file() => match host_fs::read(path) {
-                Ok(bytes) => Prior::File(bytes, meta.permissions()),
+            Ok(meta) if meta.is_file() => match (host_fs::read(path), meta.modified()) {
+                (Ok(bytes), Ok(modified)) => Prior::File(bytes, meta.permissions(), modified),
                 // An unreadable file (a test of unreadable trees) cannot be
                 // put back as it was, so it is not perturbed.
-                Err(_) => return Err(Undo { priors }),
+                _ => return Err(Undo { priors }),
             },
             Ok(meta) if meta.is_dir() => {
                 let aside = path.with_extension("perturbation-aside");
@@ -831,7 +911,9 @@ fn apply(edits: &[Edit]) -> Result<Undo, Undo> {
             }
             .and_then(|()| path.parent().map_or(Ok(()), std::fs::create_dir_all))
             .and_then(|()| symlink(target, path)),
-            Edit::CreateTarget { .. } => unreachable!("made above, without a prior of the link"),
+            Edit::CreateTarget { .. } | Edit::Retime(..) => {
+                unreachable!("made above, without a prior of the path's own")
+            }
         };
         priors.push((path.to_path_buf(), prior));
         if made.is_err() {
@@ -865,6 +947,10 @@ impl Undo {
 
     fn restore(self) {
         for (path, prior) in self.priors.into_iter().rev() {
+            if let Prior::Time(was) = prior {
+                set_modified(&path, was).expect("restore the modification time");
+                continue;
+            }
             if let Ok(meta) = host_fs::symlink_metadata(&path) {
                 if meta.is_dir() {
                     std::fs::remove_dir_all(&path).expect("remove");
@@ -878,15 +964,22 @@ impl Undo {
                         std::fs::remove_dir_all(created).expect("remove created directories");
                     }
                 }
-                Prior::File(bytes, permissions) => {
+                Prior::File(bytes, permissions, modified) => {
                     std::fs::write(&path, bytes).expect("restore");
+                    set_modified(&path, modified).expect("restore the modification time");
                     std::fs::set_permissions(&path, permissions).expect("restore permissions");
                 }
+                Prior::Time(_) => unreachable!("restored above"),
                 Prior::Dir(aside) => std::fs::rename(aside, &path).expect("restore"),
                 Prior::Link(target) => symlink(&target, &path).expect("restore the symlink"),
             }
         }
     }
+}
+
+/// Give the regular file at `path` the modification time `at`.
+fn set_modified(path: &Path, at: std::time::SystemTime) -> std::io::Result<()> {
+    host_fs::open_for_writing(path)?.set_modified(at)
 }
 
 /// [`Edit::CreateTarget`]: the file made, or `None` (with nothing made) where
@@ -989,6 +1082,72 @@ mod tests {
             borzoi_oracle_harness::panic_silence::take_silenced_panic().expect("the sweep's panic");
         assert!(
             panic.message.contains("which waits for a writer"),
+            "{}",
+            panic.message
+        );
+    }
+
+    /// A computation whose answer is the order of two files' times, recorded
+    /// as that order ([`crate::observed::newer_than`]), passes the sweep in
+    /// both orders. Each file is retimed across the other's time, which
+    /// leaves the read stale and moves the answer; and the rewrites and
+    /// deletions of either file are put back with its time, so that no
+    /// restore leaves the order stale (which the sweep asserts).
+    #[test]
+    fn an_order_of_times_is_turned_over_and_put_back() {
+        for newer in [false, true] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let root = host_fs::canonicalize(tmp.path()).unwrap();
+            let (a, b) = (root.join("a.fs"), root.join("b.dll"));
+            std::fs::write(&a, "module A").unwrap();
+            std::fs::write(&b, "dll").unwrap();
+            let base = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1 << 30);
+            let later = base + std::time::Duration::from_secs(60);
+            set_modified(&a, if newer { later } else { base }).unwrap();
+            set_modified(&b, if newer { base } else { later }).unwrap();
+            let compute = || {
+                let observer = Observer::new();
+                let answer = crate::observed::newer_than(&observer, &a, &b);
+                (answer, observer.finish().0)
+            };
+            assert_eq!(compute().0, Ok(newer));
+            let tally = sweep_with(&root, &compute, &[]);
+            assert_eq!(tally.made.get(&Why::Retime), Some(&2), "{tally:?}");
+            assert_eq!(tally.moved(Why::Retime), 2, "{tally:?}");
+        }
+    }
+
+    /// The control: a computation that compares the two times without
+    /// recording the order fails the sweep. Rewriting `b` moves its time past
+    /// `a`'s, and the read set, which names `a` alone, does not notice. A
+    /// retime is no such control: the sweep retimes only files whose order
+    /// a read recorded, which that retime leaves stale.
+    #[test]
+    fn an_order_of_times_read_unrecorded_fails_the_sweep() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = host_fs::canonicalize(tmp.path()).unwrap();
+        let (a, b) = (root.join("a.fs"), root.join("b.dll"));
+        std::fs::write(&a, "module A").unwrap();
+        std::fs::write(&b, "dll").unwrap();
+        let base = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1 << 30);
+        set_modified(&a, base + std::time::Duration::from_secs(60)).unwrap();
+        set_modified(&b, base).unwrap();
+        let compute = || {
+            let observer = Observer::new();
+            let _ = read_to_string(&observer, &a);
+            let time = |p: &Path| host_fs::metadata(p).and_then(|meta| meta.modified()).ok();
+            (time(&a) > time(&b), observer.finish().0)
+        };
+        let failed = borzoi_oracle_harness::panic_silence::catch_unwind_silent(|| {
+            sweep_with(&root, &compute, &[])
+        });
+        assert!(failed.is_err(), "an unrecorded order of times passed");
+        let panic =
+            borzoi_oracle_harness::panic_silence::take_silenced_panic().expect("the sweep's panic");
+        assert!(
+            panic
+                .message
+                .contains("left every answer in the read set standing"),
             "{}",
             panic.message
         );

@@ -5590,6 +5590,32 @@ Oracle:
   the notification reaches the server's own sources.
 
 
+### Follow-up: an order of two files' times is a read of its own
+
+A reader whose answer turns on whether one file was modified after another
+(a source saved since the build that compiled it, #1473) has no read to
+record that by. A whole-file read's stamp carries the time, but it is
+confirmed by the file's bytes after an event or while racy, so the time can
+move with the read still holding; a `stat` recorded as the file's identity
+says nothing of the time.
+
+`Observation::NewerThan` records it: the read's path, the path it is
+compared with, and whether the first was modified later than the second, or
+the first `stat` that failed (`observed::newer_than`). It is no fact a
+witness or an installed version speaks for (`read_checks::a_fact`), so a
+checker asks it again in every generation that confirms it: a `stat` of each
+file, and no open. It names no file whose stamp an env read, so a watch
+event on either path drops no env; the generation's confirmation decides.
+
+The soundness sweep turns each recorded order over (`Why::Retime`): each of
+the two files under the root given a time on the other side of the other's,
+its bytes kept. A restore puts a file's time back with its bytes, so that no
+restore leaves such an order stale. A dependence on a time that no read
+records is caught where a perturbation moves that time and no recorded read
+of the file (a rewrite of a file the read set does not name); a file whose
+bytes are recorded but whose time is read unrecorded is not, since every
+perturbation of it but a retime moves its bytes too.
+
 ## Non-goals
 
 - **Semantic diagnostics.** The server publishes syntactic diagnostics only.
