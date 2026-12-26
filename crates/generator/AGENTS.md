@@ -32,7 +32,8 @@ parameters, and the files the project declares, with their contents.
 - **Containment.** `run` opens no file. A request for a path that is not declared, to the
   letter, ends the run, naming it.
 - **Bounds.** A generator that asks only for what it has been given is refused at once,
-  and one that is not finished after `MAX_ROUNDS` calls is refused then. What bounds one
+  and one that is not finished after `MAX_ROUNDS` calls is refused then, whatever the
+  last of them asks for. So is a file longer than `MAX_SOURCE_BYTES`, unparsed. What bounds one
   call is its caller's: a native function that loops is not stopped.
 - **The edge.** What is given is a tree that `borzoi-print`'s constructors took. One they
   refuse is refused, naming the node.

@@ -32,7 +32,7 @@ mod wire;
 use std::collections::BTreeMap;
 
 #[cfg(feature = "host")]
-pub use host::{Declared, MAX_ROUNDS, Refusal, SourceFile, SyntaxErrors, run};
+pub use host::{Declared, MAX_ROUNDS, MAX_SOURCE_BYTES, Refusal, SourceFile, SyntaxErrors, run};
 pub use wire::{Malformed, ReadError};
 
 /// The schema this crate reads and writes: a digest of the format in
