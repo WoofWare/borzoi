@@ -59,14 +59,16 @@ impl<'a> Gen<'a> {
         expected: Expected,
     ) -> Inferred {
         self.out.enter_expression();
-        let result = if expected.records() {
-            self.infer_construct(scope, e, expected)
-        } else {
-            let mark = self.out.mark();
-            let result = self.infer_construct(scope, e, expected);
-            self.out.discard_since(mark);
+        let inside = self.inside(scope, e, expected);
+        let result = self.walk_inside(scope, inside, |cx, scope| {
+            if expected.records() {
+                return cx.infer_construct(scope, e, expected);
+            }
+            let mark = cx.out.mark();
+            let result = cx.infer_construct(scope, e, expected);
+            cx.out.discard_since(mark);
             result
-        };
+        });
         self.out.leave_expression();
         result
     }
@@ -594,6 +596,15 @@ impl<'a> Gen<'a> {
         e: &LetOrUseExpr,
         expected: Expected,
     ) -> Inferred {
+        // FCS drops the whole expression for a pattern it does not get past.
+        let patterns_hold = e.bindings().all(|binding| match binding.pat() {
+            Some(Pat::LongIdent(head)) => head.args().all(|arg| is_checked_past(&arg)),
+            Some(pat) => is_checked_past(&pat),
+            None => true,
+        });
+        if !patterns_hold {
+            return Inferred::untyped(self.decline_expected(scope, Incomplete::UndecidedPattern));
+        }
         for binding in e.bindings() {
             // A local that may carry `[<EntryPoint>]` is not typed, as at
             // module level ([`Self::let_binding`]).
@@ -752,7 +763,16 @@ impl<'a> Gen<'a> {
         let mark = self.out.mark();
         // The expected type is this function's own: the walk's proof that it
         // was discharged is the equality's, taken inside the walk or below.
-        let rhs_var = self.infer_expr(scope, rhs, expected).var();
+        let inside = if structural && !scope.complete {
+            self.inside_pattern(scope, rhs, pat_ty)
+        } else {
+            Inside::Checked
+        };
+        let rhs_var = self
+            .walk_inside(scope, inside, |cx, scope| {
+                cx.infer_expr(scope, rhs, expected)
+            })
+            .var();
         if structural
             && rhs_var.is_some_and(|v| {
                 self.mentions_inherited_open(scope, v)

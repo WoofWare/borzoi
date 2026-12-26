@@ -80,6 +80,26 @@ pub struct Slot {
     /// The constraints whose variable's resolution mentions this class
     /// ([`InferTable::attach_constraint`]), as the caller numbers them.
     constraints: Option<Rc<Attached>>,
+    /// Which of its variables the caller has marked ([`InferTable::mark_var`]).
+    marks: Marks,
+}
+
+/// What a caller must know of a variable before it takes it for free
+/// ([`InferTable::mark_var`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VarMark {
+    /// It stands for a subtype of a known type, which nothing checks once it
+    /// is fixed.
+    Bounded,
+    /// It carries a constraint the solver does not hold.
+    Constrained,
+}
+
+/// Which [`VarMark`]s the variables of a class have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Marks {
+    bounded: bool,
+    constrained: bool,
 }
 
 /// A set of constraint numbers, as a tree so that merging two classes' sets
@@ -108,6 +128,7 @@ impl Default for Slot {
             oldest: u32::MAX,
             newest: 0,
             constraints: None,
+            marks: Marks::default(),
         }
     }
 }
@@ -129,6 +150,10 @@ impl UnifyValue for Slot {
             oldest: a.oldest.min(b.oldest),
             newest: a.newest.max(b.newest),
             constraints: join(&a.constraints, &b.constraints),
+            marks: Marks {
+                bounded: a.marks.bounded || b.marks.bounded,
+                constrained: a.marks.constrained || b.marks.constrained,
+            },
         })
     }
 }
@@ -183,6 +208,7 @@ impl Default for TypeBudget {
 
 /// The largest walks an inference table made, by kind: what the corpus sweep
 /// measures the type budget ([`MAX_TYPE_NODES`], [`MAX_TYPE_DEPTH`]) against.
+/// And how much it was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TypeWalks {
     /// The largest type a resolution built, and the deepest.
@@ -190,6 +216,9 @@ pub struct TypeWalks {
     /// The most nodes one unification visited (its occurs checks included),
     /// and the deepest it reached.
     pub unify: TySize,
+    /// How many times a class of variables was looked up or merged, in all:
+    /// what the questions inference asks of the table cost.
+    pub class_lookups: u64,
 }
 
 /// One walk's count against its budget.
@@ -315,6 +344,71 @@ impl<'t> InferTable<'t> {
         }
     }
 
+    /// The union-find table, for one lookup or merge of a class: every one is
+    /// made through here.
+    fn classes(&mut self) -> &mut InPlaceUnificationTable<TyVid> {
+        self.walks.class_lookups += 1;
+        &mut self.table
+    }
+
+    /// Mark `v`, and so its class, for `why`.
+    pub(crate) fn mark_var(&mut self, v: TyVid, why: VarMark) {
+        let mut marks = Marks::default();
+        match why {
+            VarMark::Bounded => marks.bounded = true,
+            VarMark::Constrained => marks.constrained = true,
+        }
+        self.classes()
+            .unify_var_value(
+                v,
+                Slot {
+                    marks,
+                    ..Slot::default()
+                },
+            )
+            .expect("marking a class is infallible");
+    }
+
+    /// Whether `v`'s class holds a variable marked for any reason
+    /// ([`Self::mark_var`]).
+    pub(crate) fn is_marked(&mut self, v: TyVid) -> bool {
+        self.classes().probe_value(v).marks != Marks::default()
+    }
+
+    /// Whether any constraint is attached to the class of the open variable `v`
+    /// ([`Self::attach_constraint`]): one on `v`, or on what holds it.
+    pub(crate) fn is_constrained(&mut self, v: TyVid) -> bool {
+        self.classes().probe_value(v).constraints.is_some()
+    }
+
+    /// Whether `ty` is `written`, a type that holds no variable. It is asked
+    /// level by level, so it costs no more than `written` is large, whatever
+    /// `ty` is; one that does hold a variable is not found equal.
+    pub(crate) fn is_exactly(&mut self, ty: Ty, written: Ty) -> bool {
+        let Head::Term(ty) = self.head(ty) else {
+            return false;
+        };
+        let tys = self.tys;
+        let mut all = |a: &[Ty], b: &[Ty]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| self.is_exactly(a, b))
+        };
+        match (tys.kind(ty), tys.kind(written)) {
+            (TyKind::Named { path: p, args: a }, TyKind::Named { path: q, args: b })
+            | (TyKind::Project { path: p, args: a }, TyKind::Project { path: q, args: b }) => {
+                p == q && all(a, b)
+            }
+            (TyKind::Tuple(a), TyKind::Tuple(b)) => all(a, b),
+            (TyKind::Array { elem: a, rank: m }, TyKind::Array { elem: b, rank: n }) => {
+                m == n && all(&[*a], &[*b])
+            }
+            (TyKind::Fun { arg: a, ret: r }, TyKind::Fun { arg: b, ret: s }) => {
+                all(&[*a, *r], &[*b, *s])
+            }
+            (TyKind::Param(a), TyKind::Param(b)) => a == b,
+            _ => false,
+        }
+    }
+
     /// A table whose walks are held to `budget` rather than the crate's.
     #[cfg(test)]
     pub(crate) fn with_budget(tys: &'t TyTable, budget: TypeBudget) -> Self {
@@ -361,7 +455,7 @@ impl<'t> InferTable<'t> {
         let mut roots = Vec::new();
         self.open_roots_into(resolved, &mut roots);
         for v in roots {
-            self.table
+            self.classes()
                 .unify_var_value(
                     v,
                     Slot {
@@ -394,7 +488,7 @@ impl<'t> InferTable<'t> {
         if set.is_none() {
             return;
         }
-        self.table
+        self.classes()
             .unify_var_value(
                 v,
                 Slot {
@@ -414,7 +508,7 @@ impl<'t> InferTable<'t> {
         self.open_roots_into(resolved, &mut roots);
         let mut stack: Vec<Rc<Attached>> = roots
             .into_iter()
-            .filter_map(|v| self.table.probe_value(v).constraints)
+            .filter_map(|v| self.classes().probe_value(v).constraints)
             .collect();
         let mut seen: crate::hash::HashSet<*const Attached> = Default::default();
         let mut found: crate::hash::HashSet<u32> = out.iter().copied().collect();
@@ -441,14 +535,16 @@ impl<'t> InferTable<'t> {
         let resolved = self.resolve(ty);
         let mut roots = Vec::new();
         self.open_roots_into(resolved, &mut roots);
-        roots.into_iter().any(|v| self.table.probe_value(v).tainted)
+        roots
+            .into_iter()
+            .any(|v| self.classes().probe_value(v).tainted)
     }
 
     /// The roots of the variables of a resolved term, pushed onto `out`.
     fn open_roots_into(&mut self, ty: Ty, out: &mut Vec<TyVid>) {
         match self.tys.kind(ty) {
             TyKind::Var(v) => {
-                let r = self.table.find(*v);
+                let r = self.classes().find(*v);
                 if !out.contains(&r) {
                     out.push(r);
                 }
@@ -490,19 +586,19 @@ impl<'t> InferTable<'t> {
     /// relying on the root's index: each class carries its oldest member's
     /// index ([`Slot`]), so the check costs a find.
     pub(crate) fn any_older_unioned(&mut self, v: TyVid, mark: u32) -> bool {
-        self.table.probe_value(v).oldest < mark
+        self.classes().probe_value(v).oldest < mark
     }
 
     /// Whether `a` and `b` share an equivalence class (are unioned).
     pub(crate) fn unioned(&mut self, a: TyVid, b: TyVid) -> bool {
-        self.table.unioned(a, b)
+        self.classes().unioned(a, b)
     }
 
     /// The root of `v`'s equivalence class: two variables are
     /// [`unioned`](Self::unioned) exactly when their roots are equal, until
     /// the table next changes.
     pub(crate) fn root(&mut self, v: TyVid) -> TyVid {
-        self.table.find(v)
+        self.classes().find(v)
     }
 
     /// Count a walk's visit to `ty`, at `depth`, and to every node below it,
@@ -563,9 +659,9 @@ impl<'t> InferTable<'t> {
 
     /// Look through `ty` one level: a variable to the term it is bound to, or
     /// to its canonical unbound root; any other term to itself.
-    fn head(&mut self, ty: Ty) -> Head {
+    pub(crate) fn head(&mut self, ty: Ty) -> Head {
         match self.tys.kind(ty) {
-            TyKind::Var(v) => match self.table.probe_value(*v).binding {
+            TyKind::Var(v) => match self.classes().probe_value(*v).binding {
                 Some(Binding(bound)) => {
                     debug_assert!(
                         !matches!(self.tys.kind(bound), TyKind::Var(_)),
@@ -573,7 +669,7 @@ impl<'t> InferTable<'t> {
                     );
                     Head::Term(bound)
                 }
-                None => Head::Root(self.table.find(*v)),
+                None => Head::Root(self.classes().find(*v)),
             },
             _ => Head::Term(ty),
         }
@@ -673,7 +769,7 @@ impl<'t> InferTable<'t> {
         }
         walk.visit(depth)?;
         let term = match self.head(ty) {
-            Head::Root(v2) => return Ok(self.table.unioned(v, v2)),
+            Head::Root(v2) => return Ok(self.classes().unioned(v, v2)),
             Head::Term(t) => t,
         };
         let below = depth + 1;
@@ -837,7 +933,7 @@ impl<'t> InferTable<'t> {
             (Head::Root(va), Head::Root(vb)) => {
                 // Both unbound roots (values `None`), so the merge is
                 // infallible — see the module docs.
-                self.table
+                self.classes()
                     .unify_var_var(va, vb)
                     .expect("merging two unbound variables is infallible");
                 return Ok(());
@@ -913,7 +1009,7 @@ impl<'t> InferTable<'t> {
         depth: usize,
         walk: &mut Walk,
     ) -> Result<(), UnifyError> {
-        let slot = self.table.probe_value(v);
+        let slot = self.classes().probe_value(v);
         let unowned = self
             .refuse_unowned
             .as_ref()
@@ -926,7 +1022,7 @@ impl<'t> InferTable<'t> {
         }
         // `v` is an unbound root (value `None`), so binding it cannot
         // conflict — see the module docs.
-        self.table
+        self.classes()
             .unify_var_value(
                 v,
                 Slot {
