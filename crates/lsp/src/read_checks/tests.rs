@@ -17,6 +17,8 @@ use proptest::strategy::ValueTree as _;
 use super::*;
 use crate::vfs::{RACY_WINDOW, Vfs};
 
+mod mounts;
+
 const SECOND: i128 = 1_000_000_000;
 const WINDOW: i128 = RACY_WINDOW.as_nanos() as i128;
 
@@ -30,6 +32,9 @@ enum Node {
 #[derive(Clone, Debug)]
 struct Entry {
     node: Node,
+    /// The mount it is on. An entry's paths are its hard links: they share
+    /// its mount and inode, and what else the model says of it.
+    dev: u64,
     ino: u64,
     mtime: i128,
     ctime: i128,
@@ -52,8 +57,14 @@ struct Model {
     /// that a link replaced, or a tree removed and made again in the same
     /// order, gets back the inodes it had ([`Op::ReuseInodes`]).
     reuse: bool,
-    /// The inodes removals freed, a batch per removal.
-    freed: Vec<std::collections::VecDeque<u64>>,
+    /// The mounts and inodes removals freed, a batch per removal.
+    freed: Vec<Vec<(u64, u64)>>,
+    /// The mounts whose stamps never show a change (D1's "not covered"):
+    /// every time on them is the epoch.
+    quiet: std::collections::BTreeSet<u64>,
+    /// A path whose `lstat` and `stat` fail with an I/O error that is no
+    /// absence.
+    unlookable: Option<PathBuf>,
     /// A change made at a later query or `stat` ([`Op::Interleave`],
     /// [`Op::InterleaveAtStat`]). One at most is pending, so a generation
     /// passes through two states at most: the disk as it began, and as it
@@ -84,6 +95,8 @@ impl Model {
             next_ino: 1,
             reuse: false,
             freed: Vec::new(),
+            quiet: Default::default(),
+            unlookable: None,
             interleaved: None,
             failing: None,
             unreadable_entry: false,
@@ -93,6 +106,7 @@ impl Model {
             PathBuf::from("/"),
             Entry {
                 node: Node::Dir,
+                dev: 1,
                 ino: 1,
                 mtime: 0,
                 ctime: 0,
@@ -115,20 +129,30 @@ impl Model {
         }
     }
 
-    /// The inode a new entry gets: a freed one, if the model reuses them.
-    fn fresh_ino(&mut self) -> u64 {
-        while self.reuse
-            && let Some(batch) = self.freed.last_mut()
-        {
-            match batch.pop_front() {
-                Some(ino) => return ino,
-                None => {
-                    self.freed.pop();
+    /// The inode a new entry on `dev` gets: a freed one, if the model reuses
+    /// them.
+    fn fresh_ino(&mut self, dev: u64) -> u64 {
+        if self.reuse {
+            for batch in self.freed.iter_mut().rev() {
+                if let Some(at) = batch.iter().position(|(freed, _)| *freed == dev) {
+                    return batch.remove(at).1;
                 }
             }
         }
         self.next_ino += 1;
         self.next_ino
+    }
+
+    /// Every path of the entry at `path`: itself, and its hard links.
+    fn links(&self, path: &Path) -> Vec<PathBuf> {
+        let Some(Entry { dev, ino, .. }) = self.entries.get(path) else {
+            return Vec::new();
+        };
+        self.entries
+            .iter()
+            .filter(|(_, entry)| (entry.dev, entry.ino) == (*dev, *ino))
+            .map(|(path, _)| path.clone())
+            .collect()
     }
 
     /// Replace the directory at `path` with a copy of it made anew (new
@@ -160,22 +184,24 @@ impl Model {
     /// be absent; `false` if it cannot be.
     fn create(&mut self, path: &Path, node: Node) -> bool {
         let parent = path.parent().expect("not the root");
-        if !matches!(
-            self.entries.get(parent),
-            Some(Entry {
-                node: Node::Dir,
-                ..
-            })
-        ) || self.entries.contains_key(path)
-        {
+        let Some(&Entry {
+            node: Node::Dir,
+            dev,
+            ..
+        }) = self.entries.get(parent)
+        else {
+            return false;
+        };
+        if self.entries.contains_key(path) {
             return false;
         }
-        let ino = self.fresh_ino();
+        let ino = self.fresh_ino(dev);
         let now = self.tick();
         self.entries.insert(
             path.to_path_buf(),
             Entry {
                 node,
+                dev,
                 ino,
                 mtime: now,
                 ctime: now,
@@ -191,14 +217,29 @@ impl Model {
         if path == Path::new("/") || !self.entries.contains_key(path) {
             return;
         }
-        let freed = self
+        let id = |entry: &Entry| (entry.dev, entry.ino);
+        let removed: Vec<(u64, u64)> = self
             .entries
             .iter()
             .filter(|(p, _)| p.starts_with(path))
-            .map(|(_, e)| e.ino)
+            .map(|(_, e)| id(e))
             .collect();
-        self.freed.push(freed);
         self.entries.retain(|p, _| !p.starts_with(path));
+        // An entry lives while it has a path; losing one changes it.
+        let mut freed: Vec<(u64, u64)> = Vec::new();
+        let now = self.tick();
+        for removed in removed {
+            let mut left = self
+                .entries
+                .values_mut()
+                .filter(|e| id(e) == removed)
+                .peekable();
+            if left.peek().is_none() && !freed.contains(&removed) {
+                freed.push(removed);
+            }
+            left.for_each(|entry| entry.ctime = now);
+        }
+        self.freed.push(freed);
         self.touch(path.parent().expect("not the root"));
     }
 
@@ -236,16 +277,18 @@ impl Model {
     /// Rewrite the file at `path` in place.
     fn write(&mut self, path: &Path, bytes: &[u8]) {
         let now = self.tick();
-        if let Some(Entry {
-            node: Node::File(old),
-            mtime,
-            ctime,
-            ..
-        }) = self.entries.get_mut(path)
-        {
-            *old = bytes.to_vec();
-            *mtime = now;
-            *ctime = now;
+        for link in self.links(path) {
+            if let Some(Entry {
+                node: Node::File(old),
+                mtime,
+                ctime,
+                ..
+            }) = self.entries.get_mut(&link)
+            {
+                *old = bytes.to_vec();
+                *mtime = now;
+                *ctime = now;
+            }
         }
     }
 
@@ -477,11 +520,15 @@ impl Model {
 
     fn stamp(&self, path: &Path) -> io::Result<Stamp> {
         let target = self.resolve(path, true).map_err(io::Error::from)?;
-        Ok(Model::stamp_of(&self.entries[&target]))
+        Ok(self.stamp_of(&self.entries[&target]))
     }
 
-    /// Fail if the call now made is the one [`Model::failing`] names.
-    fn call(&mut self) -> io::Result<()> {
+    /// Fail if the call now made, a `stat` or `lstat` of `path`, is the one
+    /// [`Model::failing`] names, or `path` is [`Model::unlookable`].
+    fn call(&mut self, path: &Path) -> io::Result<()> {
+        if self.unlookable.as_deref() == Some(path) {
+            return Err(io::Error::from(io::ErrorKind::Other));
+        }
         match self.failing {
             Some(0) => {
                 self.failing = None;
@@ -495,24 +542,29 @@ impl Model {
         }
     }
 
-    fn stamp_of(entry: &Entry) -> Stamp {
+    fn stamp_of(&self, entry: &Entry) -> Stamp {
+        let [mtime, ctime] = if self.quiet.contains(&entry.dev) {
+            [0; 2]
+        } else {
+            [entry.mtime, entry.ctime]
+        };
         let size = match &entry.node {
             Node::File(bytes) => bytes.len() as u64,
             _ => 0,
         };
         Stamp {
-            dev: 1,
+            dev: entry.dev,
             ino: entry.ino,
             size,
-            mtime: Nanos(entry.mtime),
-            ctime: Some(Nanos(entry.ctime)),
+            mtime: Nanos(mtime),
+            ctime: Some(Nanos(ctime)),
         }
     }
 }
 
 impl Disk for Rc<RefCell<Model>> {
     fn stat(&self, path: &Path) -> io::Result<Stamp> {
-        self.borrow_mut().call()?;
+        self.borrow_mut().call(path)?;
         let pending = due(&mut self.borrow_mut().interleaved, true);
         if let Some(op) = pending {
             self.borrow_mut().apply(&op);
@@ -543,7 +595,7 @@ impl Probe for Rc<RefCell<Model>> {
     }
 
     fn lstat(&self, path: &Path) -> io::Result<Lstat> {
-        self.borrow_mut().call()?;
+        self.borrow_mut().call(path)?;
         let pending = due(&mut self.borrow_mut().interleaved, true);
         if let Some(op) = pending {
             self.borrow_mut().apply(&op);
@@ -556,7 +608,7 @@ impl Probe for Rc<RefCell<Model>> {
             return Err(io::Error::from(io::ErrorKind::NotADirectory));
         }
         Ok(Lstat {
-            stamp: Model::stamp_of(entry),
+            stamp: model.stamp_of(entry),
             kind: match &entry.node {
                 Node::Dir => Kind::Dir,
                 Node::Link(_) => Kind::Link,
@@ -1447,13 +1499,7 @@ fn a_text_changed_behind_its_stamp_is_read_again_after_its_event() {
             None,
             "a file symlink named",
         ),
-        (
-            "/w/h",
-            &rewrite(&["/w/x", "/w/h"]),
-            "/w/x",
-            None,
-            "a hard link",
-        ),
+        ("/w/h", &rewrite(&["/w/x"]), "/w/x", None, "a hard link"),
         // By a directory above it, moved into its place (#1667), named by
         // itself or by a symlink to it.
         ("/w/a/b/x", &moved_into_place, "/w/a", None, "a directory"),
