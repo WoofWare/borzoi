@@ -29,12 +29,24 @@ CB0BSED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0BSED module`
 CB0BSED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0BSED.Tail member (in CB0BSEDModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0BSED.Tail member (in CB0BSEDModule`0)
 CB0BSEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0BSEX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0BSEX module`0
 CB0BSEX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0BSEX.Tail member (in CB0BSEXModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0BSEX.Tail member (in CB0BSEXModule`0)
+CB0BSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0BSEX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0BSEX_h module`0
+CB0BSEX_h/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0BSEX_h.Tail member (in CB0BSEX_hModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0BSEX_h.Tail member (in CB0BSEX_hModule`0)
+CB0BSEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0BSEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0BSEX_x module`0
+CB0BSEX_x/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0BSEX_x.Tail member (in CB0BSEX_xModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0BSEX_x.Tail member (in CB0BSEX_xModule`0)
 CB0BSMX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0BSMX.CB0BSMX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0BSMX.CB0BSMX type`0
 CB0BSMX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0BSMX.CB0BSMX.Tail member (in CB0BSMX`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB0BSMX.CB0BSMX.Tail member (in CB0BSMX`0)
+CB0BSMX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0BSMX_h.CB0BSMX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0BSMX_h.CB0BSMX_h type`0
+CB0BSMX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0BSMX_h.CB0BSMX_h.Tail member (in CB0BSMX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB0BSMX_h.BaseCB0BSMX_h.Tail member (in BaseCB0BSMX_h`0)
+CB0BSMX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0BSMX_x.CB0BSMX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0BSMX_x.CB0BSMX_x type`0
+CB0BSMX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0BSMX_x.CB0BSMX_x.Tail member (in CB0BSMX_x`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB0BSMX_x.Tail member (in ExtCB0BSMX_x`0)
 CB0BSQD/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0BSQD type`0
 CB0BSQD/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0BSQD.Tail member (in CB0BSQD`0)
 CB0BSQX/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0BSQX type`0
 CB0BSQX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0BSQX.Tail member (in CB0BSQX`0)
+CB0BSQX_h/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0BSQX_h type`0
+CB0BSQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0BSQX_h.Tail member (in BaseCB0BSQX_h`0)
+CB0BSQX_x/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0BSQX_x type`0
+CB0BSQX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0BSQX_x.Tail member (in ExtCB0BSQX_x`0)
 CB0BUED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0BUED module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0BUED module`0
 CB0BUED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0BUED.Tail member (in CB0BUEDModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0BUED.Tail member (in CB0BUEDModule`0)
 CB0BUEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0BUEX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0BUEX module`0
@@ -49,8 +61,20 @@ CB0BUQD/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0BUQD typ
 CB0BUQD/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0BUQD.Tail unioncase (in CB0BUQD`0)
 CB0BUQX/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0BUQX type`0
 CB0BUQX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0BUQX.Tail unioncase (in CB0BUQX`0)
+CB0MCEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MCEX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0MCEX_h module`0
+CB0MCEX_h/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MCEX_h.Tail member (in CB0MCEX_hModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0MCEX_h.Tail member (in CB0MCEX_hModule`0)
+CB0MCEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MCEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0MCEX_x module`0
+CB0MCEX_x/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MCEX_x.Tail member (in CB0MCEX_xModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0MCEX_x.Tail member (in CB0MCEX_xModule`0)
 CB0MCMX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0MCMX.CB0MCMX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0MCMX.CB0MCMX module`0
 CB0MCMX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB0MCMX.CB0MCMX.Tail member (in CB0MCMXModule`0)
+CB0MCMX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0MCMX_h.CB0MCMX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0MCMX_h.CB0MCMX_h type`0
+CB0MCMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB0MCMX_h.BaseCB0MCMX_h.Tail member (in BaseCB0MCMX_h`0)
+CB0MCMX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0MCMX_x.CB0MCMX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0MCMX_x.CB0MCMX_x type`0
+CB0MCMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0MCMX_x.Tail member (in ExtCB0MCMX_x`0)
+CB0MCQX_h/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0MCQX_h type`0
+CB0MCQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0MCQX_h.Tail member (in BaseCB0MCQX_h`0)
+CB0MCQX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0MCQX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0MCQX_x type`0
+CB0MCQX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0MCQX_x.Tail member (in CB0MCQX_xModule`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB0MCQX_x.Tail member (in ExtCB0MCQX_x`0)
 CB0MCYX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0MCYX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0MCYX module`0
 CB0MCYX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0MCYX.Tail type`0
 CB0MCZX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0MCZX.CB0MCZX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0MCZX.CB0MCZX module`0
@@ -79,12 +103,24 @@ CB0MSED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MSED module`
 CB0MSED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MSED.Tail member (in CB0MSEDModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0MSED.Tail member (in CB0MSEDModule`0)
 CB0MSEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MSEX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0MSEX module`0
 CB0MSEX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MSEX.Tail member (in CB0MSEXModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0MSEX.Tail member (in CB0MSEXModule`0)
+CB0MSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MSEX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0MSEX_h module`0
+CB0MSEX_h/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MSEX_h.Tail member (in CB0MSEX_hModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0MSEX_h.Tail member (in CB0MSEX_hModule`0)
+CB0MSEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MSEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0MSEX_x module`0
+CB0MSEX_x/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MSEX_x.Tail member (in CB0MSEX_xModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0MSEX_x.Tail member (in CB0MSEX_xModule`0)
 CB0MSMX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0MSMX.CB0MSMX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0MSMX.CB0MSMX module`0
 CB0MSMX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB0MSMX.CB0MSMX.Tail member (in CB0MSMXModule`0)
+CB0MSMX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0MSMX_h.CB0MSMX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0MSMX_h.CB0MSMX_h type`0
+CB0MSMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB0MSMX_h.BaseCB0MSMX_h.Tail member (in BaseCB0MSMX_h`0)
+CB0MSMX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0MSMX_x.CB0MSMX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0MSMX_x.CB0MSMX_x type`0
+CB0MSMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0MSMX_x.Tail member (in ExtCB0MSMX_x`0)
 CB0MSQD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MSQD module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0MSQD module`0
 CB0MSQD/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MSQD.Tail member (in CB0MSQDModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0MSQD.Tail member (in CB0MSQDModule`0)
 CB0MSQX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MSQX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0MSQX module`0
 CB0MSQX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MSQX.Tail member (in CB0MSQXModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0MSQX.Tail member (in CB0MSQXModule`0)
+CB0MSQX_h/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0MSQX_h type`0
+CB0MSQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0MSQX_h.Tail member (in BaseCB0MSQX_h`0)
+CB0MSQX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0MSQX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0MSQX_x type`0
+CB0MSQX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0MSQX_x.Tail member (in CB0MSQX_xModule`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB0MSQX_x.Tail member (in ExtCB0MSQX_x`0)
 CB0MSYX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0MSYX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0MSYX module`0
 CB0MSYX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0MSYX.Tail type`0
 CB0MSZX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0MSZX.CB0MSZX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0MSZX.CB0MSZX module`0
@@ -99,8 +135,20 @@ CB0MUQD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MUQD module`
 CB0MUQD/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MUQD.Tail member (in CB0MUQDModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0MUQD.Tail member (in CB0MUQDModule`0)
 CB0MUQX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MUQX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0MUQX module`0
 CB0MUQX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0MUQX.Tail member (in CB0MUQXModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0MUQX.Tail member (in CB0MUQXModule`0)
+CB0NCEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0NCEX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0NCEX_h type`0
+CB0NCEX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0NCEX_h.Tail member (in BaseCB0NCEX_h`0)
+CB0NCEX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0NCEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0NCEX_x type`0
+CB0NCEX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0NCEX_x.Tail member (in ExtCB0NCEX_x`0)
 CB0NCMX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.OCB0NCMX.CB0NCMX type`0	fcs -
 CB0NCMX/leaf	silent	ours -	fcs -
+CB0NCMX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0NCMX_h.CB0NCMX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0NCMX_h.CB0NCMX_h type`0
+CB0NCMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB0NCMX_h.BaseCB0NCMX_h.Tail member (in BaseCB0NCMX_h`0)
+CB0NCMX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0NCMX_x.CB0NCMX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0NCMX_x.CB0NCMX_x type`0
+CB0NCMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0NCMX_x.Tail member (in ExtCB0NCMX_x`0)
+CB0NCQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0NCQX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0NCQX_h type`0
+CB0NCQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0NCQX_h.Tail member (in BaseCB0NCQX_h`0)
+CB0NCQX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0NCQX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0NCQX_x type`0
+CB0NCQX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0NCQX_x.Tail member (in ExtCB0NCQX_x`0)
 CB0NCTD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0NCTD type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0NCTD type`0
 CB0NCTX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0NCTX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0NCTX type`0
 CB0NCYX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0NCYX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0NCYX module`0
@@ -135,12 +183,24 @@ CB0NSED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB0NSED type`0	
 CB0NSED/leaf	silent	ours -	fcs -
 CB0NSEX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CB0NSEX module`0	fcs -
 CB0NSEX/leaf	silent	ours -	fcs -
+CB0NSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0NSEX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0NSEX_h type`0
+CB0NSEX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0NSEX_h.Tail member (in BaseCB0NSEX_h`0)
+CB0NSEX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0NSEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0NSEX_x type`0
+CB0NSEX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0NSEX_x.Tail member (in ExtCB0NSEX_x`0)
 CB0NSMX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.OCB0NSMX.CB0NSMX type`0	fcs -
 CB0NSMX/leaf	silent	ours -	fcs -
+CB0NSMX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0NSMX_h.CB0NSMX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0NSMX_h.CB0NSMX_h type`0
+CB0NSMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB0NSMX_h.BaseCB0NSMX_h.Tail member (in BaseCB0NSMX_h`0)
+CB0NSMX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0NSMX_x.CB0NSMX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0NSMX_x.CB0NSMX_x type`0
+CB0NSMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0NSMX_x.Tail member (in ExtCB0NSMX_x`0)
 CB0NSQD/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CB0NSQD module`0	fcs -
 CB0NSQD/leaf	silent	ours -	fcs -
 CB0NSQX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CB0NSQX module`0	fcs -
 CB0NSQX/leaf	silent	ours -	fcs -
+CB0NSQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0NSQX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0NSQX_h type`0
+CB0NSQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0NSQX_h.Tail member (in BaseCB0NSQX_h`0)
+CB0NSQX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0NSQX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0NSQX_x type`0
+CB0NSQX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0NSQX_x.Tail member (in ExtCB0NSQX_x`0)
 CB0NSYX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0NSYX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0NSYX module`0
 CB0NSYX/leaf	silent	ours -	fcs -
 CB0NSZX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0NSZX.CB0NSZX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0NSZX.CB0NSZX module`0
@@ -187,12 +247,24 @@ CB0TSED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0TSED type`0	
 CB0TSED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0TSED.Tail member (in CB0TSED`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0TSED.Tail member (in CB0TSED`0)
 CB0TSEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0TSEX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0TSEX type`0
 CB0TSEX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0TSEX.Tail member (in CB0TSEX`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0TSEX.Tail member (in CB0TSEX`0)
+CB0TSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0TSEX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0TSEX_h type`0
+CB0TSEX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0TSEX_h.Tail member (in CB0TSEX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0TSEX_h.Tail member (in BaseCB0TSEX_h`0)
+CB0TSEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0TSEX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0TSEX_x type`0
+CB0TSEX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0TSEX_x.Tail member (in CB0TSEX_x`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB0TSEX_x.Tail member (in ExtCB0TSEX_x`0)
 CB0TSMX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0TSMX.CB0TSMX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0TSMX.CB0TSMX type`0
 CB0TSMX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0TSMX.CB0TSMX.Tail member (in CB0TSMX`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB0TSMX.CB0TSMX.Tail member (in CB0TSMX`0)
+CB0TSMX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0TSMX_h.CB0TSMX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0TSMX_h.CB0TSMX_h type`0
+CB0TSMX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0TSMX_h.CB0TSMX_h.Tail member (in CB0TSMX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB0TSMX_h.BaseCB0TSMX_h.Tail member (in BaseCB0TSMX_h`0)
+CB0TSMX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0TSMX_x.CB0TSMX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0TSMX_x.CB0TSMX_x type`0
+CB0TSMX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0TSMX_x.CB0TSMX_x.Tail member (in CB0TSMX_x`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB0TSMX_x.Tail member (in ExtCB0TSMX_x`0)
 CB0TSQD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0TSQD type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0TSQD type`0
 CB0TSQD/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0TSQD.Tail member (in CB0TSQD`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0TSQD.Tail member (in CB0TSQD`0)
 CB0TSQX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0TSQX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0TSQX type`0
 CB0TSQX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0TSQX.Tail member (in CB0TSQX`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0TSQX.Tail member (in CB0TSQX`0)
+CB0TSQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0TSQX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0TSQX_h type`0
+CB0TSQX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0TSQX_h.Tail member (in CB0TSQX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0TSQX_h.Tail member (in BaseCB0TSQX_h`0)
+CB0TSQX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0TSQX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0TSQX_x type`0
+CB0TSQX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0TSQX_x.Tail member (in CB0TSQX_x`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB0TSQX_x.Tail member (in ExtCB0TSQX_x`0)
 CB0TUED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0TUED type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0TUED type`0
 CB0TUED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0TUED.Tail unioncase (in CB0TUED`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0TUED.Tail unioncase (in CB0TUED`0)
 CB0TUEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0TUEX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0TUEX type`0
@@ -235,12 +307,24 @@ CB0iBSED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iBSED modul
 CB0iBSED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iBSED.Tail member (in CB0iBSEDModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBSED.Tail member (in CB0iBSEDModule`0)
 CB0iBSEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iBSEX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBSEX module`0
 CB0iBSEX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iBSEX.Tail member (in CB0iBSEXModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBSEX.Tail member (in CB0iBSEXModule`0)
+CB0iBSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iBSEX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBSEX_h module`0
+CB0iBSEX_h/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iBSEX_h.Tail member (in CB0iBSEX_hModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBSEX_h.Tail member (in CB0iBSEX_hModule`0)
+CB0iBSEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iBSEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBSEX_x module`0
+CB0iBSEX_x/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iBSEX_x.Tail member (in CB0iBSEX_xModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBSEX_x.Tail member (in CB0iBSEX_xModule`0)
 CB0iBSMX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0iBSMX.CB0iBSMX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iBSMX.CB0iBSMX type`0
 CB0iBSMX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0iBSMX.CB0iBSMX.Tail member (in CB0iBSMX`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iBSMX.CB0iBSMX.Tail member (in CB0iBSMX`0)
+CB0iBSMX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0iBSMX_h.CB0iBSMX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iBSMX_h.CB0iBSMX_h type`0
+CB0iBSMX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0iBSMX_h.CB0iBSMX_h.Tail member (in CB0iBSMX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iBSMX_h.BaseCB0iBSMX_h.Tail member (in BaseCB0iBSMX_h`0)
+CB0iBSMX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0iBSMX_x.CB0iBSMX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iBSMX_x.CB0iBSMX_x type`0
+CB0iBSMX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0iBSMX_x.CB0iBSMX_x.Tail member (in CB0iBSMX_x`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB0iBSMX_x.Tail member (in ExtCB0iBSMX_x`0)
 CB0iBSQD/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBSQD type`0
 CB0iBSQD/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBSQD.Tail member (in CB0iBSQD`0)
 CB0iBSQX/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBSQX type`0
 CB0iBSQX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBSQX.Tail member (in CB0iBSQX`0)
+CB0iBSQX_h/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBSQX_h type`0
+CB0iBSQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0iBSQX_h.Tail member (in BaseCB0iBSQX_h`0)
+CB0iBSQX_x/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBSQX_x type`0
+CB0iBSQX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0iBSQX_x.Tail member (in ExtCB0iBSQX_x`0)
 CB0iBUED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iBUED module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBUED module`0
 CB0iBUED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iBUED.Tail member (in CB0iBUEDModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBUED.Tail member (in CB0iBUEDModule`0)
 CB0iBUEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iBUEX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBUEX module`0
@@ -255,8 +339,20 @@ CB0iBUQD/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBUQD t
 CB0iBUQD/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBUQD.Tail unioncase (in CB0iBUQD`0)
 CB0iBUQX/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBUQX type`0
 CB0iBUQX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0iBUQX.Tail unioncase (in CB0iBUQX`0)
+CB0iMCEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMCEX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMCEX_h module`0
+CB0iMCEX_h/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMCEX_h.Tail member (in CB0iMCEX_hModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMCEX_h.Tail member (in CB0iMCEX_hModule`0)
+CB0iMCEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMCEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMCEX_x module`0
+CB0iMCEX_x/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMCEX_x.Tail member (in CB0iMCEX_xModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMCEX_x.Tail member (in CB0iMCEX_xModule`0)
 CB0iMCMX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0iMCMX.CB0iMCMX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iMCMX.CB0iMCMX module`0
 CB0iMCMX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iMCMX.CB0iMCMX.Tail member (in CB0iMCMXModule`0)
+CB0iMCMX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0iMCMX_h.CB0iMCMX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iMCMX_h.CB0iMCMX_h type`0
+CB0iMCMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iMCMX_h.BaseCB0iMCMX_h.Tail member (in BaseCB0iMCMX_h`0)
+CB0iMCMX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0iMCMX_x.CB0iMCMX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iMCMX_x.CB0iMCMX_x type`0
+CB0iMCMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0iMCMX_x.Tail member (in ExtCB0iMCMX_x`0)
+CB0iMCQX_h/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMCQX_h type`0
+CB0iMCQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0iMCQX_h.Tail member (in BaseCB0iMCQX_h`0)
+CB0iMCQX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iMCQX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMCQX_x type`0
+CB0iMCQX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iMCQX_x.Tail member (in CB0iMCQX_xModule`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB0iMCQX_x.Tail member (in ExtCB0iMCQX_x`0)
 CB0iMCYX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iMCYX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMCYX module`0
 CB0iMCYX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMCYX.Tail type`0
 CB0iMCZX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0iMCZX.CB0iMCZX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iMCZX.CB0iMCZX module`0
@@ -285,12 +381,24 @@ CB0iMSED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMSED modul
 CB0iMSED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMSED.Tail member (in CB0iMSEDModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMSED.Tail member (in CB0iMSEDModule`0)
 CB0iMSEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMSEX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMSEX module`0
 CB0iMSEX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMSEX.Tail member (in CB0iMSEXModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMSEX.Tail member (in CB0iMSEXModule`0)
+CB0iMSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMSEX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMSEX_h module`0
+CB0iMSEX_h/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMSEX_h.Tail member (in CB0iMSEX_hModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMSEX_h.Tail member (in CB0iMSEX_hModule`0)
+CB0iMSEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMSEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMSEX_x module`0
+CB0iMSEX_x/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMSEX_x.Tail member (in CB0iMSEX_xModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMSEX_x.Tail member (in CB0iMSEX_xModule`0)
 CB0iMSMX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0iMSMX.CB0iMSMX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iMSMX.CB0iMSMX module`0
 CB0iMSMX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iMSMX.CB0iMSMX.Tail member (in CB0iMSMXModule`0)
+CB0iMSMX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0iMSMX_h.CB0iMSMX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iMSMX_h.CB0iMSMX_h type`0
+CB0iMSMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iMSMX_h.BaseCB0iMSMX_h.Tail member (in BaseCB0iMSMX_h`0)
+CB0iMSMX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0iMSMX_x.CB0iMSMX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iMSMX_x.CB0iMSMX_x type`0
+CB0iMSMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0iMSMX_x.Tail member (in ExtCB0iMSMX_x`0)
 CB0iMSQD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMSQD module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMSQD module`0
 CB0iMSQD/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMSQD.Tail member (in CB0iMSQDModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMSQD.Tail member (in CB0iMSQDModule`0)
 CB0iMSQX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMSQX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMSQX module`0
 CB0iMSQX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMSQX.Tail member (in CB0iMSQXModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMSQX.Tail member (in CB0iMSQXModule`0)
+CB0iMSQX_h/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMSQX_h type`0
+CB0iMSQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0iMSQX_h.Tail member (in BaseCB0iMSQX_h`0)
+CB0iMSQX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iMSQX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMSQX_x type`0
+CB0iMSQX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iMSQX_x.Tail member (in CB0iMSQX_xModule`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB0iMSQX_x.Tail member (in ExtCB0iMSQX_x`0)
 CB0iMSYX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iMSYX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMSYX module`0
 CB0iMSYX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMSYX.Tail type`0
 CB0iMSZX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0iMSZX.CB0iMSZX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iMSZX.CB0iMSZX module`0
@@ -305,8 +413,20 @@ CB0iMUQD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMUQD modul
 CB0iMUQD/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMUQD.Tail member (in CB0iMUQDModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMUQD.Tail member (in CB0iMUQDModule`0)
 CB0iMUQX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMUQX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMUQX module`0
 CB0iMUQX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iMUQX.Tail member (in CB0iMUQXModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iMUQX.Tail member (in CB0iMUQXModule`0)
+CB0iNCEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iNCEX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iNCEX_h type`0
+CB0iNCEX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0iNCEX_h.Tail member (in BaseCB0iNCEX_h`0)
+CB0iNCEX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iNCEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iNCEX_x type`0
+CB0iNCEX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0iNCEX_x.Tail member (in ExtCB0iNCEX_x`0)
 CB0iNCMX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.OCB0iNCMX.CB0iNCMX type`0	fcs -
 CB0iNCMX/leaf	silent	ours -	fcs -
+CB0iNCMX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0iNCMX_h.CB0iNCMX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iNCMX_h.CB0iNCMX_h type`0
+CB0iNCMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iNCMX_h.BaseCB0iNCMX_h.Tail member (in BaseCB0iNCMX_h`0)
+CB0iNCMX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0iNCMX_x.CB0iNCMX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iNCMX_x.CB0iNCMX_x type`0
+CB0iNCMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0iNCMX_x.Tail member (in ExtCB0iNCMX_x`0)
+CB0iNCQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iNCQX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iNCQX_h type`0
+CB0iNCQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0iNCQX_h.Tail member (in BaseCB0iNCQX_h`0)
+CB0iNCQX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iNCQX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iNCQX_x type`0
+CB0iNCQX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0iNCQX_x.Tail member (in ExtCB0iNCQX_x`0)
 CB0iNCYX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iNCYX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iNCYX module`0
 CB0iNCYX/leaf	silent	ours -	fcs -
 CB0iNCZX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0iNCZX.CB0iNCZX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iNCZX.CB0iNCZX module`0
@@ -335,12 +455,24 @@ CB0iNSED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB0iNSED type`
 CB0iNSED/leaf	silent	ours -	fcs -
 CB0iNSEX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CB0iNSEX module`0	fcs -
 CB0iNSEX/leaf	silent	ours -	fcs -
+CB0iNSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iNSEX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iNSEX_h type`0
+CB0iNSEX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0iNSEX_h.Tail member (in BaseCB0iNSEX_h`0)
+CB0iNSEX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iNSEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iNSEX_x type`0
+CB0iNSEX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0iNSEX_x.Tail member (in ExtCB0iNSEX_x`0)
 CB0iNSMX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.OCB0iNSMX.CB0iNSMX type`0	fcs -
 CB0iNSMX/leaf	silent	ours -	fcs -
+CB0iNSMX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0iNSMX_h.CB0iNSMX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iNSMX_h.CB0iNSMX_h type`0
+CB0iNSMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iNSMX_h.BaseCB0iNSMX_h.Tail member (in BaseCB0iNSMX_h`0)
+CB0iNSMX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0iNSMX_x.CB0iNSMX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iNSMX_x.CB0iNSMX_x type`0
+CB0iNSMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0iNSMX_x.Tail member (in ExtCB0iNSMX_x`0)
 CB0iNSQD/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CB0iNSQD module`0	fcs -
 CB0iNSQD/leaf	silent	ours -	fcs -
 CB0iNSQX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CB0iNSQX module`0	fcs -
 CB0iNSQX/leaf	silent	ours -	fcs -
+CB0iNSQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iNSQX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iNSQX_h type`0
+CB0iNSQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0iNSQX_h.Tail member (in BaseCB0iNSQX_h`0)
+CB0iNSQX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iNSQX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iNSQX_x type`0
+CB0iNSQX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB0iNSQX_x.Tail member (in ExtCB0iNSQX_x`0)
 CB0iNSYX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iNSYX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iNSYX module`0
 CB0iNSYX/leaf	silent	ours -	fcs -
 CB0iNSZX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0iNSZX.CB0iNSZX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iNSZX.CB0iNSZX module`0
@@ -383,12 +515,24 @@ CB0iTSED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iTSED type`
 CB0iTSED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iTSED.Tail member (in CB0iTSED`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iTSED.Tail member (in CB0iTSED`0)
 CB0iTSEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iTSEX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iTSEX type`0
 CB0iTSEX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iTSEX.Tail member (in CB0iTSEX`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iTSEX.Tail member (in CB0iTSEX`0)
+CB0iTSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iTSEX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iTSEX_h type`0
+CB0iTSEX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iTSEX_h.Tail member (in CB0iTSEX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0iTSEX_h.Tail member (in BaseCB0iTSEX_h`0)
+CB0iTSEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iTSEX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iTSEX_x type`0
+CB0iTSEX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iTSEX_x.Tail member (in CB0iTSEX_x`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB0iTSEX_x.Tail member (in ExtCB0iTSEX_x`0)
 CB0iTSMX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0iTSMX.CB0iTSMX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iTSMX.CB0iTSMX type`0
 CB0iTSMX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0iTSMX.CB0iTSMX.Tail member (in CB0iTSMX`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iTSMX.CB0iTSMX.Tail member (in CB0iTSMX`0)
+CB0iTSMX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0iTSMX_h.CB0iTSMX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iTSMX_h.CB0iTSMX_h type`0
+CB0iTSMX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0iTSMX_h.CB0iTSMX_h.Tail member (in CB0iTSMX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iTSMX_h.BaseCB0iTSMX_h.Tail member (in BaseCB0iTSMX_h`0)
+CB0iTSMX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB0iTSMX_x.CB0iTSMX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB0iTSMX_x.CB0iTSMX_x type`0
+CB0iTSMX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB0iTSMX_x.CB0iTSMX_x.Tail member (in CB0iTSMX_x`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB0iTSMX_x.Tail member (in ExtCB0iTSMX_x`0)
 CB0iTSQD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iTSQD type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iTSQD type`0
 CB0iTSQD/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iTSQD.Tail member (in CB0iTSQD`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iTSQD.Tail member (in CB0iTSQD`0)
 CB0iTSQX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iTSQX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iTSQX type`0
 CB0iTSQX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iTSQX.Tail member (in CB0iTSQX`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iTSQX.Tail member (in CB0iTSQX`0)
+CB0iTSQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iTSQX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iTSQX_h type`0
+CB0iTSQX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iTSQX_h.Tail member (in CB0iTSQX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB0iTSQX_h.Tail member (in BaseCB0iTSQX_h`0)
+CB0iTSQX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iTSQX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iTSQX_x type`0
+CB0iTSQX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB0iTSQX_x.Tail member (in CB0iTSQX_x`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB0iTSQX_x.Tail member (in ExtCB0iTSQX_x`0)
 CB0iTUED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iTUED type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iTUED type`0
 CB0iTUED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iTUED.Tail unioncase (in CB0iTUED`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB0iTUED.Tail unioncase (in CB0iTUED`0)
 CB0iTUEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB0iTUEX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB0iTUEX type`0
@@ -431,12 +575,24 @@ CB1BSED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1BSED module`
 CB1BSED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1BSED.Tail member (in CB1BSED`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1BSED.Tail member (in CB1BSED`0)
 CB1BSEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1BSEX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1BSEX module`0
 CB1BSEX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1BSEX.Tail member (in CB1BSEX`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1BSEX.Tail member (in CB1BSEX`0)
+CB1BSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1BSEX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1BSEX_h module`0
+CB1BSEX_h/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1BSEX_h.Tail member (in CB1BSEX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1BSEX_h.Tail member (in CB1BSEX_h`0)
+CB1BSEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1BSEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1BSEX_x module`0
+CB1BSEX_x/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1BSEX_x.Tail member (in CB1BSEX_x`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1BSEX_x.Tail member (in CB1BSEX_x`0)
 CB1BSMX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1BSMX.CB1BSMX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1BSMX.CB1BSMX type`1
 CB1BSMX/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1BSMX.CB1BSMX.Tail member (in CB1BSMX`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB1BSMX.CB1BSMX.Tail member (in CB1BSMX`1)
+CB1BSMX_h/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1BSMX_h.CB1BSMX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1BSMX_h.CB1BSMX_h type`1
+CB1BSMX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1BSMX_h.CB1BSMX_h.Tail member (in CB1BSMX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB1BSMX_h.BaseCB1BSMX_h.Tail member (in BaseCB1BSMX_h`0)
+CB1BSMX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1BSMX_x.CB1BSMX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1BSMX_x.CB1BSMX_x type`1
+CB1BSMX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1BSMX_x.CB1BSMX_x.Tail member (in CB1BSMX_x`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB1BSMX_x.Tail member (in ExtCB1BSMX_x`0)
 CB1BSQD/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1BSQD type`1
 CB1BSQD/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1BSQD.Tail member (in CB1BSQD`1)
 CB1BSQX/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1BSQX type`1
 CB1BSQX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1BSQX.Tail member (in CB1BSQX`1)
+CB1BSQX_h/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1BSQX_h type`1
+CB1BSQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1BSQX_h.Tail member (in BaseCB1BSQX_h`0)
+CB1BSQX_x/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1BSQX_x type`1
+CB1BSQX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB1BSQX_x.Tail member (in ExtCB1BSQX_x`0)
 CB1BUED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1BUED module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1BUED module`0
 CB1BUED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1BUED.Tail member (in CB1BUED`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1BUED.Tail member (in CB1BUED`0)
 CB1BUEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1BUEX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1BUEX module`0
@@ -451,8 +607,20 @@ CB1BUQD/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1BUQD typ
 CB1BUQD/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1BUQD<_>.Tail unioncase (in CB1BUQD`1)
 CB1BUQX/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1BUQX type`1
 CB1BUQX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1BUQX<_>.Tail unioncase (in CB1BUQX`1)
+CB1MCEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MCEX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1MCEX_h module`0
+CB1MCEX_h/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MCEX_h.Tail member (in CB1MCEX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1MCEX_h.Tail member (in CB1MCEX_h`0)
+CB1MCEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MCEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1MCEX_x module`0
+CB1MCEX_x/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MCEX_x.Tail member (in CB1MCEX_x`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1MCEX_x.Tail member (in CB1MCEX_x`0)
 CB1MCMX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1MCMX.CB1MCMX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1MCMX.CB1MCMX module`0
 CB1MCMX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1MCMX.CB1MCMX.Tail member (in CB1MCMX`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB1MCMX.CB1MCMX.Tail member (in CB1MCMX`0)
+CB1MCMX_h/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1MCMX_h.CB1MCMX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1MCMX_h.CB1MCMX_h type`1
+CB1MCMX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1MCMX_h.CB1MCMX_h.Tail member (in CB1MCMX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB1MCMX_h.BaseCB1MCMX_h.Tail member (in BaseCB1MCMX_h`0)
+CB1MCMX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1MCMX_x.CB1MCMX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1MCMX_x.CB1MCMX_x type`1
+CB1MCMX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1MCMX_x.CB1MCMX_x.Tail member (in CB1MCMX_x`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB1MCMX_x.Tail member (in ExtCB1MCMX_x`0)
+CB1MCQX_h/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1MCQX_h type`1
+CB1MCQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1MCQX_h.Tail member (in BaseCB1MCQX_h`0)
+CB1MCQX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1MCQX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1MCQX_x type`1
+CB1MCQX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1MCQX_x.Tail member (in CB1MCQX_x`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB1MCQX_x.Tail member (in ExtCB1MCQX_x`0)
 CB1MCYX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MCYX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1MCYX module`0
 CB1MCYX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MCYX.Tail type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1MCYX.Tail type`0
 CB1MCZX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1MCZX.CB1MCZX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1MCZX.CB1MCZX module`0
@@ -481,12 +649,24 @@ CB1MSED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MSED module`
 CB1MSED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MSED.Tail member (in CB1MSED`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1MSED.Tail member (in CB1MSED`0)
 CB1MSEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MSEX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1MSEX module`0
 CB1MSEX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MSEX.Tail member (in CB1MSEX`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1MSEX.Tail member (in CB1MSEX`0)
+CB1MSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MSEX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1MSEX_h module`0
+CB1MSEX_h/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MSEX_h.Tail member (in CB1MSEX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1MSEX_h.Tail member (in CB1MSEX_h`0)
+CB1MSEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MSEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1MSEX_x module`0
+CB1MSEX_x/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MSEX_x.Tail member (in CB1MSEX_x`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1MSEX_x.Tail member (in CB1MSEX_x`0)
 CB1MSMX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1MSMX.CB1MSMX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1MSMX.CB1MSMX module`0
 CB1MSMX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1MSMX.CB1MSMX.Tail member (in CB1MSMX`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB1MSMX.CB1MSMX.Tail member (in CB1MSMX`0)
+CB1MSMX_h/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1MSMX_h.CB1MSMX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1MSMX_h.CB1MSMX_h type`1
+CB1MSMX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1MSMX_h.CB1MSMX_h.Tail member (in CB1MSMX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB1MSMX_h.BaseCB1MSMX_h.Tail member (in BaseCB1MSMX_h`0)
+CB1MSMX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1MSMX_x.CB1MSMX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1MSMX_x.CB1MSMX_x type`1
+CB1MSMX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1MSMX_x.CB1MSMX_x.Tail member (in CB1MSMX_x`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB1MSMX_x.Tail member (in ExtCB1MSMX_x`0)
 CB1MSQD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MSQD module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1MSQD module`0
 CB1MSQD/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MSQD.Tail member (in CB1MSQD`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1MSQD.Tail member (in CB1MSQD`0)
 CB1MSQX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MSQX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1MSQX module`0
 CB1MSQX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MSQX.Tail member (in CB1MSQX`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1MSQX.Tail member (in CB1MSQX`0)
+CB1MSQX_h/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1MSQX_h type`1
+CB1MSQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1MSQX_h.Tail member (in BaseCB1MSQX_h`0)
+CB1MSQX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1MSQX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1MSQX_x type`1
+CB1MSQX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1MSQX_x.Tail member (in CB1MSQX_x`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB1MSQX_x.Tail member (in ExtCB1MSQX_x`0)
 CB1MSYX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MSYX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1MSYX module`0
 CB1MSYX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MSYX.Tail type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1MSYX.Tail type`0
 CB1MSZX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1MSZX.CB1MSZX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1MSZX.CB1MSZX module`0
@@ -501,8 +681,20 @@ CB1MUQD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MUQD module`
 CB1MUQD/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MUQD.Tail member (in CB1MUQD`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1MUQD.Tail member (in CB1MUQD`0)
 CB1MUQX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MUQX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1MUQX module`0
 CB1MUQX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1MUQX.Tail member (in CB1MUQX`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1MUQX.Tail member (in CB1MUQX`0)
+CB1NCEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1NCEX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1NCEX_h type`1
+CB1NCEX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1NCEX_h.Tail member (in BaseCB1NCEX_h`0)
+CB1NCEX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1NCEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1NCEX_x type`1
+CB1NCEX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB1NCEX_x.Tail member (in ExtCB1NCEX_x`0)
 CB1NCMX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.OCB1NCMX.CB1NCMX module`0	fcs -
 CB1NCMX/leaf	silent	ours -	fcs -
+CB1NCMX_h/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1NCMX_h.CB1NCMX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1NCMX_h.CB1NCMX_h type`1
+CB1NCMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB1NCMX_h.BaseCB1NCMX_h.Tail member (in BaseCB1NCMX_h`0)
+CB1NCMX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1NCMX_x.CB1NCMX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1NCMX_x.CB1NCMX_x type`1
+CB1NCMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB1NCMX_x.Tail member (in ExtCB1NCMX_x`0)
+CB1NCQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1NCQX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1NCQX_h type`1
+CB1NCQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1NCQX_h.Tail member (in BaseCB1NCQX_h`0)
+CB1NCQX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1NCQX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1NCQX_x type`1
+CB1NCQX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB1NCQX_x.Tail member (in ExtCB1NCQX_x`0)
 CB1NCTD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1NCTD type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1NCTD type`1
 CB1NCTX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1NCTX type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1NCTX type`1
 CB1NCYX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1NCYX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1NCYX module`0
@@ -533,12 +725,24 @@ CB1NSED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB1NSED type`0	
 CB1NSED/leaf	silent	ours -	fcs -
 CB1NSEX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CB1NSEX module`0	fcs -
 CB1NSEX/leaf	silent	ours -	fcs -
+CB1NSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1NSEX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1NSEX_h type`1
+CB1NSEX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1NSEX_h.Tail member (in BaseCB1NSEX_h`0)
+CB1NSEX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1NSEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1NSEX_x type`1
+CB1NSEX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB1NSEX_x.Tail member (in ExtCB1NSEX_x`0)
 CB1NSMX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.OCB1NSMX.CB1NSMX module`0	fcs -
 CB1NSMX/leaf	silent	ours -	fcs -
+CB1NSMX_h/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1NSMX_h.CB1NSMX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1NSMX_h.CB1NSMX_h type`1
+CB1NSMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB1NSMX_h.BaseCB1NSMX_h.Tail member (in BaseCB1NSMX_h`0)
+CB1NSMX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1NSMX_x.CB1NSMX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1NSMX_x.CB1NSMX_x type`1
+CB1NSMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB1NSMX_x.Tail member (in ExtCB1NSMX_x`0)
 CB1NSQD/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CB1NSQD module`0	fcs -
 CB1NSQD/leaf	silent	ours -	fcs -
 CB1NSQX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CB1NSQX module`0	fcs -
 CB1NSQX/leaf	silent	ours -	fcs -
+CB1NSQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1NSQX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1NSQX_h type`1
+CB1NSQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1NSQX_h.Tail member (in BaseCB1NSQX_h`0)
+CB1NSQX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1NSQX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1NSQX_x type`1
+CB1NSQX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB1NSQX_x.Tail member (in ExtCB1NSQX_x`0)
 CB1NSYX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1NSYX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1NSYX module`0
 CB1NSYX/leaf	silent	ours -	fcs -
 CB1NSZX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1NSZX.CB1NSZX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1NSZX.CB1NSZX module`0
@@ -581,12 +785,24 @@ CB1TSED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1TSED type`1	
 CB1TSED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1TSED.Tail member (in CB1TSED`1)	fcs SemaCompanionFixture/Companion.Enclosing.CB1TSED.Tail member (in CB1TSED`1)
 CB1TSEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1TSEX type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1TSEX type`1
 CB1TSEX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1TSEX.Tail member (in CB1TSEX`1)	fcs SemaCompanionFixture/Companion.Enclosing.CB1TSEX.Tail member (in CB1TSEX`1)
+CB1TSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1TSEX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1TSEX_h type`1
+CB1TSEX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1TSEX_h.Tail member (in CB1TSEX_h`1)	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1TSEX_h.Tail member (in BaseCB1TSEX_h`0)
+CB1TSEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1TSEX_x type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1TSEX_x type`1
+CB1TSEX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1TSEX_x.Tail member (in CB1TSEX_x`1)	fcs SemaCompanionFixture/Companion.Ext.ExtCB1TSEX_x.Tail member (in ExtCB1TSEX_x`0)
 CB1TSMX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1TSMX.CB1TSMX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1TSMX.CB1TSMX type`1
 CB1TSMX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB1TSMX.CB1TSMX.Tail member (in CB1TSMX`1)
+CB1TSMX_h/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1TSMX_h.CB1TSMX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1TSMX_h.CB1TSMX_h type`1
+CB1TSMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB1TSMX_h.BaseCB1TSMX_h.Tail member (in BaseCB1TSMX_h`0)
+CB1TSMX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1TSMX_x.CB1TSMX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1TSMX_x.CB1TSMX_x type`1
+CB1TSMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB1TSMX_x.Tail member (in ExtCB1TSMX_x`0)
 CB1TSQD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1TSQD type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1TSQD type`1
 CB1TSQD/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1TSQD.Tail member (in CB1TSQD`1)	fcs SemaCompanionFixture/Companion.Enclosing.CB1TSQD.Tail member (in CB1TSQD`1)
 CB1TSQX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1TSQX type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1TSQX type`1
 CB1TSQX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1TSQX.Tail member (in CB1TSQX`1)	fcs SemaCompanionFixture/Companion.Enclosing.CB1TSQX.Tail member (in CB1TSQX`1)
+CB1TSQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1TSQX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1TSQX_h type`1
+CB1TSQX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1TSQX_h.Tail member (in CB1TSQX_h`1)	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1TSQX_h.Tail member (in BaseCB1TSQX_h`0)
+CB1TSQX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1TSQX_x type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1TSQX_x type`1
+CB1TSQX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1TSQX_x.Tail member (in CB1TSQX_x`1)	fcs SemaCompanionFixture/Companion.Ext.ExtCB1TSQX_x.Tail member (in ExtCB1TSQX_x`0)
 CB1TUED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1TUED type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1TUED type`1
 CB1TUED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1TUED.Tail unioncase (in CB1TUED`1)	fcs SemaCompanionFixture/Companion.Enclosing.CB1TUED<_>.Tail unioncase (in CB1TUED`1)
 CB1TUEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1TUEX type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1TUEX type`1
@@ -629,12 +845,24 @@ CB1eBSED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eBSED modul
 CB1eBSED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eBSED.Tail member (in CB1eBSEDModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBSED.Tail member (in CB1eBSEDModule`0)
 CB1eBSEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eBSEX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBSEX module`0
 CB1eBSEX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eBSEX.Tail member (in CB1eBSEXModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBSEX.Tail member (in CB1eBSEXModule`0)
+CB1eBSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eBSEX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBSEX_h module`0
+CB1eBSEX_h/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eBSEX_h.Tail member (in CB1eBSEX_hModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBSEX_h.Tail member (in CB1eBSEX_hModule`0)
+CB1eBSEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eBSEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBSEX_x module`0
+CB1eBSEX_x/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eBSEX_x.Tail member (in CB1eBSEX_xModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBSEX_x.Tail member (in CB1eBSEX_xModule`0)
 CB1eBSMX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX.CB1eBSMX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX.CB1eBSMX type`1
 CB1eBSMX/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX.CB1eBSMX.Tail member (in CB1eBSMXModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX.CB1eBSMX.Tail member (in CB1eBSMX`1)
+CB1eBSMX_h/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX_h.CB1eBSMX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX_h.CB1eBSMX_h type`1
+CB1eBSMX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX_h.CB1eBSMX_h.Tail member (in CB1eBSMX_hModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX_h.BaseCB1eBSMX_h.Tail member (in BaseCB1eBSMX_h`0)
+CB1eBSMX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX_x.CB1eBSMX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX_x.CB1eBSMX_x type`1
+CB1eBSMX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eBSMX_x.CB1eBSMX_x.Tail member (in CB1eBSMX_xModule`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB1eBSMX_x.Tail member (in ExtCB1eBSMX_x`0)
 CB1eBSQD/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBSQD type`1
 CB1eBSQD/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBSQD.Tail member (in CB1eBSQD`1)
 CB1eBSQX/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBSQX type`1
 CB1eBSQX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBSQX.Tail member (in CB1eBSQX`1)
+CB1eBSQX_h/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBSQX_h type`1
+CB1eBSQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1eBSQX_h.Tail member (in BaseCB1eBSQX_h`0)
+CB1eBSQX_x/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBSQX_x type`1
+CB1eBSQX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB1eBSQX_x.Tail member (in ExtCB1eBSQX_x`0)
 CB1eBUED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eBUED module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBUED module`0
 CB1eBUED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eBUED.Tail member (in CB1eBUEDModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBUED.Tail member (in CB1eBUEDModule`0)
 CB1eBUEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eBUEX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBUEX module`0
@@ -649,8 +877,20 @@ CB1eBUQD/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBUQD t
 CB1eBUQD/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBUQD<_>.Tail unioncase (in CB1eBUQD`1)
 CB1eBUQX/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBUQX type`1
 CB1eBUQX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1eBUQX<_>.Tail unioncase (in CB1eBUQX`1)
+CB1eMCEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMCEX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMCEX_h module`0
+CB1eMCEX_h/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMCEX_h.Tail member (in CB1eMCEX_hModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMCEX_h.Tail member (in CB1eMCEX_hModule`0)
+CB1eMCEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMCEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMCEX_x module`0
+CB1eMCEX_x/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMCEX_x.Tail member (in CB1eMCEX_xModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMCEX_x.Tail member (in CB1eMCEX_xModule`0)
 CB1eMCMX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX.CB1eMCMX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX.CB1eMCMX module`0
 CB1eMCMX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX.CB1eMCMX.Tail member (in CB1eMCMXModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX.CB1eMCMX.Tail member (in CB1eMCMXModule`0)
+CB1eMCMX_h/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX_h.CB1eMCMX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX_h.CB1eMCMX_h type`1
+CB1eMCMX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX_h.CB1eMCMX_h.Tail member (in CB1eMCMX_hModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX_h.BaseCB1eMCMX_h.Tail member (in BaseCB1eMCMX_h`0)
+CB1eMCMX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX_x.CB1eMCMX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX_x.CB1eMCMX_x type`1
+CB1eMCMX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eMCMX_x.CB1eMCMX_x.Tail member (in CB1eMCMX_xModule`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB1eMCMX_x.Tail member (in ExtCB1eMCMX_x`0)
+CB1eMCQX_h/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMCQX_h type`1
+CB1eMCQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1eMCQX_h.Tail member (in BaseCB1eMCQX_h`0)
+CB1eMCQX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1eMCQX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMCQX_x type`1
+CB1eMCQX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1eMCQX_x.Tail member (in CB1eMCQX_xModule`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB1eMCQX_x.Tail member (in ExtCB1eMCQX_x`0)
 CB1eMCYX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMCYX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMCYX module`0
 CB1eMCYX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMCYX.Tail type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMCYX.Tail type`0
 CB1eMCZX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1eMCZX.CB1eMCZX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eMCZX.CB1eMCZX module`0
@@ -679,12 +919,24 @@ CB1eMSED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMSED modul
 CB1eMSED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMSED.Tail member (in CB1eMSEDModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMSED.Tail member (in CB1eMSEDModule`0)
 CB1eMSEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMSEX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMSEX module`0
 CB1eMSEX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMSEX.Tail member (in CB1eMSEXModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMSEX.Tail member (in CB1eMSEXModule`0)
+CB1eMSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMSEX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMSEX_h module`0
+CB1eMSEX_h/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMSEX_h.Tail member (in CB1eMSEX_hModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMSEX_h.Tail member (in CB1eMSEX_hModule`0)
+CB1eMSEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMSEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMSEX_x module`0
+CB1eMSEX_x/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMSEX_x.Tail member (in CB1eMSEX_xModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMSEX_x.Tail member (in CB1eMSEX_xModule`0)
 CB1eMSMX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX.CB1eMSMX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX.CB1eMSMX module`0
 CB1eMSMX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX.CB1eMSMX.Tail member (in CB1eMSMXModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX.CB1eMSMX.Tail member (in CB1eMSMXModule`0)
+CB1eMSMX_h/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX_h.CB1eMSMX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX_h.CB1eMSMX_h type`1
+CB1eMSMX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX_h.CB1eMSMX_h.Tail member (in CB1eMSMX_hModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX_h.BaseCB1eMSMX_h.Tail member (in BaseCB1eMSMX_h`0)
+CB1eMSMX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX_x.CB1eMSMX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX_x.CB1eMSMX_x type`1
+CB1eMSMX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eMSMX_x.CB1eMSMX_x.Tail member (in CB1eMSMX_xModule`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB1eMSMX_x.Tail member (in ExtCB1eMSMX_x`0)
 CB1eMSQD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMSQD module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMSQD module`0
 CB1eMSQD/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMSQD.Tail member (in CB1eMSQDModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMSQD.Tail member (in CB1eMSQDModule`0)
 CB1eMSQX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMSQX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMSQX module`0
 CB1eMSQX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMSQX.Tail member (in CB1eMSQXModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMSQX.Tail member (in CB1eMSQXModule`0)
+CB1eMSQX_h/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMSQX_h type`1
+CB1eMSQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1eMSQX_h.Tail member (in BaseCB1eMSQX_h`0)
+CB1eMSQX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1eMSQX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMSQX_x type`1
+CB1eMSQX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1eMSQX_x.Tail member (in CB1eMSQX_xModule`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCB1eMSQX_x.Tail member (in ExtCB1eMSQX_x`0)
 CB1eMSYX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMSYX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMSYX module`0
 CB1eMSYX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMSYX.Tail type`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMSYX.Tail type`0
 CB1eMSZX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1eMSZX.CB1eMSZX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eMSZX.CB1eMSZX module`0
@@ -699,8 +951,20 @@ CB1eMUQD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMUQD modul
 CB1eMUQD/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMUQD.Tail member (in CB1eMUQDModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMUQD.Tail member (in CB1eMUQDModule`0)
 CB1eMUQX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMUQX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMUQX module`0
 CB1eMUQX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eMUQX.Tail member (in CB1eMUQXModule`0)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eMUQX.Tail member (in CB1eMUQXModule`0)
+CB1eNCEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eNCEX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1eNCEX_h type`1
+CB1eNCEX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1eNCEX_h.Tail member (in BaseCB1eNCEX_h`0)
+CB1eNCEX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1eNCEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eNCEX_x type`1
+CB1eNCEX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB1eNCEX_x.Tail member (in ExtCB1eNCEX_x`0)
 CB1eNCMX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.OCB1eNCMX.CB1eNCMX module`0	fcs -
 CB1eNCMX/leaf	silent	ours -	fcs -
+CB1eNCMX_h/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eNCMX_h.CB1eNCMX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eNCMX_h.CB1eNCMX_h type`1
+CB1eNCMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eNCMX_h.BaseCB1eNCMX_h.Tail member (in BaseCB1eNCMX_h`0)
+CB1eNCMX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eNCMX_x.CB1eNCMX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eNCMX_x.CB1eNCMX_x type`1
+CB1eNCMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB1eNCMX_x.Tail member (in ExtCB1eNCMX_x`0)
+CB1eNCQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eNCQX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1eNCQX_h type`1
+CB1eNCQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1eNCQX_h.Tail member (in BaseCB1eNCQX_h`0)
+CB1eNCQX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1eNCQX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eNCQX_x type`1
+CB1eNCQX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB1eNCQX_x.Tail member (in ExtCB1eNCQX_x`0)
 CB1eNCYX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eNCYX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eNCYX module`0
 CB1eNCYX/leaf	silent	ours -	fcs -
 CB1eNCZX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1eNCZX.CB1eNCZX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eNCZX.CB1eNCZX module`0
@@ -729,12 +993,24 @@ CB1eNSED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CB1eNSED type`
 CB1eNSED/leaf	silent	ours -	fcs -
 CB1eNSEX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CB1eNSEX module`0	fcs -
 CB1eNSEX/leaf	silent	ours -	fcs -
+CB1eNSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eNSEX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1eNSEX_h type`1
+CB1eNSEX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1eNSEX_h.Tail member (in BaseCB1eNSEX_h`0)
+CB1eNSEX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1eNSEX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eNSEX_x type`1
+CB1eNSEX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB1eNSEX_x.Tail member (in ExtCB1eNSEX_x`0)
 CB1eNSMX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.OCB1eNSMX.CB1eNSMX module`0	fcs -
 CB1eNSMX/leaf	silent	ours -	fcs -
+CB1eNSMX_h/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eNSMX_h.CB1eNSMX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eNSMX_h.CB1eNSMX_h type`1
+CB1eNSMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eNSMX_h.BaseCB1eNSMX_h.Tail member (in BaseCB1eNSMX_h`0)
+CB1eNSMX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eNSMX_x.CB1eNSMX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eNSMX_x.CB1eNSMX_x type`1
+CB1eNSMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB1eNSMX_x.Tail member (in ExtCB1eNSMX_x`0)
 CB1eNSQD/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CB1eNSQD module`0	fcs -
 CB1eNSQD/leaf	silent	ours -	fcs -
 CB1eNSQX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CB1eNSQX module`0	fcs -
 CB1eNSQX/leaf	silent	ours -	fcs -
+CB1eNSQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eNSQX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1eNSQX_h type`1
+CB1eNSQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1eNSQX_h.Tail member (in BaseCB1eNSQX_h`0)
+CB1eNSQX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1eNSQX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eNSQX_x type`1
+CB1eNSQX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB1eNSQX_x.Tail member (in ExtCB1eNSQX_x`0)
 CB1eNSYX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eNSYX module`0	fcs SemaCompanionFixture/Companion.Enclosing.CB1eNSYX module`0
 CB1eNSYX/leaf	silent	ours -	fcs -
 CB1eNSZX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCB1eNSZX.CB1eNSZX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eNSZX.CB1eNSZX module`0
@@ -777,12 +1053,24 @@ CB1eTSED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eTSED type`
 CB1eTSED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eTSED.Tail member (in CB1eTSED`1)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eTSED.Tail member (in CB1eTSED`1)
 CB1eTSEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eTSEX type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1eTSEX type`1
 CB1eTSEX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eTSEX.Tail member (in CB1eTSEX`1)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eTSEX.Tail member (in CB1eTSEX`1)
+CB1eTSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eTSEX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1eTSEX_h type`1
+CB1eTSEX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1eTSEX_h.Tail member (in CB1eTSEX_h`1)	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1eTSEX_h.Tail member (in BaseCB1eTSEX_h`0)
+CB1eTSEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eTSEX_x type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1eTSEX_x type`1
+CB1eTSEX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1eTSEX_x.Tail member (in CB1eTSEX_x`1)	fcs SemaCompanionFixture/Companion.Ext.ExtCB1eTSEX_x.Tail member (in ExtCB1eTSEX_x`0)
 CB1eTSMX/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eTSMX.CB1eTSMX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eTSMX.CB1eTSMX type`1
 CB1eTSMX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eTSMX.CB1eTSMX.Tail member (in CB1eTSMX`1)
+CB1eTSMX_h/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eTSMX_h.CB1eTSMX_h module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eTSMX_h.CB1eTSMX_h type`1
+CB1eTSMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eTSMX_h.BaseCB1eTSMX_h.Tail member (in BaseCB1eTSMX_h`0)
+CB1eTSMX_x/head	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCB1eTSMX_x.CB1eTSMX_x module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCB1eTSMX_x.CB1eTSMX_x type`1
+CB1eTSMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCB1eTSMX_x.Tail member (in ExtCB1eTSMX_x`0)
 CB1eTSQD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eTSQD type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1eTSQD type`1
 CB1eTSQD/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eTSQD.Tail member (in CB1eTSQD`1)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eTSQD.Tail member (in CB1eTSQD`1)
 CB1eTSQX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eTSQX type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1eTSQX type`1
 CB1eTSQX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eTSQX.Tail member (in CB1eTSQX`1)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eTSQX.Tail member (in CB1eTSQX`1)
+CB1eTSQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eTSQX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1eTSQX_h type`1
+CB1eTSQX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1eTSQX_h.Tail member (in CB1eTSQX_h`1)	fcs SemaCompanionFixture/Companion.Enclosing.BaseCB1eTSQX_h.Tail member (in BaseCB1eTSQX_h`0)
+CB1eTSQX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eTSQX_x type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1eTSQX_x type`1
+CB1eTSQX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CB1eTSQX_x.Tail member (in CB1eTSQX_x`1)	fcs SemaCompanionFixture/Companion.Ext.ExtCB1eTSQX_x.Tail member (in ExtCB1eTSQX_x`0)
 CB1eTUED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eTUED type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1eTUED type`1
 CB1eTUED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eTUED.Tail unioncase (in CB1eTUED`1)	fcs SemaCompanionFixture/Companion.Enclosing.CB1eTUED<_>.Tail unioncase (in CB1eTUED`1)
 CB1eTUEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CB1eTUEX type`1	fcs SemaCompanionFixture/Companion.Enclosing.CB1eTUEX type`1
@@ -827,8 +1115,20 @@ CM0NSYX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CM0NSYX module`
 CM0NSYX/leaf	silent	ours -	fcs -
 CM0NSZX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCM0NSZX.CM0NSZX module`0	fcs SemaCompanionFixture/Companion.Enclosing.OCM0NSZX.CM0NSZX module`0
 CM0NSZX/leaf	silent	ours -	fcs -
+CT0NCEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0NCEX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0NCEX_h type`0
+CT0NCEX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCT0NCEX_h.Tail member (in BaseCT0NCEX_h`0)
+CT0NCEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0NCEX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0NCEX_x type`0
+CT0NCEX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCT0NCEX_x.Tail member (in ExtCT0NCEX_x`0)
 CT0NCMX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.OCT0NCMX.CT0NCMX type`0	fcs -
 CT0NCMX/leaf	silent	ours -	fcs -
+CT0NCMX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCT0NCMX_h.CT0NCMX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCT0NCMX_h.CT0NCMX_h type`0
+CT0NCMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCT0NCMX_h.BaseCT0NCMX_h.Tail member (in BaseCT0NCMX_h`0)
+CT0NCMX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCT0NCMX_x.CT0NCMX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCT0NCMX_x.CT0NCMX_x type`0
+CT0NCMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCT0NCMX_x.Tail member (in ExtCT0NCMX_x`0)
+CT0NCQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0NCQX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0NCQX_h type`0
+CT0NCQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCT0NCQX_h.Tail member (in BaseCT0NCQX_h`0)
+CT0NCQX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0NCQX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0NCQX_x type`0
+CT0NCQX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCT0NCQX_x.Tail member (in ExtCT0NCQX_x`0)
 CT0NCTD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0NCTD type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0NCTD type`0
 CT0NCTX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0NCTX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0NCTX type`0
 CT0NCYX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT0NCYX type`0	fcs -
@@ -863,12 +1163,24 @@ CT0NSED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CT0NSED type`0	
 CT0NSED/leaf	silent	ours -	fcs -
 CT0NSEX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT0NSEX type`0	fcs -
 CT0NSEX/leaf	silent	ours -	fcs -
+CT0NSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0NSEX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0NSEX_h type`0
+CT0NSEX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCT0NSEX_h.Tail member (in BaseCT0NSEX_h`0)
+CT0NSEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0NSEX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0NSEX_x type`0
+CT0NSEX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCT0NSEX_x.Tail member (in ExtCT0NSEX_x`0)
 CT0NSMX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.OCT0NSMX.CT0NSMX type`0	fcs -
 CT0NSMX/leaf	silent	ours -	fcs -
+CT0NSMX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCT0NSMX_h.CT0NSMX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCT0NSMX_h.CT0NSMX_h type`0
+CT0NSMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCT0NSMX_h.BaseCT0NSMX_h.Tail member (in BaseCT0NSMX_h`0)
+CT0NSMX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCT0NSMX_x.CT0NSMX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCT0NSMX_x.CT0NSMX_x type`0
+CT0NSMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCT0NSMX_x.Tail member (in ExtCT0NSMX_x`0)
 CT0NSQD/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT0NSQD type`0	fcs -
 CT0NSQD/leaf	silent	ours -	fcs -
 CT0NSQX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT0NSQX type`0	fcs -
 CT0NSQX/leaf	silent	ours -	fcs -
+CT0NSQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0NSQX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0NSQX_h type`0
+CT0NSQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCT0NSQX_h.Tail member (in BaseCT0NSQX_h`0)
+CT0NSQX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0NSQX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0NSQX_x type`0
+CT0NSQX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCT0NSQX_x.Tail member (in ExtCT0NSQX_x`0)
 CT0NSYX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT0NSYX type`0	fcs -
 CT0NSYX/leaf	silent	ours -	fcs -
 CT0NSZX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.OCT0NSZX.CT0NSZX type`0	fcs -
@@ -915,12 +1227,24 @@ CT0TSED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TSED type`0	
 CT0TSED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TSED.Tail member (in CT0TSED`0)	fcs SemaCompanionFixture/Companion.Enclosing.CT0TSED.Tail member (in CT0TSED`0)
 CT0TSEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TSEX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0TSEX type`0
 CT0TSEX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TSEX.Tail member (in CT0TSEX`0)	fcs SemaCompanionFixture/Companion.Enclosing.CT0TSEX.Tail member (in CT0TSEX`0)
+CT0TSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TSEX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0TSEX_h type`0
+CT0TSEX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CT0TSEX_h.Tail member (in CT0TSEX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.BaseCT0TSEX_h.Tail member (in BaseCT0TSEX_h`0)
+CT0TSEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TSEX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0TSEX_x type`0
+CT0TSEX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CT0TSEX_x.Tail member (in CT0TSEX_x`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCT0TSEX_x.Tail member (in ExtCT0TSEX_x`0)
 CT0TSMX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCT0TSMX.CT0TSMX type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCT0TSMX.CT0TSMX type`0
 CT0TSMX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.OCT0TSMX.CT0TSMX.Tail member (in CT0TSMX`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCT0TSMX.CT0TSMX.Tail member (in CT0TSMX`0)
+CT0TSMX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCT0TSMX_h.CT0TSMX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCT0TSMX_h.CT0TSMX_h type`0
+CT0TSMX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCT0TSMX_h.CT0TSMX_h.Tail member (in CT0TSMX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.OCT0TSMX_h.BaseCT0TSMX_h.Tail member (in BaseCT0TSMX_h`0)
+CT0TSMX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.OCT0TSMX_x.CT0TSMX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.OCT0TSMX_x.CT0TSMX_x type`0
+CT0TSMX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.OCT0TSMX_x.CT0TSMX_x.Tail member (in CT0TSMX_x`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCT0TSMX_x.Tail member (in ExtCT0TSMX_x`0)
 CT0TSQD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TSQD type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0TSQD type`0
 CT0TSQD/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TSQD.Tail member (in CT0TSQD`0)	fcs SemaCompanionFixture/Companion.Enclosing.CT0TSQD.Tail member (in CT0TSQD`0)
 CT0TSQX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TSQX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0TSQX type`0
 CT0TSQX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TSQX.Tail member (in CT0TSQX`0)	fcs SemaCompanionFixture/Companion.Enclosing.CT0TSQX.Tail member (in CT0TSQX`0)
+CT0TSQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TSQX_h type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0TSQX_h type`0
+CT0TSQX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CT0TSQX_h.Tail member (in CT0TSQX_h`0)	fcs SemaCompanionFixture/Companion.Enclosing.BaseCT0TSQX_h.Tail member (in BaseCT0TSQX_h`0)
+CT0TSQX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TSQX_x type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0TSQX_x type`0
+CT0TSQX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CT0TSQX_x.Tail member (in CT0TSQX_x`0)	fcs SemaCompanionFixture/Companion.Ext.ExtCT0TSQX_x.Tail member (in ExtCT0TSQX_x`0)
 CT0TUED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TUED type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0TUED type`0
 CT0TUED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TUED.Tail unioncase (in CT0TUED`0)	fcs SemaCompanionFixture/Companion.Enclosing.CT0TUED.Tail unioncase (in CT0TUED`0)
 CT0TUEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TUEX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0TUEX type`0
@@ -935,8 +1259,20 @@ CT0TUQD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TUQD type`0	
 CT0TUQD/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TUQD.Tail unioncase (in CT0TUQD`0)	fcs SemaCompanionFixture/Companion.Enclosing.CT0TUQD.Tail unioncase (in CT0TUQD`0)
 CT0TUQX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TUQX type`0	fcs SemaCompanionFixture/Companion.Enclosing.CT0TUQX type`0
 CT0TUQX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CT0TUQX.Tail unioncase (in CT0TUQX`0)	fcs SemaCompanionFixture/Companion.Enclosing.CT0TUQX.Tail unioncase (in CT0TUQX`0)
+CT1NCEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1NCEX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1NCEX_h type`1
+CT1NCEX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCT1NCEX_h.Tail member (in BaseCT1NCEX_h`0)
+CT1NCEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1NCEX_x type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1NCEX_x type`1
+CT1NCEX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCT1NCEX_x.Tail member (in ExtCT1NCEX_x`0)
 CT1NCMX/head	silent	ours -	fcs -
 CT1NCMX/leaf	silent	ours -	fcs -
+CT1NCMX_h/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCT1NCMX_h.CT1NCMX_h type`1
+CT1NCMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCT1NCMX_h.BaseCT1NCMX_h.Tail member (in BaseCT1NCMX_h`0)
+CT1NCMX_x/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCT1NCMX_x.CT1NCMX_x type`1
+CT1NCMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCT1NCMX_x.Tail member (in ExtCT1NCMX_x`0)
+CT1NCQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1NCQX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1NCQX_h type`1
+CT1NCQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCT1NCQX_h.Tail member (in BaseCT1NCQX_h`0)
+CT1NCQX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1NCQX_x type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1NCQX_x type`1
+CT1NCQX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCT1NCQX_x.Tail member (in ExtCT1NCQX_x`0)
 CT1NCTD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1NCTD type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1NCTD type`1
 CT1NCTX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1NCTX type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1NCTX type`1
 CT1NCYX/head	silent	ours -	fcs -
@@ -967,12 +1303,24 @@ CT1NSED/head	ill-typed	ours SemaCompanionFixture/Companion.Decoy.CT1NSED type`0	
 CT1NSED/leaf	silent	ours -	fcs -
 CT1NSEX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT1NSEX type`1	fcs -
 CT1NSEX/leaf	silent	ours -	fcs -
+CT1NSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1NSEX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1NSEX_h type`1
+CT1NSEX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCT1NSEX_h.Tail member (in BaseCT1NSEX_h`0)
+CT1NSEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1NSEX_x type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1NSEX_x type`1
+CT1NSEX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCT1NSEX_x.Tail member (in ExtCT1NSEX_x`0)
 CT1NSMX/head	silent	ours -	fcs -
 CT1NSMX/leaf	silent	ours -	fcs -
+CT1NSMX_h/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCT1NSMX_h.CT1NSMX_h type`1
+CT1NSMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCT1NSMX_h.BaseCT1NSMX_h.Tail member (in BaseCT1NSMX_h`0)
+CT1NSMX_x/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCT1NSMX_x.CT1NSMX_x type`1
+CT1NSMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCT1NSMX_x.Tail member (in ExtCT1NSMX_x`0)
 CT1NSQD/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT1NSQD type`1	fcs -
 CT1NSQD/leaf	silent	ours -	fcs -
 CT1NSQX/head	ill-typed	ours SemaCompanionFixture/Companion.Enclosing.CT1NSQX type`1	fcs -
 CT1NSQX/leaf	silent	ours -	fcs -
+CT1NSQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1NSQX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1NSQX_h type`1
+CT1NSQX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.BaseCT1NSQX_h.Tail member (in BaseCT1NSQX_h`0)
+CT1NSQX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1NSQX_x type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1NSQX_x type`1
+CT1NSQX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCT1NSQX_x.Tail member (in ExtCT1NSQX_x`0)
 CT1NSYX/head	silent	ours -	fcs -
 CT1NSYX/leaf	silent	ours -	fcs -
 CT1NSZX/head	silent	ours -	fcs -
@@ -1015,12 +1363,24 @@ CT1TSED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1TSED type`1	
 CT1TSED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1TSED.Tail member (in CT1TSED`1)	fcs SemaCompanionFixture/Companion.Enclosing.CT1TSED.Tail member (in CT1TSED`1)
 CT1TSEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1TSEX type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1TSEX type`1
 CT1TSEX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1TSEX.Tail member (in CT1TSEX`1)	fcs SemaCompanionFixture/Companion.Enclosing.CT1TSEX.Tail member (in CT1TSEX`1)
+CT1TSEX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1TSEX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1TSEX_h type`1
+CT1TSEX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CT1TSEX_h.Tail member (in CT1TSEX_h`1)	fcs SemaCompanionFixture/Companion.Enclosing.BaseCT1TSEX_h.Tail member (in BaseCT1TSEX_h`0)
+CT1TSEX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1TSEX_x type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1TSEX_x type`1
+CT1TSEX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CT1TSEX_x.Tail member (in CT1TSEX_x`1)	fcs SemaCompanionFixture/Companion.Ext.ExtCT1TSEX_x.Tail member (in ExtCT1TSEX_x`0)
 CT1TSMX/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCT1TSMX.CT1TSMX type`1
 CT1TSMX/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCT1TSMX.CT1TSMX.Tail member (in CT1TSMX`1)
+CT1TSMX_h/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCT1TSMX_h.CT1TSMX_h type`1
+CT1TSMX_h/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCT1TSMX_h.BaseCT1TSMX_h.Tail member (in BaseCT1TSMX_h`0)
+CT1TSMX_x/head	gap	ours -	fcs SemaCompanionFixture/Companion.Enclosing.OCT1TSMX_x.CT1TSMX_x type`1
+CT1TSMX_x/leaf	gap	ours -	fcs SemaCompanionFixture/Companion.Ext.ExtCT1TSMX_x.Tail member (in ExtCT1TSMX_x`0)
 CT1TSQD/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1TSQD type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1TSQD type`1
 CT1TSQD/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1TSQD.Tail member (in CT1TSQD`1)	fcs SemaCompanionFixture/Companion.Enclosing.CT1TSQD.Tail member (in CT1TSQD`1)
 CT1TSQX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1TSQX type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1TSQX type`1
 CT1TSQX/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1TSQX.Tail member (in CT1TSQX`1)	fcs SemaCompanionFixture/Companion.Enclosing.CT1TSQX.Tail member (in CT1TSQX`1)
+CT1TSQX_h/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1TSQX_h type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1TSQX_h type`1
+CT1TSQX_h/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CT1TSQX_h.Tail member (in CT1TSQX_h`1)	fcs SemaCompanionFixture/Companion.Enclosing.BaseCT1TSQX_h.Tail member (in BaseCT1TSQX_h`0)
+CT1TSQX_x/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1TSQX_x type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1TSQX_x type`1
+CT1TSQX_x/leaf	wrong	ours SemaCompanionFixture/Companion.Enclosing.CT1TSQX_x.Tail member (in CT1TSQX_x`1)	fcs SemaCompanionFixture/Companion.Ext.ExtCT1TSQX_x.Tail member (in ExtCT1TSQX_x`0)
 CT1TUED/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1TUED type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1TUED type`1
 CT1TUED/leaf	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1TUED.Tail unioncase (in CT1TUED`1)	fcs SemaCompanionFixture/Companion.Enclosing.CT1TUED<_>.Tail unioncase (in CT1TUED`1)
 CT1TUEX/head	agree	ours SemaCompanionFixture/Companion.Enclosing.CT1TUEX type`1	fcs SemaCompanionFixture/Companion.Enclosing.CT1TUEX type`1
