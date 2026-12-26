@@ -23,6 +23,7 @@ pub mod normalised_ast;
 pub mod oracle;
 mod range_audit;
 pub mod recovery;
+pub mod swallowed;
 
 #[allow(unused_imports)]
 pub use range_audit::{assert_ast_ranges_match, assert_sig_ast_ranges_match, ast_ranges_match};
@@ -1998,6 +1999,9 @@ fn filtered_streams_at(
     (Vec<NormalisedToken>, Offside),
     (Vec<NormalisedToken>, Offside),
 ) {
+    if let Err(failures) = swallowed::swallowed_partition(source, lang) {
+        panic!("the swallowed tokens of {source:?} at {lang_text}:\n{failures}");
+    }
     let fcs_json = fcs_tokens_parser_stream_batch_at(path, lang_text);
     let fcs_tokens = parse_fcs_parser_stream(&fcs_json, source);
 
