@@ -122,7 +122,7 @@ impl<'a> Filter<'a> {
                     TokenContent::Real(TokenKind::RParen | TokenKind::RBrace)
                 ) {
                     self.last_real_end = tt.span.end;
-                    return Step::Restart;
+                    return Step::Swallow;
                 }
                 return Step::Emit(tt);
             }
