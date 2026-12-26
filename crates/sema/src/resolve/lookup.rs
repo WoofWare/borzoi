@@ -2593,6 +2593,7 @@ impl<'a> Resolver<'a> {
                 entry.maybe_constant_pattern = item.attributed;
                 let block = match item.def {
                     super::model::ExportDef::Own(id) => block_of(self.out.defs[id].range.start()),
+                    super::model::ExportDef::Opaque(range) => block_of(range.start()),
                     // A signature-paired binder lives in the `.fsi`'s arena;
                     // the walk of an implementation file exports none.
                     super::model::ExportDef::Sig { .. } => 0,
@@ -3687,6 +3688,8 @@ impl<'a> Resolver<'a> {
         let def = match res {
             Resolution::Local(id) => id,
             Resolution::Item(id) => match id.index().checked_sub(self.item_base as usize) {
+                // A value, if it is anything.
+                Some(_) if self.item_is_opaque(id) => return Some(false),
                 // Same-file: classify via this file's def arena.
                 Some(local) => self.out.items.get(local)?.def()?,
                 // Cross-file: its def lives in an earlier file's arena, so consult
@@ -3717,6 +3720,17 @@ impl<'a> Resolver<'a> {
         match id.index().checked_sub(self.item_base as usize) {
             Some(local) => self.out.items.get(local).is_some_and(|it| it.is_case()),
             None => self.preceding.is_case_item(id),
+        }
+    }
+
+    /// Whether the export behind `id` is one that no use may commit to
+    /// ([`ExportDef::Opaque`](super::model::ExportDef::Opaque)): same-file via
+    /// this file's export arena, cross-file via
+    /// [`ProjectItems::is_opaque_item`](super::model::ProjectItems::is_opaque_item).
+    pub(super) fn item_is_opaque(&self, id: ItemId) -> bool {
+        match id.index().checked_sub(self.item_base as usize) {
+            Some(local) => self.out.items.get(local).is_some_and(|it| it.is_opaque()),
+            None => self.preceding.is_opaque_item(id),
         }
     }
 

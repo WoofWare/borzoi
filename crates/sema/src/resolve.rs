@@ -2763,9 +2763,16 @@ impl<'a> Resolver<'a> {
     ///   `open` brings in and FCS binds instead. A name an `open` of the
     ///   file's own module brought in declines too: that `open` may name an
     ///   unread assembly's module of the same path.
+    /// - [`DeclineCause::OpaqueBinder`]: `res` is an export that only takes the
+    ///   name ([`model::ExportDef::Opaque`]).
     ///
     /// Every route that commits a use asks this.
     pub(super) fn withheld(&self, res: Resolution) -> Option<(DeclineCause, DeferredReason)> {
+        if let Resolution::Item(id) = res
+            && self.item_is_opaque(id)
+        {
+            return Some((DeclineCause::OpaqueBinder, DeferredReason::UnboundName));
+        }
         if self.behind_attributed_entity(res) {
             return Some((DeclineCause::EntityAttributed, DeferredReason::UnboundName));
         }

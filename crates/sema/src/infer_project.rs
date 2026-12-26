@@ -342,7 +342,8 @@ impl<'a> FileContribution<'a> {
             .map(|export| {
                 let verdict = match (export.case_kind(), export.def()) {
                     (Some(_), _) => Cow::Owned(ModuleValue::Declined(PrecedingGap::NotAValue)),
-                    // A signature-derived export: its def is the `.fsi`'s ident.
+                    // A signature-derived export, whose def is the `.fsi`'s ident, or
+                    // one that no use commits to.
                     (None, None) => Cow::Owned(ModuleValue::Declined(PrecedingGap::Signature)),
                     (None, Some(_)) if screened => {
                         Cow::Owned(ModuleValue::Declined(PrecedingGap::Signature))
