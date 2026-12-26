@@ -7,11 +7,12 @@
 //! iterates every file in the [`ResolvedProject`] and collects the ranges
 //! served as that same resolution ([`super::served_records`]), whichever
 //! of the resolver and inference recorded it: so every location is one at
-//! which a cursor is served the target. A range in the
-//! label position of a call argument shaped `name = value` or `?name = value`
-//! is omitted when `name` is a bare identifier. The former could also be an
-//! ordinary Boolean equality; the latter is unambiguously a label, but its
-//! parameter cannot be identified without the callee's type. For
+//! which a cursor is served the target. The left of a call argument shaped
+//! `name = value` is a location exactly where the resolver recorded a symbol
+//! there, which it does only where the callee is proven a function, so
+//! `name = value` is an equality; where the callee may be a method,
+//! constructor or union case it may be a named argument, the resolver records
+//! nothing, and no cursor there has a target. For
 //! [`Resolution::Local`] only the cursor's file can contain references —
 //! locals are file-scoped by definition — so the iteration short-circuits.
 //!
@@ -28,12 +29,10 @@
 
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
-use borzoi_sema::FcsRange as _;
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use borzoi_cst::syntax::TextRange;
-use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
+use borzoi_cst::syntax::{AstNode as _, ImplFile};
 use borzoi_sema::{
     InferredFile, ProjectItems, Resolution, ResolvedFile, ResolvedProject, SyntaxRecovery,
     resolve_file,
@@ -180,12 +179,12 @@ fn inference_can_name(res: Resolution) -> bool {
 }
 
 /// Project-level lookup. Returns `None` when the URI isn't in any project,
-/// the project failed to evaluate, the URI isn't a Compile item, or nothing
-/// is served at the cursor — letting the handler fall through to the
-/// single-file fallback. Returns
-/// `Some(vec![])` for a cursor whose served resolution is
-/// [`Resolution::Deferred`] / [`Resolution::Unresolved`] (we know the project
-/// layout; we just have nothing meaningful to report).
+/// the project failed to evaluate, or the URI isn't a Compile item — letting
+/// the handler fall through to the single-file fallback. Returns
+/// `Some(vec![])` in an implementation file the folds serve for a cursor
+/// they serve nothing at (or cannot fold again), or serve [`Resolution::Deferred`] /
+/// [`Resolution::Unresolved`] (we know the project layout; we just have
+/// nothing meaningful to report).
 ///
 /// The target is the cursor's served resolution
 /// ([`served_resolution_with_range`]): the resolver's answer, else
@@ -229,21 +228,38 @@ fn project_references(
     // at the cursor and at every use. A signature item has no implementation
     // tree to infer over, so its cursor is the resolver's alone, as
     // go-to-definition reads it.
+    let is_impl = prefix.parses().files()[idx].file.as_impl().is_some();
     let reads_inference = match resolver_verdict(prefix.resolved().file(idx), byte) {
         ResolverVerdict::Served(_, res) => inference_can_name(res),
-        ResolverVerdict::Undecided(_) => prefix.parses().files()[idx].file.as_impl().is_some(),
+        ResolverVerdict::Undecided(_) => is_impl,
+    };
+    // An implementation file the folds serve gets their answer or their
+    // decline, never the single-file analysis's, which reads none of the
+    // project's imports: where the project left a name unrecorded on purpose
+    // (an argument's label under a callee that may be a member of an imported
+    // value) it may name another symbol. A signature item is no tree the
+    // folds analyse, so the single-file analysis reads it as a signature.
+    let unserved = |project_files| {
+        if !is_impl {
+            return Ok(None);
+        }
+        Ok(Some(ReferencesAnswer {
+            mode: "project",
+            target_kind: "none",
+            project_files,
+            scan: ReferenceScan::empty(),
+        }))
     };
     // The answer is read from one fold, so the target's handles and every
     // use's index into one env; and with the parses that fold ran over, so
     // the cursor's index and every location's text are the ones it folded.
     // The inference fold may have run over parses rebuilt since the first, so
-    // the cursor's item is found again in its own. An answer that needs
-    // inference and cannot have it is none.
+    // the cursor's item is found again in its own.
     let fold = if reads_inference {
         let Some(inferred) =
             semantic.inferred_prefix_watched(&project, usize::MAX, workspace, docs, watch)?
         else {
-            return Ok(None);
+            return unserved(prefix.resolved().len());
         };
         ProjectFold {
             resolved: Arc::clone(inferred.prefix().resolved()),
@@ -257,15 +273,16 @@ fn project_references(
             parses: prefix.parses().clone(),
         }
     };
+    let project_files = fold.resolved.len();
     let Some(idx) = fold.parses.index_of(&path) else {
-        return Ok(None);
+        return unserved(project_files);
     };
-    let Some((target_range, target_res)) =
+    // Nothing served at the cursor: the project declined it.
+    let Some((_, target_res)) =
         served_resolution_with_range(fold.resolved.file(idx), fold.inferred_file(idx), byte)
     else {
-        return Ok(None);
+        return unserved(project_files);
     };
-    let project_files = fold.resolved.len();
     let declined = ReferencesAnswer {
         mode: "project",
         target_kind: resolution_kind(target_res),
@@ -273,11 +290,6 @@ fn project_references(
         scan: ReferenceScan::empty(),
     };
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
-        return Ok(Some(declined));
-    }
-    if ambiguous_argument_label_ranges(fold.parses.files()[idx].file.syntax())
-        .contains(&target_range)
-    {
         return Ok(Some(declined));
     }
     let decl_anchor = declaration_anchor(&fold.resolved, target_res, idx);
@@ -403,13 +415,8 @@ fn collect_locations(
         resolutions_scanned += file.resolutions().len()
             + file.attribute_resolutions().len()
             + inferred.map_or(0, |inferred| inferred.member_resolutions().len());
-        let ambiguous_labels =
-            ambiguous_argument_label_ranges(parses.files()[file_idx].file.syntax());
         let is_target = |res| occurrence_key(file, file_idx, res) == target_key;
         for range in matching_in_file(file, inferred, &parses.texts()[file_idx], is_target) {
-            if ambiguous_labels.contains(&range) {
-                continue;
-            }
             if matches!(decl_anchor, Some((f, r)) if f == file_idx && r == range) {
                 decl_emitted = true;
                 if !include_declaration {
@@ -558,15 +565,10 @@ fn single_file_references(
     );
     // The serving precedence with no inference to consult: the resolver's
     // answer, else its deferral.
-    let Some((target_range, target_res)) = served_resolution_with_range(&resolved, None, byte)
-    else {
+    let Some((_, target_res)) = served_resolution_with_range(&resolved, None, byte) else {
         return empty("none");
     };
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
-        return empty(resolution_kind(target_res));
-    }
-    let ambiguous_labels = ambiguous_argument_label_ranges(file.syntax());
-    if ambiguous_labels.contains(&target_range) {
         return empty(resolution_kind(target_res));
     }
     // The declaration anchor in the single-file case: a `Local` has its
@@ -591,9 +593,6 @@ fn single_file_references(
     // ordinary references of the target type — `matching_in_file` chains them
     // in, exactly as for the project path.
     for range in matching_in_file(&resolved, None, text, |res| res == target_res) {
-        if ambiguous_labels.contains(&range) {
-            continue;
-        }
         if !include_declaration && decl_range == Some(range) {
             continue;
         }
@@ -612,137 +611,6 @@ fn single_file_references(
             files_scanned,
             resolutions_scanned,
         },
-    }
-}
-
-/// Ranges which might be named-argument labels in a call.
-///
-/// `f(name = value)` and `f (name = value)` have the same argument expression
-/// shape whether `f` is a method accepting a named argument or an ordinary
-/// function accepting a Boolean equality. An optional `?name` is certainly a
-/// label, but the callee's type is still needed to identify its parameter.
-/// Explicit construction and object expressions carry the same argument shape
-/// directly on their `New` / `ObjExpr` nodes. Find-references makes no claim for
-/// these label ranges. The resolver already leaves a label unresolved unless the
-/// callee is provably a function, where `name = value` is an equality and both
-/// operands resolve (`Resolver::resolve_method_args` in `borzoi-sema`); this
-/// filter is coarser, dropping the left operand of such an equality too.
-fn ambiguous_argument_label_ranges(root: &SyntaxNode) -> HashSet<TextRange> {
-    let mut ranges = HashSet::new();
-    for expression in root.descendants_of::<Expr>() {
-        let argument = match expression {
-            Expr::App(application) => {
-                if application.is_infix() {
-                    continue;
-                }
-                if is_query_join_on_wrapper(&application) {
-                    continue;
-                }
-                // FCS lowers every completed infix expression to a non-infix outer
-                // `App` whose function is the inner infix `App`. Its argument is the
-                // operator's RHS, not a call argument list.
-                if matches!(application.func(), Some(Expr::App(inner)) if inner.is_infix()) {
-                    continue;
-                }
-                application.arg()
-            }
-            Expr::New(construction) => construction.arg(),
-            Expr::ObjExpr(object_expression) => object_expression.arg(),
-            _ => continue,
-        };
-        if let Some(argument) = argument {
-            collect_ambiguous_argument_labels(&argument, &mut ranges);
-        }
-    }
-    ranges
-}
-
-/// Whether this is the synthetic `xs on (a = b)` application on a query
-/// `JoinIn` RHS. Its left-nested shape is `App(App(xs, on), Paren(equality))`;
-/// an ordinary call used directly as either operand does not carry the bare
-/// `on` argument and remains eligible for label filtering.
-fn is_query_join_on_wrapper(application: &AppExpr) -> bool {
-    let Some(Expr::JoinIn(join)) = application.syntax().parent().and_then(Expr::cast) else {
-        return false;
-    };
-    if !join
-        .rhs()
-        .is_some_and(|rhs| rhs.syntax() == application.syntax())
-    {
-        return false;
-    }
-    let Some(Expr::App(prefix)) = application.func() else {
-        return false;
-    };
-    let Some(Expr::Ident(on)) = prefix.arg() else {
-        return false;
-    };
-    on.ident().is_some_and(|token| token.text() == "on")
-}
-
-/// Inspect only the direct elements of one application argument list. An
-/// equality nested inside a record, lambda, or other expression is an ordinary
-/// sub-expression rather than a possible label.
-fn collect_ambiguous_argument_labels(argument: &Expr, ranges: &mut HashSet<TextRange>) {
-    let Some(inner) = (match argument {
-        Expr::Paren(paren) => paren.inner(),
-        other => Some(other.clone()),
-    }) else {
-        return;
-    };
-
-    if let Expr::Tuple(tuple) = &inner
-        && !tuple.is_struct()
-    {
-        for element in tuple.elements() {
-            if let Some(range) = ambiguous_argument_label(&element) {
-                ranges.insert(range);
-            }
-        }
-    } else if let Some(range) = ambiguous_argument_label(&inner) {
-        ranges.insert(range);
-    }
-}
-
-/// The possible label range of a direct argument element shaped
-/// `App[InfixApp[label, "="], value]`.
-fn ambiguous_argument_label(element: &Expr) -> Option<TextRange> {
-    let Expr::App(outer) = element else {
-        return None;
-    };
-    if outer.is_infix() {
-        return None;
-    }
-    let Expr::App(equals) = outer.func()? else {
-        return None;
-    };
-    if !equals.is_infix()
-        || !equals.func().is_some_and(|operator| {
-            let mut tokens = operator.syntax().tokens_where(|k| !k.is_trivia());
-            matches!(
-                tokens.next(),
-                Some(token) if token.kind() == SyntaxKind::IDENT_TOK && token.text() == "="
-            ) && tokens.next().is_none()
-        })
-    {
-        return None;
-    }
-    let label = equals.arg()?;
-    match label {
-        Expr::Ident(_) => Some(label.syntax().text_range()),
-        Expr::LongIdent(optional)
-            if optional
-                .syntax()
-                .children_with_tokens()
-                .filter_map(|element| element.into_token())
-                .any(|token| token.kind() == SyntaxKind::QMARK_TOK) =>
-        {
-            let path = optional.long_ident()?;
-            let mut idents = path.idents();
-            let ident = idents.next()?;
-            idents.next().is_none().then(|| ident.fcs_range())
-        }
-        _ => None,
     }
 }
 
@@ -910,5 +778,43 @@ mod tests {
         assert_eq!(lookup.i64_field("requested_files"), Some(2));
         assert_eq!(lookup.i64_field("cached_files"), Some(2));
         assert!(trace.spans_named("resolve_project").is_empty());
+    }
+
+    /// A cursor the project's folds serve nothing at, in a file they serve, is
+    /// the project's decline: the single-file analysis, which reads none of
+    /// the project's imports, does not answer it. Here the cursor is the label
+    /// of a method's named argument, which the project leaves unrecorded.
+    #[test]
+    fn a_cursor_the_project_declines_is_not_answered_alone() {
+        let tmp = TempDir::new().unwrap();
+        fs::write(
+            tmp.path().join("P.fsproj"),
+            r#"<Project><ItemGroup><Compile Include="A.fs" /></ItemGroup></Project>"#,
+        )
+        .unwrap();
+        let a = tmp.path().join("A.fs");
+        let text = "module A\ntype T() =\n    static member M(x: bool) = x\nlet x = true\nlet r = T.M(x = x)\n";
+        fs::write(&a, text).unwrap();
+        let uri = Uri::from_file_path(a).unwrap();
+        let mut state = State::default().with_ownership_ceiling(tmp.path());
+        state
+            .workspace
+            .ask_hostfxr_in(crate::sdk_host::HostfxrAsker::new(
+                crate::sdk_host::hosted::helper(),
+            ));
+        state.docs.insert(uri.clone(), text.to_string());
+        let mut label = params(uri, false);
+        label.text_document_position.position = Position {
+            line: 4,
+            character: 12,
+        };
+
+        let (locations, trace) = capture(|| handle(&mut state, label));
+        assert_eq!(locations, Some(Vec::new()));
+        let request = trace.only_span("find_references");
+        assert_eq!(request.field("mode"), Some("project"));
+        assert_eq!(request.field("target_kind"), Some("none"));
+        assert_eq!(request.i64_field("project_files"), Some(1));
+        assert!(trace.spans_named("find_references.single_file").is_empty());
     }
 }
