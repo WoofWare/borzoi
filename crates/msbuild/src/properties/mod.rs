@@ -193,8 +193,8 @@ impl PropertyMap {
     /// recorded for it (certain for a fresh name), because the sources that
     /// seed — the reserved names, the caller's globals and environment, the
     /// toolset, the `MSBuildThisFile*` frame — are ones the walk computes or is
-    /// handed, and an overridable toolset seed into a name a refused write left
-    /// unbound must keep that refusal (see `seed_toolset_properties`). A write
+    /// handed, and an overridable toolset seed goes only into a slot whose
+    /// trust is certain (see `seed_toolset_properties`). A write
     /// the walk evaluated goes through `PropertyMap::write`, which names its
     /// verdict.
     pub fn insert(&mut self, key: impl Into<String>, value: impl Into<String>) {

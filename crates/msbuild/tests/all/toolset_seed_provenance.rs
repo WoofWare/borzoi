@@ -12,13 +12,13 @@
 //!   outright, so any value or taint the walk accumulated describes something
 //!   no real evaluation ever sees.
 //! - **Overridable** (`MSBuildSDKsPath`, `MSBuildExtensionsPath32`,
-//!   `MSBuildExtensionsPath`) — seeded only into an empty slot, and their
-//!   provenance is **left alone**. Real MSBuild honours a project write here,
-//!   so a write the walker *refused* may really have set the property in the
-//!   real build. The seed is then a fallback rather than the answer, and the
-//!   mark saying so is correct. A write the walker never *saw* (behind an
-//!   import it could not follow or decide) leaves no mark at all, so there the
-//!   seed is withheld outright.
+//!   `MSBuildExtensionsPath`) — seeded only into an empty slot whose trust is
+//!   certain. Real MSBuild honours a project write here, so a write the walker
+//!   *refused*, or made under a gate it could not decide, may really have set
+//!   the property in the real build: the slot stays empty, and its reads
+//!   decline (#1049). A write the walker never *saw* (behind an import it
+//!   could not follow or decide) leaves no mark at all, so there the seed is
+//!   withheld outright.
 //!
 //! Ground truth (dotnet 10.0.301, probed 2026-08-02, plain `<Project>` writing
 //! each name and reading it back with `-getProperty`):
@@ -136,22 +136,37 @@ fn an_overridable_toolset_seed_keeps_a_refused_writes_uncertainty() {
                 r#"<Project>
   <PropertyGroup><X>abc</X>{write}</PropertyGroup>
   <Import Sdk="Microsoft.NET.Sdk" Project="{}" />
-  <PropertyGroup><P>$({name}.StartsWith('/custom'))</P></PropertyGroup>
+  <PropertyGroup><P>$({name}.StartsWith('/custom'))</P><C>$({name})</C></PropertyGroup>
 </Project>"#,
                 empty.display()
             );
             std::fs::write(&project, &body).unwrap();
-            let names = [name.to_string(), "P".to_string()];
+            let names = [name.to_string(), "P".to_string(), "C".to_string()];
             let theirs = oracle
                 .project(&body, &names, Some(&project), &[])
                 .expect("MSBuild evaluates the project");
             assert_eq!(theirs[*name], "/custom", "{write}");
             assert_eq!(theirs["P"], "True", "{write}");
+            assert_eq!(theirs["C"], "/custom", "{write}");
             let parsed = parse_at_with_real_sdk(&body, &project);
             for read in &names {
                 let ours = parsed.property(read);
                 assert!(!ours.is_exact(), "{write}: {read} reads {ours:?}");
             }
+            // A doubted read passes the above whatever the slot holds, so the
+            // raw table is held too: `C`, the project's copy of the name, does
+            // not hold the toolset's seed, the name's value in the same project
+            // without the write.
+            let unwritten = body.replace(write.as_str(), "");
+            let seed = match parse_at_with_real_sdk(&unwritten, &project).property(name) {
+                borzoi_msbuild::PropertyRead::Value(seed) => seed,
+                other => panic!("{name}: the toolset seeds an unwritten name: {other:?}"),
+            };
+            assert_ne!(
+                parsed.properties.get("C"),
+                Some(&seed),
+                "{write}: C copies the toolset's seed"
+            );
         }
     }
 }
