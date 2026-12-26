@@ -12,56 +12,71 @@
 //! `open System.Reflection`'s equally-partial reading won by tier.
 //!
 //! [`crate::common::companion_corpus`] plants one name per cell — holder shape ×
-//! type arity × where the tail lives × what the type contributes it as ×
-//! expression/pattern/**terminal** × with and without an outranking decoy — so a
-//! cell varies exactly one thing and the fixture cannot drift from the matrix.
-//! The terminal position (a head with no tail at all) is the shape where every
-//! candidate trivially "supplies" the path and the choice falls entirely to the
-//! candidate order.
+//! type arity × whether a pair's module suffix is written or implied × where
+//! the tail lives × what the type contributes it as ×
+//! expression/pattern/**terminal**, or a pair below the head (under the
+//! namespace or under a module, in expression or type position) × with and
+//! without an outranking decoy — so a cell varies exactly one thing and the
+//! fixture cannot drift from the matrix. The terminal position (a head with no
+//! tail at all) is the shape where every candidate trivially "supplies" the
+//! path and the choice falls entirely to the candidate order.
 //!
-//! Two properties ride on the matrix, both **certain-implies-exact**:
+//! Two sites of every cell are graded, both **certain-implies-exact**: the
+//! **head** segment, the candidate-set choice (where the PawPrint divergences
+//! were reported), and the **leaf** the chosen candidate supplied — the
+//! member or case a value or pattern path names, or the nested type a type
+//! path names.
 //!
-//! - the **head**: whenever we commit an entity for the head segment, FCS's
-//!   `(assembly, full name)` must agree exactly — *and* so must which entity it
-//!   is. A type and its companion module render the same full name, so on the
-//!   name alone picking the wrong member of the candidate set reads as agreement
-//!   and the matrix cannot see its own subject (codex review); `fcs-dump` emits
-//!   `SymbolKind`/`GenericArity` per use so the comparison can carry it. This is
-//!   where the PawPrint divergences were reported.
-//! - the **leaf**: whenever we commit for the whole path, FCS must agree — with
-//!   generic-arity markers stripped from both sides, since FCS renders a member's
-//!   enclosing generic type as `Foo<_>.Tail` and our full names carry no marker
-//!   (corpus-diff faces the same rendering difference, and — having no separate
-//!   head comparison to lean on — resolves it from the oracle's *structural*
-//!   declaring-entity fields instead of by reading the rendering). The head
-//!   comparison already pins *which* container the leaf came from, so the
-//!   stripping cannot launder a container mix-up.
+//! What we commit at a site and what FCS reports there are each read into a
+//! [`Target`], and they agree only when every field of it does. None of its
+//! evidence is optional: a type and its companion module share one full
+//! name, so a target carries the symbol's **kind** (`module`, `type`,
+//! `member`, `unioncase`) and, for an entity, its **generic arity**, and for a
+//! member or case the **entity it is declared in** (its compiled name and
+//! arity, from the oracle's structural `declaring_path` and from the entity
+//! our member or case belongs to), since a type's `Tail` and its companion
+//! module's render alike. A field either side cannot fill agrees with
+//! nothing. FCS reports a constructor over the whole of a path that calls a
+//! class; the oracle's `is_constructor` says which uses are one, and only
+//! those are read as the class they construct. A use FCS reports that cannot
+//! be read into a target fails the sweep, and is not dropped.
 //!
-//! [`the_oracle_names_a_declaring_entity_structurally`] pins those fields here,
-//! where a real oracle is already running, since that harness depends on them.
+//! Our leaf is what the server would show there: the record at the path's
+//! last segment, which is the smallest range, where there is one, and
+//! otherwise the record over the whole path. Inference reads only the record
+//! over the whole path, so the sweep fails if the two ever differ.
 //!
-//! Both are ratcheted, in **two** tables kept apart because the debts are not
-//! alike: [`KNOWN_GAPS`] records a cell where we defer and FCS resolves (sound —
-//! it claims nothing — so this is coverage), and [`KNOWN_WRONG_TARGETS`] records
-//! a cell where we name the wrong symbol (unsound, and every row must carry the
-//! defect it is a symptom of). Each ratchet is two-sided: an unlisted case
-//! appearing fails, and a listed one that stopped behaving as recorded fails
-//! too, so a fix lands with its row removed and a regression cannot be absorbed.
+//! Every cell is pinned in `tests/manifests/companion_head_diff.txt`: its key,
+//! its verdict (`agree`, `gap`, `wrong`, `silent`, `ill-typed`) and both
+//! answers, so a cell that disappears, or an answer of either side that
+//! changes under any verdict, moves a line. FCS must answer wherever the path
+//! type-checks ([`Plant::path_type_checks`]), apart from a terminal head
+//! (a terminal path ends there, and has no leaf site); a
+//! cell whose probe does not type-check makes no claim FCS's silence
+//! contradicts. On top of the manifest, [`KNOWN_GAPS`] and
+//! [`KNOWN_WRONG_TARGETS`] give each cell that is not `agree`, `silent` or
+//! `ill-typed` its reason: a deferral where FCS resolves (sound — it claims
+//! nothing — so coverage), and a wrong symbol (unsound, and every row names
+//! the defect it is a symptom of). Both are two-sided, so a fix lands with
+//! its row removed and a regression cannot be absorbed.
 //!
-//! A cell whose probe does not type-check ([`Plant::path_type_checks`]) makes no
-//! head claim in either direction: FCS reports no symbol for an erroneous path,
-//! so there is nothing for a commit there to contradict.
+//! [`the_oracle_names_a_declaring_entity_structurally`] pins the oracle's
+//! declaring fields here, where a real oracle is already running, since
+//! the comparison depends on them.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::common::companion_corpus::{self, Plant};
+use crate::common::companion_corpus::{self, Plant, Position};
+use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::{
-    ensure_companion_corpus_built, fixture_file, invoke_fcs_dump_with_refs, parse_fcs_uses,
+    NormalisedUse, ensure_companion_corpus_built, fixture_file, invoke_fcs_dump_with_refs,
+    parse_fcs_uses,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
+use borzoi_oracle_harness::manifest::Manifest;
 use borzoi_sema::{AssemblyEnv, ProjectItems, Resolution, SyntaxRecovery, resolve_file};
 
 /// Which span of the probe a case is about.
@@ -69,7 +84,8 @@ use borzoi_sema::{AssemblyEnv, ProjectItems, Resolution, SyntaxRecovery, resolve
 enum Site {
     /// The head segment — the candidate-set choice.
     Head,
-    /// The whole path — the leaf the chosen candidate supplied.
+    /// The leaf the chosen candidate supplied: the whole path for a value,
+    /// the last segment for a type name.
     Leaf,
 }
 
@@ -100,6 +116,40 @@ const PATTERN_DECOY: &str = "the case-pattern walk declines at a prefix holding 
 const QUALIFIED_BOTH: &str = "a written namespace qualifier makes FCS search the type before the module, and the walk \
      defers between the two owners rather than pick the type";
 
+/// Below the head — under a module, or in type position — a segment naming a
+/// non-generic type (a record, a union or a class) and its companion module. The
+/// descent takes the type without asking which of the two supplies the rest
+/// of the path, and FCS, searching types first, binds the module when the
+/// type does not supply it (#1336). In type position FCS reports the module
+/// at the head even where neither holds the leaf and the path is rejected.
+const MODULE_BELOW_HEAD: &str = "below the head the descent takes the companion type without asking whether it supplies \
+     the rest; FCS binds the module (#1336)";
+
+/// Under a module, a segment naming a generic type and its companion module.
+/// The descent looks the segment up at arity 0, which finds only the module,
+/// and FCS binds the type, which supplies the rest: the head names the module
+/// and, where both hold the leaf, the leaf is the module's member, which the
+/// leaf comparison tells from the type's by the entity it is declared in.
+/// The mirror of #1336 (the type taken for the module), filed under it as the
+/// same question: which of a pair below the head the segment names.
+const GENERIC_BELOW_HEAD: &str = "below the head the descent looks the segment up at arity 0 and finds the companion \
+     module, never the generic type FCS binds (the mirror of #1336)";
+
+/// The leaf below a segment [`MODULE_BELOW_HEAD`] committed to the type: the
+/// type lacks it, so the path declines where FCS binds the module's leaf.
+const MODULE_LEAF_BELOW_TYPE: &str = "the segment above committed the companion type, which lacks the leaf the module holds \
+     (#1336)";
+
+/// The leaf below a segment [`GENERIC_BELOW_HEAD`] committed to the module:
+/// the module lacks it, so the path declines where FCS binds the type's.
+const TYPE_LEAF_BELOW_MODULE: &str = "the segment above committed the companion module, which lacks the leaf the generic type \
+     holds (#1336)";
+
+/// Under a module, a segment naming a generic type with no module beside it:
+/// the descent's arity-0 lookup finds nothing, and the path declines.
+const GENERIC_ALONE_BELOW_HEAD: &str =
+    "below the head the descent looks the segment up at arity 0, which never finds a generic type";
+
 /// The cells where FCS resolves and we decline to name a target, each with the
 /// modelling reason. Keyed `"<plant>/<site>"`.
 ///
@@ -107,6 +157,32 @@ const QUALIFIED_BOTH: &str = "a written namespace qualifier makes FCS search the
 /// losses, not wrong answers. The ratchet is two-sided so that fixing one fails
 /// this test until its row goes.
 const KNOWN_GAPS: &[(&str, &str)] = &[
+    ("CT1TFMX/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TFMX/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TRMX/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TRMX/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TSMX/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TSMX/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TUMX/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TUMX/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CB0MCMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MCYX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MCZX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MFMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MRMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MSMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MSYX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MSZX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MUMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMCMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMCYX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMCZX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMFMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMRMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMSMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMSYX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMSZX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0iMUMX/leaf", MODULE_LEAF_BELOW_TYPE),
     ("CB0BFPD/head", PATTERN_DECOY),
     ("CB0BFPD/leaf", PATTERN_DECOY),
     ("CB0BUPD/head", PATTERN_DECOY),
@@ -115,6 +191,14 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("CB0TFPD/leaf", PATTERN_DECOY),
     ("CB0TUPD/head", PATTERN_DECOY),
     ("CB0TUPD/leaf", PATTERN_DECOY),
+    ("CB0iBFPD/head", PATTERN_DECOY),
+    ("CB0iBFPD/leaf", PATTERN_DECOY),
+    ("CB0iBUPD/head", PATTERN_DECOY),
+    ("CB0iBUPD/leaf", PATTERN_DECOY),
+    ("CB0iTFPD/head", PATTERN_DECOY),
+    ("CB0iTFPD/leaf", PATTERN_DECOY),
+    ("CB0iTUPD/head", PATTERN_DECOY),
+    ("CB0iTUPD/leaf", PATTERN_DECOY),
     ("CB1BFPD/head", PATTERN_DECOY),
     ("CB1BFPD/leaf", PATTERN_DECOY),
     ("CB1BUPD/head", PATTERN_DECOY),
@@ -123,6 +207,14 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("CB1TFPD/leaf", PATTERN_DECOY),
     ("CB1TUPD/head", PATTERN_DECOY),
     ("CB1TUPD/leaf", PATTERN_DECOY),
+    ("CB1eBFPD/head", PATTERN_DECOY),
+    ("CB1eBFPD/leaf", PATTERN_DECOY),
+    ("CB1eBUPD/head", PATTERN_DECOY),
+    ("CB1eBUPD/leaf", PATTERN_DECOY),
+    ("CB1eTFPD/head", PATTERN_DECOY),
+    ("CB1eTFPD/leaf", PATTERN_DECOY),
+    ("CB1eTUPD/head", PATTERN_DECOY),
+    ("CB1eTUPD/leaf", PATTERN_DECOY),
     ("CT0TFPD/head", PATTERN_DECOY),
     ("CT0TFPD/leaf", PATTERN_DECOY),
     ("CT0TUPD/head", PATTERN_DECOY),
@@ -147,6 +239,22 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("CB0BUQD/leaf", QUALIFIED_BOTH),
     ("CB0BUQX/head", QUALIFIED_BOTH),
     ("CB0BUQX/leaf", QUALIFIED_BOTH),
+    ("CB0iBFQD/head", QUALIFIED_BOTH),
+    ("CB0iBFQD/leaf", QUALIFIED_BOTH),
+    ("CB0iBFQX/head", QUALIFIED_BOTH),
+    ("CB0iBFQX/leaf", QUALIFIED_BOTH),
+    ("CB0iBRQD/head", QUALIFIED_BOTH),
+    ("CB0iBRQD/leaf", QUALIFIED_BOTH),
+    ("CB0iBRQX/head", QUALIFIED_BOTH),
+    ("CB0iBRQX/leaf", QUALIFIED_BOTH),
+    ("CB0iBSQD/head", QUALIFIED_BOTH),
+    ("CB0iBSQD/leaf", QUALIFIED_BOTH),
+    ("CB0iBSQX/head", QUALIFIED_BOTH),
+    ("CB0iBSQX/leaf", QUALIFIED_BOTH),
+    ("CB0iBUQD/head", QUALIFIED_BOTH),
+    ("CB0iBUQD/leaf", QUALIFIED_BOTH),
+    ("CB0iBUQX/head", QUALIFIED_BOTH),
+    ("CB0iBUQX/leaf", QUALIFIED_BOTH),
     ("CB1BFQD/head", QUALIFIED_BOTH),
     ("CB1BFQD/leaf", QUALIFIED_BOTH),
     ("CB1BFQX/head", QUALIFIED_BOTH),
@@ -163,36 +271,135 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("CB1BUQD/leaf", QUALIFIED_BOTH),
     ("CB1BUQX/head", QUALIFIED_BOTH),
     ("CB1BUQX/leaf", QUALIFIED_BOTH),
+    ("CB1eBFQD/head", QUALIFIED_BOTH),
+    ("CB1eBFQD/leaf", QUALIFIED_BOTH),
+    ("CB1eBFQX/head", QUALIFIED_BOTH),
+    ("CB1eBFQX/leaf", QUALIFIED_BOTH),
+    ("CB1eBRQD/head", QUALIFIED_BOTH),
+    ("CB1eBRQD/leaf", QUALIFIED_BOTH),
+    ("CB1eBRQX/head", QUALIFIED_BOTH),
+    ("CB1eBRQX/leaf", QUALIFIED_BOTH),
+    ("CB1eBSQD/head", QUALIFIED_BOTH),
+    ("CB1eBSQD/leaf", QUALIFIED_BOTH),
+    ("CB1eBSQX/head", QUALIFIED_BOTH),
+    ("CB1eBSQX/leaf", QUALIFIED_BOTH),
+    ("CB1eBUQD/head", QUALIFIED_BOTH),
+    ("CB1eBUQD/leaf", QUALIFIED_BOTH),
+    ("CB1eBUQX/head", QUALIFIED_BOTH),
+    ("CB1eBUQX/leaf", QUALIFIED_BOTH),
+    ("CB1TFMX/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1TRMX/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1TSMX/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1TUMX/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1eTFMX/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1eTRMX/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1eTSMX/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1eTUMX/leaf", TYPE_LEAF_BELOW_MODULE),
 ];
 
 /// The cells where we name the **wrong** target, each with the defect it is a
 /// symptom of. Same two-sided ratchet as [`KNOWN_GAPS`], and deliberately a
 /// separate table: a wrong answer is a different kind of debt from a deferral,
 /// and it must be impossible to add one by relaxing a gap row.
-const KNOWN_WRONG_TARGETS: &[(&str, &str)] = &[];
+const KNOWN_WRONG_TARGETS: &[(&str, &str)] = &[
+    ("CB1BFMX/head", GENERIC_BELOW_HEAD),
+    ("CB1BFMX/leaf", GENERIC_BELOW_HEAD),
+    ("CB1BRMX/head", GENERIC_BELOW_HEAD),
+    ("CB1BRMX/leaf", GENERIC_BELOW_HEAD),
+    ("CB1BSMX/head", GENERIC_BELOW_HEAD),
+    ("CB1BSMX/leaf", GENERIC_BELOW_HEAD),
+    ("CB1BUMX/head", GENERIC_BELOW_HEAD),
+    ("CB1BUMX/leaf", GENERIC_BELOW_HEAD),
+    ("CB1TFMX/head", GENERIC_BELOW_HEAD),
+    ("CB1TRMX/head", GENERIC_BELOW_HEAD),
+    ("CB1TSMX/head", GENERIC_BELOW_HEAD),
+    ("CB1TUMX/head", GENERIC_BELOW_HEAD),
+    ("CB1eBFMX/head", GENERIC_BELOW_HEAD),
+    ("CB1eBFMX/leaf", GENERIC_BELOW_HEAD),
+    ("CB1eBRMX/head", GENERIC_BELOW_HEAD),
+    ("CB1eBRMX/leaf", GENERIC_BELOW_HEAD),
+    ("CB1eBSMX/head", GENERIC_BELOW_HEAD),
+    ("CB1eBSMX/leaf", GENERIC_BELOW_HEAD),
+    ("CB1eBUMX/head", GENERIC_BELOW_HEAD),
+    ("CB1eBUMX/leaf", GENERIC_BELOW_HEAD),
+    ("CB1eTFMX/head", GENERIC_BELOW_HEAD),
+    ("CB1eTRMX/head", GENERIC_BELOW_HEAD),
+    ("CB1eTSMX/head", GENERIC_BELOW_HEAD),
+    ("CB1eTUMX/head", GENERIC_BELOW_HEAD),
+    ("CB0MCMX/head", MODULE_BELOW_HEAD),
+    ("CB0MCYX/head", MODULE_BELOW_HEAD),
+    ("CB0MCZX/head", MODULE_BELOW_HEAD),
+    ("CB0MFMX/head", MODULE_BELOW_HEAD),
+    ("CB0MRMX/head", MODULE_BELOW_HEAD),
+    ("CB0MSMX/head", MODULE_BELOW_HEAD),
+    ("CB0MSYX/head", MODULE_BELOW_HEAD),
+    ("CB0MSZX/head", MODULE_BELOW_HEAD),
+    ("CB0MUMX/head", MODULE_BELOW_HEAD),
+    ("CB0NCYX/head", MODULE_BELOW_HEAD),
+    ("CB0NCZX/head", MODULE_BELOW_HEAD),
+    ("CB0NSYX/head", MODULE_BELOW_HEAD),
+    ("CB0NSZX/head", MODULE_BELOW_HEAD),
+    ("CB0iMCMX/head", MODULE_BELOW_HEAD),
+    ("CB0iMCYX/head", MODULE_BELOW_HEAD),
+    ("CB0iMCZX/head", MODULE_BELOW_HEAD),
+    ("CB0iMFMX/head", MODULE_BELOW_HEAD),
+    ("CB0iMRMX/head", MODULE_BELOW_HEAD),
+    ("CB0iMSMX/head", MODULE_BELOW_HEAD),
+    ("CB0iMSYX/head", MODULE_BELOW_HEAD),
+    ("CB0iMSZX/head", MODULE_BELOW_HEAD),
+    ("CB0iMUMX/head", MODULE_BELOW_HEAD),
+    ("CB0iNCYX/head", MODULE_BELOW_HEAD),
+    ("CB0iNCZX/head", MODULE_BELOW_HEAD),
+    ("CB0iNSYX/head", MODULE_BELOW_HEAD),
+    ("CB0iNSZX/head", MODULE_BELOW_HEAD),
+];
 
-/// The currency both oracles report in: the declaring assembly, the symbol's
-/// full name, and — at the **head** — *which* same-named entity it is.
-///
-/// The last field is what makes the matrix able to see its own subject. A type
-/// and its companion module share one `(namespace, name)` and render the *same*
-/// full name, so on `(assembly, full name)` alone picking the wrong member of
-/// the candidate set reads as agreement (codex review). `fcs-dump` therefore
-/// emits `SymbolKind`/`GenericArity` per use, and the head comparison carries
-/// them: `Some(("module", 0))` versus `Some(("type", 1))` is exactly the choice
-/// under test. The **leaf** is a member either way, so it stays `None` there.
+/// A symbol, as both sides report it. Two targets name the same symbol only
+/// when they are equal, with the full names' generic-arity markers stripped
+/// ([`Target::same`]): FCS renders a member's enclosing generic type as
+/// `Foo<_>.Tail`, and our full names carry no marker.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Target {
     assembly: String,
     full_name: String,
-    entity: Option<(String, usize)>,
+    /// `module`, `type`, `member` or `unioncase`: FCS's `SymbolKind`, and
+    /// ours read off the resolution.
+    kind: String,
+    /// An entity's own generic arity; `None` for a member or a case, and for
+    /// an entity whose arity a side did not give, which then agrees with
+    /// nothing.
+    arity: Option<usize>,
+    /// The entity a member or case is declared in: its compiled name (generic
+    /// arity suffix dropped) and arity. `None` for an entity, and for a member
+    /// or case whose declaring entity a side did not give, which then agrees
+    /// with nothing.
+    declaring: Option<(String, usize)>,
+}
+
+impl Target {
+    /// Whether the two name the same symbol, every piece of evidence present.
+    fn same(&self, other: &Target) -> bool {
+        let evidence = match self.kind.as_str() {
+            "module" | "type" => self.arity.is_some() && self.declaring.is_none(),
+            _ => self.arity.is_none() && self.declaring.is_some(),
+        };
+        evidence
+            && self.assembly == other.assembly
+            && strip_arity(&self.full_name) == strip_arity(&other.full_name)
+            && self.kind == other.kind
+            && self.arity == other.arity
+            && self.declaring == other.declaring
+    }
 }
 
 impl std::fmt::Display for Target {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}/{}", self.assembly, self.full_name)?;
-        if let Some((kind, arity)) = &self.entity {
-            write!(f, " [{kind}`{arity}]")?;
+        write!(f, "{}/{} {}", self.assembly, self.full_name, self.kind)?;
+        if let Some(arity) = self.arity {
+            write!(f, "`{arity}")?;
+        }
+        if let Some((name, arity)) = &self.declaring {
+            write!(f, " (in {name}`{arity})")?;
         }
         Ok(())
     }
@@ -222,61 +429,101 @@ fn strip_arity(full: &str) -> String {
     out
 }
 
-/// Our verdict at one site.
-#[derive(Clone, PartialEq, Eq, Debug)]
-enum Ours {
-    /// We committed this target. Bound by certain-implies-exact.
-    Committed(Target),
-    /// We recorded a deferral, or nothing at all. A dotted path records nothing
-    /// on a genuine no-match *and* nothing at some deferrals, so — unlike the
-    /// single-segment tier probes — silence here is not a distinguishable claim;
-    /// both are "no target named".
-    NoClaim,
+/// A compiled name without its ECMA-335 generic arity suffix (``Foo`1`` →
+/// `Foo`), the spelling our projection keeps.
+fn strip_arity_suffix(name: &str) -> &str {
+    match name.rsplit_once('`') {
+        Some((head, tail)) if tail.parse::<usize>().is_ok() => head,
+        _ => name,
+    }
 }
 
-/// Our verdicts for one cell, by site.
-fn our_targets(env: &AssemblyEnv, src: &str, plant: &Plant) -> BTreeMap<Site, Ours> {
+/// One probe: what both oracles are asked about a [`Plant`].
+struct Probe {
+    key: String,
+    src: String,
+    /// The head segment's name, which FCS's head use carries.
+    head: String,
+    head_span: (usize, usize),
+    leaf_span: (usize, usize),
+    /// The span of the path's last segment.
+    last_span: (usize, usize),
+    type_checks: bool,
+    terminal: bool,
+}
+
+impl Probe {
+    fn of_plant(plant: &Plant) -> Probe {
+        let src = plant.probe_source();
+        let (_, end) = plant.path_span(&src);
+        let last = plant
+            .probe_path()
+            .rsplit('.')
+            .next()
+            .expect("a path has a last segment")
+            .len();
+        Probe {
+            key: plant.key().to_string(),
+            head: plant.name.clone(),
+            head_span: plant.head_span(&src),
+            leaf_span: plant.leaf_span(&src),
+            last_span: (end - last, end),
+            type_checks: plant.path_type_checks(),
+            terminal: plant.position == Position::Terminal,
+            src,
+        }
+    }
+}
+
+/// Our answers for one cell, by site: `None` where we record nothing, or a
+/// deferral, which names no target.
+fn our_targets(env: &AssemblyEnv, probe: &Probe) -> BTreeMap<Site, Option<Target>> {
+    let src = probe.src.as_str();
     let parsed = parse(src);
     assert!(
         parsed.errors.is_empty(),
         "companion probe {} does not parse: {:?}",
-        plant.name,
+        probe.key,
         parsed.errors
     );
     let recovery = SyntaxRecovery::of(&parsed);
     let file = ImplFile::cast(parsed.root).expect("probe is an impl file");
     let rf = resolve_file(&file, &ProjectItems::default(), env, &recovery);
+    let declaring = |h| {
+        let e = env.entity(h);
+        (e.name.clone(), e.generic_parameters.len())
+    };
     let render = |res: Option<Resolution>| match res {
-        Some(Resolution::Entity(h)) => Ours::Committed(Target {
+        Some(Resolution::Entity(h)) => Some(Target {
             assembly: env.entity(h).assembly.name.clone(),
             full_name: env.entity_full_name(h),
-            entity: Some((
-                if env.is_module(h) { "module" } else { "type" }.to_string(),
-                env.entity(h).generic_parameters.len(),
-            )),
+            kind: if env.is_module(h) { "module" } else { "type" }.to_string(),
+            arity: Some(env.entity(h).generic_parameters.len()),
+            declaring: None,
         }),
-        Some(Resolution::Member { parent, idx }) => Ours::Committed(Target {
+        Some(Resolution::Member { parent, idx }) => Some(Target {
             assembly: env.entity(parent).assembly.name.clone(),
             full_name: format!(
                 "{}.{}",
                 env.entity_full_name(parent),
                 env.member_display_name(parent, idx)
             ),
-            entity: None,
+            kind: "member".to_string(),
+            arity: None,
+            declaring: Some(declaring(parent)),
         }),
-        // A union case, like a member, is never the head's entity: at the head
-        // it disagrees with any oracle kind, and at the leaf it is compared by
-        // its full name, as a member is.
-        Some(Resolution::UnionCase { union, case }) => Ours::Committed(Target {
+        Some(Resolution::UnionCase { union, case }) => Some(Target {
             assembly: env.entity(union).assembly.name.clone(),
             full_name: format!(
                 "{}.{}",
                 env.entity_full_name(union),
                 env.union_case_name(union, case)
             ),
-            entity: None,
+            kind: "unioncase".to_string(),
+            arity: None,
+            declaring: Some(declaring(union)),
         }),
-        None | Some(Resolution::Deferred(_)) | Some(Resolution::Unresolved) => Ours::NoClaim,
+        None | Some(Resolution::Deferred(_)) | Some(Resolution::Unresolved) => None,
         // The probe declares nothing of the plant's name, folds no preceding
         // file and binds no local, so an in-file verdict here means the walk
         // wrong-targeted a project binder — a distinct bug that must not be
@@ -285,70 +532,152 @@ fn our_targets(env: &AssemblyEnv, src: &str, plant: &Plant) -> BTreeMap<Site, Ou
             res @ (Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileType { .. }),
         ) => panic!(
             "companion probe {}: assembly path resolved to {res:?}",
-            plant.name
+            probe.key
         ),
     };
-    let (hs, he) = plant.head_span(src);
-    let (ps, pe) = plant.path_span(src);
+    let recorded = |(s, e): (usize, usize)| rf.resolution_at(span(s, e));
+    // The server shows the smallest recorded range, deferral or not: a record
+    // at the last segment is what it serves for the leaf, whatever the whole
+    // path holds.
+    let whole_path = recorded(probe.leaf_span);
+    let leaf = render(recorded(probe.last_span).or(whole_path));
+    if !probe.terminal {
+        // Inference reads only the record over the whole path.
+        assert_eq!(
+            render(whole_path),
+            leaf,
+            "companion probe {}: the record over the whole path is not what the server shows at \
+             the leaf",
+            probe.key
+        );
+    }
     BTreeMap::from([
-        (Site::Head, render(rf.resolution_at(span(hs, he)))),
-        (Site::Leaf, render(rf.resolution_at(span(ps, pe)))),
+        (Site::Head, render(recorded(probe.head_span))),
+        (Site::Leaf, leaf),
     ])
 }
 
-/// FCS's verdicts for one cell, by site. The head use is the one FCS reports at
-/// the head *segment*; the leaf use is the one whose name is the probed leaf.
-/// Matching on the reported name rather than on an exact span keeps the pairing
-/// robust against FCS's choice of range for each half of a long identifier.
-fn fcs_targets(
-    refs: &[&std::path::Path],
-    src: &str,
-    plant: &Plant,
-) -> BTreeMap<Site, Option<Target>> {
+/// One FCS use read into a [`Target`], or a panic naming what could not be
+/// read: a use the sweep cannot read is not evidence of anything, and
+/// dropping it would turn it into silence.
+fn fcs_target(key: &str, u: &NormalisedUse) -> Target {
+    let unreadable = |what: &str| -> ! {
+        panic!(
+            "companion probe {key}: FCS's use of `{}` has no {what}: {u:?}",
+            u.name
+        )
+    };
+    let assembly = u.assembly.clone().unwrap_or_else(|| unreadable("assembly"));
+    let full_name = u
+        .full_name
+        .clone()
+        .unwrap_or_else(|| unreadable("full name"));
+    let kind = u.kind.clone().unwrap_or_else(|| unreadable("kind"));
+    let declaring = u
+        .declaring_path
+        .as_ref()
+        .and_then(|path| path.last())
+        .map(|(name, arity)| (strip_arity_suffix(name).to_string(), *arity));
+    if u.is_constructor {
+        // A constructor names the class it constructs: read it as that class,
+        // whose arity is the arity of the entity the constructor is declared
+        // in.
+        let (_, arity) = declaring.unwrap_or_else(|| unreadable("declaring entity"));
+        return Target {
+            assembly,
+            full_name,
+            kind: "type".to_string(),
+            arity: Some(arity),
+            declaring: None,
+        };
+    }
+    match kind.as_str() {
+        "module" | "type" => Target {
+            assembly,
+            full_name,
+            arity: u.generic_arity,
+            kind,
+            declaring: None,
+        },
+        _ => Target {
+            assembly,
+            full_name,
+            kind,
+            arity: None,
+            declaring,
+        },
+    }
+}
+
+/// FCS's answer for one cell, by site. The head use is the one FCS reports
+/// at the head *segment*; the leaf use is the one whose name is the probed
+/// leaf. Matching on the reported name rather than on an exact span keeps the
+/// pairing robust against FCS's choice of range for each half of a long
+/// identifier. A site where FCS reports more than one distinct symbol fails
+/// the sweep: the comparison holds our one answer to FCS's one.
+fn fcs_targets(refs: &[&std::path::Path], probe: &Probe) -> BTreeMap<Site, Option<Target>> {
+    let src = probe.src.as_str();
     let path = fixture_file("companion_head", src);
     let json = invoke_fcs_dump_with_refs("uses", &path, refs);
     let uses = parse_fcs_uses(&json, src);
-    let (hs, he) = plant.head_span(src);
-    let pick = |want: &str, start: usize, end: usize, site: Site| -> Option<Target> {
-        uses.iter()
-            .find(|u| !u.is_from_definition && u.name == want && u.start <= start && end <= u.end)
-            .and_then(|u| {
-                Some(Target {
-                    assembly: u.assembly.clone()?,
-                    full_name: u.full_name.clone()?,
-                    // Only at the head, and only when FCS classified the symbol
-                    // — an unclassified use would otherwise read as a kind
-                    // mismatch against our always-known one.
-                    entity: match site {
-                        // A constructor use carries no generic arity of its own;
-                        // 0 stands in and [`entity_agrees`] never compares an
-                        // arity it did not get from an entity.
-                        Site::Head => Some((u.kind.clone()?, u.generic_arity.unwrap_or(0))),
-                        Site::Leaf => None,
-                    },
-                })
-            })
+    let pick = |want: &str, (start, end): (usize, usize), site: Site| -> Option<Target> {
+        let mut out: Vec<Target> = Vec::new();
+        for u in uses
+            .iter()
+            .filter(|u| !u.is_from_definition && u.name == want && u.start <= start && end <= u.end)
+        {
+            let target = fcs_target(&probe.key, u);
+            if !out.contains(&target) {
+                out.push(target);
+            }
+        }
+        assert!(
+            out.len() <= 1,
+            "companion probe {}: FCS reports {} symbols at its {}: {out:?}",
+            probe.key,
+            out.len(),
+            site.label()
+        );
+        out.pop()
     };
-    let (ps, pe) = plant.path_span(src);
     BTreeMap::from([
-        (Site::Head, pick(&plant.name, hs, he, Site::Head)),
-        (Site::Leaf, pick(companion_corpus::TAIL, ps, pe, Site::Leaf)),
+        (Site::Head, pick(&probe.head, probe.head_span, Site::Head)),
+        (
+            Site::Leaf,
+            pick(companion_corpus::TAIL, probe.leaf_span, Site::Leaf),
+        ),
     ])
 }
 
-/// One observed case: the two sides' verdicts at one site, plus what the corpus
-/// knows about the cell that the verdicts alone cannot say.
+/// One observed case: the two sides' answers at one site, plus what the
+/// corpus knows about the cell that the answers alone cannot say.
 struct Observation {
-    site: Site,
-    ours: Ours,
+    ours: Option<Target>,
     fcs: Option<Target>,
-    /// [`Plant::path_type_checks`] — `false` means FCS reports no symbol at
-    /// *either* site because the path is an error, so the case constrains only
-    /// that we do not claim to own the path.
+    /// [`Plant::path_type_checks`].
     type_checks: bool,
+    /// The cell's path is terminal: its head, which FCS may leave silent on a
+    /// path that type-checks, is all it has, and it has no leaf site.
+    terminal: bool,
 }
 
-/// Every cell's `(key, ours, fcs)`.
+impl Observation {
+    /// The cell's verdict, as the manifest spells it.
+    fn verdict(&self) -> &'static str {
+        match (&self.ours, &self.fcs) {
+            (None, None) => "silent",
+            (None, Some(_)) => "gap",
+            (Some(o), Some(f)) if o.same(f) => "agree",
+            (Some(_), Some(_)) => "wrong",
+            // FCS reports no symbol for a path that does not type-check, so a
+            // commit there contradicts nothing.
+            (Some(_), None) if !self.type_checks => "ill-typed",
+            (Some(_), None) => "wrong",
+        }
+    }
+}
+
+/// Every cell's observations, keyed `"<plant>/<site>"`.
 fn observe() -> BTreeMap<String, Observation> {
     let fixture = ensure_companion_corpus_built();
     let bytes = std::fs::read(fixture).expect("read companion fixture dll");
@@ -357,18 +686,23 @@ fn observe() -> BTreeMap<String, Observation> {
     let refs = vec![fixture];
 
     let mut out = BTreeMap::new();
-    for plant in companion_corpus::corpus() {
-        let src = plant.probe_source();
-        let ours = our_targets(&env, &src, &plant);
-        let fcs = fcs_targets(&refs, &src, &plant);
-        for site in Site::ALL {
+    for probe in companion_corpus::corpus().iter().map(Probe::of_plant) {
+        let mut ours = our_targets(&env, &probe);
+        let mut fcs = fcs_targets(&refs, &probe);
+        // A terminal path ends at its head: it has no leaf to grade.
+        let sites: &[Site] = if probe.terminal {
+            &[Site::Head]
+        } else {
+            &Site::ALL
+        };
+        for &site in sites {
             out.insert(
-                format!("{}/{}", plant.key(), site.label()),
+                format!("{}/{}", probe.key, site.label()),
                 Observation {
-                    site,
-                    ours: ours[&site].clone(),
-                    fcs: fcs[&site].clone(),
-                    type_checks: plant.path_type_checks(),
+                    ours: ours.remove(&site).flatten(),
+                    fcs: fcs.remove(&site).flatten(),
+                    type_checks: probe.type_checks,
+                    terminal: probe.terminal,
                 },
             );
         }
@@ -376,102 +710,74 @@ fn observe() -> BTreeMap<String, Observation> {
     out
 }
 
-/// Whether the two sides picked the same **entity** at a head, given that they
-/// do not always name it the same way: a *terminal* head that binds a class is
-/// reported by FCS as that class's **constructor** (`member`), while we record
-/// the type entity. That correspondence is exact — a constructor names its type
-/// and nothing else — and it is precisely what must not be laundered into
-/// "module is fine too": the whole point of carrying the kind is that binding
-/// the companion module there is the wrong answer.
-fn entity_agrees(ours: &(String, usize), fcs: &(String, usize)) -> bool {
-    match (ours.0.as_str(), fcs.0.as_str()) {
-        // A constructor carries no arity of its own, so there is nothing to
-        // compare beyond "it is the type, not the module".
-        ("type", "member") => true,
-        (a, b) => a == b && ours.1 == fcs.1,
-    }
-}
-
-/// Whether the two sides name the same symbol at `site`.
-fn agrees(site: Site, ours: &Target, fcs: &Target) -> bool {
-    match site {
-        Site::Head => {
-            ours.assembly == fcs.assembly
-                && ours.full_name == fcs.full_name
-                && match (&ours.entity, &fcs.entity) {
-                    (Some(o), Some(f)) => entity_agrees(o, f),
-                    (o, f) => o == f,
-                }
-        }
-        Site::Leaf => {
-            ours.assembly == fcs.assembly
-                && strip_arity(&ours.full_name) == strip_arity(&fcs.full_name)
-        }
-    }
+/// One answer, for the manifest and the messages.
+fn show(target: &Option<Target>) -> String {
+    target.as_ref().map_or("-".to_string(), Target::to_string)
 }
 
 #[test]
 fn companion_head_choice_is_sound_against_fcs() {
     let observations = observe();
-    let known: BTreeMap<&str, &str> = KNOWN_GAPS.iter().copied().collect();
 
-    let mut diverged: BTreeMap<String, String> = BTreeMap::new();
-    let mut gaps: BTreeSet<String> = BTreeSet::new();
-    let mut agreed = 0usize;
-    let mut both_silent = 0usize;
-    let mut ill_typed = 0usize;
+    // FCS answers wherever the path type-checks, a terminal head apart: a
+    // silent oracle there is a probe or reader fault, not a gap.
+    let unanswered: Vec<&str> = observations
+        .iter()
+        .filter(|(_, obs)| obs.type_checks && !obs.terminal && obs.fcs.is_none())
+        .map(|(key, _)| key.as_str())
+        .collect();
+    assert!(
+        unanswered.is_empty(),
+        "FCS reports nothing at {} sites of paths that type-check: {unanswered:?}",
+        unanswered.len()
+    );
+
+    let mut by_verdict: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for (key, obs) in &observations {
-        match (&obs.ours, &obs.fcs) {
-            (Ours::NoClaim, None) => both_silent += 1,
-            (Ours::NoClaim, Some(_)) => {
-                gaps.insert(key.clone());
-            }
-            (Ours::Committed(o), Some(f)) if agrees(obs.site, o, f) => agreed += 1,
-            (Ours::Committed(o), Some(f)) => {
-                diverged.insert(key.clone(), format!("we bound {o} but FCS binds {f}"));
-            }
-            // FCS reports no symbol for a path that does not type-check, so a
-            // commit there contradicts nothing.
-            (Ours::Committed(_), None) if !obs.type_checks => ill_typed += 1,
-            (Ours::Committed(o), None) => {
-                diverged.insert(
-                    key.clone(),
-                    format!("we bound {o} but FCS resolves the span to nothing at all"),
-                );
-            }
-        }
+        by_verdict
+            .entry(obs.verdict())
+            .or_default()
+            .insert(key.as_str());
     }
-
+    let count = |verdict: &str| by_verdict.get(verdict).map_or(0, BTreeSet::len);
     // Non-vacuity: a fixture that stopped building, or a probe template that
     // stopped resolving, must not pass by committing nothing anywhere.
     assert!(
-        agreed > 0,
+        count("agree") > 0,
         "no cell agreed at all — fixture or probe template broken?"
     );
 
-    let known_wrong: BTreeMap<&str, &str> = KNOWN_WRONG_TARGETS.iter().copied().collect();
-    // Each ratchet is two-sided: an unlisted case appearing fails, and a listed
-    // one that stopped behaving as recorded fails too, so a fix cannot land
-    // without its row.
-    let two_sided = |observed: BTreeSet<&str>, expected: &BTreeMap<&str, &str>| {
-        let listed: BTreeSet<&str> = expected.keys().copied().collect();
-        let unexpected: Vec<String> = observed.difference(&listed).map(|k| (*k).into()).collect();
-        let stale: Vec<String> = listed
-            .difference(&observed)
+    // Each ratchet is two-sided: an unlisted case appearing fails, and a
+    // listed one that stopped behaving as recorded fails too, so a fix cannot
+    // land without its row.
+    let two_sided = |verdict: &str, table: &[(&str, &str)]| -> (Vec<String>, Vec<String>) {
+        let observed = by_verdict.get(verdict).cloned().unwrap_or_default();
+        let listed: BTreeMap<&str, &str> = table.iter().copied().collect();
+        let unexpected = observed
+            .iter()
+            .filter(|k| !listed.contains_key(**k))
             .map(|k| {
-                format!(
-                    "  {k}: recorded ({}), but it no longer behaves that way",
-                    expected[*k]
-                )
+                let obs = &observations[*k];
+                format!("  {k}: we name {}, FCS {}", show(&obs.ours), show(&obs.fcs))
             })
+            .collect();
+        let stale = listed
+            .iter()
+            .filter(|(k, _)| !observed.contains(**k))
+            .map(|(k, why)| format!("  {k}: recorded ({why}), but it no longer behaves that way"))
             .collect();
         (unexpected, stale)
     };
-    let (new_gaps, stale_gaps) = two_sided(gaps.iter().map(String::as_str).collect(), &known);
-    let (new_wrong, stale_wrong) =
-        two_sided(diverged.keys().map(String::as_str).collect(), &known_wrong);
+    let (new_wrong, stale_wrong) = two_sided("wrong", KNOWN_WRONG_TARGETS);
+    let (new_gaps, stale_gaps) = two_sided("gap", KNOWN_GAPS);
     let stale: Vec<String> = stale_gaps.into_iter().chain(stale_wrong).collect();
-
+    let list = |items: &[String]| {
+        if items.is_empty() {
+            "  (none)".to_string()
+        } else {
+            items.join("\n")
+        }
+    };
     assert!(
         new_wrong.is_empty() && new_gaps.is_empty() && stale.is_empty(),
         "companion-head choice diverges from FCS.\n\
@@ -480,33 +786,33 @@ fn companion_head_choice_is_sound_against_fcs() {
          NEW GAPS (a deferral where FCS resolves — fix, or record in KNOWN_GAPS with a \
          reason):\n{}\n\
          STALE entries (remove them; both ratchets are two-sided):\n{}\n\
-         ({agreed} agreed, {} gaps, {both_silent} silent on both sides, {ill_typed} ill-typed, \
-         {} cases)",
-        if new_wrong.is_empty() {
-            "  (none)".to_string()
-        } else {
-            new_wrong
-                .iter()
-                .map(|key| format!("  {key}: {}", diverged[key.as_str()]))
-                .collect::<Vec<_>>()
-                .join("\n")
-        },
-        if new_gaps.is_empty() {
-            "  (none)".to_string()
-        } else {
-            new_gaps
-                .iter()
-                .map(|key| format!("  {key}: FCS resolves it and we name nothing"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        },
-        if stale.is_empty() {
-            "  (none)".to_string()
-        } else {
-            stale.join("\n")
-        },
-        gaps.len(),
+         ({} agree, {} gap, {} wrong, {} silent, {} ill-typed; {} cases)",
+        list(&new_wrong),
+        list(&new_gaps),
+        list(&stale),
+        count("agree"),
+        count("gap"),
+        count("wrong"),
+        count("silent"),
+        count("ill-typed"),
         observations.len(),
+    );
+
+    // Every cell, both answers: a cell that disappears, or an answer of
+    // either side that changes under any verdict, moves a line.
+    let manifest = Manifest::from_entries(observations.iter().map(|(key, obs)| {
+        format!(
+            "{key}\t{}\tours {}\tfcs {}",
+            obs.verdict(),
+            show(&obs.ours),
+            show(&obs.fcs)
+        )
+    }))
+    .expect("one line per cell");
+    check_manifest(
+        "companion_head_diff",
+        &manifest,
+        &regenerate("companion_head_diff::companion_head_choice_is_sound_against_fcs"),
     );
 }
 
@@ -585,14 +891,11 @@ fn the_oracle_names_a_declaring_entity_structurally() {
 #[ignore = "report generator; run explicitly with --ignored --nocapture"]
 fn report_companion_head_choice() {
     for (key, obs) in observe() {
-        let show = |t: &Option<Target>| match t {
-            Some(target) => target.to_string(),
-            None => "-".to_string(),
-        };
-        let show_ours = match &obs.ours {
-            Ours::Committed(t) => t.to_string(),
-            Ours::NoClaim => "(no claim)".to_string(),
-        };
-        println!("{key:<24} fcs={:<70} ours={show_ours}", show(&obs.fcs));
+        println!(
+            "{key:<24} {:<10} fcs={:<70} ours={}",
+            obs.verdict(),
+            show(&obs.fcs),
+            show(&obs.ours)
+        );
     }
 }
