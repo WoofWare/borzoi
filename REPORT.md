@@ -1,6 +1,6 @@
 # Report: 2c, the terminal stream FCS's parser reads (#2)
 
-**Branch:** `claude/fsyacc-terminals-2c`, one commit `e3613163` on
+**Branch:** `claude/fsyacc-terminals-2c`, one commit `e0cbb5cc` on
 `claude/dropped-tokens-recorded-2b2` (`4c371a87`, the head of its review record
 `refs/reviews/claude/dropped-tokens-recorded-2b2/1`), on `main` at `a6b183fc`, where 2a has
 landed. It was the overnight change's terminal-stream part, with the fixes below and the
@@ -18,7 +18,7 @@ message rewritten.
   - the ignored grid `every_declaration_pair_streams_fcs_terminals` and
     `fsyacc_terminals_over_the_corpus`;
   - `common::{fcs_parse_symbols, fcs_terminals_at, terminal_divergence[_at],
-    corpus_terminal_divergences, fcs_parse_verdict}`;
+    fcs_parse_verdict}`;
   - three manifests;
   - in `tools/fcs-dump`, a `terminals` request in `tokens-lexfilter-internal-batch`, which
     carries the symbols.
@@ -93,7 +93,14 @@ an `Error` record). The verdict is read with a typed `fcs_parse_verdict`, which 
 there and pins `fcs-error`. None is pinned now. A `serde_json::Value` parse of the whole record
 hit the recursion limit on deep files, so the parse is typed.
 
-## 3. Two defects of mine, found by the first gate on this branch (fixed)
+## 3. A sentence I took out of the message
+
+The message I first pushed (`e3613163`) said that the corpus's differing files are
+"computed once per test process (`corpus_terminal_divergences`)". That memo arrives in 2d,
+which is where review finding 3 put it; 2c doesn't have it. I removed the sentence and pushed
+`e0cbb5cc`, with the tree unchanged.
+
+## 4. Two defects of mine, found by the first gate on this branch (fixed)
 
 - `cargo fmt` hadn't been run after my edits.
 - The `terminals.rs` unit test still called `terminals(source, lang)` with two arguments.
@@ -108,7 +115,7 @@ hit the recursion limit on deep files, so the parse is typed.
 
 ## Commands (all in `nix develop`; tests under `setpriv --bounding-set=-dac_override,-dac_read_search`)
 
-On `e3613163`:
+On `e3613163`, whose tree `e0cbb5cc` keeps (only the message changed):
 - `cargo fmt --check`; workspace clippy (`--all-targets --all-features -D warnings`);
   featureless `cargo clippy -p borzoi-cst --lib`; both `cargo doc -p borzoi-cst` runs: ok.
 - `cargo test -p borzoi-cst`: 1350 unit and 4175 integration tests pass.
