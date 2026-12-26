@@ -1,113 +1,73 @@
-# Report: 2d, FsYacc's engine and which actions report (#2)
+# Report: 2d, FsYacc's engine over FCS's own terminals (#2)
 
-**Branch:** `claude/fsyacc-engine-2d`, one commit `3241f979` on `claude/fsyacc-terminals-2c`
-(`08830f12`, 2c round 3). It was the overnight engine commit, with the fixes below and the
-message rewritten so it reads without the overnight plan. It had said "Stage A4", "A3" and
-"C2".
+**Branch:** `claude/fsyacc-engine-2d`, one commit `f0f2bdb3` on `36599874` (2cr round 3).
 
-## What's in it
+The engine now runs on FCS's own terminals, as you asked after the design review. Nothing calls
+the adaptor, which isn't on this branch.
 
-- **Product: nothing.** `parser::fsyacc::engine` and the generated `parser::fsyacc::verdict`
-  are behind a new test-only feature, `fsyacc-engine` (on top of `fsyacc-terminals`), which the
-  crate's self dev-dependency turns on.
+## What changed from the 2d you reviewed
+
+- **Product: still nothing.** `parser::fsyacc::engine` and `verdict` are behind
+  `fsyacc-engine`, which now sits on `fsyacc-reference` (there's no `fsyacc-terminals`). The
+  engine module is unchanged: it always took terminal tags (`run(&[u16], start_state)`).
 - **Tests:**
-  - the `fsyacc_engine` group;
-  - `common/pars_fsy.rs`, the pars.fsy reader moved out of `fsyacc_tables.rs`, which now
-    keeps each action's text;
-  - the ignored `parser_corpus::fsyacc_engine_accepts_what_both_parsers_accept` and
-    `parser_corpus_diff::fsyacc_engine_over_the_corpus`;
-  - the recovery grids' cell generators made shared (`parser_diff_recovery.rs`,
-    `parser_diff_operandless_yield_grid.rs`, `parser_diff_unclosed_begin_grid.rs`: refactors
-    only);
-  - `fsyacc_corpus.txt` and `fsyacc_grids.txt`.
+  - `fsyacc_engine::run(path, source)` reads FCS's terminals for that file
+    (`common::fcs_terminals_at`, under `fcs_parse_symbols(path)`, at the default language
+    version) and passes their **tags** to the engine;
+  - `run_source` writes a hand-written source to a `.fs` file first, and
+    `grade(path, source, fcs_json)` takes the path.
+- **New, as you asked: `a_conditional_error_is_read_under_the_files_symbols`.**
+  `#if INTERACTIVE⏎let x = )⏎#endif⏎` and the same under `COMPILED`, each as `.fs` and `.fsx`.
+  The engine rejects exactly the two cells `ast-batch` rejects. That's the `.fsx` file under
+  `INTERACTIVE` and the `.fs` file under `COMPILED`.
+- **Gone:**
+  - `parser_corpus::fsyacc_engine_accepts_what_both_parsers_accept`: it ran the engine on our
+    stream with no .NET, and nothing else needs it;
+  - `corpus_terminal_divergences` and the terminal grading;
+  - `common::fcs_parse_verdict`, now unused.
+- **The older-version panic:** 2d runs no corpus or grid at an older version. Every run is at
+  `LanguageVersion::DEFAULT`, so nothing reaches `fcs_terminals_at`'s legacy panic, and there's
+  nothing to skip.
 
-## Review finding 4: helpers marked `may_raise` that only report
+## The 81 files and 494 cells come in
 
-**Shown first:** against the old `verdict.rs`, the new test `an_ordinary_do_is_certain`
-failed: `do ()` ran `uncertain_from: Some(44)` (from `mkSynDoBinding`'s reduction). So did
-`verdicts_are_pars_fsy_s`, once REPORTERS was reclassified, because the table no longer
-matched.
+**Grids** (`engine_over_the_recovery_grids`: the operand-less-yield, unclosed-begin and
+bracket-leftover cells, every one now): no false rejection, and **no cell FCS rejects that the
+engine doesn't**. `fsyacc_grids.txt` goes from 128 pins, all of them terminal-stream
+differences, to **0**.
 
-**Classification, read again at the corpus pin:**
-- Only `RecoverableParseError` starts recovery; prim-parsing.fs's `interpret` catches nothing
-  else.
-- In ParseHelpers.fs only `raiseParseErrorAt` (line 288) raises it. Its callers are
-  `mkSynMemberDefnGetSet` (lines 376–571), `idOfPat` (986) and
-  `checkForMultipleAugmentations` (990).
-- Line 270 is the inline-IL parser *catching* it.
-- No other file in the compiler raises it, apart from prim-parsing.fs (the engine) and
-  CompilerDiagnostics.fs.
+**Corpus** (`fsyacc_engine_over_the_corpus`, every implementation file): no false rejection,
+asserted. **`fsyacc_corpus.txt` grows rather than shrinks: 108 → 141 lines.**
+- No line is removed.
+- The 33 added are files that were left out before because their streams differed (for example
+  `du_with01.fs`, `Id 02.fs`–`Id 07.fs`, `Unfinished escaped ident 01/02.fs`, the
+  `E_BeginWithUppercase04.fsx` pair). FCS rejects them, and the engine passes a value-dependent
+  action and makes no claim.
+- Now: 139 files FCS rejects that the engine doesn't (61 of them through an action that may
+  raise), and 2 with no FCS verdict.
 
-So:
-- **may raise:** `raiseParseErrorAt`, `idOfPat`, `checkForMultipleAugmentations`,
-  `mkSynMemberDefnGetSet`;
-- **only report:** `mkSynDoBinding`, `mkSynUnionCase`, `mkAbstractMember`,
-  `mkClassMemberLocalBindings`, `ParseAssemblyCodeInstructions`, `ParseAssemblyCodeType`.
+So the grid pins vanish, and the corpus records 33 more "no claim" files. That's the honest size
+of what the engine doesn't decide, rather than files hidden behind a stream difference.
 
-**Regenerated `verdict.rs`:** 15 productions go from may-raise to not:
-- `classDefnMember` ×6;
-- `attrUnionCaseDecl` ×5;
-- `doBinding`, `hardwhiteDoBinding`;
-- the `(# … #)` type representation;
-- `inlineAssemblyExpr`.
+## Still as you reviewed
 
-Of 373 reporting productions:
-- 167 always report (2 raise);
-- 48 report unless a child is an error (1 may raise);
-- 158 depend on values (23 may raise, before 38).
-
-**What moved** (each line checked with spans stripped, to separate it from 2c's span change):
-- `fsyacc_corpus.txt`: 8 files go from `may-raise(true)` to `may-raise(false)`. They're the 7
-  `E_accessibilityOnInterface*` files and `Member/Interface 06.fs`, all through
-  `classDefnMember`. `du_with01.fs` leaves the file, because 2c now pins it as a terminal-stream
-  divergence (a span), and the engine grades only equal streams. Now: 106 files FCS rejects that
-  the engine doesn't (39 of them reduce a may-raise production), plus 2 with no FCS verdict.
-- `fsyacc_grids.txt`: no line moves except that its 128 terminal pins gain spans (2c's
-  format). All 128 are `ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON`.
-
-**Not checked:** what 2e's 1% gate reads after this reclassification is for 2e's report.
-
-## Review finding 3: the corpus gradings read a manifest another test rewrites
-
-`corpus_terminal_divergences()` in `parser_corpus_diff.rs` computes the set of files whose
-terminal streams differ once per test process (a `OnceLock`). The terminal grading, the engine
-grading (and 2e's units grading) all use it. None reads `fsyacc_terminals_corpus.txt`.
-`parser_corpus.rs`'s engine test still reads the checked-in `parser_corpus_diff.txt` and
-`fsyacc_terminals_corpus.txt`. It runs in a different step (`parser-corpus`), which doesn't
-rewrite them.
-
-## Review finding 1 (carried): symbols
-
-`run(source, symbols)` and every engine grading take the file kind's symbols
-(`fcs_parse_symbols`).
-
-## Rebase onto 2c (rounds 2 and 3)
-
-- **Conflicts:**
-  - `common/mod.rs`: 2c's `fcs_parse_verdict` and 2d's `fcs_error_numbers`, both kept;
-  - `parser_corpus_diff.rs`: the terminal grading now reads the shared set and 2c's
-    `fcs-error`-aware verdict;
-  - `fsyacc/mod.rs`: the gates.
-- **Gates:**
-  - the engine group and the two engine corpus tests → `fsyacc-engine`;
-  - the shared divergence set → `fsyacc-terminals`.
-- **After the rebase onto round 2, and again onto round 3 (which applied cleanly):**
-  `fsyacc_` tests (15) and the engine corpus gradings pass with no manifest moving.
-
-## Mutation
-
-Inverting the recover-child guard (`!=` → `==` on `Kind::Recovered(true)`) fails
-`engine_over_the_recovery_grids`. Reverted.
+- The `may_raise` reclassification (REPORTERS) and the regenerated `verdict.rs`: 373 reporting
+  productions. 167 always report (2 raise), 48 unless a child is an error (1 may raise), and
+  158 depend on values (23 may raise).
+- `an_ordinary_do_is_certain`, `four_inputs` (its `)`-error check now reads the names from FCS's
+  terminals), `every_reporter_is_called`, `a_deprecated_operator_name_is_value_dependent`.
+- **Mutation:** inverting the recover-child guard fails `engine_over_the_recovery_grids` (run on the
+  previous base, 20d64a9c; not rerun on 36599874).
 
 ## Commands (all in `nix develop`; tests under `setpriv --bounding-set=-dac_override,-dac_read_search`)
 
-On `3241f979`:
-- `cargo fmt --check`; workspace clippy (`--all-targets --all-features -D warnings`);
-  featureless `cargo clippy -p borzoi-cst --lib`; both `cargo doc -p borzoi-cst` runs: ok.
-- `cargo test -p borzoi-cst`: 1350 unit and 4184 integration tests pass.
-- `bash tools/ci/corpus-sweeps.sh cst`: all 13 steps ok. `parser-corpus` and
-  `parser-corpus-diff` include the engine gradings.
-- `bash tools/cst-grid-base.sh 08830f12` (2c, which has `fsyacc-terminals` but no engine): exit
-  0, all 7 base files written. I reverted them; they differ only by `main`'s movement. The first
-  try failed because the disk filled up; I freed space and reran.
-- No product code changes, so I didn't run sema's or lsp's suites.
+```
+cargo fmt --check                                                     ok
+cargo clippy --workspace --all-targets --all-features -- -D warnings  ok
+cargo clippy -p borzoi-cst --lib -- -D warnings                       ok
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi-cst   ok
+the same, featureless                                                 ok
+cargo test -p borzoi-cst --all-features (the whole suite)             ok
+bash tools/ci/corpus-sweeps.sh cst                                    ok
+tools/cst-grid-base.sh 36599874                                       ok (8 bases written, reverted)
+```
