@@ -626,7 +626,8 @@ impl<'src> Parser<'src> {
     /// `pars.fsy:482`) into a [`SyntaxKind::HASH_DIRECTIVE_DECL`] —
     /// `SynModuleDecl.HashDirective(ParsedHashDirective(ident, args, _), _)`. The
     /// directive name is a single `IDENT_TOK`; each argument
-    /// (`hashDirectiveArg: string | INT32 | IDENT`) is a string literal or `int32`
+    /// (`hashDirectiveArg: string | INT32 | IDENT`) is a string literal or an `INT32`
+    /// literal ([`token_is_int32_exponent`])
     /// (a `CONST_EXPR`, reusing [`Self::parse_const_expr`]) or a source identifier
     /// such as `__SOURCE_DIRECTORY__` (an `IDENT_TOK`). Caller has verified the
     /// cursor is at the raw `#` (`Token::Hash`).
@@ -664,15 +665,15 @@ impl<'src> Parser<'src> {
             match self.peek() {
                 Some((
                     Ok(FilteredToken::Raw(
-                        Token::String
-                        | Token::VerbatimString
-                        | Token::TripleString
-                        | Token::Int(_)
-                        | Token::MalformedNumeric(_)
-                        | Token::XInt(_),
+                        Token::String | Token::VerbatimString | Token::TripleString,
                     )),
                     _,
                 )) => self.parse_const_expr(),
+                // FCS's `INT32` terminal, `l`-suffixed literals included: the
+                // same set the measure exponent and the cons field take.
+                Some((Ok(FilteredToken::Raw(t)), _)) if token_is_int32_exponent(t) => {
+                    self.parse_const_expr();
+                }
                 // A source identifier (`__SOURCE_DIRECTORY__` / `__SOURCE_FILE__` /
                 // `__LINE__`, lexed as `Token::KeywordString`) or a plain ident —
                 // FCS's `ParsedHashDirectiveArgument.SourceIdentifier`. Emitted as
