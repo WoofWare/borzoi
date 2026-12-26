@@ -87,7 +87,8 @@ pub fn file_export_symbols(
         .iter()
         .filter_map(|export| {
             // A single-file resolve materialises no signature surface, so
-            // every export's def is in this file's own arena.
+            // every export's def is in this file's own arena. A name that a
+            // pattern may not bind has none.
             let def = resolved.def(export.def()?);
             // Skip active-pattern **case** handles: these are cross-file identity
             // exports (Stage 3a), each pointing at the shared recognizer span with

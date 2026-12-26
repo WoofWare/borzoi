@@ -120,6 +120,32 @@ fn open_bare_exposed_val_commits() {
     assert_uncommitted(res_at(&proj, &files, 2, "hidden"), "bare hidden after open");
 }
 
+/// A value that the signature leaves out takes no path from the union of its name that
+/// the signature exposes, whether the walk knows that there is one (`let color = 1`) or
+/// not.
+#[test]
+fn a_hidden_value_does_not_shadow_an_exposed_union() {
+    for head in ["color", "(W.Some color)"] {
+        let implementation = format!(
+            "module A\n\ntype W = int option\nlet {head} = Some 1\ntype color = | Red | Blue\n"
+        );
+        let files = [
+            ("/p/A.fsi", "module A\n\ntype color = | Red | Blue\n"),
+            ("/p/A.fs", implementation.as_str()),
+            ("/p/B.fs", "module B\n\nlet u1 = A.color.Red\n"),
+        ];
+        let proj = resolve_project_files(&project(&files), &AssemblyEnv::default());
+        assert_def_ident(
+            &proj,
+            &files,
+            res_at(&proj, &files, 2, "A.color.Red"),
+            0,
+            "Red",
+            &format!("A.color.Red beside a hidden `let {head}`"),
+        );
+    }
+}
+
 /// A namespace-headed pair (the module is a namespace-direct `module A =` in
 /// the sig): its exposed vals commit with signature identity too.
 #[test]

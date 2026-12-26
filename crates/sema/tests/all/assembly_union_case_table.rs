@@ -182,6 +182,47 @@ const DECLS: &[(&str, &str)] = &[
               type U = | [<System.Obsolete(\"\", true)>] Scale of int\n",
     ),
     (
+        "low_and_left",
+        "module UcTable.Others\n\
+              let low = 7\n\
+              let left = 7\n",
+    ),
+    (
+        "unsettled_values",
+        "module UcTable.Unsettled\n\
+              open UcTable.Others\n\
+              let (Past low hit) = 5\n\
+              type Both = (int * int) option\n\
+              let (Both.Some (left, right)) = Some (2, 3)\n",
+    ),
+    (
+        "unsettled_values_of_a_namespace",
+        "namespace UcTable.UnsettledSpace\n\
+              open UcTable.Others\n\
+              [<AutoOpen>]\n\
+              module Held =\n\
+              \x20   let (Past low hit) = 5\n",
+    ),
+    (
+        "levels",
+        "module UcTable.Levels\ntype Level = Full | Empty\n",
+    ),
+    (
+        "unlisted",
+        "module UcTable.Unlisted\n\
+              [<AutoOpen>]\n\
+              type Statics =\n\
+              \x20   static member Anchor = 1\n",
+    ),
+    (
+        "unsettled_case",
+        "module UcTable.UnsettledCase\n\
+              open UcTable.Levels\n\
+              open UcTable.Unlisted\n\
+              type Leveled = (Level * int) option\n\
+              let (Leveled.Some (Full, count)) = Some (UcTable.Levels.Full, 5)\n",
+    ),
+    (
         "extern",
         "module UcTable.Native\n\
               [<System.Runtime.InteropServices.DllImport \"native\">]\n\
@@ -2186,8 +2227,8 @@ const PARAMETER: &str = "no new name, and the walk does not say which value it i
 /// its decline, all in a `match`; two for the shape of an argument; and one for each
 /// loop that binds a pattern's names (`prepare_binding`, `prepare_local_bindings`,
 /// `pattern_binders`) in each role it has, for a `let!`, and for the other places that
-/// hand such a loop a pattern. A module's own `let (Past low hit) = …` has none: it
-/// exports both names (#1847). The last three are a union case's named fields, which
+/// hand such a loop a pattern. A module's own `let (Past low hit) = …` is one of
+/// [`UNSETTLED_MODULE_VALUES`]. The last three are a union case's named fields, which
 /// all bind, the one answer that this costs under a pattern F# accepts, and an answer
 /// that a case of the head's name costs.
 const DECLINED_HEADS: &[Row] = &[
@@ -2529,6 +2570,184 @@ const DECLINED_HEADS: &[Row] = &[
     },
 ];
 
+/// Why the uses in [`UNSETTLED_MODULE_VALUES`] decline.
+const UNSETTLED: &str = "the module may have a value of the name, or not";
+
+/// Uses of the names in a module's own pattern whose head the walk cannot settle, from
+/// wherever a module's values are reached. In `let (Past low hit) = 5` F# reads `low` as
+/// a parameter, and so its uses as whatever was in scope above. In
+/// `let (Both.Some (left, right)) = …`, whose head goes through an abbreviation of its
+/// type, `left` is a new value. The walk cannot tell the one from the other, so it may
+/// commit a use of either name neither to the module nor to what the module would hide.
+///
+/// There is a row for each way to the module, then one each for what else holds a name:
+/// a module that is opened before or after, a union of the name, and a constructor of the
+/// name, which leaves the module nothing to export.
+const UNSETTLED_MODULE_VALUES: &[Row] = &[
+    Row {
+        label: "below it in its module",
+        decls: &["auto_open_recognisers"],
+        src: "module UcV01\n\
+              let low = 1\n\
+              let (Past low hit) = 5\n\
+              type Both = (int * int) option\n\
+              let (Both.Some (left, right)) = Some (2, 3)\n\
+              let sum () = low + hit + left + right\n",
+        probes: &[
+            defer("Past", 0, PAST, HEAD),
+            defer("low", 1, "proj:UcV01.low:member", PARAMETER),
+            defer("low", 2, "proj:UcV01.low:member", UNSETTLED),
+            commit("hit", 1, "proj:UcV01.hit:member"),
+            defer("left", 1, "proj:UcV01.left:member", UNSETTLED),
+            defer("right", 1, "proj:UcV01.right:member", UNSETTLED),
+        ],
+    },
+    Row {
+        label: "below it in its file, by a path and opened",
+        decls: &["auto_open_recognisers"],
+        src: "module UcV02\n\
+              module Held =\n\
+              \x20   let low = 1\n\
+              \x20   let (Past low hit) = 5\n\
+              \x20   type Both = (int * int) option\n\
+              \x20   let (Both.Some (left, right)) = Some (2, 3)\n\
+              let path () = Held.low + Held.hit + Held.left\n\
+              module Use =\n\
+              \x20   open Held\n\
+              \x20   let sum () = low + hit + left\n",
+        probes: &[
+            defer("Held.low", 0, "proj:UcV02.Held.low:member", UNSETTLED),
+            commit("Held.hit", 0, "proj:UcV02.Held.hit:member"),
+            defer("Held.left", 0, "proj:UcV02.Held.left:member", UNSETTLED),
+            defer("low", 2, "proj:UcV02.Held.low:member", UNSETTLED),
+            commit("hit", 1, "proj:UcV02.Held.hit:member"),
+            defer("left", 1, "proj:UcV02.Held.left:member", UNSETTLED),
+        ],
+    },
+    Row {
+        label: "below it in its file, auto-opened",
+        decls: &["auto_open_recognisers"],
+        src: "module UcV03\n\
+              [<AutoOpen>]\n\
+              module Held =\n\
+              \x20   let low = 1\n\
+              \x20   let (Past low hit) = 5\n\
+              let sum () = low + hit\n",
+        probes: &[
+            defer("low", 2, "proj:UcV03.Held.low:member", UNSETTLED),
+            commit("hit", 1, "proj:UcV03.Held.hit:member"),
+        ],
+    },
+    Row {
+        label: "in a later file, opened after what else has the names",
+        decls: &["auto_open_recognisers", "low_and_left", "unsettled_values"],
+        src: "module UcV04\n\
+              open UcTable.Others\n\
+              open UcTable.Unsettled\n\
+              let sum () = low + hit + left\n",
+        probes: &[
+            defer("low", 0, "proj:UcTable.Others.low:member", UNSETTLED),
+            commit("hit", 0, "proj:UcTable.Unsettled.hit:member"),
+            defer("left", 0, "proj:UcTable.Unsettled.left:member", UNSETTLED),
+        ],
+    },
+    Row {
+        label: "in a later file, by a path",
+        decls: &["auto_open_recognisers", "low_and_left", "unsettled_values"],
+        src: "module UcV05\n\
+              let sum () = UcTable.Unsettled.hit + UcTable.Unsettled.left\n",
+        probes: &[
+            commit(
+                "UcTable.Unsettled.hit",
+                0,
+                "proj:UcTable.Unsettled.hit:member",
+            ),
+            defer(
+                "UcTable.Unsettled.left",
+                0,
+                "proj:UcTable.Unsettled.left:member",
+                UNSETTLED,
+            ),
+        ],
+    },
+    Row {
+        label: "in a later file, opened before what else has the names",
+        decls: &["auto_open_recognisers", "low_and_left", "unsettled_values"],
+        src: "module UcV06\n\
+              open UcTable.Unsettled\n\
+              open UcTable.Others\n\
+              let sum () = low + hit + left + right\n",
+        probes: &[
+            commit("low", 0, "proj:UcTable.Others.low:member"),
+            commit("hit", 0, "proj:UcTable.Unsettled.hit:member"),
+            commit("left", 0, "proj:UcTable.Others.left:member"),
+            defer("right", 0, "proj:UcTable.Unsettled.right:member", UNSETTLED),
+        ],
+    },
+    Row {
+        label: "in a later file, through the namespace of an auto-opened module",
+        decls: &[
+            "auto_open_recognisers",
+            "low_and_left",
+            "unsettled_values_of_a_namespace",
+        ],
+        src: "module UcV07\n\
+              open UcTable.Others\n\
+              open UcTable.UnsettledSpace\n\
+              let sum () = low + hit\n",
+        probes: &[
+            defer("low", 0, "proj:UcTable.Others.low:member", UNSETTLED),
+            commit("hit", 0, "proj:UcTable.UnsettledSpace.Held.hit:member"),
+        ],
+    },
+    Row {
+        label: "as the head of a path, beside a union of the name",
+        decls: &[],
+        src: "module UcV08\n\
+              [<AutoOpen>]\n\
+              module Held =\n\
+              \x20   type Both = (string * string) option\n\
+              \x20   let (Both.Some (left, right)) = Some (\"\", \"\")\n\
+              type left = Length | Other\n\
+              let head () = left.Length\n",
+        probes: &[
+            defer("left.", 0, "proj:UcV08.Held.left:member", UNSETTLED),
+            defer(
+                "left.Length",
+                0,
+                "System.Runtime:System.String.Length:member",
+                UNSETTLED,
+            ),
+        ],
+    },
+    Row {
+        label: "as the head of a path, above an enum of the name, which takes it",
+        decls: &[],
+        src: "module UcV10\n\
+              type Both = (int * int) option\n\
+              let (Both.Some (left, right)) = Some (2, 3)\n\
+              type left = Red = 0 | Blue = 1\n\
+              let red () = left.Red\n",
+        probes: &[
+            commit("left.", 0, "proj:UcV10.left:type"),
+            commit("left.Red", 0, "proj:UcV10.left.Red:field"),
+        ],
+    },
+    Row {
+        label: "a constructor's name",
+        decls: &["levels", "unlisted", "unsettled_case"],
+        src: "module UcV09\n\
+              open UcTable.Levels\n\
+              open UcTable.UnsettledCase\n\
+              let full () = Full\n",
+        probes: &[commit(
+            "Full",
+            0,
+            "proj:UcTable.Levels.Level.Full:unioncase",
+        )],
+    },
+];
+
 /// Uses of an opened recogniser whose name a literal took after the `open`.
 /// F# rejects an applied literal pattern (FS3191), and reads every name under it
 /// as a new one.
@@ -2835,6 +3054,13 @@ fn every_name_under_a_declined_head_agrees_with_fcs() {
         ensure_case_pattern_autoopen_fixture_built(),
     ];
     run_table(DECLINED_HEADS, false, fixtures);
+}
+
+/// The same grading of the names in a module's own pattern whose head the walk cannot
+/// settle ([`UNSETTLED_MODULE_VALUES`]).
+#[test]
+fn every_name_in_an_unsettled_module_pattern_agrees_with_fcs() {
+    run_table(UNSETTLED_MODULE_VALUES, false, &[]);
 }
 
 /// Grade `rows` against FCS, with `fixtures` referenced beside FSharp.Core on
