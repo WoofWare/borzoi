@@ -207,13 +207,99 @@ impl<'a> ProjectEvaluation<'a> {
     /// [`Self::may_lack_reference_edges`] reads them: none when the edges are
     /// dropped.
     pub fn inexact_references(&self, is_entry: bool) -> Vec<&'a ResolvedItem> {
+        self.contributions(is_entry)
+            .into_iter()
+            .filter(|(_, contribution)| !contribution.exact)
+            .map(|(item, _)| item)
+            .collect()
+    }
+
+    /// Each kept reference ([`Self::kept_references`]) with what it
+    /// contributes to the compile closure: `workspace::compile_edge_kind`'s
+    /// answer, and on an entry edge that answer under the entry's
+    /// [`Self::transitive_policy`] (`workspace::under_transitive_policy`). The
+    /// compile walk follows these edges, and [`Self::inexact_references`]
+    /// reads their exactness, so the two cannot disagree.
+    pub(crate) fn contributions(
+        &self,
+        is_entry: bool,
+    ) -> Vec<(&'a ResolvedItem, crate::workspace::CompileContribution)> {
+        use crate::project_graph::{ProjectKind, classify};
+        let policy = is_entry.then(|| self.transitive_policy());
         self.kept_references()
             .unwrap_or_default()
             .iter()
-            .filter(|item| !crate::workspace::compile_edge_kind(item, is_entry).exact)
+            .map(|item| {
+                let main = crate::workspace::compile_edge_kind(item, is_entry);
+                let contribution = match policy {
+                    Some(policy) => crate::workspace::under_transitive_policy(
+                        main,
+                        policy,
+                        classify(&item.include) == ProjectKind::FSharp,
+                    ),
+                    None => main,
+                };
+                (item, contribution)
+            })
             .collect()
     }
+
+    /// The entry's `DisableTransitiveProjectReferences`, as far as borzoi
+    /// takes it: off where it is unset, empty or `false`, on where it is
+    /// `true` (either in any case, as the SDK's condition and task parameter
+    /// compare them), and unknown for any other value, a read the
+    /// walk does not trust, or a target outside the SDK that names the
+    /// property. The build reads it when `ResolvePackageAssets` and
+    /// `IncludeTransitiveProjectReferences` run, after any target that runs
+    /// before them (probed, SDK 10.0.401: a target before
+    /// `ResolvePackageAssets` setting it to `true` keeps Deep off).
+    ///
+    /// Where the property is on, a target that may write it under any name
+    /// makes it unknown (`ForeignDefinitions::writes_property_at_build_time`),
+    /// a computed or an escaped name included, since it may turn it off.
+    /// Where it is off, only a target that spells the name out counts
+    /// (`ForeignDefinitions::names_property_at_build_time`): one that turns it
+    /// on under a computed or escaped name is not seen, and the answer is then
+    /// the transitive closure's, which the build does not reference. The trade
+    /// is `sdk_language`'s for `LangVersion` (its module documentation):
+    /// packages such as Nerdbank.GitVersioning write properties under
+    /// computed names, and doubting every such project would cost it its
+    /// reference set for a write that never names the property.
+    pub(crate) fn transitive_policy(&self) -> crate::workspace::TransitivePolicy {
+        use crate::workspace::TransitivePolicy;
+        use borzoi_msbuild::PropertyRead;
+        let ProjectEvaluation::Evaluated { parsed, .. } = self else {
+            return TransitivePolicy::Unknown;
+        };
+        let policy = match parsed.property(DISABLE_TRANSITIVE_PROJECT_REFERENCES) {
+            PropertyRead::Unset => TransitivePolicy::Off,
+            PropertyRead::Value(v) if v.is_empty() || v.eq_ignore_ascii_case("false") => {
+                TransitivePolicy::Off
+            }
+            PropertyRead::Value(v) if v.eq_ignore_ascii_case("true") => TransitivePolicy::On,
+            _ => TransitivePolicy::Unknown,
+        };
+        let written = [&parsed.foreign_definitions, &parsed.workload_definitions]
+            .iter()
+            .any(|defined| match policy {
+                TransitivePolicy::On => {
+                    defined.writes_property_at_build_time(DISABLE_TRANSITIVE_PROJECT_REFERENCES)
+                }
+                TransitivePolicy::Off | TransitivePolicy::Unknown => {
+                    defined.names_property_at_build_time(DISABLE_TRANSITIVE_PROJECT_REFERENCES)
+                }
+            });
+        if written {
+            TransitivePolicy::Unknown
+        } else {
+            policy
+        }
+    }
 }
+
+/// The property the entry's transitive policy is read from
+/// ([`ProjectEvaluation::transitive_policy`]).
+const DISABLE_TRANSITIVE_PROJECT_REFERENCES: &str = "DisableTransitiveProjectReferences";
 
 /// A thing the LSP does for a project, which it is not doing for this one.
 ///
@@ -741,18 +827,60 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
                     .to_string()
             })
             .into_iter();
+        // A reference in doubt by its own metadata names itself. Of those in
+        // doubt only by the entry's transitive policy, each that the policy
+        // is known to cut to an output borzoi cannot follow alone names
+        // itself too, and a policy that is not known is told once, for the
+        // project.
+        let inexact = eval.inexact_references(true);
+        let (own, by_policy): (Vec<_>, Vec<_>) = inexact
+            .into_iter()
+            .partition(|item| !crate::workspace::compile_edge_kind(item, true).exact);
+        let policy: Vec<String> = match eval.transitive_policy() {
+            crate::workspace::TransitivePolicy::On => by_policy
+                .into_iter()
+                .map(|item| {
+                    format!(
+                        "the <ProjectReference> to {} is to {OUTPUT_ALONE} (the project sets \
+                         DisableTransitiveProjectReferences), where {}",
+                        item.include.display(),
+                        read_only_whole(item).unwrap_or("borzoi cannot follow it"),
+                    )
+                })
+                .collect(),
+            _ if by_policy.is_empty() => Vec::new(),
+            _ => vec![
+                "the project's DisableTransitiveProjectReferences, which borzoi cannot tell is \
+                 on or off when the build reads it"
+                    .to_string(),
+            ],
+        };
         out.push(Deferral::new(
             DeferredCapability::CompleteReferenceSet,
             DeclineStage::Evaluation,
-            dropped.chain(
-                eval.inexact_references(true)
-                    .into_iter()
-                    .map(render_inexact_reference),
-            ),
+            dropped
+                .chain(own.into_iter().map(render_inexact_reference))
+                .chain(policy),
         ));
     }
 
     out
+}
+
+/// What a reference is to, where the build takes less through it than borzoi
+/// can.
+const OUTPUT_ALONE: &str = "a project that is not F# whose own output alone the build references";
+
+/// Why borzoi cannot follow `item`'s output without what the project
+/// references: `None` for an F# project, whose output it can.
+fn read_only_whole(item: &ResolvedItem) -> Option<&'static str> {
+    match crate::project_graph::classify(&item.include) {
+        crate::project_graph::ProjectKind::FSharp => None,
+        crate::project_graph::ProjectKind::CSharp => {
+            Some("borzoi reads a C# project only with its references")
+        }
+        crate::project_graph::ProjectKind::Other => Some("borzoi reads no project of its kind"),
+    }
 }
 
 /// Why a kept reference's compile contribution is not known: the reference,
@@ -920,21 +1048,11 @@ fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
         ..item.clone()
     };
     let as_fsharp = crate::workspace::compile_edge_kind(&as_fsharp, true);
-    let how_read = match crate::project_graph::classify(&item.include) {
-        crate::project_graph::ProjectKind::FSharp => None,
-        crate::project_graph::ProjectKind::CSharp => {
-            Some("borzoi reads a C# project only with its references")
-        }
-        crate::project_graph::ProjectKind::Other => Some("borzoi reads no project of its kind"),
-    };
-    if let Some(how_read) = how_read
+    if let Some(how_read) = read_only_whole(item)
         && as_fsharp.exact
         && as_fsharp.edge == Some(crate::project_graph::EdgeKind::OutputOnly)
     {
-        parts.push(format!(
-            "a project that is not F# whose own output alone the build references, where \
-             {how_read}"
-        ));
+        parts.push(format!("{OUTPUT_ALONE}, where {how_read}"));
     }
     if parts.is_empty() {
         parts.push("metadata the evaluator could not resolve".to_string());
