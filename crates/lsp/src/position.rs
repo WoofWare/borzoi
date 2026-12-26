@@ -97,6 +97,8 @@ fn utf16_units(bytes: &[u8]) -> usize {
 
 impl<'a> LineIndex<'a> {
     pub fn new(text: &'a str) -> LineIndex<'a> {
+        #[cfg(test)]
+        BUILT.set(BUILT.get() + 1);
         let bytes = text.as_bytes();
         let mut line_starts = vec![0];
         let mut i = 0;
@@ -150,6 +152,23 @@ impl<'a> LineIndex<'a> {
             line: u32::try_from(line).expect("more than u32::MAX lines"),
             character: u32::try_from(character).expect("a line of more than u32::MAX units"),
         }
+    }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// How many [`LineIndex`]es this thread has built.
+    static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+impl LineIndex<'_> {
+    /// How many indexes `run` builds on this thread, and its answer. Each
+    /// costs a scan of its whole text.
+    pub(crate) fn built_by<T>(run: impl FnOnce() -> T) -> (usize, T) {
+        let before = BUILT.get();
+        let answer = run();
+        (BUILT.get() - before, answer)
     }
 }
 
