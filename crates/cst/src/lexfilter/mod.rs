@@ -178,6 +178,38 @@ pub enum Virtual {
     HighPrecedenceBrackApp,
 }
 
+impl Virtual {
+    /// Whether this stands for a keyword of the source under another name
+    /// (`OLET` for `let`), rather than for a place between tokens.
+    fn relabels_a_keyword(self) -> bool {
+        match self {
+            Virtual::Let
+            | Virtual::Binder
+            | Virtual::AndBang
+            | Virtual::Do
+            | Virtual::DoBang
+            | Virtual::Then
+            | Virtual::Else
+            | Virtual::Fun
+            | Virtual::Function
+            | Virtual::Lazy
+            | Virtual::Assert
+            | Virtual::With
+            | Virtual::JoinIn
+            | Virtual::InterfaceMember => true,
+            Virtual::BlockBegin
+            | Virtual::BlockEnd
+            | Virtual::DeclEnd
+            | Virtual::BlockSep
+            | Virtual::End
+            | Virtual::RightBlockEnd
+            | Virtual::HighPrecedenceParenApp
+            | Virtual::HighPrecedenceBrackApp
+            | Virtual::HighPrecedenceTyApp => false,
+        }
+    }
+}
+
 /// One element of the filtered token stream.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FilteredToken<'a> {
@@ -3156,7 +3188,15 @@ impl Filter<'_> {
             }
             TokenContent::TyparLess => FilteredKind::TyparLess,
             TokenContent::TyparGreater => FilteredKind::TyparGreater,
-            TokenContent::Virtual(v) => return Some((FilteredKind::Virtual(v), span)),
+            TokenContent::Virtual(v) => {
+                // FCS's next token has this keyword's end as its
+                // `LastTokenPos`, whatever it was relabelled to.
+                if v.relabels_a_keyword() {
+                    self.last_real_end = tt.span.end;
+                    self.last_real_was_atomic_end = false;
+                }
+                return Some((FilteredKind::Virtual(v), span));
+            }
             TokenContent::Err(e) => return Some((FilteredKind::of_error(e), span)),
             TokenContent::Eof => return None,
             // hw_token_fetch's ODUMMY arm consumes dummies in-loop; one
