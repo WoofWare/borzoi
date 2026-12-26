@@ -18,6 +18,11 @@
 //! - the base member's **accessibility** ([`Access`]): public, protected (C#
 //!   only), internal or private.
 //!
+//! Beside the class chains, [`KindCell`]s put each other kind of type before
+//! the dot: interfaces with no parent, one, two or a parent's parent, a class
+//! or struct implementing an interface, a struct, an enum, an F# record,
+//! union, exception and abbreviation, and generic types at an instantiation.
+//!
 //! Each cell is probed from two **sites** ([`Site`]): a top-level module,
 //! and a class deriving from `D<key>`, where a protected member is
 //! accessible. A method is called with an argument of its own parameter type
@@ -573,6 +578,10 @@ pub fn cs_source(cells: &[Cell]) -> String {
     for cell in cells.iter().filter(|c| c.lang == Lang::Cs) {
         cell.cs_decls(&mut out);
     }
+    for cell in kind_cells().iter().filter(|c| c.lang == Lang::Cs) {
+        out.push_str(cell.decls);
+        out.push('\n');
+    }
     out
 }
 
@@ -581,6 +590,9 @@ pub fn fs_source(cells: &[Cell]) -> String {
     let mut out = format!("namespace {FS_NS}\n\n[<Measure>]\ntype m\n\n[<Measure>]\ntype s\n\n");
     for cell in cells.iter().filter(|c| c.lang == Lang::Fs) {
         cell.fs_decls(&mut out);
+    }
+    for cell in kind_cells().iter().filter(|c| c.lang == Lang::Fs) {
+        out.push_str(cell.decls);
     }
     out
 }
@@ -658,5 +670,311 @@ pub fn probe_source(cells: &[Cell]) -> (String, Vec<Call>) {
             src.push('\n');
         }
     }
+    for cell in kind_cells() {
+        writeln!(src, "module Out{} =", cell.key).unwrap();
+        let path = format!("{}.{}.{TAIL}", cell.namespace(), cell.head);
+        for (i, &argument) in cell.calls.iter().enumerate() {
+            write!(src, "    let call{i} = ").unwrap();
+            let line = line_of(&src);
+            let path_start = src.len();
+            src.push_str(&path);
+            let path_end = src.len();
+            writeln!(src, "{argument}").unwrap();
+            calls.push(Call {
+                key: cell.key.to_string(),
+                site: Site::Outside,
+                argument,
+                line,
+                path_start,
+                path_end,
+            });
+        }
+        src.push('\n');
+    }
     (src, calls)
+}
+
+/// A cell of another **kind of type** before the dot than a class with a
+/// class chain: an interface (with parents or none), a class implementing
+/// one, a struct, an enum, an F# record, union, exception and abbreviation,
+/// and a generic type at an instantiation. Each is written out whole, with
+/// type names of its own (`K<key>...`), and probed from a top-level module
+/// only, as most of these cannot be inherited.
+#[derive(Clone, Debug)]
+pub struct KindCell {
+    pub key: &'static str,
+    pub lang: Lang,
+    /// The declarations, in the fixture of [`Self::lang`].
+    pub decls: &'static str,
+    /// The type expression before `.Tail`, after the namespace.
+    pub head: &'static str,
+    /// The text after each `<namespace>.<head>.Tail`.
+    pub calls: &'static [&'static str],
+}
+
+impl KindCell {
+    pub fn namespace(&self) -> &'static str {
+        match self.lang {
+            Lang::Cs => CS_NS,
+            Lang::Fs => FS_NS,
+        }
+    }
+}
+
+/// Every [`KindCell`].
+pub fn kind_cells() -> Vec<KindCell> {
+    let cs = |key, decls, head, calls| KindCell {
+        key,
+        lang: Lang::Cs,
+        decls,
+        head,
+        calls,
+    };
+    let fs = |key, decls, head, calls| KindCell {
+        key,
+        lang: Lang::Fs,
+        decls,
+        head,
+        calls,
+    };
+    const M: &[&str] = &["(1)", "(\"abc\")"];
+    const R: &[&str] = &[""];
+    vec![
+        // Interfaces: no parent, one, two, a parent's parent, a parent with an
+        // unrelated member; the interface's own static a method, a property
+        // or a field.
+        cs(
+            "Ki0m",
+            "public interface KIi0m { static int Tail(int a) => a; }\n",
+            "KIi0m",
+            M,
+        ),
+        cs(
+            "Ki0p",
+            "public interface KIi0p { static int Tail => 1; }\n",
+            "KIi0p",
+            R,
+        ),
+        cs(
+            "Ki0f",
+            "public interface KIi0f { static int Tail = 1; }\n",
+            "KIi0f",
+            R,
+        ),
+        cs(
+            "Ki1m",
+            "public interface KBi1m { static int Tail(string a) => 0; }\n\
+             public interface KIi1m : KBi1m { static int Tail(int a) => a; }\n",
+            "KIi1m",
+            M,
+        ),
+        cs(
+            "Ki1p",
+            "public interface KBi1p { static int Tail(string a) => 0; }\n\
+             public interface KIi1p : KBi1p { static int Tail => 1; }\n",
+            "KIi1p",
+            R,
+        ),
+        cs(
+            "Ki1f",
+            "public interface KBi1f { static int Tail(string a) => 0; }\n\
+             public interface KIi1f : KBi1f { static int Tail = 1; }\n",
+            "KIi1f",
+            R,
+        ),
+        cs(
+            "Ki1pp",
+            "public interface KBi1pp { static int Tail => 2; }\n\
+             public interface KIi1pp : KBi1pp { static int Tail => 1; }\n",
+            "KIi1pp",
+            R,
+        ),
+        cs(
+            "Ki2m",
+            "public interface KAi2m { static int Tail(string a) => 0; }\n\
+             public interface KBi2m { static int Other() => 0; }\n\
+             public interface KIi2m : KAi2m, KBi2m { static int Tail(int a) => a; }\n",
+            "KIi2m",
+            M,
+        ),
+        cs(
+            "Ki2bm",
+            "public interface KAi2bm { static int Other() => 0; }\n\
+             public interface KBi2bm { static int Tail(string a) => 0; }\n\
+             public interface KIi2bm : KAi2bm, KBi2bm { static int Tail(int a) => a; }\n",
+            "KIi2bm",
+            M,
+        ),
+        cs(
+            "Kiggm",
+            "public interface KGigm { static int Tail(string a) => 0; }\n\
+             public interface KPigm : KGigm { }\n\
+             public interface KIigm : KPigm { static int Tail(int a) => a; }\n",
+            "KIigm",
+            M,
+        ),
+        cs(
+            "Kiggp",
+            "public interface KGigp { static int Tail(string a) => 0; }\n\
+             public interface KPigp : KGigp { }\n\
+             public interface KIigp : KPigp { static int Tail => 1; }\n",
+            "KIigp",
+            R,
+        ),
+        cs(
+            "Kiurm",
+            "public interface KBiur { static int Other() => 0; }\n\
+             public interface KIiur : KBiur { static int Tail(int a) => a; }\n",
+            "KIiur",
+            M,
+        ),
+        cs(
+            "Kiurp",
+            "public interface KBiurp { static int Other() => 0; }\n\
+             public interface KIiurp : KBiurp { static int Tail => 1; }\n",
+            "KIiurp",
+            R,
+        ),
+        // A class implementing an interface that has a static of the name.
+        cs(
+            "Kcim",
+            "public interface KBcim { static int Tail(string a) => 0; }\n\
+             public class KDcim : KBcim { public static int Tail(int a) => a; }\n",
+            "KDcim",
+            M,
+        ),
+        cs(
+            "Kcip",
+            "public interface KBcip { static int Tail(string a) => 0; }\n\
+             public class KDcip : KBcip { public static int Tail => 1; }\n",
+            "KDcip",
+            R,
+        ),
+        cs(
+            "Kcif",
+            "public interface KBcif { static int Tail(string a) => 0; }\n\
+             public class KDcif : KBcif { public static int Tail = 1; }\n",
+            "KDcif",
+            R,
+        ),
+        cs(
+            "Kcipp",
+            "public interface KBcipp { static int Tail => 2; }\n\
+             public class KDcipp : KBcipp { public static int Tail => 1; }\n",
+            "KDcipp",
+            R,
+        ),
+        // A struct (its bases `ValueType` and `Object`), and one implementing
+        // an interface with a static of the name.
+        cs(
+            "Ksm",
+            "public struct KSsm { public static int Tail(int a) => a; }\n",
+            "KSsm",
+            M,
+        ),
+        cs(
+            "Ksp",
+            "public struct KSsp { public static int Tail => 1; }\n",
+            "KSsp",
+            R,
+        ),
+        cs(
+            "Ksim",
+            "public interface KBsim { static int Tail(string a) => 0; }\n\
+             public struct KSsim : KBsim { public static int Tail(int a) => a; }\n",
+            "KSsim",
+            M,
+        ),
+        // An enum's case, a static field (its bases `Enum`, `ValueType`,
+        // `Object`).
+        cs("Ken", "public enum KEen { Tail, Other }\n", "KEen", R),
+        fs(
+            "Kfen",
+            "type KFEen =\n    | Tail = 0\n    | Other = 1\n\n",
+            "KFEen",
+            R,
+        ),
+        // F# records, unions and exceptions.
+        fs(
+            "Krm",
+            "type KRrm =\n    { X : int }\n    static member Tail (a : int) = a\n\n",
+            "KRrm",
+            M,
+        ),
+        fs(
+            "Krp",
+            "type KRrp =\n    { X : int }\n    static member Tail = 1\n\n",
+            "KRrp",
+            R,
+        ),
+        fs(
+            "Kum",
+            "type KUum =\n    | A\n    | B of int\n    static member Tail (a : int) = a\n\n",
+            "KUum",
+            M,
+        ),
+        fs(
+            "Kup",
+            "type KUup =\n    | A\n    | B of int\n    static member Tail = 1\n\n",
+            "KUup",
+            R,
+        ),
+        fs(
+            "Kxm",
+            "exception KXxm of int\n    with\n        static member Tail (a : int) = a\n\n",
+            "KXxm",
+            M,
+        ),
+        // Abbreviations of a class whose base has nothing of the name, and of
+        // one whose base has a static method of it.
+        fs(
+            "Kam",
+            "type KTam() =\n    static member Tail (a : int) = a\n\ntype KAam = KTam\n\n",
+            "KAam",
+            M,
+        ),
+        fs(
+            "Kabm",
+            "type KBabm() =\n    static member Tail (a : string) = 0\n\n\
+             type KTabm() =\n    inherit KBabm()\n    static member Tail (a : int) = a\n\n\
+             type KAabm = KTabm\n\n",
+            "KAabm",
+            M,
+        ),
+        // Generic types at an instantiation: alone, on a generic base with a
+        // static of the name, and on a non-generic base with one.
+        cs(
+            "Kgm",
+            "public class KGgm<T> { public static int Tail(int a) => a; }\n",
+            "KGgm<int>",
+            M,
+        ),
+        cs(
+            "Kggm",
+            "public class KBggm<T> { public static int Tail(string a) => 0; }\n\
+             public class KGggm<T> : KBggm<T> { public static int Tail(int a) => a; }\n",
+            "KGggm<int>",
+            M,
+        ),
+        cs(
+            "Kgim",
+            "public class KBgim<T> { public static int Tail(string a) => 0; }\n\
+             public class KGgim : KBgim<int> { public static int Tail(int a) => a; }\n",
+            "KGgim",
+            M,
+        ),
+        cs(
+            "Kgnm",
+            "public class KBgnm { public static int Tail(string a) => 0; }\n\
+             public class KGgnm<T> : KBgnm { public static int Tail(int a) => a; }\n",
+            "KGgnm<int>",
+            M,
+        ),
+        fs(
+            "Kfgm",
+            "type KFGgm<'T>() =\n    static member Tail (a : int) = a\n\n",
+            "KFGgm<int>",
+            M,
+        ),
+    ]
 }
