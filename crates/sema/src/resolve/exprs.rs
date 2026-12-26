@@ -1554,8 +1554,8 @@ impl<'a> Resolver<'a> {
 /// (not the element's own top-level operator). Either side may be `None` on a
 /// recovery tree.
 ///
-/// Deliberately the same split `infer`'s `is_named_arg` performs, so the two
-/// readings of the shape cannot drift.
+/// The one reading of the shape: the resolver's, for labels, and inference's,
+/// for a call it types.
 pub(crate) fn named_arg_shape(el: &Expr) -> Option<(Option<Expr>, Option<Expr>)> {
     let Expr::App(outer) = el else {
         return None;
@@ -1566,14 +1566,21 @@ pub(crate) fn named_arg_shape(el: &Expr) -> Option<(Option<Expr>, Option<Expr>)>
     let Some(Expr::App(op_app)) = outer.func() else {
         return None;
     };
-    if !op_app.is_infix()
-        || !op_app
-            .func()
-            .is_some_and(|op| op.syntax().text().to_string().trim() == "=")
-    {
+    if !op_app.is_infix() || !op_app.func().is_some_and(|op| is_equals(&op)) {
         return None;
     }
     Some((op_app.arg(), outer.arg()))
+}
+
+/// Whether `op` is the operator `=`: its one token, whatever comments and
+/// whitespace stand around it.
+fn is_equals(op: &Expr) -> bool {
+    let mut tokens = op
+        .syntax()
+        .descendants_with_tokens()
+        .filter_map(|el| el.into_token())
+        .filter(|t| !t.kind().is_trivia());
+    tokens.next().is_some_and(|t| t.text() == "=") && tokens.next().is_none()
 }
 
 /// What an application applies, as far as F#'s reading of an `x = y`
