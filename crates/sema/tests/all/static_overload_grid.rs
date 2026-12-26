@@ -45,12 +45,8 @@ use borzoi_sema::{
     AssemblyEnv, PrecedingTypes, ProjectItems, Resolution, SyntaxRecovery, infer_file, resolve_file,
 };
 
-/// The surfaces whose every answer must be FCS's. Inference's
-/// (`static_method_group`) is held to it here. The resolver's wrong answers
-/// on main (a type's own static committed where a base's member of the name
-/// may be picked) are pinned in the manifest, as `WRONG`, until the
-/// resolver's own change (#2114) holds it to FCS too.
-const GATED: &[&str] = &["infer"];
+/// The surfaces whose every answer must be FCS's: both.
+const GATED: &[&str] = &["resolve", "infer"];
 
 fn span(start: usize, end: usize) -> TextRange {
     TextRange::new(
