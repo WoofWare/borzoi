@@ -20,6 +20,11 @@ use crate::{Input, Language, Output, ReadError, Request};
 /// one output is made from.
 pub const MAX_ROUNDS: usize = 1024;
 
+/// The longest file whose syntax tree is given, in bytes. The parser counts both the
+/// bytes of a file and the elements of its tree in 32 bits, and panics past that; this
+/// leaves 64 elements for each byte.
+pub const MAX_SOURCE_BYTES: usize = 64 << 20;
+
 /// What the project declares that an output may be made from.
 #[derive(Debug, Clone, Default)]
 pub struct Declared {
@@ -49,6 +54,8 @@ pub enum Refusal {
     Malformed(ReadError),
     /// It asked for a file that the project does not declare, by this path.
     Undeclared(String),
+    /// It asked for the syntax tree of a file longer than [`MAX_SOURCE_BYTES`], this one.
+    TooLong(String),
     /// It asked for the syntax tree of a file that is not F# of the version it named.
     Unparsed {
         /// The file.
@@ -60,7 +67,7 @@ pub enum Refusal {
     },
     /// All that it asked for it had been given, and so would ask for again.
     NothingNew,
-    /// It asked for more after [`MAX_ROUNDS`] calls.
+    /// It asked for more, whatever it was, at the last of [`MAX_ROUNDS`] calls.
     TooManyRounds,
     /// What it gave as the file is no tree of `borzoi-print`.
     File(borzoi_print_wire::ReadError),
@@ -85,6 +92,9 @@ impl fmt::Display for Refusal {
                 "the generator asks for {path:?}, which the project does not declare as an \
                  input of this output"
             ),
+            Refusal::TooLong(path) => {
+                write!(f, "{path:?} is longer than {MAX_SOURCE_BYTES} bytes")
+            }
             Refusal::Unparsed {
                 path,
                 language,
@@ -136,10 +146,13 @@ pub fn run(
         parameters,
         answers: BTreeMap::new(),
     };
-    for _ in 0..MAX_ROUNDS {
+    let mut calls = 0;
+    loop {
+        calls += 1;
         match Output::read(&step(&input.write())).map_err(Refusal::Malformed)? {
             Output::Done(file) => return borzoi_print_wire::read(&file).map_err(Refusal::File),
             Output::Refuse(why) => return Err(Refusal::Generator(why)),
+            Output::Need(..) if calls == MAX_ROUNDS => return Err(Refusal::TooManyRounds),
             Output::Need(first, rest) => {
                 let had = input.answers.len();
                 for request in once(first).chain(rest) {
@@ -154,7 +167,6 @@ pub fn run(
             }
         }
     }
-    Err(Refusal::TooManyRounds)
 }
 
 impl Declared {
@@ -163,6 +175,9 @@ impl Declared {
             Request::SyntaxTree { path, language } => {
                 let file = self.files.get(path);
                 let file = file.ok_or_else(|| Refusal::Undeclared(path.clone()))?;
+                if file.text.len() > MAX_SOURCE_BYTES {
+                    return Err(Refusal::TooLong(path.clone()));
+                }
                 let options = ParseOptions {
                     file_kind: file.kind,
                     symbols: &self.symbols,

@@ -14,7 +14,8 @@ use std::collections::{BTreeMap, HashSet};
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_generator::{
-    Declared, Input, Language, MAX_ROUNDS, Malformed, Output, Refusal, Request, SourceFile, run,
+    Declared, Input, Language, MAX_ROUNDS, MAX_SOURCE_BYTES, Malformed, Output, Refusal, Request,
+    SourceFile, run,
 };
 use borzoi_print::names::{Ident, LongIdent};
 use borzoi_print::tree::{Const, Expr, ImplFile, ModuleDecl, ModuleDecls};
@@ -330,6 +331,20 @@ fn a_generator_that_never_finishes_is_refused() {
         (Refusal::TooManyRounds, MAX_ROUNDS)
     );
 
+    // What the last call asks for is not looked for: there is no call to give it to.
+    let undeclared_at_last = |call, _: &Input| {
+        let ask = if call == MAX_ROUNDS {
+            tree_of("no.fs", Language::V9_0)
+        } else {
+            nth(call - 1)
+        };
+        Output::Need(ask, Vec::new())
+    };
+    assert_eq!(
+        refused(undeclared_at_last, &declared),
+        (Refusal::TooManyRounds, MAX_ROUNDS)
+    );
+
     // The last round there may be is one to finish in.
     let one_at_a_time = |asks| Plan {
         asks: (0..asks).map(nth).collect(),
@@ -407,6 +422,39 @@ fn a_refusal_says_why() {
             "{said}"
         );
     }
+}
+
+/// The parser takes no file of any length, nor a tree of any height: past either there is
+/// a refusal, on the stack that [`run`] asks for.
+#[test]
+fn a_source_the_parser_does_not_take_is_refused() {
+    let ends = |text: String| {
+        let ask = tree_of("big.fs", Language::V9_0);
+        let kind = FileKind::Impl;
+        let files = BTreeMap::from([("big.fs".to_owned(), SourceFile { text, kind })]);
+        let symbols = HashSet::new();
+        let declared = Declared { files, symbols };
+        let on_its_stack = move || refused(|_, _| Output::Need(ask.clone(), Vec::new()), &declared);
+        std::thread::Builder::new()
+            .stack_size(borzoi_print_wire::STACK_BYTES)
+            .spawn(on_its_stack)
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+    let megabytes = MAX_SOURCE_BYTES >> 20;
+    assert!(DOCUMENT.contains(&format!("longer than {megabytes} MiB")));
+    let (long, _) = ends(" ".repeat(MAX_SOURCE_BYTES + 1));
+    assert_eq!(long, Refusal::TooLong("big.fs".to_owned()));
+    assert!(long.to_string().contains("\"big.fs\""), "{long}");
+
+    let nested = 20_000;
+    let (tall, _) = ends(format!(
+        "let x = {}1{}\n",
+        "(".repeat(nested),
+        ")".repeat(nested)
+    ));
+    assert!(matches!(tall, Refusal::Unparsed { .. }), "{tall}");
 }
 
 /// A file nested as deep as the print wire may be is given, on the stack that
