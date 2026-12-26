@@ -3,7 +3,9 @@
 > **Status:** Stages 1, 2, 3a, 3b and 3c delivered. What remains is the
 > *assembly auto-open* path: an `[<AutoOpen>]` module's recognizers reached
 > through an assembly-level AutoOpen enter no pattern scope, so their heads
-> decline and their arguments bind. Also open: an eta-reduced partial definition
+> decline. Under a head that declines, whatever the reason, an argument that an
+> active pattern of its name may read as a parameter declines too, and the others
+> bind (`Resolver::may_be_a_parameter`). Also open: an eta-reduced partial definition
 > (`let (|DivBy|_|) d = mk d`), whose written parameter count is lower than the
 > type's, so `DivBy a b` splits at the written count. Closes the pre-existing
 > limitation documented at `crates/sema/src/resolve/types.rs:286-295` (the

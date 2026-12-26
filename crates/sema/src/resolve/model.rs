@@ -25,7 +25,7 @@ use super::contributors::{Contribution, FileContributions};
 use super::decl_path::{DeclPath, ExportName};
 use super::extension_names::{Damage, ExtensionNames, MarkerQuestion};
 use super::path_set::{Extended, PathPrefixes, PathSet};
-use super::state::ActivePatternShape;
+use super::state::{ActivePatternShape, ParameterisedPatterns};
 use super::unknowables::{Unknowable, Unknowables};
 
 /// One export recorded at a qualified path, in the Compile order
@@ -698,6 +698,10 @@ pub struct ProjectItems {
     /// split a parameterized use (`DivBy divisor`) as a same-file one does. Read by
     /// [`Self::active_pattern_shape_of`].
     pub(super) active_pattern_shapes: HashMap<ItemId, ActivePatternShape>,
+    /// The earlier files' module-level active patterns by name, those that a
+    /// signature or an anonymous root leaves without an identity too: what a
+    /// pattern head the walk did not resolve may be to FCS.
+    pub(super) parameterised_patterns: ParameterisedPatterns,
     /// Each union/enum **case**'s *type-qualified* export path (`["Lib", "Color",
     /// "Red"]` = container + type + case) → its project-global handle. Parallel to
     /// [`Self::value_exports`] (the *value*-namespace history), but keyed by the
@@ -1844,6 +1848,8 @@ impl ProjectItems {
         for (id, shape) in idx.active_pattern_shapes {
             self.active_pattern_shapes.insert(id, shape);
         }
+        self.parameterised_patterns
+            .merge(idx.parameterised_patterns);
     }
 
     /// Fold the part of a file's [`FoldContribution`] that
@@ -2163,6 +2169,7 @@ struct FileExportIndices {
     attributed_value_ids: Vec<ItemId>,
     case_repr_roots: Vec<(ItemId, Vec<String>)>,
     active_pattern_shapes: Vec<(ItemId, ActivePatternShape)>,
+    parameterised_patterns: ParameterisedPatterns,
     module_headers: Vec<DeclPath>,
     nested_module_paths: Vec<DeclPath>,
     augmentation_head_paths: Vec<DeclPath>,
@@ -2334,6 +2341,15 @@ impl FileExportIndices {
         };
         let ordinals = decl_ordinals(&file.export_decls);
         for (decl, &ordinal) in file.export_decls.iter().zip(&ordinals) {
+            if let Some(name) = decl.path.last(names) {
+                match &decl.kind {
+                    ExportDeclKind::ActivePatternCase { shape, .. } => {
+                        fi.parameterised_patterns.add(name, *shape);
+                    }
+                    ExportDeclKind::Item { .. } => fi.parameterised_patterns.add_value(name, None),
+                    _ => {}
+                }
+            }
             if let Some(path) = decl.member_path(&file.exports.items, screen.is_some()) {
                 fi.member_decls.push(path);
             }
