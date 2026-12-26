@@ -20,7 +20,9 @@ recovery by. Those tables are checked in from the FSharp.Compiler.Service
 that `tools/fcs-dump` pins, and `tests/all/fsyacc_tables.rs` holds them to
 it (`fcs-dump parser-tables`) and to pars.fsy; after bumping that package,
 regenerate them with `BORZOI_REGENERATE_FSYACC_TABLES=1 nix develop -c cargo
-test -p borzoi-cst --test all fsyacc_tables::`.
+test -p borzoi-cst --test all fsyacc_tables::`. On top of the tables,
+`fsyacc-terminals` rebuilds the terminal stream FCS's parser reads from ours
+(`parser::fsyacc::terminals`), held to FCS's own in `tests/all/fsyacc_terminals.rs`.
 Self-contained: depends only on `logos` and
 `text-size` (and, behind that test-only feature, `rowan`). Intended to be
 reusable outside this repo, through its *substrate*: the untyped tree

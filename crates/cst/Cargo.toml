@@ -30,6 +30,12 @@ rowan-reference = ["dep:rowan"]
 # parser's recovery by. Test-only, on for this crate's own tests through the
 # self-reference below.
 fsyacc-reference = []
+# The terminal stream FCS's parser reads, rebuilt from ours
+# (`parser::fsyacc::terminals`), and the tests that grade it. Test-only, on for
+# this crate's own tests through the self-reference below. A revision that
+# predates the adaptor has no such feature, so `tools/cst-grid-base.sh`, which
+# compiles these tests against an older parser, compiles them out there.
+fsyacc-terminals = ["fsyacc-reference"]
 # Asserts on every lex that the raw token table rebuilds exactly the stream of
 # the full-trivia driver iterator, which runs the same preprocessor through a
 # queue (`docs/token-pipeline-soa-plan.md`, D7).
@@ -85,6 +91,7 @@ unstable-preview = []
 borzoi-cst = { path = ".", features = [
     "accessor-trace",
     "fsyacc-reference",
+    "fsyacc-terminals",
     "rowan-reference",
     "token-reference",
     "walk-reference",

@@ -38,7 +38,7 @@ steps=(
   "cst version-dependence"           # ~3 min
   "cst print-roundtrip"              # ~1.5 min
   "cst recovery"                     # ~3 min
-  "cst decl-sequence-streams"        # ~3 min
+  "cst decl-sequence-streams"        # ~12 min
   "cst flat-tree"                    # ~2.5 min
   "cst facade-properties"            # ~4 min
   "cst panic-fresh-seed"             # ~10 s
@@ -102,8 +102,9 @@ run_step() { # name
     print-roundtrip) ignored --test all print_roundtrip::corpus:: ;;
     recovery) ignored --profile gate --test all recovery_sweep:: ;;
     decl-sequence-streams)
-      ignored --test all \
-        parser_diff_decl_sequence_grid::every_declaration_pair_streams
+      ignored_filters \
+        parser_diff_decl_sequence_grid::every_declaration_pair_streams \
+        fsyacc_terminal_pairs_grid::every_pair_reads_as_fcs_reads_it
       ;;
     flat-tree) ignored --profile gate --test all flat_tree_reference::corpus ;;
     facade-properties) ignored --profile gate --test all facade_properties::corpus ;;
