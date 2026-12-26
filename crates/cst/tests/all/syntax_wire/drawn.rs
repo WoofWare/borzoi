@@ -8,7 +8,7 @@ use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
-use super::schema::{Draw, File, Schema, Value};
+use super::schema::{Draw, Field, File, Schema, Ty, Value};
 use super::{CASES, Case, compare};
 
 /// Holds the reader's answer on `bytes` to the schema's: it takes a file of the
@@ -99,116 +99,122 @@ proptest! {
 }
 
 /// Adds to `seen` each place of the schema that `file` fills: every node type,
-/// every variant, and each option and list with something in it and with nothing.
+/// every variant of a value or a dispatch enum, and each option, list and flag
+/// with each of what it may hold.
 pub fn places(schema: &Schema, file: &File, seen: &mut BTreeSet<String>) {
-    fn value(
-        schema: &Schema,
-        v: &Value,
-        ty: &super::schema::Ty,
-        at: &str,
-        seen: &mut BTreeSet<String>,
-    ) {
-        use super::schema::Ty;
-        match (v, ty) {
-            (Value::Option(inner), Ty::Option(ty)) => {
-                seen.insert(format!("{at}? {}", inner.is_some()));
-                if let Some(inner) = inner {
-                    value(schema, inner, ty, at, seen);
-                }
-            }
-            (Value::List(items), Ty::List(ty)) => {
-                seen.insert(format!("{at}[] {}", !items.is_empty()));
-                items.iter().for_each(|v| value(schema, v, ty, at, seen));
-            }
-            (Value::Variant(tag, vs), Ty::Value(name)) => {
-                let (variant, fields) = &schema.values[name][*tag];
-                seen.insert(format!("{name}::{variant}"));
-                for (v, f) in vs.iter().zip(fields) {
-                    value(
-                        schema,
-                        v,
-                        &f.ty,
-                        &format!("{name}::{variant}.{}", f.name),
-                        seen,
-                    );
-                }
-            }
-            (Value::Bool(b), _) => {
-                seen.insert(format!("{at} {b}"));
-            }
-            _ => {}
-        }
-    }
     for (ty, values) in &file.nodes {
         let (name, fields) = &schema.nodes[*ty];
         seen.insert(name.clone());
         for (v, f) in values.iter().zip(fields) {
-            value(schema, v, &f.ty, &format!("{name}.{}", f.name), seen);
+            places_in(schema, file, v, &f.ty, &format!("{name}.{}", f.name), seen);
         }
     }
 }
 
-/// How many places a schema has for [`places`] to find, but for those no accessor
-/// leads to from a file's root.
-pub fn all_places(schema: &Schema) -> BTreeSet<String> {
-    use super::schema::Ty;
-    let mut out = BTreeSet::new();
-    let mut nodes: Vec<usize> = schema.types("ParsedInput");
-    let mut values: Vec<&str> = Vec::new();
-    let (mut node, mut enumeration) = (0, 0);
-    let mut field = |at: String, ty: &'_ Ty, nodes: &mut Vec<usize>| -> Option<String> {
-        let mut inner = ty;
-        match ty {
-            Ty::Option(ty) => {
-                out.extend([format!("{at}? true"), format!("{at}? false")]);
-                inner = ty;
+/// The places that `v` fills, the value of `ty` at the place `at`.
+fn places_in(
+    schema: &Schema,
+    file: &File,
+    v: &Value,
+    ty: &Ty,
+    at: &str,
+    seen: &mut BTreeSet<String>,
+) {
+    match (v, ty) {
+        (Value::Option(inner), Ty::Option(ty)) => {
+            seen.insert(format!("{at}? {}", inner.is_some()));
+            if let Some(inner) = inner {
+                places_in(schema, file, inner, ty, at, seen);
             }
-            Ty::List(ty) => {
-                out.extend([format!("{at}[] true"), format!("{at}[] false")]);
-                inner = ty;
-            }
-            Ty::Bool => out.extend([format!("{at} true"), format!("{at} false")]),
-            _ => {}
         }
-        match inner {
-            Ty::Ref(name) => {
-                for ty in schema.types(name) {
-                    if !nodes.contains(&ty) {
-                        nodes.push(ty);
-                    }
-                }
-                None
+        (Value::List(items), Ty::List(ty)) => {
+            seen.insert(format!("{at}[] {}", !items.is_empty()));
+            for item in items {
+                places_in(schema, file, item, ty, at, seen);
             }
-            Ty::Value(name) => Some(name.clone()),
-            _ => None,
+        }
+        (Value::Variant(tag, vs), Ty::Value(name)) => {
+            let (variant, fields) = &schema.values[name][*tag];
+            seen.insert(format!("{name}::{variant}"));
+            for (v, f) in vs.iter().zip(fields) {
+                let at = format!("{name}::{variant}.{}", f.name);
+                places_in(schema, file, v, &f.ty, &at, seen);
+            }
+        }
+        (Value::Node(index), Ty::Ref(name)) => {
+            let (node, _) = &schema.nodes[file.nodes[*index].0];
+            let variants = schema.enums.get(name).into_iter().flatten();
+            for (variant, _) in variants.filter(|(_, n)| n == node) {
+                seen.insert(format!("{name}::{variant}"));
+            }
+        }
+        (Value::Bool(b), _) => {
+            seen.insert(format!("{at} {b}"));
+        }
+        _ => {}
+    }
+}
+
+/// Every place of a schema that [`places`] finds in some file: those of each type
+/// that some accessor leads to from a file's root.
+pub fn all_places(schema: &Schema) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    // The types whose places are still to be added, and all met so far.
+    let mut ahead = vec![Ty::Ref("ParsedInput".to_owned())];
+    let mut met = ahead.clone();
+    let mut meet = |ty: Ty, ahead: &mut Vec<Ty>| {
+        if !met.contains(&ty) {
+            met.push(ty.clone());
+            ahead.push(ty);
         }
     };
-    let mut names = BTreeSet::new();
-    while node < nodes.len() || enumeration < values.len() {
-        if node < nodes.len() {
-            let (name, fields) = &schema.nodes[nodes[node]];
-            node += 1;
-            names.insert(name.clone());
-            for f in fields {
-                if let Some(value) = field(format!("{name}.{}", f.name), &f.ty, &mut nodes) {
-                    let (key, _) = schema.values.get_key_value(&value).expect("a value enum");
-                    if !values.contains(&key.as_str()) {
-                        values.push(key);
-                    }
-                }
+    let mut fields_at = |at: &str, fields: &[Field], ahead: &mut Vec<Ty>| -> Vec<String> {
+        let mut places = Vec::new();
+        for f in fields {
+            let at = format!("{at}.{}", f.name);
+            let (each, inner) = match &f.ty {
+                Ty::Option(ty) => (Some("? "), &**ty),
+                Ty::List(ty) => (Some("[] "), &**ty),
+                Ty::Bool => (Some(" "), &Ty::Bool),
+                ty => (None, ty),
+            };
+            for with in [true, false] {
+                places.extend(each.map(|each| format!("{at}{each}{with}")));
             }
-        } else {
-            let name = values[enumeration];
-            enumeration += 1;
-            for (variant, fields) in &schema.values[name] {
-                names.insert(format!("{name}::{variant}"));
-                for f in fields {
-                    field(format!("{name}::{variant}.{}", f.name), &f.ty, &mut nodes);
-                }
+            if matches!(inner, Ty::Ref(_) | Ty::Value(_)) {
+                meet(inner.clone(), ahead);
             }
         }
+        places
+    };
+    while let Some(ty) = ahead.pop() {
+        match &ty {
+            Ty::Value(name) => {
+                for (variant, fields) in &schema.values[name] {
+                    let at = format!("{name}::{variant}");
+                    out.extend(fields_at(&at, fields, &mut ahead));
+                    out.insert(at);
+                }
+            }
+            Ty::Ref(name) => match schema.enums.get(name) {
+                Some(variants) => {
+                    for (variant, node) in variants {
+                        // The root is no accessor's answer, so none of its is met.
+                        if name != "ParsedInput" {
+                            out.insert(format!("{name}::{variant}"));
+                        }
+                        ahead.push(Ty::Ref(node.clone()));
+                    }
+                }
+                None if out.insert(name.clone()) => {
+                    let (_, fields) = schema.nodes.iter().find(|(n, _)| n == name).unwrap();
+                    out.extend(fields_at(name, fields, &mut ahead));
+                }
+                None => {}
+            },
+            _ => unreachable!("only a reference and a value enum have places of their own"),
+        }
     }
-    out.extend(names);
     out
 }
 

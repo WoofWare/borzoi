@@ -76,6 +76,7 @@ impl Eq for NodeRef<'_> {}
 
 impl std::hash::Hash for NodeRef<'_> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::ptr::from_ref(self.tree).hash(state);
         self.index.hash(state);
     }
 }
