@@ -2652,6 +2652,8 @@ impl<'src> Parser<'src> {
         // the copy-update source candidate *and* the computation body's first
         // statement, so the CE arm gathers any further statements from here.
         let body_cp = self.builder.checkpoint();
+        let body_pos = self.filtered.pos();
+        let errors_before = self.errors.len();
         // Parse the source candidate at exactly `appExpr` level — FCS's
         // `recdExprCore: appExpr WITH …` only admits an `appExpr` source, so the
         // record-vs-CE decision turns on whether a `with` sits *directly* after
@@ -2685,6 +2687,16 @@ impl<'src> Parser<'src> {
             // A trailing `with` after a *non-appExpr* source (`{ a + b with … }`)
             // is then left for `bump_swallowed_closer` to reject — matching FCS
             // and restoring the strictness the bare-longident classifier had.
+            //
+            // An `=` directly after the `appExpr` is FCS's field binding
+            // (`recdExprCore: appExpr EQUALS …`), whose action reports FS0609
+            // at the `=` unless the `appExpr` is a long identifier
+            // (`seq { f x = b }`). Only the error is reported: the tree stays
+            // the computation expression it is without it.
+            let field_binding_equals = self
+                .field_equals_follows()
+                .filter(|&(eq_pos, _)| !self.long_ident_spans(body_pos, eq_pos))
+                .map(|(_, span)| span);
             self.continue_expr_after_app(body_cp);
             // Gather any further `;`/offside-separated statements into a
             // `SEQUENTIAL_EXPR` from `body_cp` (the shared sequence discipline,
@@ -2699,8 +2711,89 @@ impl<'src> Parser<'src> {
                 "}",
                 "computation expression",
             );
+            // FCS reports FS0609 alone where the brace is otherwise clean.
+            // Beside other errors it sometimes adds it and sometimes not
+            // (`seq { f x = let y }`); this adds nothing there. The brace
+            // parses as it would without the error, so the error is an
+            // in-place one and leaves the enclosing binding clean.
+            if self.errors.len() == errors_before
+                && let Some(span) = field_binding_equals
+            {
+                self.push_in_place_recovery_error(ParseError {
+                    message: FIELD_BINDING_FORM.to_string(),
+                    span,
+                });
+            }
         }
         self.builder.finish_node();
+    }
+
+    /// The filtered index and span of a field binding's `=` directly after
+    /// the expression just parsed, *in this brace*: the next significant raw
+    /// token, as for [`Self::copy_with_follows`], and the filtered `peek()`.
+    fn field_equals_follows(&self) -> Option<(usize, Range<usize>)> {
+        let Some((Ok(FilteredToken::Raw(Token::Equals)), span)) = self.peek() else {
+            return None;
+        };
+        matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Equals))
+            .then(|| (self.filtered.pos(), span.clone()))
+    }
+
+    /// Whether the filtered tokens from `start` up to `end` spell one long
+    /// identifier, FCS's `LongOrSingleIdent`: dot-separated segments, each an
+    /// identifier, an operator name (`(+)`, `(*)`, `M.( * )`; a spaced `( * )`
+    /// leads none, being a wildcard in an expression), or an active-pattern
+    /// name (`(|A|_|)`), the first of which may be `global` or `base`.
+    fn long_ident_spans(&self, start: usize, end: usize) -> bool {
+        let tokens = self.filtered.tokens();
+        // The lex filter's block start, before a brace body's first token.
+        let start = (start..end)
+            .find(|&k| !matches!(tokens.get(k), Some((Ok(FilteredToken::Virtual(_)), _))))
+            .unwrap_or(end);
+        let mut j = start;
+        loop {
+            let first = j == start;
+            j = match tokens.get(j) {
+                Some((Ok(FilteredToken::Raw(t)), _)) => match t {
+                    Token::Ident(_) | Token::QuotedIdent(_) | Token::LParenStarRParen => j + 1,
+                    Token::Global | Token::Base if first => j + 1,
+                    // The lex filter swallows the `)` that closes an operator
+                    // or active-pattern name, so the segment ends at its last
+                    // token.
+                    Token::LParen => {
+                        if let Some(n) = self.paren_op_value_len_at(j, !first) {
+                            j + 1 + n
+                        } else if self.at_active_pat_name_at(j) {
+                            (j + 1..end)
+                                .find(|&k| {
+                                    !matches!(
+                                        tokens.get(k),
+                                        Some((
+                                            Ok(FilteredToken::Raw(
+                                                Token::Bar
+                                                    | Token::Ident(_)
+                                                    | Token::QuotedIdent(_)
+                                                    | Token::Underscore
+                                            )),
+                                            _
+                                        ))
+                                    )
+                                })
+                                .unwrap_or(end)
+                        } else {
+                            return false;
+                        }
+                    }
+                    _ => return false,
+                },
+                _ => return false,
+            };
+            match tokens.get(j) {
+                _ if j == end => return true,
+                Some((Ok(FilteredToken::Raw(Token::Dot)), _)) if j < end => j += 1,
+                _ => return false,
+            }
+        }
     }
 
     /// One record field `F = e` → `RECORD_FIELD > [LONG_IDENT, EQUALS_TOK,

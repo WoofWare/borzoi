@@ -805,6 +805,16 @@ pub fn fcs_parse_had_errors(json: &str) -> bool {
     dump.parse_had_errors
 }
 
+/// How many of `fcs-dump ast`'s diagnostics are errors.
+pub fn fcs_error_count(json: &str) -> usize {
+    let dump: FcsAstDiagnostics =
+        serde_json::from_str(json).expect("fcs-dump ast diagnostics shape");
+    dump.diagnostics
+        .iter()
+        .filter(|d| d.severity == "Error")
+        .count()
+}
+
 fn assert_fcs_parse_clean(json: &str, source: &str) {
     assert!(
         !fcs_parse_had_errors(json),
