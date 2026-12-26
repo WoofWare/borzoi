@@ -52,6 +52,29 @@ enum AccessorKind {
     Set,
 }
 
+/// Which members a block takes (see [`Parser::parse_member_block_items`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MemberBlock {
+    /// A type's body or its augmentation: `classDefnMembers`.
+    Class,
+    /// The `with` of an interface implementation or an object expression:
+    /// `objectImplementationMembers`.
+    Implementation,
+}
+
+/// Whether an object-model item ends with an `ODECLEND`, by its production in
+/// FCS's `classDefnMember`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ItemEnd {
+    /// It takes none: it has consumed its own (a `do`, an interface's `with`), or
+    /// there is none (`inherit`).
+    Nothing,
+    /// `opt_ODECLEND`.
+    OptionalDeclEnd,
+    /// A light `let` has to have one (`hardwhiteDefnBindingsTerminator`).
+    DeclEnd,
+}
+
 impl<'src> Parser<'src> {
     /// `true` iff the type-definition body (positioned just after the opening
     /// `OBLOCKBEGIN`) begins an *object model* — i.e. the cursor is at a real
@@ -223,6 +246,19 @@ impl<'src> Parser<'src> {
         }
     }
 
+    /// Whether the item at the cursor, past any attribute lists, is one that an
+    /// interface implementation or object expression takes:
+    /// `staticMemberOrMemberOrOverride` and what follows it.
+    fn peek_is_implementation_member(&self) -> bool {
+        match self.peek() {
+            Some((Ok(FilteredToken::Raw(Token::Member | Token::Override)), _)) => true,
+            Some((Ok(FilteredToken::Raw(Token::Static)), _)) => {
+                matches!(self.nth_significant_raw_at_pos(1), Some(Token::Member))
+            }
+            _ => false,
+        }
+    }
+
     /// The raw-stream half of [`Self::classify_object_model_item`]: classify
     /// the member-block item by the first ≤3 significant raw tokens at the
     /// cursor, with no filtered-virtual guard. Split out so the bare-trailing-
@@ -330,6 +366,9 @@ impl<'src> Parser<'src> {
             // loop wraps the attribute lists into the binding. (`static let` keeps
             // its leading `Token::Static`, handled by the `Static` arm above.)
             Some(Token::Let | Token::Use) => Some(ObjectModelItem::ClassLet),
+            // A class-body `do` behind its `[<…>]` run (`type T = int [<A>] do ()`);
+            // a plain one is caught at the virtual level, as above.
+            Some(Token::Do) => Some(ObjectModelItem::Do),
             _ => None,
         }
     }
@@ -362,7 +401,7 @@ impl<'src> Parser<'src> {
     /// member-block item (a body-close `OBLOCKEND`, or anything else).
     pub(super) fn parse_object_model_repr(&mut self) {
         self.builder.start_node(SyntaxKind::OBJECT_MODEL_REPR);
-        self.parse_member_block_items();
+        self.parse_member_block_items(MemberBlock::Class);
         self.builder.finish_node(); // OBJECT_MODEL_REPR
     }
 
@@ -425,7 +464,7 @@ impl<'src> Parser<'src> {
             self.bump_into(SyntaxKind::ERROR);
         }
         // Members (9.7–9.11); the loop stops at the raw `end` (not a member item).
-        self.parse_member_block_items();
+        self.parse_member_block_items(MemberBlock::Class);
         // The inner member block's close `OBLOCKEND` (FCS's public token dump
         // swallows it, but our real stream carries `Virtual::BlockEnd` — see the
         // harness note in `tests/all/common/mod.rs`). `class`/`interface`
@@ -599,7 +638,10 @@ impl<'src> Parser<'src> {
     /// 9.13b) — the latter two route the members into the outer
     /// `SynTypeDefn.members` slot. Caller has verified
     /// [`Self::peek_is_object_model_start`].
-    pub(super) fn parse_member_block_items(&mut self) {
+    ///
+    /// `block` says which items the grammar takes; one it does not take is an
+    /// error, and is read all the same.
+    pub(super) fn parse_member_block_items(&mut self, block: MemberBlock) {
         loop {
             self.skip_lex_errors_before_item();
             // Leading attribute lists on a member (phase 10.7f). In repr/member
@@ -629,11 +671,47 @@ impl<'src> Parser<'src> {
                 None
             };
             let item = self.classify_object_model_item();
+            if block == MemberBlock::Implementation
+                && item.is_some()
+                && !self.peek_is_implementation_member()
+            {
+                let span = self
+                    .peek()
+                    .map(|(_, s)| s.clone())
+                    .unwrap_or_else(|| self.source.len()..self.source.len());
+                self.errors.push(ParseError {
+                    message: "an implementation holds `member` and `override` definitions only"
+                        .to_string(),
+                    span,
+                });
+            }
+            // What the item's own grammar leaves for the terminator.
+            let mut end = match item {
+                Some(
+                    ObjectModelItem::Do
+                    | ObjectModelItem::StaticDo
+                    | ObjectModelItem::Interface
+                    | ObjectModelItem::Inherit,
+                ) => ItemEnd::Nothing,
+                Some(ObjectModelItem::ClassLet)
+                    if !matches!(
+                        self.peek(),
+                        Some((Ok(FilteredToken::Virtual(Virtual::Let)), _))
+                    ) =>
+                {
+                    // F# ends none that is not light, but our lex filter does
+                    // where the line after it is left of it (#2118).
+                    ItemEnd::OptionalDeclEnd
+                }
+                Some(ObjectModelItem::ClassLet) => ItemEnd::DeclEnd,
+                _ => ItemEnd::OptionalDeclEnd,
+            };
             // Attributes attach to a `member`/`new` (10.7f), abstract slot (10.7g),
             // auto-property (10.7h), `val` field (10.7i), or a class-local
             // `let`/`use`/`static let` binding (10.7l, `SynBinding.attributes` on
-            // the head binding); on any other carrier (inherit / interface) they
-            // are a later slice — flag and leave the parsed `ATTRIBUTE_LIST`s as
+            // the head binding). On a `do` FCS warns and drops them; they are the
+            // `MEMBER_DO`'s children. On any other carrier (inherit / interface)
+            // they are an error — flag and leave the parsed `ATTRIBUTE_LIST`s as
             // bare siblings, then parse the item itself so the rest of the block
             // still parses.
             if member_cp.is_some()
@@ -647,6 +725,8 @@ impl<'src> Parser<'src> {
                             | ObjectModelItem::ValField
                             | ObjectModelItem::ClassLet
                             | ObjectModelItem::StaticClassLet
+                            | ObjectModelItem::Do
+                            | ObjectModelItem::StaticDo
                     )
                 )
             {
@@ -719,6 +799,7 @@ impl<'src> Parser<'src> {
                     ) {
                         // After the bump the cursor sits on the `Virtual::Let`, so
                         // the binding parse proceeds exactly as the non-static form.
+                        end = ItemEnd::DeclEnd;
                         self.parse_let_decl_at(Some(cp), SyntaxKind::MEMBER_LET_BINDINGS);
                         true
                     } else {
@@ -749,15 +830,16 @@ impl<'src> Parser<'src> {
                     // pending virtual left is the body-close `OBLOCKEND` (last
                     // item) or the next item's `OBLOCKSEP`, both handled by the
                     // no-RHS-block terminator below.
-                    self.parse_member_do(None);
+                    self.parse_member_do(member_cp);
                     false
                 }
                 Some(ObjectModelItem::StaticDo) => {
                     // A `static do <expr>` binding (9.8d) — the same `MEMBER_DO`
                     // with a leading `STATIC_TOK`. The cursor is at the raw
                     // `static`; bump it under a checkpoint so the `MEMBER_DO`
-                    // reopens *at* the checkpoint, nesting the `STATIC_TOK` inside.
-                    let cp = self.builder.checkpoint();
+                    // reopens *at* the checkpoint, nesting the `STATIC_TOK` inside
+                    // (and any attribute lists before it).
+                    let cp = member_cp.unwrap_or_else(|| self.builder.checkpoint());
                     self.bump_into(SyntaxKind::STATIC_TOK);
                     // The `do` must *immediately* follow `static` — the LexFilter
                     // relabels the adjacent raw `Token::Do` to `Virtual::Do` only
@@ -841,7 +923,7 @@ impl<'src> Parser<'src> {
                 }
                 None => break,
             };
-            self.consume_object_model_item_terminator(has_rhs_block);
+            self.consume_object_model_item_terminator(has_rhs_block, end);
         }
     }
 
@@ -864,7 +946,12 @@ impl<'src> Parser<'src> {
     /// In every case the body-close `OBLOCKEND` (a lone `OBLOCKEND` *not*
     /// trailed by an `ODECLEND` after the RHS-close has been consumed) is left at
     /// the cursor: the next `classify` returns `None` and the loop stops.
-    fn consume_object_model_item_terminator(&mut self, has_rhs_block: bool) {
+    ///
+    /// `end` is whether the item's grammar takes that `ODECLEND`. One it does
+    /// not take, or a second one, belongs to an item before it, which a line
+    /// indented past it cut short (`member _.M = 1⏎     do ()`), and FCS's parser
+    /// fails there.
+    fn consume_object_model_item_terminator(&mut self, has_rhs_block: bool, end: ItemEnd) {
         if has_rhs_block
             && matches!(
                 self.peek(),
@@ -881,10 +968,19 @@ impl<'src> Parser<'src> {
         // with-clause's `OEND` (already consumed in the node). A `val` field
         // never emits one. The body-close `OBLOCKEND` is *not* an `ODECLEND`, so
         // a last item leaves it for the caller.
-        if matches!(
-            self.peek(),
-            Some((Ok(FilteredToken::Virtual(Virtual::DeclEnd)), _))
-        ) {
+        let at_decl_end = |p: &Self| {
+            matches!(
+                p.peek(),
+                Some((Ok(FilteredToken::Virtual(Virtual::DeclEnd)), _))
+            )
+        };
+        let ends = at_decl_end(self);
+        let mut misplaced = match end {
+            ItemEnd::Nothing => ends,
+            ItemEnd::OptionalDeclEnd => false,
+            ItemEnd::DeclEnd => !ends,
+        };
+        if ends {
             // A decl-flat class-local `let x = e in⏎ <member>`: the swallowed
             // `in` sits behind this `ODECLEND`. Claim it as a clean `IN_TOK` so
             // it does not strand as an "unsupported token In" ERROR. A
@@ -893,6 +989,17 @@ impl<'src> Parser<'src> {
             // `InKeyword = None`, mirroring the module decl-flat form).
             self.claim_swallowed_in();
             self.bump_into(SyntaxKind::ERROR);
+            misplaced |= at_decl_end(self);
+        }
+        if misplaced {
+            let span = self
+                .peek()
+                .map(|(_, s)| s.clone())
+                .unwrap_or_else(|| self.source.len()..self.source.len());
+            self.errors.push(ParseError {
+                message: "a definition before this one has not ended".to_string(),
+                span,
+            });
         }
         // The inter-item separators — FCS's `opt_seps`, which is a *single*
         // `seps` group: one `;` (`Token::Semi`, a real `SEMI_TOK`) and/or one
@@ -1187,11 +1294,13 @@ impl<'src> Parser<'src> {
     pub(super) fn parse_member_sig_get_set_clause(&mut self, is_abstract: bool) {
         // `with` — `Virtual::With` (`OWITH`) is LexFilter's relabel of a raw
         // `Token::With` at the same span (the `FUN_TOK`/`MATCH` pattern).
+        let mut offside = false;
         if let Some((Ok(FilteredToken::Virtual(Virtual::With)), with_span)) = self.peek().cloned() {
             self.drain_raw_up_to(with_span.start);
             self.emit_text(SyntaxKind::WITH_TOK, with_span);
             self.raw_pos += 1;
             self.filtered.advance();
+            offside = true;
         }
         // One or two comma-separated accessors; `propKind` is recovered from
         // which appear.
@@ -1249,7 +1358,24 @@ impl<'src> Parser<'src> {
             break;
         }
         // The with-clause's `OEND` (zero-width close).
-        self.eat_zero_width_virtual(Virtual::End);
+        self.close_accessor_clause(offside);
+    }
+
+    /// Consume the `OEND` that ends an accessor clause. One opened by an
+    /// `OWITH` (`offside`) has to have it (`classMemberSpfnGetSet`,
+    /// `classDefnMemberGetSet`): without it, another item runs on in the clause
+    /// (`abstract P: int with get member _.Q = 1`).
+    fn close_accessor_clause(&mut self, offside: bool) {
+        if !self.eat_zero_width_virtual(Virtual::End) && offside {
+            let span = self
+                .peek()
+                .map(|(_, s)| s.clone())
+                .unwrap_or_else(|| self.source.len()..self.source.len());
+            self.errors.push(ParseError {
+                message: "unexpected token in a property's `with` clause".to_string(),
+                span,
+            });
+        }
     }
 
     /// Parse one `member …` definition into a [`SyntaxKind::MEMBER_DEFN`]
@@ -1426,11 +1552,13 @@ impl<'src> Parser<'src> {
     fn parse_get_set_clause(&mut self, property_has_access: bool) {
         // `with` — `Virtual::With` (OWITH) is LexFilter's relabel of a raw
         // `Token::With` at the same span (the `parse_auto_property_at` idiom).
+        let mut offside = false;
         if let Some((Ok(FilteredToken::Virtual(Virtual::With)), with_span)) = self.peek().cloned() {
             self.drain_raw_up_to(with_span.start);
             self.emit_text(SyntaxKind::WITH_TOK, with_span);
             self.raw_pos += 1;
             self.filtered.advance();
+            offside = true;
         }
         // Accessors. Each may carry leading attributes / accessibility / `inline`
         // (FCS's `opt_attributes opt_access opt_inline` before the `get`/`set`),
@@ -1474,7 +1602,7 @@ impl<'src> Parser<'src> {
         }
         // The clause's `OEND` (zero-width close), consumed inside the node like
         // the auto-property's get/set clause.
-        self.eat_zero_width_virtual(Virtual::End);
+        self.close_accessor_clause(offside);
     }
 
     /// `true` iff a get/set accessor begins at the cursor — a `get`/`set`

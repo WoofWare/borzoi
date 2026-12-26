@@ -5,6 +5,7 @@
 //! exception) live in [`super::decls_repr`] and object-model member bodies in
 //! [`super::decls_member`].
 
+use super::decls_member::MemberBlock;
 use super::*;
 
 /// Which type production one `or`-separated SRTP support alternative is, per
@@ -1552,6 +1553,19 @@ impl<'src> Parser<'src> {
             // each member's own RHS-close `OBLOCKEND` (and inter-member
             // `ODECLEND`/`OBLOCKSEP`); the body-closing `OBLOCKEND` is left for
             // the `closed_block` handling below.
+            //
+            // It needs that block (`classDefnBlockKindUnspecified: OBLOCKBEGIN …`),
+            // which a name at column 0 (`type [<A>]⏎T =`) leaves it without.
+            if !opened_block {
+                let span = self
+                    .peek()
+                    .map(|(_, s)| s.clone())
+                    .unwrap_or_else(|| self.source.len()..self.source.len());
+                self.errors.push(ParseError {
+                    message: "members need to be right of the type's name".to_string(),
+                    span,
+                });
+            }
             self.parse_object_model_repr();
             is_object_model = true;
             admits_direct_members = false;
@@ -1637,7 +1651,7 @@ impl<'src> Parser<'src> {
                 .peek()
                 .map(|(_, s)| s.clone())
                 .unwrap_or_else(|| self.source.len()..self.source.len());
-            self.parse_member_block_items();
+            self.parse_member_block_items(MemberBlock::Class);
             parsed_bare_members = true;
             if is_delegate {
                 self.errors.push(ParseError {
@@ -1890,8 +1904,13 @@ impl<'src> Parser<'src> {
                 self.skip_to_enclosing_block_end();
             }
         } else if self.peek_is_object_model_start() {
+            let block = if empty_block_takes_end {
+                MemberBlock::Class
+            } else {
+                MemberBlock::Implementation
+            };
             let errors_before = self.errors.len();
-            self.parse_member_block_items();
+            self.parse_member_block_items(block);
             // A line right of the definition's own column closes the block and not
             // the definition. After a member with an error in it (`type T with⏎
             //     member this.M⏎ let after = 2`) FCS's parser discards that close,
@@ -1906,7 +1925,7 @@ impl<'src> Parser<'src> {
                 if matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::Semi)), _))) {
                     self.bump_into(SyntaxKind::SEMI_TOK);
                 }
-                self.parse_member_block_items();
+                self.parse_member_block_items(block);
             }
         }
         // Whether any member was consumed — the discriminant for claiming an

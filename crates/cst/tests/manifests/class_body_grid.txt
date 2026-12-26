@@ -1,0 +1,83 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_class_body_grid::
+let x =⏎    { new I with⏎        member _.G with get () = 1⏎            member val P = 1 with get, set }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        member _.G with get () = 1⏎        member val P = 1 with get, set }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        member _.M = 1⏎            member val P = 1 with get, set }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        member _.M = 1⏎        member val P = 1 with get, set }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        member val P = 1 with get, set }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        member val P = 1 with get, set⏎            member _.G with get () = 1 }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        member val P = 1 with get, set⏎            member _.M = 1 }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        member val P = 1 with get, set⏎            member val P = 1 with get, set }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        member val P = 1 with get, set⏎            override _.M = 1 }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        member val P = 1 with get, set⏎            static member S = 1 }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        member val P = 1 with get, set⏎        member _.G with get () = 1 }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        member val P = 1 with get, set⏎        member _.M = 1 }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        member val P = 1 with get, set⏎        member val P = 1 with get, set }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        member val P = 1 with get, set⏎        override _.M = 1 }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        member val P = 1 with get, set⏎        static member S = 1 }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        override _.M = 1⏎            member val P = 1 with get, set }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        override _.M = 1⏎        member val P = 1 with get, set }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        static member S = 1⏎            member val P = 1 with get, set }⏎let after = 1⏎ | we accept, FCS rejects
+let x =⏎    { new I with⏎        static member S = 1⏎        member val P = 1 with get, set }⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    class⏎        interface J with member _.N = 1⏎            abstract A: int with get, set⏎    end⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    class⏎        interface J with member _.N = 1⏎            abstract A: int⏎    end⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    class⏎        interface J with member _.N = 1⏎            let a = 1⏎    end⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    class⏎        interface J with member _.N = 1⏎            member _.G with get () = 1⏎    end⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    class⏎        interface J with member _.N = 1⏎            member _.M = 1⏎    end⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    class⏎        interface J with member _.N = 1⏎            member val P = 1 with get, set⏎    end⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    class⏎        interface J with member _.N = 1⏎            new() = T(1)⏎    end⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    class⏎        interface J with member _.N = 1⏎            override _.M = 1⏎    end⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    class⏎        interface J with member _.N = 1⏎            static member S = 1⏎    end⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    class⏎        interface J with member _.N = 1⏎            val v: int⏎    end⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    [<A>] do ()⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    inherit C() let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    inherit C(); let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    inherit C()⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    interface J let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    interface J with member _.N = 1⏎        abstract A: int with get, set⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    interface J with member _.N = 1⏎        abstract A: int⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    interface J with member _.N = 1⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    interface J with member _.N = 1⏎        member _.G with get () = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    interface J with member _.N = 1⏎        val v: int⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    interface J; let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    interface J⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    member _.M = 1⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    member val P = 1 with get, set⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    new() = T(1)⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    override _.M = 1⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T =⏎    { A: int }⏎    static member S = 1⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    [<A>] do ()⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    inherit C() let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    inherit C(); let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    inherit C()⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    interface J let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    interface J with member _.N = 1⏎        abstract A: int with get, set⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    interface J with member _.N = 1⏎        abstract A: int⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    interface J with member _.N = 1⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    interface J with member _.N = 1⏎        member _.G with get () = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    interface J with member _.N = 1⏎        val v: int⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    interface J; let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    interface J⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    member _.M = 1⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    member val P = 1 with get, set⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    new() = T(1)⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    override _.M = 1⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T with⏎    static member S = 1⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    [<A>] do ()⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    inherit C() let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    inherit C(); let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    inherit C()⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    interface J let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    interface J with member _.N = 1⏎        abstract A: int with get, set⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    interface J with member _.N = 1⏎        abstract A: int⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    interface J with member _.N = 1⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    interface J with member _.N = 1⏎        member _.G with get () = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    interface J with member _.N = 1⏎        val v: int⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    interface J; let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    interface J⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    member _.M = 1⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    member val P = 1 with get, set⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    new() = T(1)⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    override _.M = 1⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
+type T() =⏎    static member S = 1⏎        let a = 1⏎let after = 1⏎ | we accept, FCS rejects
