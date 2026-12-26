@@ -3263,6 +3263,9 @@ pub enum DeclineCause {
     /// The winning reading's leaf is an **authoritative** module, which can
     /// never be a type — FCS errors on the annotation and reports no use.
     AuthoritativeModuleLeaf,
+    /// The winning reading's leaf is, or may be, the class that a union case
+    /// compiles to, where FCS has no type.
+    UnionCaseLeaf,
     /// No reading matched at the written arity, but the name has an occupant at
     /// another one, which FCS binds (with an arity error) rather than treating
     /// the name as absent.
@@ -3526,6 +3529,7 @@ impl DeclineCause {
         DeclineCause::ManifestSurfaceContest,
         DeclineCause::ManifestSurfaceArityFallback,
         DeclineCause::AuthoritativeModuleLeaf,
+        DeclineCause::UnionCaseLeaf,
         DeclineCause::WrongArityOccupant,
         DeclineCause::AssemblyAutoOpenShadow,
         DeclineCause::ProjectAutoOpenShadow,
@@ -3598,6 +3602,7 @@ impl DeclineCause {
             DeclineCause::ManifestSurfaceContest => "manifest_surface_contest",
             DeclineCause::ManifestSurfaceArityFallback => "manifest_surface_arity_fallback",
             DeclineCause::AuthoritativeModuleLeaf => "authoritative_module_leaf",
+            DeclineCause::UnionCaseLeaf => "union_case_leaf",
             DeclineCause::WrongArityOccupant => "wrong_arity_occupant",
             DeclineCause::AssemblyAutoOpenShadow => "assembly_auto_open_shadow",
             DeclineCause::ProjectAutoOpenShadow => "project_auto_open_shadow",

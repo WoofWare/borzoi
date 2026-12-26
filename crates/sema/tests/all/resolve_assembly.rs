@@ -19,8 +19,9 @@ use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::test_support::missing::{Gap, lacking};
 use borzoi_sema::{
-    AbbreviationVisibility, AssemblyEnv, AssemblyProjectionInput, EntityHandle, ProjectItems,
-    Resolution, ResolvedFile, SemanticClass, SyntaxRecovery, resolve_file, resolve_project,
+    AbbreviationVisibility, AssemblyEnv, AssemblyProjectionInput, DeclineCause, EntityHandle,
+    ProjectItems, Resolution, ResolvedFile, SemanticClass, SyntaxRecovery, resolve_file,
+    resolve_project,
 };
 use std::path::PathBuf;
 
@@ -6785,4 +6786,53 @@ fn an_undecidable_carrier_reaches_a_renderer_but_is_never_classified_a_case() {
         "nothing says whether this nested type is a case carrier or the generated \
          `Tags` class, so no consumer may commit either reading"
     );
+}
+
+/// A union case with fields compiles to a class nested in the union's, which F#
+/// has no type for (`x : Ns.Shape.Circle` is FS0039). An annotation names a class
+/// nested in a union only where the union's cases are known and it is none of
+/// theirs. `library_type_paths` holds the readable unions to FCS.
+#[test]
+fn an_annotation_names_no_union_cases_class() {
+    let widget = fixture_entities()
+        .into_iter()
+        .find(|e| e.namespace == ["Demo"] && e.name == "Widget")
+        .expect("fixture declares Demo.Widget");
+    let case = |name| UnionCases::Known(vec![UnionCase::unread(name, 0)]);
+    for (cases, is_a_type) in [
+        (case("Square"), true),
+        (case("Circle"), false),
+        (UnionCases::Unknowable, false),
+    ] {
+        let mut circle = widget.clone();
+        circle.namespace = vec![]; // a nested TypeDef declares no namespace of its own
+        circle.name = "Circle".to_string();
+        circle.kind = EntityKind::Class;
+        circle.members = vec![];
+        circle.nested_types = vec![];
+        let mut shape = widget.clone();
+        shape.namespace = vec!["Ns".to_string()];
+        shape.name = "Shape".to_string();
+        shape.kind = EntityKind::Union;
+        shape.members = vec![];
+        shape.union_cases = cases.clone();
+        shape.nested_types = vec![circle];
+        let env = AssemblyEnv::from_entities(vec![shape]);
+        let shape = env
+            .lookup_type(&["Ns".to_string()], "Shape", 0)
+            .expect("Ns.Shape");
+        let circle = env.nested(shape, "Circle", 0).expect("Ns.Shape.Circle");
+        let resolved = resolve("module M\nlet f (x : Ns.Shape.Circle) = ()\n", &env);
+        let is_named = resolved
+            .resolutions()
+            .values()
+            .any(|res| *res == Resolution::Entity(circle));
+        let declines: Vec<_> = resolved.decline_sites().map(|(_, s)| s.cause).collect();
+        assert_eq!(is_named, is_a_type, "beside the cases {cases:?}");
+        assert_eq!(
+            declines.contains(&DeclineCause::UnionCaseLeaf),
+            !is_a_type,
+            "beside the cases {cases:?}: {declines:?}"
+        );
+    }
 }
