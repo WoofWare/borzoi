@@ -34,8 +34,12 @@ fn main() {
     let present = borzoi_astgen::facade::checked_in_fixtures();
     for rel_path in borzoi_astgen::facade::obsolete_fixtures(&generation, &present) {
         let path = root.join(rel_path);
-        std::fs::remove_file(&path).unwrap_or_else(|e| panic!("remove {}: {e}", path.display()));
-        println!("removed {}", path.display());
+        match std::fs::remove_file(&path) {
+            Ok(()) => println!("removed {}", path.display()),
+            // The tests write a facade's frozen wire, which may not have run.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => panic!("remove {}: {e}", path.display()),
+        }
     }
     // A frozen facade does not offer what the union has grown since it was
     // published until its lock takes the line; say what is on offer.

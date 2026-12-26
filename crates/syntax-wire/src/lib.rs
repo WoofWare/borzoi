@@ -4,12 +4,12 @@
 //! A file is read through the *facade* of its language version, the frozen
 //! typed syntax tree of `borzoi-cst` (`docs/ast-versioning-plan.md`). There is a
 //! module here for each published facade, whose `File` reads the facade's wire
-//! into types with the facade's names, variants and accessors: a program over
-//! `borzoi_cst::syntax::v11` reads the same over [`v11`]. This crate depends on
-//! nothing, so a generator links no parser.
+//! into types whose names, variants and accessors are the facade's: `v11::Expr`
+//! here is `borzoi_cst::syntax::v11::Expr` with a `&str` for each token. This crate
+//! depends on nothing, so a generator links no parser.
 //!
-//! All of it but the reader's one loop is generated from the facades' locks by
-//! `tools/astgen`. `docs/syntax-wire.md` is the format.
+//! The types, and the table that a wire is checked against, are generated from the
+//! facades' locks by `tools/astgen`. `docs/syntax-wire.md` is the format.
 //!
 //! # What is on the wire
 //!
@@ -32,7 +32,7 @@
 //!
 //! A wire names the schema it is written to, and the reader refuses any other.
 //! Each facade has its own, which changes when the facade's lock gains an
-//! accessor.
+//! accessor that answers with more than a range.
 
 mod generated;
 mod read;

@@ -8,7 +8,7 @@ use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
-use super::schema::{Draw, Field, File, Schema, Ty, Value};
+use super::schema::{Draw, Field, File, Schema, Ty, Value, encode_uint};
 use super::{CASES, Case, compare};
 
 /// Holds the reader's answer on `bytes` to the schema's: it takes a file of the
@@ -23,8 +23,12 @@ pub fn check_bytes(
     let mut compared = None;
     let read = (case.read)(bytes, &mut |root, language| {
         compared = file.as_ref().map(|file| {
-            if file.language != language {
-                return Err(format!("read as version {language} of {}", file.language));
+            let named = schema
+                .languages
+                .iter()
+                .find(|(tag, _)| *tag == file.language);
+            if named.is_none_or(|(_, name)| name != language) {
+                return Err(format!("{named:?} is read as {language}"));
             }
             compare(file.root(schema), root).map(|_| ())
         });
@@ -44,9 +48,9 @@ pub fn check_bytes(
     }
 }
 
-/// What stands at `at` in each wire near `bytes`: the byte left out, one put
-/// before it, and it changed in its lowest bit, in its top bit, and to each end
-/// of its range.
+/// What stands at `at` in each wire near `bytes`: the byte left out, a 0 or a 1 put
+/// before it, and it changed in its lowest bit, in its top bit, to each end of its
+/// range and to the one after it.
 fn near(bytes: &[u8], at: usize) -> Vec<Vec<u8>> {
     let byte = bytes[at];
     let put = |new: &[u8]| [&bytes[..at], new, &bytes[at + 1..]].concat();
@@ -310,6 +314,14 @@ fn each_malformed_wire_is_refused_for_its_own_reason() {
         let answer = check_bytes(case, schema, &bytes).unwrap_or_else(|e| panic!("{bytes:?}: {e}"));
         assert_eq!(answer.map(|e| e.why), Some(why), "{bytes:?}");
     }
+    // What is wrong inside a value enum is in the accessor that answers with it.
+    let mut tail = vec![8, 2, file, 0];
+    encode_uint(schema.types("TupleType")[0] as u64, &mut tail);
+    tail.extend([0, 1, 2, 1]);
+    let bytes = wire(&tail);
+    let error = check_bytes(case, schema, &bytes).unwrap().expect("no type");
+    assert_eq!(error.why, Malformed::WrongNode("ImplFile"));
+    assert_eq!(error.field, Some("segments"));
     let rank = tag("ArrayType");
     let bytes = wire(&[8, 1, rank, 0, 0x80, 0x80, 0x80, 0x80, 0x10]);
     let error = check_bytes(case, schema, &bytes)
@@ -396,4 +408,75 @@ fn a_node_is_equal_to_itself_alone() {
         again.root(),
         "two files read of the same bytes"
     );
+}
+
+/// Every value of `ty` with one reference in it, to the first node, and the rest as
+/// small as it can be: one for each place in the type that a reference may stand.
+fn references(schema: &Schema, ty: &Ty) -> Vec<Value> {
+    match ty {
+        Ty::Ref(_) => vec![Value::Node(0)],
+        Ty::Option(ty) => (references(schema, ty).into_iter())
+            .map(|v| Value::Option(Some(Box::new(v))))
+            .collect(),
+        Ty::List(ty) => (references(schema, ty).into_iter())
+            .map(|v| Value::List(vec![v]))
+            .collect(),
+        Ty::Value(name) => {
+            let mut out = Vec::new();
+            for (tag, (_, fields)) in schema.values[name].iter().enumerate() {
+                for (at, field) in fields.iter().enumerate() {
+                    for reference in references(schema, &field.ty) {
+                        let others = fields.iter();
+                        let others = others.map(|f| super::bounds::smallest(&f.ty, 1, schema));
+                        let mut values: Vec<Value> = others.collect();
+                        values[at] = reference;
+                        out.push(Value::Variant(tag, values));
+                    }
+                }
+            }
+            out
+        }
+        Ty::Bool | Ty::U32 | Ty::I32 | Ty::Text => Vec::new(),
+    }
+}
+
+/// Each place a reference may stand takes a node of the types the schema gives it
+/// and of no other, and so does the root: every place against every type.
+#[test]
+fn a_reference_is_to_a_node_of_its_type() {
+    use super::bounds::node;
+    for (case, schema) in CASES.iter() {
+        let language = schema.languages[0].0;
+        let root = schema.types("ImplFile")[0];
+        let (mut taken, mut refused) = (0, 0);
+        let mut check = |nodes: Vec<(usize, Vec<Value>)>| {
+            let bytes = File { language, nodes }.encoded(schema);
+            match check_bytes(case, schema, &bytes) {
+                Ok(None) => taken += 1,
+                Ok(Some(error)) => {
+                    assert!(matches!(error.why, Malformed::WrongNode(_)), "{error}");
+                    refused += 1;
+                }
+                Err(e) => panic!("{}: {e}", case.module),
+            }
+        };
+        for ty in 0..schema.nodes.len() {
+            check(vec![node(schema, ty, 0, None)]);
+            for (holder, (_, fields)) in schema.nodes.iter().enumerate() {
+                for (at, field) in fields.iter().enumerate() {
+                    for value in references(schema, &field.ty) {
+                        check(vec![
+                            node(schema, ty, 0, None),
+                            node(schema, holder, 1, Some((at, value))),
+                            node(schema, root, 2, None),
+                        ]);
+                    }
+                }
+            }
+        }
+        assert!(
+            taken > 5000 && refused > 5 * taken,
+            "{taken} taken, {refused} refused"
+        );
+    }
 }

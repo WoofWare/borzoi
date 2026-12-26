@@ -1,7 +1,8 @@
 //! The reader's stack does not grow with the tree, and what it holds is in
 //! proportion to the wire.
 //!
-//! The memory is counted in a child copy of this binary, since what is counted is
+//! Both are measured of F# 11's facade: the reader is one loop, over any facade's
+//! table. The memory is counted in a child copy of this binary, since what is counted is
 //! the whole process's.
 
 use borzoi_cst::language_version::LanguageVersion;
@@ -11,9 +12,10 @@ use borzoi_oracle_harness::stack_probe::{self, Outcome};
 use super::schema::{File, Schema, Ty, Value, encode_uint};
 use super::{Case, case_of};
 
-/// The most bytes held at once while reading a wire, for each byte of it. A value
-/// may take one byte there and three words here, in a vector that is copied as it
-/// grows.
+/// The most bytes held at once while reading a wire, for each byte of it: a value
+/// may take one byte there and three words here, in a vector that may be twice as
+/// long as it is full. (A vector's old copy, held while it moves to a longer one, is
+/// not counted.)
 const BYTES_PER_BYTE: usize = 64;
 
 const CHILD: &str = "syntax_wire::bounds::probe_child";
@@ -40,7 +42,7 @@ pub fn smallest(ty: &Ty, here: usize, schema: &Schema) -> Value {
 }
 
 /// A node of type `ty` at `here`, as small as it can be but for the field `set`.
-fn node(
+pub fn node(
     schema: &Schema,
     ty: usize,
     here: usize,

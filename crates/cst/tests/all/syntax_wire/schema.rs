@@ -80,6 +80,13 @@ fn parse_fields(words: &[&str]) -> Vec<Field> {
         .collect()
 }
 
+/// The 64-bit FNV-1a hash of `bytes`.
+pub fn fnv1a(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
 impl Schema {
     pub fn parse(text: &str) -> Schema {
         let lines: Vec<Vec<&str>> = text
@@ -101,14 +108,12 @@ impl Schema {
             }
             !in_languages
         });
-        let digest = table
+        let digested = table
             .iter()
             .flat_map(|row| row.split_whitespace())
             .chain(digested.flatten().copied())
-            .flat_map(|word| word.bytes().chain(*b" "))
-            .fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
-                (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-            });
+            .flat_map(|word| word.bytes().chain(*b" "));
+        let digest = fnv1a(digested);
         let mut schema = Schema {
             digest,
             languages: Vec::new(),

@@ -13,9 +13,10 @@
 //! - of any bytes near a wire, the reader takes those that are a file of the
 //!   schema and refuses the rest ([`drawn`]);
 //! - the reader's memory is in proportion to the wire, and its stack does not
-//!   grow with the tree ([`bounds`]);
+//!   grow with the tree, which is measured of F# 11's ([`bounds`]);
 //! - a schema has a place for each line of its facade's lock ([`locks`]);
-//! - bytes written when a schema was last changed keep reading ([`frozen`]).
+//! - bytes written when a schema was last changed keep reading, as they did
+//!   ([`frozen`]).
 
 mod bounds;
 mod drawn;
@@ -23,7 +24,7 @@ mod frozen;
 mod locks;
 mod schema;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::LazyLock;
 
 use borzoi_cst::language_version::LanguageVersion;
@@ -113,6 +114,58 @@ fn compare(one: Answer<'_>, other: Answer<'_>) -> Result<usize, String> {
     Ok(met.len())
 }
 
+/// Everything `root` leads to, as text: each node once, numbered as it is met, with
+/// what each of its accessors answers.
+fn transcript(root: Answer<'_>) -> String {
+    fn write<'a>(
+        answer: Answer<'a>,
+        met: &mut HashMap<Id, usize>,
+        ahead: &mut VecDeque<(usize, Node<'a>)>,
+        out: &mut String,
+    ) {
+        match answer {
+            Answer::Bool(b) => out.push_str(&b.to_string()),
+            Answer::Number(n) => out.push_str(&n.to_string()),
+            Answer::Text(s) => out.push_str(&format!("{s:?}")),
+            Answer::Option(None) => out.push('-'),
+            Answer::Option(Some(answer)) => write(*answer, met, ahead, out),
+            Answer::List(answers) => {
+                out.push('[');
+                for answer in answers {
+                    write(answer, met, ahead, out);
+                    out.push(' ');
+                }
+                out.push(']');
+            }
+            Answer::Variant(name, answers) => {
+                out.push_str(&format!("{name}("));
+                for answer in answers {
+                    write(answer, met, ahead, out);
+                    out.push(' ');
+                }
+                out.push(')');
+            }
+            Answer::Node(node) => {
+                let next = met.len();
+                let number = *met.entry(node.id.clone()).or_insert(next);
+                out.push_str(&format!("{}#{number}", node.ty));
+                if number == next {
+                    ahead.push_back((number, node));
+                }
+            }
+        }
+    }
+    let (mut met, mut ahead, mut out) = (HashMap::new(), VecDeque::new(), String::new());
+    write(root, &mut met, &mut ahead, &mut out);
+    while let Some((number, node)) = ahead.pop_front() {
+        for (name, answer) in (node.ask)() {
+            out.push_str(&format!("\n{}#{number}.{name} = ", node.ty));
+            write(answer, &mut met, &mut ahead, &mut out);
+        }
+    }
+    out
+}
+
 impl Answer<'_> {
     /// This, for an error: no more than one level of it.
     fn brief(&self) -> String {
@@ -190,12 +243,12 @@ pub struct Case {
     pub schema: &'static str,
     /// The digest the reader names.
     pub digest: u64,
-    /// Gives a callback the root of what these bytes hold, and the tag of its
-    /// language version.
+    /// Gives a callback the root of what these bytes hold, and what the reader
+    /// calls its language version.
     pub read: Read,
 }
 
-type Read = fn(&[u8], &mut dyn FnMut(Answer<'_>, u64)) -> Result<(), ReadError>;
+type Read = fn(&[u8], &mut dyn FnMut(Answer<'_>, &str)) -> Result<(), ReadError>;
 
 macro_rules! facade_case {
     ($facade:ident, [$($version:ident),+]) => {
@@ -210,7 +263,7 @@ macro_rules! facade_case {
             digest: ::borzoi_syntax_wire::$facade::File::SCHEMA,
             read: |bytes, then| {
                 let file = ::borzoi_syntax_wire::$facade::File::read(bytes)?;
-                then(super::Asked::asked(file.root()), file.language() as u64);
+                then(super::Asked::asked(file.root()), &format!("{:?}", file.language()));
                 Ok(())
             },
         }

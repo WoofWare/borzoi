@@ -10,9 +10,9 @@ depends on nothing. There is no writer yet (#1756).
 - **Generated from the locks.** `tools/astgen/src/wire.rs` writes, for each
   distinct published facade, `schemas/<facade>.txt` and the reader's types and
   table (`src/generated/<facade>.rs`). By hand are the one reader over any
-  facade's table (`src/read.rs`) and what an accessor answers from
-  (`src/tree.rs`). Nothing by hand is about one node type: a rule that needs one
-  belongs in the lock.
+  facade's table (`src/read.rs`), what such a table is (`src/schema.rs`) and what
+  an accessor answers from (`src/tree.rs`). Nothing by hand is about one node type:
+  a rule that needs one belongs in the lock.
 - **A node is written once**, though several accessors may answer with it, after
   every node it refers to. So the reader does not recurse over the tree.
 - **Any bytes are answered**: what is no wire of the facade is refused, and what is
@@ -20,7 +20,8 @@ depends on nothing. There is no writer yet (#1756).
   proportion to the bytes.
 - **The schema is not promised.** A wire names its schema by a digest of
   `docs/syntax-wire.md`'s table of values and the facade's schema, and a reader
-  takes no other. An accessor a lock gains is another schema.
+  takes no other. An accessor a lock gains is another schema, unless it answers
+  with a range alone.
 
 ## Its tests
 

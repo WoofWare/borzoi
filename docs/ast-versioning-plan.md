@@ -341,11 +341,11 @@ which `BORZOI_FREEZE_WIRES=1` writes (`crates/cst/tests/all/syntax_wire/frozen.r
 derive the union gained after its publication. `cargo run -p borzoi-astgen
 --example generate` prints how many lines each frozen facade may opt into, and
 `facade::opt_in` lists them; to offer one, copy it into the lock in its sorted
-place and regenerate (the fixture stays as it is). Nothing requires it, and it
-costs the facade's wire form its schema: a source generator built before refuses
-what is written after, until it is built again, and the frozen wire is written
-again with the lock. An
-enum the frozen lock never declared, and whatever names it, is not on offer
+place and regenerate (the fixture stays as it is). Nothing requires it, and
+unless it answers with a range alone it costs the facade's wire form its
+schema: a source generator built before refuses what is written after, until it
+is built again, and the frozen wire is written again with the lock. An enum the
+frozen lock never declared, and whatever names it, is not on offer
 (`Generation::not_offered`): no lock line can add it.
 
 **Evolving a published facade.** When astgen fails on a frozen facade's

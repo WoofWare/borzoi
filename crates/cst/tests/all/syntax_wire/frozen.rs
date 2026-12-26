@@ -1,7 +1,9 @@
 //! Bytes written when each facade's schema was last changed keep reading.
 //!
-//! `frozen/<facade>.wire` holds files drawn from the schema, each after its length
-//! in four bytes, the lowest first, which between them fill every place in it. A
+//! `frozen/<facade>.wire` holds files drawn from the schema, which between them fill
+//! every place in it. Each has its length before it, in four bytes, and after it the
+//! hash of all that the reader answered of it then ([`transcript`]), in eight; the
+//! lowest byte is first. A
 //! generator is built against a schema and given bytes by a host built later, so a
 //! change under which these are refused, or read otherwise, is one that every
 //! generator already built would meet. It may be meant (the facade's lock gained
@@ -21,9 +23,9 @@ use std::path::{Path, PathBuf};
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
 
-use super::CASES;
 use super::drawn::{all_places, check_bytes, places, tape};
-use super::schema::{Draw, File, Schema};
+use super::schema::{Draw, File, Schema, fnv1a};
+use super::{CASES, Case, transcript};
 
 fn path(module: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -50,16 +52,28 @@ fn draw(schema: &Schema) -> Vec<Vec<u8>> {
     kept
 }
 
-/// The wires in a frozen file's bytes.
-fn split(mut bytes: &[u8]) -> Vec<&[u8]> {
+/// The wires in a frozen file's bytes, each with the hash of its answers.
+fn split(mut bytes: &[u8]) -> Vec<(&[u8], u64)> {
     let mut wires = Vec::new();
     while let Some((len, rest)) = bytes.split_first_chunk() {
         let (wire, rest) = rest.split_at(u32::from_le_bytes(*len) as usize);
-        wires.push(wire);
+        let (hash, rest) = rest.split_first_chunk().expect("a hash after each wire");
+        wires.push((wire, u64::from_le_bytes(*hash)));
         bytes = rest;
     }
     assert!(bytes.is_empty(), "a length cut short");
     wires
+}
+
+/// The hash of all that the reader answers of `wire`.
+fn answers(case: &Case, wire: &[u8]) -> u64 {
+    let mut hash = None;
+    (case.read)(wire, &mut |root, language| {
+        let text = format!("{language} {}", transcript(root));
+        hash = Some(fnv1a(text.bytes()));
+    })
+    .unwrap_or_else(|e| panic!("{}: {e}", case.module));
+    hash.expect("the reader took the wire")
 }
 
 #[test]
@@ -74,18 +88,26 @@ fn frozen_bytes_keep_reading() {
             let mut bytes = Vec::new();
             for wire in draw(schema) {
                 bytes.extend((wire.len() as u32).to_le_bytes());
-                bytes.extend(wire);
+                bytes.extend(&wire);
+                bytes.extend(answers(case, &wire).to_le_bytes());
             }
             std::fs::write(&path, bytes).expect("write the wires");
         }
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let mut seen = BTreeSet::new();
-        for (i, wire) in split(&bytes).into_iter().enumerate() {
+        for (i, (wire, answered)) in split(&bytes).into_iter().enumerate() {
             assert_eq!(
                 check_bytes(case, schema, wire),
                 Ok(None),
                 "{} {i}: a wire written before is refused, as every generator built before would \
                  refuse one written now; `frozen.rs` says what to do if that is meant",
+                case.module
+            );
+            assert_eq!(
+                answers(case, wire),
+                answered,
+                "{} {i}: a wire written before is read otherwise, though its schema is the same, so \
+                 the format has changed and its document has not",
                 case.module
             );
             let file = File::decode(schema, wire).expect("a file of the schema");

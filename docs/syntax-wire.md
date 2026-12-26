@@ -11,10 +11,11 @@ syntax tree that `borzoi-cst` publishes for each version of F# and never breaks
 schema here, `crates/syntax-wire/schemas/<facade>.txt`, which `tools/astgen` writes
 from the facade's lock. `crates/syntax-wire` reads the bytes.
 
-**Nothing here is promised yet.** A wire starts with the digest of the schema it is
-written to, and a reader refuses any other. A published facade's lock may gain an
-accessor, and its schema is then another one, so a generator built before that
-refuses a wire written after it until it is built again.
+**Nothing here is promised yet.** A wire starts with the digest of the schema it
+is written to, and a reader refuses any other. A published facade's lock may gain
+an accessor, and if it answers with more than a range the schema is then another
+one, so a generator built before that refuses a wire written after it until it is
+built again.
 
 ## Values
 
@@ -42,8 +43,10 @@ line for each variant. What follows `--` is a comment. Every schema has these:
 
 - `Language` has a variant for each version of F# the facade is of. A version's tag
   is the same in every schema.
-- `File` is the whole wire. Its `nodes` are every node of the tree, each after
-  every node it refers to. The last is the root, an `&ParsedInput`.
+- `File` is the whole wire. Its `nodes` are every node of the tree, once each, after
+  every node it refers to. The last is the root, a node of `&ParsedInput`'s types. A
+  reader need not refuse a node written twice, or one that the root does not lead
+  to.
 - `Node` is a union with a variant for each of the facade's node types, whose
   fields are the type's accessors, by their names.
 - `&T`, for a node type `T`, is a reference to a node of that type.
