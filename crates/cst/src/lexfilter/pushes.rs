@@ -278,7 +278,7 @@ impl<'a> Filter<'a> {
                 },
             );
             self.last_real_end = tt.span.end;
-            return Step::Restart;
+            return Step::Swallow;
         }
 
         // TYPE → push CtxtTypeDefns and swallow the token.
@@ -299,7 +299,7 @@ impl<'a> Filter<'a> {
                 },
             );
             self.last_real_end = tt.span.end;
-            return Step::Restart;
+            return Step::Swallow;
         }
         Step::Pass(tt)
     }

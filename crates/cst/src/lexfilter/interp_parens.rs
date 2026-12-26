@@ -219,10 +219,13 @@ impl<'a> Filter<'a> {
                     };
                     self.delay_token(dummy);
                 }
+            } else {
+                // One that closes nothing is an ordinary token to FCS.
+                self.push_vanilla(&tt);
             }
             if swallowed {
                 self.last_real_end = tt.span.end;
-                return Step::Restart;
+                return Step::Swallow;
             } else {
                 return Step::Emit(tt);
             }
@@ -264,17 +267,26 @@ impl<'a> Filter<'a> {
         // allowed heads). Without this, the next arm's `->` would open
         // a duplicate OneSided SeqBlock and EOF would emit an extra
         // ORIGHT_BLOCK_END.
-        if tt.token.is_real() && matches!(self.head(), Some(Context::SeqBlock { .. })) {
-            let is_long_ident_equals = self.is_long_ident_equals(tt.token);
-            self.push_ctxt(
-                tt.span,
-                Context::Vanilla {
-                    pos: tt.start,
-                    is_long_ident_equals,
-                },
-            );
+        if tt.token.is_real() && self.push_vanilla(&tt) {
             return Step::Emit(tt);
         }
         Step::Pass(tt)
+    }
+
+    /// Push the CtxtVanilla an ordinary token `tt` opens directly under a
+    /// CtxtSeqBlock. Returns whether it did.
+    fn push_vanilla(&mut self, tt: &TokenTup) -> bool {
+        if !matches!(self.head(), Some(Context::SeqBlock { .. })) {
+            return false;
+        }
+        let is_long_ident_equals = self.is_long_ident_equals(tt.token);
+        self.push_ctxt(
+            tt.span,
+            Context::Vanilla {
+                pos: tt.start,
+                is_long_ident_equals,
+            },
+        );
+        true
     }
 }
