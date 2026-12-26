@@ -189,6 +189,10 @@ struct Tally {
     divergences: Vec<Site>,
     alt_binders: Vec<Site>,
     oracle_omissions: Vec<Site>,
+    /// Targets answered with an empty list though asked with the
+    /// declaration: a request that is wrong, but returned no location, so
+    /// not among the locations the rates count.
+    empty_answers: Vec<Site>,
 }
 
 impl Tally {
@@ -434,8 +438,15 @@ fn compare_file(file: &FileCensus, ordinal: usize, tally: &mut Tally) {
                 break;
             }
         };
+        // Asked with the declaration, a list holds the target's own range:
+        // the handler refuses where it has none, so an empty list is wrong.
         if locations.is_empty() {
-            tally.declined_targets += 1;
+            tally.empty_answers.push(Site {
+                path: path.clone(),
+                target: target.key.clone(),
+                result: (0, 0),
+                occupants: vec![("an empty list with the declaration".to_string(), None)],
+            });
             continue;
         }
         tally.answered_targets += 1;
@@ -598,6 +609,7 @@ fn write_report(
     write_sites(out, "divergences.txt", &tally.divergences);
     write_sites(out, "alternate_binders.txt", &tally.alt_binders);
     write_sites(out, "oracle_omissions.txt", &tally.oracle_omissions);
+    write_sites(out, "empty_answers.txt", &tally.empty_answers);
     std::fs::write(
         out.join("summary.json"),
         summary_json(tally, discovered_files, sampled_files, stride, limit),
@@ -700,6 +712,10 @@ fn every_reported_corpus_reference_is_the_cursor_symbol_according_to_fcs() {
         "unobserved ranges in FCS-erroring files",
         &tally.oracle_omissions,
     );
+    print_sites(
+        "empty lists asked with the declaration",
+        &tally.empty_answers,
+    );
     let out = output_dir();
     write_report(
         &out,
@@ -771,6 +787,12 @@ fn every_reported_corpus_reference_is_the_cursor_symbol_according_to_fcs() {
         tally.alt_binders.len() <= MAX_ALT_BINDERS,
         "{} same-name alternate binders exceed the ceiling {MAX_ALT_BINDERS}",
         tally.alt_binders.len(),
+    );
+    assert!(
+        tally.empty_answers.is_empty(),
+        "{} targets were answered with an empty list asked with the declaration; inspect the \
+         printed sites",
+        tally.empty_answers.len(),
     );
     assert_eq!(
         tally.handler_panics, MAX_HANDLER_PANICS,
@@ -861,6 +883,8 @@ fn summary_json_contract_is_versioned_and_preserves_denominators() {
         divergences: vec![site()],
         alt_binders: vec![site()],
         oracle_omissions: vec![site()],
+        // A request, not a location: no denominator counts it.
+        empty_answers: vec![site()],
     };
 
     let value: serde_json::Value =
