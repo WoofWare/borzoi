@@ -1,3 +1,100 @@
+# Report: #1189d, narrowed (for round 4)
+
+- **Commit:** `7ba2e20` on `claude/disable-transitive-references-1189d`, one commit on `origin/main` `8b90ee6`, with both credit lines. It was rebuilt from `main`, not cut down from `143127a`: `compile_edge_kind` is `main`'s, byte for byte.
+- **The claim:** when the entry's `DisableTransitiveProjectReferences` is literally `true`, a plain F# reference that `main` follows exactly and in full contributes exactly its own output. Any other reference `main` follows in full, with the setting on or not known to be off, is declined. Known off is unset, empty or a literal `false`.
+- **`main` keeps a Nerdbank-shaped project complete.** I checked this first, as you asked. On `main`, nothing in `crates/lsp`'s reference path reads `writes_property_at_build_time`; only `sdk_language.rs` does, for `LangVersion`. Test 3 below passes with the policy forced off, which is `main`'s behaviour.
+
+## The design review's fault, shown
+
+With `names_property_at_build_time` swapped back to `writes_property_at_build_time` (round 3's choice), test 3 fails. The setting is absent, and the App only has a target writing `PropertyName="%(X.Identity)"`, as Nerdbank.GitVersioning's do. We lose `Deep`: "msbuild-only (we under-resolve): Deep …", ours 169 references against MSBuild's 170. The entry is marked incomplete.
+
+## The shape
+
+- `workspace::under_transitive_policy(main, policy, fsharp)`, applied after `compile_edge_kind` to an entry edge:
+  - `main`'s edge isn't `Full`, or the setting is known off: unchanged;
+  - `Full`, on, F#: `OutputOnly`, with `main`'s exactness;
+  - `Full`, on, C#: no edge, inexact;
+  - `Full`, unknown: as for on, but inexact.
+- `ProjectEvaluation::transitive_policy` reads the setting:
+  - `Unset`, `""` or `"false"`: off;
+  - `"true"`: on;
+  - any other value, an untrusted read, or a target outside the SDK that *names* the property (`names_property_at_build_time`, on `foreign_definitions` and `workload_definitions`): unknown.
+  - Its documentation says a computed name that happens to produce it stays wrong, as on `main`, and points to the `sdk_language` note.
+- `ProjectEvaluation::contributions(is_entry)` gives each kept reference with its final contribution, reading the policy once. `edges_of` (compile closure) and `inexact_references` both read it, so they can't disagree.
+- **The report.** A reference in doubt by its own metadata still gets `main`'s line from `render_inexact_reference`, which is unchanged. A reference in doubt only through the policy is told in one line for the project: "the project's DisableTransitiveProjectReferences: borzoi cannot say what the build references through its references under it".
+
+**Deleted, compared with `143127a`:**
+- `EdgeOwner` and its policy worlds, and `contribution_under`;
+- every change to `render_inexact_reference`;
+- the read counter and its test;
+- the 24,192-shape policy property;
+- every change to the grid (the policy dimension, `row_shows`, the design-time placements and pins). #2170 has the design-time gap.
+
+## Size
+
+| | Files | Lines added | Lines removed |
+|---|---|---|---|
+| `143127a` (round 3) | 4 | 901 | 102 |
+| `7ba2e20` (now) | 3 | 319 | 16 |
+
+About a third. Of the 319, about 160 are the four real-build tests and their helper, and 40 the table.
+
+## What a project loses compared with round 3
+
+1. **Any spelling of `true` but `true`.** Round 3 read the setting as MSBuild does: `True`, `TRUE`, `on` and `yes` were disabled, exactly. Now they are unknown. An F# reference keeps only its output, but inexactly, so the env is marked incomplete and the project loses its assembly answers. Likewise `False`, `off` and `no`: round 3 read them as off, exactly; now they are unknown too, so even a project that turns the flow on by one of those spellings is incomplete.
+2. **A target writing the property under a computed name** isn't seen any more. Round 3 took that as unknown (the fault above, the other way). Such a project's answer is now wrong where the write produces the name and runs, as it is on `main`.
+3. **The per-reference wording.** Round 3 named the policy beside each reference's own settings; now it is one line for the project.
+
+What it gets back: a project with a package whose targets write computed names (59 of the user's project files with Nerdbank.GitVersioning) keeps its reference set complete. And no answer is exact under the policy that isn't exact without it, by construction rather than by a guard.
+
+## Tests
+
+- Real builds (`reference_set_msbuild_diff.rs`, helper `transitive_policy_case`):
+  1. `a_disabled_transitive_policy_keeps_an_fsharp_references_output_alone`: the setting `true`, F# Lib. The sets match, `Lib` is in and `Deep` isn't, and `references_incomplete` is false.
+  2. `a_disabled_transitive_policy_follows_no_csharp_reference`: C# Lib. MSBuild has `Lib` and not `Deep`; we have neither and fabricate nothing; the entry is incomplete.
+  3. `a_computed_target_write_leaves_the_transitive_policy_off`: the setting absent, and a target writing `PropertyName="%(X.Identity)"` (never run). The sets match, `Deep` is in, and the entry is complete.
+  4. `a_target_naming_the_transitive_policy_leaves_it_unknown`: a target that names the property (never run, so MSBuild has `Deep`). We follow `Lib` only, fabricate nothing, and the entry is incomplete.
+- The table: `the_transitive_policy_takes_only_what_flows`, 36 rows: edge (none, `OutputOnly`, `Full`) × exact × setting (off, on, unknown) × language. The expected values are written out in the test, not derived from the function.
+
+## Mutations
+
+| Mutation | Caught by |
+|---|---|
+| `writes_property_at_build_time` for `names_…` | test 3 (`Deep` lost) |
+| The policy always off (`main`'s behaviour) | tests 1, 2 and 4; test 3 passes, which is the check that `main` keeps that project complete |
+| No `edge != Full` guard | the table |
+| No known-off guard | the table |
+| F# on gives `Full` | the table |
+| F# on is always exact | the table |
+| C# on gives `OutputOnly` | the table |
+| Unknown keeps the exactness | the table |
+
+## Commands run
+
+All under `nix develop`, tests under `setpriv --bounding-set=-dac_override,-dac_read_search`.
+
+1. Wrote the change in a worktree from `origin/main` while 1049's gate ran, then `git reset --hard origin/main` (`d9c46e2`) on the branch and applied it: clean.
+2. `cargo test -p borzoi --lib -- the_transitive_policy_takes_only_what_flows project_deferral`: 46 passed.
+3. `cargo test -p borzoi --test all -- reference_set_msbuild_diff::a_disabled_transitive reference_set_msbuild_diff::a_computed_target reference_set_msbuild_diff::a_target_naming`: 4 passed (14 s).
+4. The mutations above, each reverted.
+5. The gate on `c2b0278` (on `d9c46e2`):
+   - `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi`: clean.
+   - `cargo test -p borzoi`: 1188 unit (2 ignored) and 779 integration (29 ignored) tests passed.
+   - `bash tools/ci/corpus-sweeps.sh lsp`: every step passed.
+6. Rebased onto `8b90ee6`, which changes only `crates/corpus-diff` (which depends on the lsp, not the other way). Workspace clippy on `7ba2e20`: clean. The tests were not rerun.
+
+## Not checked
+
+- The full edge grid (ignored): it is `main`'s again, and the policy no longer touches it.
+- The `msbuild` suites: this change touches only `crates/lsp`.
+- The whole-project gate.
+
+## For the reviewer
+
+- Loss 1 is the biggest. A case-insensitive `true`/`false` would get most of it back without opening the computed-name hole. I kept "literally", as you specified.
+
+---
+
 # Report: #1189d, round 3 (second review's two points)
 
 - **Commit:** `143127a` on `claude/disable-transitive-references-1189d`, one commit on `origin/main` `55629dd`. It started from your `1b377cf2f` (the round-2 review's head) and keeps its two credit lines. Rebased with `git rebase --onto origin/main ffdd24c01` (1189c merged as `82c260c`), then onto `55629dd`. Both rebases were clean.
