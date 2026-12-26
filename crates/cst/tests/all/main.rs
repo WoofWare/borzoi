@@ -53,6 +53,7 @@ mod parser_depth_limit;
 mod parser_diff_accessor_rules;
 mod parser_diff_active_pattern_expr;
 mod parser_diff_active_patterns;
+mod parser_diff_after_file_block_grid;
 mod parser_diff_anon_recd;
 mod parser_diff_app_nesting;
 mod parser_diff_arg_name_generator;

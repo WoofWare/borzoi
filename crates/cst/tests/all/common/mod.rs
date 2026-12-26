@@ -1789,6 +1789,14 @@ pub fn assert_sig_asts_match(source: &str) {
     );
 }
 
+/// Signature-file counterpart of [`assert_parse_verdicts_match`].
+pub fn assert_sig_parse_verdicts_match(source: &str) -> bool {
+    let mut tmp = NamedTempFile::with_suffix(".fsi").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let json = fcs_ast_batch(tmp.path());
+    assert_verdicts_match_on(source, &json, &parse_sig(source))
+}
+
 /// Signature-file counterpart of [`assert_asts_match_allow_errors`] — for `.fsi`
 /// inputs FCS treats as a parse error yet still emits an AST for (e.g. the
 /// FS0222 decls-before-namespace recovery). Both sides must error and project
