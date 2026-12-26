@@ -3261,7 +3261,8 @@ pub enum DeclineCause {
     /// trustworthy exact-arity leaf the surface's generic may be what it binds.
     ManifestSurfaceArityFallback,
     /// The winning reading's leaf is an **authoritative** module, which can
-    /// never be a type — FCS errors on the annotation and reports no use.
+    /// never be a type — FCS errors on the annotation and reports no use — or
+    /// the class a union case compiles to, which F# does not see either.
     AuthoritativeModuleLeaf,
     /// No reading matched at the written arity, but the name has an occupant at
     /// another one, which FCS binds (with an arity error) rather than treating
