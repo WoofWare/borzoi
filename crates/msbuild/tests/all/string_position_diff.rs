@@ -222,7 +222,7 @@ impl Grader {
         };
         self.committed += 1;
         for (which, oracle) in &mut self.oracles {
-            let theirs = oracle.expand(&body, &props);
+            let theirs = oracle.expand_held(&body, &props);
             if theirs.as_deref() != Some(committed.as_str()) {
                 self.violations.push(format!(
                     "{call} of {text:?}: we commit {committed:?}, MSBuild ({which}) gives {theirs:?}"

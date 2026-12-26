@@ -26,25 +26,12 @@ use borzoi_msbuild::test_support::{Issue, Outcome, PropertyMap, evaluate, substi
 use borzoi_oracle_harness::hostile::{Dimension, coverage, value};
 use common::{Oracle, SplitMix64};
 
-/// The hostile values the sweep does not draw, for the reasons
-/// `version_to_string_diff` gives (#1227).
-const EXCLUDED: &[(Dimension, &str)] = &[
-    (
-        Dimension::OverwrittenLater,
-        "the sweep expands one expression against a property table, where no later write puts \
+/// The hostile values the sweep does not draw.
+const EXCLUDED: &[(Dimension, &str)] = &[(
+    Dimension::OverwrittenLater,
+    "the sweep expands one expression against a property table, where no later write puts \
          a value back",
-    ),
-    (
-        Dimension::SelfSetProperty,
-        "each value holds a `$(…)`, which the oracle's property body expands and the walk's \
-         property table holds as text, so the two sides would grade different inputs (#1227)",
-    ),
-    (
-        Dimension::ReadsTheBuild,
-        "each value holds a `$(…)`, which the oracle's property body expands and the walk's \
-         property table holds as text, so the two sides would grade different inputs (#1227)",
-    ),
-];
+)];
 
 /// The condition the coverage packages write, over `V` and `W`.
 const COVERAGE_CONDITION: &str =
@@ -189,7 +176,7 @@ fn grade(
     let Some(committed) = committed else {
         return "decline";
     };
-    let theirs = oracle.expand(expression, props);
+    let theirs = oracle.expand_held(expression, props);
     if theirs.as_deref() != Some(committed.as_str()) {
         violations.push(format!(
             "{expression} under {props:?}: we commit {committed:?}, MSBuild gives {theirs:?}"

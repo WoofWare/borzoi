@@ -304,6 +304,26 @@ pub fn sdk_major(sdk_dir: &Path) -> u32 {
         .unwrap_or_else(|| panic!("{} is not named by a version", sdk_dir.display()))
 }
 
+/// `text` as element text MSBuild reads back as `text`, as the oracle's
+/// `escapeText` writes it: the five XML specials as entities, and a carriage
+/// return as a character reference, which a reader keeps (a raw CRLF it would
+/// fold).
+fn escape_element_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            '\r' => out.push_str("&#13;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 impl Oracle {
     pub fn spawn() -> Oracle {
         Oracle::spawn_with(Vec::new())
@@ -578,6 +598,12 @@ impl Oracle {
     /// (`Some("")` when it reduces to empty); `None` means MSBuild threw
     /// evaluating it (a property function that fails — an unparseable version,
     /// an out-of-range indexer, an unknown member).
+    ///
+    /// Each of `props` is written as a document writes it: a property body,
+    /// which MSBuild evaluates before `value` reads it, so a `$(…)` in one is
+    /// expanded, and on Unix a value that looks like a path is adjusted
+    /// (`.\a` reads `./a`). To hand MSBuild the value a [`PropertyMap`]
+    /// holds, use [`Self::expand_held`].
     pub fn expand(&mut self, value: &str, props: &[(String, String)]) -> Option<String> {
         let properties: serde_json::Map<String, serde_json::Value> = props
             .iter()
@@ -598,6 +624,34 @@ impl Oracle {
         } else {
             None
         }
+    }
+
+    /// [`Self::expand`], with each of `props` handed to MSBuild as a value it
+    /// already holds, which is what a [`PropertyMap`] holds: each is a global
+    /// property of the evaluation, in the escaped domain as a `-p:` value is,
+    /// and never a body. So MSBuild evaluates nothing in it and adjusts no
+    /// path in it before `value` reads it: a `$(…)` is text, a value of XML
+    /// whitespace is itself, and `.\$(X)` keeps its `\`. `value` itself is a
+    /// property body, `_ExpandResult`, as the `expand` op writes it, in the
+    /// evaluation the `expand` op makes (the editable `Project`, at no path).
+    pub fn expand_held(&mut self, value: &str, props: &[(String, String)]) -> Option<String> {
+        const RESULT: &str = "_ExpandResult";
+        assert!(
+            !props
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(RESULT)),
+            "{RESULT} is the answer's own name"
+        );
+        let xml = format!(
+            "<Project><PropertyGroup><{RESULT}>{}</{RESULT}></PropertyGroup></Project>",
+            escape_element_text(value)
+        );
+        let mut values = self.project_design_time(&xml, &[RESULT.to_owned()], None, props)?;
+        Some(
+            values
+                .remove(RESULT)
+                .expect("the oracle reads back every name asked"),
+        )
     }
 
     /// Evaluate a *whole project document* — `xml` verbatim, the same bytes our
@@ -1302,13 +1356,18 @@ pub fn check_expand_certain_implies_exact(
             props
                 .iter()
                 .any(|(name, _)| name.eq_ignore_ascii_case(read))
-                || oracle.expand(&format!("|$({read})|"), props).as_deref() == Some("||")
+                || oracle
+                    .expand_held(&format!("|$({read})|"), props)
+                    .as_deref()
+                    == Some("||")
         });
         if !on_props {
             continue;
         }
         assert!(
-            oracle.expand(&format!("|{expression}|"), props).is_none(),
+            oracle
+                .expand_held(&format!("|{expression}|"), props)
+                .is_none(),
             "expand certain-implies-exact violated: we classify {expression:?} with props \
              {props:?} as one MSBuild throws on ({issues:?}), and MSBuild expands it"
         );
@@ -1320,7 +1379,7 @@ pub fn check_expand_certain_implies_exact(
     if !issues.is_empty() {
         return ExpandVerdict::Partial;
     }
-    match oracle.expand(&format!("|{value}|"), props) {
+    match oracle.expand_held(&format!("|{value}|"), props) {
         Some(theirs) => {
             let theirs = theirs
                 .strip_prefix('|')
