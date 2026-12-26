@@ -818,6 +818,11 @@ enum Step {
     Pass(TokenTup),
     /// Rule consumed or delayed the token; restart the dispatch loop.
     Restart,
+    /// Rule took a token that FCS returns, but not to its parser under its own
+    /// name (a `)` or `}`, which its outer wrapper hides, or a `type` or `module`,
+    /// which becomes faux tokens): FCS's next fetch is a new one, with the block
+    /// rule on.
+    Swallow,
     /// Rule produced a token to emit from `hw_token_fetch`.
     Emit(TokenTup),
 }
@@ -3121,6 +3126,10 @@ impl<'a> Filter<'a> {
                     match $call {
                         Step::Pass(t) => t,
                         Step::Restart => continue,
+                        Step::Swallow => {
+                            use_block_rule = true;
+                            continue;
+                        }
                         Step::Emit(t) => return Some(t),
                     }
                 };
