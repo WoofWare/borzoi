@@ -20,6 +20,7 @@
 //! read as one, which can only make the set answer "something may be there"
 //! more often.
 
+use super::AssemblyId;
 use crate::hash::{HashMap, HashSet};
 
 use borzoi_assembly::{Entity, EntityKind, ExistenceIndex, PickleLayer, PickledEntityKind};
@@ -91,6 +92,96 @@ struct ExtensionSite {
     /// `Some(true)` for an instance extension, `Some(false)` for a static
     /// one, `None` when either.
     instance: Option<bool>,
+    /// The assembly and `MethodDef` tokens of the methods this site names,
+    /// where the `TypeDef` layer read them and the assembly has an id: what
+    /// tells a member of the owner itself apart from a namesake
+    /// ([`ExtensionOwner`]).
+    declared: Option<(AssemblyId, Vec<u32>)>,
+}
+
+/// The type a type-qualified call is made on, by handle: its assembly and
+/// the `MethodDef` tokens physically declared on it. An extension site is
+/// one of the type's own members only when it is in that assembly and every
+/// method it names is one of those tokens. A path cannot say so, since a
+/// module and a type can share one once `Module` suffixes and generic
+/// arities are dropped.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ExtensionOwner<'a> {
+    pub(crate) assembly: AssemblyId,
+    pub(crate) method_tokens: &'a [u32],
+}
+
+/// The containers a type-qualified call may draw a static extension from,
+/// each once, in the existence index's spelling, with what the index can
+/// say about them as a whole. Built once from the env's implicit opens and
+/// assembly-level auto-opens, then extended by each namespace and `open` the
+/// walk adds ([`Self::absorb`]): a path already held costs one lookup, so a
+/// file's calls and its repeated `open`s cost what they add, not what came
+/// before them.
+#[derive(Debug, Default)]
+pub(crate) struct StaticExtensionScope {
+    /// Every path absorbed, as written.
+    seen: HashSet<Vec<String>>,
+    /// The paths absorbed through [`Self::absorb_in_scope`], as written, for
+    /// the entity tree's own reading of extensions.
+    in_scope: Vec<Vec<String>>,
+    /// Every path absorbed, canonical, each once.
+    containers: Vec<Vec<String>>,
+    canonical: HashSet<Vec<String>>,
+    /// Some container lends extensions through an abbreviation
+    /// ([`ExistenceSet::lends_extensions_through_an_abbreviation`]).
+    lends_through_an_abbreviation: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many paths [`StaticExtensionScope`]s on this thread have
+    /// canonicalised: what a test holds the scope's cost to.
+    pub(crate) static SCOPE_PATHS_CANONICALISED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+impl StaticExtensionScope {
+    /// Add `path`, a container of the env's (an implicit open, an
+    /// assembly-level auto-open), unless it is already held.
+    pub(crate) fn absorb(&mut self, existence: &ExistenceSet, path: &[String]) {
+        if self.seen.contains(path) {
+            return;
+        }
+        self.seen.insert(path.to_vec());
+        #[cfg(test)]
+        SCOPE_PATHS_CANONICALISED.with(|n| n.set(n.get() + 1));
+        self.lends_through_an_abbreviation |=
+            existence.lends_extensions_through_an_abbreviation(path);
+        let canonical = canonical_path(path);
+        if self.canonical.insert(canonical.clone()) {
+            self.containers.push(canonical);
+        }
+    }
+
+    /// Add `path`, a namespace or `open` the walk has in scope, unless it is
+    /// already held.
+    pub(crate) fn absorb_in_scope(&mut self, existence: &ExistenceSet, path: &[String]) {
+        if !self.seen.contains(path) {
+            self.in_scope.push(path.to_vec());
+        }
+        self.absorb(existence, path);
+    }
+
+    /// The paths [`Self::absorb_in_scope`] added, as written.
+    pub(crate) fn in_scope(&self) -> &[Vec<String>] {
+        &self.in_scope
+    }
+}
+
+impl ExtensionOwner<'_> {
+    fn declares(&self, site: &ExtensionSite) -> bool {
+        site.declared.as_ref().is_some_and(|(assembly, tokens)| {
+            *assembly == self.assembly
+                && !tokens.is_empty()
+                && tokens.iter().all(|t| self.method_tokens.contains(t))
+        })
+    }
 }
 
 /// The accessor spellings an F# property or event compiles to.
@@ -111,9 +202,14 @@ fn canonical_path(path: &[String]) -> Vec<String> {
 
 impl ExistenceSet {
     /// Add one assembly's contribution.
-    pub(crate) fn add(&mut self, input: &ExistenceInput, roots: &[Entity]) {
+    pub(crate) fn add(
+        &mut self,
+        input: &ExistenceInput,
+        roots: &[Entity],
+        assembly: Option<AssemblyId>,
+    ) {
         match input {
-            ExistenceInput::Read(index) => self.add_index(index),
+            ExistenceInput::Read(index) => self.add_index(index, assembly),
             ExistenceInput::Unread => self.unknowable = true,
             ExistenceInput::Synthetic => {
                 self.synthetic = true;
@@ -159,7 +255,7 @@ impl ExistenceSet {
         }
     }
 
-    fn add_index(&mut self, index: &ExistenceIndex) {
+    fn add_index(&mut self, index: &ExistenceIndex, assembly: Option<AssemblyId>) {
         for row in &index.extensions {
             let namespace = canonical_path(&row.namespace);
             let mut container = namespace.clone();
@@ -172,6 +268,7 @@ impl ExistenceSet {
                         namespace: namespace.clone(),
                         container: container.clone(),
                         instance: row.instance,
+                        declared: assembly.map(|id| (id, row.method_tokens.clone())),
                     });
             }
         }
@@ -344,6 +441,32 @@ impl ExistenceSet {
         })
     }
 
+    /// [`Self::extension_named`] over a [`StaticExtensionScope`], whose
+    /// containers are already canonical and each held once, for a static.
+    pub(crate) fn static_extension_beside_in(
+        &self,
+        scope: &StaticExtensionScope,
+        name: &str,
+        owner: Option<ExtensionOwner<'_>>,
+    ) -> bool {
+        if self.unknowable || scope.lends_through_an_abbreviation {
+            return true;
+        }
+        let sites: Vec<&ExtensionSite> = self
+            .sites(name, true)
+            .into_iter()
+            .filter(|site| !owner.is_some_and(|owner| owner.declares(site)))
+            .collect();
+        !sites.is_empty()
+            && scope.containers.iter().any(|container| {
+                sites.iter().any(|site| {
+                    site.namespace == *container
+                        || (container.len() > site.namespace.len()
+                            && site.container.starts_with(container))
+                })
+            })
+    }
+
     /// The declarations of every member that may be an extension of `name`
     /// (`is_static`: for a type-qualified call), read in each accessor
     /// spelling and without one.
@@ -371,10 +494,24 @@ impl ExistenceSet {
     /// `[<Extension>]` or `[<AutoOpen>]` (whose target the index does not
     /// record), may hold every name.
     pub(crate) fn extension_named_anywhere(&self, name: &str, is_static: bool) -> bool {
+        self.extension_named_anywhere_beside(name, is_static, None)
+    }
+
+    /// [`Self::extension_named_anywhere`], not counting a member of
+    /// `owner` itself ([`ExtensionOwner`]).
+    pub(crate) fn extension_named_anywhere_beside(
+        &self,
+        name: &str,
+        is_static: bool,
+        owner: Option<ExtensionOwner<'_>>,
+    ) -> bool {
         self.unknowable
             || self.synthetic
             || !self.abbreviation_lenders.is_empty()
-            || !self.sites(name, is_static).is_empty()
+            || self
+                .sites(name, is_static)
+                .into_iter()
+                .any(|site| !owner.is_some_and(|owner| owner.declares(site)))
     }
 
     /// Whether the container at `namespace` (a namespace, or a module's path)
@@ -449,7 +586,7 @@ mod tests {
             extensions: Vec::new(),
         };
         let mut set = ExistenceSet::default();
-        set.add(&ExistenceInput::Read(index), &[]);
+        set.add(&ExistenceInput::Read(index), &[], None);
         set
     }
 
@@ -506,7 +643,7 @@ mod tests {
         top.source_name = Some("M".to_string());
         top.nested_types = vec![inner];
         let mut set = ExistenceSet::default();
-        set.add(&ExistenceInput::Synthetic, &[top]);
+        set.add(&ExistenceInput::Synthetic, &[top], None);
         assert!(set.lends_extensions_through_an_abbreviation(&segs("N")));
         assert!(set.lends_extensions_through_an_abbreviation(&segs("N.M")));
         assert!(!set.lends_extensions_through_an_abbreviation(&[]));
@@ -519,7 +656,7 @@ mod tests {
     #[test]
     fn an_unread_assembly_holds_anything() {
         let mut set = set(false);
-        set.add(&ExistenceInput::Unread, &[]);
+        set.add(&ExistenceInput::Unread, &[], None);
         assert!(!set.holds_nothing_at(&segs("C")));
         assert!(!set.names_namespaces_only(&segs("A.N")));
         assert!(set.lends_a_short_name_under(&segs("A"), "Anything"));

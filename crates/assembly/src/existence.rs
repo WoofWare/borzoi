@@ -87,6 +87,11 @@ pub struct ExtensionRow {
     /// one, `None` for a C#-style one (a static method a call reaches as an
     /// instance one) and for every `TypeDef` row.
     pub instance: Option<bool>,
+    /// In the `TypeDef` layer, the `MethodDef` token of each marked method the
+    /// row names: which row declares it, by handle rather than by any name,
+    /// since a module and a type can share a path once suffixes and arities
+    /// are dropped. Empty in the pickle layer.
+    pub method_tokens: Vec<u32>,
 }
 
 /// The pickle layer of an [`ExistenceIndex`].
@@ -200,15 +205,15 @@ pub(crate) fn il_extension_rows(image: &Image, rows: &[IlTypeRow]) -> Vec<Extens
     for (td, row) in image.type_defs.iter().zip(rows) {
         let mut enclosing = row.enclosing.clone();
         enclosing.push(row.name.clone());
-        let mut names: Vec<String> = Vec::new();
+        let mut names: Vec<(String, u32)> = Vec::new();
         for method in &td.methods {
             if marked_extension(image, &method.attributes) {
-                names.push(method.name.clone());
+                names.push((method.name.clone(), method.token));
             }
         }
         let accessor = |id: &Option<crate::reader::MethodId>| {
             id.and_then(|crate::reader::MethodId(i)| td.methods.get(i as usize))
-                .map(|m| m.name.clone())
+                .map(|m| (m.name.clone(), m.token))
         };
         for property in &td.properties {
             if marked_extension(image, &property.attributes) {
@@ -230,13 +235,14 @@ pub(crate) fn il_extension_rows(image: &Image, rows: &[IlTypeRow]) -> Vec<Extens
                 );
             }
         }
-        for name in names {
+        for (name, token) in names {
             out.push(ExtensionRow {
                 layer: IndexLayer::TypeDef,
                 namespace: row.namespace.clone(),
                 enclosing: enclosing.clone(),
                 names: vec![name],
                 instance: None,
+                method_tokens: vec![token],
             });
         }
     }
@@ -548,6 +554,7 @@ pub fn pickled_rows(
                 } else {
                     None
                 },
+                method_tokens: Vec::new(),
             });
         }
     }

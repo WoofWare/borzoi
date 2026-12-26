@@ -455,6 +455,46 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "tiered open type / C#-style extension static hidden by the higher tier",
         "curried-vs-tupled is invisible in an F# assembly's IL signature",
     ),
+    (
+        "type-qualified / C#-style extension static",
+        "the matrix env includes the autoopen fixture, whose extension index cannot be read, so \
+         its extension surface is unknowable: an extension of any name may be in scope beside a \
+         type's own static and join FCS's lookup of it, so the static path declines (#2114). \
+         Availability, not correctness: the same cell resolves in an env whose extension \
+         index is readable",
+    ),
+    (
+        "type-qualified / plain static",
+        "the matrix env includes the autoopen fixture, whose extension index cannot be read, so \
+         its extension surface is unknowable: an extension of any name may be in scope beside a \
+         type's own static and join FCS's lookup of it, so the static path declines (#2114). \
+         Availability, not correctness: the same cell resolves in an env whose extension \
+         index is readable",
+    ),
+    (
+        "type-qualified / Roslyn extension method",
+        "the matrix env includes the autoopen fixture, whose extension index cannot be read, so \
+         its extension surface is unknowable: an extension of any name may be in scope beside a \
+         type's own static and join FCS's lookup of it, so the static path declines (#2114). \
+         Availability, not correctness: the same cell resolves in an env whose extension \
+         index is readable",
+    ),
+    (
+        "tiered type-qualified / C#-style extension static",
+        "the matrix env includes the autoopen fixture, whose extension index cannot be read, so \
+         its extension surface is unknowable: an extension of any name may be in scope beside a \
+         type's own static and join FCS's lookup of it, so the static path declines (#2114). \
+         Availability, not correctness: the same cell resolves in an env whose extension \
+         index is readable",
+    ),
+    (
+        "tiered type-qualified / plain static",
+        "the matrix env includes the autoopen fixture, whose extension index cannot be read, so \
+         its extension surface is unknowable: an extension of any name may be in scope beside a \
+         type's own static and join FCS's lookup of it, so the static path declines (#2114). \
+         Availability, not correctness: the same cell resolves in an env whose extension \
+         index is readable",
+    ),
 ];
 
 /// The snippet for one cell, and the byte span of its probe within it.

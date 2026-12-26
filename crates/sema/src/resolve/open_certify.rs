@@ -184,7 +184,7 @@ mod tests {
             extensions: Vec::new(),
         };
         let mut set = ExistenceSet::default();
-        set.add(&ExistenceInput::Read(index), &[]);
+        set.add(&ExistenceInput::Read(index), &[], None);
         for base in auto_open_bases {
             set.add_auto_open_base(base.clone());
         }

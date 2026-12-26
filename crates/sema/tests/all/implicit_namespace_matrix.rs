@@ -616,6 +616,14 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
          collision defers rather than binding either — the regression that shipped when \
          this channel collected only namespace surfaces and committed one",
     ),
+    (
+        "class-dotted / unique type static, expression",
+        "the matrix env includes the autoopen fixture, whose extension index cannot be read, so \
+         its extension surface is unknowable: an extension of any name may be in scope beside a \
+         type's own static and join FCS's lookup of it, so the static path declines (#2114). \
+         Availability, not correctness: the same cell resolves in an env whose extension \
+         index is readable",
+    ),
 ];
 
 #[test]
