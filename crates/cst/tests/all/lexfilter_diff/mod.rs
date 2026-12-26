@@ -16,6 +16,7 @@ mod block_end;
 mod closers;
 mod comments_strings;
 mod computation_expr;
+mod end_of_file;
 mod functions_exceptions;
 mod ident_adjacency;
 mod interface_head;

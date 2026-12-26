@@ -1307,13 +1307,19 @@ impl<'a> Filter<'a> {
         // runs to EOF). FCS's lexbuf reaches `source.len()`; stopping at the
         // last active token would put an EOF-anchored offside squiggle before
         // that region.
-        let pos = self.advance_cursor_to(self.source.len());
+        //
+        // It starts at its line's start, whatever is on the line, since FCS
+        // reads its start as `ColumnMinusOne` (LexFilter.fs:657); the offside
+        // check takes the last column off ([`Self::indent_respects_limit`]).
+        // So a last line with no line break after it holds nothing at EOF.
+        let end = self.advance_cursor_to(self.source.len());
+        let start = Pos { col: 0, ..end };
         self.lexbuf_range = self.source.len()..self.source.len();
         Some(TokenTup {
             token: TokenContent::Eof,
-            span: TokSpan::new(self.source.len()..self.source.len()),
-            start: pos,
-            end: pos,
+            span: TokSpan::new(self.byte_offset(start)..self.source.len()),
+            start,
+            end,
         })
     }
 
@@ -2163,9 +2169,9 @@ impl<'a> Filter<'a> {
             Some(&self.undentation_skip),
         );
         // FCS's `startPosOfTokenTup`: an EOF-anchored context's offside column is
-        // its column minus one (`ColumnMinusOne`). `ctxt.start_pos()` keeps
-        // the true position (for the message / virtual anchoring); the −1
-        // lives only here, in the comparison. Non-EOF anchors subtract 0.
+        // −1 (`ColumnMinusOne`). `ctxt.start_pos()` holds its line's column 0,
+        // a `Pos` having no −1, so the comparison alone takes one more off.
+        // Non-EOF anchors subtract 0.
         let c2 = ctxt.start_pos().col as i32 - i32::from(anchor_is_eof);
         if c2 >= limit.col { Ok(()) } else { Err(limit) }
     }
