@@ -1,0 +1,234 @@
+//! **Static overloads from a base class** (#2114): a type-qualified path
+//! `T.Tail` names the type's own static `Tail`, but F#'s lookup of `Tail` in
+//! `T` also reaches its bases' members of the name, and its overload
+//! resolution may pick one of them. (It reaches the static extensions of `T`
+//! in scope too, which this grid does not plant.)
+//!
+//! [`crate::common::static_overload_corpus`] plants a chain per cell — C# or
+//! F#, the other member one or two levels up, a method, property or field of
+//! the derived type beside a base's static or instance method (of another
+//! signature, of the same one, of none or of two arguments), property
+//! (plain or indexed) or field, at each accessibility; a level between that
+//! declares the name, of each kind, hiding the base's method or not; each
+//! combination of the type's own and the base's property accessors; and
+//! signatures that differ only in a unit of measure — and calls `Tail` from a
+//! top-level module and from a class deriving from the cell's type, with the
+//! derived method's argument and, where another method of the name takes
+//! another, with that one's, and reads and writes a property whose
+//! accessors vary.
+//!
+//! Each call is held to FCS, **certain-implies-exact**, on both surfaces the
+//! LSP answers a member from: the resolver's record over the whole path, and
+//! inference's member resolution at the member's name. Wherever either names
+//! a member, FCS must report that member's declaring type for the call; a
+//! commit at a call FCS rejects (an error on its line) claims nothing FCS
+//! contradicts. What each call answers is pinned in
+//! `tests/manifests/static_overload_grid.txt`, so a cell that starts or stops
+//! committing is a reviewed change. Every binder FCS declares in a probe
+//! must be one the walk knows (`unmodelled_binder_failures`), as on every
+//! FCS-graded grid.
+
+use std::collections::{BTreeSet, HashMap};
+
+use crate::common::corpus_manifest::{check_manifest, regenerate};
+use crate::common::static_overload_corpus::{self, Call, TAIL};
+use crate::common::{
+    ensure_fsharp_core_dll, ensure_static_overload_corpus_built, ensure_system_runtime_dll,
+    fixture_file, invoke_fcs_dump_with_refs, oracle_binders, parse_fcs_types_with_errors,
+    parse_fcs_uses, unmodelled_binder_failures,
+};
+use borzoi_assembly::Ecma335Assembly;
+use borzoi_cst::parser::parse;
+use borzoi_cst::syntax::{AstNode, ImplFile, TextRange};
+use borzoi_oracle_harness::manifest::Manifest;
+use borzoi_sema::{
+    AssemblyEnv, PrecedingTypes, ProjectItems, Resolution, SyntaxRecovery, infer_file, resolve_file,
+};
+
+/// The surfaces whose every answer must be FCS's. Inference's
+/// (`static_method_group`) is held to it here. The resolver's wrong answers
+/// on main (a type's own static committed where a base's member of the name
+/// may be picked) are pinned in the manifest, as `WRONG`, until the
+/// resolver's own change (#2114) holds it to FCS too.
+const GATED: &[&str] = &["infer"];
+
+fn span(start: usize, end: usize) -> TextRange {
+    TextRange::new(
+        u32::try_from(start).unwrap().into(),
+        u32::try_from(end).unwrap().into(),
+    )
+}
+
+/// The compiled name of the type a member is declared in, without its
+/// generic arity suffix.
+fn declaring(env: &AssemblyEnv, res: Option<Resolution>) -> Option<String> {
+    match res {
+        Some(Resolution::Member { parent, .. }) => Some(env.entity(parent).name.clone()),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_static_commits_only_where_fcs_binds_it() {
+    let (cs_dll, fs_dll) = ensure_static_overload_corpus_built();
+    let runtime = std::fs::read(ensure_system_runtime_dll()).expect("read System.Runtime.dll");
+    let core = std::fs::read(ensure_fsharp_core_dll()).expect("read FSharp.Core.dll");
+    let cs = std::fs::read(cs_dll).expect("read the C# fixture");
+    let fs = std::fs::read(fs_dll).expect("read the F# fixture");
+    let views = [
+        Ecma335Assembly::parse(&runtime).expect("parse System.Runtime.dll"),
+        Ecma335Assembly::parse(&core).expect("parse FSharp.Core.dll"),
+        Ecma335Assembly::parse(&cs).expect("parse the C# fixture"),
+        Ecma335Assembly::parse(&fs).expect("parse the F# fixture"),
+    ];
+    let env = AssemblyEnv::from_views(&views).expect("build the AssemblyEnv");
+    let cells = static_overload_corpus::corpus();
+
+    let mut entries: Vec<String> = Vec::new();
+    let mut wrong: Vec<String> = Vec::new();
+    let mut counts: HashMap<&'static str, usize> = HashMap::new();
+    let mut fcs_bound = 0usize;
+    let mut binder_failures: Vec<String> = Vec::new();
+    let mut errors_seen = 0usize;
+    {
+        let (src, calls) = static_overload_corpus::probe_source(&cells);
+        let parsed = parse(&src);
+        assert!(
+            parsed.errors.is_empty(),
+            "the static-overload probe must parse: {:?}",
+            parsed.errors
+        );
+        let recovery = SyntaxRecovery::of(&parsed);
+        let file = ImplFile::cast(parsed.root).expect("an impl file");
+        let resolved = resolve_file(&file, &ProjectItems::default(), &env, &recovery);
+        let inferred = infer_file(&file, &resolved, &env, &PrecedingTypes::default());
+
+        let path = fixture_file("static_overload", &src);
+        let refs = [cs_dll, fs_dll];
+        let uses = parse_fcs_uses(&invoke_fcs_dump_with_refs("uses", &path, &refs), &src);
+        // Every binder FCS declares in the probe is one the walk knows.
+        binder_failures.extend(unmodelled_binder_failures(
+            "static_overload probe",
+            &src,
+            &resolved,
+            &oracle_binders(&uses),
+        ));
+        let (_, errors) =
+            parse_fcs_types_with_errors(&invoke_fcs_dump_with_refs("types", &path, &refs), &src);
+        let error_lines: BTreeSet<u32> = errors.iter().map(|e| e.line).collect();
+        errors_seen += error_lines.len();
+
+        for call in &calls {
+            let Call {
+                path_start,
+                path_end,
+                line,
+                ..
+            } = *call;
+            // FCS reports the member over the whole path, named by its last
+            // segment.
+            let fcs: BTreeSet<String> = uses
+                .iter()
+                .filter(|u| {
+                    !u.is_from_definition
+                        && u.name == TAIL
+                        && u.end == path_end
+                        && u.start >= path_start
+                })
+                .filter_map(|u| {
+                    let (name, _) = u.declaring_path.as_ref()?.last()?;
+                    Some(match name.rsplit_once('`') {
+                        Some((head, arity)) if arity.parse::<usize>().is_ok() => head.to_string(),
+                        _ => name.clone(),
+                    })
+                })
+                .collect();
+            if !fcs.is_empty() {
+                fcs_bound += 1;
+            }
+            let ill_typed = error_lines.contains(&line);
+            let surfaces = [
+                (
+                    "resolve",
+                    declaring(&env, resolved.resolution_at(span(path_start, path_end))),
+                ),
+                (
+                    "infer",
+                    declaring(
+                        &env,
+                        inferred.member_resolution_at(span(path_end - TAIL.len(), path_end)),
+                    ),
+                ),
+            ];
+            let mut verdicts = Vec::new();
+            for (surface, ours) in surfaces {
+                let verdict = match &ours {
+                    None => "decline".to_string(),
+                    Some(d) if fcs.contains(d) => "commit".to_string(),
+                    Some(d) if fcs.is_empty() && ill_typed => format!("commit {d} (ill-typed)"),
+                    Some(d) => {
+                        if GATED.contains(&surface) {
+                            wrong.push(format!(
+                                "  {} [{surface}]: we name {d}, FCS {:?}{}",
+                                call.label(),
+                                fcs,
+                                if ill_typed { " (ill-typed)" } else { "" }
+                            ));
+                        }
+                        format!("WRONG {d}")
+                    }
+                };
+                *counts
+                    .entry(if ours.is_some() { "commit" } else { "decline" })
+                    .or_default() += 1;
+                verdicts.push(format!("{surface} {verdict}"));
+            }
+            let fcs_shown = if fcs.is_empty() {
+                "-".to_string()
+            } else {
+                fcs.iter().cloned().collect::<Vec<_>>().join("|")
+            };
+            entries.push(format!(
+                "{} | fcs {fcs_shown}{} | {}",
+                call.label(),
+                if ill_typed { " (error)" } else { "" },
+                verdicts.join(" | ")
+            ));
+        }
+    }
+    // Non-vacuity of the error clause: the grid calls inaccessible and
+    // mismatched members on purpose, so a check reporting no error is an
+    // oracle not reporting.
+    assert!(
+        errors_seen > 0,
+        "the types oracle reported no error for probes that make ill-typed calls"
+    );
+    println!(
+        "static-overload grid: {} calls, {fcs_bound} FCS-bound; {} commits, {} declines over two surfaces",
+        entries.len(),
+        counts.get("commit").copied().unwrap_or(0),
+        counts.get("decline").copied().unwrap_or(0),
+    );
+    assert!(
+        binder_failures.is_empty(),
+        "binders FCS declares that the walk does not know:\n{}",
+        binder_failures.join("\n")
+    );
+    assert!(
+        wrong.is_empty(),
+        "{} wrong targets against FCS:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    // Non-vacuity: a grid that commits nothing passes the gate above.
+    assert!(
+        counts.get("commit").copied().unwrap_or(0) > 0 && fcs_bound > 0,
+        "the grid committed nothing, or FCS bound nothing: fixture or probe broken?"
+    );
+    let manifest = Manifest::from_entries(entries).expect("manifest entries");
+    check_manifest(
+        "static_overload_grid",
+        &manifest,
+        &regenerate("static_overload_grid::a_static_commits_only_where_fcs_binds_it"),
+    );
+}
