@@ -64,6 +64,7 @@ decline_census.assembly.by_cause.same_file_auto_open_type
 decline_census.assembly.by_cause.same_file_case_shadow
 decline_census.assembly.by_cause.self_module_shadowed
 decline_census.assembly.by_cause.signature_screened
+decline_census.assembly.by_cause.union_case_leaf
 decline_census.assembly.by_cause.unknowable_abbreviation_shadow
 decline_census.assembly.by_cause.unmodelled_contributor
 decline_census.assembly.by_cause.unmodelled_open_root
@@ -435,6 +436,12 @@ decline_census.assembly.by_pair.signature_screened.implicit_open
 decline_census.assembly.by_pair.signature_screened.pre_walk
 decline_census.assembly.by_pair.signature_screened.root
 decline_census.assembly.by_pair.signature_screened.whole_walk
+decline_census.assembly.by_pair.union_case_leaf.enclosing_namespace
+decline_census.assembly.by_pair.union_case_leaf.explicit_open
+decline_census.assembly.by_pair.union_case_leaf.implicit_open
+decline_census.assembly.by_pair.union_case_leaf.pre_walk
+decline_census.assembly.by_pair.union_case_leaf.root
+decline_census.assembly.by_pair.union_case_leaf.whole_walk
 decline_census.assembly.by_pair.unknowable_abbreviation_shadow.enclosing_namespace
 decline_census.assembly.by_pair.unknowable_abbreviation_shadow.explicit_open
 decline_census.assembly.by_pair.unknowable_abbreviation_shadow.implicit_open
@@ -551,6 +558,7 @@ decline_census.project.by_cause.same_file_auto_open_type
 decline_census.project.by_cause.same_file_case_shadow
 decline_census.project.by_cause.self_module_shadowed
 decline_census.project.by_cause.signature_screened
+decline_census.project.by_cause.union_case_leaf
 decline_census.project.by_cause.unknowable_abbreviation_shadow
 decline_census.project.by_cause.unmodelled_contributor
 decline_census.project.by_cause.unmodelled_open_root
@@ -922,6 +930,12 @@ decline_census.project.by_pair.signature_screened.implicit_open
 decline_census.project.by_pair.signature_screened.pre_walk
 decline_census.project.by_pair.signature_screened.root
 decline_census.project.by_pair.signature_screened.whole_walk
+decline_census.project.by_pair.union_case_leaf.enclosing_namespace
+decline_census.project.by_pair.union_case_leaf.explicit_open
+decline_census.project.by_pair.union_case_leaf.implicit_open
+decline_census.project.by_pair.union_case_leaf.pre_walk
+decline_census.project.by_pair.union_case_leaf.root
+decline_census.project.by_pair.union_case_leaf.whole_walk
 decline_census.project.by_pair.unknowable_abbreviation_shadow.enclosing_namespace
 decline_census.project.by_pair.unknowable_abbreviation_shadow.explicit_open
 decline_census.project.by_pair.unknowable_abbreviation_shadow.implicit_open
