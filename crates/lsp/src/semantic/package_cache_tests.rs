@@ -38,7 +38,7 @@ fn lay(root: &Path) -> Fixture {
 
 /// The path of the DLL called `name`, as an env of the fixture spells it.
 fn dll(fixture: &Fixture, name: &str) -> PathBuf {
-    let (dlls, _) = twin(fixture);
+    let dlls = twin(fixture).paths(fixture);
     dlls.into_iter()
         .find(|dll| dll.file_name().unwrap() == name)
         .unwrap_or_else(|| panic!("the env has no {name}"))
@@ -124,8 +124,8 @@ fn all_but(name: &str) -> Vec<&str> {
     DLLS.into_iter().filter(|dll| *dll != name).collect()
 }
 
-fn has_planted((_, tags): &Contents) -> bool {
-    tags.iter().any(|tag| tag == PLANTED)
+fn has_planted(contents: &Contents) -> bool {
+    contents.holds(PLANTED)
 }
 
 /// A directory no file can be made in until this is dropped.
@@ -220,16 +220,14 @@ fn a_dll_an_event_named_is_read_whatever_entry_it_has() {
             let (contents, served) = generation(&mut server, fixture, |_| {});
             if contents != right || served != all_but(name) {
                 stale.push(format!(
-                    "again: {again}; {context}: {:?}, served {served:?}",
-                    contents.1
+                    "again: {again}; {context}: {contents}, served {served:?}"
                 ));
             }
         }
         let (contents, served) = generation(&mut Server::cached(fixture), fixture, |_| {});
         if served != DLLS || has_planted(&contents) != read_only {
             stale.push(format!(
-                "a later server; {context}: {:?}, served {served:?}",
-                contents.1
+                "a later server; {context}: {contents}, served {served:?}"
             ));
         }
         stale
@@ -309,7 +307,7 @@ fn a_dll_confirmed_by_its_bytes_is_read_after_any_event() {
         let (contents, served) = generation(&mut server, fixture, |_| {});
         assert!(served.contains(&"Fwk.dll".to_string()), "{rebuilt:?}");
         (contents != right || served.contains(&"foo0.dll".to_string()))
-            .then(|| format!("{rebuilt:?}: {:?}, served {served:?}", contents.1))
+            .then(|| format!("{rebuilt:?}: {contents}, served {served:?}"))
     });
     let stale: Vec<String> = stale.into_iter().flatten().collect();
     assert!(stale.is_empty(), "{}", stale.join("\n"));
@@ -501,7 +499,7 @@ fn a_package_extracted_again_is_read_again() {
         assert_eq!(shape(&dll), before, "precondition; {during}");
         settle();
         let right = twin(fixture);
-        assert!(right.1.contains(&"NEWx".to_string()), "precondition");
+        assert!(right.holds("NEWx"), "precondition");
         for (again, expected) in [(false, all_but("foo0.dll")), (true, DLLS.to_vec())] {
             let (contents, served) = generation(&mut Server::cached(fixture), fixture, |_| {});
             assert_eq!(contents, right, "again: {again}; {during}");
