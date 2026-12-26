@@ -40,6 +40,13 @@
 //! its own (installing a new SDK version, or retargeting a link to a tree of
 //! its own, say) through `extra`.
 //!
+//! Each file's modification time the read set recorded
+//! ([`Observation::ModifiedAt`]) is moved, and each comparison of one with
+//! an instant ([`Observation::ModifiedAfter`]) is turned over: the file
+//! given a time on the other side of the instant. Either keeps the file's
+//! bytes as they were. Restoring a file puts its modification time back with
+//! its bytes, so that a restore leaves such a read as it found it.
+//!
 //! One such rule the sweep cannot make by itself, since `std` cannot make a
 //! FIFO: every regular file replaced by a link to a FIFO the caller made
 //! outside `root` ([`fifo_perturbations`]). Opening a FIFO to read it blocks
@@ -80,6 +87,10 @@ pub enum Edit {
     /// file system then resolves the link to the file made; otherwise the
     /// perturbation is skipped.
     CreateTarget { link: PathBuf, within: PathBuf },
+    /// Give the regular file this modification time, leaving its bytes as
+    /// they are. Made only where the path names a regular file itself (not a
+    /// symlink); otherwise the perturbation is skipped.
+    Retime(PathBuf, std::time::SystemTime),
 }
 
 impl Edit {
@@ -89,7 +100,8 @@ impl Edit {
             Edit::Write(path, _)
             | Edit::Delete(path)
             | Edit::Link(path, _)
-            | Edit::CreateTarget { link: path, .. } => path,
+            | Edit::CreateTarget { link: path, .. }
+            | Edit::Retime(path, _) => path,
         }
     }
 }
@@ -114,6 +126,9 @@ pub enum Why {
     Relink,
     /// A regular file replaced by a link to a FIFO ([`fifo_perturbations`]).
     Fifo,
+    /// A file given another modification time, where the read set recorded
+    /// its time or compared it with an instant.
+    Retime,
     /// The caller's own.
     Extra,
 }
@@ -516,6 +531,11 @@ pub fn perturbations(root: &Path, read_set: &ReadSet) -> Vec<Perturbation> {
             | Observation::Prefix {
                 answer: Err(failure),
                 ..
+            }
+            | Observation::ModifiedAt(Err(failure))
+            | Observation::ModifiedAfter {
+                answer: Err(failure),
+                ..
             } => failure.is_absent(),
             _ => false,
         };
@@ -525,6 +545,12 @@ pub fn perturbations(root: &Path, read_set: &ReadSet) -> Vec<Perturbation> {
             out.push(Perturbation {
                 why: Why::CreateAbsent,
                 edits: vec![Edit::Write(path.clone(), PROPERTY_FILE.to_vec())],
+            });
+        }
+        if let Some(at) = retime(&read.observation) {
+            out.push(Perturbation {
+                why: Why::Retime,
+                edits: vec![Edit::Retime(path.clone(), at)],
             });
         }
         if let Observation::Listing(Ok(_)) = &read.observation {
@@ -537,6 +563,30 @@ pub fn perturbations(root: &Path, read_set: &ReadSet) -> Vec<Perturbation> {
         }
     }
     out
+}
+
+/// The modification time that moves a recorded read of a file's time: a
+/// second later than [`Observation::ModifiedAt`]'s answer, and for
+/// [`Observation::ModifiedAfter`], the instant itself (which is not after
+/// it) where the file was after it, and a second past it where it was not.
+/// `None` for any other read, a failed one, or a time before the Unix epoch.
+fn retime(observation: &Observation) -> Option<std::time::SystemTime> {
+    let ns = match observation {
+        Observation::ModifiedAt(Ok(at)) => at + 1_000_000_000,
+        Observation::ModifiedAfter {
+            instant,
+            answer: Ok(after),
+        } => {
+            if *after {
+                *instant
+            } else {
+                instant + 1_000_000_000
+            }
+        }
+        _ => return None,
+    };
+    let ns = u64::try_from(ns).ok()?;
+    Some(std::time::UNIX_EPOCH + std::time::Duration::from_nanos(ns))
 }
 
 /// Every regular file under `root` replaced by a link to `fifo`, a FIFO the
@@ -766,8 +816,10 @@ enum Prior {
         /// The topmost directory the perturbation had to create, if any.
         created: Option<PathBuf>,
     },
-    /// Its bytes and permissions.
-    File(Vec<u8>, std::fs::Permissions),
+    /// Its bytes, permissions and modification time.
+    File(Vec<u8>, std::fs::Permissions, std::time::SystemTime),
+    /// A regular file only retimed ([`Edit::Retime`]): its modification time.
+    Time(std::time::SystemTime),
     Dir(PathBuf),
     /// A symlink, with its target.
     Link(PathBuf),
@@ -789,12 +841,30 @@ fn apply(edits: &[Edit]) -> Result<Undo, Undo> {
             continue;
         }
         let path = edit.path();
+        if let Edit::Retime(path, at) = edit {
+            let Ok(meta) = host_fs::symlink_metadata(path) else {
+                return Err(Undo { priors });
+            };
+            let Ok(was) = meta.modified() else {
+                return Err(Undo { priors });
+            };
+            if !meta.is_file() {
+                return Err(Undo { priors });
+            }
+            // Only a time that was set is put back: a file that cannot be
+            // opened to set it (read-only, say) is left as it was.
+            if set_modified(path, *at).is_err() {
+                return Err(Undo { priors });
+            }
+            priors.push((path.clone(), Prior::Time(was)));
+            continue;
+        }
         let prior = match host_fs::symlink_metadata(path) {
-            Ok(meta) if meta.is_file() => match host_fs::read(path) {
-                Ok(bytes) => Prior::File(bytes, meta.permissions()),
+            Ok(meta) if meta.is_file() => match (host_fs::read(path), meta.modified()) {
+                (Ok(bytes), Ok(modified)) => Prior::File(bytes, meta.permissions(), modified),
                 // An unreadable file (a test of unreadable trees) cannot be
                 // put back as it was, so it is not perturbed.
-                Err(_) => return Err(Undo { priors }),
+                _ => return Err(Undo { priors }),
             },
             Ok(meta) if meta.is_dir() => {
                 let aside = path.with_extension("perturbation-aside");
@@ -831,7 +901,9 @@ fn apply(edits: &[Edit]) -> Result<Undo, Undo> {
             }
             .and_then(|()| path.parent().map_or(Ok(()), std::fs::create_dir_all))
             .and_then(|()| symlink(target, path)),
-            Edit::CreateTarget { .. } => unreachable!("made above, without a prior of the link"),
+            Edit::CreateTarget { .. } | Edit::Retime(..) => {
+                unreachable!("made above, without a prior of the path's own")
+            }
         };
         priors.push((path.to_path_buf(), prior));
         if made.is_err() {
@@ -865,6 +937,10 @@ impl Undo {
 
     fn restore(self) {
         for (path, prior) in self.priors.into_iter().rev() {
+            if let Prior::Time(was) = prior {
+                set_modified(&path, was).expect("restore the modification time");
+                continue;
+            }
             if let Ok(meta) = host_fs::symlink_metadata(&path) {
                 if meta.is_dir() {
                     std::fs::remove_dir_all(&path).expect("remove");
@@ -878,15 +954,22 @@ impl Undo {
                         std::fs::remove_dir_all(created).expect("remove created directories");
                     }
                 }
-                Prior::File(bytes, permissions) => {
+                Prior::File(bytes, permissions, modified) => {
                     std::fs::write(&path, bytes).expect("restore");
+                    set_modified(&path, modified).expect("restore the modification time");
                     std::fs::set_permissions(&path, permissions).expect("restore permissions");
                 }
+                Prior::Time(_) => unreachable!("restored above"),
                 Prior::Dir(aside) => std::fs::rename(aside, &path).expect("restore"),
                 Prior::Link(target) => symlink(&target, &path).expect("restore the symlink"),
             }
         }
     }
+}
+
+/// Give the regular file at `path` the modification time `at`.
+fn set_modified(path: &Path, at: std::time::SystemTime) -> std::io::Result<()> {
+    host_fs::open_for_writing(path)?.set_modified(at)
 }
 
 /// [`Edit::CreateTarget`]: the file made, or `None` (with nothing made) where
@@ -989,6 +1072,162 @@ mod tests {
             borzoi_oracle_harness::panic_silence::take_silenced_panic().expect("the sweep's panic");
         assert!(
             panic.message.contains("which waits for a writer"),
+            "{}",
+            panic.message
+        );
+    }
+
+    /// The times two files are given in the tests of time reads: a base,
+    /// and a minute after it.
+    fn times() -> (std::time::SystemTime, std::time::SystemTime) {
+        let base = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1 << 30);
+        (base, base + std::time::Duration::from_secs(60))
+    }
+
+    /// `b`'s time, and whether `a` was modified after it.
+    type TimeAnswers = (
+        Result<i128, crate::observed::Failure>,
+        Result<bool, crate::observed::Failure>,
+    );
+
+    /// A computation whose answer is whether `a` was modified after `b`,
+    /// recorded as `b`'s time ([`crate::observed::modified_at`]) and `a`'s
+    /// comparison with it ([`crate::observed::modified_after`]): the
+    /// answer, and `b`'s time with it.
+    fn a_after_b(a: &Path, b: &Path) -> impl Fn() -> (TimeAnswers, ReadSet) {
+        let (a, b) = (a.to_path_buf(), b.to_path_buf());
+        move || {
+            let observer = Observer::new();
+            let instant = crate::observed::modified_at(&observer, &b);
+            let after = instant
+                .clone()
+                .and_then(|instant| crate::observed::modified_after(&observer, &a, instant));
+            ((instant, after), observer.finish().0)
+        }
+    }
+
+    /// A time and a comparison with it pass the sweep, in both orders of the
+    /// two files. Each file is retimed (`b` moved, `a` across `b`'s time),
+    /// which leaves its read stale and moves the answer; every rewrite and
+    /// deletion is put back with the file's time, so that no restore leaves
+    /// a time read stale (which the sweep asserts); and every perturbation
+    /// that leaves a read stale touches a file the read names.
+    #[test]
+    fn a_time_and_a_comparison_with_it_are_moved_and_put_back() {
+        for after in [false, true] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let root = host_fs::canonicalize(tmp.path()).unwrap();
+            let (a, b) = (root.join("a.fs"), root.join("b.dll"));
+            std::fs::write(&a, "module A").unwrap();
+            std::fs::write(&b, "dll").unwrap();
+            let (base, later) = times();
+            set_modified(&a, if after { later } else { base }).unwrap();
+            set_modified(&b, if after { base } else { later }).unwrap();
+            let compute = a_after_b(&a, &b);
+            assert_eq!(compute().0.1, Ok(after));
+            let tally = sweep_with(&root, &compute, &[]);
+            assert_eq!(tally.made.get(&Why::Retime), Some(&2), "{tally:?}");
+            assert_eq!(tally.moved(Why::Retime), 2, "{tally:?}");
+            assert_eq!(tally.imprecise, 0, "{tally:?}");
+        }
+    }
+
+    /// Where the file whose time is read is missing, the sweep creates it,
+    /// which moves the answer and leaves the failed read stale.
+    #[test]
+    fn a_time_read_of_a_missing_file_meets_its_creation() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = host_fs::canonicalize(tmp.path()).unwrap();
+        let (a, b) = (root.join("a.fs"), root.join("b.dll"));
+        std::fs::write(&a, "module A").unwrap();
+        let compute = a_after_b(&a, &b);
+        assert!(compute().0.0.is_err(), "precondition: b is missing");
+        let tally = sweep_with(&root, &compute, &[]);
+        assert!(tally.moved(Why::CreateAbsent) >= 1, "{tally:?}");
+        assert_eq!(tally.imprecise, 0, "{tally:?}");
+    }
+
+    /// A directory has no time to read, so the sweep's comings and goings
+    /// inside one, which move the file system's, leave its read standing.
+    #[test]
+    fn a_directorys_time_is_refused_whatever_happens_inside() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = host_fs::canonicalize(tmp.path()).unwrap();
+        let (a, d) = (root.join("a.fs"), root.join("d"));
+        std::fs::write(&a, "module A").unwrap();
+        std::fs::create_dir(&d).unwrap();
+        let compute = a_after_b(&a, &d);
+        assert!(compute().0.0.is_err(), "precondition: d has no time");
+        let tally = sweep_with(&root, &compute, &[]);
+        assert_eq!(tally.imprecise, 0, "{tally:?}");
+    }
+
+    /// A file whose time cannot be set (one the sweep may not open to
+    /// write) is not retimed, and nothing is undone for it: the sweep goes
+    /// on with the perturbations it can make.
+    #[test]
+    fn a_file_that_cannot_be_retimed_is_skipped() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = host_fs::canonicalize(tmp.path()).unwrap();
+        let (a, b) = (root.join("a.fs"), root.join("b.dll"));
+        std::fs::write(&a, "module A").unwrap();
+        std::fs::write(&b, "dll").unwrap();
+        let (base, later) = times();
+        set_modified(&a, later).unwrap();
+        set_modified(&b, base).unwrap();
+        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let writable = host_fs::open_for_writing(&b).is_ok();
+        let undone = apply(&[Edit::Retime(b.clone(), later)]);
+        let Err(partial) = undone else {
+            assert!(writable, "a read-only file was retimed");
+            return;
+        };
+        assert!(!writable, "a writable file was not retimed");
+        assert_eq!(
+            partial.priors.len(),
+            0,
+            "nothing was made, so nothing is undone"
+        );
+        partial.restore();
+        assert_eq!(
+            host_fs::metadata(&b).unwrap().modified().unwrap(),
+            base,
+            "the time is as it was"
+        );
+    }
+
+    /// The control: a computation that compares the two times without
+    /// recording them fails the sweep. Rewriting `b` moves its time past
+    /// `a`'s, and the read set, which names `a` alone, does not notice. A
+    /// retime is no such control: the sweep retimes only files whose time a
+    /// read recorded, which that retime leaves stale.
+    #[test]
+    fn a_time_read_unrecorded_fails_the_sweep() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = host_fs::canonicalize(tmp.path()).unwrap();
+        let (a, b) = (root.join("a.fs"), root.join("b.dll"));
+        std::fs::write(&a, "module A").unwrap();
+        std::fs::write(&b, "dll").unwrap();
+        let (base, later) = times();
+        set_modified(&a, later).unwrap();
+        set_modified(&b, base).unwrap();
+        let compute = || {
+            let observer = Observer::new();
+            let _ = read_to_string(&observer, &a);
+            let time = |p: &Path| host_fs::metadata(p).and_then(|meta| meta.modified()).ok();
+            (time(&a) > time(&b), observer.finish().0)
+        };
+        let failed = borzoi_oracle_harness::panic_silence::catch_unwind_silent(|| {
+            sweep_with(&root, &compute, &[])
+        });
+        assert!(failed.is_err(), "an unrecorded comparison of times passed");
+        let panic =
+            borzoi_oracle_harness::panic_silence::take_silenced_panic().expect("the sweep's panic");
+        assert!(
+            panic
+                .message
+                .contains("left every answer in the read set standing"),
             "{}",
             panic.message
         );

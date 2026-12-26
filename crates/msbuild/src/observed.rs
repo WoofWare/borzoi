@@ -91,6 +91,11 @@ struct Memo {
     /// Every hostfxr answer ([`hostfxr`]), by the library, `exe_dir` and
     /// `working_dir` it was asked of.
     hostfxr: HashMap<(OsString, OsString, OsString), Option<HostfxrResolved>>,
+    /// Every modification time asked ([`modified_at`]).
+    modified_at: HashMap<OsString, Result<i128, Failure>>,
+    /// Every comparison of a modification time with an instant
+    /// ([`modified_after`]), by path and then by the instant.
+    modified_after: HashMap<(OsString, i128), Result<bool, Failure>>,
 }
 
 /// A whole-file read parsed as XML ([`read_document`]): the document, or why
@@ -298,6 +303,7 @@ impl Observer {
                 counts.stats += 1;
             }
             Observation::Stamp(_) => counts.opens += 1,
+            Observation::ModifiedAt(_) | Observation::ModifiedAfter { .. } => counts.stats += 1,
             Observation::Listing(_) => counts.listings += 1,
             Observation::Canonical(_) => counts.canonicalizations += 1,
             // No file-system call: its asker counts its asks.
@@ -512,6 +518,23 @@ pub enum Observation {
         limit: u64,
         answer: Result<BytesDigest, Failure>,
     },
+    /// When the file the read's path leads to, followed through symlinks,
+    /// was last modified, in nanoseconds since the Unix epoch, or why its
+    /// `stat` failed or found no regular file ([`modified_at`]). It is that time exactly, confirmed by
+    /// asking again: a file written again with the bytes it held moves it,
+    /// where a whole-file read's stamp ([`Observation::Stamp`]) is confirmed
+    /// by those bytes.
+    ModifiedAt(Result<i128, Failure>),
+    /// Whether the file the read's path leads to, followed through
+    /// symlinks, was last modified later than `instant` (nanoseconds since
+    /// the Unix epoch), or why there is no such time ([`modified_after`]): for a
+    /// reader whose answer turns on that and on nothing else of the file's
+    /// time, so a file modified again after the instant leaves it standing.
+    /// Confirmed by asking again.
+    ModifiedAfter {
+        instant: i128,
+        answer: Result<bool, Failure>,
+    },
     /// What the hostfxr library at the read's path answered when asked which
     /// SDK `hostfxr_resolve_sdk2(exe_dir, working_dir, 0)` resolves, or that
     /// it gave no answer ([`hostfxr`]). No file-system call answers it, so
@@ -562,6 +585,11 @@ pub fn answer_now(path: &Path, query: &Observation) -> Option<Observation> {
         Observation::Prefix { limit, .. } => Observation::Prefix {
             limit: *limit,
             answer: bytes_answer(&prefix_of(path, *limit)),
+        },
+        Observation::ModifiedAt(_) => Observation::ModifiedAt(modified_now(path)),
+        Observation::ModifiedAfter { instant, .. } => Observation::ModifiedAfter {
+            instant: *instant,
+            answer: modified_now(path).map(|at| at > *instant),
         },
         Observation::Hostfxr { .. } => return None,
     })
@@ -1029,6 +1057,33 @@ fn stamp_of(path: &Path) -> Result<FileStamp, Failure> {
         .map_err(|e| Failure::of(&e))
 }
 
+/// The modification time a `stat` of `path`, following symlinks, finds now
+/// for a regular file, in nanoseconds since the Unix epoch, negative before
+/// it. Anything else is refused: a directory's time moves with its children's
+/// comings and goings, which its listing says better.
+#[allow(clippy::disallowed_methods)]
+fn modified_now(path: &Path) -> Result<i128, Failure> {
+    let time = || {
+        let meta = std::fs::metadata(path)?;
+        if !meta.is_file() {
+            return Err(std::io::Error::new(
+                ErrorKind::InvalidInput,
+                "not a regular file",
+            ));
+        }
+        meta.modified()
+    };
+    let nanos = |d: std::time::Duration| {
+        i128::try_from(d.as_nanos()).expect("a `Duration` holds under 2^94 nanoseconds")
+    };
+    time()
+        .map(|at| match at.duration_since(std::time::UNIX_EPOCH) {
+            Ok(after) => nanos(after),
+            Err(before) => -nanos(before.duration()),
+        })
+        .map_err(|e| Failure::of(&e))
+}
+
 /// `path` opened for reading, with the open file's metadata, when it names a
 /// regular file, following symlinks: the open every whole-file read here
 /// makes. A caller that reads files through a counted disk of its own (the
@@ -1287,6 +1342,45 @@ pub fn canonicalize(observer: &Observer, path: &Path) -> Result<PathBuf, Failure
 pub fn identity(observer: &Observer, path: &Path) -> Result<FileId, Failure> {
     let result = stamp_of(path).map(|stamp| stamp.id());
     observer.record(path, Observation::Identity(result.clone()));
+    result
+}
+
+/// When the regular file `path` leads to was last modified, in nanoseconds
+/// since the Unix epoch: a `stat`, following symlinks, recorded as an
+/// [`Observation::ModifiedAt`] read, which holds while that time does.
+pub fn modified_at(observer: &Observer, path: &Path) -> Result<i128, Failure> {
+    if let Some(answer) = observer.recall(|m| &m.modified_at, path) {
+        return answer;
+    }
+    let result = modified_now(path);
+    observer.record(path, Observation::ModifiedAt(result.clone()));
+    observer.remember(|m| &mut m.modified_at, path, &result);
+    result
+}
+
+/// Whether the file `path` leads to was last modified later than `instant`
+/// (nanoseconds since the Unix epoch, as [`modified_at`] answers): a `stat`,
+/// following symlinks, recorded as an [`Observation::ModifiedAfter`] read,
+/// which holds while the answer does, whatever else becomes of the file; a
+/// reader that depends on more of it reads that too.
+pub fn modified_after(observer: &Observer, path: &Path, instant: i128) -> Result<bool, Failure> {
+    let key = (path.as_os_str().to_owned(), instant);
+    if let Some(memo) = &observer.memo
+        && let Some(answer) = memo.borrow().modified_after.get(&key)
+    {
+        return answer.clone();
+    }
+    let result = modified_now(path).map(|at| at > instant);
+    observer.record(
+        path,
+        Observation::ModifiedAfter {
+            instant,
+            answer: result.clone(),
+        },
+    );
+    if let Some(memo) = &observer.memo {
+        memo.borrow_mut().modified_after.insert(key, result.clone());
+    }
     result
 }
 
@@ -2003,10 +2097,15 @@ mod tests {
         /// different queries.
         Prefix2,
         Prefix8,
+        ModifiedAt,
+        /// [`modified_after`] the Unix epoch, and after the instant a second
+        /// later: one path's two different comparisons.
+        ModifiedAfterEpoch,
+        ModifiedAfterSecond,
     }
 
     impl Query {
-        const ALL: [Query; 8] = [
+        const ALL: [Query; 11] = [
             Query::Text,
             Query::Document,
             Query::Kind,
@@ -2015,6 +2114,9 @@ mod tests {
             Query::Canonical,
             Query::Prefix2,
             Query::Prefix8,
+            Query::ModifiedAt,
+            Query::ModifiedAfterEpoch,
+            Query::ModifiedAfterSecond,
         ];
 
         /// The query's answer, in a form two answers compare in.
@@ -2031,6 +2133,11 @@ mod tests {
                 Query::Canonical => format!("{:?}", canonicalize(observer, path)),
                 Query::Prefix2 => format!("{:?}", read_prefix(observer, path, 2)),
                 Query::Prefix8 => format!("{:?}", read_prefix(observer, path, 8)),
+                Query::ModifiedAt => format!("{:?}", modified_at(observer, path)),
+                Query::ModifiedAfterEpoch => format!("{:?}", modified_after(observer, path, 0)),
+                Query::ModifiedAfterSecond => {
+                    format!("{:?}", modified_after(observer, path, 1_000_000_000))
+                }
             }
         }
 
@@ -2041,10 +2148,62 @@ mod tests {
                 Query::Text | Query::Document | Query::Prefix2 | Query::Prefix8 => {
                     &mut counts.opens
                 }
-                Query::Kind | Query::LinkKind => &mut counts.stats,
+                Query::Kind
+                | Query::LinkKind
+                | Query::ModifiedAt
+                | Query::ModifiedAfterEpoch
+                | Query::ModifiedAfterSecond => &mut counts.stats,
                 Query::Listing => &mut counts.listings,
                 Query::Canonical => &mut counts.canonicalizations,
             }
+        }
+    }
+
+    /// A time read of a file through `f` and through `f/` is two reads, as
+    /// every read is by its path's spelling: `f/` fails as no directory where
+    /// `f` holds a time, and once a directory takes the file's place both
+    /// refuse it as no regular file, and the read set sees the change.
+    #[test]
+    fn a_time_read_keeps_its_paths_spelling() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().host_canonicalize().unwrap();
+        let f = dir.join("f");
+        std::fs::write(&f, "a file").unwrap();
+        let slashed = PathBuf::from(format!("{}/", f.display()));
+        let observer = Observer::new();
+        modified_at(&observer, &f).unwrap();
+        modified_at(&observer, &slashed).unwrap_err();
+        modified_after(&observer, &f, 0).unwrap();
+        modified_after(&observer, &slashed, 0).unwrap_err();
+        let (reads, counts) = observer.finish();
+        assert_eq!(reads.len(), 4, "{reads:?}");
+        assert_eq!(counts, reuse::one_query_per_read(&reads));
+        assert!(reads.first_stale().is_none(), "{reads:?}");
+        std::fs::remove_file(&f).unwrap();
+        std::fs::create_dir(&f).unwrap();
+        modified_at(&Observer::new(), &f).unwrap_err();
+        assert!(reads.first_stale().is_some(), "{reads:?}");
+    }
+
+    /// A time before the Unix epoch is itself, not the epoch, so two such
+    /// times are two answers.
+    #[test]
+    fn a_time_before_the_epoch_is_its_own() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let f = tmp.path().join("f");
+        std::fs::write(&f, "a file").unwrap();
+        let set = |seconds| {
+            let at = std::time::UNIX_EPOCH - std::time::Duration::from_secs(seconds);
+            host_fs::open_for_writing(&f)
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
+        };
+        for seconds in [1, 86_400] {
+            set(seconds);
+            let at = modified_at(&Observer::new(), &f).unwrap();
+            assert_eq!(at, -i128::from(seconds) * 1_000_000_000);
+            assert!(!modified_after(&Observer::new(), &f, 0).unwrap());
         }
     }
 
