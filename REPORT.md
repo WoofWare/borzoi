@@ -1,7 +1,8 @@
 # Report: #1055, a record field can be named by an operator or a `base` path
 
-Branch `claude/operator-record-fields-1055`: one commit, **`399ddfc`**, on
-`origin/main` at `87e54e3`. The coordinator asked for this branch to sit on
+Branch `claude/operator-record-fields-1055`: one commit, **`573a6d1`**, on
+1054's narrowed commit `93dabc5` (#2166). See "Round 2" at the end. It was
+first `399ddfc` on `origin/main` at `87e54e3`. The coordinator asked for this branch to sit on
 `main`, not on 1054 (whose narrowed version no longer has a record path for
 this to build on).
 
@@ -198,3 +199,57 @@ caches. One suite run died of it and was rerun.
   by the name's length).
 - `parse_record_field` is split into name and `parse_record_field_value`,
   which is the one refactor in the commit.
+
+## Round 2: on top of 1054 (`93dabc5`, #2166)
+
+The coordinator accepted the 168 losses, since each is what `main` gives
+for the plain name `a`, cell by cell. They asked for 1055 to be rebased onto
+1054. That is `git rebase --onto 93dabc5 87e54e3`, giving **`573a6d1`**,
+force-pushed with a lease over `399ddfc`. 1054 was not yet in `main`
+(`bf50daf`).
+
+**Conflicts**, both side by side:
+- `parser/tests/control_flow.rs`: kept 1054's three FS0609 tests and 1055's
+  two record tests.
+- `tools/cst-grid-base.sh`: kept both grids.
+
+**`parser_diff_brace_body_grid.rs`**, which merged without conflict but not
+correctly:
+- **Two `FIRST_CONTEXTS`.** The merge left 1054's and mine, so it didn't
+  compile. I kept 1054's (it has `INCOMPLETE_VALUE`). The later-field
+  contexts (`{ A = 1; @ = b }`, `{ r with @ = b }`) are now
+  `LATER_CONTEXTS`, crossed with the operator names only.
+- **`UNMODELLED_FIELD_NAMES` is gone,** with its known list. The operator
+  names (`OPERATOR_FIELD_NAMES`, both spellings of `&` among them) head
+  `diff_brace_body_first_app_expr_before_equals` with no known cells.
+- **The applied forms** (`{name} x`, `{name} {name}`) are now generated
+  from `OPERATOR_FIELD_NAMES`. So `{ (+) x = b }` must report FS0609, as 1054
+  does, and `{ (+) = b }` must not, being a record. That sweep passes.
+- **The later-field cells** joined that same sweep. Alone they were all
+  rejections, and `sweep` requires both verdicts.
+- **`LATER_BASE_BINDING` removed.** It matched no generated cell any more,
+  since bare `base` isn't an operator name.
+
+**Both of 1054's grids hold on the result**:
+`parser_diff_brace_field_equals_grid` (tree hashes, FS0609, losses) and the
+brace-body grid.
+
+**Base regenerated** from the parser at `93dabc5`
+(`tools/cst-grid-base.sh 93dabc5`). Only its revision line moved: on 1054's
+parser this family behaves as on `main`, as it should, since operator names
+are exempt from FS0609. The branch's manifest is unchanged (412 losses, all
+`main`'s or accepted by the plain-name twin, and no cell differs from FCS).
+The other grids' base files were reverted.
+
+### Commands (round 2)
+
+| command | result |
+|---|---|
+| `cargo test -p borzoi-cst --test all -- parser_diff_brace_body_grid:: parser_diff_brace_field_equals_grid:: parser_diff_operator_field_grid::` | first: the later-only sweep failed ("both parsers accepted 0"); merged into the first-expression sweep; then ok |
+| `tools/cst-grid-base.sh 93dabc5` | ok |
+| `cargo fmt --check`, workspace clippy, `cargo clippy -p borzoi-cst --lib`, `cargo doc` (both feature sets) | clean |
+| `cargo test -p borzoi-cst -p borzoi-print -p borzoi-sema` | cst lib 1349, all 4173 (70 ignored); print 55 + 5; sema lib 370, all 1923 (40 ignored) |
+| `bash tools/ci/corpus-sweeps.sh cst sema` | all 21 steps ok |
+
+Not re-run in round 2: `cargo test -p borzoi` (it passed on `399ddfc`; the
+rebase changed only tests and 1054's code underneath).
