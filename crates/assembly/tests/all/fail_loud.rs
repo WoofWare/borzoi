@@ -261,6 +261,13 @@ fn probe_pdb_blob(blob: &[u8]) -> Outcome {
                 saw_err = true;
             }
         }
+        match pdb.document_checksum(rid) {
+            Ok(_) => {}
+            Err(e) => {
+                loud_pdb_err(&e);
+                saw_err = true;
+            }
+        }
     }
     for rid in 1..=pdb.method_debug_info_count() {
         match pdb.method_first_sequence_point(rid) {

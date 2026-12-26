@@ -77,7 +77,7 @@ for mutants_script in "$here"/../mutants/*.sh; do
   rel="tools/mutants/$(basename "$mutants_script")"
   assert_eq "$rel is workspace" "$(expect workspace)" "$(classify "$rel")"
 done
-assert_eq "msbuild-condition-oracle" "$(expect msbuild)"       "$(classify 'tools/msbuild-condition-oracle/Program.fs')"
+assert_eq "msbuild-condition-oracle" "$(expect assembly msbuild)" "$(classify 'tools/msbuild-condition-oracle/Program.fs')"
 assert_eq "crates/semafoo is not sema" "$(expect)"             "$(classify 'crates/semafoo/x.rs')"
 assert_eq "spawnfoo is not spawn"    "$(expect)"               "$(classify 'crates/spawnfoo/x.rs')"
 assert_eq "verdict is workspace"     "$(expect workspace)"     "$(classify 'crates/verdict/src/lib.rs')"
