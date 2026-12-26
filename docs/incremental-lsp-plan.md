@@ -5597,6 +5597,45 @@ Oracle:
   with the events or without them.
 
 
+### Follow-up: a file's modification time is a read of its own
+
+A reader whose answer turns on when a file was modified (a source saved
+since the build that compiled it, #1473) has no read to record that by. A
+whole-file read's stamp carries the time, but it is confirmed by the file's
+bytes after an event or while racy, so the time can move with the read
+still holding; a `stat` recorded as the file's identity says nothing of the
+time.
+
+Two reads record it, each of one path, so each is held by every rule a read
+already is (its path's raw spelling, the paths a perturbation touches, the
+creation of a missing path, the sweep's root, the counts):
+
+- `Observation::ModifiedAt`: the file's modification time, or the `stat`
+  that failed (`observed::modified_at`);
+- `Observation::ModifiedAfter`: whether the file was modified later than a
+  fixed instant (`observed::modified_after`). A reader that compares one
+  file's time with another's reads the other's with `ModifiedAt` and gives
+  that answer as the instant: a change to the other file moves its own read,
+  and a file modified again once after the instant leaves its comparison
+  standing.
+
+Neither is a fact a witness or an installed version speaks for
+(`read_checks::a_fact`), so a checker asks each again in every generation
+that confirms it: a `stat`, and no open. Neither names a file whose stamp an
+env read, so a watch event drops no env for one; the generation's
+confirmation decides. The observer asks each once per evaluation
+(`reuse::one_query_per_read`).
+
+The soundness sweep moves each recorded time and turns each comparison over
+(`Why::Retime`): the file given a second later than its recorded time, or a
+time on the other side of the instant, its bytes kept. A restore puts a
+file's time back with its bytes, so that no restore leaves such a read
+stale; a time the sweep could not set is not put back. A dependence on a
+time that no read records is caught where a perturbation moves that time
+and no recorded read of the file (a rewrite of a file the read set does not
+name); a file whose bytes are recorded but whose time is read unrecorded is
+not, since every perturbation of it but a retime moves its bytes too.
+
 ## Non-goals
 
 - **Semantic diagnostics.** The server publishes syntactic diagnostics only.

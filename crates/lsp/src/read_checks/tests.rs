@@ -476,6 +476,9 @@ impl Model {
                 unreachable!("an evaluation records no stamps")
             }
             Observation::Prefix { .. } => unreachable!("the model's evaluations read no prefixes"),
+            Observation::ModifiedAt(_) | Observation::ModifiedAfter { .. } => {
+                unreachable!("the model's evaluations compare no times")
+            }
             Observation::Hostfxr { .. } => unreachable!("a checker asks hostfxr, never the disk"),
             Observation::Kind(_) => {
                 Observation::Kind(at(true).map(|p| Model::kind_of(&self.entries[&p].node)))
