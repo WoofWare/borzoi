@@ -261,8 +261,9 @@ fn render_span(sources: &[(PathBuf, String)], (path, start, _): &Span) -> String
 /// answered nowhere; a value reached through a qualified path into another
 /// file (`Library.alpha`) is answered neither from that use nor from the
 /// value's definition — the resolver defers the path, so the handler omits it;
-/// and the left of an equality argument (`viaFilter`, `viaCallee` in
-/// Unused.fs), which find-references omits as a possible argument label.
+/// and the left of an equality argument under `not` (`viaCallee` in
+/// Unused.fs), which the resolver leaves unrecorded as a possible argument
+/// label. `viaFilter`, under the bare function `check`, is listed.
 const EXPECTED_DECLINED: &[&str] = &[
     "Client.fs:1:8 Client (from its definition)",
     "Client.fs:3:6 Library (from its definition)",
@@ -281,8 +282,6 @@ const EXPECTED_DECLINED: &[&str] = &[
     "Client.fs:9:18 pair (from this use)",
     "Library.fs:1:8 Library (from its definition)",
     "Unused.fs:1:8 Unused (from its definition)",
-    "Unused.fs:6:16 viaFilter (from its definition)",
-    "Unused.fs:6:16 viaFilter (from this use)",
     "Unused.fs:7:14 viaCallee (from its definition)",
     "Unused.fs:7:14 viaCallee (from this use)",
 ];
@@ -304,10 +303,6 @@ const FALSE_EMPTY: &[&str] = &[
     // `viaCallee` in `not (viaCallee = 2)` unrecorded in case it is a named
     // argument.
     "viaCallee Unused.fs:4:5",
-    // The resolver records `viaFilter` in `check (viaFilter = 1)`, since
-    // `check` is proven a function, but find-references drops it as a
-    // possible argument label.
-    "viaFilter Unused.fs:3:5",
 ];
 
 #[test]

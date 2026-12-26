@@ -11,7 +11,11 @@
 //! label position of a call argument shaped `name = value` or `?name = value`
 //! is omitted when `name` is a bare identifier. The former could also be an
 //! ordinary Boolean equality; the latter is unambiguously a label, but its
-//! parameter cannot be identified without the callee's type. For
+//! parameter cannot be identified without the callee's type. In a file the
+//! project's folds serve, the left of `name = value` is kept where the
+//! application's head is one bare identifier the resolver records as a
+//! function or a value (`proved_function_head`): FCS applies such a head
+//! as a function, so the argument is an equality and `name` a use. For
 //! [`Resolution::Local`] only the cursor's file can contain references —
 //! locals are file-scoped by definition — so the iteration short-circuits.
 //!
@@ -35,7 +39,7 @@ use std::sync::Arc;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
 use borzoi_sema::{
-    InferredFile, ProjectItems, Resolution, ResolvedFile, ResolvedProject, SyntaxRecovery,
+    DefKind, InferredFile, ProjectItems, Resolution, ResolvedFile, ResolvedProject, SyntaxRecovery,
     resolve_file,
 };
 use lsp_types::{Location, ReferenceParams, Uri};
@@ -275,9 +279,7 @@ fn project_references(
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
         return Ok(Some(declined));
     }
-    if ambiguous_argument_label_ranges(fold.parses.files()[idx].file.syntax())
-        .contains(&target_range)
-    {
+    if project_ambiguous_label_ranges(&fold, idx).contains(&target_range) {
         return Ok(Some(declined));
     }
     let decl_anchor = declaration_anchor(&fold.resolved, target_res, idx);
@@ -403,8 +405,7 @@ fn collect_locations(
         resolutions_scanned += file.resolutions().len()
             + file.attribute_resolutions().len()
             + inferred.map_or(0, |inferred| inferred.member_resolutions().len());
-        let ambiguous_labels =
-            ambiguous_argument_label_ranges(parses.files()[file_idx].file.syntax());
+        let ambiguous_labels = project_ambiguous_label_ranges(fold, file_idx);
         let is_target = |res| occurrence_key(file, file_idx, res) == target_key;
         for range in matching_in_file(file, inferred, &parses.texts()[file_idx], is_target) {
             if ambiguous_labels.contains(&range) {
@@ -565,7 +566,7 @@ fn single_file_references(
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
         return empty(resolution_kind(target_res));
     }
-    let ambiguous_labels = ambiguous_argument_label_ranges(file.syntax());
+    let ambiguous_labels = ambiguous_argument_label_ranges(file.syntax(), |_| false);
     if ambiguous_labels.contains(&target_range) {
         return empty(resolution_kind(target_res));
     }
@@ -626,8 +627,12 @@ fn single_file_references(
 /// these label ranges. The resolver already leaves a label unresolved unless the
 /// callee is provably a function, where `name = value` is an equality and both
 /// operands resolve (`Resolver::resolve_method_args` in `borzoi-sema`); this
-/// filter is coarser, dropping the left operand of such an equality too.
-fn ambiguous_argument_label_ranges(root: &SyntaxNode) -> HashSet<TextRange> {
+/// filter is coarser, dropping the left operand of such an equality too,
+/// except in an application `keep` accepts.
+fn ambiguous_argument_label_ranges(
+    root: &SyntaxNode,
+    keep: impl Fn(&AppExpr) -> bool,
+) -> HashSet<TextRange> {
     let mut ranges = HashSet::new();
     for expression in root.descendants_of::<Expr>() {
         let argument = match expression {
@@ -636,6 +641,9 @@ fn ambiguous_argument_label_ranges(root: &SyntaxNode) -> HashSet<TextRange> {
                     continue;
                 }
                 if is_query_join_on_wrapper(&application) {
+                    continue;
+                }
+                if keep(&application) {
                     continue;
                 }
                 // FCS lowers every completed infix expression to a non-infix outer
@@ -655,6 +663,55 @@ fn ambiguous_argument_label_ranges(root: &SyntaxNode) -> HashSet<TextRange> {
         }
     }
     ranges
+}
+
+/// [`ambiguous_argument_label_ranges`] for item `idx` of `fold`, keeping the
+/// arguments of every application whose head [`proved_function_head`] accepts.
+fn project_ambiguous_label_ranges(fold: &ProjectFold, idx: usize) -> HashSet<TextRange> {
+    ambiguous_argument_label_ranges(fold.parses.files()[idx].file.syntax(), |application| {
+        proved_function_head(&fold.resolved, idx, application)
+    })
+}
+
+/// Whether FCS applies `application`'s head as a function, so that an
+/// argument shaped `name = value` is an equality: the head, past every
+/// argument, is one bare identifier which the resolver records in item `idx`
+/// as a local or module-level function or value
+/// ([`DefKind::Value`], a parameter or a pattern's local), never a union
+/// case, a type, a member or a deferral.
+fn proved_function_head(resolved: &ResolvedProject, idx: usize, application: &AppExpr) -> bool {
+    let mut head = application.func();
+    while let Some(Expr::App(inner)) = &head {
+        if inner.is_infix() {
+            return false;
+        }
+        head = inner.func();
+    }
+    let range = match head {
+        Some(Expr::Ident(ident)) => ident.ident().map(|token| token.fcs_range()),
+        Some(Expr::LongIdent(long)) => long.long_ident().and_then(|path| {
+            let mut idents = path.idents();
+            let only = idents.next()?;
+            idents.next().is_none().then(|| only.fcs_range())
+        }),
+        _ => None,
+    };
+    let Some(range) = range else {
+        return false;
+    };
+    let file = resolved.file(idx);
+    let kind = match file.resolution_at(range) {
+        Some(Resolution::Local(id)) => file.def(id).kind,
+        Some(res @ Resolution::Item(_)) => match resolved.item_def(res) {
+            Some((_, def)) => def.kind,
+            None => return false,
+        },
+        _ => return false,
+    };
+    matches!(
+        kind,
+        DefKind::Value { .. } | DefKind::Parameter | DefKind::PatternLocal
+    )
 }
 
 /// Whether this is the synthetic `xs on (a = b)` application on a query
