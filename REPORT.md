@@ -52,6 +52,30 @@ Options 1 and 2 grow the model; option 3 replaces most of it with an artefact re
 
 I haven't added it. Every setting written plainly, under a restore-only condition, by a package's props and rewritten by a target is the right dimension for whichever option the review picks; the probes above are its first nine cells. A package's props needs a local package feed in the fixture, which I have not built.
 
+## Measurement: project references in the real corpora available here
+
+Asked for: how many project references carry metadata NuGet reads (`ReferenceOutputAssembly`, `IncludeAssets`, `ExcludeAssets`, `PrivateAssets`), or a condition on them or on their metadata. These are numbers only; no code was kept.
+
+**Corpora.** The project-gate corpus (`nix/project-corpus.json`) is cloned from other repositories, outside this session's scope. The two real corpora the devshell pins were counted instead: the F# compiler's source (`BORZOI_CORPUS`, which the `msbuild-corpus` sweep evaluates) and Myriad (`BORZOI_MYRIAD_CORPUS`). The count is a static XML scan of every `*proj`, `.props` and `.targets` file, all of which parsed.
+
+| | F# compiler (232 files) | Myriad (7 files) |
+|---|---|---|
+| `<ProjectReference>` items (Include) | 187 | 6 |
+| with NuGet-read metadata | 23 | 1 |
+| under a condition (on the item or an enclosing group, `Choose` or `When`) | 29 | 0 |
+| with a conditioned metadatum | 1 | 0 |
+| **with either** | **49 (26 %)** | **1** |
+| `Update`/`Remove` items | 1 (conditioned, with a conditioned metadatum) | 0 |
+| in an `ItemDefinitionGroup`, or inside a target | 0 | 0 |
+
+- **The metadata:**
+  - `ReferenceOutputAssembly`: 21 (all `false` or `False`);
+  - `ExcludeAssets="compile"`: 3;
+  - `PrivateAssets="all"`: 2 in the F# compiler and 1 in Myriad.
+- **No escapes, no padded spellings, no `on`.**
+- **What the conditions read:** `FSHARPCORE_USE_PACKAGE` 16, `BUILDING_USING_DOTNET` 4, `TargetFramework` 4, `Configuration` 3, `TargetFrameworkIdentifier` 2, `FSharpNetCoreProductTargetFramework` 1, `FcsReferenceType` 1.
+- **None reads a restore global** (`ExcludeRestorePackageImports`, `MSBuildIsRestoring`, `MSBuildRestoreSessionId`). The `TargetFramework` conditions are the kind restore's per-framework evaluation decides as the build does (probe T).
+
 ## Point 2: a target may write `DisableTransitiveProjectReferences` (done)
 
 `ProjectEvaluation::edge_owner` reads the policy as `Unknown` wherever `foreign_definitions` or `workload_definitions` says a target may write the property. That matches computed and escaped names, as `sdk_language.rs` does for compiler switches. The explainer says so: "… which borzoi cannot read as the build does (a value it does not trust or that is no MSBuild boolean, or a target that may write it before the build reads it)". Probe F is the real-build evidence.
