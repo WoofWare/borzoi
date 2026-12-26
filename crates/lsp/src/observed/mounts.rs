@@ -504,37 +504,25 @@ mod host_tests {
         assert!(!class_of(&File::from(std::os::fd::OwnedFd::from(reader))));
     }
 
-    /// A FIFO is not opened to read, which would let its writer go: a writer
-    /// waiting in its open is still there after the look. It has begun to open
-    /// it before then, though not surely come to wait, so it can miss an open
-    /// but never report one not made.
+    /// A FIFO is not opened to read, which would let its writer go, nor is a
+    /// device: Linux's descriptor is one that opens nothing (`O_PATH`), and
+    /// macOS has none.
     #[test]
-    fn a_look_at_a_fifo_lets_no_writer_go() {
-        use std::sync::atomic::{AtomicBool, Ordering};
+    fn a_fifo_or_a_device_is_not_opened() {
         let fifo = host_fs::Fifo::new();
-        let opened = AtomicBool::new(false);
-        let (beginning, begun) = std::sync::mpsc::channel();
-        let seen = std::thread::scope(|scope| {
-            let writer = scope.spawn(|| {
-                beginning.send(()).unwrap();
-                let writer = host_fs::open_with(File::options().write(true), &fifo.path);
-                opened.store(true, Ordering::SeqCst);
-                drop(writer);
-            });
-            begun.recv().unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            look(&fifo.path);
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            let seen = opened.load(Ordering::SeqCst);
-            // Opened to read and write, which waits for no peer, and held until
-            // the writer has returned.
-            let rescue = host_fs::open_with(File::options().read(true).write(true), &fifo.path);
-            if rescue.is_ok() {
-                writer.join().unwrap();
+        for path in [&*fifo.path, Path::new("/dev/null")] {
+            let opened = open(path);
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::fd::AsRawFd as _;
+                let file = opened.unwrap();
+                // SAFETY: the descriptor is open while `file` is, and the call
+                // reads no further argument.
+                let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+                assert!(flags >= 0 && flags & libc::O_PATH != 0, "{flags:#o}");
             }
-            rescue.expect("open the FIFO to read and write");
-            seen
-        });
-        assert!(!seen, "the FIFO was opened");
+            #[cfg(target_os = "macos")]
+            assert!(opened.is_none(), "{}", path.display());
+        }
     }
 }
