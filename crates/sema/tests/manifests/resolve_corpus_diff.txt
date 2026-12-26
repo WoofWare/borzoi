@@ -686,6 +686,7 @@ src/Compiler/AbstractIL/ilwrite.fs:925:30 "ty"	gap
 src/Compiler/AbstractIL/ilwrite.fs:928:30 "ty"	gap
 src/Compiler/AbstractIL/ilwrite.fs:937:30 "ty"	gap
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs	compared fcs-check-errors b1=21 assembly=12 external=11
+src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:107:25 "cenv"	gap
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:110:24 "elems.Length"	assembly-gap
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:65:25 "&&"	assembly-gap
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:85:25 "&&"	assembly-gap

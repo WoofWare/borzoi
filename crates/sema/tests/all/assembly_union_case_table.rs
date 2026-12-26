@@ -46,7 +46,8 @@ use std::path::{Path, PathBuf};
 
 use crate::common::{
     FileUses, NormalisedProjectUse, ensure_abbrev_fixture_built,
-    ensure_active_pattern_fixture_built, ensure_autoopen_fixture_built, ensure_fsharp_core_dll,
+    ensure_active_pattern_fixture_built, ensure_autoopen_fixture_built,
+    ensure_case_pattern_autoopen_fixture_built, ensure_fsharp_core_dll,
     ensure_union_case_autoopen_fixture_built, ensure_union_case_shadow_fixture_built, fixture_file,
     invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
 };
@@ -152,6 +153,39 @@ const DECLS: &[(&str, &str)] = &[
     (
         "auto_open_union",
         "namespace UcTable.AoUnion\n[<AutoOpen>]\nmodule A =\n    type U = Some of int | None\n",
+    ),
+    (
+        "auto_open_recognisers",
+        "[<AutoOpen>]\n\
+              module UcAutoRecognisers\n\
+              let (|Past|) (d: int) (v: int) = v - d\n\
+              let (|Between|_|) (d: int) (e: int) (v: int) = if v > d && v < e then Some v else None\n\
+              let (|Near|_|) (d: int * int, e: int list) (v: int) = if v > fst d + e.Length then Some v else None\n\
+              let (|Above|_|) (d: int option) (v: int) = if Some v > d then Some v else None\n",
+    ),
+    (
+        "namespace_recogniser",
+        "namespace UcTable.Own\n\
+              [<AutoOpen>]\n\
+              module A =\n\
+              \x20   let (|Inner|_|) (d: int) (v: int) = if v > d then Some v else None\n",
+    ),
+    (
+        "recogniser_and_possible_case",
+        "module UcTable.Beside\n\
+              let (|Close|_|) (d: int) (v: int) = if v < d then Some v else None\n\
+              type OfClose = Close\n",
+    ),
+    (
+        "rejected_case",
+        "module UcTable.Rejected\n\
+              type U = | [<System.Obsolete(\"\", true)>] Scale of int\n",
+    ),
+    (
+        "extern",
+        "module UcTable.Native\n\
+              [<System.Runtime.InteropServices.DllImport \"native\">]\n\
+              extern int call(int x)\n",
     ),
 ];
 
@@ -1356,6 +1390,18 @@ const RECOVERED: &[Row] = &[
         )],
     },
     Row {
+        label: "a case that the walk finds, given its fields as several arguments",
+        decls: &[],
+        src: "module UcX07\n\
+              type Shape = Box of int * int | Dot\n\
+              let area shape = match shape with Box width height -> width * height | Dot -> 0\n",
+        probes: &[
+            commit("Box", 1, "proj:UcX07.Shape.Box:unioncase"),
+            commit("width", 1, "proj:width:member"),
+            commit("height", 1, "proj:height:member"),
+        ],
+    },
+    Row {
         label: "a pattern cut off mid-name",
         decls: &[],
         src: "module UcX01\n\
@@ -2072,6 +2118,24 @@ const RECOGNISERS: &[Row] = &[
         ],
     },
     Row {
+        label: "a recogniser of the namespace's auto-opened module, from an earlier file",
+        decls: &["namespace_recogniser"],
+        src: "namespace UcTable.Own\n\
+              module UcP12 =\n\
+              \x20   let low = 1\n\
+              \x20   let f n = match n with Inner low hit -> low + hit | _ -> low\n",
+        probes: &[
+            commit(
+                "Inner",
+                0,
+                "proj:UcTable.Own.A.(|Inner|_|).Inner:activepatterncase",
+            ),
+            commit("low", 1, "proj:UcTable.Own.UcP12.low:member"),
+            commit("low", 2, "proj:UcTable.Own.UcP12.low:member"),
+            commit("hit", 1, "proj:hit:member"),
+        ],
+    },
+    Row {
         label: "a value with another attribute after the open",
         decls: &[],
         src: "module UcP40\n\
@@ -2098,6 +2162,368 @@ const RECOGNISERS: &[Row] = &[
                 1,
                 "proj:result:member",
                 "the value's attribute is unread, and only a literal takes the name from the recogniser",
+            ),
+        ],
+    },
+];
+
+const PAST: &str = "proj:UcAutoRecognisers.(|Past|).Past:activepatterncase";
+const BETWEEN: &str = "proj:UcAutoRecognisers.(|Between|_|).Between:activepatterncase";
+
+/// Why the heads in [`DECLINED_HEADS`] decline.
+const HEAD: &str = "the walk cannot place the name";
+
+/// Why the parameters in [`DECLINED_HEADS`] decline.
+const PARAMETER: &str = "no new name, and the walk does not say which value it is";
+
+/// Patterns whose bare head the walk declines. F# reads each curried argument of a
+/// recogniser but the last as an expression, so a name in it is a value in scope: the
+/// walk declines it, there and in what the pattern scopes over. It binds the names in
+/// the last, which is a parameter too where the recogniser hands nothing back (#2172).
+///
+/// The walk asks only whether it has committed the head, not why it hasn't. So there
+/// are rows for the four ways that ordinary code has, and one in which the walk records
+/// its decline, all in a `match`; two for the shape of an argument; and one for each
+/// loop that binds a pattern's names (`prepare_binding`, `prepare_local_bindings`,
+/// `pattern_binders`) in each role it has, for a `let!`, and for the other places that
+/// hand such a loop a pattern. A module's own `let (Past low hit) = …` has none: it
+/// exports both names (#1847). The last three are a union case's named fields, which
+/// all bind, the one answer that this costs under a pattern F# accepts, and an answer
+/// that a case of the head's name costs.
+const DECLINED_HEADS: &[Row] = &[
+    Row {
+        label: "the namespace's own auto-opened module, in a match",
+        decls: &[],
+        src: "namespace UcD01\n\
+              [<AutoOpen>]\n\
+              module A =\n\
+              \x20   let (|Fresh|_|) (d: int) (v: int) = if v > d then Some v else None\n\
+              module Use =\n\
+              \x20   let low = 1\n\
+              \x20   let f n = match n with Fresh low hit -> low + hit | _ -> low\n",
+        probes: &[
+            defer(
+                "Fresh",
+                1,
+                "proj:UcD01.A.(|Fresh|_|).Fresh:activepatterncase",
+                HEAD,
+            ),
+            defer("low", 1, "proj:UcD01.Use.low:member", PARAMETER),
+            defer("low", 2, "proj:UcD01.Use.low:member", PARAMETER),
+            commit("hit", 1, "proj:hit:member"),
+            commit("low", 3, "proj:UcD01.Use.low:member"),
+        ],
+    },
+    Row {
+        label: "a file that is an auto-opened module, and two parameters",
+        decls: &["auto_open_recognisers"],
+        src: "module UcD02\n\
+              let low = 1\n\
+              let high = 9\n\
+              let f n = match n with Between low high hit -> low + high + hit | _ -> low\n",
+        probes: &[
+            defer("Between", 0, BETWEEN, HEAD),
+            defer("low", 1, "proj:UcD02.low:member", PARAMETER),
+            defer("high", 1, "proj:UcD02.high:member", PARAMETER),
+            defer("low", 2, "proj:UcD02.low:member", PARAMETER),
+            defer("high", 2, "proj:UcD02.high:member", PARAMETER),
+            commit("hit", 1, "proj:hit:member"),
+            commit("low", 3, "proj:UcD02.low:member"),
+        ],
+    },
+    Row {
+        label: "a module opened before one with an `extern`",
+        decls: &["extern"],
+        src: "module UcD03\n\
+              open Demo.ApShape.Recognizers\n\
+              open UcTable.Native\n\
+              let factor = 1\n\
+              let f n = match n with Scale factor result -> factor + result\n",
+        probes: &[
+            defer(
+                "Scale",
+                0,
+                "SemaActivePatternFixture:Demo.ApShape.Recognizers.(|Scale|).Scale:activepatterncase",
+                HEAD,
+            ),
+            defer("factor", 1, "proj:UcD03.factor:member", PARAMETER),
+            defer("factor", 2, "proj:UcD03.factor:member", PARAMETER),
+            commit("result", 1, "proj:result:member"),
+        ],
+    },
+    Row {
+        label: "a library's `[<assembly: AutoOpen>]`",
+        decls: &[],
+        src: "module UcD04\n\
+              let low = 1\n\
+              let f n = match n with AutoSome1 low hit -> low + hit | _ -> low\n",
+        probes: &[
+            defer(
+                "AutoSome1",
+                0,
+                "SemaCasePatternAutoOpenFixture:Cases.Retained.Auto.(|AutoSome1|_|).AutoSome1:activepatterncase",
+                HEAD,
+            ),
+            defer("low", 1, "proj:UcD04.low:member", PARAMETER),
+            defer("low", 2, "proj:UcD04.low:member", PARAMETER),
+            commit("hit", 1, "proj:hit:member"),
+            commit("low", 3, "proj:UcD04.low:member"),
+        ],
+    },
+    Row {
+        label: "a module that may have a union case of the name too",
+        decls: &["recogniser_and_possible_case"],
+        src: "module UcD05\n\
+              open UcTable.Beside\n\
+              let low = 1\n\
+              let f n = match n with Close low hit -> low + hit | _ -> low\n",
+        probes: &[
+            defer(
+                "Close",
+                0,
+                "proj:UcTable.Beside.(|Close|_|).Close:activepatterncase",
+                HEAD,
+            ),
+            defer("low", 1, "proj:UcD05.low:member", PARAMETER),
+            defer("low", 2, "proj:UcD05.low:member", PARAMETER),
+            commit("hit", 1, "proj:hit:member"),
+            commit("low", 3, "proj:UcD05.low:member"),
+        ],
+    },
+    Row {
+        label: "names inside a larger parameter",
+        decls: &["auto_open_recognisers"],
+        src: "module UcD06\n\
+              let low = 1\n\
+              let high = 9\n\
+              let f n = match n with Near ((low, high), [low]) hit -> low + high + hit | _ -> low\n",
+        probes: &[
+            defer(
+                "Near",
+                0,
+                "proj:UcAutoRecognisers.(|Near|_|).Near:activepatterncase",
+                HEAD,
+            ),
+            defer("low", 1, "proj:UcD06.low:member", PARAMETER),
+            defer("high", 1, "proj:UcD06.high:member", PARAMETER),
+            defer("low", 2, "proj:UcD06.low:member", PARAMETER),
+            defer("low", 3, "proj:UcD06.low:member", PARAMETER),
+            defer("high", 2, "proj:UcD06.high:member", PARAMETER),
+            commit("hit", 1, "proj:hit:member"),
+            commit("low", 4, "proj:UcD06.low:member"),
+        ],
+    },
+    Row {
+        label: "a second such head in the last argument of the first",
+        decls: &["auto_open_recognisers"],
+        src: "module UcD07\n\
+              let low = 1\n\
+              let high = 9\n\
+              let f n = match n with Past low (Past high hit) -> low + high + hit\n",
+        probes: &[
+            defer("Past", 0, PAST, HEAD),
+            defer("Past", 1, PAST, HEAD),
+            defer("low", 1, "proj:UcD07.low:member", PARAMETER),
+            defer("high", 1, "proj:UcD07.high:member", PARAMETER),
+            defer("low", 2, "proj:UcD07.low:member", PARAMETER),
+            defer("high", 2, "proj:UcD07.high:member", PARAMETER),
+            commit("hit", 1, "proj:hit:member"),
+        ],
+    },
+    Row {
+        label: "a module function's parameter",
+        decls: &["auto_open_recognisers"],
+        src: "module UcD08\n\
+              let low = 1\n\
+              let f (Past low hit) = low + hit\n\
+              let after = low\n",
+        probes: &[
+            defer("Past", 0, PAST, HEAD),
+            defer("low", 1, "proj:UcD08.low:member", PARAMETER),
+            defer("low", 2, "proj:UcD08.low:member", PARAMETER),
+            commit("hit", 1, "proj:hit:member"),
+            commit("low", 3, "proj:UcD08.low:member"),
+        ],
+    },
+    Row {
+        label: "a local function's parameter",
+        decls: &["auto_open_recognisers"],
+        src: "module UcD09\n\
+              let low = 1\n\
+              let f () =\n\
+              \x20   let inner (Past low hit) = low + hit\n\
+              \x20   inner low\n",
+        probes: &[
+            defer("Past", 0, PAST, HEAD),
+            defer("low", 1, "proj:UcD09.low:member", PARAMETER),
+            defer("low", 2, "proj:UcD09.low:member", PARAMETER),
+            commit("hit", 1, "proj:hit:member"),
+            commit("low", 3, "proj:UcD09.low:member"),
+        ],
+    },
+    Row {
+        label: "a local `let`",
+        decls: &["auto_open_recognisers"],
+        src: "module UcD10\n\
+              let low = 1\n\
+              let f n =\n\
+              \x20   let (Past low hit) = n\n\
+              \x20   low + hit\n\
+              let after = low\n",
+        probes: &[
+            defer("Past", 0, PAST, HEAD),
+            defer("low", 1, "proj:UcD10.low:member", PARAMETER),
+            defer("low", 2, "proj:UcD10.low:member", PARAMETER),
+            commit("hit", 1, "proj:hit:member"),
+            commit("low", 3, "proj:UcD10.low:member"),
+        ],
+    },
+    Row {
+        label: "a class's `let`, used in a member",
+        decls: &["auto_open_recognisers"],
+        src: "module UcD11\n\
+              let low = 1\n\
+              type C(n: int) =\n\
+              \x20   let (Past low hit) = n\n\
+              \x20   member _.M = low + hit\n\
+              let after = low\n",
+        probes: &[
+            defer("Past", 0, PAST, HEAD),
+            defer("low", 1, "proj:UcD11.low:member", PARAMETER),
+            defer("low", 2, "proj:UcD11.low:member", PARAMETER),
+            commit("hit", 1, "proj:hit:member"),
+            commit("low", 3, "proj:UcD11.low:member"),
+        ],
+    },
+    Row {
+        label: "a lambda's parameter",
+        decls: &["auto_open_recognisers"],
+        src: "module UcD12\n\
+              let low = 1\n\
+              let f = (fun (Past low hit) -> low + hit) low\n",
+        probes: &[
+            defer("Past", 0, PAST, HEAD),
+            defer("low", 1, "proj:UcD12.low:member", PARAMETER),
+            defer("low", 2, "proj:UcD12.low:member", PARAMETER),
+            commit("hit", 1, "proj:hit:member"),
+            commit("low", 3, "proj:UcD12.low:member"),
+        ],
+    },
+    Row {
+        label: "a `let!`, whose head the walk does not look up",
+        decls: &["auto_open_recognisers"],
+        src: "module UcD13\n\
+              let low = 1\n\
+              let high = 9\n\
+              let f () = async { let! Between low high hit = async { return 3 } in return low + high + hit }\n\
+              let after = low\n",
+        probes: &[
+            defer("Between", 0, BETWEEN, HEAD),
+            defer("low", 1, "proj:UcD13.low:member", PARAMETER),
+            defer("high", 1, "proj:UcD13.high:member", PARAMETER),
+            defer("low", 2, "proj:UcD13.low:member", PARAMETER),
+            defer("high", 2, "proj:UcD13.high:member", PARAMETER),
+            commit("hit", 1, "proj:hit:member"),
+            commit("low", 3, "proj:UcD13.low:member"),
+        ],
+    },
+    Row {
+        label: "an active pattern's own parameter, a member's, a setter's, a loop's variable, a case's \
+                field, and a `let!` in parentheses",
+        decls: &["auto_open_recognisers"],
+        src: "module UcD17\n\
+              let low = 1\n\
+              let (|Own|) (Past low hit) = low + hit\n\
+              type C() =\n\
+              \x20   member _.M(Past low hit) = low + hit\n\
+              \x20   member _.P with set (Past low hit) = ignore (low + hit)\n\
+              let f ns = for Past low hit in ns do ignore (low + hit)\n\
+              let g n = match n with Some (Past low hit) -> low + hit | None -> 0\n\
+              let h () = async { let! (Past low hit) = async { return 3 } in return low + hit }\n\
+              let after = low\n",
+        probes: &[
+            defer("Past", 0, PAST, HEAD),
+            defer("low", 1, "proj:UcD17.low:member", PARAMETER),
+            defer("low", 2, "proj:UcD17.low:member", PARAMETER),
+            commit("hit", 1, "proj:hit:member"),
+            defer("Past", 1, PAST, HEAD),
+            defer("low", 3, "proj:UcD17.low:member", PARAMETER),
+            defer("low", 4, "proj:UcD17.low:member", PARAMETER),
+            commit("hit", 3, "proj:hit:member"),
+            defer("Past", 2, PAST, HEAD),
+            defer("low", 5, "proj:UcD17.low:member", PARAMETER),
+            defer("low", 6, "proj:UcD17.low:member", PARAMETER),
+            commit("hit", 5, "proj:hit:member"),
+            defer("Past", 3, PAST, HEAD),
+            defer("low", 7, "proj:UcD17.low:member", PARAMETER),
+            defer("low", 8, "proj:UcD17.low:member", PARAMETER),
+            commit("hit", 7, "proj:hit:member"),
+            defer("Past", 4, PAST, HEAD),
+            defer("low", 9, "proj:UcD17.low:member", PARAMETER),
+            defer("low", 10, "proj:UcD17.low:member", PARAMETER),
+            commit("hit", 9, "proj:hit:member"),
+            defer("Past", 5, PAST, HEAD),
+            defer("low", 11, "proj:UcD17.low:member", PARAMETER),
+            defer("low", 12, "proj:UcD17.low:member", PARAMETER),
+            commit("hit", 11, "proj:hit:member"),
+            commit("low", 13, "proj:UcD17.low:member"),
+        ],
+    },
+    Row {
+        label: "the named fields of a union case, before an `extern`",
+        decls: &["extern"],
+        src: "module UcD14\n\
+              type Span = Pair of first: int * second: int\n\
+              open UcTable.Native\n\
+              let f s = match s with Pair (first = low; second = high) -> low + high\n",
+        probes: &[
+            defer("Pair", 1, "proj:UcD14.Span.Pair:unioncase", HEAD),
+            commit("low", 1, "proj:low:member"),
+            commit("high", 1, "proj:high:member"),
+        ],
+    },
+    Row {
+        label: "a parameter that is a union case without a field",
+        decls: &["auto_open_recognisers"],
+        src: "module UcD15\n\
+              let f n = match n with Above None hit -> hit | _ -> 0\n",
+        probes: &[
+            defer(
+                "Above",
+                0,
+                "proj:UcAutoRecognisers.(|Above|_|).Above:activepatterncase",
+                HEAD,
+            ),
+            defer(
+                "None",
+                0,
+                NONE,
+                "a cost: the walk would answer it as the pattern it is not",
+            ),
+            commit("hit", 1, "proj:hit:member"),
+        ],
+    },
+    Row {
+        label: "a library's recogniser, and a case of its name that F# rejects",
+        decls: &["rejected_case"],
+        src: "module UcD16\n\
+              open Demo.ApShape.Recognizers\n\
+              let factor = 1\n\
+              let f n = match n with Scale factor result -> factor + result\n",
+        probes: &[
+            defer(
+                "Scale",
+                0,
+                "SemaActivePatternFixture:Demo.ApShape.Recognizers.(|Scale|).Scale:activepatterncase",
+                HEAD,
+            ),
+            commit("factor", 1, "proj:UcD16.factor:member"),
+            commit("factor", 2, "proj:UcD16.factor:member"),
+            defer(
+                "result",
+                1,
+                "proj:result:member",
+                "a cost: F# binds nothing under a case it rejects, and the walk goes by the name alone",
             ),
         ],
     },
@@ -2398,6 +2824,17 @@ fn every_recogniser_sharing_its_name_agrees_with_fcs() {
     let fixture = &[ensure_active_pattern_fixture_built()];
     run_table(RECOGNISERS, false, fixture);
     run_table(RECOGNISERS_UNDER_A_LITERAL, true, fixture);
+}
+
+/// The same grading of the names under a head that the walk declines
+/// ([`DECLINED_HEADS`]).
+#[test]
+fn every_name_under_a_declined_head_agrees_with_fcs() {
+    let fixtures = &[
+        ensure_active_pattern_fixture_built(),
+        ensure_case_pattern_autoopen_fixture_built(),
+    ];
+    run_table(DECLINED_HEADS, false, fixtures);
 }
 
 /// Grade `rows` against FCS, with `fixtures` referenced beside FSharp.Core on
