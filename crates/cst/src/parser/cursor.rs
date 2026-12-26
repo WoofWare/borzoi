@@ -28,6 +28,7 @@ impl<'src> Parser<'src> {
             filtered: FilteredCursor::new(filtered_tokens),
             block_depth_prefix,
             raw_consumed_end: 0,
+            in_member_head: false,
             builder: TreeBuilder::new(),
             errors: Vec::new(),
             last_binding_owns_close: false,
