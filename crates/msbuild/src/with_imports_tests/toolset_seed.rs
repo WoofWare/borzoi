@@ -16,6 +16,15 @@ fn canonical_sdk(
     tmp: &Path,
     version: &str,
 ) -> impl Fn(&str) -> Result<SdkResolution, SdkResolveError> + use<> {
+    canonical_sdk_with_targets(tmp, version, "<Project/>")
+}
+
+/// [`canonical_sdk`] whose `Sdk.targets` is `targets`.
+fn canonical_sdk_with_targets(
+    tmp: &Path,
+    version: &str,
+    targets: &str,
+) -> impl Fn(&str) -> Result<SdkResolution, SdkResolveError> + use<> {
     let root = tmp
         .join("dotnet")
         .join("sdk")
@@ -24,7 +33,7 @@ fn canonical_sdk(
         .join("MySdk")
         .join("Sdk");
     let props = write_at(&root, "Sdk.props", "<Project/>");
-    let targets = write_at(&root, "Sdk.targets", "<Project/>");
+    let targets = write_at(&root, "Sdk.targets", targets);
     move |name: &str| {
         if name == "MySdk" {
             Ok(SdkResolution::from(SdkPaths {
@@ -142,6 +151,142 @@ fn the_toolset_decides_whether_compile_order_is_read() {
             assert_eq!(files, if reads { sorted } else { as_written }, "{case}");
         }
     }
+}
+
+/// An overridable toolset name the project may have written before the SDK
+/// resolved, by a write the walk refused or one under a gate it could not
+/// decide, is no slot for the toolset's seed: MSBuild holds the project's
+/// value there (#1049, measured on SDK 10.0.401), so the slot stays unbound,
+/// and a read of it, or of a name copied from it, declines.
+///
+/// Each row is a name, a way to write it that the walk cannot settle, and a
+/// place the SDK resolves: an explicit import before the read in the body, or
+/// the project's own `Sdk` with the read in `Sdk.targets`, whose resolution
+/// seeds again. A seed into the slot would leave every read inexact all the
+/// same where the slot's trust is already doubted, so each row also holds the
+/// raw values: neither the name nor its copy holds the seed, and the copy is
+/// empty, which is what the build-blind table holds of an unbound name. Under
+/// the project's own `Sdk`, `Sdk.props` seeds the slot before the body runs,
+/// as the toolset defines the name before MSBuild reads the project, so an
+/// undecided write there leaves that earlier value bound, doubted: those rows
+/// hold the reads alone. A refused write unbinds the slot, so `Sdk.targets`'s
+/// resolution is a seed after the write there too.
+#[test]
+fn a_seed_never_fills_a_slot_the_project_may_have_written() {
+    const NAMES: [&str; 3] = [
+        "MSBuildExtensionsPath32",
+        "MSBuildSDKsPath",
+        "MSBuildExtensionsPath",
+    ];
+    // The write, whether the walk refuses it (rather than leaving its gate
+    // undecided), and the text it sits in, with `{w}` for the property element.
+    let writes = |name: &str| {
+        let refused = format!("<{name}>$([System.String]::Copy('1.0'))</{name}>");
+        let plain = format!("<{name}>1.0</{name}>");
+        let gated = format!("<{name} Condition=\"'É' == 'é'\">1.0</{name}>");
+        [
+            (
+                refused.clone(),
+                true,
+                format!("<PropertyGroup>{refused}</PropertyGroup>"),
+            ),
+            (
+                gated.clone(),
+                false,
+                format!("<PropertyGroup>{gated}</PropertyGroup>"),
+            ),
+            (
+                plain.clone(),
+                false,
+                format!("<PropertyGroup Condition=\"'É' == 'é'\">{plain}</PropertyGroup>"),
+            ),
+            (
+                plain.clone(),
+                false,
+                format!(
+                    "<Choose><When Condition=\"'É' == 'é'\"><PropertyGroup>{plain}</PropertyGroup></When></Choose>"
+                ),
+            ),
+            (
+                refused.clone(),
+                true,
+                format!(
+                    "<Choose><When Condition=\"'a' == 'a'\"><PropertyGroup>{refused}</PropertyGroup></When></Choose>"
+                ),
+            ),
+        ]
+    };
+    let mut rows = 0;
+    for name in NAMES {
+        for (write, refused, text) in writes(name) {
+            for own_sdk in [false, true] {
+                rows += 1;
+                let row = format!("{name}: {text}, own Sdk {own_sdk}");
+                let read = format!("<PropertyGroup><A>$({name})</A></PropertyGroup>");
+                let tmp = TempDir::new().unwrap();
+                let (resolver, body) = if own_sdk {
+                    (
+                        canonical_sdk_with_targets(
+                            tmp.path(),
+                            "10.0.100",
+                            &format!("<Project>{read}</Project>"),
+                        ),
+                        format!("<Project Sdk=\"MySdk\">{text}</Project>"),
+                    )
+                } else {
+                    (
+                        canonical_sdk_with_targets(tmp.path(), "10.0.100", "<Project/>"),
+                        format!(
+                            "<Project>{text}<Import Project=\"Sdk.props\" Sdk=\"MySdk\" />{read}</Project>"
+                        ),
+                    )
+                };
+                let project_path = write_at(tmp.path(), "Demo.fsproj", &body);
+                let result = parse_file_with_sdk_env(
+                    &project_path,
+                    resolver,
+                    HashMap::new(),
+                    HashMap::new(),
+                );
+                let seed = tmp.path().join("dotnet").join("sdk");
+                let seed = seed.to_string_lossy();
+                assert!(
+                    !result.property(name).is_exact(),
+                    "{row}: {name} reads {:?}",
+                    result.property(name)
+                );
+                if refused {
+                    assert_eq!(
+                        result.property(name),
+                        PropertyRead::UnsetInexact(crate::InexactUnset::Refused),
+                        "{row} ({write})"
+                    );
+                }
+                assert!(
+                    result.property("A").untrusted_cause().is_some(),
+                    "{row}: A reads {:?}",
+                    result.property("A")
+                );
+                // Whether the toolset seeded the slot before the write.
+                if own_sdk && !refused {
+                    continue;
+                }
+                for raw in [name, "A"] {
+                    let held = result.properties.get(raw).map(String::as_str);
+                    assert!(
+                        !held.unwrap_or_default().contains(seed.as_ref()),
+                        "{row}: {raw} holds the toolset's seed {held:?}"
+                    );
+                }
+                assert_eq!(
+                    result.properties.get("A").map(String::as_str),
+                    Some(""),
+                    "{row}: A copies an unbound slot"
+                );
+            }
+        }
+    }
+    assert_eq!(rows, NAMES.len() * 5 * 2);
 }
 
 /// `Seen`, the body's copy of `$(VisualStudioVersion)`, when committed.
