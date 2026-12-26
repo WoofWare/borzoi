@@ -1,6 +1,6 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
-#   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib read_checks::tests::mounts::what_an_event_leaves_stale_on_a_quiet_mount_is_pinned -- --include-ignored
+#   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib read_checks::tests::mounts::what_events_leave_stale_on_a_quiet_mount_is_pinned -- --include-ignored
 / quiet: a look fails at above it; remove a file, its event unreadable: read a link to its directory	stale (#2117): listing
 / quiet: a look fails at above it; remove a file, its event unreadable: read it	stale (#2117): kind, link kind, canonical path
 / quiet: a look fails at above it; remove a file, its event unreadable: read it through a link	stale (#2117): kind, link kind, canonical path
@@ -717,6 +717,18 @@
 / quiet: replace a directory by one with more files, named by a link to it (at the look a directory): read below it	stale (#2117): listing
 / quiet: replace a directory by one with more files, named by a link to it (at the look a directory): read below it through a link, by the link named	right: listing
 / quiet: replace a directory by one with more files, named by a link to it (at the look a directory): read it (at the look a name leads to it)	stale (#2117): listing
+/ quiet: replace a directory by one with more files, named by a link to it (at the look a directory); handled, call 0 of the look failing: read a link to it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one with more files, named by a link to it (at the look a directory); handled, call 0 of the look failing: read below it	right: listing
+/ quiet: replace a directory by one with more files, named by a link to it (at the look a directory); handled, call 0 of the look failing: read below it through a link, by the link named	right: listing
+/ quiet: replace a directory by one with more files, named by a link to it (at the look a directory); handled, call 0 of the look failing: read it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one with more files, named by a link to it (at the look a directory); handled, call 1 of the look failing: read a link to it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one with more files, named by a link to it (at the look a directory); handled, call 1 of the look failing: read below it	stale (#2117): listing
+/ quiet: replace a directory by one with more files, named by a link to it (at the look a directory); handled, call 1 of the look failing: read below it through a link, by the link named	right: listing
+/ quiet: replace a directory by one with more files, named by a link to it (at the look a directory); handled, call 1 of the look failing: read it (at the look a name leads to it)	stale (#2117): listing
+/ quiet: replace a directory by one with more files, named by a link to it (at the look a directory); handled, call 2 of the look failing: read a link to it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one with more files, named by a link to it (at the look a directory); handled, call 2 of the look failing: read below it	right: listing
+/ quiet: replace a directory by one with more files, named by a link to it (at the look a directory); handled, call 2 of the look failing: read below it through a link, by the link named	right: listing
+/ quiet: replace a directory by one with more files, named by a link to it (at the look a directory); handled, call 2 of the look failing: read it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one with more files, named by a link to it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to it; then a link to it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one with more files, named by a link to it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it through a link, by the link named; then below it through a link, by the link named	right: listing
 / quiet: replace a directory by one with more files, named by a link to it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it; then below it	stale (#2117): listing
@@ -815,6 +827,16 @@
 / quiet: replace a directory by one with more files, named by it (at the look a directory): read below it through a link	right: listing
 / quiet: replace a directory by one with more files, named by it (at the look a directory): read it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one with more files, named by it (at the look a directory): read it through a link (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one with more files, named by it (at the look a directory); handled, call 0 of the look failing: read a link to it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one with more files, named by it (at the look a directory); handled, call 0 of the look failing: read below it	right: listing
+/ quiet: replace a directory by one with more files, named by it (at the look a directory); handled, call 0 of the look failing: read below it through a link	right: listing
+/ quiet: replace a directory by one with more files, named by it (at the look a directory); handled, call 0 of the look failing: read it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one with more files, named by it (at the look a directory); handled, call 0 of the look failing: read it through a link (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one with more files, named by it (at the look a directory); handled, call 1 of the look failing: read a link to it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one with more files, named by it (at the look a directory); handled, call 1 of the look failing: read below it	right: listing
+/ quiet: replace a directory by one with more files, named by it (at the look a directory); handled, call 1 of the look failing: read below it through a link	right: listing
+/ quiet: replace a directory by one with more files, named by it (at the look a directory); handled, call 1 of the look failing: read it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one with more files, named by it (at the look a directory); handled, call 1 of the look failing: read it through a link (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one with more files, named by it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to it; then a link to it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one with more files, named by it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to its directory; then a link to it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one with more files, named by it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to its directory; then below it through a link, by the link named	right: listing
@@ -909,6 +931,10 @@
 / quiet: replace a directory by one with more files, named by it (at the look nothing, elsewhere); rename a directory over nothing, named by it and it (at the look nothing and a directory): read it; then it and elsewhere	right: kind, link kind, canonical path
 / quiet: replace a directory by one with more files, named by it through a link (at the look a directory): read it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one with more files, named by it through a link (at the look a directory): read it through a link (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one with more files, named by it through a link (at the look a directory); handled, call 0 of the look failing: read it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one with more files, named by it through a link (at the look a directory); handled, call 0 of the look failing: read it through a link (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one with more files, named by it through a link (at the look a directory); handled, call 1 of the look failing: read it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one with more files, named by it through a link (at the look a directory); handled, call 1 of the look failing: read it through a link (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one with more files, named by it through a link (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to its directory; then a link to it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one with more files, named by it through a link (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to its directory; then below it through a link, by the link named	right: listing
 / quiet: replace a directory by one with more files, named by it through a link (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read above it; then a link to it (at the look a name leads to it)	right: listing
@@ -1022,6 +1048,15 @@
 / quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory): read below it	right: source, text
 / quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory): read below it through a link	right: source, text
 / quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory): read below it through a link, by the link named	right: source, text
+/ quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 0 of the look failing: read below it	right: source, text
+/ quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 0 of the look failing: read below it through a link	right: source, text
+/ quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 0 of the look failing: read below it through a link, by the link named	right: source, text
+/ quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 1 of the look failing: read below it	right: source, text
+/ quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 1 of the look failing: read below it through a link	right: source, text
+/ quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 1 of the look failing: read below it through a link, by the link named	right: source, text
+/ quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 2 of the look failing: read below it	right: source, text
+/ quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 2 of the look failing: read below it through a link	right: source, text
+/ quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 2 of the look failing: read below it through a link, by the link named	right: source, text
 / quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to it; then a link to it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it through a link, by the link named; then below it through a link, by the link named	right: source, text, listing
 / quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it through a link; then below it through a link	right: source, text
@@ -1083,6 +1118,8 @@
 / quiet: replace a directory by one with other bytes, named by a link to it (at the look nothing, elsewhere); remove a link, named by it (at the look nothing): read a link to its directory; then a link to its directory	right: listing
 / quiet: replace a directory by one with other bytes, named by a link to it (at the look nothing, elsewhere); remove a link, named by it (at the look nothing): read below it through a link; then elsewhere	stale (#2127): source, text
 / quiet: replace a directory by one with other bytes, named by a link to it (at the look nothing, elsewhere); remove a link, named by it (at the look nothing): read below it; then elsewhere	stale (#2127): source, text
+/ quiet: replace a directory by one with other bytes, named by a link to it (at the look nothing, elsewhere); rename a directory over nothing, its event unreadable; handled; rename a directory over nothing, its event unreadable: read below it through a link, by the link named; then below it through a link and elsewhere; then elsewhere and a link to it	stale (#2127): source, text
+/ quiet: replace a directory by one with other bytes, named by a link to it (at the look nothing, elsewhere); rename a directory over nothing, its event unreadable; handled; rename a directory over nothing, its event unreadable: read below it; then below it and elsewhere; then elsewhere and a link to it	stale (#2127): source, text
 / quiet: replace a directory by one with other bytes, named by a link to it (at the look nothing, elsewhere); rename a directory over nothing, named by it and it (at the look nothing and a directory): read a link to it; then a link to it and elsewhere	right: kind, canonical path
 / quiet: replace a directory by one with other bytes, named by a link to it (at the look nothing, elsewhere); rename a directory over nothing, named by it and it (at the look nothing and a directory): read a link to its directory; then a link to its directory and a link to its directory	right: listing
 / quiet: replace a directory by one with other bytes, named by a link to it (at the look nothing, elsewhere); rename a directory over nothing, named by it and it (at the look nothing and a directory): read elsewhere; then elsewhere and it (at the look a name leads to it)	right: kind, link kind, canonical path, listing
@@ -1115,6 +1152,10 @@
 / quiet: replace a directory by one with other bytes, named by a link to it (at the look nothing, elsewhere); rename a link over nothing, named by it and it (at the look nothing and a directory): read elsewhere; then elsewhere and it (at the look a name leads to it)	right: kind, link kind, canonical path, listing
 / quiet: replace a directory by one with other bytes, named by it (at the look a directory): read below it	right: source, text
 / quiet: replace a directory by one with other bytes, named by it (at the look a directory): read below it through a link	right: source, text
+/ quiet: replace a directory by one with other bytes, named by it (at the look a directory); handled, call 0 of the look failing: read below it	right: source, text
+/ quiet: replace a directory by one with other bytes, named by it (at the look a directory); handled, call 0 of the look failing: read below it through a link	right: source, text
+/ quiet: replace a directory by one with other bytes, named by it (at the look a directory); handled, call 1 of the look failing: read below it	right: source, text
+/ quiet: replace a directory by one with other bytes, named by it (at the look a directory); handled, call 1 of the look failing: read below it through a link	right: source, text
 / quiet: replace a directory by one with other bytes, named by it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to it; then a link to it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one with other bytes, named by it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to its directory; then a link to it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one with other bytes, named by it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to its directory; then below it through a link, by the link named	right: listing
@@ -1195,12 +1236,18 @@
 / quiet: replace a directory by one with other bytes, named by it (at the look nothing, elsewhere); remove a directory, named by it through a link (at the look nothing): read it; then it	right: kind, link kind, canonical path
 / quiet: replace a directory by one with other bytes, named by it (at the look nothing, elsewhere); remove a directory, named by it through a link (at the look nothing): read its directory; then it	right: kind, link kind, canonical path
 / quiet: replace a directory by one with other bytes, named by it (at the look nothing, elsewhere); remove a directory, named by it through a link (at the look nothing): read its directory; then its directory	right: listing
+/ quiet: replace a directory by one with other bytes, named by it (at the look nothing, elsewhere); rename a directory over nothing, its event unreadable; handled; rename a directory over nothing, its event unreadable: read below it through a link; then below it through a link and elsewhere; then elsewhere and a link to it	stale (#2127): source, text
+/ quiet: replace a directory by one with other bytes, named by it (at the look nothing, elsewhere); rename a directory over nothing, its event unreadable; handled; rename a directory over nothing, its event unreadable: read below it; then below it and elsewhere; then elsewhere and a link to it	stale (#2127): source, text
 / quiet: replace a directory by one with other bytes, named by it (at the look nothing, elsewhere); rename a directory over nothing, named by it and it (at the look nothing and a directory): read a link to it; then a link to it and elsewhere	right: kind, canonical path
 / quiet: replace a directory by one with other bytes, named by it (at the look nothing, elsewhere); rename a directory over nothing, named by it and it (at the look nothing and a directory): read a link to its directory; then a link to its directory and a link to its directory	right: listing
 / quiet: replace a directory by one with other bytes, named by it (at the look nothing, elsewhere); rename a directory over nothing, named by it and it (at the look nothing and a directory): read elsewhere; then elsewhere and it (at the look a name leads to it)	right: kind, link kind, canonical path, listing
 / quiet: replace a directory by one with other bytes, named by it (at the look nothing, elsewhere); rename a directory over nothing, named by it and it (at the look nothing and a directory): read it; then it and elsewhere	right: kind, link kind, canonical path
 / quiet: replace a directory by one with other bytes, named by it through a link (at the look a directory): read below it	right: source, text
 / quiet: replace a directory by one with other bytes, named by it through a link (at the look a directory): read below it through a link	right: source, text
+/ quiet: replace a directory by one with other bytes, named by it through a link (at the look a directory); handled, call 0 of the look failing: read below it	right: source, text
+/ quiet: replace a directory by one with other bytes, named by it through a link (at the look a directory); handled, call 0 of the look failing: read below it through a link	right: source, text
+/ quiet: replace a directory by one with other bytes, named by it through a link (at the look a directory); handled, call 1 of the look failing: read below it	right: source, text
+/ quiet: replace a directory by one with other bytes, named by it through a link (at the look a directory); handled, call 1 of the look failing: read below it through a link	right: source, text
 / quiet: replace a directory by one with other bytes, named by it through a link (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to its directory; then a link to it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one with other bytes, named by it through a link (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to its directory; then below it through a link, by the link named	right: listing
 / quiet: replace a directory by one with other bytes, named by it through a link (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read above it; then a link to it (at the look a name leads to it)	right: listing
@@ -1313,6 +1360,21 @@
 / quiet: replace a directory by one without its files, named by a link to it (at the look a directory): read below it through a link	stale (#2117): kind, canonical path
 / quiet: replace a directory by one without its files, named by a link to it (at the look a directory): read below it through a link, by the link named	right: kind, link kind, canonical path, listing
 / quiet: replace a directory by one without its files, named by a link to it (at the look a directory): read it (at the look a name leads to it)	stale (#2117): listing
+/ quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 0 of the look failing: read a link to it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 0 of the look failing: read below it	right: kind, link kind, canonical path, listing
+/ quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 0 of the look failing: read below it through a link	right: kind, canonical path
+/ quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 0 of the look failing: read below it through a link, by the link named	right: kind, link kind, canonical path, listing
+/ quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 0 of the look failing: read it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 1 of the look failing: read a link to it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 1 of the look failing: read below it	stale (#2117): kind, link kind, canonical path, listing
+/ quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 1 of the look failing: read below it through a link	stale (#2117): kind, canonical path
+/ quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 1 of the look failing: read below it through a link, by the link named	right: kind, link kind, canonical path, listing
+/ quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 1 of the look failing: read it (at the look a name leads to it)	stale (#2117): listing
+/ quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 2 of the look failing: read a link to it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 2 of the look failing: read below it	right: kind, link kind, canonical path, listing
+/ quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 2 of the look failing: read below it through a link	right: kind, canonical path
+/ quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 2 of the look failing: read below it through a link, by the link named	right: kind, link kind, canonical path, listing
+/ quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 2 of the look failing: read it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one without its files, named by a link to it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to it; then a link to it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one without its files, named by a link to it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it through a link, by the link named; then below it through a link, by the link named	right: source, text, listing
 / quiet: replace a directory by one without its files, named by a link to it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it through a link; then below it through a link	right: source, text
@@ -1366,6 +1428,10 @@
 / quiet: replace a directory by one without its files, named by a link to it (at the look nothing, elsewhere); remove a link, named by it (at the look nothing): read below it through a link; then elsewhere	stale (#2127): kind, canonical path
 / quiet: replace a directory by one without its files, named by a link to it (at the look nothing, elsewhere); remove a link, named by it (at the look nothing): read below it; then elsewhere	stale (#2127): kind, link kind, canonical path, listing
 / quiet: replace a directory by one without its files, named by a link to it (at the look nothing, elsewhere); remove a link, named by it (at the look nothing): read it; then elsewhere	stale (#2127): listing
+/ quiet: replace a directory by one without its files, named by a link to it (at the look nothing, elsewhere); rename a directory over nothing, its event unreadable; handled; rename a directory over nothing, its event unreadable: read a link to it; then a link to it and elsewhere; then elsewhere and a link to it	right: listing
+/ quiet: replace a directory by one without its files, named by a link to it (at the look nothing, elsewhere); rename a directory over nothing, its event unreadable; handled; rename a directory over nothing, its event unreadable: read below it through a link, by the link named; then below it through a link and elsewhere; then elsewhere and a link to it	right: kind, link kind, canonical path
+/ quiet: replace a directory by one without its files, named by a link to it (at the look nothing, elsewhere); rename a directory over nothing, its event unreadable; handled; rename a directory over nothing, its event unreadable: read below it; then below it and elsewhere; then elsewhere and a link to it	stale (#2127): kind, link kind, canonical path
+/ quiet: replace a directory by one without its files, named by a link to it (at the look nothing, elsewhere); rename a directory over nothing, its event unreadable; handled; rename a directory over nothing, its event unreadable: read it; then it and elsewhere; then elsewhere and it	stale (#2127): listing
 / quiet: replace a directory by one without its files, named by a link to it (at the look nothing, elsewhere); rename a directory over nothing, named by it and it (at the look nothing and a directory): read a link to it; then a link to it and elsewhere	right: kind, canonical path
 / quiet: replace a directory by one without its files, named by a link to it (at the look nothing, elsewhere); rename a directory over nothing, named by it and it (at the look nothing and a directory): read a link to its directory; then a link to its directory and a link to its directory	right: listing
 / quiet: replace a directory by one without its files, named by a link to it (at the look nothing, elsewhere); rename a directory over nothing, named by it and it (at the look nothing and a directory): read elsewhere; then elsewhere and it (at the look a name leads to it)	right: kind, link kind, canonical path, listing
@@ -1408,6 +1474,16 @@
 / quiet: replace a directory by one without its files, named by it (at the look a directory): read below it through a link	right: kind, link kind, canonical path, listing
 / quiet: replace a directory by one without its files, named by it (at the look a directory): read it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one without its files, named by it (at the look a directory): read it through a link (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 0 of the look failing: read a link to it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 0 of the look failing: read below it	right: kind, link kind, canonical path, listing
+/ quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 0 of the look failing: read below it through a link	right: kind, link kind, canonical path, listing
+/ quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 0 of the look failing: read it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 0 of the look failing: read it through a link (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 1 of the look failing: read a link to it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 1 of the look failing: read below it	right: kind, link kind, canonical path, listing
+/ quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 1 of the look failing: read below it through a link	right: kind, link kind, canonical path, listing
+/ quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 1 of the look failing: read it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 1 of the look failing: read it through a link (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one without its files, named by it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to it; then a link to it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one without its files, named by it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to its directory; then a link to it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one without its files, named by it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to its directory; then below it through a link, by the link named	right: listing
@@ -1501,6 +1577,10 @@
 / quiet: replace a directory by one without its files, named by it (at the look nothing, elsewhere); remove a directory, named by it through a link (at the look nothing): read it; then it	right: kind, link kind, canonical path
 / quiet: replace a directory by one without its files, named by it (at the look nothing, elsewhere); remove a directory, named by it through a link (at the look nothing): read its directory; then it	right: kind, link kind, canonical path
 / quiet: replace a directory by one without its files, named by it (at the look nothing, elsewhere); remove a directory, named by it through a link (at the look nothing): read its directory; then its directory	right: listing
+/ quiet: replace a directory by one without its files, named by it (at the look nothing, elsewhere); rename a directory over nothing, its event unreadable; handled; rename a directory over nothing, its event unreadable: read a link to it; then a link to it and elsewhere; then elsewhere and a link to it	right: listing
+/ quiet: replace a directory by one without its files, named by it (at the look nothing, elsewhere); rename a directory over nothing, its event unreadable; handled; rename a directory over nothing, its event unreadable: read below it through a link; then below it through a link and elsewhere; then elsewhere and a link to it	right: kind, link kind, canonical path
+/ quiet: replace a directory by one without its files, named by it (at the look nothing, elsewhere); rename a directory over nothing, its event unreadable; handled; rename a directory over nothing, its event unreadable: read below it; then below it and elsewhere; then elsewhere and a link to it	right: kind, link kind, canonical path
+/ quiet: replace a directory by one without its files, named by it (at the look nothing, elsewhere); rename a directory over nothing, its event unreadable; handled; rename a directory over nothing, its event unreadable: read it; then it and elsewhere; then elsewhere and it	right: listing
 / quiet: replace a directory by one without its files, named by it (at the look nothing, elsewhere); rename a directory over nothing, named by it and it (at the look nothing and a directory): read a link to it; then a link to it and elsewhere	right: kind, canonical path
 / quiet: replace a directory by one without its files, named by it (at the look nothing, elsewhere); rename a directory over nothing, named by it and it (at the look nothing and a directory): read a link to its directory; then a link to its directory and a link to its directory	right: listing
 / quiet: replace a directory by one without its files, named by it (at the look nothing, elsewhere); rename a directory over nothing, named by it and it (at the look nothing and a directory): read elsewhere; then elsewhere and it (at the look a name leads to it)	right: kind, link kind, canonical path, listing
@@ -1509,6 +1589,14 @@
 / quiet: replace a directory by one without its files, named by it through a link (at the look a directory): read below it through a link	right: kind, link kind, canonical path, listing
 / quiet: replace a directory by one without its files, named by it through a link (at the look a directory): read it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one without its files, named by it through a link (at the look a directory): read it through a link (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one without its files, named by it through a link (at the look a directory); handled, call 0 of the look failing: read below it	right: kind, link kind, canonical path, listing
+/ quiet: replace a directory by one without its files, named by it through a link (at the look a directory); handled, call 0 of the look failing: read below it through a link	right: kind, link kind, canonical path, listing
+/ quiet: replace a directory by one without its files, named by it through a link (at the look a directory); handled, call 0 of the look failing: read it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one without its files, named by it through a link (at the look a directory); handled, call 0 of the look failing: read it through a link (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one without its files, named by it through a link (at the look a directory); handled, call 1 of the look failing: read below it	right: kind, link kind, canonical path, listing
+/ quiet: replace a directory by one without its files, named by it through a link (at the look a directory); handled, call 1 of the look failing: read below it through a link	right: kind, link kind, canonical path, listing
+/ quiet: replace a directory by one without its files, named by it through a link (at the look a directory); handled, call 1 of the look failing: read it (at the look a name leads to it)	right: listing
+/ quiet: replace a directory by one without its files, named by it through a link (at the look a directory); handled, call 1 of the look failing: read it through a link (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one without its files, named by it through a link (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to its directory; then a link to it (at the look a name leads to it)	right: listing
 / quiet: replace a directory by one without its files, named by it through a link (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to its directory; then below it through a link, by the link named	right: listing
 / quiet: replace a directory by one without its files, named by it through a link (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read above it; then a link to it (at the look a name leads to it)	right: listing
@@ -1623,6 +1711,10 @@
 / quiet: write a file, named by a hard link of it (at the look a directory, elsewhere); rename a link over a file, named by it and it (at the look nothing and a directory): read it; then elsewhere and a hard link of it	right: source, text
 / quiet: write a file, named by a hard link of it (at the look a file): read a hard link of it (at the look a name leads to it)	right: source, text
 / quiet: write a file, named by a hard link of it (at the look a file): read it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by a hard link of it (at the look a file); handled, call 0 of the look failing: read a hard link of it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by a hard link of it (at the look a file); handled, call 0 of the look failing: read it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by a hard link of it (at the look a file); handled, call 1 of the look failing: read a hard link of it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by a hard link of it (at the look a file); handled, call 1 of the look failing: read it (at the look a name leads to it)	right: source, text
 / quiet: write a file, named by a hard link of it (at the look a file, elsewhere); rename a file over a file, named by it and it (at the look nothing and a file): read elsewhere; then a link to its directory and elsewhere	right: listing
 / quiet: write a file, named by a hard link of it (at the look a file, elsewhere); rename a file over a file, named by it and it (at the look nothing and a file): read elsewhere; then it and elsewhere	right: kind, link kind, canonical path
 / quiet: write a file, named by a hard link of it (at the look a file, elsewhere); rename a file over a file, named by it and it (at the look nothing and a file): read elsewhere; then it through a link and elsewhere	right: kind, link kind, canonical path
@@ -1666,6 +1758,18 @@
 / quiet: write a file, named by a link to it (at the look a file): read a link to it (at the look a name leads to it)	right: source, text
 / quiet: write a file, named by a link to it (at the look a file): read it (at the look a name leads to it)	right: source, text
 / quiet: write a file, named by a link to it (at the look a file): read it through a link (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by a link to it (at the look a file); handled, call 0 of the look failing: read a link to it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by a link to it (at the look a file); handled, call 0 of the look failing: read it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by a link to it (at the look a file); handled, call 0 of the look failing: read it through a link (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by a link to it (at the look a file); handled, call 1 of the look failing: read a link to it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by a link to it (at the look a file); handled, call 1 of the look failing: read it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by a link to it (at the look a file); handled, call 1 of the look failing: read it through a link (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by a link to it (at the look a file); handled, call 2 of the look failing: read a link to it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by a link to it (at the look a file); handled, call 2 of the look failing: read it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by a link to it (at the look a file); handled, call 2 of the look failing: read it through a link (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by a link to it (at the look a file); handled, call 3 of the look failing: read a link to it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by a link to it (at the look a file); handled, call 3 of the look failing: read it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by a link to it (at the look a file); handled, call 3 of the look failing: read it through a link (at the look a name leads to it)	right: source, text
 / quiet: write a file, named by a link to it (at the look a file); rename a file over a link, named by it and it (at the look nothing and a file): read a link to it; then a link to it and it (at the look a name leads to it)	right: source, text, link kind
 / quiet: write a file, named by a link to it (at the look a file); rename a file over a link, named by it and it (at the look nothing and a file): read a link to its directory; then a link to its directory and elsewhere	right: listing
 / quiet: write a file, named by a link to it (at the look a file); rename a file over a link, named by it and it (at the look nothing and a file): read above it; then above it and a link to its directory	right: listing
@@ -1801,6 +1905,14 @@
 / quiet: write a file, named by it (at the look a file): read a link to it (at the look a name leads to it)	right: source, text
 / quiet: write a file, named by it (at the look a file): read it (at the look a name leads to it)	right: source, text
 / quiet: write a file, named by it (at the look a file): read it through a link (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by it (at the look a file); handled, call 0 of the look failing: read a hard link of it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by it (at the look a file); handled, call 0 of the look failing: read a link to it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by it (at the look a file); handled, call 0 of the look failing: read it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by it (at the look a file); handled, call 0 of the look failing: read it through a link (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by it (at the look a file); handled, call 1 of the look failing: read a hard link of it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by it (at the look a file); handled, call 1 of the look failing: read a link to it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by it (at the look a file); handled, call 1 of the look failing: read it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by it (at the look a file); handled, call 1 of the look failing: read it through a link (at the look a name leads to it)	right: source, text
 / quiet: write a file, named by it (at the look a file); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to it; then below it through a link (at the look a name leads to it)	right: source, text
 / quiet: write a file, named by it (at the look a file); replace a directory by one with more files, named by a link to it (at the look a directory): read above it; then a link to it (at the look a name leads to it)	right: listing
 / quiet: write a file, named by it (at the look a file); replace a directory by one with more files, named by a link to it (at the look a directory): read above it; then below it	stale (#2117): listing
@@ -1938,6 +2050,8 @@
 / quiet: write a file, named by it (at the look nothing, elsewhere); rename a file over a link, named by it through a link and it (at the look nothing and a file, elsewhere): read above it; then above it and it (at the look a name leads to it)	right: link kind
 / quiet: write a file, named by it (at the look nothing, elsewhere); rename a file over a link, named by it through a link and it (at the look nothing and a file, elsewhere): read it; then it and elsewhere	right: kind, link kind, canonical path
 / quiet: write a file, named by it (at the look nothing, elsewhere); rename a file over a link, named by it through a link and it (at the look nothing and a file, elsewhere): read its directory; then its directory and elsewhere	right: listing
+/ quiet: write a file, named by it (at the look nothing, elsewhere); rename a file over nothing, its event unreadable; handled; rename a file over nothing, its event unreadable: read it through a link; then it through a link and elsewhere; then elsewhere and it through a link	stale (#2127): source, text
+/ quiet: write a file, named by it (at the look nothing, elsewhere); rename a file over nothing, its event unreadable; handled; rename a file over nothing, its event unreadable: read it; then it and elsewhere; then elsewhere and it	right: source, text
 / quiet: write a file, named by it (at the look nothing, elsewhere); rename a file over nothing, named by it and it (at the look nothing and a file): read a link to its directory; then a link to its directory and a link to its directory	right: listing
 / quiet: write a file, named by it (at the look nothing, elsewhere); rename a file over nothing, named by it and it (at the look nothing and a file): read a link to its directory; then a link to its directory and elsewhere	right: listing
 / quiet: write a file, named by it (at the look nothing, elsewhere); rename a file over nothing, named by it and it (at the look nothing and a file): read above it; then above it and a link to its directory	right: listing
@@ -1987,6 +2101,12 @@
 / quiet: write a file, named by it through a link (at the look a file): read a link to it (at the look a name leads to it)	right: source, text
 / quiet: write a file, named by it through a link (at the look a file): read it (at the look a name leads to it)	right: source, text
 / quiet: write a file, named by it through a link (at the look a file): read it through a link (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by it through a link (at the look a file); handled, call 0 of the look failing: read a link to it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by it through a link (at the look a file); handled, call 0 of the look failing: read it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by it through a link (at the look a file); handled, call 0 of the look failing: read it through a link (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by it through a link (at the look a file); handled, call 1 of the look failing: read a link to it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by it through a link (at the look a file); handled, call 1 of the look failing: read it (at the look a name leads to it)	right: source, text
+/ quiet: write a file, named by it through a link (at the look a file); handled, call 1 of the look failing: read it through a link (at the look a name leads to it)	right: source, text
 / quiet: write a file, named by it through a link (at the look a file); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to it; then below it through a link (at the look a name leads to it)	right: source, text
 / quiet: write a file, named by it through a link (at the look a file); replace a directory by one with more files, named by a link to it (at the look a directory): read above it; then a link to it (at the look a name leads to it)	right: listing
 / quiet: write a file, named by it through a link (at the look a file); replace a directory by one with more files, named by a link to it (at the look a directory): read above it; then below it	stale (#2117): listing
@@ -2116,6 +2236,8 @@
 / quiet: write a file, named by it through a link (at the look nothing, elsewhere); rename a file over a link, named by it through a link and it (at the look nothing and a file): read it through a link; then it through a link and elsewhere	right: kind, link kind, canonical path
 / quiet: write a file, named by it through a link (at the look nothing, elsewhere); rename a file over a link, named by it through a link and it (at the look nothing and a file): read it; then it and elsewhere	right: kind, link kind, canonical path
 / quiet: write a file, named by it through a link (at the look nothing, elsewhere); rename a file over a link, named by it through a link and it (at the look nothing and a file): read its directory; then its directory and elsewhere	right: listing
+/ quiet: write a file, named by it through a link (at the look nothing, elsewhere); rename a file over nothing, its event unreadable; handled; rename a file over nothing, its event unreadable: read it through a link; then it through a link and elsewhere; then elsewhere and it through a link	right: source, text
+/ quiet: write a file, named by it through a link (at the look nothing, elsewhere); rename a file over nothing, its event unreadable; handled; rename a file over nothing, its event unreadable: read it; then it and elsewhere; then elsewhere and it	stale (#2127): source, text
 / quiet: write a file, named by it through a link (at the look nothing, elsewhere); rename a file over nothing, named by it and it (at the look nothing and a file): read a link to its directory; then a link to its directory and elsewhere	right: listing
 / quiet: write a file, named by it through a link (at the look nothing, elsewhere); rename a file over nothing, named by it and it (at the look nothing and a file): read above it; then above it and a link to its directory	right: listing
 / quiet: write a file, named by it through a link (at the look nothing, elsewhere); rename a file over nothing, named by it and it (at the look nothing and a file): read elsewhere; then elsewhere and it (at the look a name leads to it)	right: kind, link kind, canonical path, listing
@@ -2244,6 +2366,15 @@
 /c quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory): read below it	right: source, text
 /c quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory): read below it through a link	right: source, text
 /c quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory): read below it through a link, by the link named	right: source, text
+/c quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 0 of the look failing: read below it	right: source, text
+/c quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 0 of the look failing: read below it through a link	right: source, text
+/c quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 0 of the look failing: read below it through a link, by the link named	right: source, text
+/c quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 1 of the look failing: read below it	right: source, text
+/c quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 1 of the look failing: read below it through a link	right: source, text
+/c quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 1 of the look failing: read below it through a link, by the link named	right: source, text
+/c quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 2 of the look failing: read below it	right: source, text
+/c quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 2 of the look failing: read below it through a link	right: source, text
+/c quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); handled, call 2 of the look failing: read below it through a link, by the link named	right: source, text
 /c quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it through a link, by the link named; then below it through a link, by the link named	right: source, text
 /c quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it through a link; then below it through a link	right: source, text
 /c quiet: replace a directory by one with other bytes, named by a link to it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it; then below it	right: source, text
@@ -2281,6 +2412,10 @@
 /c quiet: replace a directory by one with other bytes, named by a link to it (at the look nothing, elsewhere); rename a link over nothing on the known mount, named by it and it (at the look nothing and a directory): read below it; then elsewhere and elsewhere	right: source, text
 /c quiet: replace a directory by one with other bytes, named by it (at the look a directory): read below it	right: source, text
 /c quiet: replace a directory by one with other bytes, named by it (at the look a directory): read below it through a link	right: source, text
+/c quiet: replace a directory by one with other bytes, named by it (at the look a directory); handled, call 0 of the look failing: read below it	right: source, text
+/c quiet: replace a directory by one with other bytes, named by it (at the look a directory); handled, call 0 of the look failing: read below it through a link	right: source, text
+/c quiet: replace a directory by one with other bytes, named by it (at the look a directory); handled, call 1 of the look failing: read below it	right: source, text
+/c quiet: replace a directory by one with other bytes, named by it (at the look a directory); handled, call 1 of the look failing: read below it through a link	right: source, text
 /c quiet: replace a directory by one with other bytes, named by it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it through a link; then below it through a link	right: source, text
 /c quiet: replace a directory by one with other bytes, named by it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it through a link; then below it through a link, by the link named	right: source, text
 /c quiet: replace a directory by one with other bytes, named by it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it; then below it	right: source, text
@@ -2309,6 +2444,21 @@
 /c quiet: replace a directory by one without its files, named by a link to it (at the look a directory): read below it through a link	stale (#2117): kind, canonical path
 /c quiet: replace a directory by one without its files, named by a link to it (at the look a directory): read below it through a link, by the link named	right: kind, link kind, canonical path
 /c quiet: replace a directory by one without its files, named by a link to it (at the look a directory): read it (at the look a name leads to it)	stale (#2117): listing
+/c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 0 of the look failing: read a link to it (at the look a name leads to it)	right: listing
+/c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 0 of the look failing: read below it	right: kind, link kind, canonical path
+/c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 0 of the look failing: read below it through a link	right: kind, canonical path
+/c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 0 of the look failing: read below it through a link, by the link named	right: kind, link kind, canonical path
+/c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 0 of the look failing: read it (at the look a name leads to it)	right: listing
+/c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 1 of the look failing: read a link to it (at the look a name leads to it)	right: listing
+/c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 1 of the look failing: read below it	stale (#2117): kind, link kind, canonical path
+/c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 1 of the look failing: read below it through a link	stale (#2117): kind, canonical path
+/c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 1 of the look failing: read below it through a link, by the link named	right: kind, link kind, canonical path
+/c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 1 of the look failing: read it (at the look a name leads to it)	stale (#2117): listing
+/c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 2 of the look failing: read a link to it (at the look a name leads to it)	right: listing
+/c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 2 of the look failing: read below it	right: kind, link kind, canonical path
+/c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 2 of the look failing: read below it through a link	right: kind, canonical path
+/c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 2 of the look failing: read below it through a link, by the link named	right: kind, link kind, canonical path
+/c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); handled, call 2 of the look failing: read it (at the look a name leads to it)	right: listing
 /c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it through a link, by the link named; then below it through a link, by the link named	right: source, text
 /c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it through a link; then below it through a link	right: source, text
 /c quiet: replace a directory by one without its files, named by a link to it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it; then below it	right: source, text
@@ -2360,6 +2510,14 @@
 /c quiet: replace a directory by one without its files, named by it (at the look a directory): read below it	right: kind, link kind, canonical path
 /c quiet: replace a directory by one without its files, named by it (at the look a directory): read below it through a link	right: kind, link kind, canonical path
 /c quiet: replace a directory by one without its files, named by it (at the look a directory): read it (at the look a name leads to it)	right: listing
+/c quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 0 of the look failing: read a link to it (at the look a name leads to it)	right: listing
+/c quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 0 of the look failing: read below it	right: kind, link kind, canonical path
+/c quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 0 of the look failing: read below it through a link	right: kind, link kind, canonical path
+/c quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 0 of the look failing: read it (at the look a name leads to it)	right: listing
+/c quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 1 of the look failing: read a link to it (at the look a name leads to it)	right: listing
+/c quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 1 of the look failing: read below it	right: kind, link kind, canonical path
+/c quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 1 of the look failing: read below it through a link	right: kind, link kind, canonical path
+/c quiet: replace a directory by one without its files, named by it (at the look a directory); handled, call 1 of the look failing: read it (at the look a name leads to it)	right: listing
 /c quiet: replace a directory by one without its files, named by it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it through a link; then below it through a link	right: source, text
 /c quiet: replace a directory by one without its files, named by it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it through a link; then below it through a link, by the link named	right: source, text
 /c quiet: replace a directory by one without its files, named by it (at the look a directory); replace a directory by one with more files, named by a link to it (at the look a directory): read below it; then below it	right: source, text
@@ -2390,6 +2548,18 @@
 /c quiet: write a file, named by a link to it (at the look a file): read a link to it (at the look a name leads to it)	right: source, text
 /c quiet: write a file, named by a link to it (at the look a file): read it (at the look a name leads to it)	right: source, text
 /c quiet: write a file, named by a link to it (at the look a file): read it through a link (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by a link to it (at the look a file); handled, call 0 of the look failing: read a link to it (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by a link to it (at the look a file); handled, call 0 of the look failing: read it (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by a link to it (at the look a file); handled, call 0 of the look failing: read it through a link (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by a link to it (at the look a file); handled, call 1 of the look failing: read a link to it (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by a link to it (at the look a file); handled, call 1 of the look failing: read it (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by a link to it (at the look a file); handled, call 1 of the look failing: read it through a link (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by a link to it (at the look a file); handled, call 2 of the look failing: read a link to it (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by a link to it (at the look a file); handled, call 2 of the look failing: read it (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by a link to it (at the look a file); handled, call 2 of the look failing: read it through a link (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by a link to it (at the look a file); handled, call 3 of the look failing: read a link to it (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by a link to it (at the look a file); handled, call 3 of the look failing: read it (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by a link to it (at the look a file); handled, call 3 of the look failing: read it through a link (at the look a name leads to it)	right: source, text
 /c quiet: write a file, named by a link to it (at the look a file); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to it; then below it through a link (at the look a name leads to it)	right: source, text
 /c quiet: write a file, named by a link to it (at the look a file); replace a directory by one with more files, named by a link to it (at the look a directory): read it through a link; then below it through a link, by the link named (at the look a name leads to it)	right: source, text
 /c quiet: write a file, named by a link to it (at the look a file); replace a directory by one with more files, named by a link to it (at the look a directory): read it; then below it (at the look a name leads to it)	right: source, text
@@ -2447,6 +2617,12 @@
 /c quiet: write a file, named by it (at the look a file): read a link to it (at the look a name leads to it)	right: source, text
 /c quiet: write a file, named by it (at the look a file): read it (at the look a name leads to it)	right: source, text
 /c quiet: write a file, named by it (at the look a file): read it through a link (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by it (at the look a file); handled, call 0 of the look failing: read a link to it (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by it (at the look a file); handled, call 0 of the look failing: read it (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by it (at the look a file); handled, call 0 of the look failing: read it through a link (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by it (at the look a file); handled, call 1 of the look failing: read a link to it (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by it (at the look a file); handled, call 1 of the look failing: read it (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by it (at the look a file); handled, call 1 of the look failing: read it through a link (at the look a name leads to it)	right: source, text
 /c quiet: write a file, named by it (at the look a file); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to it; then below it through a link (at the look a name leads to it)	right: source, text
 /c quiet: write a file, named by it (at the look a file); replace a directory by one with more files, named by a link to it (at the look a directory): read it through a link; then below it through a link, by the link named (at the look a name leads to it)	right: source, text
 /c quiet: write a file, named by it (at the look a file); replace a directory by one with more files, named by a link to it (at the look a directory): read it; then below it (at the look a name leads to it)	right: source, text
@@ -2491,6 +2667,12 @@
 /c quiet: write a file, named by it through a link (at the look a file): read a link to it (at the look a name leads to it)	right: source, text
 /c quiet: write a file, named by it through a link (at the look a file): read it (at the look a name leads to it)	right: source, text
 /c quiet: write a file, named by it through a link (at the look a file): read it through a link (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by it through a link (at the look a file); handled, call 0 of the look failing: read a link to it (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by it through a link (at the look a file); handled, call 0 of the look failing: read it (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by it through a link (at the look a file); handled, call 0 of the look failing: read it through a link (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by it through a link (at the look a file); handled, call 1 of the look failing: read a link to it (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by it through a link (at the look a file); handled, call 1 of the look failing: read it (at the look a name leads to it)	right: source, text
+/c quiet: write a file, named by it through a link (at the look a file); handled, call 1 of the look failing: read it through a link (at the look a name leads to it)	right: source, text
 /c quiet: write a file, named by it through a link (at the look a file); replace a directory by one with more files, named by a link to it (at the look a directory): read a link to it; then below it through a link (at the look a name leads to it)	right: source, text
 /c quiet: write a file, named by it through a link (at the look a file); replace a directory by one with more files, named by a link to it (at the look a directory): read it through a link; then below it through a link, by the link named (at the look a name leads to it)	right: source, text
 /c quiet: write a file, named by it through a link (at the look a file); replace a directory by one with more files, named by a link to it (at the look a directory): read it; then below it (at the look a name leads to it)	right: source, text
