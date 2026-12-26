@@ -18,8 +18,9 @@
 //! **What is pinned.** In the suite, the verdict of every cell, right or
 //! stale, so a cell the enumeration loses is a line the manifest loses. In the
 //! sweep, which has too many for that, every stale cell, brought down to steps
-//! none of which can be left out. Two answers with one cell have one verdict,
-//! or the test fails. A stale one names its issue ([`Case::issue`]).
+//! none of which can be left out. A stale one names its issue
+//! ([`Case::stale_verdicts`]). A cell with two verdicts, or a stale answer no issue is
+//! about, fails the test even as the manifest is regenerated.
 //!
 //! **The domain.** Every change is followed by some event, which need not name
 //! it ([`Case::can_run`]). So no stale answer pinned is one that a server
@@ -152,31 +153,30 @@ impl Tree {
     }
 }
 
-/// Every tree with one of `quiet`.
+/// Every tree with one of `quiet`, giving inodes out again: where they are
+/// not, a new entry shows itself, and the cells enumerated are the same.
 fn trees(quiet: &[Quiet]) -> Vec<Tree> {
     let mut trees = Vec::new();
     for &quiet in quiet {
-        for reuse in [true, false] {
-            let mut tree = |link, with| {
-                trees.push(Tree {
-                    quiet,
-                    link,
-                    with,
-                    reuse,
-                });
-            };
-            for link in ["/a", "/c"] {
-                for with in [
-                    With::File,
-                    With::HardLink,
-                    With::LinkAcross,
-                    With::LinkInside,
-                ] {
-                    tree(link, with);
-                }
+        let mut tree = |link, with| {
+            trees.push(Tree {
+                quiet,
+                link,
+                with,
+                reuse: true,
+            });
+        };
+        for link in ["/a", "/c"] {
+            for with in [
+                With::File,
+                With::HardLink,
+                With::LinkAcross,
+                With::LinkInside,
+            ] {
+                tree(link, with);
             }
-            tree("/a", With::Depth);
         }
+        tree("/a", With::Depth);
     }
     trees
 }
@@ -595,14 +595,16 @@ impl Server {
     }
 
     /// Handle a batch of events, as `State::apply_watched_changes` does.
-    fn handle(&self, disk: &Disk, batch: &[Report], fails: Option<usize>) {
+    /// Whether the look made the call that `fails`.
+    fn handle(&self, disk: &Disk, batch: &[Report], fails: Option<usize>) -> bool {
         let event = self.checker.event();
         let names: Vec<&Path> = batch.iter().flatten().flatten().map(Path::new).collect();
         disk.borrow_mut().failing = fails;
         let named = self.checker.look(names);
-        disk.borrow_mut().failing = None;
+        let failed = disk.borrow_mut().failing.take().is_none();
         self.checker.hint(&event, &named);
         self.sources.hint(&named);
+        failed
     }
 }
 
@@ -1044,30 +1046,45 @@ impl Case {
                 fewest.extend(fewer.fewest_steps(still));
             }
         }
-        if !stale.is_empty() {
-            self.assert_an_event_could_show(&stale);
-        }
         fewest.extend(stale.into_iter().map(|query| (query, self.clone())));
         fewest
     }
 
-    /// The issue a stale answer to `query` is a case of.
-    fn issue(&self, query: Query, cell: &Cell) -> &'static str {
-        let mut looks_right = self.clone();
-        looks_right
+    /// The verdict on each of `stale`, served stale after this case.
+    fn stale_verdicts(&self, stale: &BTreeSet<Query>) -> Vec<(Cell, Query, String)> {
+        if stale.is_empty() {
+            return Vec::new();
+        }
+        self.assert_an_event_could_show(stale);
+        // What is stale only after a look that went wrong is #2100's.
+        let mut looks_well = self.clone();
+        looks_well
             .steps
             .retain(|step| !matches!(step, Step::Generation(_, Some(_))));
-        if looks_right.steps.len() < self.steps.len() && !looks_right.stale().contains(&query) {
-            "#2100"
-        } else if cell.gone {
-            "#2127"
-        } else if cell.unmatched {
-            "#2117"
+        let still = if looks_well.steps.len() < self.steps.len() {
+            looks_well.stale()
         } else {
-            panic!("no issue is about {query:?} after {self:?}: {}", cell.text)
-        }
+            stale.clone()
+        };
+        let verdict = |query: &Query| {
+            let cell = self.cell(*query);
+            let issue = if !still.contains(query) {
+                "#2100"
+            } else if cell.gone {
+                "#2127"
+            } else if cell.unmatched {
+                "#2117"
+            } else {
+                NO_ISSUE
+            };
+            (cell, *query, format!("stale ({issue})"))
+        };
+        stale.iter().map(verdict).collect()
     }
 }
+
+/// What a stale answer is a case of where no open issue is about it.
+const NO_ISSUE: &str = "no issue";
 
 /// What each of `cases` is worth, on as many threads as there are.
 fn run_all(cases: &[Case]) -> Vec<Vec<Graded>> {
@@ -1182,27 +1199,17 @@ fn enumerate_after_a_look(quiet: &[Quiet]) -> Vec<Case> {
     cases
 }
 
-/// A file rewritten or a directory replaced, on the quiet mount if there is
-/// one, and then a change to an entry on the way its event names it by, with
-/// every event that can be read.
+/// A silent change, and then a change to an entry on the way its event names
+/// it by, with every event that can be read.
 fn enumerate_a_name_gone(quiet: &[Quiet]) -> Vec<Case> {
     let follows = |tree: Tree| {
         move |model: &Model, first: &Step, second: Change| {
-            let Step::Change(first @ (Change::Write(_) | Change::Replace(..)), Some(names)) = first
-            else {
+            let Step::Change(first, Some(names)) = first else {
                 return false;
             };
-            let on_quiet = match tree.quiet {
-                Quiet::Root => tree.mount(first.at()[0]) != MOUNT,
-                Quiet::Mount => tree.mount(first.at()[0]) == MOUNT,
-                Quiet::Neither => true,
-            };
             let way: Vec<PathBuf> = names.iter().flat_map(|name| model.walk(p(name))).collect();
-            on_quiet
-                && second
-                    .at()
-                    .iter()
-                    .any(|at| way.iter().any(|step| step == p(at)))
+            let on_the_way = |at: &At| way.iter().any(|step| step == p(at));
+            is_silent(tree, *first) && second.at().iter().any(on_the_way)
         }
     };
     trees(quiet)
@@ -1212,52 +1219,125 @@ fn enumerate_a_name_gone(quiet: &[Quiet]) -> Vec<Case> {
         .collect()
 }
 
-/// Every two changes, with every event of each, where inodes are given out
-/// again: where they are not, a new entry shows itself, and the sweep's cells
-/// are the same.
+/// Whether `change`, made first, is to a file's bytes or to what a directory
+/// holds, on the quiet mount if there is one: the stamps show nothing of it.
+fn is_silent(tree: Tree, change: Change) -> bool {
+    let on_quiet = match tree.quiet {
+        Quiet::Root => tree.mount(change.at()[0]) != MOUNT,
+        Quiet::Mount => tree.mount(change.at()[0]) == MOUNT,
+        Quiet::Neither => true,
+    };
+    on_quiet && matches!(change, Change::Write(_) | Change::Replace(..))
+}
+
+/// A silent change, whose event can be read, and is handled by a look one
+/// call of which fails: each call the look makes, in turn.
+fn enumerate_a_failed_look(quiet: &[Quiet]) -> Vec<Case> {
+    let mut cases = Vec::new();
+    for Case { tree, mut steps } in enumerate_one(quiet) {
+        let Step::Change(change, Some(names)) = steps[0].clone() else {
+            continue;
+        };
+        if !is_silent(tree, change) {
+            continue;
+        }
+        let mut model = tree.model();
+        model.change(change);
+        let disk = Rc::new(RefCell::new(model));
+        let server = Server::new(&disk);
+        for call in 0.. {
+            if !server.handle(&disk, &[Some(names.clone())], Some(call)) {
+                break;
+            }
+            steps.truncate(1);
+            steps.push(Step::Handle {
+                events: 1,
+                fails: Some(call),
+            });
+            cases.push(Case {
+                tree,
+                steps: steps.clone(),
+            });
+        }
+    }
+    cases
+}
+
+/// A silent change, whose event can be read, to a file or directory that is
+/// then moved elsewhere, and back once that event is handled. The events of
+/// the moves cannot be read.
+fn enumerate_a_name_away(quiet: &[Quiet]) -> Vec<Case> {
+    let mut cases = Vec::new();
+    for Case { tree, steps } in enumerate_one(quiet) {
+        let Step::Change(change, Some(_)) = &steps[0] else {
+            continue;
+        };
+        let at = change.at()[0];
+        if !is_silent(tree, *change) || at == "/c" {
+            continue;
+        }
+        let mut model = tree.model();
+        model.change(*change);
+        for away in model.changes(tree.paths()) {
+            let Change::Rename(from, to) = away else {
+                continue;
+            };
+            if from != at || model.entries.contains_key(p(to)) {
+                continue;
+            }
+            let moves = [
+                Step::Change(away, None),
+                Step::Handle {
+                    events: 2,
+                    fails: None,
+                },
+                Step::Change(Change::Rename(to, from), None),
+            ];
+            cases.push(Case {
+                tree,
+                steps: steps.iter().cloned().chain(moves).collect(),
+            });
+        }
+    }
+    cases
+}
+
+/// Every two changes, with every event of each.
 fn enumerate_two(quiet: &[Quiet]) -> Vec<Case> {
-    let reuse = trees(quiet).into_iter().filter(|tree| tree.reuse);
-    reuse
+    let trees = trees(quiet).into_iter();
+    trees
         .flat_map(|tree| two_changes(tree, |_, _, _| true))
         .collect()
 }
 
-/// Verdicts by cell and way of asking.
-type Cells = BTreeMap<String, BTreeMap<Asked, String>>;
+/// Verdicts by cell and way of asking: one, where the cell tells its answers
+/// apart by all that decides them.
+type Cells = BTreeMap<String, BTreeMap<Asked, BTreeSet<String>>>;
 
 /// The cells of `cases` and their verdicts. A right answer that the twin
 /// serves right too is in none.
 fn cells(cases: &[Case]) -> Cells {
     let verdicts = on_threads(cases, |case| {
-        let mut verdicts = Vec::new();
         let graded = case.run();
         let stale = graded.iter().filter(|graded| !graded.right);
-        case.assert_an_event_could_show(&stale.map(|graded| graded.query).collect());
-        for graded in graded {
-            if !graded.right || !graded.twin_right {
-                let cell = case.cell(graded.query);
-                let verdict = if graded.right {
-                    "right".to_string()
-                } else {
-                    format!("stale ({})", case.issue(graded.query, &cell))
-                };
-                verdicts.push((cell.text, verdict, graded.query));
-            }
-        }
+        let stale = stale.map(|graded| graded.query).collect();
+        let shown = graded
+            .iter()
+            .filter(|graded| graded.right && !graded.twin_right)
+            .map(|graded| (case.cell(graded.query), graded.query, "right".to_string()));
+        let verdicts = case.stale_verdicts(&stale).into_iter().chain(shown);
         verdicts
+            .map(|(cell, query, verdict)| (cell.text, query.0, verdict))
+            .collect::<Vec<_>>()
     });
-    let mut first: BTreeMap<(String, Asked), &Case> = BTreeMap::new();
+    gather(verdicts)
+}
+
+fn gather(verdicts: Vec<Vec<(String, Asked, String)>>) -> Cells {
     let mut cells = Cells::new();
-    for (case, verdicts) in cases.iter().zip(verdicts) {
-        for (cell, verdict, (asked, at)) in verdicts {
-            let first = *first.entry((cell.clone(), asked)).or_insert(case);
-            let of_cell = cells.entry(cell.clone()).or_default();
-            let before = of_cell.entry(asked).or_insert_with(|| verdict.clone());
-            assert_eq!(
-                *before, verdict,
-                "{cell}: a cell too coarse for its verdict: {first:?} and {case:?}, {asked:?} {at}"
-            );
-        }
+    for (cell, asked, verdict) in verdicts.into_iter().flatten() {
+        let of_cell = cells.entry(cell).or_default();
+        of_cell.entry(asked).or_default().insert(verdict);
     }
     cells
 }
@@ -1267,7 +1347,8 @@ fn cells(cases: &[Case]) -> Cells {
 fn lines(cells: Cells) -> impl Iterator<Item = (String, String)> {
     cells.into_iter().map(|(cell, by_asked)| {
         let mut by_verdict: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-        for (asked, verdict) in by_asked {
+        for (asked, verdicts) in by_asked {
+            let verdict = verdicts.into_iter().collect::<Vec<_>>().join(" or ");
             by_verdict.entry(verdict).or_default().push(asked.name());
         }
         let verdicts: Vec<String> = by_verdict
@@ -1278,7 +1359,19 @@ fn lines(cells: Cells) -> impl Iterator<Item = (String, String)> {
     })
 }
 
+/// Hold `cells` to the manifest `name`, which `test` regenerates. What it may
+/// not be regenerated to hold is a cell with two verdicts, or a stale answer
+/// no issue is about.
 fn check(name: &str, cells: Cells, test: &str) {
+    let refused: Vec<String> = cells
+        .iter()
+        .filter(|(_, by_asked)| {
+            by_asked.values().any(|verdicts| {
+                verdicts.len() > 1 || verdicts.iter().any(|verdict| verdict.contains(NO_ISSUE))
+            })
+        })
+        .map(|(cell, by_asked)| format!("{cell}: {by_asked:?}"))
+        .collect();
     manifest::check(
         &p(env!("CARGO_MANIFEST_DIR"))
             .join("tests/manifests")
@@ -1289,23 +1382,31 @@ fn check(name: &str, cells: Cells, test: &str) {
              read_checks::tests::mounts::{test} -- --include-ignored"
         ),
     );
+    assert!(
+        refused.is_empty(),
+        "cells with two verdicts, or stale answers no issue is about:\n{}",
+        refused.join("\n")
+    );
 }
 
-/// Every cell of one change; of one change after a look that went wrong; and
-/// of a change whose event names it by a path that a second change takes
-/// elsewhere before the event is handled.
+/// The cases the suite runs, and pins every cell of.
+fn enumerate(quiet: &[Quiet]) -> Vec<Case> {
+    [
+        enumerate_one(quiet),
+        enumerate_after_a_look(quiet),
+        enumerate_a_failed_look(quiet),
+        enumerate_a_name_gone(quiet),
+        enumerate_a_name_away(quiet),
+    ]
+    .concat()
+}
+
 #[test]
-fn what_an_event_leaves_stale_on_a_quiet_mount_is_pinned() {
-    let cases = [
-        enumerate_one(ONE_QUIET),
-        enumerate_after_a_look(ONE_QUIET),
-        enumerate_a_name_gone(ONE_QUIET),
-    ];
-    let pinned = cells(&cases.concat());
+fn what_events_leave_stale_on_a_quiet_mount_is_pinned() {
     check(
         "quiet_mount_hints.txt",
-        pinned,
-        "what_an_event_leaves_stale_on_a_quiet_mount_is_pinned",
+        cells(&enumerate(ONE_QUIET)),
+        "what_events_leave_stale_on_a_quiet_mount_is_pinned",
     );
 }
 
@@ -1329,9 +1430,7 @@ fn assert_stamps_suffice(cases: &[Case]) {
 /// right.
 #[test]
 fn stamps_that_show_every_change_need_no_event() {
-    assert_stamps_suffice(&enumerate_one(&[Quiet::Neither]));
-    assert_stamps_suffice(&enumerate_after_a_look(&[Quiet::Neither]));
-    assert_stamps_suffice(&enumerate_a_name_gone(&[Quiet::Neither]));
+    assert_stamps_suffice(&enumerate(&[Quiet::Neither]));
 }
 
 /// How many runs the sweep samples, and from where.
@@ -1355,7 +1454,10 @@ fn sampled(quiet: &[Quiet], n: usize, seed: u64) -> Vec<Case> {
     let trees = trees(quiet);
     let mut cases = Vec::new();
     while cases.len() < n {
-        let tree = trees[below(trees.len())];
+        let tree = Tree {
+            reuse: below(4) > 0,
+            ..trees[below(trees.len())]
+        };
         let mut model = tree.model();
         let (mut steps, mut waiting, mut made) = (Vec::new(), 0, 0);
         for _ in 0..2 + below(8) {
@@ -1363,7 +1465,12 @@ fn sampled(quiet: &[Quiet], n: usize, seed: u64) -> Vec<Case> {
                 0..11 if made < 3 => {
                     // A kind of change first, or renames would be most.
                     let changes = model.changes(tree.paths());
-                    let kinds: Vec<_> = changes.iter().map(std::mem::discriminant).collect();
+                    let mut kinds = Vec::new();
+                    for kind in changes.iter().map(std::mem::discriminant) {
+                        if !kinds.contains(&kind) {
+                            kinds.push(kind);
+                        }
+                    }
                     let kind = kinds[below(kinds.len())];
                     let of_kind: Vec<Change> = changes
                         .into_iter()
@@ -1413,22 +1520,13 @@ fn sampled(quiet: &[Quiet], n: usize, seed: u64) -> Vec<Case> {
 /// The cells of the stale answers of `cases`, each brought down to the
 /// fewest steps that leave it stale.
 fn stale_cells(cases: &[Case]) -> Cells {
-    let stale = on_threads(cases, |case| {
-        let fewest = case.clone().fewest_steps(case.stale());
+    gather(on_threads(cases, |case| {
+        let fewest = case.clone().fewest_steps(case.stale()).into_iter();
         fewest
-            .into_iter()
-            .map(|(query, case)| {
-                let cell = case.cell(query);
-                let issue = case.issue(query, &cell);
-                (cell.text, query.0, format!("stale ({issue})"))
-            })
-            .collect::<Vec<_>>()
-    });
-    let mut cells = Cells::new();
-    for (cell, asked, verdict) in stale.into_iter().flatten() {
-        cells.entry(cell).or_default().insert(asked, verdict);
-    }
-    cells
+            .flat_map(|(query, case)| case.stale_verdicts(&BTreeSet::from([query])))
+            .map(|(cell, query, verdict)| (cell.text, query.0, verdict))
+            .collect()
+    }))
 }
 
 /// The stale cells of every two changes, with every event of each, and of
