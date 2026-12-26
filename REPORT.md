@@ -156,6 +156,11 @@ above depends on a run that hit it.
 
 ## Not checked
 
+- `main` has since moved to `bf50daf`. Its cst change is #2161 (the lex filter can
+  record each token it swallows). This commit cherry-picks onto it without
+  conflict (checked in a throwaway worktree), but I have not built or tested
+  it there; the coordinator does the rebasing.
+
 - The whole-project gate and `cargo test -p borzoi`.
 - Whether `( * )` before `=` gets FS0609 here: as on `main`.
 - An FS0609 brace inside a `let … in` binding's head (the caveat above).
