@@ -11,7 +11,7 @@ use crate::recovery::SyntaxRecovery;
 
 use borzoi_cst::syntax::TextRange;
 
-use crate::assembly_env::{AssemblyEnv, EntityHandle};
+use crate::assembly_env::{AssemblyEnv, EntityHandle, active_pattern_banana};
 use crate::def::DefId;
 
 use super::indexes::Indexes;
@@ -1082,6 +1082,58 @@ pub struct ActivePatternShape {
     /// syntactically invisible (FCS derives it from the inferred type) — *not*
     /// `Some(0)`.
     pub arity: Option<usize>,
+}
+
+/// The partial active patterns by name, each with its parameter count
+/// ([`ActivePatternShape::arity`]).
+///
+/// It answers for a use whose recognizer the walk has not found, as
+/// [`Resolver::split_active_pattern_args`] does for one that it has: whether the
+/// last argument is one more parameter. It never is to a total recognizer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PartialPatterns(HashMap<String, Vec<Option<usize>>>);
+
+impl PartialPatterns {
+    /// Take in a recognizer of `shape` that has the case `case`.
+    pub(crate) fn add(&mut self, case: &str, shape: ActivePatternShape) {
+        if !shape.total {
+            let counts = self.0.entry(case.to_string()).or_default();
+            if !counts.contains(&shape.arity) {
+                counts.push(shape.arity);
+            }
+        }
+    }
+
+    /// Take in the value `name`, whose head has `arity` parameters, if its name
+    /// makes it a recognizer. F# goes by the name alone, so a value that is
+    /// written ``` ``|Near|_|`` ``` is one too.
+    pub(crate) fn add_value(&mut self, name: &str, arity: Option<usize>) {
+        if let Some((cases, shape)) = active_pattern_banana(name) {
+            for case in cases {
+                self.add(case, ActivePatternShape { arity, ..shape });
+            }
+        }
+    }
+
+    pub(crate) fn merge(&mut self, others: PartialPatterns) {
+        for (case, others) in others.0 {
+            let counts = self.0.entry(case).or_default();
+            for count in others {
+                if !counts.contains(&count) {
+                    counts.push(count);
+                }
+            }
+        }
+    }
+
+    /// Whether one of the name `case`, applied to `args` arguments, may read the
+    /// last as a parameter: it may but where it has a parameter for each of the
+    /// others.
+    pub(crate) fn may_read_the_last(&self, case: &str, args: usize) -> bool {
+        self.0
+            .get(case)
+            .is_some_and(|counts| counts.iter().any(|&count| count != Some(args - 1)))
+    }
 }
 
 /// One file's walk, its state split by how long each part lives, so a

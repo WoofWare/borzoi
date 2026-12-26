@@ -10,17 +10,19 @@ use std::collections::BTreeSet;
 use crate::hash::{HashMap, HashSet};
 
 use borzoi_cst::syntax::{
-    AstNode, AttributeList, ExceptionDefnDecl, ExternDecl, ImplFile, JoinInExpr, ModuleDecl,
-    NestedModuleDecl, SyntaxKind, SyntaxNode, TextRange, TypeDefn, TypeDefnRepr, UnionCase,
+    ActivePatName, AstNode, AttributeList, ExceptionDefnDecl, ExternDecl, ImplFile, JoinInExpr,
+    ModuleDecl, NestedModuleDecl, Pat, SyntaxKind, SyntaxNode, SyntaxToken, TextRange, TypeDefn,
+    TypeDefnRepr, UnionCase,
 };
 
 use super::contributors;
 use super::custom_operations::{self, file_custom_operations, may_be_custom_operation};
 use super::model::ProjectItems;
+use super::state::PartialPatterns;
 use super::{
-    abbrev_target_single_ident, attrs_auto_open, dropped_in_namespace,
-    exception_named_like_core_attribute, id_text, is_type_augmentation,
-    type_defn_renames_attribute, type_defn_renames_core_attribute,
+    abbrev_target_single_ident, active_pattern_param_arity, active_pattern_shape_of,
+    attrs_auto_open, dropped_in_namespace, exception_named_like_core_attribute, id_text,
+    is_type_augmentation, type_defn_renames_attribute, type_defn_renames_core_attribute,
 };
 use crate::assembly_env::AssemblyEnv;
 use crate::assembly_env::CustomOperationNames;
@@ -142,6 +144,8 @@ pub(super) struct Prescan {
     /// [`FileContributions::extension_statics`](crate::resolve::contributors::FileContributions::extension_statics),
     /// in later ones.
     pub(super) extension_statics: BTreeSet<String>,
+    /// The partial active patterns this file defines, in any scope of it.
+    pub(super) partial_patterns: PartialPatterns,
 }
 
 impl Prescan {
@@ -168,6 +172,7 @@ impl Prescan {
             own_abbrev_type_simple_names: HashSet::default(),
             own_auto_open_type_names: HashSet::default(),
             extension_statics: BTreeSet::new(),
+            partial_patterns: PartialPatterns::default(),
         };
         // EX-3 §2(d): pre-scan every type definition's simple name for the
         // attribute resolution's project-type guard. Whole-file and up front (not
@@ -377,6 +382,13 @@ impl Prescan {
                     p.own_binder_simple_names.insert(id_text(&tok).to_string());
                 }
                 prev_was_into = id_text(&tok) == "into";
+                // A quoted name that spells a recognizer makes one of what it binds.
+                if tok.text().starts_with("``|")
+                    && let Some(pat) = pattern_of(&tok)
+                {
+                    let arity = active_pattern_param_arity(&pat);
+                    p.partial_patterns.add_value(&id_text(&tok), arity);
+                }
             }
         }
         for join in file.syntax().descendants_of::<JoinInExpr>() {
@@ -392,6 +404,19 @@ impl Prescan {
         for ext in file.syntax().descendants_of::<ExternDecl>() {
             if let Some(last) = ext.name().and_then(|n| n.idents().last()) {
                 p.own_binder_simple_names.insert(id_text(&last).to_string());
+            }
+        }
+        // A pattern names a recognizer: a binding's head, or a parameter
+        // (`let test (|Near|_|) x = …`). One used as a value is in no pattern.
+        for name in file.syntax().descendants_of::<ActivePatName>() {
+            let Some(pat) = name.syntax().parent().and_then(Pat::cast) else {
+                continue;
+            };
+            let shape = active_pattern_shape_of(&name, active_pattern_param_arity(&pat));
+            for case in name.case_tokens() {
+                if case.kind() == SyntaxKind::IDENT_TOK {
+                    p.partial_patterns.add(&id_text(&case), shape);
+                }
             }
         }
         p
@@ -442,4 +467,9 @@ pub(super) fn abbreviation_attributes(root: &SyntaxNode) -> Vec<Option<TextRange
                 .collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// The pattern whose own name `ident` is, or the last segment of it.
+fn pattern_of(ident: &SyntaxToken) -> Option<Pat> {
+    ident.parent()?.ancestors().take(2).find_map(Pat::cast)
 }

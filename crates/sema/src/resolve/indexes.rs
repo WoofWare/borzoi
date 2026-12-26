@@ -327,14 +327,15 @@ pub(super) struct Indexes {
     /// pattern whose qualified head the walk could not resolve, nor show
     /// certain to resolve to a union case, or whose head resolves to a case
     /// FCS may reject by its attributes
-    /// ([`Resolver::mark_undecided_pattern_args`](crate::resolve::Resolver::mark_undecided_pattern_args)).
+    /// ([`Resolver::mark_undecided_pattern`](crate::resolve::Resolver::mark_undecided_pattern)).
     /// FCS binds nothing under a qualified head it cannot resolve, and binds
     /// the arguments as usual under one it can, so whether each occurrence
     /// binds is unknown: the binder-interning loops make each an
     /// [opaque binder](super::ResolvedFile::opaque_binders) whose name
     /// declines in the scope it would have bound, except a module value the
     /// deconstruction exports
-    /// ([`Resolver::prepare_binding`](crate::resolve::Resolver::prepare_binding))
+    /// ([`Resolver::prepare_binding`](crate::resolve::Resolver::prepare_binding);
+    /// #1847)
     /// ([`Resolver::undecided_pattern_name`](crate::resolve::Resolver::undecided_pattern_name)).
     /// Keyed and kept like [`Self::excluded_param_ranges`].
     pub(super) undecided_pattern_binders: HashSet<TextRange>,

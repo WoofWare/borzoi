@@ -118,6 +118,7 @@ pub use model::{
 };
 pub use state::ActivePatternShape;
 pub(crate) use state::ImplicitSeed;
+pub(crate) use state::PartialPatterns;
 use state::{Resolver, implicit_open_groups, implicit_shortening_prefixes};
 #[cfg(feature = "test-support")]
 pub(crate) use surfaces::surface_walks;
@@ -2981,6 +2982,21 @@ fn active_pattern_param_arity(head: &Pat) -> Option<usize> {
     match head {
         Pat::LongIdent(p) => p.args().count().checked_sub(1),
         _ => None,
+    }
+}
+
+/// The *shape* of the recognizer called `name`, whose head has `arity` parameters
+/// ([`active_pattern_param_arity`]), the one part that the name does not hold: it
+/// is total where it has no trailing `|_|` (the sole case token that is no
+/// identifier), and has a single case where one token is an identifier.
+fn active_pattern_shape_of(name: &ActivePatName, arity: Option<usize>) -> ActivePatternShape {
+    let (cases, wildcards): (Vec<_>, Vec<_>) = name
+        .case_tokens()
+        .partition(|t| t.kind() == SyntaxKind::IDENT_TOK);
+    ActivePatternShape {
+        total: wildcards.is_empty(),
+        single_case: cases.len() == 1,
+        arity,
     }
 }
 
