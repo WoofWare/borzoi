@@ -53,6 +53,12 @@
 //!   type that does **not** hold the leaf. This is the tier interaction the
 //!   PawPrint sites hit: the decoy outranks the plant, so only a tail-sensitive
 //!   walk reaches the plant.
+//! - [`Hazard`] — a second supplier of the leaf on the *type's* side that the
+//!   type's own members do not show: a static extension member from an
+//!   `[<AutoOpen>]` module, or a static method inherited from a base class.
+//!   Each takes a `string` where the type's own `Tail` takes an `int`, and the
+//!   probe applies the path to `"abc"`, so FCS's overload resolution, not the
+//!   member table, decides which declaration the leaf names.
 
 /// What the plant's namespace declares under the plant's simple name.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
@@ -358,12 +364,42 @@ impl Position {
     }
 }
 
+/// A second supplier of the leaf beside the type's own members.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
+pub enum Hazard {
+    /// None: the type's members are all there is.
+    Plain,
+    /// An `[<AutoOpen>]` module in [`EXT_NS`], which the probe opens, extends
+    /// the type with `static member Tail (arg : string)`.
+    Extension,
+    /// The type is a class inheriting a base that declares
+    /// `static member Tail (arg : string)`.
+    Inherited,
+}
+
+impl Hazard {
+    pub const ALL: [Hazard; 3] = [Hazard::Plain, Hazard::Extension, Hazard::Inherited];
+
+    /// The cell-name tag: empty for [`Hazard::Plain`], so the cells that
+    /// predate this dimension keep their keys.
+    fn tag(self) -> &'static str {
+        match self {
+            Hazard::Plain => "",
+            Hazard::Extension => "_x",
+            Hazard::Inherited => "_h",
+        }
+    }
+}
+
 /// The namespace the plants — and the probe file — live in: the plant is reached
 /// through the probe's own **enclosing namespace**, the tier the decoy's
 /// explicit `open` outranks.
 pub const PLANT_NS: &str = "Companion.Enclosing";
 /// The namespace holding the same-named decoys, which a decoy cell `open`s.
 pub const DECOY_NS: &str = "Companion.Decoy";
+/// The namespace holding the [`Hazard::Extension`] modules, which such a cell
+/// `open`s.
+pub const EXT_NS: &str = "Companion.Ext";
 /// The leaf every probe asks for.
 pub const TAIL: &str = "Tail";
 /// The fixture's `<AssemblyName>`.
@@ -383,6 +419,7 @@ pub struct Plant {
     pub shape: TypeShape,
     pub position: Position,
     pub decoy: bool,
+    pub hazard: Hazard,
 }
 
 impl Plant {
@@ -391,6 +428,9 @@ impl Plant {
     /// compile fails every cell, and a cell whose probe is nonsense measures the
     /// error recovery rather than the lookup.
     fn valid(&self) -> bool {
+        if self.hazard != Hazard::Plain {
+            return self.hazard_valid();
+        }
         // A leaf can only sit where the holder declares something.
         if self.tail.on_type() && !self.holder.has_type() {
             return false;
@@ -465,6 +505,28 @@ impl Plant {
         true
     }
 
+    /// Whether a [`Hazard`] cell is expressible and asks its question. The
+    /// hazard is a static method on the type's side, so the type is a record
+    /// or class with a static method, or a class holding no leaf (which only
+    /// the hazard then supplies), in an expression position, applied to an
+    /// argument. Every leaf takes a `string` or an `int`, so `Neither` still
+    /// has the hazard's `Tail`.
+    fn hazard_valid(&self) -> bool {
+        self.holder.has_type()
+            && !(self.tail.on_module() && !self.holder.has_module())
+            && (self.holder == Holder::Both || self.suffix == Suffix::untagged(self.arity))
+            && !self.decoy
+            && match self.shape {
+                TypeShape::StaticMethod => true,
+                TypeShape::Ctor => !self.tail.on_type(),
+                _ => false,
+            }
+            && matches!(
+                self.position,
+                Position::Expr | Position::QualifiedExpr | Position::ModuleExpr
+            )
+    }
+
     /// The plant's key in the sweep's tables.
     pub fn key(&self) -> &str {
         &self.name
@@ -486,6 +548,8 @@ impl Plant {
             // cases (measured with `fcs-dump uses`), so the cell can hold no
             // expectation there.
             Position::Terminal => self.holder.has_type() && self.shape != TypeShape::StructCtor,
+            // The hazard always supplies a `Tail` taking the probe's argument.
+            _ if self.hazard != Hazard::Plain => true,
             _ => self.tail != Tail::Neither,
         }
     }
@@ -498,6 +562,24 @@ impl Plant {
         let name = &self.name;
         let params = self.arity.params();
         let payload = self.arity.payload();
+        if self.hazard == Hazard::Inherited {
+            // A record cannot inherit, so the type is a class either way; the
+            // base precedes it.
+            let base = self.base_name();
+            let own = match self.shape {
+                TypeShape::StaticMethod if self.tail.on_type() => {
+                    format!("    static member {TAIL} (arg : int) = \"type\"\n")
+                }
+                TypeShape::StaticMethod => {
+                    "    static member Other (arg : int) = \"type\"\n".into()
+                }
+                _ => "    member _.Which = \"type\"\n".into(),
+            };
+            return format!(
+                "type {base}() =\n    static member {TAIL} (arg : string) = \"base\"\n\n\
+                 type {name}{params}() =\n    inherit {base}()\n{own}"
+            );
+        }
         match self.shape {
             TypeShape::StaticMethod => {
                 let member = if self.tail.on_type() { TAIL } else { "Other" };
@@ -550,6 +632,30 @@ impl Plant {
         out
     }
 
+    /// The base class of a [`Hazard::Inherited`] cell's type.
+    fn base_name(&self) -> String {
+        format!("Base{}", self.name)
+    }
+
+    /// The [`Hazard::Extension`] module, in [`EXT_NS`], that extends the
+    /// type. Empty for every other cell.
+    fn extension_decl(&self) -> String {
+        if self.hazard != Hazard::Extension {
+            return String::new();
+        }
+        let container = if self.position.under_module() {
+            format!("{PLANT_NS}.{}", self.outer_module())
+        } else {
+            PLANT_NS.to_string()
+        };
+        format!(
+            "[<AutoOpen>]\nmodule Ext{name} =\n    type {container}.{name}{params} with\n        \
+             static member {TAIL} (arg : string) = \"ext\"\n\n",
+            name = self.name,
+            params = self.arity.params(),
+        )
+    }
+
     /// The module a [`Position::under_module`] cell's pair sits in.
     pub fn outer_module(&self) -> String {
         format!("O{}", self.name)
@@ -563,9 +669,13 @@ impl Plant {
         }
         let name = &self.name;
         let leaf = if self.tail.on_module() { TAIL } else { "Other" };
-        // In type position the module's leaf is a nested type.
+        // In type position the module's leaf is a nested type; beside a
+        // hazard it is a function, so the probe's application type-checks
+        // whichever leaf FCS takes.
         let body = if self.position.is_type() {
             format!("type {leaf}() =\n        member _.Which = \"module\"")
+        } else if self.hazard != Hazard::Plain {
+            format!("let {leaf} (arg : string) = \"module\"")
         } else {
             format!("let {leaf} = \"module\"")
         };
@@ -612,11 +722,16 @@ impl Plant {
     pub fn probe_source(&self) -> String {
         let open = if self.decoy {
             format!("open {DECOY_NS}\n\n")
+        } else if self.hazard == Hazard::Extension {
+            format!("open {EXT_NS}\n\n")
         } else {
             String::new()
         };
         let path = self.probe_path();
         let body = match self.position {
+            _ if self.hazard != Hazard::Plain => {
+                format!("module Probe =\n    let probeResult = {path} \"abc\"\n")
+            }
             Position::Expr
             | Position::Terminal
             | Position::QualifiedExpr
@@ -703,28 +818,32 @@ pub fn corpus() -> Vec<Plant> {
                     for shape in TypeShape::ALL {
                         for position in Position::ALL {
                             for decoy in [false, true] {
-                                let name = format!(
-                                    "C{}{}{}{}{}{}{}",
-                                    holder.tag(),
-                                    arity.tag(),
-                                    suffix.tag(arity),
-                                    tail.tag(),
-                                    shape.tag(),
-                                    position.tag(),
-                                    if decoy { "D" } else { "X" },
-                                );
-                                let plant = Plant {
-                                    name,
-                                    holder,
-                                    arity,
-                                    suffix,
-                                    tail,
-                                    shape,
-                                    position,
-                                    decoy,
-                                };
-                                if plant.valid() {
-                                    out.push(plant);
+                                for hazard in Hazard::ALL {
+                                    let name = format!(
+                                        "C{}{}{}{}{}{}{}{}",
+                                        holder.tag(),
+                                        arity.tag(),
+                                        suffix.tag(arity),
+                                        tail.tag(),
+                                        shape.tag(),
+                                        position.tag(),
+                                        if decoy { "D" } else { "X" },
+                                        hazard.tag(),
+                                    );
+                                    let plant = Plant {
+                                        name,
+                                        holder,
+                                        arity,
+                                        suffix,
+                                        tail,
+                                        shape,
+                                        position,
+                                        decoy,
+                                        hazard,
+                                    };
+                                    if plant.valid() {
+                                        out.push(plant);
+                                    }
                                 }
                             }
                         }
@@ -751,5 +870,10 @@ pub fn fixture_source(plants: &[Plant]) -> String {
     }
     // A namespace F# will not accept as empty: every cell may be non-decoy.
     out.push_str("type DecoyAnchor() =\n    member _.Anchor = 0\n");
+    out.push_str(&format!("\nnamespace {EXT_NS}\n\n"));
+    for plant in plants {
+        out.push_str(&plant.extension_decl());
+    }
+    out.push_str("type ExtAnchor() =\n    member _.Anchor = 0\n");
     out
 }

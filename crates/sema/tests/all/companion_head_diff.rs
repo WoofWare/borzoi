@@ -16,7 +16,8 @@
 //! the tail lives × what the type contributes it as ×
 //! expression/pattern/**terminal**, or a pair below the head (under the
 //! namespace or under a module, in expression or type position) × with and
-//! without an outranking decoy — so a cell varies exactly one thing and the
+//! without an outranking decoy × whether a static extension or an inherited
+//! overload also supplies the leaf — so a cell varies exactly one thing and the
 //! fixture cannot drift from the matrix. The terminal position (a head with no
 //! tail at all) is the shape where every candidate trivially "supplies" the
 //! path and the choice falls entirely to the candidate order.
@@ -151,6 +152,51 @@ const TYPE_LEAF_BELOW_MODULE: &str = "the segment above committed the companion 
 /// the descent's arity-0 lookup finds nothing, and the path declines.
 const GENERIC_ALONE_BELOW_HEAD: &str =
     "below the head the descent looks the segment up at arity 0, which never finds a generic type";
+
+/// A [`companion_corpus::Hazard::Extension`] cell's leaf where the type's own members lack it
+/// or the walk declines the pair: the walk reads no static extension member,
+/// so a leaf only an extension supplies is not found.
+const EXTENSION_UNREAD: &str =
+    "the walk reads no static extension member, so a leaf an extension supplies declines";
+
+/// A [`companion_corpus::Hazard::Inherited`] cell where only the base, or the base beside the
+/// type's own overload, supplies the leaf, and the walk declines.
+const INHERITED_UNREAD: &str =
+    "a static method inherited from a base class is not taken as the leaf, and the walk declines";
+
+/// A [`companion_corpus::Hazard::Extension`] cell's leaf: the type declares `Tail (arg : int)`,
+/// an extension in scope `Tail (arg : string)`, and the probe passes a
+/// string. FCS's overload resolution takes the extension; the walk commits
+/// the type's own member without reading the extensions in scope.
+const EXTENSION_OVERLOAD: &str = "a static member path commits the type's own member without the static extensions in scope, \
+     one of which FCS's overload resolution selects";
+
+/// A [`companion_corpus::Hazard::Extension`] cell's head: the extension on the type supplies
+/// the leaf the module lacks, so FCS binds the type, and the head's choice
+/// between the pair, which does not count the extension, takes the module.
+const EXTENSION_HEAD: &str = "the head's choice between a type and its module does not count a static extension on the \
+     type as supplying the leaf, and takes the module";
+
+/// A [`companion_corpus::Hazard::Inherited`] cell's leaf: the type declares `Tail (arg : int)`,
+/// its base `Tail (arg : string)`, and the probe passes a string. FCS's
+/// overload resolution takes the base's; the walk commits the type's own.
+const INHERITED_OVERLOAD: &str = "a static member path commits the type's own method without the overloads it inherits, one \
+     of which FCS's overload resolution selects";
+
+/// A hazard cell's leaf below a segment that took the companion module where
+/// FCS binds the type ([`EXTENSION_HEAD`] at an unqualified head, where the
+/// extension supplies the leaf; [`GENERIC_BELOW_HEAD`] under a module): the
+/// walk commits the module's `Tail`, and FCS the overload its resolution picks
+/// among the type's own, inherited and extension members.
+const MODULE_TAIL_FOR_TYPE: &str = "the segment above took the companion module where FCS binds the type, so the walk commits \
+          the module's function where FCS picks among the type's overloads";
+
+/// A hazard cell's leaf below a segment [`GENERIC_BELOW_HEAD`] committed to
+/// the module, where neither half of the pair holds the leaf and only the
+/// type's base class or an extension of it supplies it: the module lacks it,
+/// so the path declines where FCS binds the base's or the extension's.
+const HAZARD_LEAF_BELOW_MODULE: &str = "the segment above committed the companion module, which lacks the leaf the type's base \
+     class or an extension of it supplies (#1336)";
 
 /// The cells where FCS resolves and we decline to name a target, each with the
 /// modelling reason. Keyed `"<plant>/<site>"`.
@@ -297,6 +343,130 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("CB1eTRMX/leaf", TYPE_LEAF_BELOW_MODULE),
     ("CB1eTSMX/leaf", TYPE_LEAF_BELOW_MODULE),
     ("CB1eTUMX/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB0MCMX_x/leaf", EXTENSION_UNREAD),
+    ("CB0MSMX_x/leaf", EXTENSION_UNREAD),
+    ("CB0NCEX_x/leaf", EXTENSION_UNREAD),
+    ("CB0NCMX_x/leaf", EXTENSION_UNREAD),
+    ("CB0NCQX_x/leaf", EXTENSION_UNREAD),
+    ("CB0NSEX_x/leaf", EXTENSION_UNREAD),
+    ("CB0NSMX_x/leaf", EXTENSION_UNREAD),
+    ("CB0NSQX_x/leaf", EXTENSION_UNREAD),
+    ("CB0iMCMX_x/leaf", EXTENSION_UNREAD),
+    ("CB0iMSMX_x/leaf", EXTENSION_UNREAD),
+    ("CB0iNCEX_x/leaf", EXTENSION_UNREAD),
+    ("CB0iNCMX_x/leaf", EXTENSION_UNREAD),
+    ("CB0iNCQX_x/leaf", EXTENSION_UNREAD),
+    ("CB0iNSEX_x/leaf", EXTENSION_UNREAD),
+    ("CB0iNSMX_x/leaf", EXTENSION_UNREAD),
+    ("CB0iNSQX_x/leaf", EXTENSION_UNREAD),
+    ("CB1NCEX_x/leaf", EXTENSION_UNREAD),
+    ("CB1NCQX_x/leaf", EXTENSION_UNREAD),
+    ("CB1NSEX_x/leaf", EXTENSION_UNREAD),
+    ("CB1NSQX_x/leaf", EXTENSION_UNREAD),
+    ("CB1eNCEX_x/leaf", EXTENSION_UNREAD),
+    ("CB1eNCQX_x/leaf", EXTENSION_UNREAD),
+    ("CB1eNSEX_x/leaf", EXTENSION_UNREAD),
+    ("CB1eNSQX_x/leaf", EXTENSION_UNREAD),
+    ("CT0NCEX_x/leaf", EXTENSION_UNREAD),
+    ("CT0NCMX_x/leaf", EXTENSION_UNREAD),
+    ("CT0NCQX_x/leaf", EXTENSION_UNREAD),
+    ("CT0NSEX_x/leaf", EXTENSION_UNREAD),
+    ("CT0NSMX_x/leaf", EXTENSION_UNREAD),
+    ("CT0NSQX_x/leaf", EXTENSION_UNREAD),
+    ("CT1NCEX_x/leaf", EXTENSION_UNREAD),
+    ("CT1NCQX_x/leaf", EXTENSION_UNREAD),
+    ("CT1NSEX_x/leaf", EXTENSION_UNREAD),
+    ("CT1NSQX_x/leaf", EXTENSION_UNREAD),
+    ("CT1NCMX_h/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1NCMX_h/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1NCMX_x/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1NCMX_x/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1NSMX_h/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1NSMX_h/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1NSMX_x/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1NSMX_x/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TSMX_h/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TSMX_h/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TSMX_x/head", GENERIC_ALONE_BELOW_HEAD),
+    ("CT1TSMX_x/leaf", GENERIC_ALONE_BELOW_HEAD),
+    ("CB0MCMX_h/leaf", INHERITED_UNREAD),
+    ("CB0MCQX_h/head", INHERITED_UNREAD),
+    ("CB0MCQX_h/leaf", INHERITED_UNREAD),
+    ("CB0MSMX_h/leaf", INHERITED_UNREAD),
+    ("CB0MSQX_h/head", INHERITED_UNREAD),
+    ("CB0MSQX_h/leaf", INHERITED_UNREAD),
+    ("CB0NCEX_h/leaf", INHERITED_UNREAD),
+    ("CB0NCMX_h/leaf", INHERITED_UNREAD),
+    ("CB0NCQX_h/leaf", INHERITED_UNREAD),
+    ("CB0NSEX_h/leaf", INHERITED_UNREAD),
+    ("CB0NSMX_h/leaf", INHERITED_UNREAD),
+    ("CB0NSQX_h/leaf", INHERITED_UNREAD),
+    ("CB0iMCMX_h/leaf", INHERITED_UNREAD),
+    ("CB0iMCQX_h/head", INHERITED_UNREAD),
+    ("CB0iMCQX_h/leaf", INHERITED_UNREAD),
+    ("CB0iMSMX_h/leaf", INHERITED_UNREAD),
+    ("CB0iMSQX_h/head", INHERITED_UNREAD),
+    ("CB0iMSQX_h/leaf", INHERITED_UNREAD),
+    ("CB0iNCEX_h/leaf", INHERITED_UNREAD),
+    ("CB0iNCMX_h/leaf", INHERITED_UNREAD),
+    ("CB0iNCQX_h/leaf", INHERITED_UNREAD),
+    ("CB0iNSEX_h/leaf", INHERITED_UNREAD),
+    ("CB0iNSMX_h/leaf", INHERITED_UNREAD),
+    ("CB0iNSQX_h/leaf", INHERITED_UNREAD),
+    ("CB1MCQX_h/head", INHERITED_UNREAD),
+    ("CB1MCQX_h/leaf", INHERITED_UNREAD),
+    ("CB1MSQX_h/head", INHERITED_UNREAD),
+    ("CB1MSQX_h/leaf", INHERITED_UNREAD),
+    ("CB1NCEX_h/leaf", INHERITED_UNREAD),
+    ("CB1NCQX_h/leaf", INHERITED_UNREAD),
+    ("CB1NSEX_h/leaf", INHERITED_UNREAD),
+    ("CB1NSQX_h/leaf", INHERITED_UNREAD),
+    ("CB1eMCQX_h/head", INHERITED_UNREAD),
+    ("CB1eMCQX_h/leaf", INHERITED_UNREAD),
+    ("CB1eMSQX_h/head", INHERITED_UNREAD),
+    ("CB1eMSQX_h/leaf", INHERITED_UNREAD),
+    ("CB1eNCEX_h/leaf", INHERITED_UNREAD),
+    ("CB1eNCQX_h/leaf", INHERITED_UNREAD),
+    ("CB1eNSEX_h/leaf", INHERITED_UNREAD),
+    ("CB1eNSQX_h/leaf", INHERITED_UNREAD),
+    ("CT0NCEX_h/leaf", INHERITED_UNREAD),
+    ("CT0NCMX_h/leaf", INHERITED_UNREAD),
+    ("CT0NCQX_h/leaf", INHERITED_UNREAD),
+    ("CT0NSEX_h/leaf", INHERITED_UNREAD),
+    ("CT0NSMX_h/leaf", INHERITED_UNREAD),
+    ("CT0NSQX_h/leaf", INHERITED_UNREAD),
+    ("CT1NCEX_h/leaf", INHERITED_UNREAD),
+    ("CT1NCQX_h/leaf", INHERITED_UNREAD),
+    ("CT1NSEX_h/leaf", INHERITED_UNREAD),
+    ("CT1NSQX_h/leaf", INHERITED_UNREAD),
+    ("CB0BSQX_h/head", QUALIFIED_BOTH),
+    ("CB0BSQX_h/leaf", QUALIFIED_BOTH),
+    ("CB0BSQX_x/head", QUALIFIED_BOTH),
+    ("CB0BSQX_x/leaf", QUALIFIED_BOTH),
+    ("CB0iBSQX_h/head", QUALIFIED_BOTH),
+    ("CB0iBSQX_h/leaf", QUALIFIED_BOTH),
+    ("CB0iBSQX_x/head", QUALIFIED_BOTH),
+    ("CB0iBSQX_x/leaf", QUALIFIED_BOTH),
+    ("CB1BSQX_h/head", QUALIFIED_BOTH),
+    ("CB1BSQX_h/leaf", QUALIFIED_BOTH),
+    ("CB1BSQX_x/head", QUALIFIED_BOTH),
+    ("CB1BSQX_x/leaf", QUALIFIED_BOTH),
+    ("CB1eBSQX_h/head", QUALIFIED_BOTH),
+    ("CB1eBSQX_h/leaf", QUALIFIED_BOTH),
+    ("CB1eBSQX_x/head", QUALIFIED_BOTH),
+    ("CB1eBSQX_x/leaf", QUALIFIED_BOTH),
+    ("CB1NCMX_h/leaf", HAZARD_LEAF_BELOW_MODULE),
+    ("CB1NCMX_x/leaf", HAZARD_LEAF_BELOW_MODULE),
+    ("CB1NSMX_h/leaf", HAZARD_LEAF_BELOW_MODULE),
+    ("CB1NSMX_x/leaf", HAZARD_LEAF_BELOW_MODULE),
+    ("CB1TSMX_h/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1TSMX_x/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1eNCMX_h/leaf", HAZARD_LEAF_BELOW_MODULE),
+    ("CB1eNCMX_x/leaf", HAZARD_LEAF_BELOW_MODULE),
+    ("CB1eNSMX_h/leaf", HAZARD_LEAF_BELOW_MODULE),
+    ("CB1eNSMX_x/leaf", HAZARD_LEAF_BELOW_MODULE),
+    ("CB1eTSMX_h/leaf", TYPE_LEAF_BELOW_MODULE),
+    ("CB1eTSMX_x/leaf", TYPE_LEAF_BELOW_MODULE),
 ];
 
 /// The cells where we name the **wrong** target, each with the defect it is a
@@ -354,6 +524,108 @@ const KNOWN_WRONG_TARGETS: &[(&str, &str)] = &[
     ("CB0iNCZX/head", MODULE_BELOW_HEAD),
     ("CB0iNSYX/head", MODULE_BELOW_HEAD),
     ("CB0iNSZX/head", MODULE_BELOW_HEAD),
+    ("CB0MCQX_x/head", EXTENSION_HEAD),
+    ("CB0MSQX_x/head", EXTENSION_HEAD),
+    ("CB0NCEX_x/head", EXTENSION_HEAD),
+    ("CB0NCQX_x/head", EXTENSION_HEAD),
+    ("CB0NSEX_x/head", EXTENSION_HEAD),
+    ("CB0NSQX_x/head", EXTENSION_HEAD),
+    ("CB0iMCQX_x/head", EXTENSION_HEAD),
+    ("CB0iMSQX_x/head", EXTENSION_HEAD),
+    ("CB0iNCEX_x/head", EXTENSION_HEAD),
+    ("CB0iNCQX_x/head", EXTENSION_HEAD),
+    ("CB0iNSEX_x/head", EXTENSION_HEAD),
+    ("CB0iNSQX_x/head", EXTENSION_HEAD),
+    ("CB1MCQX_x/head", EXTENSION_HEAD),
+    ("CB1MSQX_x/head", EXTENSION_HEAD),
+    ("CB1NCEX_x/head", EXTENSION_HEAD),
+    ("CB1NCQX_x/head", EXTENSION_HEAD),
+    ("CB1NSEX_x/head", EXTENSION_HEAD),
+    ("CB1NSQX_x/head", EXTENSION_HEAD),
+    ("CB1eMCQX_x/head", EXTENSION_HEAD),
+    ("CB1eMSQX_x/head", EXTENSION_HEAD),
+    ("CB1eNCEX_x/head", EXTENSION_HEAD),
+    ("CB1eNCQX_x/head", EXTENSION_HEAD),
+    ("CB1eNSEX_x/head", EXTENSION_HEAD),
+    ("CB1eNSQX_x/head", EXTENSION_HEAD),
+    ("CB0BSMX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0MCQX_x/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB0MSQX_x/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB0TSEX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0TSMX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0TSQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0iBSMX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0iMCQX_x/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB0iMSQX_x/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB0iTSEX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0iTSMX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB0iTSQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1BSMX_x/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB1MCMX_x/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB1MCQX_x/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB1MSMX_x/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB1MSQX_x/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB1TSEX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1TSQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1eBSMX_x/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB1eMCMX_x/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB1eMCQX_x/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB1eMSMX_x/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB1eMSQX_x/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB1eTSEX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1eTSQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CT0TSEX_x/leaf", EXTENSION_OVERLOAD),
+    ("CT0TSMX_x/leaf", EXTENSION_OVERLOAD),
+    ("CT0TSQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CT1TSEX_x/leaf", EXTENSION_OVERLOAD),
+    ("CT1TSQX_x/leaf", EXTENSION_OVERLOAD),
+    ("CB1BSMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1BSMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1MCMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1MCMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1MSMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1MSMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1NCMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1NCMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1NSMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1NSMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1TSMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1TSMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1eBSMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1eBSMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1eMCMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1eMCMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1eMSMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1eMSMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1eNCMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1eNCMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1eNSMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1eNSMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB1eTSMX_h/head", GENERIC_BELOW_HEAD),
+    ("CB1eTSMX_x/head", GENERIC_BELOW_HEAD),
+    ("CB0BSMX_h/leaf", INHERITED_OVERLOAD),
+    ("CB0TSEX_h/leaf", INHERITED_OVERLOAD),
+    ("CB0TSMX_h/leaf", INHERITED_OVERLOAD),
+    ("CB0TSQX_h/leaf", INHERITED_OVERLOAD),
+    ("CB0iBSMX_h/leaf", INHERITED_OVERLOAD),
+    ("CB0iTSEX_h/leaf", INHERITED_OVERLOAD),
+    ("CB0iTSMX_h/leaf", INHERITED_OVERLOAD),
+    ("CB0iTSQX_h/leaf", INHERITED_OVERLOAD),
+    ("CB1BSMX_h/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB1MCMX_h/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB1MSMX_h/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB1TSEX_h/leaf", INHERITED_OVERLOAD),
+    ("CB1TSQX_h/leaf", INHERITED_OVERLOAD),
+    ("CB1eBSMX_h/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB1eMCMX_h/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB1eMSMX_h/leaf", MODULE_TAIL_FOR_TYPE),
+    ("CB1eTSEX_h/leaf", INHERITED_OVERLOAD),
+    ("CB1eTSQX_h/leaf", INHERITED_OVERLOAD),
+    ("CT0TSEX_h/leaf", INHERITED_OVERLOAD),
+    ("CT0TSMX_h/leaf", INHERITED_OVERLOAD),
+    ("CT0TSQX_h/leaf", INHERITED_OVERLOAD),
+    ("CT1TSEX_h/leaf", INHERITED_OVERLOAD),
+    ("CT1TSQX_h/leaf", INHERITED_OVERLOAD),
 ];
 
 /// A symbol, as both sides report it. Two targets name the same symbol only
@@ -877,7 +1149,12 @@ fn the_oracle_names_a_declaring_entity_structurally() {
         // that does not depend on the oracle: the module half's compiled name
         // depends on whether fsc needed the `Module` suffix, which is the
         // fixture's business rather than this assertion's.
-        if plant.tail != companion_corpus::Tail::Type || !plant.path_type_checks() {
+        // A hazard's `Tail` may be declared elsewhere, which is the hazard's
+        // question, not this one's.
+        if plant.tail != companion_corpus::Tail::Type
+            || !plant.path_type_checks()
+            || plant.hazard != companion_corpus::Hazard::Plain
+        {
             continue;
         }
         let src = plant.probe_source();
