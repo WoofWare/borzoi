@@ -1056,7 +1056,7 @@ fn expands(text: &str) -> bool {
 /// [`document::text`] cannot read.
 fn joined_text(node: roxmltree::Node<'_, '_>) -> Option<String> {
     let mut text = String::new();
-    for child in node.children().filter(roxmltree::Node::is_text) {
+    for child in document::every_child(node).filter(roxmltree::Node::is_text) {
         text.push_str(&document::text(child)?);
     }
     Some(text)
@@ -1119,11 +1119,15 @@ fn nuget_shaped(node: roxmltree::Node<'_, '_>) -> bool {
             .find(|a| a.name().eq_ignore_ascii_case(name))
             .and_then(|a| document::attribute(node, a.name()))
     };
-    let tag = node.tag_name().name();
+    let tag = crate::document::element_name(node);
     let parent = node.parent_element();
-    let parent_tag = parent.map(|p| p.tag_name().name()).unwrap_or_default();
+    let parent_tag = parent
+        .map(crate::document::element_name)
+        .unwrap_or_default();
     let is_root = |n: Option<roxmltree::Node<'_, '_>>| {
-        n.is_some_and(|n| n.tag_name().name() == "Project" && n.parent_element().is_none())
+        n.is_some_and(|n| {
+            crate::document::element_name(n) == "Project" && n.parent_element().is_none()
+        })
     };
     let literal = |text: &str| !expands(text);
     // Declarations and prefixes included: NuGet writes none here.
@@ -1147,8 +1151,9 @@ fn nuget_shaped(node: roxmltree::Node<'_, '_>) -> bool {
     if !(group.contains(&parent_tag) && is_root(parent.and_then(|p| p.parent_element()))) {
         // Item metadata: a child of an item of such a group, literal.
         let item_of_group = parent.is_some_and(|item| {
-            item.parent_element()
-                .is_some_and(|g| g.tag_name().name() == "ItemGroup" && is_root(g.parent_element()))
+            item.parent_element().is_some_and(|g| {
+                crate::document::element_name(g) == "ItemGroup" && is_root(g.parent_element())
+            })
         });
         return item_of_group && only(&[]) && joined_text(node).is_some_and(|t| literal(&t));
     }
@@ -1339,7 +1344,7 @@ impl ForeignDefinitions {
             };
             let in_target = in_target || tag == "Target";
             stack.extend(
-                node.children()
+                document::every_child(node)
                     .filter(roxmltree::Node::is_element)
                     .map(|child| (child, children, in_target))
                     .collect::<Vec<_>>()
@@ -1388,7 +1393,7 @@ impl ForeignDefinitions {
         let read_as_xml = matches!(within, Within::PropertyGroup | Within::Item)
             || (within == Within::UsingTask && tag == "Task");
         let holds_markup = (read_as_xml
-            && node.children().any(|c| !c.is_text() && !c.is_comment()))
+            && document::every_child(node).any(|c| !c.is_text() && !c.is_comment()))
             || attributes
                 .iter()
                 .any(|(name, value)| is_metadata(name) && value.contains('<'));

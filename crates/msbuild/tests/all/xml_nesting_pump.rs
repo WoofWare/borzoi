@@ -18,6 +18,7 @@ use borzoi_msbuild::observed::host_fs::HostPath;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use borzoi_msbuild::document::{element_name, every_child};
 use borzoi_msbuild::{parse_fsproj, parse_fsproj_with_imports};
 use borzoi_oracle_harness::xml_pump::{on_pump_stack, pumps};
 
@@ -80,6 +81,49 @@ const EVERY_CONSTRUCT: &str = r#"<Project Sdk="Microsoft.NET.Sdk" DefaultTargets
 /// unoptimised frame is far larger than that.
 const LEVELS: usize = 10_000;
 const BYTE_BUDGET: usize = 512 << 10;
+
+/// `source` with a prefixed twin after every element below the root: a copy of
+/// it as written, its own tags renamed `ext:…`, holding what the element holds.
+/// MSBuild skips a twin where a parse configuration lists it, and the walk
+/// always does (`borzoi_msbuild::document::msbuild_children`), so no route of
+/// the walk may reach what a twin holds however deep it nests: pumped, every
+/// path through a twin is thousands of levels of what nothing may walk, beside
+/// the same paths unprefixed.
+fn with_prefixed_twins(source: &str) -> String {
+    /// `node` as written, with a twin after each element it holds.
+    fn write(source: &str, node: roxmltree::Node<'_, '_>, out: &mut String) {
+        let mut at = node.range().start;
+        for child in every_child(node).filter(roxmltree::Node::is_element) {
+            out.push_str(&source[at..child.range().start]);
+            write(source, child, out);
+            out.push_str(&twin(source, child));
+            at = child.range().end;
+        }
+        out.push_str(&source[at..node.range().end]);
+    }
+    /// `node` as written, its own tags renamed.
+    fn twin(source: &str, node: roxmltree::Node<'_, '_>) -> String {
+        let name = element_name(node);
+        let text = &source[node.range()];
+        let renamed = format!("<ext:{name}{}", &text[1 + name.len()..]);
+        if text.ends_with("/>") {
+            return renamed;
+        }
+        let body = renamed
+            .strip_suffix(&format!("</{name}>"))
+            .unwrap_or_else(|| panic!("{name} ends with its own end tag"));
+        format!("{body}</ext:{name}>")
+    }
+    let doc = borzoi_msbuild::document::parse(source).expect("a well-formed input");
+    let root = doc.root_element();
+    let name_end = root.range().start + 1 + element_name(root).len();
+    let mut out = format!("{} xmlns:ext=\"urn:x\"", &source[..name_end]);
+    let mut rest = String::new();
+    write(source, root, &mut rest);
+    out.push_str(&rest[name_end - root.range().start..]);
+    out.push_str(&source[root.range().end..]);
+    out
+}
 
 /// The real project files vendored from the F# tree.
 fn corpus_projects() -> Vec<String> {
@@ -195,4 +239,70 @@ fn no_pumped_path_overflows_the_evaluator() {
         "the inputs must nest a Choose in a When: {paths:?}"
     );
     assert!(paths.len() > 100, "only {} paths pumped", paths.len());
+}
+
+/// [`no_pumped_path_overflows_the_evaluator`] through prefixed elements: every
+/// construct of the schema with a prefixed twin beside each element, so that a
+/// route of the walk into what MSBuild skips (a `<Choose>` whose arm is a
+/// prefixed `<When>` holding thousands of `<Choose>`s) overflows here.
+#[test]
+fn no_pumped_path_through_a_prefixed_element_overflows_the_evaluator() {
+    let tmp = tempfile::tempdir().expect("a temp dir");
+    let dir = tmp.path().host_canonicalize().expect("canonical temp dir");
+    let input = with_prefixed_twins(EVERY_CONSTRUCT);
+    let mut paths = Vec::new();
+    for pump in pumps(&input, 3, LEVELS, BYTE_BUDGET) {
+        let label = format!("{} x{}", pump.path, pump.repeats);
+        let text = pump.text;
+        on_pump_stack(&format!("project {label}"), {
+            let text = text.clone();
+            move || evaluate_as_project(text)
+        });
+        on_pump_stack(&format!("import {label}"), {
+            let dir = dir.clone();
+            move || evaluate_as_import(dir, text)
+        });
+        paths.push(pump.path);
+    }
+    eprintln!("{} paths pumped through prefixed twins", paths.len());
+    for path in [
+        "Choose/ext:When/Choose",
+        "When/ext:Choose/When",
+        "Project/ext:Choose/When",
+        "Otherwise/ext:Choose/When",
+        "ImportGroup/ext:Import",
+        "Project/ext:ImportGroup/Import",
+        "ItemDefinitionGroup/ext:Compile",
+    ] {
+        assert!(
+            paths.iter().any(|p| p == path),
+            "the pumps must reach {path}: {paths:?}"
+        );
+    }
+}
+
+/// The walk never enters a prefixed arm, on the pump stack. A `<Choose>` nested
+/// in a `<When>` holds a `<When>` that writes `Inner` and, beside it, a
+/// prefixed `<ext:When>` with 15,000 levels of `<Choose>`, which MSBuild skips
+/// where a configuration lists it. The outer gate's scan for writes descends
+/// into the nested `<Choose>`'s arms, so it is the one that must pass the
+/// prefixed arm by; the walk evaluates what the `<When>` holds.
+#[test]
+fn a_prefixed_arm_s_nesting_is_not_walked() {
+    let deep = 15_000;
+    let nesting = format!(
+        "{}{}",
+        "<Choose><When Condition=\"true\">".repeat(deep),
+        "</When></Choose>".repeat(deep)
+    );
+    let text = format!(
+        "<Project xmlns:ext=\"urn:x\"><Choose><When Condition=\"'$(Unset)' == ''\">\
+         <Choose><When Condition=\"true\"><PropertyGroup><Inner>reached</Inner></PropertyGroup></When>\
+         <ext:When Condition=\"true\">{nesting}</ext:When></Choose>\
+         </When></Choose></Project>",
+    );
+    let as_project = on_pump_stack("a prefixed arm's nesting", move || {
+        evaluate_as_project(text)
+    });
+    assert_eq!(as_project.as_deref(), Some("reached"));
 }

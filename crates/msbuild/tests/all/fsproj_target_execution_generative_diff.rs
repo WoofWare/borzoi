@@ -316,7 +316,10 @@ fn triggers_cycle(xml: &str) -> bool {
     let document = borzoi_msbuild::document::parse(xml).unwrap();
     // The last definition of each name counts.
     let mut last: BTreeMap<String, roxmltree::Node<'_, '_>> = BTreeMap::new();
-    for target in document.descendants().filter(|n| n.has_tag_name("Target")) {
+    for target in document
+        .descendants()
+        .filter(|n| borzoi_msbuild::document::element_name(n) == "Target")
+    {
         last.insert(attribute(target, "Name").unwrap().into_owned(), target);
     }
     let mut edges: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -1176,6 +1179,53 @@ fn remove_duplicates_corners() {
         check(&mut oracle, &xml, &mut tally);
     }
     assert_eq!(tally.committed, 3, "the ASCII corners commit");
+}
+
+/// A prefixed child of a target is a task of that name, whatever its local
+/// name (#1128): a build that runs one fails, as no task is registered under
+/// it, and one whose condition skips it goes on. So a prefixed twin of each
+/// child the executor models is run by neither. The prefix is declared on the
+/// task itself or on the root; MSBuild refuses a target that declares one, as
+/// it does any attribute a target does not take.
+#[test]
+fn a_prefixed_child_of_a_target_is_a_task() {
+    let mut oracle = Oracle::spawn();
+    let mut failed = Tally::default();
+    let mut skipped = Tally::default();
+    for (name, attributes) in [
+        ("PropertyGroup", ""),
+        ("ItemGroup", ""),
+        ("Message", " Text=\"m\""),
+        ("RemoveDuplicates", " Inputs=\"a;a\""),
+    ] {
+        for on_the_task in [false, true] {
+            let xmlns = " xmlns:ext=\"urn:x\"";
+            let (root, task) = if on_the_task {
+                ("", xmlns)
+            } else {
+                (xmlns, "")
+            };
+            let project = |condition: &str| {
+                format!(
+                    "<Project{root}><Target Name=\"T0\"><ext:{name}{task}{attributes}{condition} />\
+                     <PropertyGroup><A>ran</A></PropertyGroup></Target></Project>"
+                )
+            };
+            check(&mut oracle, &project(""), &mut failed);
+            check(&mut oracle, &project(" Condition=\"false\""), &mut skipped);
+        }
+    }
+    assert_eq!(
+        (failed.cases, failed.failed, failed.committed),
+        (8, 8, 0),
+        "MSBuild fails each build that runs one, and we decline it: {failed:?}"
+    );
+    assert_eq!(
+        (skipped.cases, skipped.rejected, skipped.failed),
+        (8, 0, 0),
+        "MSBuild runs each build whose condition skips one: {skipped:?}"
+    );
+    assert!(skipped.committed > 0, "none was committed: {skipped:?}");
 }
 
 /// A `UsingTask` that cannot rebind `RemoveDuplicates` leaves it running:

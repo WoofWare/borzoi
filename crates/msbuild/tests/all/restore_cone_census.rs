@@ -619,7 +619,7 @@ fn cone_text(cone: &Cone, key: &str) -> ConeText {
             .descendants()
             .rfind(|n| {
                 n.is_element()
-                    && n.tag_name().name() == "Target"
+                    && borzoi_msbuild::document::element_name(n) == "Target"
                     && attribute(*n, "Name").is_some_and(|n| n.trim().eq_ignore_ascii_case(name))
             })
             .unwrap_or_else(|| {
@@ -628,7 +628,7 @@ fn cone_text(cone: &Cone, key: &str) -> ConeText {
                     file.display()
                 )
             });
-        for node in target.descendants() {
+        for node in borzoi_msbuild::document::every_descendant(target) {
             let mut scan = |raw: &str| {
                 for property in property_references(raw) {
                     note(&mut text.properties, property);
@@ -650,8 +650,11 @@ fn cone_text(cone: &Cone, key: &str) -> ConeText {
             for attribute in node.attributes() {
                 scan(attribute.value());
             }
-            let element = node.tag_name().name();
-            match node.parent_element().map(|p| p.tag_name().name()) {
+            let element = borzoi_msbuild::document::element_name(node);
+            match node
+                .parent_element()
+                .map(borzoi_msbuild::document::element_name)
+            {
                 Some("PropertyGroup") => {
                     text.written_properties.insert(element.to_ascii_lowercase());
                 }

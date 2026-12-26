@@ -30,6 +30,7 @@ use roxmltree::{Document, Node};
 use super::State;
 use super::reads::PropertyRead;
 use crate::condition;
+use crate::document::{every_child, every_descendant};
 use crate::properties::{self, Issue, PropertyMap, escaping};
 
 /// Targets to run, and what to read once they have run.
@@ -521,8 +522,8 @@ impl<'s, 'r> Engine<'s, 'r> {
     }
 
     fn body(&mut self, root: Node<'_, '_>, target: &str) -> Result<(), Decline> {
-        for child in root.children().filter(Node::is_element) {
-            match child.tag_name().name() {
+        for child in every_child(root).filter(Node::is_element) {
+            match crate::document::element_name(child) {
                 "PropertyGroup" => self.property_group(child)?,
                 "ItemGroup" => self.item_group(child)?,
                 "Message" => self.message(child)?,
@@ -561,7 +562,7 @@ impl<'s, 'r> Engine<'s, 'r> {
                 return decline(format!("Message has {}", attr.name()));
             }
         }
-        if task.children().any(|c| c.is_element()) {
+        if every_child(task).any(|c| c.is_element()) {
             return decline("Message has a child element");
         }
         if !self.decide(task)? {
@@ -740,11 +741,11 @@ impl<'s, 'r> Engine<'s, 'r> {
         if !self.decide(group)? {
             return Ok(());
         }
-        for property in group.children().filter(Node::is_element) {
+        for property in every_child(group).filter(Node::is_element) {
             if !self.decide(property)? {
                 continue;
             }
-            let name = property.tag_name().name();
+            let name = crate::document::element_name(property);
             self.check_property_write(name)?;
             let raw = element_text(property)?;
             let value = self.expand(&raw)?;
@@ -758,8 +759,8 @@ impl<'s, 'r> Engine<'s, 'r> {
         if !self.decide(group)? {
             return Ok(());
         }
-        for item in group.children().filter(Node::is_element) {
-            let item_type = item.tag_name().name();
+        for item in every_child(group).filter(Node::is_element) {
+            let item_type = crate::document::element_name(item);
             let Some(include) = attribute(item, "Include")? else {
                 return decline(format!(
                     "a target changes {item_type} other than by Include"
@@ -780,17 +781,20 @@ impl<'s, 'r> Engine<'s, 'r> {
                     .attributes()
                     .filter(|a| !matches!(a.name(), "Include" | "Condition" | "Label"))
                     .map(|a| a.value().to_owned())
-                    .chain(item.children().filter(Node::is_element).flat_map(|child| {
-                        let condition =
-                            crate::document::attribute(child, "Condition").map(Cow::into_owned);
-                        #[allow(clippy::disallowed_methods)]
-                        // a scan for `@(` and `%(`, which no line end folds
-                        let text = child
-                            .descendants()
-                            .filter_map(|n| n.text())
-                            .collect::<String>();
-                        condition.into_iter().chain([text])
-                    }));
+                    .chain(
+                        every_child(item)
+                            .filter(Node::is_element)
+                            .flat_map(|child| {
+                                let condition = crate::document::attribute(child, "Condition")
+                                    .map(Cow::into_owned);
+                                #[allow(clippy::disallowed_methods)]
+                                // a scan for `@(` and `%(`, which no line end folds
+                                let text = every_descendant(child)
+                                    .filter_map(|n| n.text())
+                                    .collect::<String>();
+                                condition.into_iter().chain([text])
+                            }),
+                    );
                 for text in metadata_text {
                     if text.contains("@(") || text.contains("%(") {
                         return decline(format!("a batched {item_type}'s metadata reads {text}"));
@@ -825,13 +829,16 @@ impl<'s, 'r> Engine<'s, 'r> {
                     }
                 }
             }
-            for child in item.children().filter(Node::is_element) {
+            for child in every_child(item).filter(Node::is_element) {
                 if !self.decide(child)? {
                     continue;
                 }
                 let raw = element_text(child)?;
                 let value = self.metadata_value(&raw)?;
-                metadata.insert(child.tag_name().name().to_ascii_lowercase(), value);
+                metadata.insert(
+                    crate::document::element_name(child).to_ascii_lowercase(),
+                    value,
+                );
             }
             if let Some(condition) = batched {
                 let added = self.batch(item_type, &include, &condition, &definitions, &metadata)?;
@@ -1328,7 +1335,7 @@ fn element_text(element: Node<'_, '_>) -> Result<String, Decline> {
         || {
             decline(format!(
                 "the body of {} is not modelled",
-                element.tag_name().name()
+                crate::document::element_name(element)
             ))
         },
         Ok,
@@ -1596,22 +1603,22 @@ fn outputs<'a, 'input>(
     task: Node<'a, 'input>,
     parameters: &[&'static str],
 ) -> Result<Vec<TaskOutput<'a, 'input>>, Decline> {
-    let task_name = task.tag_name().name();
+    let task_name = crate::document::element_name(task);
     #[allow(clippy::disallowed_methods)] // folding a line end keeps text blank or not
     let blank =
         |node: Node<'_, '_>| !node.is_text() || node.text().is_none_or(|t| t.trim().is_empty());
     let mut found = Vec::new();
-    for child in task.children() {
+    for child in every_child(task) {
         if !blank(child) {
             return decline(format!("{task_name} holds text"));
         }
         if !child.is_element() {
             continue;
         }
-        if child.tag_name().name() != "Output" {
+        if crate::document::element_name(child) != "Output" {
             return decline(format!(
                 "{task_name} has a child {}",
-                child.tag_name().name()
+                crate::document::element_name(child)
             ));
         }
         for attr in child.attributes() {
@@ -1622,7 +1629,7 @@ fn outputs<'a, 'input>(
                 return decline(format!("an Output of {task_name} has {}", attr.name()));
             }
         }
-        if !child.children().all(|c| blank(c) && !c.is_element()) {
+        if !every_child(child).all(|c| blank(c) && !c.is_element()) {
             return decline(format!("an Output of {task_name} has a body"));
         }
         let name = |attr: &str| -> Result<Option<String>, Decline> {
@@ -1659,7 +1666,7 @@ fn outputs<'a, 'input>(
 
 #[allow(clippy::disallowed_methods)] // a scan for `%(`, which no line end folds
 fn task_batches(task: Node<'_, '_>) -> bool {
-    task.descendants().any(|node| {
+    every_descendant(task).any(|node| {
         node.attributes().any(|a| a.value().contains("%("))
             || (node.is_text() && node.text().is_some_and(|t| t.contains("%(")))
     })
