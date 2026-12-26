@@ -215,10 +215,10 @@ pub fn all_places(schema: &Schema) -> BTreeSet<String> {
     out
 }
 
-/// The files drawn fill every place of every schema, so the properties above are
-/// of each accessor's every kind of answer.
+/// Files that between them fill every place of every schema are read as they were
+/// drawn: each accessor, with each kind of thing it may answer.
 #[test]
-fn the_files_drawn_fill_every_place_of_a_schema() {
+fn every_place_of_a_schema_is_read() {
     for (case, schema) in CASES.iter() {
         let wanted = all_places(schema);
         assert!(wanted.len() > 900, "{} places", wanted.len());
@@ -226,7 +226,14 @@ fn the_files_drawn_fill_every_place_of_a_schema() {
         let mut seen = BTreeSet::new();
         for _ in 0..20_000 {
             let tape = tape(400).new_tree(&mut runner).expect("a tape").current();
-            places(schema, &Draw::file(schema, &tape), &mut seen);
+            let file = Draw::file(schema, &tape);
+            let before = seen.len();
+            places(schema, &file, &mut seen);
+            // A place counts once the reader has answered of a file that fills it.
+            if seen.len() > before {
+                let answer = check_bytes(case, schema, &file.encoded(schema));
+                assert_eq!(answer, Ok(None), "{}", case.module);
+            }
             if seen.len() == wanted.len() {
                 break;
             }

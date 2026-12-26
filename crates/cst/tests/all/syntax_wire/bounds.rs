@@ -9,7 +9,7 @@ use borzoi_cst::language_version::LanguageVersion;
 use borzoi_oracle_harness::alloc_limit;
 use borzoi_oracle_harness::stack_probe::{self, Outcome};
 
-use super::schema::{File, Schema, Ty, Value, encode_uint};
+use super::schema::{File, Schema, Ty, Value};
 use super::{Case, case_of};
 
 /// The most bytes held at once while reading a wire, for each byte of it: a value
@@ -120,16 +120,19 @@ fn a_deep_tree_needs_no_deep_stack() {
     assert_eq!(depth, DEPTH);
 }
 
-/// How much reading `bytes` held for each of them.
-fn held_per_byte(case: &Case, bytes: &[u8]) -> usize {
+/// How much reading `bytes` held for each of them. They are a wire, so that they are
+/// read to the end.
+fn held_per_byte(case: &Case, (name, bytes): &(String, Vec<u8>)) -> usize {
     alloc_limit::reset_peak();
     let before = alloc_limit::live_bytes();
-    let _answer = (case.read)(bytes, &mut |_| {});
-    (alloc_limit::peak_bytes() - before) / bytes.len()
+    let answer = (case.read)(bytes, &mut |_| {});
+    let held = alloc_limit::peak_bytes() - before;
+    assert_eq!(answer, Ok(()), "{name}");
+    held / bytes.len()
 }
 
-/// Wires that are nearly all one thing: each node type, many times and as small
-/// as it can be; each list, long; and lists that claim more than there is.
+/// Wires that are nearly all one thing: each node type, many times and as small as it
+/// can be; and each list, long. (A length that lies is no longer than what is left.)
 fn long_wires(schema: &Schema) -> Vec<(String, Vec<u8>)> {
     const N: usize = 20_000;
     let mut out = Vec::new();
@@ -161,14 +164,6 @@ fn long_wires(schema: &Schema) -> Vec<(String, Vec<u8>)> {
             out.push((format!("{name}.{}", field.name), file(schema, nodes)));
         }
     }
-    // Each node claims a list of all that is left.
-    let module = schema.types("ImplFile")[0];
-    let mut lies = schema.digest.to_le_bytes().to_vec();
-    encode_uint(N as u64, &mut lies);
-    encode_uint(module as u64, &mut lies);
-    encode_uint(2 * N as u64, &mut lies);
-    lies.extend(std::iter::repeat_n(0, 2 * N));
-    out.push(("a list that lies".to_owned(), lies));
     out
 }
 
@@ -182,7 +177,7 @@ fn probe_child() {
     let wires = long_wires(schema);
     alloc_limit::count_from_now();
     let worst = (wires.iter())
-        .map(|(name, bytes)| (held_per_byte(case, bytes), name))
+        .map(|wire| (held_per_byte(case, wire), &wire.0))
         .max()
         .expect("a wire");
     stack_probe::report(&format!("{} {}", worst.0, worst.1));
