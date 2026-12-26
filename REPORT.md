@@ -1,4 +1,64 @@
-# Report: #1189c, a project reference's contribution declines where the walk's reading may be wrong
+# Report: #1189c, round 2 (first review's three points)
+
+- **Commit:** `509a109` on `claude/reference-contribution-declines-1189c`, one commit on `origin/main` `a6b183f`. It started from your `bbf1406` (the same tree as my `b673e2c`) and keeps its two credit lines.
+- **All three points are done.** 1189d follows, on `claude/disable-transitive-references-1189d`.
+
+## Point 1: every setting in doubt is named
+
+`render_inexact_reference` used to name a known metadatum only where clearing it, with the rest as they are, changed the verdict. So two settings each enough to make the reference inexact hid each other, and the message fell back to "metadata the evaluator could not resolve".
+
+- **Known metadata:** a known metadatum is now named where it is itself in doubt, whether or not the others are too. A setting is in doubt where it, alone on a plain reference to an F# project, leaves the contribution inexact. A `PrivateAssets` an entry edge doesn't read is still not named.
+- **Unknown metadata** keep their rule: named where resolving one could change the verdict. That keeps the existing case where an unknown `IncludeAssets` beside a known blocking `ExcludeAssets` is not named.
+- **Property** `an_inexact_reference_of_known_metadata_names_its_settings` checks every combination of 8 `ReferenceOutputAssembly` spellings (padded, spaced, escaped, non-ASCII), 7 spellings of each asset list (empty, `none`, escaped, non-ASCII), 5 `OutputItemType`s, F#, C# and `.vbproj` targets, and unmodelled metadata or not. Among the **60,585 inexact references** in that domain, none is told "metadata the evaluator could not resolve". With the old clear-one-at-a-time rule put back, **8,190** are. Your example, `on` with `IncludeAssets=";"`, names both.
+
+## Point 2: `OutputItemType` graded, and the list derived
+
+- `ResolvedItem::published_metadata` (in `borzoi-msbuild`) returns every metadatum the walk publishes by value, with its MSBuild name: `ReferenceOutputAssembly`, `ExcludeAssets`, `IncludeAssets`, `PrivateAssets`, `OutputItemType`. It destructures the item whole, so a new field doesn't compile until it is listed there or named as no metadatum.
+- `computed_metadata_diff` takes its `ProjectReference` names and values from it (`reference_metadata()`, `published`), so it now grades `OutputItemType` against MSBuild, and passes.
+- A mutation that makes the evaluator publish `OutputItemType` as absent fails it: "a function's result: `OutputItemType="$(Padded.Trim())"`".
+
+## Point 3: a covering set in the ordinary suite
+
+- **The runner.** The grid's body is now `run_edge_grid(label, cells)`, where each cell says where it is graded: the entry's edge, one step in, or both.
+- **The full grid,** `edge_grid_matches_msbuild`, grades every cell in both positions. It stays `#[ignore]`d, and its doc comment says that no CI job runs it yet and that the covering set runs in the ordinary suite.
+- **The covering set,** `edge_grid_pairs_match_msbuild`, is an ordinary test. `pairwise_cover` chooses rows greedily from the same table: the five settings `ReferenceOutputAssembly` (6 values), the other metadata row (10), `OutputItemType` (5), the target's kind (2) and the edge's position (2). Each row is the combination covering most still-uncovered pairs, the first on a tie, until every pair is covered.
+  - It chose **60 rows**, the least possible (10 × 6).
+  - `covers_every_pair`, checking pair by pair, holds it to every pair.
+  - The two restore-only spellings are added on both kinds and both edges: **68 cells**.
+- **Time:** 67 s, 59 s and 69 s in three runs here, so about a minute, not reliably under one.
+  - I tried `-m` (59 s, with worker nodes left from an earlier run) and `-m -nodeReuse:false` (69 s) on the shared build helper. Neither helped reliably, so I left the helper as it was.
+  - The cost is the 30-odd F# projects it compiles.
+- **What it catches on `main`:** run on `main` (a worktree with its own target directory), **21 of its 68 cells are wrong**: 7 fold something the build lacks, and 14 are called exact while folding less.
+  - They cover **five of the six causes** of `main`'s 409: escaped asset lists (11 of the 21), `OutputItemType="Reference"` (7), `" true "` (6), `on` (4) and `IncludeAssets=";"` (3).
+  - The sixth, a C# entry edge a filter blocks, needs three settings together (a C# target, the entry's edge, a blocking filter with a plain `ReferenceOutputAssembly` and an inert `OutputItemType`). Pairwise coverage doesn't promise that triple, and this set doesn't hold it.
+  - On 1189c all 68 pass: 28 exact, 40 declined, 16 of those following what the build has.
+
+## Commands run
+
+All under `nix develop`, tests under `setpriv --bounding-set=-dac_override,-dac_read_search`.
+
+1. `git fetch origin refs/reviews/claude/reference-contribution-declines-1189c/1`; `bbf1406`'s tree equals `b673e2c`'s; `git checkout -B … bbf1406`.
+2. Point 2: `cargo test -p borzoi-msbuild --test all computed_metadata_diff::` passed (15 s); the mutation (`OutputItemType` always absent) fails it.
+3. Point 1: `cargo test -p borzoi --lib -- project_deferral`.
+   - **Failed first:** applying the in-doubt test to unknown metadata too named an unknown `IncludeAssets` beside a blocking `ExcludeAssets`, which an existing test rightly forbids. I kept the resolution rule for unknowns, and then 44 passed.
+   - The new property passed; with the old rule it fails (8,190 of 60,585).
+4. Point 3:
+   - `edge_grid_pairs_match_msbuild` passed (67 s);
+   - the `-m` and `-m -nodeReuse:false` timing runs, then the flags reverted;
+   - the covering set on `main`: 21 of 68 wrong (above).
+5. `cargo fmt --check`, workspace clippy, the featureless `borzoi-msbuild` clippy and doc pair, and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi -p borzoi-msbuild`: all clean. `cargo test -p borzoi --lib -- workspace::tests project_deferral`: 213 passed.
+6. The gate on the amended commit, base `64770f9`:
+   - `cargo test -p borzoi-oracle-harness hostile::`: passed.
+   - `cargo test -p borzoi`: 1178 unit (2 ignored), 774 integration (29 ignored), the covering set among them.
+   - `cargo test -p borzoi-msbuild`: 1658 unit, 445 integration (45 ignored), 1 doctest.
+   - `bash tools/ci/corpus-sweeps.sh msbuild lsp`: all passed.
+7. `origin/main` then moved four commits, two in `crates/lsp` (`b783132`, a NuGet package's DLL served from the assembly cache; `87e54e3`, lsp tests) plus `cst` and `sema`. The rebase was clean. On `509a109`:
+   - passed: workspace clippy, `cargo test -p borzoi-msbuild --lib`, and the full `cargo test -p borzoi` (1187 unit, 775 integration, the covering set among them);
+   - **not rerun:** the msbuild integration suite and the sweeps, which last passed on `64770f9`.
+
+---
+
+# Round 1: a project reference's contribution declines where the walk's reading may be wrong
 
 - **Commit:** `b673e2c` on `claude/reference-contribution-declines-1189c`, one commit on `origin/main` `64770f9`. Cut from `eb1822d`, with its credit lines kept.
 - **The claim, from the independent review:** an exact answer is always `main`'s exact answer; everything else declines, and follows no more than `main` does.
