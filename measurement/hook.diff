@@ -1,0 +1,37 @@
+diff --git a/crates/corpus-diff/src/handler_diff.rs b/crates/corpus-diff/src/handler_diff.rs
+index b53b5fccf..f2ec57ec8 100644
+--- a/crates/corpus-diff/src/handler_diff.rs
++++ b/crates/corpus-diff/src/handler_diff.rs
+@@ -130,7 +130,8 @@ use crate::{
+     path_key,
+ };
+ 
+-pub mod hover_type;
++pub mod empty_references;
++mod hover_type;
+ 
+ pub use hover_type::{
+     HoverType, HoverTypeCensus, SymbolClass, TypeVerdict, ValueLabel, Withheld, parse_canonical,
+diff --git a/crates/corpus-diff/src/lib.rs b/crates/corpus-diff/src/lib.rs
+index 39b251014..73cc88206 100644
+--- a/crates/corpus-diff/src/lib.rs
++++ b/crates/corpus-diff/src/lib.rs
+@@ -3101,6 +3101,18 @@ fn compare_project_handlers(
+         .iter()
+         .map(|path| handler_diff::sample_key(&loaded.project, path))
+         .collect();
++    if let Some(out) = std::env::var_os("BORZOI_MEASURE_EMPTY_REFERENCES") {
++        handler_diff::empty_references::measure(
++            Path::new(&out),
++            &loaded.project,
++            loaded.parses.paths(),
++            loaded.parses.texts(),
++            &owned,
++            fcs,
++            &start_server,
++        );
++        return handler_diff::HandlerReport::default();
++    }
+     let report = handler_diff::compare_handlers(
+         loaded.parses.paths(),
+         loaded.parses.texts(),
