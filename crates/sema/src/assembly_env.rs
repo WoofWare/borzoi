@@ -7714,6 +7714,61 @@ impl AssemblyEnv {
         // are ignored — they do not participate in this call shape, and a deeper
         // non-method is hidden by the owning level's method), **nearest level
         // first**.
+        //
+        // FCS merges the methods of the levels below the owning one only while
+        // each level it passes declares the name as methods: a level declaring
+        // it as anything else (a property, a field or an event) ends the merge,
+        // and the methods past it are not in FCS's group. So a level below the
+        // owning one that declares the name, other than as methods or
+        // privately, declines the group rather than merging past it
+        // (`static_overload_grid`'s middle-level cells). Methods of the other
+        // membership kind do not end the merge: FCS binds a base's static
+        // through a middle level whose only method of the name is an instance
+        // one (the grid's `_mimu` cells), and `Object.Equals(object)` stands
+        // beside the static `Equals(object, object)`.
+        if chain[start + 1..].iter().any(|&level| {
+            self.entity(level).members.iter().any(|m| {
+                member_name(m) == name
+                    && member_access(m) != Access::Private
+                    && !matches!(m, Member::Method(_))
+            })
+        }) {
+            return None;
+        }
+        // They do hide by signature, though: a middle level's instance `Tail()`
+        // hides a base's static `Tail()` from a static call (the grid's
+        // `C2m_smu_pub_mimu`). Rather than compare signatures, the group
+        // declines where a method of the name of the other membership kind, at
+        // the owning level or below it, has as many parameters as a public
+        // method of the wanted kind at a deeper level: a hiding signature has
+        // the same parameter count.
+        let mut hiding_arities: HashSet<usize> = HashSet::default();
+        for &level in &chain[start..] {
+            let methods = || {
+                self.entity(level).members.iter().filter_map(|m| match m {
+                    Member::Method(mm) if member_name(m) == name => {
+                        Some((m, mm.signature.parameters.len()))
+                    }
+                    _ => None,
+                })
+            };
+            // This level's wanted methods against the levels nearer than it,
+            // before its own of the other kind join them.
+            if methods().any(|(m, arity)| {
+                member_is_static(m) == want_static
+                    && member_is_public(m)
+                    && hiding_arities.contains(&arity)
+            }) {
+                return None;
+            }
+            hiding_arities.extend(
+                methods()
+                    .filter(|(m, _)| {
+                        member_is_static(m) != want_static && member_access(m) != Access::Private
+                    })
+                    .map(|(_, arity)| arity),
+            );
+        }
         let mut group: Vec<(EntityHandle, MemberIndex, &MethodLike)> = Vec::new();
         for &level in &chain[start..] {
             for (idx, m) in self.entity(level).members.iter().enumerate() {
@@ -7756,10 +7811,20 @@ impl AssemblyEnv {
                 Some(k) => k,
             };
             // Hidden only if a *different* (necessarily nearer, since we walk
-            // nearest-first) level already claimed this partial signature.
+            // nearest-first) level already claimed this partial signature. The
+            // key is read off IL, which erases units of measure, so two keys
+            // are the same F# signature only where both levels' member types
+            // keep their measures: `Tail (float<m>)` and `Tail (float<s>)` key
+            // alike and are two overloads. Where either may have lost one, the
+            // group declines rather than drop a member FCS may pick.
             if let Some(&claimed_level) = claimed.get(&key)
                 && claimed_level != level
             {
+                if !(self.member_types_keep_their_measures(claimed_level)
+                    && self.member_types_keep_their_measures(level))
+                {
+                    return None;
+                }
                 continue;
             }
             claimed.entry(key).or_insert(level);
@@ -8220,6 +8285,16 @@ fn member_is_static(member: &Member) -> bool {
         Member::Field(f) => f.is_static,
         Member::Property(p) => p.is_static,
         Member::Event(e) => e.is_static,
+    }
+}
+
+/// A member's accessibility, across the four member kinds.
+fn member_access(member: &Member) -> Access {
+    match member {
+        Member::Method(m) => m.access,
+        Member::Field(f) => f.access,
+        Member::Property(p) => p.access,
+        Member::Event(e) => e.access,
     }
 }
 

@@ -168,6 +168,7 @@ mod resolve_union_cases;
 mod root_marker_reads;
 mod sig_namespace_fold_diff;
 mod silent_region_sweep;
+mod static_overload_grid;
 mod tier_order_diff;
 mod tier_order_replay;
 mod type_arity_route_grid;

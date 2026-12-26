@@ -29,6 +29,7 @@ pub mod overload_corpus;
 pub mod project_grade;
 pub mod referenced;
 pub mod scope_gen;
+pub mod static_overload_corpus;
 pub mod tier_corpus;
 pub mod use_grade;
 
@@ -3394,6 +3395,46 @@ pub fn ensure_companion_corpus_built() -> &'static Path {
                 .join(format!("{}.dll", companion_corpus::FIXTURE_ASM))
         })
         .as_path()
+}
+
+/// Build the **static-overload** corpus (`tests/fixtures/static_overload_cs`
+/// and `tests/fixtures/static_overload_fs`) once per test binary and return
+/// both `.dll` paths, C# first. Neither `Generated.*` is checked in: both are
+/// emitted from [`static_overload_corpus`]'s cells here, under the shared
+/// [`BUILD_LOCK`] like every other fixture.
+pub fn ensure_static_overload_corpus_built() -> (&'static Path, &'static Path) {
+    static BUILT: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+    let (cs, fs) = BUILT.get_or_init(|| {
+        let cells = static_overload_corpus::corpus();
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let cs_project = fixtures.join("static_overload_cs");
+        let fs_project = fixtures.join("static_overload_fs");
+        let mut builds = lock_fixture_builds();
+        std::fs::write(
+            cs_project.join("Generated.cs"),
+            static_overload_corpus::cs_source(&cells),
+        )
+        .expect("write static-overload Generated.cs");
+        std::fs::write(
+            fs_project.join("Generated.fs"),
+            static_overload_corpus::fs_source(&cells),
+        )
+        .expect("write static-overload Generated.fs");
+        builds.dotnet_build(&cs_project, "dotnet build static-overload C# fixture");
+        builds.dotnet_build(&fs_project, "dotnet build static-overload F# fixture");
+        let dll = |project: &Path, name: &str| {
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join(format!("{name}.dll"))
+        };
+        (
+            dll(&cs_project, static_overload_corpus::CS_ASM),
+            dll(&fs_project, static_overload_corpus::FS_ASM),
+        )
+    });
+    (cs.as_path(), fs.as_path())
 }
 
 /// Build the **tier-order** corpus (`tests/fixtures/tier_env` and
