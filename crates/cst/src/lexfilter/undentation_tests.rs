@@ -103,10 +103,10 @@ fn ctxt_strategy() -> impl Strategy<Value = Context> {
             block_let: false,
             pos
         }),
-        pos_strategy().prop_map(|pos| Context::For { pos, depth: 0 }),
+        pos_strategy().prop_map(|pos| Context::For { pos }),
         pos_strategy().prop_map(|pos| Context::Do { pos }),
-        pos_strategy().prop_map(|pos| Context::While { pos, depth: 0 }),
-        pos_strategy().prop_map(|pos| Context::Fun { pos, depth: 0 }),
+        pos_strategy().prop_map(|pos| Context::While { pos }),
+        pos_strategy().prop_map(|pos| Context::Fun { pos }),
         pos_strategy().prop_map(|pos| Context::Function { pos }),
         pos_strategy().prop_map(|pos| Context::If { pos }),
         pos_strategy().prop_map(|pos| Context::Then { pos }),

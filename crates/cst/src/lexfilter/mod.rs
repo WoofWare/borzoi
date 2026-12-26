@@ -242,25 +242,20 @@ enum Context {
         pos: Pos,
     },
     /// `for x in xs do ...`. Pushed by `FOR`, balances `IN` so the in-token
-    /// passes through without force-closing the surrounding LetDecl. `depth`
-    /// is the `paren_depth` at push time, mirroring `Fun`, so the RARROW gate
-    /// fires when depth returns to the push level rather than requiring zero.
+    /// passes through without force-closing the surrounding LetDecl.
     /// (LexFilter.fs:2516)
-    For { pos: Pos, depth: u32 },
+    For { pos: Pos },
     /// `do ...` clause (also `do!`). Pushed alongside a
     /// `SeqBlock(AddBlockEnd)` for the body. Closes with `ODECLEND` at EOF
     /// or when something is offside. (LexFilter.fs:2324)
     Do { pos: Pos },
     /// `while … do …` loop header. Pushed by WHILE, balances nothing
-    /// (unlike For which balances IN). `depth` is the `paren_depth` at push
-    /// time so the RARROW gate fires correctly inside parenthesized
-    /// comprehensions. Pops silently when offside. (LexFilter.fs:2521)
-    While { pos: Pos, depth: u32 },
+    /// (unlike For which balances IN). Pops silently when offside.
+    /// (LexFilter.fs:2521)
+    While { pos: Pos },
     /// `fun … -> …` lambda. Pushed by FUN, emits OFUN. Closes with OEND
-    /// when offside. `depth` is the `paren_depth` at push time so the RARROW
-    /// gate fires when paren depth returns to that level rather than
-    /// requiring global depth zero. (LexFilter.fs:2532, 2055)
-    Fun { pos: Pos, depth: u32 },
+    /// when offside. (LexFilter.fs:2532, 2055)
+    Fun { pos: Pos },
     /// `function | … -> …` expression. Pushed by FUNCTION (LexFilter.fs:
     /// 2469-2475) alongside an inner `CtxtMatchClauses` anchored at the
     /// lookahead token; the FUNCTION token itself becomes `OFUNCTION`.
@@ -1049,11 +1044,6 @@ struct Filter<'a> {
     /// The line of the last token boundary [`Self::pull_raw`] reached, over
     /// the source's newline table, which also gives [`Self::byte_offset`].
     lines: LineCursor<'a>,
-    /// Depth of all `TokenLExprParen` openers seen so far minus their closers.
-    /// Mirrors the depth of `CtxtParen` entries on the stack. Used to gate
-    /// the RARROW rule: `Context::Fun { depth }` records the depth at push
-    /// time so that `->` inside `(g: int -> int)` doesn't open a body block.
-    paren_depth: u32,
     /// End byte offset of the last real (non-virtual, non-trivia) token
     /// emitted by [`Self::next_filtered`]. Used by `insert_token_from_prev_to_current`
     /// to compute the synthetic start of OBLOCKSEP: FCS uses prevEnd+1.
@@ -1261,7 +1251,6 @@ impl<'a> Filter<'a> {
             initialized: false,
             eof_pulled: false,
             lines: lines.cursor(),
-            paren_depth: 0,
             last_real_end: 0,
             last_real_was_atomic_end: false,
             tokens_that_need_no_processing: 0,
