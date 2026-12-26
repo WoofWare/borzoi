@@ -122,6 +122,15 @@ pub trait Disk {
     /// Open `path`, stamp the open file, then read all of it: the stamp
     /// describes a version no newer than the bytes.
     fn read(&self, path: &Path) -> io::Result<(Stamp, Vec<u8>)>;
+    /// Whether the mount holding the device `dev` is known now: whether its
+    /// stamps show every change to a file (D1). `path` is one whose stamp had
+    /// that device. A device number can name another mount later, so the
+    /// answer is not to be kept past the event it is asked for.
+    ///
+    /// A disk that cannot say knows none.
+    fn mount_is_known(&self, _path: &Path, _dev: u64) -> bool {
+        false
+    }
 }
 
 /// Where the shell takes each generation's time from.

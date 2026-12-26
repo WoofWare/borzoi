@@ -39,6 +39,8 @@ use crate::vfs::{Disk, Nanos, Stamp};
 
 mod directory;
 pub use directory::{Calls, Directory};
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub(crate) mod mounts;
 
 /// The name of the event [`crate::vfs::Vfs::end_generation_with`] emits, whose
 /// fields are the generation's number (`generation`), its source reads'
@@ -271,6 +273,11 @@ impl Disk for HostDisk {
         let mut bytes = Vec::with_capacity(stamp.size as usize);
         file.read_to_end(&mut bytes)?;
         Ok((stamp, bytes))
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn mount_is_known(&self, path: &Path, dev: u64) -> bool {
+        mounts::is_known(path, dev, mounts::look)
     }
 }
 
