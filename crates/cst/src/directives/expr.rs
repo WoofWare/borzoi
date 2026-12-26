@@ -735,6 +735,34 @@ mod tests {
         })
     }
 
+    /// Arbitrary short text, half of it drawn from ASCII, where every
+    /// operator is.
+    fn arb_condition_text() -> impl Strategy<Value = String> {
+        prop_oneof!["[\\x09\\x20-\\x7e]{0,40}", "(?s).{0,40}"]
+    }
+
+    /// [`parser_is_total`]'s totality over hostile source text
+    /// (`hostile::source`, the `if_expr_source` census): a condition is the
+    /// rest of a source line, so a few fixed conditions under every
+    /// mutation, then [`arb_condition_text`]'s texts, a mutation mixed into
+    /// one in `hostile::RATE`.
+    #[test]
+    fn parser_is_total_over_hostile_source() {
+        use borzoi_oracle_harness::hostile::{coverage, source};
+        let census = coverage::open(file!(), "if_expr_source", &[]);
+        source::sweep(
+            census,
+            "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-cst --lib \
+             directives::expr::tests::parser_is_total_over_hostile_source",
+            &["", "A && B", "!(A || B) // c"],
+            arb_condition_text(),
+            |text| {
+                let _ = parse_if_expr(text);
+                Ok("total")
+            },
+        );
+    }
+
     fn ev(e: &Expr, s: &HashSet<String>) -> bool {
         e.eval(|n| s.contains(n))
     }
@@ -752,7 +780,7 @@ mod tests {
         /// Totality: the parser never panics on arbitrary short input, half of
         /// it drawn from ASCII, where every operator is.
         #[test]
-        fn parser_is_total(s in prop_oneof!["[\\x09\\x20-\\x7e]{0,40}", "(?s).{0,40}"]) {
+        fn parser_is_total(s in arb_condition_text()) {
             let _ = parse_if_expr(&s);
         }
 

@@ -748,14 +748,148 @@ mod reference {
         }
     }
 
+    /// Each line of `text`, cut at line feeds only. The recogniser ends a
+    /// directive at a carriage return too, but the matcher and the regex
+    /// reference both say what one does, so it is left for them to read.
+    fn lexemes(text: &str) -> impl Iterator<Item = &str> {
+        text.split('\n')
+    }
+
+    /// Whether every lexeme of `text` matches as the regex does. A lexeme
+    /// holding no `#` matches no directive (the regex needs one), so it is
+    /// held to that without the backtracking reference, which is quadratic
+    /// in a long run of blanks.
+    fn every_lexeme_agrees(text: &str) -> Result<(), String> {
+        for lexeme in lexemes(text) {
+            if lexeme.contains('#') {
+                agrees(lexeme)?;
+            } else if match_directive(lexeme).is_some() {
+                return Err(format!("{lexeme:?} holds no `#`, and it matched"));
+            }
+        }
+        Ok(())
+    }
+
+    /// A directive of up to 16 [`PIECES`].
+    fn arb_directive() -> impl Strategy<Value = String> {
+        proptest::collection::vec(proptest::sample::select(PIECES), 0..16)
+            .prop_map(|pieces| pieces.concat())
+    }
+
+    /// Whether `mutated` hands the matcher something `base` did not: a
+    /// non-empty [`lexemes`] entry that is not one of `base`'s. The matcher
+    /// reads one line at a time, so a mutation's strangeness reaches it only
+    /// if it survives the cut at line feeds. Every mutation of the source
+    /// alphabet does but one: the hundred thousand empty lines of the
+    /// long-run dimension reach the matcher as empty lexemes, which hold
+    /// nothing a base's own blank line does not. That draw is counted as the
+    /// harness's own text, and the dimension is reached by the other
+    /// long-run mutation, tens of thousands of blanks on one line.
+    fn survives_the_cut(base: &str, mutated: &str) -> bool {
+        let before: std::collections::HashSet<&str> = lexemes(base).collect();
+        lexemes(mutated).any(|lexeme| !lexeme.is_empty() && !before.contains(lexeme))
+    }
+
+    /// Every mutation of the source alphabet survives the cut into lexemes
+    /// on a directive, but the hundred thousand empty lines.
+    #[test]
+    fn only_the_empty_lines_are_lost_in_the_cut() {
+        use borzoi_oracle_harness::hostile::source::{self, Mutation};
+        for base in ["", "#nowarn 40", "#nowarn 40\n"] {
+            for entry in source::alphabet().entries() {
+                let Some(text) = source::mutated(&entry.value, base) else {
+                    continue;
+                };
+                let lost = matches!(entry.value, Mutation::AppendRepeated(b"\n", _));
+                assert_eq!(
+                    survives_the_cut(base, &text),
+                    !lost,
+                    "{base:?} under {:?}",
+                    entry.value
+                );
+            }
+        }
+    }
+
+    /// The matcher agrees with the regex over hostile source text
+    /// (`hostile::source`, the `warn_directive_source` census), on each of a
+    /// text's [`lexemes`]: a few fixed directives under every mutation, then
+    /// [`arb_directive`]'s, a mutation mixed into one in `hostile::RATE`. A
+    /// mutation is credited to its dimension only where it survives the cut
+    /// into lexemes ([`survives_the_cut`]); one that does not is counted as
+    /// the harness's own text.
+    #[test]
+    fn match_directive_is_the_regex_over_hostile_source() {
+        use borzoi_oracle_harness::hostile::{coverage, sample, source};
+        use proptest::prelude::Rng as _;
+        use proptest::strategy::ValueTree as _;
+        use std::collections::BTreeSet;
+        let census = coverage::open(file!(), "warn_directive_source", &[]);
+        let fixed = [
+            "",
+            "#nowarn 40",
+            "  #warnon \"FS3370\";; // x",
+            "#nowarn\u{a0}\"43\"",
+        ];
+        let entries = source::alphabet().entries();
+        let run = |hostile: BTreeSet<_>, text: &str| {
+            if let Err(why) = every_lexeme_agrees(text) {
+                panic!("{hostile:?}, {text:?}: {why}");
+            }
+            census.reached(&hostile, "every lexeme agrees");
+        };
+        // The dimension `mutation` is credited with on `base`, when it
+        // mutates it and survives the cut.
+        let draw = |base: &str, entry: &borzoi_oracle_harness::hostile::Entry<source::Mutation>| {
+            let text = source::mutated(&entry.value, base)?;
+            let hostile = if survives_the_cut(base, &text) {
+                BTreeSet::from([entry.dimension])
+            } else {
+                BTreeSet::new()
+            };
+            Some((hostile, text))
+        };
+        for base in fixed {
+            run(BTreeSet::new(), base);
+            for entry in entries {
+                if let Some((hostile, text)) = draw(base, entry) {
+                    run(hostile, &text);
+                }
+            }
+        }
+        let generated = arb_directive();
+        let mut runner = proptest::test_runner::TestRunner::deterministic();
+        let mut mixed = BTreeSet::new();
+        for _ in 0..source::GENERATED_TEXTS {
+            let base = generated
+                .new_tree(&mut runner)
+                .expect("a generated directive")
+                .current();
+            let entropy = runner.rng().next_u64();
+            match sample(entries, entropy).and_then(|entry| draw(&base, entry)) {
+                Some((hostile, text)) => {
+                    mixed.extend(hostile.iter().copied());
+                    run(hostile, &text);
+                }
+                None => run(BTreeSet::new(), &base),
+            }
+        }
+        assert_eq!(
+            mixed,
+            census.owed(),
+            "the generated pass reached these of the owed source dimensions"
+        );
+        census.finish(
+            "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-cst --lib \
+             parser::warn_directives::reference::match_directive_is_the_regex_over_hostile_source",
+        );
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(4096))]
         /// A directive of up to 16 [`PIECES`] matches as the regex does.
         #[test]
-        fn match_directive_is_the_regex(
-            pieces in proptest::collection::vec(proptest::sample::select(PIECES), 0..16),
-        ) {
-            let text = pieces.concat();
+        fn match_directive_is_the_regex(text in arb_directive()) {
             prop_assert_eq!(agrees(&text), Ok(()));
         }
     }
