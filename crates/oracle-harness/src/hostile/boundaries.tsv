@@ -148,6 +148,10 @@ crates/cst/tests/all/print_roundtrip/wire/refusals.rs	not-applicable	a closed ta
 crates/cst/tests/all/print_roundtrip/wire/schema.rs	not-applicable	the generator of files of the grammar of docs/print-wire.md that wire/mod.rs reads; what it draws is a byte string of a closed grammar, with its own tables of names each type takes and refuses, and nothing it draws reaches a file, a process or an environment
 crates/cst/tests/all/recovery_sweep.rs	pending	3
 crates/cst/tests/all/shape_sensitivity.rs	pending	3
+crates/cst/tests/all/syntax_wire/bounds.rs	not-applicable	its cells are closed: a million parentheses in one another, each node type of a schema many times over, each of its lists long, and a list that claims more than there is; what it measures is the stack and the memory of reading one byte string, so no name, path, file state or environment reaches it
+crates/cst/tests/all/syntax_wire/drawn.rs	not-applicable	its inputs are byte strings read in memory: files drawn from the schemas of crates/syntax-wire/schemas (the ends of each number's range and texts no token has among them) and every wire a byte away from one; the hostile wire values are JSON request lines to an oracle, which no reader of these bytes takes, and it reads no file, process or environment
+crates/cst/tests/all/syntax_wire/frozen.rs	not-applicable	reads the wires checked in beside it, which it draws from the schemas only when told to write them again; the reader reads bytes in memory and nothing else, so no hostile name, path, file state or environment reaches it
+crates/cst/tests/all/syntax_wire/schema.rs	not-applicable	the generator of files of the schemas of crates/syntax-wire/schemas that syntax_wire/drawn.rs reads; what it draws is a byte string of a closed grammar with its own table of texts, and nothing it draws reaches a file, a process or an environment
 crates/cst/tests/all/token_table_reference.rs	pending	3
 crates/cst/tests/all/utf16_width_invariance.rs	pending	3
 crates/lsp/src/batch.rs	pending	3

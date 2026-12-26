@@ -232,6 +232,7 @@ dependencies = [
  "borzoi-print",
  "borzoi-print-wire",
  "borzoi-stats",
+ "borzoi-syntax-wire",
  "logos",
  "proc-macro2",
  "proptest",
@@ -344,6 +345,10 @@ dependencies = [
  "sha1",
  "tempfile",
 ]
+
+[[package]]
+name = "borzoi-syntax-wire"
+version = "0.1.0"
 
 [[package]]
 name = "borzoi-verdict"

@@ -22,7 +22,11 @@
 #     an alias.
 # A consumer fixture under crates/cst/tests/all/facade_consumers/ (other than
 # its generated mod.rs) present at the base must be byte-identical at HEAD.
-# A lock first stamped, or a fixture first added, since the base is a
+# A frozen wire under crates/cst/tests/all/syntax_wire/frozen/ present at the base
+# is still there at HEAD, and byte-identical unless its facade's lock or the wire's
+# format (docs/syntax-wire.md) changed: either is another schema, which refuses the
+# wires written before it.
+# A lock first stamped, or a fixture or a wire first added, since the base is a
 # publication, and passes.
 #
 # All of it is waived for a change that raises FREEZE_EPOCH
@@ -43,6 +47,8 @@ export LC_ALL=C
 
 locks_dir=crates/cst/facades
 fixtures_dir=crates/cst/tests/all/facade_consumers
+wires_dir=crates/cst/tests/all/syntax_wire/frozen
+wire_format=docs/syntax-wire.md
 epoch_file=tools/astgen/src/facade.rs
 
 die() {
@@ -157,6 +163,18 @@ while IFS= read -r path; do
     fail "$path is a frozen consumer fixture, and edited"
   fi
 done < <(git ls-tree --name-only "$base" "$fixtures_dir/")
+
+# Whether PATH is the same file at the base and at HEAD.
+same() { [[ "$(git rev-parse -q --verify "$base:$1")" == "$(git rev-parse -q --verify "HEAD:$1")" ]]; }
+
+while IFS= read -r path; do
+  lock="$locks_dir/$(basename "$path" .wire).lock"
+  if ! git cat-file -e "HEAD:$path" 2>/dev/null; then
+    fail "$path is a frozen wire, and deleted"
+  elif ! same "$path" && same "$lock" && same "$wire_format"; then
+    fail "$path is a frozen wire, and edited, though neither $lock nor $wire_format is"
+  fi
+done < <(git ls-tree --name-only "$base" "$wires_dir/")
 
 if ((failures > 0)); then
   cat >&2 <<EOF

@@ -12,6 +12,7 @@ members = [
     "crates/print-wire",
     "crates/sema",
     "crates/spawn",
+    "crates/syntax-wire",
     "crates/verdict",
     "tools/astgen",
     "tools/stats",
@@ -37,6 +38,7 @@ borzoi-print-wire = { path = "crates/print-wire" }
 borzoi-sema = { path = "crates/sema" }
 borzoi-spawn = { path = "crates/spawn" }
 borzoi-stats = { path = "tools/stats" }
+borzoi-syntax-wire = { path = "crates/syntax-wire" }
 borzoi-verdict = { path = "crates/verdict" }
 
 # A bounded channel for the LSP's input buffer (`borzoi::server::buffer_input`);

@@ -47,6 +47,7 @@ use crate::consumer;
 use crate::features::{self, FeatureRow};
 use crate::lock::{self, Line, Lock, Payload};
 use crate::shape::{Elem, Names, Shape};
+use crate::wire;
 use crate::{CATEGORIES, reformat};
 
 /// One `LanguageVersion` and its facade module.
@@ -857,7 +858,28 @@ pub fn outputs_from(inputs: &Inputs<'_>) -> Result<Vec<(String, String)>, String
             &exemptions(&locks, inputs.union, &accepted),
         ),
     ));
+    out.extend(wire_outputs(&locks, &standings)?);
     Ok(out)
+}
+
+/// The published facades' wire form ([`wire::outputs`]).
+fn wire_outputs(
+    locks: &[(Version, Lock)],
+    standings: &[Standing],
+) -> Result<Vec<(String, String)>, String> {
+    let heads: Vec<wire::Head<'_>> = locks
+        .iter()
+        .zip(standings)
+        .filter(|((_, lock), standing)| {
+            **standing != Standing::Derived && lock.alias_of().is_none()
+        })
+        .map(|((version, lock), _)| wire::Head {
+            module: version.module(),
+            lock,
+            serves: served_versions(&version.module(), locks),
+        })
+        .collect();
+    wire::outputs(&heads)
 }
 
 /// What the property suite holds a distinct facade to less strictly, because

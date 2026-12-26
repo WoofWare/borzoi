@@ -55,6 +55,7 @@ pub mod features;
 pub mod lock;
 pub mod shape;
 pub mod views;
+pub mod wire;
 
 use lock::{Line, Lock, Payload};
 use shape::{Elem, Names};

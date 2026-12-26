@@ -28,6 +28,8 @@ T=$'\t'
 LOCKS=crates/cst/facades
 FIXTURES=crates/cst/tests/all/facade_consumers
 EPOCH_FILE=tools/astgen/src/facade.rs
+WIRES=crates/cst/tests/all/syntax_wire/frozen
+WIRE_FORMAT=docs/syntax-wire.md
 
 published_lock() { # module epoch records...
   local module="$1" epoch="$2"
@@ -39,7 +41,7 @@ published_lock() { # module epoch records...
 
 base_tree() { # dir
   local d="$1"
-  mkdir -p "$d/$LOCKS" "$d/$FIXTURES" "$d/$(dirname "$EPOCH_FILE")"
+  mkdir -p "$d/$LOCKS" "$d/$FIXTURES" "$d/$WIRES" "$d/docs" "$d/$(dirname "$EPOCH_FILE")"
   printf 'pub const FREEZE_EPOCH: u32 = 1;\n' >"$d/$EPOCH_FILE"
   published_lock v8 1 \
     "node${T}AppExpr${T}APP_EXPR" \
@@ -54,6 +56,8 @@ base_tree() { # dir
   printf '# The `v11` facade, unpublished.\nalias-of\tv8\n' >"$d/$LOCKS/v11.lock"
   printf '//! freeze-epoch: 1\nfn enum_expr() {}\n' >"$d/$FIXTURES/v8.rs"
   printf 'mod v8;\n' >"$d/$FIXTURES/mod.rs"
+  printf 'wire' >"$d/$WIRES/v8.wire"
+  printf 'The format.\n' >"$d/$WIRE_FORMAT"
 }
 
 commit() { # dir message
@@ -131,6 +135,13 @@ check "the fixtures' generated mod.rs" edit_fixtures_mod 0
 check "a FREEZE_EPOCH bump re-baselines" bump 0 "re-baselined"
 check "a delegate pointed at a renamed union accessor" change_delegate 0
 check "a compat accessor beside it" add_compat 0
+edit_wire() { printf 'wine' >"$1/$WIRES/v8.wire"; }
+new_wire() { printf 'wire' >"$1/$WIRES/v11.wire"; }
+wire_with_lock() { add_accessor "$1"; edit_wire "$1"; }
+wire_with_format() { printf 'Another.\n' >"$1/$WIRE_FORMAT"; edit_wire "$1"; }
+check "a new wire" new_wire 0
+check "a wire written again with its lock" wire_with_lock 0
+check "a wire written again with the format" wire_with_format 0
 
 # --- what fails ---------------------------------------------------------------
 
@@ -170,6 +181,11 @@ check "a restamped lock without a bump" restamp 1 "FREEZE_EPOCH is unchanged"
 check "an edited fixture" edit_fixture 1 "frozen consumer fixture, and edited"
 check "a deleted fixture" delete_fixture 1 "frozen consumer fixture, and deleted"
 check "a lowered FREEZE_EPOCH" lower 1 "only rises"
+delete_wire() { rm "$1/$WIRES/v8.wire"; }
+wire_with_other_lock() { edit_unpublished "$1"; edit_wire "$1"; }
+check "an edited wire" edit_wire 1 "frozen wire, and edited"
+check "an edited wire beside another facade's lock" wire_with_other_lock 1 "frozen wire, and edited"
+check "a deleted wire" delete_wire 1 "frozen wire, and deleted"
 
 # --- it fails closed ------------------------------------------------------------
 

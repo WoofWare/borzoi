@@ -332,11 +332,19 @@ surface equals the previous published head's, it is published as an alias of
 it, sharing those types for good. Commit the lock and the fixture; the CI
 check treats them as a publication. A published alias needs a published head.
 
+Publishing a facade publishes its wire form, what a source generator is given
+([`syntax-wire.md`](syntax-wire.md)): the same run writes its schema and reader
+under `crates/syntax-wire`. A distinct facade needs its frozen wire as well,
+which `BORZOI_FREEZE_WIRES=1` writes (`crates/cst/tests/all/syntax_wire/frozen.rs`).
+
 **Opting into union growth.** A frozen facade does not offer an accessor or
 derive the union gained after its publication. `cargo run -p borzoi-astgen
 --example generate` prints how many lines each frozen facade may opt into, and
 `facade::opt_in` lists them; to offer one, copy it into the lock in its sorted
-place and regenerate (the fixture stays as it is). Nothing requires it. An
+place and regenerate (the fixture stays as it is). Nothing requires it, and it
+costs the facade's wire form its schema: a source generator built before refuses
+what is written after, until it is built again, and the frozen wire is written
+again with the lock. An
 enum the frozen lock never declared, and whatever names it, is not on offer
 (`Generation::not_offered`): no lock line can add it.
 

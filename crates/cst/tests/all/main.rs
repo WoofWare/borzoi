@@ -10,7 +10,7 @@
 mod common;
 
 /// Counts the bytes held, in the child that bounds them
-/// (`print_roundtrip::wire::bounds`), and nothing in this process.
+/// (`print_roundtrip::wire::bounds`, `syntax_wire::bounds`), and nothing in this process.
 #[global_allocator]
 static ALLOC: borzoi_oracle_harness::alloc_limit::CountsOnRequest =
     borzoi_oracle_harness::alloc_limit::CountsOnRequest;
@@ -144,6 +144,7 @@ mod preprocessor_queried_symbols;
 mod print_roundtrip;
 mod recovery_sweep;
 mod shape_sensitivity;
+mod syntax_wire;
 mod token_table_reference;
 mod utf16_width_invariance;
 mod version_dependence_census;
