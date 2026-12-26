@@ -2060,3 +2060,180 @@ fn edge_grid_pairs_match_msbuild() {
     eprintln!("edge grid pairs: {} rows cover every pair", rows.len());
     run_edge_grid("edge-grid-pairs", &cells);
 }
+
+/// App → Lib → Deep, with `App` written with `properties` (raw
+/// `<PropertyGroup>` lines) and `extra` (raw XML after its items), `Lib` C# or
+/// F#: built, and both sides' references and whether the entry's env is
+/// marked incomplete.
+fn transitive_policy_case(
+    label: &str,
+    csharp_lib: bool,
+    properties: &str,
+    extra: &str,
+) -> (BTreeSet<Reference>, BTreeSet<Reference>, bool) {
+    let root = fixture_root(label);
+    let lib = if csharp_lib {
+        write_csproj(&root, "Deep", &[]);
+        write_csproj(&root, "Lib", &["../Deep/Deep.csproj"]);
+        "../Lib/Lib.csproj"
+    } else {
+        write_fsproj(&root, "Deep", &[]);
+        write_fsproj(&root, "Lib", &["../Deep/Deep.fsproj"]);
+        "../Lib/Lib.fsproj"
+    };
+    let dir = root.join("App");
+    std::fs::create_dir_all(&dir).expect("mkdir App");
+    let app = dir.join("App.fsproj");
+    std::fs::write(
+        &app,
+        format!(
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n\
+             \x20 <PropertyGroup>\n\
+             \x20   <TargetFramework>net10.0</TargetFramework>\n\
+             {properties}\
+             \x20 </PropertyGroup>\n\
+             \x20 <ItemGroup>\n\
+             \x20   <Compile Include=\"App.fs\" />\n\
+             \x20   <ProjectReference Include=\"{lib}\" />\n\
+             \x20 </ItemGroup>\n\
+             {extra}\
+             </Project>\n"
+        ),
+    )
+    .expect("write App.fsproj");
+    std::fs::write(dir.join("App.fs"), "module App\n\nlet marker = 1\n").expect("write App.fs");
+    let (theirs, ours) = both_references(&app);
+    let workspace = server_workspace();
+    let graph = workspace.project_graph_with_producer_tfms(
+        &app,
+        &std::collections::BTreeMap::new(),
+        &workspace.reads_begin(),
+    );
+    (theirs, ours, graph.nodes[0].references_incomplete)
+}
+
+const DISABLED: &str =
+    "    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>\n";
+
+/// With the entry's `DisableTransitiveProjectReferences` literally `true`, the
+/// build references a plain F# reference's own output and nothing through it
+/// (probed, SDK 10.0.401), and so do we, exactly: the env is complete.
+#[test]
+fn a_disabled_transitive_policy_keeps_an_fsharp_references_output_alone() {
+    let (theirs, ours, incomplete) =
+        transitive_policy_case("transitive-disabled-fs", false, DISABLED, "");
+    compare_references(&theirs, &ours).unwrap_or_else(|divergence| panic!("{divergence}"));
+    let ours = names(&ours);
+    assert!(ours.contains("Lib") && !ours.contains("Deep"), "{ours:?}");
+    assert!(!incomplete, "the entry's env is exactly the build's");
+}
+
+/// The setting's two words are read in any case, as the build reads them:
+/// `True` is on and `False` is off, and the entry is complete under either.
+#[test]
+fn the_transitive_policy_is_read_in_any_case() {
+    for (word, deep) in [("True", false), ("False", true)] {
+        let property = format!(
+            "    <DisableTransitiveProjectReferences>{word}</DisableTransitiveProjectReferences>\n"
+        );
+        let label = format!("transitive-spelt-{word}");
+        let (theirs, ours, incomplete) = transitive_policy_case(&label, false, &property, "");
+        compare_references(&theirs, &ours)
+            .unwrap_or_else(|divergence| panic!("{word}: {divergence}"));
+        let ours = names(&ours);
+        assert!(
+            ours.contains("Lib") && ours.contains("Deep") == deep,
+            "{word}: {ours:?}"
+        );
+        assert!(!incomplete, "{word}");
+    }
+}
+
+/// A C# reference's node stands for its whole subtree, so under the same
+/// setting it is not followed, and the entry is marked incomplete: ours is
+/// the build's less the reference's output.
+#[test]
+fn a_disabled_transitive_policy_follows_no_csharp_reference() {
+    let (theirs, ours, incomplete) =
+        transitive_policy_case("transitive-disabled-cs", true, DISABLED, "");
+    let (their_names, our_names) = (names(&theirs), names(&ours));
+    assert!(
+        their_names.contains("Lib") && !their_names.contains("Deep"),
+        "{their_names:?}"
+    );
+    assert!(!our_names.contains("Lib") && !our_names.contains("Deep"));
+    assert!(only_in(&ours, &theirs).is_empty(), "we fabricate nothing");
+    assert!(incomplete);
+}
+
+/// A target that writes a property under a computed name, as
+/// Nerdbank.GitVersioning's do, does not make the policy unknown: with the
+/// setting absent the entry follows Deep, as the build does, and stays
+/// complete. Only a target that spells the name out counts.
+#[test]
+fn a_computed_target_write_leaves_the_transitive_policy_off() {
+    let target = "  <ItemGroup>\n    <X Include=\"Version\" />\n  </ItemGroup>\n\
+                  \x20 <Target Name=\"WriteComputed\">\n\
+                  \x20   <CreateProperty Value=\"1\">\n\
+                  \x20     <Output TaskParameter=\"Value\" PropertyName=\"%(X.Identity)\" />\n\
+                  \x20   </CreateProperty>\n\
+                  \x20 </Target>\n";
+    let (theirs, ours, incomplete) =
+        transitive_policy_case("transitive-computed", false, "", target);
+    compare_references(&theirs, &ours).unwrap_or_else(|divergence| panic!("{divergence}"));
+    let ours = names(&ours);
+    assert!(ours.contains("Lib") && ours.contains("Deep"), "{ours:?}");
+    assert!(!incomplete, "a computed write leaves the env complete");
+}
+
+/// Under a setting of `true`, a target that turns it off again is seen
+/// whatever way it writes the name: spelt out, escaped, or computed. The build
+/// has Deep, so an entry that leaves it out must be incomplete.
+#[test]
+fn a_target_turning_the_transitive_policy_off_is_seen_under_any_name() {
+    for (label, name) in [
+        ("named", "DisableTransitiveProjectReferences"),
+        ("escaped", "%44isableTransitiveProjectReferences"),
+        ("computed", "%(X.Identity)"),
+    ] {
+        let target = format!(
+            "  <ItemGroup>\n    <X Include=\"DisableTransitiveProjectReferences\" />\n  </ItemGroup>\n\
+             \x20 <Target Name=\"TurnOff\" BeforeTargets=\"ResolvePackageAssets;IncludeTransitiveProjectReferences\">\n\
+             \x20   <CreateProperty Value=\"false\">\n\
+             \x20     <Output TaskParameter=\"Value\" PropertyName=\"{name}\" />\n\
+             \x20   </CreateProperty>\n\
+             \x20 </Target>\n"
+        );
+        let (theirs, ours, incomplete) =
+            transitive_policy_case(&format!("transitive-off-{label}"), false, DISABLED, &target);
+        assert!(names(&theirs).contains("Deep"), "{label}: {theirs:?}");
+        assert!(
+            only_in(&ours, &theirs).is_empty(),
+            "{label}: we fabricate nothing"
+        );
+        assert!(names(&ours).contains("Lib"), "{label}: {ours:?}");
+        assert!(incomplete, "{label}");
+    }
+}
+
+/// A target that names `DisableTransitiveProjectReferences` may set it before
+/// the build reads it, so the policy is unknown: we follow only Lib's own
+/// output, which every setting references, and mark the entry incomplete. The
+/// target never runs here, so the build has Deep too.
+#[test]
+fn a_target_naming_the_transitive_policy_leaves_it_unknown() {
+    let target = "  <Target Name=\"MaySet\">\n\
+                  \x20   <PropertyGroup>\n\
+                  \x20     <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>\n\
+                  \x20   </PropertyGroup>\n\
+                  \x20 </Target>\n";
+    let (theirs, ours, incomplete) = transitive_policy_case("transitive-named", false, "", target);
+    let (their_names, our_names) = (names(&theirs), names(&ours));
+    assert!(their_names.contains("Deep"), "{their_names:?}");
+    assert!(
+        our_names.contains("Lib") && !our_names.contains("Deep"),
+        "{our_names:?}"
+    );
+    assert!(only_in(&ours, &theirs).is_empty(), "we fabricate nothing");
+    assert!(incomplete);
+}
