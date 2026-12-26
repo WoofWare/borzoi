@@ -631,14 +631,23 @@ fn references_infer_only_where_the_target_may_be_inferences() {
 /// both declaration modes, before find-references said why it had no list.
 const RESPONSES: &str = "tests/manifests/references_served_target_responses.txt";
 
-/// Set to write [`RESPONSES`] from this run. Only meaningful on the commit
-/// whose responses the file records (1474r's, `b6d1d2b`): rewritten from
-/// any later one, it records that commit's instead.
-const RECORD_RESPONSES: &str = "BORZOI_RECORD_REFERENCES_RESPONSES";
+/// The name of a reason in [`the_server_lists_where_it_listed_before`]'s
+/// census.
+fn reason_name(why: &UsesUnknown) -> &'static str {
+    match why {
+        UsesUnknown::Symbol(_) => "hover's reason",
+        UsesUnknown::NoName => "no name",
+        UsesUnknown::NoText => "no text",
+        UsesUnknown::UndecidedDefines => "undecided defines",
+        UsesUnknown::NotAnalysed => "not analysed",
+        UsesUnknown::PossibleLabel => "possible label",
+    }
+}
 
-/// The result the server sends for find-references at `byte` of file `file`
-/// ([`borzoi::server::references_result`]), as `null`, or the occurrences of
-/// its list in the order it sends them.
+/// What the server sends for find-references at `byte` of file `file`
+/// ([`borzoi::server::references_result`]): the occurrences of its list in
+/// the order it sends them, as the record writes them, or the reason of its
+/// error.
 fn response(
     state: &mut State,
     fixture: &Fixture,
@@ -646,12 +655,14 @@ fn response(
     file: usize,
     byte: usize,
     include_declaration: bool,
-) -> String {
+) -> Result<String, &'static str> {
     let text = fixture.files[file].1;
     let answer = references::handle(state, params(&uris[file], text, byte, include_declaration));
     match borzoi::server::references_result(&answer) {
-        None => "null".to_string(),
-        Some(locations) => {
+        Err(_) => Err(reason_name(
+            answer.as_ref().expect_err("an error has a reason"),
+        )),
+        Ok(locations) => {
             // In the order the server sends them.
             let occurrences: Vec<Occurrence> = locations
                 .iter()
@@ -661,16 +672,54 @@ fn response(
                 .iter()
                 .map(|(file, (start, end))| format!("{file}:{start}..{end}"))
                 .collect();
-            format!("[{}]", listed.join(","))
+            Ok(format!("[{}]", listed.join(",")))
         }
     }
 }
 
-/// Every fixture's responses: one line per run of consecutive cursors of one
-/// file answered alike in one declaration mode, `fixture file from..to
-/// with|without response`, `to` the run's last cursor.
-fn responses() -> Vec<String> {
-    let mut lines = Vec::new();
+/// The record, by `(fixture, file, mode, cursor)`: each line is a run of
+/// consecutive cursors of one file answered alike in one declaration mode,
+/// `fixture file from..to with|without response`.
+fn recorded() -> BTreeMap<(String, String, String, usize), String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(RESPONSES);
+    let text = crate::common::host_fs::read_to_string(&path).expect("the record");
+    let mut out = BTreeMap::new();
+    for line in text.lines() {
+        let mut fields = line.rsplitn(5, ' ');
+        let answered = fields.next().expect("a response");
+        let mode = fields.next().expect("a mode");
+        let (from, to) = fields
+            .next()
+            .and_then(|run| run.split_once(".."))
+            .expect("a run");
+        let file = fields.next().expect("a file");
+        let fixture = fields.next().expect("a fixture");
+        let (from, to): (usize, usize) = (from.parse().unwrap(), to.parse().unwrap());
+        for byte in from..=to {
+            out.insert(
+                (
+                    fixture.to_string(),
+                    file.to_string(),
+                    mode.to_string(),
+                    byte,
+                ),
+                answered.to_string(),
+            );
+        }
+    }
+    out
+}
+
+/// At every cursor of every fixture, in both declaration modes, against what
+/// the server sent before it refused with a reason: a list it sent is sent
+/// again, the same, and only where it sent `[]` or `null` may it now send an
+/// error. Those cursors are counted by reason, and some are refused.
+#[test]
+fn the_server_lists_where_it_listed_before() {
+    let before = recorded();
+    let mut wrong = Vec::new();
+    let mut refused: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut asked = std::collections::BTreeSet::new();
     for fixture in FIXTURES {
         let root = tempfile::TempDir::new().expect("a temporary directory");
         let (mut state, uris) = runtime_project_state_in(root.path(), fixture.files);
@@ -681,60 +730,44 @@ fn responses() -> Vec<String> {
                 } else {
                     "without"
                 };
-                let mut run: Option<(usize, usize, String)> = None;
                 for byte in (0..=text.len()).filter(|&byte| is_cursor_offset(text, byte)) {
-                    let here =
-                        response(&mut state, fixture, &uris, file, byte, include_declaration);
-                    match &mut run {
-                        Some((_, to, answered)) if *answered == here => *to = byte,
-                        _ => {
-                            if let Some((from, to, answered)) = run.take() {
-                                lines.push(format!(
-                                    "{} {name} {from}..{to} {mode} {answered}",
-                                    fixture.name
-                                ));
-                            }
-                            run = Some((byte, byte, here));
+                    let key = (
+                        fixture.name.to_string(),
+                        name.to_string(),
+                        mode.to_string(),
+                        byte,
+                    );
+                    asked.insert(key.clone());
+                    let Some(was) = before.get(&key) else {
+                        wrong.push(format!("{key:?}: not in {RESPONSES}"));
+                        continue;
+                    };
+                    match response(&mut state, fixture, &uris, file, byte, include_declaration) {
+                        Ok(now) if now == *was => {}
+                        Err(why) if was == "[]" || was == "null" => {
+                            *refused.entry(why).or_default() += 1;
                         }
+                        now => wrong.push(format!("{key:?}: sent {was}, now {now:?}")),
                     }
-                }
-                if let Some((from, to, answered)) = run {
-                    lines.push(format!(
-                        "{} {name} {from}..{to} {mode} {answered}",
-                        fixture.name
-                    ));
                 }
             }
         }
     }
-    lines
-}
-
-/// What the server sends is what it sent before find-references said why it
-/// had no list, at every cursor of every fixture in both declaration modes:
-/// the reasons change no response.
-#[test]
-fn the_server_sends_what_it_sent_before_at_every_cursor() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(RESPONSES);
-    let now = responses();
-    if std::env::var_os(RECORD_RESPONSES).is_some() {
-        std::fs::write(&path, now.join("\n") + "\n").expect("the record is written");
-        return;
-    }
-    let before = crate::common::host_fs::read_to_string(&path).expect("the record");
-    let before: Vec<&str> = before.lines().collect();
-    let changed: Vec<String> = before
-        .iter()
-        .zip(&now)
-        .filter(|(b, n)| **b != n.as_str())
-        .map(|(b, n)| format!("before: {b}\nnow:    {n}"))
-        .take(20)
-        .collect();
-    assert!(
-        changed.is_empty() && before.len() == now.len(),
-        "{} lines before, {} now; first changes:\n{}",
-        before.len(),
-        now.len(),
-        changed.join("\n")
+    eprintln!(
+        "{} cursors; refused where the server sent `[]` or `null`: {refused:?}",
+        asked.len()
     );
+    for key @ (fixture, file, _, byte) in before.keys() {
+        let text = FIXTURES
+            .iter()
+            .find(|f| f.name == fixture)
+            .and_then(|f| f.files.iter().find(|(name, _)| name == file))
+            .map(|(_, text)| *text)
+            .unwrap_or_else(|| panic!("{key:?}: no such fixture file"));
+        if is_cursor_offset(text, *byte) && !asked.contains(key) {
+            wrong.push(format!("{key:?}: recorded, but not asked"));
+        }
+    }
+    assert!(!refused.is_empty(), "no cursor is refused");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
