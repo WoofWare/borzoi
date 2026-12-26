@@ -489,8 +489,11 @@ skip and coverage ratchets when treating the result as evidence.
 A skipped project contributes no evidence of correctness. Common skip reasons
 include:
 
-- uncertain MSBuild compile items or define constants, including the first
-  captured import/SDK/item/condition diagnostics that made them untrustworthy;
+- uncertain MSBuild compile items, including the first captured
+  import/SDK/item/condition diagnostics that made them untrustworthy;
+- a file whose `#if` asks about a symbol the define constants leave undecided,
+  naming both. A project whose files ask about none is compared: each has one
+  reading whatever the build defines, and the LSP serves it;
 - projects over `BORZOI_PROJECT_MAX_FILES`;
 - missing semantic project data;
 - an **uncacheable reference set** — a transient C# sidecar transport failure
