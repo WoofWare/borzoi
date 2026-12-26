@@ -40,6 +40,8 @@ const HEADS: &[&str] = &[
     "member t.P private a",
     "static member P private a",
     "static member P : int",
+    "member t.P[a]",
+    "static member P[a]",
 ];
 
 /// The heads the pairs of accessors are crossed with.
@@ -50,7 +52,8 @@ const PAIR_HEADS: &[&str] = &[
     "static member P",
 ];
 
-/// An accessor's argument groups, none to four.
+/// An accessor's argument groups, none to four. A list glued to the accessor
+/// (`get[a]`) is one group, as it is spaced.
 const GROUPS: &[&str] = &[
     "",
     " ()",
@@ -66,10 +69,14 @@ const GROUPS: &[&str] = &[
     " private a b",
     " a private b",
     " a b private c",
+    "[a]",
+    "[a] b",
+    "[a] b c",
+    "[a][b]",
 ];
 
 /// The groups the pairs of accessors are crossed over.
-const PAIR_GROUPS: &[&str] = &["", " ()", " a", " a b", " a b c"];
+const PAIR_GROUPS: &[&str] = &["", " ()", " a", " a b", " a b c", "[a]"];
 
 fn cells() -> Vec<String> {
     let accessors = |groups: &[&str], modifiers: &[&str], types: &[&str]| {
