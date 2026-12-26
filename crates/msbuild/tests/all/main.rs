@@ -74,6 +74,7 @@ mod global_json_lookup_diff;
 mod item_expression_separator_grid;
 mod metadata_property_value_diff;
 mod nuget_guard_allocations;
+mod parse_configuration_diff;
 mod path_fixup_baseline;
 mod path_fixup_diff;
 mod path_fixup_expansion_diff;

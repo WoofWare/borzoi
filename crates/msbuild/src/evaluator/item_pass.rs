@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::document::ParsedDocument;
+use crate::document::{ParsedDocument, element_name, every_child};
 use crate::glob::SpecFragment;
 use crate::properties::escaping;
 use crate::properties::path_fixup;
@@ -226,12 +226,8 @@ impl<'r> State<'r> {
 
     fn defer_group(&mut self, node: Node<'_, '_>, kind: DeferredGroupKind, untaken: bool) {
         if self.directory_build.fallback.is_some()
-            && node.children().any(|child| {
-                child.is_element()
-                    && child
-                        .tag_name()
-                        .name()
-                        .eq_ignore_ascii_case("ProjectReference")
+            && every_child(node).any(|child| {
+                child.is_element() && element_name(child).eq_ignore_ascii_case("ProjectReference")
             })
         {
             self.directory_build.doubted_references = true;
@@ -362,7 +358,7 @@ fn resolve_deferred_node<'a, 'input>(
         group.range,
         "the retained document is not the one the property pass walked"
     );
-    assert_eq!(node.tag_name().name(), group.kind.tag_name());
+    assert_eq!(element_name(node), group.kind.tag_name());
     node
 }
 
@@ -389,7 +385,7 @@ fn evaluate_item_definition_group(node: Node<'_, '_>, state: &mut State<'_>) {
     state.compile_context = prev_compile || compile_order_default_affecting;
     state.push(
         DiagnosticKind::UnsupportedConstruct {
-            element: node.tag_name().name().to_string(),
+            element: element_name(node).to_string(),
         },
         node.range(),
     );
@@ -471,8 +467,7 @@ fn item_definition_defines_project_reference_metadata(
     }
     // Collect the definition children first: the value read below borrows
     // `state` mutably, so it cannot run inside a `state`-borrowing iterator.
-    let definitions: Vec<Node<'_, '_>> = node
-        .children()
+    let definitions: Vec<Node<'_, '_>> = every_child(node)
         .filter(Node::is_element)
         .filter(|child| modelled_item_kind_for_element(*child) == Some(ItemKind::ProjectReference))
         .collect();
@@ -535,8 +530,8 @@ fn potentially_edge_affecting_metadata_names_on(definition: Node<'_, '_>) -> Vec
             push(attr.name());
         }
     }
-    for child in definition.children().filter(Node::is_element) {
-        push(child.tag_name().name());
+    for child in every_child(definition).filter(Node::is_element) {
+        push(element_name(child));
     }
     names
 }
@@ -583,7 +578,7 @@ fn item_definition_defines_captured_package_metadata(
     node: Node<'_, '_>,
     state: &State<'_>,
 ) -> bool {
-    node.children()
+    every_child(node)
         .filter(Node::is_element)
         .filter_map(|child| package_item_kind_for_element(child).map(|kind| (child, kind)))
         .filter(|(child, _)| reference_gate_may_run(*child, state))
@@ -596,11 +591,10 @@ fn item_definition_defines_captured_package_metadata(
             };
             child.attributes().any(|attr| {
                 is_item_metadata_attribute(attr.name()) && names_a_captured(attr.name())
-            }) || child
-                .children()
+            }) || every_child(child)
                 .filter(Node::is_element)
                 .filter(|metadata| reference_gate_may_run(*metadata, state))
-                .any(|metadata| names_a_captured(metadata.tag_name().name()))
+                .any(|metadata| names_a_captured(element_name(metadata)))
         })
 }
 
@@ -668,7 +662,7 @@ fn evaluate_item_group(node: Node<'_, '_>, state: &mut State<'_>) {
                 state.project_references_uncertain = true;
             }
             restore(state);
-            for child in node.children().filter(Node::is_element) {
+            for child in every_child(node).filter(Node::is_element) {
                 taint_walked_reference_on_doubted_reads(child, state);
                 walk_item_child(child, state);
             }
@@ -800,8 +794,7 @@ fn taint_group_references_on_doubted_reads(
     dir: Option<&Path>,
     state: &mut State<'_>,
 ) {
-    let doubted: Vec<Node<'_, '_>> = node
-        .children()
+    let doubted: Vec<Node<'_, '_>> = every_child(node)
         .filter(|child| reads_a_doubted_name(*child, state))
         .collect();
     if doubted.is_empty() || reference_gate_is_dead(node, dir, state) {
@@ -835,7 +828,7 @@ fn project_reference_group_risk(
         mutation: false,
         list_op: false,
     };
-    for child in node.children().filter(Node::is_element) {
+    for child in every_child(node).filter(Node::is_element) {
         if modelled_item_kind_for_element(child) != Some(ItemKind::ProjectReference) {
             continue;
         }
@@ -892,7 +885,7 @@ pub(super) struct UndecidedChooseItems {
 impl UndecidedChooseItems {
     /// Record each item operation in `group`.
     pub(super) fn note_item_group(&mut self, group: Node<'_, '_>) {
-        for child in group.children().filter(Node::is_element) {
+        for child in every_child(group).filter(Node::is_element) {
             match modelled_item_kind_for_element(child) {
                 Some(ItemKind::ProjectReference) => {
                     let plain_include = child.has_attribute("Include")
@@ -908,9 +901,7 @@ impl UndecidedChooseItems {
                     self.compile = true;
                 }
                 None if package_item_kind_for_element(child).is_some() => self.package = true,
-                None => self
-                    .helper_item_types
-                    .push(child.tag_name().name().to_string()),
+                None => self.helper_item_types.push(element_name(child).to_string()),
             }
         }
     }
@@ -1310,8 +1301,8 @@ fn project_reference_has_unmodelled_significant_metadata(
     node.attributes().any(|attr| {
         is_item_metadata_attribute(attr.name())
             && is_unmodelled_significant_reference_metadata(attr.name())
-    }) || node.children().filter(Node::is_element).any(|child| {
-        is_unmodelled_significant_reference_metadata(child.tag_name().name())
+    }) || every_child(node).filter(Node::is_element).any(|child| {
+        is_unmodelled_significant_reference_metadata(element_name(child))
             && metadatum_gate_may_run(child, state)
     })
 }
@@ -1338,7 +1329,7 @@ fn metadatum_gate_may_run(node: Node<'_, '_>, state: &State<'_>) -> bool {
 /// Unsupported modelled package metadata is tracked separately, because the
 /// consuming dependency item may override or ignore it.
 fn walk_generic_item_child(node: Node<'_, '_>, state: &mut State<'_>) {
-    let item_type = node.tag_name().name();
+    let item_type = element_name(node);
     let has_update = node.has_attribute("Update");
     let remove = attribute(node, "Remove");
     // The item's own condition gates the operation. A cleanly-false Remove or
@@ -1525,7 +1516,7 @@ fn resolve_generic_exclude_set(node: Node<'_, '_>, state: &mut State<'_>) -> Opt
     let Some(exclude) = exclude.as_deref() else {
         return Some(ExcludeSet(HashSet::new()));
     };
-    let item_type = node.tag_name().name();
+    let item_type = element_name(node);
     let keys = resolve_item_spec(exclude, state).and_then(|spec| {
         if spec.sdk_tainted {
             state.taint_item_list(item_type);
@@ -1762,7 +1753,7 @@ fn project_reference_view(state: &State<'_>) -> Option<Vec<EvaluatedItem>> {
 fn remove_stands_alone(node: Node<'_, '_>) -> bool {
     node.attributes()
         .all(|attr| matches!(attr.name(), "Remove" | "Condition"))
-        && !node.children().any(|child| child.is_element())
+        && !every_child(node).any(|child| child.is_element())
 }
 
 /// Apply a `<ProjectReference Remove="…">` exactly, if it is one we model:
@@ -1939,10 +1930,9 @@ fn read_compile_order_metadata_write(
         }
         None => None,
     };
-    for child in node
-        .children()
+    for child in every_child(node)
         .filter(Node::is_element)
-        .filter(|n| n.tag_name().name().eq_ignore_ascii_case("CompileOrder"))
+        .filter(|n| element_name(*n).eq_ignore_ascii_case("CompileOrder"))
     {
         match evaluate_item_condition(child, state) {
             CondGate::Run => {
@@ -2514,10 +2504,9 @@ fn walk_package_reference(node: Node<'_, '_>, state: &mut State<'_>) {
         // match, every name it may write is unknown on every reference.
         #[cfg(any(test, feature = "test-support"))]
         {
-            let children = node
-                .children()
+            let children = every_child(node)
                 .filter(Node::is_element)
-                .map(|child| child.tag_name().name().to_owned());
+                .map(|child| element_name(child).to_owned());
             let written = attribute_metadata_names(node)
                 .into_iter()
                 .chain(children)
@@ -2767,7 +2756,7 @@ fn judge_update_batches_of(node: Node<'_, '_>, state: &mut State<'_>) {
     if certainly_skipped(node, state) {
         return;
     }
-    for child in node.children().filter(Node::is_element) {
+    for child in every_child(node).filter(Node::is_element) {
         if let Some(item_type) = batched_item_type(child)
             && update_may_strand(child, state)
         {
@@ -2813,11 +2802,10 @@ fn update_writes_captured_metadata(node: Node<'_, '_>, state: &State<'_>) -> boo
     let names_a_captured = |name: &str| captured.iter().any(|c| name.eq_ignore_ascii_case(c));
     node.attributes()
         .any(|attr| is_item_metadata_attribute(attr.name()) && names_a_captured(attr.name()))
-        || node
-            .children()
+        || every_child(node)
             .filter(Node::is_element)
             .filter(|metadata| reference_gate_may_run(*metadata, state))
-            .any(|metadata| names_a_captured(metadata.tag_name().name()))
+            .any(|metadata| names_a_captured(element_name(metadata)))
 }
 
 /// Whether an `Update`'s resolved identities provably touch no captured
@@ -3427,10 +3415,9 @@ fn read_item_metadata(node: Node<'_, '_>, name: &str, state: &mut State<'_>) -> 
                 MetadataValue::Clear
             }
         });
-    for child in node
-        .children()
+    for child in every_child(node)
         .filter(Node::is_element)
-        .filter(|n| n.tag_name().name().eq_ignore_ascii_case(name))
+        .filter(|n| element_name(*n).eq_ignore_ascii_case(name))
     {
         state.note_package_uncertain_if_condition_uses_sdk_taint(child);
         match evaluate_item_condition(child, state) {
@@ -3901,8 +3888,8 @@ fn read_generic_item_metadata(node: Node<'_, '_>, state: &mut State<'_>) -> Gene
     for declaration in namespace_metadata(node) {
         mark_generic_metadata_uncertain(declaration, declaration, &mut metadata.uncertainties);
     }
-    for child in node.children().filter(Node::is_element) {
-        let name = child.tag_name().name();
+    for child in every_child(node).filter(Node::is_element) {
+        let name = element_name(child);
         read_generic_metadata_child(child, name, state, &mut metadata);
     }
     metadata.finish()
@@ -4563,7 +4550,7 @@ fn evaluate_item_condition(node: Node<'_, '_>, state: &mut State<'_>) -> CondGat
 /// [`sdk_compile_operation_may_run`]: the group's gate decides those children's
 /// inclusion, so it is Compile-affecting exactly when one of them is.
 fn item_group_has_compile_child_that_may_run(node: Node<'_, '_>, state: &State<'_>) -> bool {
-    node.children().filter(Node::is_element).any(|child| {
+    every_child(node).filter(Node::is_element).any(|child| {
         compile_child_can_change_source_set(child) && sdk_compile_operation_may_run(child, state)
     })
 }
@@ -4590,7 +4577,7 @@ fn sdk_compile_operation_may_run(node: Node<'_, '_>, state: &State<'_>) -> bool 
 }
 
 pub(super) fn item_definition_group_sets_compile_order(node: Node<'_, '_>) -> bool {
-    node.children()
+    every_child(node)
         .filter(Node::is_element)
         .filter(|&c| modelled_item_kind_for_element(c) == Some(ItemKind::Compile))
         .any(compile_item_sets_compile_order)
@@ -4608,12 +4595,9 @@ fn compile_child_can_change_source_set(node: Node<'_, '_>) -> bool {
 fn compile_item_sets_compile_order(node: Node<'_, '_>) -> bool {
     node.attributes()
         .any(|attr| attr.name().eq_ignore_ascii_case("CompileOrder"))
-        || node.children().filter(Node::is_element).any(|metadata| {
-            metadata
-                .tag_name()
-                .name()
-                .eq_ignore_ascii_case("CompileOrder")
-        })
+        || every_child(node)
+            .filter(Node::is_element)
+            .any(|metadata| element_name(metadata).eq_ignore_ascii_case("CompileOrder"))
 }
 
 fn is_compile_item_kind(kind: ItemKind) -> bool {
@@ -4633,7 +4617,7 @@ fn modelled_item_type(kind: ItemKind) -> &'static str {
 }
 
 fn modelled_item_kind_for_element(node: Node<'_, '_>) -> Option<ItemKind> {
-    modelled_item_kind_for_name(node.tag_name().name())
+    modelled_item_kind_for_name(element_name(node))
 }
 
 fn modelled_item_kind_for_name(name: &str) -> Option<ItemKind> {
@@ -4651,7 +4635,7 @@ fn modelled_item_kind_for_name(name: &str) -> Option<ItemKind> {
 }
 
 fn package_item_kind_for_element(node: Node<'_, '_>) -> Option<PackageItemKind> {
-    package_item_kind_for_name(node.tag_name().name())
+    package_item_kind_for_name(element_name(node))
 }
 
 fn package_item_kind_for_name(name: &str) -> Option<PackageItemKind> {
@@ -4680,7 +4664,7 @@ fn modelled_item_list_operation_may_change_list(node: Node<'_, '_>, kind: ItemKi
 }
 
 fn generic_helper_item_type(node: Node<'_, '_>) -> Option<String> {
-    let name = node.tag_name().name();
+    let name = element_name(node);
     if modelled_item_kind_for_element(node).is_some()
         || package_item_kind_for_element(node).is_some()
     {
@@ -4716,7 +4700,7 @@ fn item_lists_gated_by_group_condition(
     state: &State<'_>,
 ) -> ItemListsGatedByGroupCondition {
     let mut result = ItemListsGatedByGroupCondition::default();
-    for child in node.children().filter(Node::is_element) {
+    for child in every_child(node).filter(Node::is_element) {
         let item_has_operation = child.has_attribute("Include")
             || child.has_attribute("Update")
             || child.has_attribute("Remove")
@@ -4755,7 +4739,7 @@ fn record_helper_item_definition_defaults(node: Node<'_, '_>, state: &mut State<
     if !item_child_condition_may_run(node, state) {
         return;
     }
-    for child in node.children().filter(Node::is_element) {
+    for child in every_child(node).filter(Node::is_element) {
         // A dependency item type's defaults are recorded too, for the item
         // table's rows ([`State::package_reference_rows`]), and
         // `ProjectReference`'s. Quietly: their captures judge their own
@@ -4767,7 +4751,7 @@ fn record_helper_item_definition_defaults(node: Node<'_, '_>, state: &mut State<
             // Only the item table's rows read these, and only the differential
             // tests read those.
             None if dependency && cfg!(any(test, feature = "test-support")) => {
-                child.tag_name().name().to_string()
+                element_name(child).to_string()
             }
             None => continue,
         };
@@ -4852,8 +4836,8 @@ fn item_definition_child_metadata_names(
             names.push(ItemDefinitionMetadataName { name });
         }
     }
-    for child in node.children().filter(Node::is_element) {
-        let name = child.tag_name().name();
+    for child in every_child(node).filter(Node::is_element) {
+        let name = element_name(child);
         let may_run = item_child_condition_may_run(child, state);
         if !may_run {
             continue;
@@ -4886,7 +4870,7 @@ fn is_package_metadata_name(name: &str) -> bool {
 /// `<FrameworkReference>` — the trigger for treating the group's own
 /// condition as package-set-affecting.
 pub(super) fn item_group_has_package_child(node: Node<'_, '_>) -> bool {
-    node.children()
+    every_child(node)
         .filter(Node::is_element)
         // Direct dependency items *and* the CPM item types: an `<ItemGroup>`
         // whose only package children are `<PackageVersion>` /
@@ -4966,10 +4950,9 @@ fn resolve_string_metadata(
             }
         };
     }
-    let children: Vec<Node<'_, '_>> = node
-        .children()
+    let children: Vec<Node<'_, '_>> = every_child(node)
         .filter(Node::is_element)
-        .filter(|n| n.tag_name().name().eq_ignore_ascii_case(name))
+        .filter(|n| element_name(*n).eq_ignore_ascii_case(name))
         .collect();
     for child in children {
         // A gate the values the walk holds exactly do not decide (an

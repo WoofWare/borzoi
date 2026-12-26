@@ -34,7 +34,10 @@ pub struct Pump {
 /// repeated so the document is about `levels` elements deeper, but never so
 /// many times that the pumped region exceeds `byte_budget`. A path is pumped
 /// once, at its first occurrence: the same tag path elsewhere in the document
-/// recurses through the same code.
+/// recurses through the same code. A path is of names as written, prefix and
+/// all, as a reader that matches qualified names (MSBuild) tells them apart:
+/// `ext:When` is not `When` to it, and a walk may take one where it skips the
+/// other.
 ///
 /// Panics if `source` is not well-formed XML: the pumps of a malformed input
 /// test nothing.
@@ -44,9 +47,9 @@ pub fn pumps(source: &str, max_span: usize, levels: usize, byte_budget: usize) -
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for d in doc.descendants().filter(roxmltree::Node::is_element) {
-        let mut path = vec![d.tag_name().name().to_owned()];
+        let mut path = vec![written_name(source, d).to_owned()];
         for (span, a) in (1..=max_span).zip(d.ancestors().skip(1).filter(|n| n.is_element())) {
-            path.insert(0, a.tag_name().name().to_owned());
+            path.insert(0, written_name(source, a).to_owned());
             let key = path.join("/");
             if !seen.insert(key.clone()) {
                 continue;
@@ -77,6 +80,15 @@ pub fn pumps(source: &str, max_span: usize, levels: usize, byte_budget: usize) -
         }
     }
     out
+}
+
+/// The name of the element `node` of `source` as written, prefix and all.
+fn written_name<'a>(source: &'a str, node: roxmltree::Node<'_, '_>) -> &'a str {
+    let tag = &source[node.range().start + 1..];
+    let end = tag
+        .find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
+        .unwrap_or(tag.len());
+    &tag[..end]
 }
 
 /// The stack the pumps run on: Rust's default for a spawned thread, and what
@@ -450,7 +462,9 @@ mod tests {
     fn element() -> impl Strategy<Value = Element> {
         // Multi-byte characters in names, attributes and text, so a unit
         // counted in anything but bytes is seen.
-        let name = proptest::sample::select(vec!["a", "b", "é"]);
+        // A prefixed name beside its local name, which a path tells apart: the
+        // root binds the prefix ([`document`]).
+        let name = proptest::sample::select(vec!["a", "b", "é", "p:a"]);
         let attribute = proptest::sample::select(vec![
             "",
             " k=\"v\"",
@@ -517,6 +531,18 @@ mod tests {
         })
     }
 
+    /// `attribute`, the root's, with the prefix `p` bound beside it.
+    fn binding_the_prefix(attribute: &'static str) -> &'static str {
+        match attribute {
+            "" => " xmlns:p=\"urn:p\"",
+            " k=\"v\"" => " k=\"v\" xmlns:p=\"urn:p\"",
+            " xmlns=\"urn:x\"" => " xmlns=\"urn:x\" xmlns:p=\"urn:p\"",
+            " k='&gt;/'" => " k='&gt;/' xmlns:p=\"urn:p\"",
+            " k=\"中\"" => " k=\"中\" xmlns:p=\"urn:p\"",
+            other => unreachable!("no root attribute {other:?}"),
+        }
+    }
+
     fn document() -> impl Strategy<Value = Document> {
         (
             proptest::sample::select(vec![
@@ -529,7 +555,10 @@ mod tests {
             element(),
             proptest::sample::select(vec!["", "\n ", "\n<!-- </a> -->"]),
         )
-            .prop_map(|(lead, root, tail)| Document { lead, root, tail })
+            .prop_map(|(lead, mut root, tail)| {
+                root.attribute = binding_the_prefix(root.attribute);
+                Document { lead, root, tail }
+            })
     }
 
     proptest! {

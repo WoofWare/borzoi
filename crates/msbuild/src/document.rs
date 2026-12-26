@@ -70,6 +70,98 @@ pub(crate) fn attribute_source<'input>(
     &full[open + 1..full.len() - 1]
 }
 
+/// An element's name as MSBuild matches it: the qualified name as written,
+/// prefix and all, which is what `XmlDocument` gives MSBuild to compare. So
+/// `<ext:PropertyGroup>` is not a `<PropertyGroup>`, nor is `<m:Import>` an
+/// `<Import>` where `m` is bound to MSBuild's own namespace: MSBuild refuses
+/// either as unrecognised, unless a parse configuration (SDK 11) lists it, and
+/// then skips it. `roxmltree`'s `tag_name().name()` and `has_tag_name` drop the
+/// prefix, so the crate's `clippy.toml` bans them in favour of this. A node
+/// that is not an element has the empty name, as `roxmltree` gives it.
+pub fn element_name<'a, 'input: 'a>(
+    node: impl std::borrow::Borrow<Node<'a, 'input>>,
+) -> &'input str {
+    let node = *node.borrow();
+    if !node.is_element() {
+        return "";
+    }
+    let source = node.document().input_text();
+    let tag = &source[node.range().start + 1..];
+    let end = tag
+        .find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
+        .unwrap_or(tag.len());
+    &tag[..end]
+}
+
+/// The child elements of `node` that MSBuild reads as constructs of its own,
+/// in order: every child element whose name has no prefix ([`element_name`]).
+///
+/// MSBuild skips a prefixed element, and all it holds, where a parse
+/// configuration (SDK 11) lists it, and refuses the file otherwise. Where
+/// MSBuild loads the file, then, a prefixed child is not there. The walk goes
+/// over the children of `Project`, `ImportGroup`, `Choose`, `When` and
+/// `Otherwise` through this, so that no route walks what MSBuild skipped.
+///
+/// The crate's `clippy.toml` bans `roxmltree`'s own ways to a node's children
+/// and descendants, so that each loop says which it means: this, or
+/// [`every_child`] where a prefixed child is not skipped.
+pub fn msbuild_children<'a, 'input: 'a>(
+    node: Node<'a, 'input>,
+) -> impl DoubleEndedIterator<Item = Node<'a, 'input>> + Clone {
+    every_child(node).filter(|child| is_msbuilds_own(*child))
+}
+
+/// Whether `node` is an element MSBuild reads as a construct of its own where
+/// a prefixed one is skipped: one whose name has no prefix
+/// ([`msbuild_children`]).
+fn is_msbuilds_own(node: Node<'_, '_>) -> bool {
+    node.is_element() && !element_name(node).contains(':')
+}
+
+/// The first of [`msbuild_children`] of `node`, found without walking past it.
+#[allow(clippy::disallowed_methods)] // a sibling walk that skips as MSBuild does
+pub(crate) fn first_msbuild_child<'a, 'input: 'a>(
+    node: Node<'a, 'input>,
+) -> Option<Node<'a, 'input>> {
+    std::iter::successors(node.first_child(), Node::next_sibling).find(|n| is_msbuilds_own(*n))
+}
+
+/// The next of [`msbuild_children`] of `node`'s parent after `node`, found
+/// without walking past it.
+#[allow(clippy::disallowed_methods)] // a sibling walk that skips as MSBuild does
+pub(crate) fn next_msbuild_sibling<'a, 'input: 'a>(
+    node: Node<'a, 'input>,
+) -> Option<Node<'a, 'input>> {
+    std::iter::successors(node.next_sibling(), Node::next_sibling).find(|n| is_msbuilds_own(*n))
+}
+
+/// Every child node of `node` as written: text, comments, and elements
+/// prefixed or not. For where MSBuild does not skip a prefixed child
+/// ([`msbuild_children`]):
+///
+/// - a `Target`'s tasks: a prefixed one is a task of that name;
+/// - a `PropertyGroup`'s properties, an `ItemGroup`'s items and an item's
+///   metadata: MSBuild refuses a prefixed one even where a configuration lists
+///   it (MSB5016), so where it loads the file there is none;
+/// - an `ItemDefinitionGroup`'s definitions: a prefixed one defines an item
+///   type no item can have, since a prefixed item is refused;
+/// - an element's text, and whatever must see the whole document as written:
+///   the loader's schema check, and the record of definitions, which may hold
+///   more than MSBuild's.
+#[allow(clippy::disallowed_methods)] // the one way to a node's children
+pub fn every_child<'a, 'input: 'a>(node: Node<'a, 'input>) -> roxmltree::Children<'a, 'input> {
+    node.children()
+}
+
+/// `node` and every node beneath it, in document order, as written: for where
+/// [`every_child`] would serve at each level.
+#[allow(clippy::disallowed_methods)] // the one way to a node's descendants
+pub fn every_descendant<'a, 'input: 'a>(
+    node: Node<'a, 'input>,
+) -> roxmltree::Descendants<'a, 'input> {
+    node.descendants()
+}
+
 /// `node`'s attribute `name` (in no namespace) as MSBuild reads it: the source
 /// text with its entity and character references decoded, and nothing
 /// normalised.
@@ -295,10 +387,7 @@ fn run_is_whitespace_node(raw: &str, value: &str) -> bool {
 /// (`<Project xml:space="preserve"><PropertyGroup><P>&#x20;` reads `P` as
 /// `" "`; `dotnet msbuild` 10.0).
 pub(crate) fn element_content<'input>(element: Node<'_, 'input>) -> Option<Vec<Content<'input>>> {
-    if element
-        .children()
-        .any(|child| child.is_element() || child.is_pi())
-    {
+    if every_child(element).any(|child| child.is_element() || child.is_pi()) {
         return None;
     }
     // The nearest `xml:space` in scope decides how whitespace is read.
@@ -356,8 +445,7 @@ pub(crate) fn element_content<'input>(element: Node<'_, 'input>) -> Option<Vec<C
         }
     }
     #[allow(clippy::disallowed_methods)] // roxmltree's folded reading, to check ours by
-    let theirs: String = element
-        .children()
+    let theirs: String = every_child(element)
         .filter(Node::is_text)
         .filter_map(|n| n.text())
         .collect();
@@ -570,14 +658,41 @@ mod tests {
         let moved = Arc::new(parsed);
         let shared = Arc::clone(&moved);
         drop(moved);
-        let a = shared
-            .document()
-            .descendants()
-            .find(|n| n.has_tag_name("A"))
-            .and_then(|n| n.first_child())
+        let a = every_descendant(shared.document().root())
+            .find(|n| element_name(*n) == "A")
+            .and_then(|n| every_child(n).next())
             .and_then(text);
         assert_eq!(a.as_deref(), Some("x"));
         assert_eq!(shared.digest(), digest);
+    }
+
+    /// Every node's name: an element's as written, prefix and all, and the
+    /// empty name for any other node, a text node of multi-byte characters,
+    /// a comment and a processing instruction among them.
+    #[test]
+    fn an_element_is_named_as_written_and_other_nodes_have_no_name() {
+        let source = "<?pi x?><Project xmlns:ext=\"urn:x\"><!--É--><ext:A\tB=\"1\">ÉÉ</ext:A><B/>\
+                      <C>é<![CDATA[É]]></C></Project>";
+        let parsed =
+            ParsedDocument::parse(source.to_owned(), TextDigest::of(source)).expect("well-formed");
+        let names: Vec<(roxmltree::NodeType, &str)> = every_descendant(parsed.document().root())
+            .map(|n| (n.node_type(), element_name(n)))
+            .collect();
+        use roxmltree::NodeType::{Comment, Element, PI, Root, Text};
+        assert_eq!(
+            names,
+            [
+                (Root, ""),
+                (PI, ""),
+                (Element, "Project"),
+                (Comment, ""),
+                (Element, "ext:A"),
+                (Text, ""),
+                (Element, "B"),
+                (Element, "C"),
+                (Text, ""),
+            ]
+        );
     }
 
     /// Each attribute's reading, and roxmltree's normalised one beside it.
@@ -668,8 +783,7 @@ mod tests {
     /// The text of each of `element`'s text children as [`text`] reads it,
     /// concatenated, or `None` if it declines any.
     fn element_text(element: Node<'_, '_>) -> Option<String> {
-        element
-            .children()
+        every_child(element)
             .filter(Node::is_text)
             .map(|child| text(child).map(Cow::into_owned))
             .collect()
@@ -700,7 +814,7 @@ mod tests {
         ] {
             let source = format!("<A>{body}</A>");
             let doc = parse(&source).unwrap();
-            let child = doc.root_element().first_child().unwrap();
+            let child = every_child(doc.root_element()).next().unwrap();
             assert_eq!(text(child).as_deref(), Some(msbuild), "{body:?}");
             #[allow(clippy::disallowed_methods)] // the folded reading, for contrast
             let theirs = child.text();
@@ -731,8 +845,8 @@ mod tests {
             let source = format!("<A>{body}</A>");
             let doc = parse(&source).unwrap();
             let root = doc.root_element();
-            assert!(root.children().any(|c| c.is_text()), "{body:?}");
-            for child in root.children() {
+            assert!(every_child(root).any(|c| c.is_text()), "{body:?}");
+            for child in every_child(root) {
                 assert_eq!(text(child), None, "{body:?}");
             }
         }

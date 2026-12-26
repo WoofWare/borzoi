@@ -319,6 +319,7 @@ crates/msbuild/tests/all/global_json_host_field_diff.rs	draws	global_json_fields
 crates/msbuild/tests/all/global_json_lookup_diff.rs	pending	2
 crates/msbuild/tests/all/item_expression_separator_grid.rs	not-applicable	a closed table of item-expression forms whose arguments hold a separator, over Compile and ProjectReference and both glob seams, each held to MSBuild; the forms are the dimension, so no value is drawn from a hostile alphabet
 crates/msbuild/tests/all/metadata_property_value_diff.rs	draws	compile_order_property_values=value
+crates/msbuild/tests/all/parse_configuration_diff.rs	not-applicable	a closed grid, run whole, of a prefixed element at every level that holds MSBuild's own, of each kind of attribute a parse configuration may skip, and of the elements none skips, in the project and in an import, under a configuration beside the project, above it, named by the environment, naming something else, a directory of its name, and none, built by SDK 11 and SDK 10, and a project a build reaches under the configuration of the build; the files are fixed text, and the walk reads no configuration
 crates/msbuild/tests/all/path_fixup_diff.rs	pending	2
 crates/msbuild/tests/all/path_fixup_expansion_diff.rs	pending	2
 crates/msbuild/tests/all/path_spelling_generative_diff.rs	pending	2

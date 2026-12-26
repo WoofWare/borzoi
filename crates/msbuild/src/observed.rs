@@ -1973,13 +1973,19 @@ mod tests {
         std::fs::write(&file, "<B/>").unwrap();
         let (changed, documents) = evaluate(documents);
         assert!(!Arc::ptr_eq(&first, &changed));
-        assert_eq!(changed.document().root_element().tag_name().name(), "B");
+        assert_eq!(
+            crate::document::element_name(changed.document().root_element()),
+            "B"
+        );
         assert_eq!(documents.len(), 1, "the new parse replaces the old");
         assert_eq!((documents.parsed(), documents.reused()), (2, 1));
         std::fs::write(&file, "<A/>").unwrap();
         let (back, _) = evaluate(documents);
         assert!(!Arc::ptr_eq(&first, &back), "only the last parse is kept");
-        assert_eq!(back.document().root_element().tag_name().name(), "A");
+        assert_eq!(
+            crate::document::element_name(back.document().root_element()),
+            "A"
+        );
     }
 
     /// A query function an evaluation calls. [`identity`], [`stat`] and

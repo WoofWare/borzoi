@@ -14,7 +14,10 @@ use std::collections::{HashMap, HashSet};
 
 use roxmltree::Node;
 
-use crate::document::attribute;
+use crate::document::{
+    attribute, element_name, every_child, first_msbuild_child, msbuild_children,
+    next_msbuild_sibling,
+};
 
 use super::item_pass::DeferredGroupKind;
 use super::{State, condition, directory_build};
@@ -94,10 +97,10 @@ pub(super) fn gate(node: Node<'_, '_>, state: &State<'_>) -> Option<bool> {
 
 /// Visit `node`, a child of an arm the walk does not take.
 fn visit(node: Node<'_, '_>, state: &mut State<'_>) {
-    match node.tag_name().name() {
+    match element_name(node) {
         "PropertyGroup" if gate(node, state) != Some(false) => {
-            for child in node.children().filter(Node::is_element) {
-                let name = child.tag_name().name().to_ascii_lowercase();
+            for child in every_child(node).filter(Node::is_element) {
+                let name = element_name(child).to_ascii_lowercase();
                 // A global property's write is discarded, and one whose gate is
                 // certainly false writes nothing.
                 if !state.protected.contains(&name) && gate(child, state) != Some(false) {
@@ -124,9 +127,8 @@ pub(super) fn visit_whens(node: Node<'_, '_>, from: usize, state: &mut State<'_>
     // follows it on the path, from what any of them wrote.
     let mut written = HashSet::new();
     let mut taken = false;
-    for when in node
-        .children()
-        .filter(|c| c.has_tag_name("When"))
+    for when in msbuild_children(node)
+        .filter(|c| element_name(*c) == "When")
         .skip(from)
     {
         let decision = gate(when, state);
@@ -138,7 +140,9 @@ pub(super) fn visit_whens(node: Node<'_, '_>, from: usize, state: &mut State<'_>
             break;
         }
     }
-    if !taken && let Some(otherwise) = node.children().find(|c| c.has_tag_name("Otherwise")) {
+    if !taken
+        && let Some(otherwise) = msbuild_children(node).find(|c| element_name(*c) == "Otherwise")
+    {
         written.extend(visit_branch(otherwise, state));
     }
     if let Some(untaken) = state.untaken.as_mut() {
@@ -161,7 +165,7 @@ pub(super) fn visit_branch(branch: Node<'_, '_>, state: &mut State<'_>) -> HashS
     let untaken = state.untaken.get_or_insert_default();
     untaken.dead_arms += usize::from(dead);
     let mark = untaken.gained.len();
-    for child in branch.children().filter(Node::is_element) {
+    for child in msbuild_children(branch) {
         visit(child, state);
     }
     let untaken = state.untaken.as_mut().expect("an arm is being visited");
@@ -179,13 +183,21 @@ pub(super) fn visit_branch(branch: Node<'_, '_>, state: &mut State<'_>) -> HashS
 
 /// Whether `branch` holds a `<ProjectReference>`, in any case, that may add a
 /// reference.
+///
+/// Only through what MSBuild reads ([`msbuild_children`]): what a prefixed
+/// element holds is skipped with it, and a prefixed item or metadatum is
+/// refused, so there is none where MSBuild loads the file.
 fn holds_a_reference(branch: Node<'_, '_>) -> bool {
-    branch.descendants().any(|node| {
-        node.tag_name()
-            .name()
-            .eq_ignore_ascii_case("ProjectReference")
+    let mut below: Vec<Node<'_, '_>> = msbuild_children(branch).collect();
+    while let Some(node) = below.pop() {
+        if element_name(node).eq_ignore_ascii_case("ProjectReference")
             && node.has_attribute("Include")
-    })
+        {
+            return true;
+        }
+        below.extend(msbuild_children(node));
+    }
+    false
 }
 
 /// Whether MSBuild cannot take the `<When>` or `<Otherwise>` at `branch`, by
@@ -226,18 +238,20 @@ fn arm_is_dead(branch: Node<'_, '_>, state: &mut State<'_>) -> bool {
         .remove(&choose_key(choose))
         .unwrap_or_default();
     // From the arm after the last one taken, which is found at once.
+    // Each arm is one MSBuild reads ([`msbuild_children`]): a prefixed one is
+    // not there.
     let mut next = match fates.last {
         Some(last) => choose
             .document()
             .get_node(last)
-            .and_then(|arm| arm.next_sibling_element()),
-        None => choose.first_element_child(),
+            .and_then(next_msbuild_sibling),
+        None => first_msbuild_child(choose),
     };
     while !fates.dead.contains_key(&branch.range().start)
         && let Some(arm) = next
     {
-        next = arm.next_sibling_element();
-        let gate = attribute(arm, "Condition").filter(|_| arm.has_tag_name("When"));
+        next = next_msbuild_sibling(arm);
+        let gate = attribute(arm, "Condition").filter(|_| element_name(arm) == "When");
         let dead = fates.taken
             || match gate {
                 Some(condition) => {
