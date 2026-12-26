@@ -1729,30 +1729,40 @@ fn grid_inexact(
         .collect()
 }
 
-/// Where a grid cell is graded: on the entry's own edge, one step in, or
-/// both.
+/// Where a grid cell is graded: on the entry's own edge or one step in, and
+/// under which of the entry's `DisableTransitiveProjectReferences` values
+/// (`None`, absent).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum GridPositions {
-    Entry,
-    Transitive,
-    Both,
+struct GridPlacement {
+    is_entry: bool,
+    disable_transitive: Option<&'static str>,
 }
 
-impl GridPositions {
-    fn includes(self, is_entry: bool) -> bool {
-        match self {
-            GridPositions::Entry => is_entry,
-            GridPositions::Transitive => !is_entry,
-            GridPositions::Both => true,
-        }
-    }
+/// The entry's `DisableTransitiveProjectReferences` as the grid writes it:
+/// absent, and values the SDK's `IncludeTransitiveProjectReferences` and
+/// `ResolvePackageAssets` read as true (`true`, `on`) or false.
+const GRID_DISABLE_TRANSITIVE: [Option<&str>; 4] = [None, Some("true"), Some("false"), Some("on")];
+
+/// Every placement: each edge position under each of the entry's
+/// `DisableTransitiveProjectReferences` values.
+fn every_placement() -> Vec<GridPlacement> {
+    GRID_DISABLE_TRANSITIVE
+        .iter()
+        .flat_map(|&disable_transitive| {
+            [true, false].map(|is_entry| GridPlacement {
+                is_entry,
+                disable_transitive,
+            })
+        })
+        .collect()
 }
 
 /// Builds the grid of `graded_cells` under one fixture root and holds each
 /// cell, in the positions it is graded in, to the real build: an F# or a C#
 /// project `L<n>` that references a project `D<n>` of its own, referenced
-/// by `Entry` (on the entry's own edge) or by `Mid`, which `Transitive`
-/// references plainly (one step in). One real build of each entry gives its
+/// by `Entry<d>` (on the entry's own edge) or by `Mid<d>`, which
+/// `Transitive<d>` references plainly (one step in), each entry writing the
+/// `d`th of [`GRID_DISABLE_TRANSITIVE`]. One real build of each entry gives its
 /// `ReferencePath`, and each cell is held to whether `L<n>` and `D<n>` are on
 /// it:
 ///
@@ -1763,10 +1773,24 @@ impl GridPositions {
 ///
 /// A decline is always allowed; the run prints how many cells decline, and
 /// how many of those the build would have let it answer.
-fn run_edge_grid(label: &str, graded_cells: &[(GridCell, GridPositions)]) {
+fn run_edge_grid(label: &str, graded_cells: &[(GridCell, Vec<GridPlacement>)]) {
     let root = fixture_root(label);
     let cells: Vec<GridCell> = graded_cells.iter().map(|(cell, _)| *cell).collect();
-    let graded_in = |n: usize, is_entry: bool| graded_cells[n].1.includes(is_entry);
+    let graded_in = |n: usize, placement: GridPlacement| graded_cells[n].1.contains(&placement);
+    let mut placements: Vec<GridPlacement> = Vec::new();
+    for (_, cell_placements) in graded_cells {
+        for placement in cell_placements {
+            if !placements.contains(placement) {
+                placements.push(*placement);
+            }
+        }
+    }
+    let policy_index = |disable: Option<&str>| {
+        GRID_DISABLE_TRANSITIVE
+            .iter()
+            .position(|d| *d == disable)
+            .expect("a grid policy")
+    };
     let projects: Vec<(String, String)> = (0..cells.len())
         .map(|n| (format!("L{n:03}"), format!("D{n:03}")))
         .collect();
@@ -1784,9 +1808,9 @@ fn run_edge_grid(label: &str, graded_cells: &[(GridCell, GridPositions)]) {
         let ext = if cells[n].csharp { "csproj" } else { "fsproj" };
         root.join(lib).join(format!("{lib}.{ext}"))
     };
-    let references_xml = |is_entry: bool| -> String {
+    let references_xml = |placement: GridPlacement| -> String {
         (0..cells.len())
-        .filter(|&n| graded_in(n, is_entry))
+        .filter(|&n| graded_in(n, placement))
         .map(|n| {
             let (lib, _) = &projects[n];
             let ext = if cells[n].csharp { "csproj" } else { "fsproj" };
@@ -1832,24 +1856,50 @@ fn run_edge_grid(label: &str, graded_cells: &[(GridCell, GridPositions)]) {
         .expect("write grid source");
         path
     };
-    let mid = write_project("Mid", "", &references_xml(false));
+    // One Mid for each policy a cell is graded under one step in.
+    let mut mids: Vec<(Option<&str>, PathBuf)> = Vec::new();
+    for placement in placements.iter().filter(|p| !p.is_entry) {
+        let name = format!("Mid{}", policy_index(placement.disable_transitive));
+        mids.push((
+            placement.disable_transitive,
+            write_project(&name, "", &references_xml(*placement)),
+        ));
+    }
 
     let mut failures = Vec::new();
     let mut graded = 0usize;
     let mut exact = 0usize;
     let mut declined_answerable = 0usize;
     {
-        for is_entry in [true, false] {
-            let name = if is_entry { "Entry" } else { "Transitive" };
-            if !(0..cells.len()).any(|n| graded_in(n, is_entry)) {
-                continue;
-            }
-            let references = if is_entry {
-                references_xml(true)
+        for &placement in &placements {
+            let GridPlacement {
+                is_entry,
+                disable_transitive,
+            } = placement;
+            let d = policy_index(disable_transitive);
+            let name = if is_entry {
+                format!("Entry{d}")
             } else {
-                "    <ProjectReference Include=\"../Mid/Mid.fsproj\" />\n".to_string()
+                format!("Transitive{d}")
             };
-            let app = write_project(name, "", &references);
+            let mid = mids
+                .iter()
+                .find(|(disable, _)| *disable == disable_transitive)
+                .map(|(_, mid)| mid.clone())
+                .unwrap_or_default();
+            let references = if is_entry {
+                references_xml(placement)
+            } else {
+                format!("    <ProjectReference Include=\"../Mid{d}/Mid{d}.fsproj\" />\n")
+            };
+            let properties = disable_transitive
+                .map(|v| {
+                    format!(
+                        "    <DisableTransitiveProjectReferences>{v}</DisableTransitiveProjectReferences>\n"
+                    )
+                })
+                .unwrap_or_default();
+            let app = write_project(&name, &properties, &references);
             let theirs = build_and_msbuild_references(&app);
             let their_names = names(&theirs);
             let mut workspace = server_workspace();
@@ -1863,7 +1913,10 @@ fn run_edge_grid(label: &str, graded_cells: &[(GridCell, GridPositions)]) {
             let (mid_edge, mid_exact) = if is_entry {
                 (None, true)
             } else {
-                (grid_edge(&graph, &app, &mid), !app_inexact.contains("Mid"))
+                (
+                    grid_edge(&graph, &app, &mid),
+                    !app_inexact.contains(&format!("Mid{d}")),
+                )
             };
             let mid_inexact = if is_entry || mid_edge != Some(borzoi::project_graph::EdgeKind::Full)
             {
@@ -1872,7 +1925,7 @@ fn run_edge_grid(label: &str, graded_cells: &[(GridCell, GridPositions)]) {
                 grid_inexact(&mut workspace, &mid, false)
             };
             for (n, cell) in cells.iter().enumerate() {
-                if !graded_in(n, is_entry) {
+                if !graded_in(n, placement) {
                     continue;
                 }
                 let (lib, deep) = &projects[n];
@@ -1894,8 +1947,8 @@ fn run_edge_grid(label: &str, graded_cells: &[(GridCell, GridPositions)]) {
                 };
                 graded += 1;
                 let case = format!(
-                    "{name} -> {lib} ({}{}{}): ours {ours:?} exact={cell_exact}, the build \
-                     {build:?}",
+                    "{name} (DisableTransitiveProjectReferences={disable_transitive:?}) -> {lib} \
+                     ({}{}{}): ours {ours:?} exact={cell_exact}, the build {build:?}",
                     if cell.csharp { "C#" } else { "F#" },
                     cell.attributes(),
                     cell.children,
@@ -1932,29 +1985,34 @@ fn run_edge_grid(label: &str, graded_cells: &[(GridCell, GridPositions)]) {
 /// with each metadata row of [`GRID_METADATA`], each `OutputItemType` of
 /// [`GRID_OUTPUT_ITEM_TYPE`] and an F# or a C# target, and each restore-only
 /// spelling of [`GRID_RESTORE_ONLY`]), each on the entry's own edge and one
-/// step in, held to real builds by [`run_edge_grid`]. Ignored: it builds some
-/// 1200 projects (about 12 minutes on four cores) and no CI job runs it yet.
+/// step in, under each of the entry's `DisableTransitiveProjectReferences`
+/// values ([`GRID_DISABLE_TRANSITIVE`]), held to real builds by
+/// [`run_edge_grid`]. Ignored: it builds some
+/// 1200 projects and eight entries (about 20 minutes on four cores), and no
+/// CI job runs it yet.
 /// [`edge_grid_pairs_match_msbuild`] runs in the ordinary suite over a
 /// covering set of the same table.
 #[test]
-#[ignore = "builds some 1200 projects with real MSBuild (about 12 minutes on four cores)"]
+#[ignore = "builds some 1200 projects and eight entries with real MSBuild (about 20 minutes on four cores)"]
 fn edge_grid_matches_msbuild() {
-    let cells: Vec<(GridCell, GridPositions)> = grid_cells()
+    let cells: Vec<(GridCell, Vec<GridPlacement>)> = grid_cells()
         .into_iter()
-        .map(|cell| (cell, GridPositions::Both))
+        .map(|cell| (cell, every_placement()))
         .collect();
     run_edge_grid("edge-grid", &cells);
 }
 
 /// The settings the grid crosses, each by its number of values: the
 /// `ReferenceOutputAssembly`, the other metadata row, the `OutputItemType`,
-/// the target's kind and the edge's position.
-const GRID_FACTORS: [usize; 5] = [
+/// the target's kind, the edge's position and the entry's
+/// `DisableTransitiveProjectReferences`.
+const GRID_FACTORS: [usize; 6] = [
     GRID_REFERENCE_OUTPUT_ASSEMBLY.len(),
     GRID_METADATA.len(),
     GRID_OUTPUT_ITEM_TYPE.len(),
     2,
     2,
+    GRID_DISABLE_TRANSITIVE.len(),
 ];
 
 /// A covering set of rows over factors of `sizes` values each, chosen
@@ -2033,7 +2091,7 @@ fn edge_grid_pairs_match_msbuild() {
         covers_every_pair(&GRID_FACTORS, &rows),
         "the covering set misses a pair"
     );
-    let mut cells: Vec<(GridCell, GridPositions)> = rows
+    let mut cells: Vec<(GridCell, Vec<GridPlacement>)> = rows
         .iter()
         .map(|row| {
             let cell = GridCell {
@@ -2043,19 +2101,26 @@ fn edge_grid_pairs_match_msbuild() {
                 output_item_type: GRID_OUTPUT_ITEM_TYPE[row[2]],
                 csharp: row[3] == 1,
             };
-            let positions = if row[4] == 0 {
-                GridPositions::Entry
-            } else {
-                GridPositions::Transitive
+            let placement = GridPlacement {
+                is_entry: row[4] == 0,
+                disable_transitive: GRID_DISABLE_TRANSITIVE[row[5]],
             };
-            (cell, positions)
+            (cell, vec![placement])
         })
         .collect();
     cells.extend(
         grid_cells()
             .into_iter()
             .filter(|cell| !cell.children.is_empty())
-            .map(|cell| (cell, GridPositions::Both)),
+            .map(|cell| {
+                let placements = [true, false]
+                    .map(|is_entry| GridPlacement {
+                        is_entry,
+                        disable_transitive: None,
+                    })
+                    .to_vec();
+                (cell, placements)
+            }),
     );
     eprintln!("edge grid pairs: {} rows cover every pair", rows.len());
     run_edge_grid("edge-grid-pairs", &cells);

@@ -1877,11 +1877,21 @@ fn an_inexact_reference_of_known_metadata_names_its_settings() {
     ];
     let mut failures = Vec::new();
     let mut inexact = 0;
-    for target in [
+    use crate::workspace::{EdgeOwner, TransitiveReferences};
+    for (target, owner) in [
         "/w/Lib/Lib.fsproj",
         "/w/Lib/Lib.csproj",
         "/w/Lib/Lib.vbproj",
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|target| {
+        [
+            TransitiveReferences::Included,
+            TransitiveReferences::Disabled,
+            TransitiveReferences::Unknown,
+        ]
+        .map(|policy| (target, EdgeOwner::Entry(policy)))
+    }) {
         for unmodelled in [false, true] {
             for roa in &roas {
                 for include in &lists {
@@ -1894,11 +1904,11 @@ fn an_inexact_reference_of_known_metadata_names_its_settings() {
                                 item.exclude_assets = exclude.clone();
                                 item.private_assets = private.clone();
                                 item.output_item_type = item_type.clone();
-                                if crate::workspace::compile_edge_kind(&item, true).exact {
+                                if crate::workspace::compile_edge_kind(&item, owner).exact {
                                     continue;
                                 }
                                 inexact += 1;
-                                let said = render_inexact_reference(&item);
+                                let said = render_inexact_reference(&item, owner);
                                 if said.contains("could not resolve") {
                                     failures.push(said);
                                 }
@@ -1919,9 +1929,163 @@ fn an_inexact_reference_of_known_metadata_names_its_settings() {
 
     let mut both = reference(ItemMetadataValue::known("on"), false);
     both.include_assets = ItemMetadataValue::known(";");
-    let said = render_inexact_reference(&both);
+    let said = render_inexact_reference(
+        &both,
+        crate::workspace::EdgeOwner::Entry(crate::workspace::TransitiveReferences::Included),
+    );
     assert!(
         said.contains("ReferenceOutputAssembly=\"on\"") && said.contains("IncludeAssets=\";\""),
         "{said}"
     );
+}
+
+/// The entry's `DisableTransitiveProjectReferences` decides what reaches it
+/// through its own references, so its reading is part of each reference's
+/// verdict: disabled, an F# reference is its output alone, exactly, and a C#
+/// one is a project whose output alone the build references; a value that is
+/// no MSBuild boolean names itself. An asset list holding an escape NuGet's
+/// restore decodes again names that too.
+#[test]
+fn the_entrys_transitive_policy_and_escaped_asset_lists_are_reported() {
+    let project = |property: &str| {
+        borzoi_msbuild::parse_fsproj(
+            &borzoi_msbuild::ProjectFile::buffer(
+                Path::new("/w/Demo.fsproj"),
+                format!(
+                    "<Project><PropertyGroup>\
+                     <DisableTransitiveProjectReferences>{property}</DisableTransitiveProjectReferences>\
+                     </PropertyGroup><ItemGroup><Compile Include=\"A.fs\" /></ItemGroup></Project>"
+                ),
+            )
+            .expect("a project path spelt as its full path"),
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .expect("the project parses")
+    };
+    fn served(items: &[ResolvedItem]) -> Served<'_> {
+        Served {
+            references: certain(items),
+            ..Served::default()
+        }
+    }
+    let fsharp = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    let mut csharp = fsharp.clone();
+    csharp.include = PathBuf::from("/w/Lib/Lib.csproj");
+    let causes = |parsed: &ParsedProject, item: &ResolvedItem| {
+        let items = vec![item.clone()];
+        deferrals(evaluated_as(parsed, served(&items)), FoldOutcome::Unknown)
+            .iter()
+            .flat_map(|d| d.causes().recorded().to_vec())
+            .collect::<Vec<_>>()
+    };
+
+    for disabled in ["true", "on"] {
+        let parsed = project(disabled);
+        assert_eq!(causes(&parsed, &fsharp), Vec::<String>::new(), "{disabled}");
+        let reported = causes(&parsed, &csharp);
+        assert!(
+            reported.len() == 1 && reported[0].contains(OUTPUT_ALONE),
+            "{disabled}: {reported:?}"
+        );
+        assert!(
+            !reported[0].contains("DisableTransitiveProjectReferences"),
+            "{reported:?}"
+        );
+    }
+    for included in ["false", ""] {
+        let parsed = project(included);
+        assert_eq!(causes(&parsed, &fsharp), Vec::<String>::new(), "{included}");
+        assert_eq!(causes(&parsed, &csharp), Vec::<String>::new(), "{included}");
+    }
+    let parsed = project("maybe");
+    for item in [&fsharp, &csharp] {
+        let reported = causes(&parsed, item);
+        assert!(
+            reported.len() == 1
+                && reported[0].contains(
+                    "the project's DisableTransitiveProjectReferences, which borzoi cannot read"
+                ),
+            "{reported:?}"
+        );
+    }
+    // A reference through which nothing flows whatever the policy is no
+    // cause for it.
+    let mut blocked = fsharp.clone();
+    blocked.exclude_assets = borzoi_msbuild::ItemMetadataValue::known("compile");
+    assert_eq!(causes(&parsed, &blocked), Vec::<String>::new());
+
+    let parsed = project("false");
+    let mut escaped = fsharp.clone();
+    escaped.exclude_assets = borzoi_msbuild::ItemMetadataValue::known("co%6dpile");
+    let reported = causes(&parsed, &escaped);
+    assert!(
+        reported.len() == 1
+            && reported[0].contains("ExcludeAssets: an escape NuGet's restore decodes again"),
+        "{reported:?}"
+    );
+}
+
+/// A target outside the SDK that may write `DisableTransitiveProjectReferences`
+/// runs before the build reads it, so the entry's policy is unknown whatever
+/// the evaluation ends with: the name spelt out, escaped, or computed. The
+/// reference that turns on it says so. A target writing another property
+/// leaves the policy as evaluated.
+#[test]
+fn a_target_that_may_write_the_transitive_policy_leaves_it_unknown() {
+    let project = |target: &str| {
+        borzoi_msbuild::parse_fsproj(
+            &borzoi_msbuild::ProjectFile::buffer(
+                Path::new("/w/Demo.fsproj"),
+                format!(
+                    "<Project><PropertyGroup><N>DisableTransitiveProjectReferences</N>\
+                     </PropertyGroup><ItemGroup><Compile Include=\"A.fs\" /></ItemGroup>\
+                     <Target Name=\"Rw\" BeforeTargets=\"ResolvePackageAssets\">\
+                     {target}</Target></Project>"
+                ),
+            )
+            .expect("a project path spelt as its full path"),
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .expect("the project parses")
+    };
+    fn served(items: &[ResolvedItem]) -> Served<'_> {
+        Served {
+            references: certain(items),
+            ..Served::default()
+        }
+    }
+    let items = vec![reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false)];
+    let output = |name: &str| {
+        format!(
+            "<CreateProperty Value=\"true\"><Output TaskParameter=\"Value\" \
+             PropertyName=\"{name}\" /></CreateProperty>"
+        )
+    };
+    for target in [
+        "<PropertyGroup><DisableTransitiveProjectReferences>true\
+         </DisableTransitiveProjectReferences></PropertyGroup>"
+            .to_string(),
+        "<PropertyGroup><disabletransitiveprojectreferences>true\
+         </disabletransitiveprojectreferences></PropertyGroup>"
+            .to_string(),
+        output("Disable%54ransitiveProjectReferences"),
+        output("$(N)"),
+    ] {
+        let parsed = project(&target);
+        let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
+        let causes: Vec<_> = ds
+            .iter()
+            .flat_map(|d| d.causes().recorded().to_vec())
+            .collect();
+        assert!(
+            causes.len() == 1
+                && causes[0].contains("DisableTransitiveProjectReferences")
+                && causes[0].contains("a target that may write it"),
+            "{target}: {causes:?}"
+        );
+    }
+    let parsed = project("<PropertyGroup><Other>true</Other></PropertyGroup>");
+    assert!(deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown).is_empty());
 }

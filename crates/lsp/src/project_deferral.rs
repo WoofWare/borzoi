@@ -210,10 +210,53 @@ impl<'a> ProjectEvaluation<'a> {
         self.kept_references()
             .unwrap_or_default()
             .iter()
-            .filter(|item| !crate::workspace::compile_edge_kind(item, is_entry).exact)
+            .filter(|item| {
+                !crate::workspace::compile_edge_kind(item, self.edge_owner(is_entry)).exact
+            })
             .collect()
     }
+
+    /// Whose references these are, for the compile closure: an entry's carry
+    /// the entry's transitive-reference policy, read from its own
+    /// `DisableTransitiveProjectReferences`. The build reads that property
+    /// when `ResolvePackageAssets` and `IncludeTransitiveProjectReferences`
+    /// run, after any target that runs before them, so a target outside the
+    /// SDK that may write it (a computed or escaped name included, as
+    /// `ForeignDefinitions::writes_property_at_build_time` matches them) leaves
+    /// the policy unknown, whatever the evaluation ends with (probed, SDK
+    /// 10.0.401: a target before `ResolvePackageAssets` setting it to `true`
+    /// keeps Deep off).
+    pub(crate) fn edge_owner(&self, is_entry: bool) -> crate::workspace::EdgeOwner {
+        use crate::workspace::{EdgeOwner, TransitiveReferences};
+        if !is_entry {
+            return EdgeOwner::Transitive;
+        }
+        EdgeOwner::Entry(match self {
+            ProjectEvaluation::Evaluated { parsed, .. } => {
+                let written_by_a_target =
+                    [&parsed.foreign_definitions, &parsed.workload_definitions]
+                        .iter()
+                        .any(|defined| {
+                            defined.writes_property_at_build_time(
+                                DISABLE_TRANSITIVE_PROJECT_REFERENCES,
+                            )
+                        });
+                if written_by_a_target {
+                    TransitiveReferences::Unknown
+                } else {
+                    TransitiveReferences::of(
+                        &parsed.property(DISABLE_TRANSITIVE_PROJECT_REFERENCES),
+                    )
+                }
+            }
+            // No references to classify.
+            ProjectEvaluation::Failed => TransitiveReferences::Unknown,
+        })
+    }
 }
+
+/// The property that turns off the SDK's transitive project references.
+const DISABLE_TRANSITIVE_PROJECT_REFERENCES: &str = "DisableTransitiveProjectReferences";
 
 /// A thing the LSP does for a project, which it is not doing for this one.
 ///
@@ -747,7 +790,7 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
             dropped.chain(
                 eval.inexact_references(true)
                     .into_iter()
-                    .map(render_inexact_reference),
+                    .map(|item| render_inexact_reference(item, eval.edge_owner(true))),
             ),
         ));
     }
@@ -765,7 +808,11 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
 /// read is not. An unknown metadatum is named where resolving it, with the
 /// rest as they are, could change what the reference contributes, so one a
 /// known filter already decides is not.
-fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
+fn render_inexact_reference(
+    item: &borzoi_msbuild::ResolvedItem,
+    owner: crate::workspace::EdgeOwner,
+) -> String {
+    use crate::workspace::{EdgeOwner, TransitiveReferences};
     use borzoi_msbuild::{ItemMetadataValue, ResolvedItem};
     type Field = fn(&mut ResolvedItem) -> &mut ItemMetadataValue;
     let fields: [(&str, Field, &[&str]); 5] = [
@@ -795,7 +842,7 @@ fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
             &["Analyzer", "Reference"],
         ),
     ];
-    let original = crate::workspace::compile_edge_kind(item, true);
+    let original = crate::workspace::compile_edge_kind(item, owner);
     // Whether the value this reference holds for `field`, alone on a plain
     // reference to an F# project, leaves the contribution inexact.
     let in_doubt = |field: Field| {
@@ -810,7 +857,11 @@ fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
             ..item.clone()
         };
         *field(&mut probe) = field(&mut item.clone()).clone();
-        !crate::workspace::compile_edge_kind(&probe, true).exact
+        !crate::workspace::compile_edge_kind(
+            &probe,
+            EdgeOwner::Entry(TransitiveReferences::Included),
+        )
+        .exact
     };
     let what: Vec<&str> = fields
         .into_iter()
@@ -824,7 +875,7 @@ fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
                 .map(|value| {
                     let mut probe = item.clone();
                     *field(&mut probe) = value;
-                    crate::workspace::compile_edge_kind(&probe, true)
+                    crate::workspace::compile_edge_kind(&probe, owner)
                 })
                 .collect();
             // Named where resolving it could change the verdict: its
@@ -891,6 +942,19 @@ fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
             unread_lists.join("; ")
         ));
     }
+    if owner == EdgeOwner::Entry(TransitiveReferences::Unknown) {
+        let under = |policy| crate::workspace::compile_edge_kind(item, EdgeOwner::Entry(policy));
+        if under(TransitiveReferences::Included) != original
+            || under(TransitiveReferences::Disabled) != original
+        {
+            parts.push(
+                "the project's DisableTransitiveProjectReferences, which borzoi cannot read as the \
+                 build does (a value it does not trust or that is no MSBuild boolean, or a \
+                 target that may write it before the build reads it)"
+                    .to_string(),
+            );
+        }
+    }
     if let ItemMetadataValue::Known(Some(v)) = &item.include_assets
         && v.split(';').all(|token| token.trim().is_empty())
         && matters(|item| &mut item.include_assets)
@@ -919,7 +983,7 @@ fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
         output_item_type: ItemMetadataValue::ABSENT,
         ..item.clone()
     };
-    let as_fsharp = crate::workspace::compile_edge_kind(&as_fsharp, true);
+    let as_fsharp = crate::workspace::compile_edge_kind(&as_fsharp, owner);
     let how_read = match crate::project_graph::classify(&item.include) {
         crate::project_graph::ProjectKind::FSharp => None,
         crate::project_graph::ProjectKind::CSharp => {
