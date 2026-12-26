@@ -7,6 +7,7 @@
 //! reads is what the document says is there, by the grammar's names
 //! ([`input_of`], [`output_of`]).
 
+mod run;
 mod schema;
 
 use std::collections::{BTreeMap, BTreeSet};
