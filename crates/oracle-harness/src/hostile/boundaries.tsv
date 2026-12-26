@@ -31,6 +31,7 @@ crates/assembly/src/reader/signature_tests.rs	pending	3
 crates/assembly/src/reader/tests.rs	pending	3
 crates/assembly/src/reader/typedefs_tests.rs	pending	3
 crates/assembly/src/shape_metamorphic.rs	pending	3
+crates/assembly/tests/all/attribute_blob_memory.rs	not-applicable	emitted assemblies in which one heap entry or resource of a chosen size is named by many rows of each column that names one, or a pair of columns, with the row count and entry size varied around the copy budget and at it exactly, held to the budget worked out by hand and to the bytes the test counts the parse copying; what varies is how far rows share an entry and how many bytes they reach, and every name is the emitter's own short one, so no name, path, value or source text reaches it
 crates/assembly/tests/all/bcl_ref_pack_sweep.rs	pending	3
 crates/assembly/tests/all/compiler_shape.rs	pending	3
 crates/assembly/tests/all/display_type.rs	pending	3

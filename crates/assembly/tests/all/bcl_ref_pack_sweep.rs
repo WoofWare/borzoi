@@ -31,6 +31,7 @@
 
 use std::path::{Path, PathBuf};
 
+use borzoi_assembly::test_support::parse_charged_bytes;
 use borzoi_assembly::{Ecma335Assembly, EcmaView, Entity};
 use borzoi_oracle_harness::manifest::{Manifest, UPDATE_ENV, check};
 
@@ -86,15 +87,32 @@ fn pack_dlls(dir: &Path) -> Vec<(String, PathBuf)> {
     dlls
 }
 
+/// What one pack DLL parses to.
+struct Projected {
+    entities: Vec<Entity>,
+    skips: borzoi_assembly::AssemblyProjectionSkips,
+    /// The file's length, and the bytes the parse charged against its copy
+    /// budget.
+    len: usize,
+    charged: usize,
+}
+
 /// Parse and enumerate one pack DLL. Reference assemblies are ordinary managed
 /// images; a parse or enumeration *error* on one is a plain regression — every
 /// one of them projects `Ok`.
-fn project(name: &str, path: &Path) -> (Vec<Entity>, borzoi_assembly::AssemblyProjectionSkips) {
+fn project(name: &str, path: &Path) -> Projected {
     let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("read ref-pack DLL {name}: {e}"));
     let view = Ecma335Assembly::parse(&bytes)
         .unwrap_or_else(|e| panic!("ref-pack DLL {name} failed to parse: {e}"));
-    view.enumerate_type_defs_with_skips()
-        .unwrap_or_else(|e| panic!("ref-pack DLL {name} failed to enumerate: {e}"))
+    let (entities, skips) = view
+        .enumerate_type_defs_with_skips()
+        .unwrap_or_else(|e| panic!("ref-pack DLL {name} failed to enumerate: {e}"));
+    Projected {
+        entities,
+        skips,
+        len: bytes.len(),
+        charged: parse_charged_bytes(&view),
+    }
 }
 
 /// Visit `entities` and their nested types, each with its key: the dotted
@@ -130,8 +148,16 @@ fn ref_pack_projection_matches_the_manifest() {
     let mut type_drops: Vec<String> = Vec::new();
     let (mut total_types, mut total_members, mut total_member_drops) = (0usize, 0usize, 0usize);
 
+    let mut census: Vec<(PathBuf, usize, usize)> = Vec::new();
+
     for (dll, path) in pack_dlls(&dir) {
-        let (entities, skips) = project(&dll, &path);
+        let Projected {
+            entities,
+            skips,
+            len,
+            charged,
+        } = project(&dll, &path);
+        census.push((path, len, charged));
         type_drops.extend(
             skips
                 .dropped_types
@@ -155,6 +181,11 @@ fn ref_pack_projection_matches_the_manifest() {
          {total_member_drops} member drops, {} type drops",
         pack_entry(&dir),
         type_drops.len(),
+    );
+    crate::projection_skip_sweep::report_copy_census(
+        census
+            .iter()
+            .map(|(path, len, charged)| (path.as_path(), *len, *charged)),
     );
 
     // **Zero**, asserted before the manifest so regeneration cannot bless one.
@@ -251,7 +282,7 @@ fn explicit_impl_classification_agrees_with_roslyn_convention_across_the_pack() 
     let mut entries = vec![pack_entry(&dir)];
     let (mut flagged_total, mut implicit_static_total) = (0usize, 0usize);
     for (dll, path) in pack_dlls(&dir) {
-        let (entities, _skips) = project(&dll, &path);
+        let Projected { entities, .. } = project(&dll, &path);
         walk_types(&entities, None, &mut |key, e| {
             let (mut flagged, mut implicit_static) = (0usize, 0usize);
             for (kind, name, is_static, is_flagged) in member_explicit_flags(e) {
