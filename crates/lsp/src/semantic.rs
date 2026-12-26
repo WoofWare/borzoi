@@ -688,6 +688,11 @@ pub struct SemanticState {
     /// compares them with what it read, to decide whether the change owes a
     /// refresh (`Self::owe_refresh_for_unannounced`).
     superseded: HashMap<ProjectId, CachedParses>,
+    /// What the standard-error lines last said about each env's references,
+    /// by the key its env is cached under ([`Self::report_reference_shortfall`]).
+    /// Kept apart from the env, which may be kept, dropped or rebuilt without
+    /// its references changing, so a line is written once per change.
+    reported_shortfalls: HashMap<(ProjectId, Option<PathBuf>, ServedTfm), ReportedShortfall>,
 }
 
 /// What the semantic layer did in one generation
@@ -1425,6 +1430,7 @@ impl SemanticState {
             restore_env,
             &resolving,
         );
+        self.report_reference_shortfall(&key, &refs);
         let (resolution_reads, counts) = resolving.finish();
         let resolution_reads = with_root_reads(resolution_reads, root_reads);
         if matches!(lookup, EnvLookup::ResolutionMoved)
@@ -1548,6 +1554,20 @@ impl SemanticState {
             );
         }
         (cached, refs.retryable)
+    }
+
+    /// Name what `refs`, a resolution of the references of the env under
+    /// `key`, left unread or unbuilt, where the lines did not already say so
+    /// ([`report_reference_shortfall`]). Called on every resolution for an
+    /// env, before the env is kept or built, and forcing neither.
+    fn report_reference_shortfall(
+        &mut self,
+        key: &(ProjectId, Option<PathBuf>, ServedTfm),
+        refs: &ReferenceSet,
+    ) {
+        let now =
+            report_reference_shortfall(key.0.as_path(), refs, self.reported_shortfalls.get(key));
+        self.reported_shortfalls.insert(key.clone(), now);
     }
 
     /// The cached env under `key`, its resolution's reads having moved, kept
@@ -1711,6 +1731,7 @@ impl SemanticState {
                             restore_env,
                             &resolving,
                         );
+                        self.report_reference_shortfall(&key, &refs);
                         let (reads, counts) = resolving.finish();
                         let reads = with_root_reads(reads, root_reads);
                         let kept = self
@@ -3406,18 +3427,56 @@ fn build_assembly_env(
     ReadThrough,
 ) {
     let _span = tracing::info_span!("build_assembly_env", project = %project.display()).entered();
-    // A declared reference we **tried and failed to read** leaves its identity
-    // and types unknown, which is the same hazard a skipped DLL poses and the
-    // one `identities_incomplete` models — but it never reaches
-    // `build_env_from_dll_paths`, because the failure happened before there was
-    // a path to hand it. So the mark is applied here, where the reference-side
-    // outcomes live, rather than inside the projector.
-    let unread: Vec<(&Path, &str)> = refs.unread().collect();
-    if !unread.is_empty() {
-        tracing::warn!(
-            project = %project.display(),
-            references = ?unread,
-            "project references could not be read; the env's identity set is incomplete"
+    // A declared reference we tried and failed to read, and one with no built
+    // output, leave the env's identity set incomplete. `build_env` marks it
+    // from the inputs; naming them is the resolution's
+    // ([`report_reference_shortfall`]), which a kept env never reaches here.
+    build_env(&EnvInputs::of(refs), cache, packages, observer)
+}
+
+/// What the standard-error lines last said about one env's references
+/// ([`report_reference_shortfall`]): the references graded
+/// [`ReferenceOutcome::Unread`], with why, and those graded
+/// [`ReferenceOutcome::NotBuilt`], each in resolution order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ReportedShortfall {
+    unread: Vec<(PathBuf, &'static str)>,
+    not_built: Vec<PathBuf>,
+}
+
+/// Name on standard error, in every build (`log_warn!`), each reference of
+/// `project` that `refs` resolved as unread or as unbuilt, where `reported`
+/// (what the lines last said of the same env) did not already say exactly
+/// that, and return what they say now. Either leaves the env's identity set
+/// incomplete, and the user is pointed at these lines
+/// ([`crate::handlers::definition_availability`]). Called on every resolution
+/// that reaches the references, whether the env it resolves for is built or
+/// kept, so a reference replaced by another the env cannot tell apart (a C#
+/// project for another, with the sidecar off) is named; and only on a change,
+/// so an unchanged one is named once, not on every request or edit.
+fn report_reference_shortfall(
+    project: &Path,
+    refs: &ReferenceSet,
+    reported: Option<&ReportedShortfall>,
+) -> ReportedShortfall {
+    let now = ReportedShortfall {
+        unread: refs
+            .unread()
+            .map(|(path, why)| (path.to_path_buf(), why))
+            .collect(),
+        not_built: refs.not_built().map(Path::to_path_buf).collect(),
+    };
+    let before = reported.cloned().unwrap_or_default();
+    if !now.unread.is_empty() && now.unread != before.unread {
+        let unread: Vec<(&Path, &str)> = now
+            .unread
+            .iter()
+            .map(|(path, why)| (path.as_path(), *why))
+            .collect();
+        crate::log_warn!(
+            "project references could not be read; the env's identity set is incomplete",
+            project = project.display(),
+            references = format_args!("{unread:?}"),
         );
     }
     // An unbuilt reference's types are as unknown as an unread one's, so it
@@ -3425,18 +3484,17 @@ fn build_assembly_env(
     // which project to build, and where its output was looked for: only the
     // standard layout ([`locate_fsharp_output_dll`]), so a project whose
     // output is redirected reads as unbuilt even once it is built.
-    let not_built: Vec<&Path> = refs.not_built().collect();
-    if !not_built.is_empty() {
+    if !now.not_built.is_empty() && now.not_built != before.not_built {
         crate::log_warn!(
             "project references have no built output in bin/<configuration>/<target framework>/ beside each project; \
              the env's identity set is incomplete until they are built. \
              A project that writes its output anywhere else (for example through OutDir, OutputPath, BaseOutputPath, \
              a RuntimeIdentifier folder, or the artifacts layout) is not found there even once built",
             project = project.display(),
-            references = format_args!("{not_built:?}"),
+            references = format_args!("{:?}", now.not_built),
         );
     }
-    build_env(&EnvInputs::of(refs), cache, packages, observer)
+    now
 }
 
 /// Why an assembly env's identity set is incomplete
@@ -5019,10 +5077,10 @@ fn build_env_through<'a>(
     // already logged where it was decided, and what matters here is the fact
     // about the *env* those causes add up to.
     if !identity_unknown.is_empty() {
-        tracing::warn!(
-            dlls = ?identity_unknown,
+        crate::log_warn!(
             "referenced assemblies whose identity and types are unknown; \
-             the env's identity set is incomplete"
+             the env's identity set is incomplete",
+            dlls = format_args!("{identity_unknown:?}"),
         );
     }
     let identities_incomplete = !identity_unknown.is_empty();
@@ -5274,7 +5332,11 @@ fn project_read(
 /// The DLL at `path`, read whole through `observer`, which records the read.
 fn read_dll(path: &Path, observer: &Observer) -> Result<msbuild_observed::WholeRead, SkipCause> {
     msbuild_observed::read_stamped_whole(observer, path).map_err(|err| {
-        tracing::warn!(dll = %path.display(), error = %err, "failed to read DLL; skipping");
+        crate::log_warn!(
+            "failed to read DLL; skipping",
+            dll = path.display(),
+            error = err
+        );
         SkipCause::UnknownIdentity
     })
 }
@@ -5298,7 +5360,11 @@ fn project_dll(path: &Path, bytes: &[u8]) -> Result<ReferencedAssemblyProjection
             Err(SkipCause::NotAManagedAssembly)
         }
         Err(err) => {
-            tracing::warn!(dll = %path.display(), error = %err, "failed to parse DLL; skipping");
+            crate::log_warn!(
+                "failed to parse DLL; skipping",
+                dll = path.display(),
+                error = err
+            );
             Err(SkipCause::UnknownIdentity)
         }
     }
@@ -5438,7 +5504,11 @@ fn enumerate_view_catching<V: EcmaView>(
             })
         }
         Err(err) => {
-            tracing::warn!(dll = %path.display(), error = %err, "failed to enumerate DLL types; skipping");
+            crate::log_warn!(
+                "failed to enumerate DLL types; skipping",
+                dll = path.display(),
+                error = err,
+            );
             None
         }
     }
@@ -5453,7 +5523,11 @@ fn catch_reader_panic<T>(path: &Path, stage: &str, op: impl FnOnce() -> T) -> Op
     match catch_unwind(AssertUnwindSafe(op)) {
         Ok(value) => Some(value),
         Err(_) => {
-            tracing::warn!(dll = %path.display(), stage, "assembly reader panicked; skipping DLL");
+            crate::log_warn!(
+                "assembly reader panicked; the stage's answer is lost",
+                dll = path.display(),
+                stage = stage,
+            );
             None
         }
     }
@@ -10169,6 +10243,268 @@ mod tests {
             env.identities_incomplete(),
             "a DLL we could not read could be any assembly, including a referenced CCU"
         );
+    }
+
+    /// The variable that hands [`unread_reference_log_child`] its case: `dll`,
+    /// `project` or `session`, a space, and a path.
+    #[cfg(not(feature = "otel"))]
+    const UNREAD_LOG_CASE: &str = "BORZOI_UNREAD_LOG_CASE";
+
+    /// The marker [`unread_reference_session`] writes on standard error
+    /// before each step, so the parent can count each step's lines.
+    #[cfg(not(feature = "otel"))]
+    const STEP_MARKER: &str = "[unread-reference-step] ";
+
+    /// A session over one project whose references are a C# project (unread,
+    /// the sidecar being off) and an F# library with no built output, in the
+    /// directory `root`: each step writes [`STEP_MARKER`] and its name on
+    /// standard error, then runs one generation that serves the project's env
+    /// (`fold` false) or a fold of its file (`fold` true), whose cached fold
+    /// confirms its env through [`SemanticState::env_still_served`].
+    #[cfg(not(feature = "otel"))]
+    fn unread_reference_session(root: &Path, fold: bool) {
+        let project = root.join("App.fsproj");
+        let refs = |csharp: &str, comment: &str| {
+            fsproj_with_refs(&[csharp, "MiniLibFs/MiniLibFs.fsproj"]).replace(
+                "<ItemGroup>",
+                &format!("<ItemGroup>{comment}<Compile Include=\"App.fs\" />"),
+            )
+        };
+        write(&root.join("App.fs"), "module App\nlet x = 1\n");
+        write(&root.join("A/A.csproj"), "<Project />");
+        write(&root.join("B/B.csproj"), "<Project />");
+        write(&root.join("MiniLibFs/MiniLibFs.fsproj"), "<Project />");
+        write(&project, &refs("A/A.csproj", ""));
+        write_app_assets(root, true);
+        let dotnet = root.join("dotnet");
+        std::fs::create_dir_all(&dotnet).unwrap();
+        let mut ws = Workspace::with_env(crate::sdk_discovery::SdkDiscoveryEnv {
+            dotnet_root: Some(root.join("no-dotnet")),
+            ..crate::sdk_discovery::SdkDiscoveryEnv::default()
+        });
+        let mut sema = SemanticState::new();
+        let mut at = 0;
+        let mut step = |name: &str, ws: &mut Workspace, sema: &mut SemanticState| {
+            eprintln!("{STEP_MARKER}{name}");
+            // Old enough that no stamp is racy.
+            ws.begin_generation(crate::vfs::Nanos(i128::MAX / 2 + at));
+            at += 1;
+            sema.begin_generation();
+            if fold {
+                assert!(
+                    sema.resolved_project_for(&project, ws, &Vfs::new())
+                        .is_some()
+                );
+            } else {
+                sema.assembly_env_for_project(
+                    &project,
+                    Some(&dotnet),
+                    &ServedTfm::NoneDeclared,
+                    ws,
+                );
+            }
+            let counts = sema.end_generation();
+            ws.end_generation();
+            counts
+        };
+        step("built", &mut ws, &mut sema);
+        step("steady", &mut ws, &mut sema);
+        write(&project, &refs("A/A.csproj", "<!-- unrelated -->"));
+        step("unrelated edit", &mut ws, &mut sema);
+        write(&project, &refs("B/B.csproj", "<!-- unrelated -->"));
+        let swapped = step("swapped", &mut ws, &mut sema);
+        assert_eq!(
+            (swapped.envs_built, swapped.envs_resolved_again),
+            (0, 1),
+            "precondition: the env is kept across the swap, as it cannot tell A from B"
+        );
+        write(&project, &refs("A/A.csproj", "<!-- unrelated -->"));
+        step("swapped back", &mut ws, &mut sema);
+        let dll = root.join("MiniLibFs/bin/Release/net10.0/MiniLibFs.dll");
+        write(&dll, "");
+        std::fs::write(&dll, minilibfs_dll_bytes()).unwrap();
+        let built = step("library built", &mut ws, &mut sema);
+        assert_eq!(
+            built.envs_built, 1,
+            "precondition: the library's output is folded"
+        );
+    }
+
+    /// Child entry for [`a_default_build_names_each_unread_reference_on_standard_error`]
+    /// and [`each_unread_reference_is_named_once_per_change`]: build an env from
+    /// the one reference the parent names, which cannot be read, or run
+    /// [`unread_reference_session`] in the directory it names.
+    #[cfg(not(feature = "otel"))]
+    #[test]
+    #[ignore = "child-process entry for the tests of what a default build names on standard error"]
+    fn unread_reference_log_child() {
+        let Some(case) = borzoi_oracle_harness::stack_probe::requested_case(UNREAD_LOG_CASE) else {
+            return;
+        };
+        let (kind, path) = case.split_once(' ').expect("a kind and a path");
+        match kind {
+            "dll" => {
+                let (env, _) = build_env_from_dll_paths(
+                    [Path::new(path)].into_iter(),
+                    DllCache::Unused,
+                    &Unobserved::Harness.dated_observer(),
+                );
+                assert!(
+                    env.identities_incomplete(),
+                    "the case leaves the env's identity set incomplete"
+                );
+            }
+            "project" => {
+                let refs = ReferenceSet {
+                    dlls: Vec::new(),
+                    edges: vec![ReferenceEdge {
+                        project: PathBuf::from(path),
+                        outcome: ReferenceOutcome::Unread {
+                            why: "no producer TFM known",
+                            transient: false,
+                        },
+                    }],
+                    retryable: false,
+                    unrecorded: Vec::new(),
+                    package_folders: Vec::new(),
+                    declined: None,
+                };
+                let reported =
+                    report_reference_shortfall(Path::new("Consumer.fsproj"), &refs, None);
+                assert_eq!(reported.unread.len(), 1);
+            }
+            "session" => unread_reference_session(Path::new(path), false),
+            "fold-session" => unread_reference_session(Path::new(path), true),
+            other => panic!("unknown case kind {other}"),
+        }
+    }
+
+    /// Run [`unread_reference_log_child`] on `case` in a child copy of this
+    /// binary (libtest captures a test's own standard error), and return the
+    /// child's standard error.
+    #[cfg(not(feature = "otel"))]
+    fn unread_reference_log_child_stderr(case: &str) -> String {
+        let mut cmd =
+            std::process::Command::new(std::env::current_exe().expect("this test binary"));
+        cmd.args([
+            "--exact",
+            "semantic::tests::unread_reference_log_child",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(UNREAD_LOG_CASE, case);
+        let out = borzoi_spawn::BoundedCommand::new(cmd)
+            .timeout(std::time::Duration::from_secs(900))
+            .run()
+            .expect("the child runs");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "the case {case} ran ({}):\n{stdout}\n{stderr}",
+            out.status
+        );
+        stderr
+    }
+
+    /// In a default build (no `otel` subscriber), whatever leaves an env's
+    /// identity set incomplete for want of a read is named on standard error,
+    /// as the [`UnavailableReason::IncompleteAssemblies`] hover promises: a
+    /// referenced DLL whose identity is unknown, and a project reference
+    /// graded `Unread`.
+    ///
+    /// [`UnavailableReason::IncompleteAssemblies`]: crate::handlers::definition_availability::UnavailableReason::IncompleteAssemblies
+    #[cfg(not(feature = "otel"))]
+    #[test]
+    fn a_default_build_names_each_unread_reference_on_standard_error() {
+        let tmp = TempDir::new().unwrap();
+        let unreadable = tmp.path().join("unreadable.dll");
+        std::fs::write(&unreadable, b"MZ but nothing else").unwrap();
+        let project = tmp.path().join("Unread").join("Unread.csproj");
+        for (kind, path) in [("dll", &unreadable), ("project", &project)] {
+            let path = path.to_str().expect("a UTF-8 temporary path");
+            let stderr = unread_reference_log_child_stderr(&format!("{kind} {path}"));
+            assert!(
+                stderr.lines().any(|line| line.starts_with("borzoi: ")
+                    && line.contains("the env's identity set is incomplete")
+                    && line.contains(path)),
+                "the {kind} case names {path} on standard error, in the line about the env:\n{stderr}"
+            );
+        }
+    }
+
+    /// Over a session, each reference that goes unread or unbuilt is named on
+    /// standard error once per change, whether the env is built or kept: a
+    /// C# reference replaced by another the env cannot tell apart (the
+    /// sidecar is off, so both are unread and the env is kept) is named, the
+    /// first one again when it returns, and nothing is named again on a
+    /// steady request, on an edit that leaves the references as they were, or
+    /// once the unbuilt library is built.
+    ///
+    /// Run twice: a request for the env (`session`), and a fold whose cached
+    /// env is confirmed on the fold's own path (`fold-session`).
+    #[cfg(not(feature = "otel"))]
+    #[test]
+    fn each_unread_reference_is_named_once_per_change() {
+        for mode in ["session", "fold-session"] {
+            each_unread_reference_is_named_once_per_change_in(mode);
+        }
+    }
+
+    #[cfg(not(feature = "otel"))]
+    fn each_unread_reference_is_named_once_per_change_in(mode: &str) {
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let stderr = unread_reference_log_child_stderr(&format!(
+            "{mode} {}",
+            root.to_str().expect("a UTF-8 temporary path")
+        ));
+        let mut steps: Vec<(&str, Vec<&str>)> = Vec::new();
+        for line in stderr.lines() {
+            if let Some(name) = line.strip_prefix(STEP_MARKER) {
+                steps.push((name, Vec::new()));
+            } else if line.starts_with("borzoi: project references")
+                && let Some((_, lines)) = steps.last_mut()
+            {
+                lines.push(line);
+            }
+        }
+        let unread = |csharp: &str, line: &str| {
+            line.contains("could not be read")
+                && line.contains(&format!("{csharp}.csproj"))
+                && !line.contains(if csharp == "A" {
+                    "B.csproj"
+                } else {
+                    "A.csproj"
+                })
+        };
+        let unbuilt =
+            |line: &str| line.contains("no built output") && line.contains("MiniLibFs.fsproj");
+        let named: Vec<(&str, usize)> = steps
+            .iter()
+            .map(|(name, lines)| (*name, lines.len()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("built", 2),
+                ("steady", 0),
+                ("unrelated edit", 0),
+                ("swapped", 1),
+                ("swapped back", 1),
+                ("library built", 0),
+            ],
+            "{mode}: the lines each step wrote:\n{stderr}"
+        );
+        let lines = |name: &str| &steps.iter().find(|(n, _)| *n == name).unwrap().1;
+        assert!(
+            lines("built").iter().any(|l| unread("A", l))
+                && lines("built").iter().any(|l| unbuilt(l)),
+            "{stderr}"
+        );
+        assert!(unread("B", lines("swapped")[0]), "{stderr}");
+        assert!(unread("A", lines("swapped back")[0]), "{stderr}");
     }
 
     // ---- resolved_project_for ----
