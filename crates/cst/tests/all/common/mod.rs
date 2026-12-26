@@ -375,6 +375,67 @@ pub fn fcs_tokens_parser_stream_batch_at(source: &Path, lang_text: &str) -> Stri
         .request_line(&format!("{}\t{lang_text}", source.display()))
 }
 
+/// One terminal FCS's parser reads: its name in the parser tables
+/// (FsYacc's `token_to_string`), its tag (`tagOfToken`, its index in
+/// `parser::fsyacc::tables::TERMINALS`), and the bytes of the source it spans.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FcsTerminal {
+    pub name: String,
+    pub tag: usize,
+    pub span: std::ops::Range<usize>,
+}
+
+/// The terminals FCS's parser reads for the file at `path`, whose text is
+/// `source`, at `<LangVersion>` `lang_text`: what FCS's own lex filter returns
+/// to its parser, `*_COMING_SOON` copies included, ending with `EOF`. The
+/// shared parser-stream pool's terminals request.
+///
+/// `fcs-dump` defines the conditional-compilation symbols that `ast-batch`
+/// reads a file of `path`'s name under, so the two are about one program: a
+/// source copied to a temporary file keeps its extension.
+///
+/// Panics where [`Oracle::for_lang_text`] grades `lang_text` by the legacy
+/// compiler: the terminals, like the tables that read them, are the current
+/// compiler's, whose lex filter need not agree with the one `ast-batch` asks.
+pub fn fcs_terminals_at(path: &Path, source: &str, lang_text: &str) -> Vec<FcsTerminal> {
+    assert!(
+        matches!(Oracle::for_lang_text(lang_text), Oracle::Current),
+        "the terminals are the current compiler's, which does not grade {lang_text}"
+    );
+    let request = format!("{}\t{lang_text}\tterminals", path.display());
+    let json = parser_stream_pool(Oracle::Current).request_line(&request);
+    #[derive(Deserialize)]
+    struct Dump {
+        #[serde(rename = "Tokens")]
+        tokens: Vec<Token>,
+    }
+    #[derive(Deserialize)]
+    struct Token {
+        #[serde(rename = "Kind")]
+        kind: String,
+        #[serde(rename = "Tag")]
+        tag: usize,
+        #[serde(rename = "Range")]
+        range: FcsRange,
+    }
+    let dump: Dump = serde_json::from_str(&json).unwrap_or_else(|e| {
+        panic!(
+            "fcs-dump has no terminal stream for {}: {e}: {json}",
+            path.display()
+        )
+    });
+    let line_index = LineIndex::new(source);
+    dump.tokens
+        .into_iter()
+        .map(|t| FcsTerminal {
+            name: t.kind,
+            tag: t.tag,
+            span: line_index.offset(t.range.start.line, t.range.start.col)
+                ..line_index.offset(t.range.end.line, t.range.end.col),
+        })
+        .collect()
+}
+
 /// [`fcs_ast_batch`] at the `<LangVersion>` `lang_text`, which the request
 /// line carries after a tab. The oracle is the one that grades `lang_text`
 /// ([`Oracle::for_lang_text`]); a legacy record is returned in the current
