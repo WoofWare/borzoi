@@ -1460,10 +1460,15 @@ fn reference(
         exclude_assets: borzoi_msbuild::ItemMetadataValue::ABSENT,
         include_assets: borzoi_msbuild::ItemMetadataValue::ABSENT,
         private_assets: borzoi_msbuild::ItemMetadataValue::ABSENT,
+        output_item_type: borzoi_msbuild::ItemMetadataValue::ABSENT,
         unmodelled_reference_metadata: unmodelled,
         span: 0..0,
     }
 }
+
+/// The cause given for a reference to a project that is not F# whose own
+/// output alone the build references.
+const OUTPUT_ALONE: &str = "a project that is not F# whose own output alone the build references";
 
 /// A kept reference whose compile contribution turns on metadata the
 /// evaluator could not resolve leaves the env incomplete, and the user is
@@ -1533,6 +1538,100 @@ fn an_inexact_reference_is_reported_with_its_metadatum() {
     let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
     let causes = ds[0].causes().recorded();
     assert!(causes[0].contains("ReferenceOutputAssembly"), "{causes:?}");
+
+    // Known metadata the edges cannot express exactly names itself: a
+    // spelling the build and NuGet's restore read apart, an `OutputItemType`
+    // that may add the output, and an edge to a project that is not F#
+    // whose output alone the build references.
+    let padded = reference(borzoi_msbuild::ItemMetadataValue::known(" true "), false);
+    let mut output_item_type = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    output_item_type.output_item_type = borzoi_msbuild::ItemMetadataValue::known("Reference");
+    let mut csharp_blocked = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    csharp_blocked.include = PathBuf::from("/w/Lib/Lib.csproj");
+    csharp_blocked.exclude_assets = borzoi_msbuild::ItemMetadataValue::known("compile");
+    let mut csharp_on = reference(borzoi_msbuild::ItemMetadataValue::known("on"), false);
+    csharp_on.include = PathBuf::from("/w/Lib/Lib.csproj");
+    let mut other_blocked = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    other_blocked.include = PathBuf::from("/w/Vb/Vb.vbproj");
+    other_blocked.exclude_assets = borzoi_msbuild::ItemMetadataValue::known("compile");
+    // An `OutputItemType` can add only the output, so beside a blocked edge
+    // the output alone is still what the build references.
+    let mut other_blocked_content = other_blocked.clone();
+    other_blocked_content.output_item_type = borzoi_msbuild::ItemMetadataValue::known("Content");
+    for (item, phrase) in [
+        (other_blocked_content, "borzoi reads no project of its kind"),
+        (padded, "ReferenceOutputAssembly=\" true \""),
+        (output_item_type, "OutputItemType=\"Reference\""),
+        (
+            csharp_blocked,
+            "borzoi reads a C# project only with its references",
+        ),
+        (
+            csharp_on,
+            "borzoi reads a C# project only with its references",
+        ),
+        (other_blocked, "borzoi reads no project of its kind"),
+    ] {
+        let items = vec![item];
+        let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
+        assert_eq!(ds.len(), 1, "{ds:?}");
+        let causes = ds[0].causes().recorded();
+        assert!(causes[0].contains(phrase), "{phrase}: {causes:?}");
+        assert!(!causes[0].contains("could not resolve"), "{causes:?}");
+        assert!(!causes[0].contains("asset"), "{causes:?}");
+        if phrase.starts_with("borzoi reads") {
+            assert!(causes[0].contains(OUTPUT_ALONE), "{causes:?}");
+        }
+    }
+
+    // The output alone is not named for an F# target, whose edge can hold
+    // it, nor where the same reference to an F# project is not the output
+    // alone.
+    let mut fsharp_blocked_content = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    fsharp_blocked_content.exclude_assets = borzoi_msbuild::ItemMetadataValue::known("compile");
+    fsharp_blocked_content.output_item_type = borzoi_msbuild::ItemMetadataValue::known("Content");
+    let mut csharp_output_item_type = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    csharp_output_item_type.include = PathBuf::from("/w/Lib/Lib.csproj");
+    csharp_output_item_type.output_item_type =
+        borzoi_msbuild::ItemMetadataValue::known("Reference");
+    for item in [fsharp_blocked_content, csharp_output_item_type] {
+        let items = vec![item];
+        let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
+        assert_eq!(ds.len(), 1, "{ds:?}");
+        let causes = ds[0].causes().recorded();
+        assert!(!causes[0].contains(OUTPUT_ALONE), "{causes:?}");
+        assert!(causes[0].contains("OutputItemType"), "{causes:?}");
+    }
+
+    // The output alone is named only where every world the metadata leaves
+    // open references exactly the output: an unknown `IncludeAssets` leaves
+    // open the output with everything that flows through it.
+    let mut csharp_unknown_include = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    csharp_unknown_include.include = PathBuf::from("/w/Lib/Lib.csproj");
+    csharp_unknown_include.include_assets = borzoi_msbuild::ItemMetadataValue::Unknown;
+    let items = vec![csharp_unknown_include];
+    let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
+    let causes = ds[0].causes().recorded();
+    assert!(causes[0].contains("IncludeAssets"), "{causes:?}");
+    assert!(!causes[0].contains(OUTPUT_ALONE), "{causes:?}");
+
+    // A known metadatum is named only where it is why the reference is
+    // inexact: an `OutputItemType` makes this one so, and neither its
+    // `ReferenceOutputAssembly` nor an entry edge's unread `PrivateAssets`
+    // is the cause.
+    let mut only_output_item_type =
+        reference(borzoi_msbuild::ItemMetadataValue::known("true"), false);
+    only_output_item_type.output_item_type = borzoi_msbuild::ItemMetadataValue::known("Content");
+    only_output_item_type.private_assets = borzoi_msbuild::ItemMetadataValue::known("\u{0130}");
+    let items = vec![only_output_item_type];
+    let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
+    let causes = ds[0].causes().recorded();
+    assert!(
+        causes[0].contains("OutputItemType=\"Content\""),
+        "{causes:?}"
+    );
+    assert!(!causes[0].contains("PrivateAssets"), "{causes:?}");
+    assert!(!causes[0].contains("ReferenceOutputAssembly"), "{causes:?}");
 
     for known in ["true", "false"] {
         let items = vec![reference(
@@ -1684,4 +1783,123 @@ fn served_verdicts_decide_as_the_flags_did() {
         }
     }
     assert_eq!(points, 2 * 3 * 3, "every point of the closed input");
+}
+
+/// The entry's `DisableTransitiveProjectReferences` decides what reaches it
+/// through its own references, so its reading is part of each reference's
+/// verdict: disabled, an F# reference is its output alone, exactly, and a C#
+/// one is a project whose output alone the build references; a value that is
+/// no MSBuild boolean names itself. An asset list holding an escape NuGet's
+/// restore decodes again names that too.
+#[test]
+fn the_entrys_transitive_policy_and_escaped_asset_lists_are_reported() {
+    let project = |property: &str| {
+        borzoi_msbuild::parse_fsproj(
+            &borzoi_msbuild::ProjectFile::buffer(
+                Path::new("/w/Demo.fsproj"),
+                format!(
+                    "<Project><PropertyGroup>\
+                     <DisableTransitiveProjectReferences>{property}</DisableTransitiveProjectReferences>\
+                     </PropertyGroup><ItemGroup><Compile Include=\"A.fs\" /></ItemGroup></Project>"
+                ),
+            )
+            .expect("a project path spelt as its full path"),
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .expect("the project parses")
+    };
+    fn served(items: &[ResolvedItem]) -> Served<'_> {
+        Served {
+            references: certain(items),
+            ..Served::default()
+        }
+    }
+    let fsharp = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    let mut csharp = fsharp.clone();
+    csharp.include = PathBuf::from("/w/Lib/Lib.csproj");
+    let causes = |parsed: &ParsedProject, item: &ResolvedItem| {
+        let items = vec![item.clone()];
+        deferrals(evaluated_as(parsed, served(&items)), FoldOutcome::Unknown)
+            .iter()
+            .flat_map(|d| d.causes().recorded().to_vec())
+            .collect::<Vec<_>>()
+    };
+
+    for disabled in ["true", "on"] {
+        let parsed = project(disabled);
+        assert_eq!(causes(&parsed, &fsharp), Vec::<String>::new(), "{disabled}");
+        let reported = causes(&parsed, &csharp);
+        assert!(
+            reported.len() == 1 && reported[0].contains(OUTPUT_ALONE),
+            "{disabled}: {reported:?}"
+        );
+        assert!(
+            !reported[0].contains("DisableTransitiveProjectReferences"),
+            "{reported:?}"
+        );
+    }
+    for included in ["false", ""] {
+        let parsed = project(included);
+        assert_eq!(causes(&parsed, &fsharp), Vec::<String>::new(), "{included}");
+        assert_eq!(causes(&parsed, &csharp), Vec::<String>::new(), "{included}");
+    }
+    let parsed = project("maybe");
+    for item in [&fsharp, &csharp] {
+        let reported = causes(&parsed, item);
+        assert!(
+            reported.len() == 1
+                && reported[0].contains(
+                    "the project's DisableTransitiveProjectReferences, which borzoi cannot read"
+                ),
+            "{reported:?}"
+        );
+    }
+    // A reference through which nothing flows whatever the policy is no
+    // cause for it.
+    let mut blocked = fsharp.clone();
+    blocked.exclude_assets = borzoi_msbuild::ItemMetadataValue::known("compile");
+    assert_eq!(causes(&parsed, &blocked), Vec::<String>::new());
+
+    let parsed = project("false");
+    let mut escaped = fsharp.clone();
+    escaped.exclude_assets = borzoi_msbuild::ItemMetadataValue::known("co%6dpile");
+    let reported = causes(&parsed, &escaped);
+    assert!(
+        reported.len() == 1
+            && reported[0].contains("ExcludeAssets: an escape NuGet's restore decodes again"),
+        "{reported:?}"
+    );
+}
+
+/// A project referenced twice, not both times plainly, is reported: the build
+/// reads one of the references in the other's place, by a rule borzoi does
+/// not model. The two references name one project, so they are one cause.
+/// Two plain references say nothing.
+#[test]
+fn a_flagged_duplicate_reference_is_reported() {
+    fn served(items: &[ResolvedItem]) -> Served<'_> {
+        Served {
+            references: certain(items),
+            ..Served::default()
+        }
+    }
+    let parsed = certain_project();
+    let plain = reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false);
+    let mut flagged = plain.clone();
+    flagged.include_assets = borzoi_msbuild::ItemMetadataValue::known("none");
+    let items = vec![flagged, plain.clone()];
+    let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    let causes = ds[0].causes().recorded();
+    assert_eq!(causes.len(), 1, "{causes:?}");
+    for cause in causes {
+        assert!(
+            cause.contains("another <ProjectReference> to the same project"),
+            "{causes:?}"
+        );
+        assert!(!cause.contains("could not resolve"), "{causes:?}");
+    }
+    let items = vec![plain.clone(), plain];
+    assert!(deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown).is_empty());
 }

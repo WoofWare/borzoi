@@ -3024,6 +3024,7 @@ impl Workspace {
             GraphWalkPurpose::DeclaredStructure,
             observer,
         )
+        .0
     }
 
     /// [`Workspace::project_graph`] with each node's evaluation seeded by the
@@ -3062,6 +3063,7 @@ impl Workspace {
             GraphWalkPurpose::CompileClosure,
             observer,
         )
+        .0
     }
 
     fn project_graph_impl(
@@ -3070,7 +3072,7 @@ impl Workspace {
         producer_tfms: &BTreeMap<PathBuf, String>,
         purpose: GraphWalkPurpose,
         observer: &DatedObserver,
-    ) -> ProjectGraph {
+    ) -> (ProjectGraph, BTreeMap<PathBuf, Option<EdgeKind>>) {
         // The entry is resolved exactly once, with its own path: the builder
         // never re-resolves a visited node, and every non-entry resolve comes
         // through an already-normalised edge target. Compare normalised so an
@@ -3091,7 +3093,12 @@ impl Workspace {
                 observer.absorb((cached.reads.reads().clone(), ReadCounts::default()));
             })
             .map(|cached| cached.evaluated.as_ref());
-        build_graph(entry, |path| {
+        let facts: RefCell<HashMap<PathBuf, Vec<ReferenceFact>>> = RefCell::new(HashMap::new());
+        let mut resolved: HashMap<PathBuf, NodeResult> = HashMap::new();
+        let mut resolve = |path: &Path| {
+            if let Some(known) = resolved.get(path) {
+                return known.clone();
+            }
             // The map's keys are canonicalised; graph paths are only
             // lexically normalised. A path that fails to canonicalise (not
             // on disk) can't be in the map — fall through to no seed.
@@ -3099,22 +3106,92 @@ impl Workspace {
                 .ok()
                 .and_then(|canon| producer_tfms.get(&canon))
                 .map(String::as_str);
-            let is_entry = lexically_normalize(path) == entry_key;
-            resolve_node_uncached(
+            let key = lexically_normalize(path);
+            let is_entry = key == entry_key;
+            let node_facts = RefCell::new(Vec::new());
+            let result = resolve_node_uncached(
                 path,
                 NodeContext {
                     env: &self.env,
                     extra_build_properties: &self.extra_build_properties,
                     evaluated: &self.evaluated,
                     documents: &self.documents,
+                    facts: &node_facts,
                 },
                 seed_tfm,
                 purpose,
                 is_entry,
                 confirmed_entry.filter(|_| is_entry && path == entry),
                 observer,
-            )
-        })
+            );
+            facts
+                .borrow_mut()
+                .entry(key)
+                .or_default()
+                .extend(node_facts.into_inner());
+            resolved.insert(path.to_path_buf(), result.clone());
+            result
+        };
+        let graph = build_graph(entry, &mut resolve);
+        if purpose != GraphWalkPurpose::CompileClosure {
+            return (graph, BTreeMap::new());
+        }
+        let contested = contested_targets(&graph, &entry_key, &facts.borrow());
+        if contested.is_empty() {
+            return (graph, contested);
+        }
+        // Walked again with each contested target cut to what every
+        // reference to it allows: the entry's edge to it met with that, and
+        // no other node's edge to it followed. The walk is over the same
+        // nodes' answers, so nothing is evaluated again.
+        let graph = build_graph(entry, |path| {
+            let mut result = resolve(path);
+            if let NodeResult::Resolved {
+                edges,
+                references_incomplete,
+                ..
+            } = &mut result
+            {
+                if lexically_normalize(path) == entry_key {
+                    edges.retain_mut(|edge| match contested.get(&edge.target) {
+                        None => true,
+                        Some(allowed) => match meet(Some(edge.kind), *allowed) {
+                            Some(kind) => {
+                                edge.kind = kind;
+                                true
+                            }
+                            None => false,
+                        },
+                    });
+                    *references_incomplete = true;
+                } else {
+                    edges.retain(|edge| !contested.contains_key(&edge.target));
+                }
+            }
+            result
+        });
+        (graph, contested)
+    }
+
+    /// The targets the compile closure of `entry` cut to what every
+    /// reference to them allows (`contested_targets`), for the tests that
+    /// grade each target against a real build.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn contested_compile_targets(
+        &self,
+        entry: &Path,
+        producer_tfms: &BTreeMap<PathBuf, String>,
+        observer: &DatedObserver,
+    ) -> Vec<PathBuf> {
+        self.project_graph_impl(
+            entry,
+            producer_tfms,
+            GraphWalkPurpose::CompileClosure,
+            observer,
+        )
+        .1
+        .into_keys()
+        .collect()
     }
 }
 
@@ -3127,6 +3204,9 @@ struct NodeContext<'a> {
     extra_build_properties: &'a HashMap<String, String>,
     evaluated: &'a Cell<u64>,
     documents: &'a RefCell<ImportDocuments>,
+    /// Where the node reports what each of its references is on its own
+    /// ([`ReferenceFact`]).
+    facts: &'a RefCell<Vec<ReferenceFact>>,
 }
 
 /// What a graph walk is *for* — the two consumers need different edge
@@ -3318,6 +3398,7 @@ fn resolve_node_uncached(
         extra_build_properties,
         evaluated,
         documents,
+        facts,
     } = context;
     if !msbuild_observed::exists(observer.observer(), path) {
         return NodeResult::NotFound;
@@ -3349,6 +3430,17 @@ fn resolve_node_uncached(
     };
     let Some(outer) = outer else {
         return NodeResult::resolved(Vec::new());
+    };
+    // Every evaluation whose edges the node reports also reports what each of
+    // its references is on its own, for the walk's rule over references
+    // that share a target ([`contested_targets`]).
+    let edges_of = |evaluated: &EvaluatedProject, purpose, is_entry| {
+        if purpose == GraphWalkPurpose::CompileClosure {
+            facts
+                .borrow_mut()
+                .extend(reference_facts(evaluated, is_entry));
+        }
+        edges_of(evaluated, purpose, is_entry)
     };
     let outer_edges = edges_of(outer, purpose, is_entry);
     let outer_suppressed = references_suppressed(outer);
@@ -3535,9 +3627,9 @@ fn resolve_node_uncached(
             kinds
                 .entry(target)
                 .and_modify(|k| {
-                    // Two references to one target within a branch:
-                    // the transparent one wins (its flow happens
-                    // regardless of the other's exclusion).
+                    // Two edges to one target within a branch are two
+                    // plain references (`edges_of` merges any others
+                    // into one edge), each `Full`.
                     if kind == EdgeKind::Full {
                         *k = EdgeKind::Full;
                     }
@@ -3681,167 +3773,432 @@ fn edges_of(evaluated: &EvaluatedProject, purpose: GraphWalkPurpose, is_entry: b
     let Some(items) = evaluated.evaluation().kept_references() else {
         return Vec::new();
     };
-    items
-        .iter()
-        .filter_map(|item| {
-            let kind = match purpose {
-                GraphWalkPurpose::DeclaredStructure => EdgeKind::Full,
-                GraphWalkPurpose::CompileClosure => compile_edge_kind(item, is_entry).edge?,
-            };
-            Some(Edge {
+    let owner = evaluated.evaluation().edge_owner(is_entry);
+    if purpose == GraphWalkPurpose::DeclaredStructure {
+        return items
+            .iter()
+            .map(|item| Edge {
                 target: lexically_normalize(&item.include),
                 span: item.span.clone(),
-                kind,
+                kind: EdgeKind::Full,
+            })
+            .collect();
+    }
+    // A target this project references more than once, not every time
+    // plainly, is followed as far as every one of those references allows,
+    // once, where the first of them stands.
+    let shared = contested_duplicates(items);
+    let mut kinds: Vec<(PathBuf, std::ops::Range<usize>, Option<EdgeKind>)> = Vec::new();
+    for item in items {
+        let target = lexically_normalize(&item.include);
+        let kind = compile_edge_kind(item, owner).edge;
+        match kinds
+            .iter_mut()
+            .find(|(t, _, _)| shared.contains(&target) && *t == target)
+        {
+            Some((_, _, met)) => *met = meet(*met, kind),
+            None => kinds.push((target, item.span.clone(), kind)),
+        }
+    }
+    kinds
+        .into_iter()
+        .filter_map(|(target, span, kind)| {
+            Some(Edge {
+                target,
+                span,
+                kind: kind?,
             })
         })
         .collect()
 }
 
-/// What a `<ProjectReference>` contributes to the consumer's **compile**
-/// closure, or `None` if nothing. MSBuild ground truth (dotnet 10 probes,
-/// 2026-07, A→D→E fixtures):
-///
-/// - A `ReferenceOutputAssembly` that does not compare `true` is a
-///   build-order-only dependency: nothing lands in `ReferencePath`, not even
-///   transitively → `None`. "Compares true" is the common targets'
-///   `'%(ReferenceOutputAssembly)'=='true'` after an empty value defaults to
-///   `true` — MSBuild `==`, i.e. the boolean vocabulary, untrimmed (probed,
-///   dotnet 10.0.301, 2026-07-10: `on`/`yes`/`!false`/`TRUE` keep the DLL on
-///   `ReferencePath`; `false`/`no`/`off`/`0`/`1`/`" true "`/`" false "`
-///   remove it — see [`borzoi_msbuild::msbuild_boolean`]).
-/// - Otherwise the compile assets flow through the edge iff `compile` is in
-///   `IncludeAssets ∖ ExcludeAssets ∖ PrivateAssets` — where `IncludeAssets`
-///   defaults to everything, and `PrivateAssets` (default
-///   `contentfiles;analyzers;build`, which doesn't cover compile) only
-///   applies on **non-entry** edges: it governs the flow to the *owner's*
-///   consumers, and the entry has none in this walk. Flow →
-///   [`EdgeKind::Full`].
-/// - When compile does not flow but the edge is the **entry's own**, the
-///   target's output still lands in `ReferencePath` — the build adds direct
-///   `<ProjectReference>` outputs itself; the asset filters shape only what
-///   flows *through* the reference (probed for `ExcludeAssets="compile"`,
-///   `IncludeAssets="runtime"`, and even `IncludeAssets="none"`) →
-///   [`EdgeKind::OutputOnly`].
-/// - On a **non-entry** edge, stopped flow is fully opaque to the entry: the
-///   target's own output does not flow up either (the probe: A→D normal,
-///   D→E excluded leaves A referencing only D; likewise
-///   `PrivateAssets="all"`) → `None`.
-/// - Stopped flow on an entry edge to a **C#** target is also `None`: a
-///   `.csproj` boundary node's contract is "the sidecar expands its whole
-///   transitive subtree" (see `GraphRefTargets::csharp`), which would
-///   fabricate exactly the references the filter removes. Dropping
-///   under-resolves only the target's own DLL (D5: under-resolve, never
-///   wrong).
-///
-/// Metadata whose resolution is [`ItemMetadataValue::Unknown`] is read
-/// conservatively: an unknown `ReferenceOutputAssembly` may be `false` in the
-/// real build (nothing safe to fold — drop the edge), while unknown asset
-/// filters can only affect what flows *through* the edge, never the entry's
-/// direct output (probed for `none`/`runtime`/`compile` filters), so an
-/// entry edge degrades to [`EdgeKind::OutputOnly`] and a non-entry edge
-/// drops; either way the contribution is inexact
-/// ([`CompileContribution::exact`]), and the env built over it is marked
-/// incomplete. A `ReferenceOutputAssembly` known not to compare true decides
-/// the edge first, exactly, whatever else the reference carries.
-///
-/// Anything else — including known-absent metadata — is a normal
-/// [`EdgeKind::Full`] compile reference, matching MSBuild's `''!='false'`
-/// treatment. An **explicitly empty** asset filter (`IncludeAssets=""`, or
-/// an empty child clearing an earlier value) is the same as absent, not an
-/// empty allow-list: probed (dotnet 10, 2026-07-10) — A→Mid with
-/// `IncludeAssets=""` and Mid→Leaf still puts both Mid and Leaf on
-/// `ReferencePath`, identical to the unfiltered control — so collapsing
-/// unset/empty/cleared into [`ItemMetadataValue::Known`]`(None)` is exact
-/// (pinned live by `fsharp_empty_include_assets_matches_msbuild`).
-pub(crate) fn compile_edge_kind(item: &ResolvedItem, is_entry: bool) -> CompileContribution {
-    // `None` while unknowable.
-    let build_only = match &item.reference_output_assembly {
-        ItemMetadataValue::Unknown => None,
-        // Absent/empty: the common targets default it to `true` before the
-        // comparison below.
-        ItemMetadataValue::Known(None) => Some(false),
-        // The output lands on `ReferencePath` only under the common targets'
-        // `'%(ReferenceOutputAssembly)'=='true'` — an MSBuild `==`, decided
-        // through the boolean vocabulary (untrimmed, so `" true "` does NOT
-        // compare true; see [`borzoi_msbuild::msbuild_boolean`]).
-        ItemMetadataValue::Known(Some(v)) => Some(borzoi_msbuild::msbuild_boolean(v) != Some(true)),
+/// Whether a `<ProjectReference>` carries none of the metadata that decides
+/// what the build references through it: no `ReferenceOutputAssembly`, asset
+/// filter or `OutputItemType`, and no P2P metadata borzoi does not model.
+/// Where several references reach one project, NuGet's restore and the
+/// common targets each settle which of them counts by rules of their own
+/// (the first of a project's duplicates; a direct reference over a
+/// transitive one), which borzoi does not model: only references that are
+/// all plain read the same whichever counts.
+pub(crate) fn is_plain_reference(item: &ResolvedItem) -> bool {
+    !item.unmodelled_reference_metadata
+        && [
+            &item.reference_output_assembly,
+            &item.include_assets,
+            &item.exclude_assets,
+            &item.private_assets,
+            &item.output_item_type,
+        ]
+        .into_iter()
+        .all(|v| *v == ItemMetadataValue::ABSENT)
+}
+
+/// The targets, lexically normalised, that `items` reference more than once
+/// with some reference that is not plain ([`is_plain_reference`]). Probed
+/// (SDK 10.0.401): App referencing Lib first with `IncludeAssets="none"`,
+/// then with `IncludeAssets=";"`, references Lib and not Deep, and in the
+/// other order Deep too.
+pub(crate) fn contested_duplicates(items: &[ResolvedItem]) -> HashSet<PathBuf> {
+    let mut seen: HashMap<PathBuf, (usize, bool)> = HashMap::new();
+    for item in items {
+        let entry = seen
+            .entry(lexically_normalize(&item.include))
+            .or_insert((0, true));
+        entry.0 += 1;
+        entry.1 &= is_plain_reference(item);
+    }
+    seen.into_iter()
+        .filter(|(_, (count, plain))| *count > 1 && !plain)
+        .map(|(target, _)| target)
+        .collect()
+}
+
+/// The most both contributions follow: no edge below `OutputOnly` below
+/// `Full`, the target's own output being part of what a `Full` edge folds.
+pub(crate) fn meet(a: Option<EdgeKind>, b: Option<EdgeKind>) -> Option<EdgeKind> {
+    match (a, b) {
+        (None, _) | (_, None) => None,
+        (Some(EdgeKind::OutputOnly), _) | (_, Some(EdgeKind::OutputOnly)) => {
+            Some(EdgeKind::OutputOnly)
+        }
+        (Some(EdgeKind::Full), Some(EdgeKind::Full)) => Some(EdgeKind::Full),
+    }
+}
+
+/// What one `<ProjectReference>` of a node is on its own: its target, whether
+/// it is plain ([`is_plain_reference`]), and the edge [`compile_edge_kind`]
+/// gives it alone.
+#[derive(Debug, Clone)]
+struct ReferenceFact {
+    target: PathBuf,
+    plain: bool,
+    edge: Option<EdgeKind>,
+}
+
+/// The [`ReferenceFact`]s of every reference whose edge the evaluation's
+/// node reports (its kept list), read as an entry's or not.
+fn reference_facts(evaluated: &EvaluatedProject, is_entry: bool) -> Vec<ReferenceFact> {
+    let evaluation = evaluated.evaluation();
+    let owner = evaluation.edge_owner(is_entry);
+    evaluation
+        .kept_references()
+        .unwrap_or_default()
+        .iter()
+        .map(|item| ReferenceFact {
+            target: lexically_normalize(&item.include),
+            plain: is_plain_reference(item),
+            edge: compile_edge_kind(item, owner).edge,
+        })
+        .collect()
+}
+
+/// The targets the entry references directly and that a project the walk
+/// follows through (a non-entry F# node reached over `Full` edges) also
+/// references, where some of those references is not plain
+/// ([`is_plain_reference`]), each with what every one of them allows
+/// ([`meet`]). NuGet's restore takes such a target for the entry's direct
+/// dependency and adds no transitive reference to it (probed, SDK 10.0.401:
+/// App → Mid → Lib with `ReferenceOutputAssembly=" true "`, and App → Lib
+/// with `ReferenceOutputAssembly=" true " IncludeAssets="none"`, references
+/// Mid and not Lib), which no reading of one reference gives. A target the
+/// entry references more than once is settled in the entry's own edges
+/// ([`contested_duplicates`]).
+fn contested_targets(
+    graph: &ProjectGraph,
+    entry_key: &Path,
+    facts: &HashMap<PathBuf, Vec<ReferenceFact>>,
+) -> BTreeMap<PathBuf, Option<EdgeKind>> {
+    let Some(direct) = facts.get(entry_key) else {
+        return BTreeMap::new();
     };
-    // A build-only reference contributes nothing, whatever else it carries:
-    // the metadata below shapes what lands on `ReferencePath`, and nothing
-    // does.
-    if build_only == Some(true) {
-        return CompileContribution::exact(None);
+    // The non-entry F# nodes whose own references the walk follows.
+    let fsharp: HashMap<&Path, &crate::project_graph::ProjectNode> = graph
+        .nodes
+        .iter()
+        .filter(|n| n.kind == ProjectKind::FSharp)
+        .map(|n| (n.path.as_path(), n))
+        .collect();
+    let mut reached: HashSet<&Path> = HashSet::new();
+    let mut stack: Vec<&Path> = vec![entry_key];
+    while let Some(at) = stack.pop() {
+        let Some(node) = fsharp.get(at) else { continue };
+        for edge in &node.references {
+            if edge.kind == EdgeKind::Full
+                && edge.target != entry_key
+                && fsharp.contains_key(edge.target.as_path())
+                && reached.insert(edge.target.as_path())
+            {
+                stack.push(edge.target.as_path());
+            }
+        }
     }
-    // Significant-but-unmodelled P2P metadata makes the edge's contribution
-    // unknowable: probed (dotnet 10, 2026-07-10), `BuildReference="false"`
-    // and `Targets="Clean"` remove the target from `ReferencePath` even on
-    // the entry's own edge with a prebuilt DLL, and the `Set*` /
-    // property-list names change which build of the target the real
-    // compiler sees. Nothing is safe to fold (D5: drop, under-resolve), and
-    // the build may reference anything through it.
-    if item.unmodelled_reference_metadata {
-        return CompileContribution::UNKNOWN;
+    let mut contested = BTreeMap::new();
+    for fact in direct {
+        if contested.contains_key(&fact.target) {
+            continue;
+        }
+        let sharing: Vec<&ReferenceFact> = direct
+            .iter()
+            .chain(reached.iter().filter_map(|n| facts.get(*n)).flatten())
+            .filter(|f| f.target == fact.target)
+            .collect();
+        let transitive = sharing.len() > direct.iter().filter(|f| f.target == fact.target).count();
+        if transitive && !sharing.iter().all(|f| f.plain) {
+            let allowed = sharing
+                .iter()
+                .try_fold(EdgeKind::Full, |met, f| meet(Some(met), f.edge));
+            contested.insert(fact.target.clone(), allowed);
+        }
     }
+    contested
+}
+
+/// What a `<ProjectReference>` contributes to the consumer's **compile**
+/// closure, and whether that is all the build references through it.
+///
+/// Two separate decisions make up what the build references through one
+/// reference, and they read `ReferenceOutputAssembly` differently:
+///
+/// - **The direct output** (the target's own DLL, on the entry's own edge
+///   only): the common targets keep it under
+///   `'%(ReferenceOutputAssembly)'=='true'` after an empty value defaults to
+///   `true` — an MSBuild `==`, decided through the boolean vocabulary,
+///   untrimmed ([`borzoi_msbuild::msbuild_boolean`]: `on`, `yes`, `!false`
+///   and `TRUE` keep it; `" true "`, `0` and `1` do not).
+/// - **The transitive flow** (the target's own references, and on a
+///   non-entry edge the target itself, reaching the entry through NuGet's
+///   restore graph): NuGet keeps the reference in the restore graph when the
+///   metadatum, trimmed, is empty or `true` in any case
+///   ([`nuget_keeps_reference`]), and the compile assets then flow iff
+///   `compile` is in `IncludeAssets ∖ ExcludeAssets ∖ PrivateAssets`, where
+///   `IncludeAssets` defaults to everything and a list with no non-empty
+///   token is the default ([`asset_list_covers_compile`]), and
+///   `PrivateAssets` applies only on non-entry edges (it governs the flow to
+///   the *owner's* consumers, and the entry has none in this walk).
+///
+/// Probed (SDK 10.0.401, App→Lib→Deep, `-getItem:ReferencePath`): `on`,
+/// `yes` and `!false` give Lib and not Deep; `" true "`, `"TRUE "` and `" "`
+/// give Deep and not Lib; `IncludeAssets=";"` gives both. On a non-entry
+/// edge (App→Mid→Lib→Deep), `on` gives neither Lib nor Deep, and
+/// `" true "` both.
+///
+/// The edge is the largest [`EdgeKind`] every build the known metadata
+/// admits references, and it is exact when every such build references
+/// exactly it:
+///
+/// - output and flow → [`EdgeKind::Full`];
+/// - output alone, on an F# entry edge → [`EdgeKind::OutputOnly`];
+/// - neither → no edge;
+/// - flow without the output (`" true "` on an entry edge) has no edge kind,
+///   and neither has the output alone of an entry edge to a project that is
+///   not F#: a **C#** node stands for the sidecar's expansion of its whole
+///   subtree (`GraphRefTargets::csharp`). No edge, inexact.
+///
+/// The targets also emit the output into the item type `OutputItemType`
+/// names, whatever `ReferenceOutputAssembly` says, and a type that feeds
+/// `ResolveAssemblyReference` (`Reference`) puts it on `ReferencePath`
+/// (probed, SDK 10.0.401: `ReferenceOutputAssembly="false"
+/// OutputItemType="Reference"` gives Lib). Only an absent `OutputItemType`
+/// or `Analyzer` ([`output_item_type_is_inert`]) is known to add nothing;
+/// any other leaves the edge as it is and inexact, on either kind of edge.
+///
+/// Metadata whose resolution is [`ItemMetadataValue::Unknown`] ranges over
+/// every value: the edge is what every resolution references, inexact unless
+/// they all agree. Significant-but-unmodelled P2P metadata
+/// ([`ResolvedItem::unmodelled_reference_metadata`]: `BuildReference`,
+/// `Targets`, the `Set*` names) may take the target off `ReferencePath` or
+/// name another build of it, so it contributes no edge, inexact — unless
+/// nothing reaches the entry through the reference whatever it does (a
+/// `ReferenceOutputAssembly` both readings refuse, and an inert
+/// `OutputItemType`).
+pub(crate) fn compile_edge_kind(item: &ResolvedItem, owner: EdgeOwner) -> CompileContribution {
+    let is_entry = matches!(owner, EdgeOwner::Entry(_));
+    // Whether the SDK adds the entry's transitive references, in each world.
+    let transitive_worlds: &[bool] = match owner {
+        EdgeOwner::Entry(TransitiveReferences::Included) | EdgeOwner::Transitive => &[true],
+        EdgeOwner::Entry(TransitiveReferences::Disabled) => &[false],
+        EdgeOwner::Entry(TransitiveReferences::Unknown) => &[true, false],
+    };
+    // Each world: (the build references the direct output, the flow).
+    let roa_worlds: Vec<(bool, bool)> = match &item.reference_output_assembly {
+        ItemMetadataValue::Unknown => {
+            vec![(true, true), (true, false), (false, true), (false, false)]
+        }
+        // Absent or empty: both readings default it to `true`.
+        ItemMetadataValue::Known(None) => vec![(true, true)],
+        ItemMetadataValue::Known(Some(v)) => {
+            let direct = borzoi_msbuild::msbuild_boolean(v) == Some(true);
+            match nuget_keeps_reference(v) {
+                Some(restored) => vec![(direct, restored)],
+                None => vec![(direct, true), (direct, false)],
+            }
+        }
+    };
     // Three-valued (`None` = unknowable): compile flows through the edge iff
     // it is included, not excluded, and (on non-entry edges) not private.
     let known = |value: &ItemMetadataValue, absent_default: bool| match value {
         ItemMetadataValue::Unknown => None,
         ItemMetadataValue::Known(None) => Some(absent_default),
-        ItemMetadataValue::Known(Some(v)) => Some(asset_list_covers_compile(v)),
+        // NuGet lower-cases each token with the invariant culture, which
+        // folds some non-ASCII letters (`İ`) onto ASCII ones, and decodes an
+        // escape the evaluation left: neither is modelled.
+        ItemMetadataValue::Known(Some(v)) if !v.is_ascii() || holds_escape(v) => None,
+        ItemMetadataValue::Known(Some(v)) => Some(asset_list_covers_compile(v, absent_default)),
     };
     let included = known(&item.include_assets, true);
     let excluded = known(&item.exclude_assets, false);
     let private = if is_entry {
-        // Governs flow to the *owner's* consumers; the entry has none here.
         Some(false)
     } else {
         known(&item.private_assets, false)
     };
-    let flows = match (included, excluded, private) {
+    let flows: Vec<bool> = match (included, excluded, private) {
         // A known blocker blocks regardless of the other filters.
-        (Some(false), _, _) | (_, Some(true), _) | (_, _, Some(true)) => Some(false),
-        (Some(true), Some(false), Some(false)) => Some(true),
-        _ => None,
+        (Some(false), _, _) | (_, Some(true), _) | (_, _, Some(true)) => vec![false],
+        (Some(true), Some(false), Some(false)) => vec![true],
+        _ => vec![true, false],
     };
-    // Blocked or unknowable flow: the entry's own edge still references the
-    // target's direct output (the build adds it outside the asset flow), so it
-    // degrades to OutputOnly rather than vanishing.
-    let blocked = (is_entry && classify(Path::new(&item.include)) == ProjectKind::FSharp)
-        .then_some(EdgeKind::OutputOnly);
-    // An unknown `ReferenceOutputAssembly` may be `false` in the real build
-    // (nothing safe to fold — drop the edge), so the contribution turns on it,
-    // unless a known filter blocks a non-entry edge: then nothing reaches the
-    // consumer whichever value the build computes, exactly as when it is
-    // known.
-    if build_only.is_none() {
-        return if !is_entry && flows == Some(false) {
+    let output_item_type_inert = match &item.output_item_type {
+        ItemMetadataValue::Known(None) => true,
+        ItemMetadataValue::Known(Some(v)) => output_item_type_is_inert(v),
+        ItemMetadataValue::Unknown => false,
+    };
+    // What each world references through the reference: (output, through).
+    let mut reaches = Vec::new();
+    for &(direct, restored) in &roa_worlds {
+        for &flow in &flows {
+            for &transitive in transitive_worlds {
+                let through = restored && flow && transitive;
+                // Off the entry's own edge only the restore graph reaches the
+                // entry, and it carries the target with its subtree.
+                reaches.push(if is_entry {
+                    (direct, through)
+                } else {
+                    (through, through)
+                });
+            }
+        }
+    }
+    let nothing_reaches = reaches.iter().all(|&r| r == (false, false));
+    if item.unmodelled_reference_metadata {
+        return if nothing_reaches && output_item_type_inert {
             CompileContribution::exact(None)
         } else {
             CompileContribution::UNKNOWN
         };
     }
-    // Not claimed: that a `ReferenceOutputAssembly` known to compare true
-    // decides the direct output and the transitive flow alike, or that one
-    // known not to compare true leaves no route (`OutputItemType`) to
-    // `ReferencePath` (#1189).
-    match flows {
-        Some(true) => CompileContribution::exact(Some(EdgeKind::Full)),
-        // Not claimed: that a blocked C# entry edge's dropped output is all
-        // the build lacks — it references that output (#1189).
-        Some(false) => CompileContribution::exact(blocked),
-        // What flows through the edge may be more than its output.
-        None => CompileContribution {
-            edge: blocked,
-            exact: false,
-        },
+    let fsharp = classify(Path::new(&item.include)) == ProjectKind::FSharp;
+    // The largest edge whose reach is under `reach`.
+    let edge_under = |(output, through): (bool, bool)| match (output, through) {
+        (true, true) => Some(EdgeKind::Full),
+        (true, false) if is_entry && fsharp => Some(EdgeKind::OutputOnly),
+        _ => None,
+    };
+    let output = reaches.iter().all(|r| r.0);
+    let through = reaches.iter().all(|r| r.1);
+    let edge = edge_under((output, through));
+    let reach_of = |edge: Option<EdgeKind>| match edge {
+        None => (false, false),
+        Some(EdgeKind::OutputOnly) => (true, false),
+        Some(EdgeKind::Full) => (true, true),
+    };
+    let exact = output_item_type_inert && reaches.iter().all(|&r| r == reach_of(edge));
+    CompileContribution { edge, exact }
+}
+
+/// NuGet's reading of `ReferenceOutputAssembly` when it forms the restore
+/// graph: the value as `MSBuildTaskItem.GetProperty` gives it (trimmed),
+/// kept when empty or `true` in any case. A reference it refuses is absent
+/// from the restore graph, so nothing flows through it (probed, SDK
+/// 10.0.401: `on` keeps Lib off a consumer's consumers, `" true "` keeps
+/// it on). `None` for a value holding anything but spaces and printable
+/// ASCII: .NET's trimming and boolean parsing (which also drops NUL
+/// padding) are not modelled for those; nor for one holding an escape
+/// ([`holds_escape`]), which the restore decodes again.
+pub(crate) fn nuget_keeps_reference(value: &str) -> Option<bool> {
+    if !value.chars().all(|c| c == ' ' || c.is_ascii_graphic()) || holds_escape(value) {
+        return None;
     }
+    let trimmed = value.trim_matches(' ');
+    Some(trimmed.is_empty() || trimmed.eq_ignore_ascii_case("true"))
+}
+
+/// Whether an evaluated metadata value still holds an MSBuild escape (`%`
+/// and two hex digits), which NuGet's restore decodes again before it reads
+/// the value: `ExcludeAssets="co%256dpile"` evaluates to `co%6dpile`, and the
+/// restore excludes `compile` (probed, SDK 10.0.401). That second decoding
+/// is not modelled, so NuGet's reading of such a value is unknown.
+pub(crate) fn holds_escape(value: &str) -> bool {
+    value
+        .as_bytes()
+        .windows(3)
+        .any(|w| w[0] == b'%' && w[1].is_ascii_hexdigit() && w[2].is_ascii_hexdigit())
+}
+
+/// Whose `<ProjectReference>` an edge of the compile closure is, which decides
+/// what reaches the entry through it ([`compile_edge_kind`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EdgeOwner {
+    /// The entry's own reference, under the entry's transitive-reference
+    /// policy.
+    Entry(TransitiveReferences),
+    /// A reference of a project the entry reaches: what flows through it
+    /// reaches the entry only through the entry's restore graph, which the
+    /// entry's own edges have already decided to follow.
+    Transitive,
+}
+
+/// Whether the SDK adds the projects the entry's restore graph reaches
+/// through its references to the entry's own `<ProjectReference>` items:
+/// `IncludeTransitiveProjectReferences` does, unless the entry's
+/// `DisableTransitiveProjectReferences` compares `true` (and
+/// `ResolvePackageAssets`, given the same property as a boolean, then lists
+/// none). With them disabled the entry's `ReferencePath` holds only its own
+/// references' outputs (probed, SDK 10.0.401).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TransitiveReferences {
+    /// The property is unset, empty, or compares `false`.
+    Included,
+    /// The property compares `true`.
+    Disabled,
+    /// The walk does not trust the property, or it is no MSBuild boolean (the
+    /// target's `!= 'true'` and the task's boolean parameter read it apart).
+    Unknown,
+}
+
+impl TransitiveReferences {
+    /// The policy of an evaluation whose `DisableTransitiveProjectReferences`
+    /// read is `read`.
+    pub(crate) fn of(read: &borzoi_msbuild::PropertyRead) -> Self {
+        use borzoi_msbuild::PropertyRead;
+        match read {
+            PropertyRead::Unset => Self::Included,
+            PropertyRead::Value(v) if v.is_empty() => Self::Included,
+            PropertyRead::Value(v) => match borzoi_msbuild::msbuild_boolean(v) {
+                Some(true) => Self::Disabled,
+                Some(false) => Self::Included,
+                None => Self::Unknown,
+            },
+            PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => Self::Unknown,
+        }
+    }
+}
+
+/// Whether an `OutputItemType` is known to put nothing on `ReferencePath`:
+/// `Analyzer`, the common way to reference an analyzer project, feeds the
+/// compiler's analyzers and not `ResolveAssemblyReference`. Every other
+/// item type may feed it (`Reference` does), so is not known inert.
+pub(crate) fn output_item_type_is_inert(value: &str) -> bool {
+    value.eq_ignore_ascii_case("Analyzer")
 }
 
 /// What [`compile_edge_kind`] says a `<ProjectReference>` contributes to the
 /// compile closure: the edge the env follows, if any, and whether that is all
-/// the build references through it. A contribution that turns on metadata the
-/// evaluator could not resolve ([`ItemMetadataValue::Unknown`]), or on
-/// significant P2P metadata the walk does not model, is inexact: the build may
+/// the build references through it. A contribution is inexact where it turns
+/// on metadata the evaluator could not resolve
+/// ([`ItemMetadataValue::Unknown`]) or significant P2P metadata the walk does
+/// not model, where the build references through it what no [`EdgeKind`]
+/// expresses, or where an `OutputItemType` may add to it: the build may
 /// reference assemblies through it that the env lacks, so the node reads as
 /// incomplete ([`ProjectEvaluation::may_lack_reference_edges`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3868,11 +4225,19 @@ impl CompileContribution {
 
 /// Whether a `;`-separated NuGet asset-kind list (`IncludeAssets` /
 /// `ExcludeAssets` / `PrivateAssets` metadata) covers the `compile` asset —
-/// either naming it or naming `all`.
-pub(crate) fn asset_list_covers_compile(v: &str) -> bool {
-    v.split(';')
+/// either naming it or naming `all`. A list with no non-empty token is no
+/// list: NuGet reads it as the metadatum's default, `if_empty` (probed, SDK
+/// 10.0.401: `IncludeAssets=";"` flows Deep, as an absent one does).
+pub(crate) fn asset_list_covers_compile(v: &str, if_empty: bool) -> bool {
+    let mut tokens = v
+        .split(';')
         .map(str::trim)
-        .any(|part| part.eq_ignore_ascii_case("compile") || part.eq_ignore_ascii_case("all"))
+        .filter(|part| !part.is_empty())
+        .peekable();
+    if tokens.peek().is_none() {
+        return if_empty;
+    }
+    tokens.any(|part| part.eq_ignore_ascii_case("compile") || part.eq_ignore_ascii_case("all"))
 }
 
 /// Read and evaluate `project_path`, and say what that read. The evaluation
@@ -7632,12 +7997,14 @@ mod tests {
         );
     }
 
-    /// Diamond (MSBuild probe): the entry excludes compile assets on its own
-    /// edge to C but C is also reachable through a transparent path (A→X→C).
-    /// Any transparent path wins — C's subtree (E) flows — and this must hold
-    /// even though the excluded edge is declared *first*.
+    /// Diamond: the entry excludes compile assets on its own edge to C, and C
+    /// is also reachable through a transparent path (A→X→C). The build
+    /// references C's subtree (E) too (MSBuild probe), but NuGet's restore
+    /// decides that by its rule for a direct dependency met transitively,
+    /// which the walk does not model: it follows only what both references
+    /// allow, C's output, and calls the entry incomplete.
     #[test]
-    fn compile_closure_excluded_target_reachable_transparently_keeps_subtree() {
+    fn compile_closure_excluded_target_reachable_transparently_is_cut_to_its_output() {
         let tmp = TempDir::new().unwrap();
         let a = tmp.path().join("A/A.fsproj");
         let c = tmp.path().join("C/C.fsproj");
@@ -7665,18 +8032,18 @@ mod tests {
                 lexically_normalize(&a),
                 lexically_normalize(&x),
                 lexically_normalize(&c),
-                lexically_normalize(&e),
             ],
         );
+        assert!(compile_closure.nodes[0].references_incomplete);
     }
 
     /// Diamond where **every** path to C excludes compile assets (the
-    /// entry's own edge, and X's transitive edge): C still contributes its
-    /// own output — the entry's direct edge keeps it (MSBuild probe) — but
-    /// its subtree does not, and X's excluded edge contributes nothing at
-    /// all (non-entry exclusion is opaque).
+    /// entry's own edge, and X's transitive edge). The build references C's
+    /// own output (MSBuild probe); X's edge alone would give nothing, and
+    /// the walk follows only what every reference to C allows, so it follows
+    /// none of C and calls the entry incomplete.
     #[test]
-    fn compile_closure_all_excluded_paths_keep_direct_output_only() {
+    fn compile_closure_all_excluded_paths_follow_what_every_reference_allows() {
         let tmp = TempDir::new().unwrap();
         let a = tmp.path().join("A/A.fsproj");
         let c = tmp.path().join("C/C.fsproj");
@@ -7707,12 +8074,55 @@ mod tests {
             ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile_closure),
-            vec![
-                lexically_normalize(&a),
-                lexically_normalize(&x),
-                lexically_normalize(&c),
-            ],
+            vec![lexically_normalize(&a), lexically_normalize(&x)],
         );
+        assert!(compile_closure.nodes[0].references_incomplete);
+    }
+
+    /// A target a project references twice, first with no assets and then
+    /// with the default list, is what the first says in the build: its output
+    /// and not its subtree (`edge_pair_grid_matches_msbuild`), and the reverse
+    /// in the other order. The walk follows what both allow, the output alone
+    /// on the entry's edge and nothing one step in, whichever comes first.
+    #[test]
+    fn a_target_referenced_twice_is_followed_as_far_as_both_allow() {
+        let none = r#"<ProjectReference Include="../C/C.fsproj" IncludeAssets="none" />"#;
+        let plain = r#"<ProjectReference Include="../C/C.fsproj" IncludeAssets=";" />"#;
+        for (label, references) in [
+            ("none, then the default", format!("{none}{plain}")),
+            ("the default, then none", format!("{plain}{none}")),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let a = tmp.path().join("A/A.fsproj");
+            let b = tmp.path().join("B/B.fsproj");
+            let c = tmp.path().join("C/C.fsproj");
+            let d = tmp.path().join("D/D.fsproj");
+            write_file(&c, &fsproj_with_refs(&["../D/D.fsproj"]));
+            write_file(&d, &fsproj_with_refs(&[]));
+            let project = format!("<Project><ItemGroup>{references}</ItemGroup></Project>");
+            write_file(&a, &project);
+            let ws = Workspace::default();
+            let graph =
+                ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
+            assert_eq!(
+                node_paths(&graph),
+                vec![lexically_normalize(&a), lexically_normalize(&c)],
+                "{label}"
+            );
+            assert!(graph.nodes[0].references_incomplete, "{label}");
+            // One step in: A references B plainly, and B references C twice.
+            write_file(&a, &fsproj_with_refs(&["../B/B.fsproj"]));
+            write_file(&b, &project);
+            let ws = Workspace::default();
+            let graph =
+                ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
+            assert_eq!(
+                node_paths(&graph),
+                vec![lexically_normalize(&a), lexically_normalize(&b)],
+                "{label}"
+            );
+            assert!(graph.nodes[1].references_incomplete, "{label}");
+        }
     }
 
     /// An `ExcludeAssets=compile` edge from the entry to a **C#** target is
@@ -8048,9 +8458,11 @@ mod tests {
 
     /// #1181, on an unseeded multi-target entry, where a blocked edge degrades
     /// to the target's output: an edge one TFM demotes to `OutputOnly` loses
-    /// what flows through it under the other TFM, so the node is incomplete;
-    /// a target referenced twice under every TFM, once blocked and once not,
-    /// survives as `Full` and loses nothing, in either declaration order.
+    /// what flows through it under the other TFM, so the node is incomplete.
+    /// A target referenced twice, once blocked and once not, is what the
+    /// first of the two says in the build (`edge_pair_grid_matches_msbuild`),
+    /// which the walk does not model: it follows the output alone and is
+    /// incomplete, in either declaration order.
     #[test]
     fn an_entry_intersection_compares_each_target_by_its_strongest_edge() {
         let blocked = r#"<ProjectReference Include="../C/C.fsproj" ExcludeAssets="compile" />"#;
@@ -8060,8 +8472,8 @@ mod tests {
             </ProjectReference>"#;
         let cases = [
             ("demoted under one TFM", demoted.to_string(), true),
-            ("blocked, then plain", format!("{blocked}{plain}"), false),
-            ("plain, then blocked", format!("{plain}{blocked}"), false),
+            ("blocked, then plain", format!("{blocked}{plain}"), true),
+            ("plain, then blocked", format!("{plain}{blocked}"), true),
         ];
         for (label, references, incomplete) in cases {
             let tmp = TempDir::new().unwrap();
@@ -8094,6 +8506,9 @@ mod tests {
 
     /// A `<ProjectReference>` item with the given `ReferenceOutputAssembly`
     /// resolution (`None` = metadata absent) and otherwise-default metadata.
+    /// An entry edge whose project adds its transitive references, as most do.
+    const ENTRY: EdgeOwner = EdgeOwner::Entry(TransitiveReferences::Included);
+
     fn project_reference_item(reference_output_assembly: Option<&str>) -> ResolvedItem {
         ResolvedItem {
             kind: ItemKind::ProjectReference,
@@ -8105,190 +8520,305 @@ mod tests {
             exclude_assets: ItemMetadataValue::ABSENT,
             include_assets: ItemMetadataValue::ABSENT,
             private_assets: ItemMetadataValue::ABSENT,
+            output_item_type: ItemMetadataValue::ABSENT,
             unmodelled_reference_metadata: false,
             span: 0..0,
         }
     }
 
-    /// What the build references through one `<ProjectReference>`, by
-    /// [`compile_edge_kind`]'s own probed rules, as a reference model:
-    /// nothing, the target's output alone, the output and what flows through,
-    /// or (for unmodelled P2P metadata) a build the walk cannot name.
+    /// What the build references through one `<ProjectReference>`, as a
+    /// reference model written from the common targets and NuGet's restore
+    /// (each rule probed on SDK 10.0.401, and the vocabulary pinned live by
+    /// `reference_set_msbuild_diff`): the target's direct output, what flows
+    /// through it, and whether an extra item type may add to `ReferencePath`;
+    /// or, for unmodelled P2P metadata, a build the walk cannot name.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Reach {
-        Nothing,
-        Output,
-        Full,
+        Refs {
+            output: bool,
+            through: bool,
+            more: bool,
+        },
         Unnamed,
     }
 
-    /// The reference model of one concrete reference (no unknown metadata).
+    /// MSBuild's unescaping: each `%` and two hex digits is the byte they
+    /// name. NuGet's restore applies it once more to the evaluated value.
+    fn decode(v: &str) -> String {
+        let bytes = v.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            let hex = |b: u8| char::from(b).to_digit(16);
+            match (
+                bytes[i],
+                bytes.get(i + 1).copied().and_then(hex),
+                bytes.get(i + 2).copied().and_then(hex),
+            ) {
+                (b'%', Some(hi), Some(lo)) => {
+                    out.push(u8::try_from(hi * 16 + lo).expect("two hex digits"));
+                    i += 3;
+                }
+                (b, _, _) => {
+                    out.push(b);
+                    i += 1;
+                }
+            }
+        }
+        String::from_utf8(out).expect("the grid's escapes are ASCII")
+    }
+
+    /// The reference model of one concrete reference (no unknown metadata),
+    /// on an entry edge or not, in a build that adds the entry's transitive
+    /// references or not.
     fn build_reach(
         roa: Option<&str>,
         unmodelled: bool,
         assets: [Option<&str>; 3],
+        output_item_type: Option<&str>,
         is_entry: bool,
+        transitive: bool,
     ) -> Vec<Reach> {
-        let compares_true = roa.is_none_or(|v| borzoi_msbuild::msbuild_boolean(v) == Some(true));
-        if !compares_true {
-            return vec![Reach::Nothing];
-        }
-        let covers = |v: Option<&str>, absent: bool| v.map_or(absent, asset_list_covers_compile);
+        // The common targets: `'%(ReferenceOutputAssembly)'=='true'` after
+        // empty defaults to `true`, untrimmed.
+        let direct = roa.is_none_or(|v| borzoi_msbuild::msbuild_boolean(v) == Some(true));
+        // NuGet's restore graph: the trimmed value empty or `true`. The
+        // restore reads this metadatum as evaluated (`edge_grid_matches_msbuild`:
+        // `%2574rue` keeps Deep off), unlike the asset lists below.
+        let restored =
+            roa.is_none_or(|v| v.trim().is_empty() || v.trim().eq_ignore_ascii_case("true"));
+        // A list with no non-empty token is the default; NuGet decodes it
+        // again.
+        let covers = |v: Option<&str>, absent: bool| {
+            let decoded = decode(v.unwrap_or(""));
+            let tokens: Vec<&str> = decoded
+                .split(';')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .collect();
+            if tokens.is_empty() {
+                absent
+            } else {
+                tokens
+                    .iter()
+                    .any(|t| t.eq_ignore_ascii_case("compile") || t.eq_ignore_ascii_case("all"))
+            }
+        };
         let [include, exclude, private] = assets;
-        let flows = covers(include, true)
+        let flows = restored
+            && transitive
+            && covers(include, true)
             && !covers(exclude, false)
             && (is_entry || !covers(private, false));
-        let normal = match (flows, is_entry) {
-            (true, _) => Reach::Full,
-            (false, true) => Reach::Output,
-            (false, false) => Reach::Nothing,
+        let more = output_item_type.is_some_and(|t| !t.eq_ignore_ascii_case("Analyzer"));
+        let normal = if is_entry {
+            Reach::Refs {
+                output: direct,
+                through: flows,
+                more,
+            }
+        } else {
+            Reach::Refs {
+                output: flows,
+                through: flows,
+                more,
+            }
         };
-        if unmodelled {
+        let nothing = Reach::Refs {
+            output: false,
+            through: false,
+            more: false,
+        };
+        if unmodelled && normal != nothing {
             // `BuildReference="false"`/`Targets` may take it off
             // `ReferencePath`; the `Set*` names may build another target.
-            vec![Reach::Nothing, Reach::Unnamed]
+            vec![
+                Reach::Refs {
+                    output: false,
+                    through: false,
+                    more,
+                },
+                Reach::Unnamed,
+            ]
         } else {
             vec![normal]
         }
     }
 
     /// Every `<ProjectReference>` metadata shape over a small closed domain —
-    /// `ReferenceOutputAssembly` absent/true/false/unknown, each asset filter
-    /// absent/`compile`/`runtime`/unknown, unmodelled metadata or not, entry
-    /// edge or not, F# or C# target — held against [`build_reach`] over every
-    /// concretisation of its unknowns:
+    /// `ReferenceOutputAssembly` absent/`true`/`false`/`on`/`" true "`/
+    /// unknown, each asset filter absent/`compile`/`runtime`/`;`/unknown,
+    /// `OutputItemType` absent/`Analyzer`/`Reference`/unknown, unmodelled
+    /// metadata or not, entry edge or not, F# or C# target — held against
+    /// [`build_reach`] over every concretisation of its unknowns:
     ///
     /// - **sound**: the edge followed is never more than any build references;
     /// - **exact implies equal**: an exact contribution is what every build
-    ///   references;
-    /// - **must-exact**: with no unmodelled metadata, or a
-    ///   `ReferenceOutputAssembly` known not to compare true, the contribution
-    ///   is exact exactly when every concretisation of its unknowns references
-    ///   the same thing through it, and that is what the env follows: an
-    ///   unknown no world can move (an unknown `ReferenceOutputAssembly` on a
-    ///   non-entry edge a known `PrivateAssets` blocks, say) is no reason to
-    ///   call the env incomplete.
-    ///
-    /// The model is the classifier's own probed rules. Its fidelity to
-    /// MSBuild on known metadata (`OutputItemType`, a `ReferenceOutputAssembly`
-    /// spelt `on`, the direct-output/transitive-flow split) is #1189's.
-    ///
-    /// A C# entry edge blocked by known metadata is exempt from both exactness
-    /// properties: it drops the output the build references, as main does,
-    /// and is #1189's.
+    ///   references, and nothing more;
+    /// - **must-exact**: with no unmodelled metadata, or with nothing reaching
+    ///   the entry whatever it does, the contribution is exact exactly when
+    ///   every concretisation of its unknowns references the same thing
+    ///   through it, that is what the env follows, and no extra item type
+    ///   adds to it.
     #[test]
     fn compile_contribution_is_sound_and_exact_against_the_reference_model() {
         let roas = [
             ItemMetadataValue::ABSENT,
             ItemMetadataValue::known("true"),
             ItemMetadataValue::known("false"),
+            ItemMetadataValue::known("on"),
+            ItemMetadataValue::known(" true "),
+            ItemMetadataValue::known("%74rue"),
             ItemMetadataValue::Unknown,
         ];
         let filters = [
             ItemMetadataValue::ABSENT,
             ItemMetadataValue::known("compile"),
             ItemMetadataValue::known("runtime"),
+            ItemMetadataValue::known(";"),
+            ItemMetadataValue::known("co%6dpile"),
             ItemMetadataValue::Unknown,
         ];
-        let concrete = |v: &ItemMetadataValue| -> Vec<Option<String>> {
+        let owners = [
+            EdgeOwner::Entry(TransitiveReferences::Included),
+            EdgeOwner::Entry(TransitiveReferences::Disabled),
+            EdgeOwner::Entry(TransitiveReferences::Unknown),
+            EdgeOwner::Transitive,
+        ];
+        let output_item_types = [
+            ItemMetadataValue::ABSENT,
+            ItemMetadataValue::known("Analyzer"),
+            ItemMetadataValue::known("Reference"),
+            ItemMetadataValue::Unknown,
+        ];
+        let concrete = |v: &ItemMetadataValue, unknown: &[&str]| -> Vec<Option<String>> {
             match v {
                 ItemMetadataValue::Known(known) => vec![known.clone()],
-                ItemMetadataValue::Unknown => {
-                    vec![
-                        None,
-                        Some("true".into()),
-                        Some("false".into()),
-                        Some("compile".into()),
-                        Some("runtime".into()),
-                    ]
-                }
+                ItemMetadataValue::Unknown => std::iter::once(None)
+                    .chain(unknown.iter().map(|v| Some((*v).to_string())))
+                    .collect(),
             }
         };
-        let order = |r: Reach| match r {
-            Reach::Nothing => 0,
-            Reach::Output => 1,
-            Reach::Full => 2,
-            Reach::Unnamed => 3,
-        };
-        let followed = |e: Option<EdgeKind>| match e {
-            None => Reach::Nothing,
-            Some(EdgeKind::OutputOnly) => Reach::Output,
-            Some(EdgeKind::Full) => Reach::Full,
+        let roa_values = ["true", "false", "on", " true "];
+        let filter_values = ["compile", "runtime", ";"];
+        let item_types = ["Analyzer", "Reference"];
+        let followed = |e: Option<EdgeKind>| {
+            let (output, through) = match e {
+                None => (false, false),
+                Some(EdgeKind::OutputOnly) => (true, false),
+                Some(EdgeKind::Full) => (true, true),
+            };
+            Reach::Refs {
+                output,
+                through,
+                more: false,
+            }
         };
         let mut failures = Vec::new();
         let mut cases = 0;
         for target in ["/proj/B/B.fsproj", "/proj/C/C.csproj"] {
-            for is_entry in [true, false] {
+            for owner in owners {
+                let is_entry = owner != EdgeOwner::Transitive;
+                let transitive_worlds: &[bool] = match owner {
+                    EdgeOwner::Entry(TransitiveReferences::Disabled) => &[false],
+                    EdgeOwner::Entry(TransitiveReferences::Unknown) => &[true, false],
+                    _ => &[true],
+                };
                 for unmodelled in [false, true] {
                     for roa in &roas {
                         for include in &filters {
                             for exclude in &filters {
                                 for private in &filters {
-                                    cases += 1;
-                                    let item = ResolvedItem {
-                                        include: PathBuf::from(target),
-                                        reference_output_assembly: roa.clone(),
-                                        include_assets: include.clone(),
-                                        exclude_assets: exclude.clone(),
-                                        private_assets: private.clone(),
-                                        unmodelled_reference_metadata: unmodelled,
-                                        ..project_reference_item(None)
-                                    };
-                                    let got = compile_edge_kind(&item, is_entry);
-                                    let ours = followed(got.edge);
-                                    let mut reaches = Vec::new();
-                                    for r in concrete(roa) {
-                                        for i in concrete(include) {
-                                            for x in concrete(exclude) {
-                                                for p in concrete(private) {
-                                                    reaches.extend(build_reach(
-                                                        r.as_deref(),
-                                                        unmodelled,
-                                                        [i.as_deref(), x.as_deref(), p.as_deref()],
-                                                        is_entry,
-                                                    ));
+                                    for oit in &output_item_types {
+                                        cases += 1;
+                                        let item = ResolvedItem {
+                                            include: PathBuf::from(target),
+                                            reference_output_assembly: roa.clone(),
+                                            include_assets: include.clone(),
+                                            exclude_assets: exclude.clone(),
+                                            private_assets: private.clone(),
+                                            output_item_type: oit.clone(),
+                                            unmodelled_reference_metadata: unmodelled,
+                                            ..project_reference_item(None)
+                                        };
+                                        let got = compile_edge_kind(&item, owner);
+                                        let ours = followed(got.edge);
+                                        let mut reaches = Vec::new();
+                                        for &transitive in transitive_worlds {
+                                            for r in concrete(roa, &roa_values) {
+                                                for i in concrete(include, &filter_values) {
+                                                    for x in concrete(exclude, &filter_values) {
+                                                        for p in concrete(private, &filter_values) {
+                                                            for t in concrete(oit, &item_types) {
+                                                                reaches.extend(build_reach(
+                                                                    r.as_deref(),
+                                                                    unmodelled,
+                                                                    [
+                                                                        i.as_deref(),
+                                                                        x.as_deref(),
+                                                                        p.as_deref(),
+                                                                    ],
+                                                                    t.as_deref(),
+                                                                    is_entry,
+                                                                    transitive,
+                                                                ));
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
-                                    let case = format!(
-                                        "{target} entry={is_entry} unmodelled={unmodelled} roa={roa:?} \
-                                         include={include:?} exclude={exclude:?} private={private:?}: \
-                                         {got:?}, the build {reaches:?}"
-                                    );
-                                    let sound = reaches.iter().all(|r| {
-                                        ours == Reach::Nothing
-                                            || (*r != Reach::Unnamed && order(ours) <= order(*r))
-                                    });
-                                    if !sound {
-                                        failures.push(format!("unsound: {case}"));
-                                    }
-                                    let equal = reaches.iter().all(|r| *r == ours);
-                                    // Not claimed: a C# entry edge blocked by
-                                    // known metadata drops the output the build
-                                    // references, exactly as main does (#1189).
-                                    let csharp_blocked = is_entry
-                                        && target.ends_with(".csproj")
-                                        && !unmodelled
-                                        && ours == Reach::Nothing
-                                        && reaches.iter().all(|r| *r == Reach::Output);
-                                    if got.exact && !equal && !csharp_blocked {
-                                        failures.push(format!("exact but not equal: {case}"));
-                                    }
-                                    let build_only = matches!(
-                                        roa,
-                                        ItemMetadataValue::Known(Some(v))
-                                            if borzoi_msbuild::msbuild_boolean(v) != Some(true)
-                                    );
-                                    // Every world agreeing on one reach is a
-                                    // contribution that does not turn on what
-                                    // is unknown; unmodelled metadata may
-                                    // always name another build.
-                                    if (!unmodelled || build_only)
-                                        && got.exact != equal
-                                        && !csharp_blocked
-                                    {
-                                        failures.push(format!("must be exact iff equal: {case}"));
+                                        let case = format!(
+                                            "{target} {owner:?} unmodelled={unmodelled} \
+                                             roa={roa:?} include={include:?} exclude={exclude:?} \
+                                             private={private:?} oit={oit:?}: {got:?}"
+                                        );
+                                        let Reach::Refs {
+                                            output: our_output,
+                                            through: our_through,
+                                            ..
+                                        } = ours
+                                        else {
+                                            unreachable!()
+                                        };
+                                        let sound = reaches.iter().all(|r| match *r {
+                                            Reach::Refs {
+                                                output, through, ..
+                                            } => {
+                                                (!our_output || output) && (!our_through || through)
+                                            }
+                                            Reach::Unnamed => got.edge.is_none(),
+                                        });
+                                        if !sound {
+                                            failures.push(format!("unsound: {case}"));
+                                        }
+                                        let equal = reaches.iter().all(|r| *r == ours);
+                                        if got.exact && !equal {
+                                            failures.push(format!("exact but not equal: {case}"));
+                                        }
+                                        // Unmodelled metadata may always name
+                                        // another build, unless nothing reaches
+                                        // the entry whatever it does.
+                                        let nothing = Reach::Refs {
+                                            output: false,
+                                            through: false,
+                                            more: false,
+                                        };
+                                        // A value NuGet's restore decodes again
+                                        // is read as unknown wherever it is
+                                        // read, whatever the decoding gives.
+                                        let escaped = |v: &ItemMetadataValue| matches!(v, ItemMetadataValue::Known(Some(v)) if holds_escape(v));
+                                        let reads_an_escape = escaped(roa)
+                                            || escaped(include)
+                                            || escaped(exclude)
+                                            || (!is_entry && escaped(private));
+                                        let decided = !reads_an_escape
+                                            && (!unmodelled
+                                                || reaches.iter().all(|r| *r == nothing));
+                                        if decided && got.exact != equal {
+                                            failures
+                                                .push(format!("must be exact iff equal: {case}"));
+                                        }
                                     }
                                 }
                             }
@@ -8297,7 +8827,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(cases, 2 * 2 * 2 * 4 * 4 * 4 * 4);
+        assert_eq!(cases, 2 * 4 * 2 * 7 * 6 * 6 * 6 * 4);
         assert!(
             failures.is_empty(),
             "{} of {cases}:\n{}",
@@ -8306,28 +8836,32 @@ mod tests {
         );
     }
 
-    /// The P2P protocol admits a reference's output onto `ReferencePath`
-    /// only under `'%(ReferenceOutputAssembly)'=='true'` (after an empty
-    /// value is defaulted to `true`) — an MSBuild `==`, so the boolean
-    /// vocabulary counts as true but `"0"`/`"1"`/padded spellings do not.
-    /// Probed (dotnet 10.0.301, 2026-07-10, prebuilt target, entry edge):
-    /// `on`/`yes`/`!false`/`TRUE` keep the DLL on `ReferencePath`;
-    /// `0`/`1`/`off`/`no`/`" true "`/`" false "` remove it. Dropping only
-    /// the literal `false` would fold a DLL the compiler never sees for
-    /// every other non-true spelling.
+    /// `ReferenceOutputAssembly` decides the direct output by the common
+    /// targets' MSBuild `==` (untrimmed) and the transitive flow by NuGet's
+    /// trimmed test, so the two disagree on a spelling one accepts and the
+    /// other refuses. Probed (SDK 10.0.401, App→Lib→Deep): `on`, `yes` and
+    /// `!false` reference Lib and not Deep; `" true "` and `"TRUE "`
+    /// reference Deep and not Lib; `false` and `0` reference neither. On a
+    /// non-entry edge only the restore graph counts: `on` contributes
+    /// nothing, `" true "` everything.
     #[test]
-    fn reference_output_assembly_uses_msbuild_boolean_comparison() {
-        let flows =
-            |value: Option<&str>| compile_edge_kind(&project_reference_item(value), true).edge;
-        for v in [
-            None,
-            Some("true"),
-            Some("TRUE"),
-            Some("on"),
-            Some("yes"),
-            Some("!false"),
-        ] {
-            assert_eq!(flows(v), Some(EdgeKind::Full), "{v:?} must compare true");
+    fn reference_output_assembly_splits_direct_output_from_transitive_flow() {
+        let entry = |value: Option<&str>| compile_edge_kind(&project_reference_item(value), ENTRY);
+        let non_entry = |value: Option<&str>| {
+            compile_edge_kind(&project_reference_item(value), EdgeOwner::Transitive)
+        };
+        let exact = CompileContribution::exact;
+        for v in [None, Some("true"), Some("TRUE")] {
+            assert_eq!(entry(v), exact(Some(EdgeKind::Full)), "{v:?}");
+            assert_eq!(non_entry(v), exact(Some(EdgeKind::Full)), "{v:?}");
+        }
+        for v in [Some("on"), Some("yes"), Some("!false")] {
+            assert_eq!(entry(v), exact(Some(EdgeKind::OutputOnly)), "{v:?}");
+            assert_eq!(non_entry(v), exact(None), "{v:?}");
+        }
+        for v in [Some(" true "), Some("TRUE ")] {
+            assert_eq!(entry(v), CompileContribution::UNKNOWN, "{v:?}");
+            assert_eq!(non_entry(v), exact(Some(EdgeKind::Full)), "{v:?}");
         }
         for v in [
             Some("false"),
@@ -8335,11 +8869,372 @@ mod tests {
             Some("off"),
             Some("0"),
             Some("1"),
-            Some(" true "),
             Some(" false "),
         ] {
-            assert_eq!(flows(v), None, "{v:?} must be build-order-only");
+            assert_eq!(entry(v), exact(None), "{v:?}");
+            assert_eq!(non_entry(v), exact(None), "{v:?}");
         }
+    }
+
+    /// Spellings whose reading by NuGet is not modelled are no answer: a
+    /// `ReferenceOutputAssembly` holding a NUL or a control character (.NET's
+    /// boolean parse drops NUL padding), and an asset token outside ASCII
+    /// (NuGet's invariant lower-casing folds `İ` onto `i`).
+    #[test]
+    fn spellings_nuget_may_read_otherwise_are_inexact() {
+        for v in ["true\0", "\0true", "true\t", "tru\u{0130}"] {
+            let got = compile_edge_kind(&project_reference_item(Some(v)), EdgeOwner::Transitive);
+            assert!(!got.exact, "{v:?}: {got:?}");
+            assert_eq!(got.edge, None, "{v:?}");
+        }
+        for (field, entry) in [
+            ("exclude", ENTRY),
+            ("include", ENTRY),
+            ("exclude", EdgeOwner::Transitive),
+        ] {
+            let mut item = project_reference_item(None);
+            let value = ItemMetadataValue::known("comp\u{0130}le");
+            match field {
+                "exclude" => item.exclude_assets = value,
+                _ => item.include_assets = value,
+            }
+            let got = compile_edge_kind(&item, entry);
+            assert!(!got.exact, "{field} {entry:?}: {got:?}");
+            assert_ne!(got.edge, Some(EdgeKind::Full), "{field} {entry:?}");
+        }
+    }
+
+    /// [`contested_targets`] over hand-built graphs: a target the entry
+    /// references and a project the walk follows through also references is
+    /// cut to what every one of those references allows, unless all of them
+    /// are plain; a reference of a project reached only through an
+    /// `OutputOnly` edge, whose references do not flow, contests nothing;
+    /// and a target the entry alone references is its own edge's.
+    #[test]
+    fn contested_targets_are_shared_with_a_followed_project() {
+        use crate::project_graph::{Edge, NodeTfm, ProjectNode};
+        use EdgeKind::{Full, OutputOnly};
+        let node = |path: &str, edges: &[(&str, EdgeKind)]| ProjectNode {
+            path: PathBuf::from(path),
+            kind: ProjectKind::FSharp,
+            references: edges
+                .iter()
+                .map(|(target, kind)| Edge {
+                    target: PathBuf::from(target),
+                    span: 0..0,
+                    kind: *kind,
+                })
+                .collect(),
+            tfm: NodeTfm::NotEvaluated,
+            output_name: None,
+            references_uncertain: false,
+            references_incomplete: false,
+        };
+        let fact = |target: &str, plain: bool, edge: Option<EdgeKind>| ReferenceFact {
+            target: PathBuf::from(target),
+            plain,
+            edge,
+        };
+        let entry = Path::new("/A.fsproj");
+        let run = |a_to_m: EdgeKind, a_l: ReferenceFact, m_l: ReferenceFact| {
+            let mut a_edges = vec![("/M.fsproj", a_to_m)];
+            if let Some(kind) = a_l.edge {
+                a_edges.push(("/L.fsproj", kind));
+            }
+            let mut m_edges = Vec::new();
+            if let Some(kind) = m_l.edge {
+                m_edges.push(("/L.fsproj", kind));
+            }
+            let graph = ProjectGraph {
+                nodes: vec![
+                    node("/A.fsproj", &a_edges),
+                    node("/M.fsproj", &m_edges),
+                    node("/L.fsproj", &[]),
+                ],
+                problems: Vec::new(),
+            };
+            let facts = HashMap::from([
+                (
+                    PathBuf::from("/A.fsproj"),
+                    vec![fact("/M.fsproj", true, Some(a_to_m)), a_l],
+                ),
+                (PathBuf::from("/M.fsproj"), vec![m_l]),
+            ]);
+            contested_targets(&graph, entry, &facts)
+        };
+        let l = |kind| BTreeMap::from([(PathBuf::from("/L.fsproj"), kind)]);
+        // The plain diamond the build and the walk agree on.
+        assert_eq!(
+            run(
+                Full,
+                fact("/L.fsproj", true, Some(Full)),
+                fact("/L.fsproj", true, Some(Full))
+            ),
+            BTreeMap::new()
+        );
+        // A flagged direct reference beside a plain transitive one.
+        assert_eq!(
+            run(
+                Full,
+                fact("/L.fsproj", false, Some(OutputOnly)),
+                fact("/L.fsproj", true, Some(Full))
+            ),
+            l(Some(OutputOnly))
+        );
+        assert_eq!(
+            run(
+                Full,
+                fact("/L.fsproj", false, None),
+                fact("/L.fsproj", true, Some(Full))
+            ),
+            l(None)
+        );
+        // A plain direct reference beside a flagged transitive one.
+        assert_eq!(
+            run(
+                Full,
+                fact("/L.fsproj", true, Some(Full)),
+                fact("/L.fsproj", false, None)
+            ),
+            l(None)
+        );
+        // Mid reached only through its output: its reference does not flow.
+        assert_eq!(
+            run(
+                OutputOnly,
+                fact("/L.fsproj", false, Some(OutputOnly)),
+                fact("/L.fsproj", true, Some(Full))
+            ),
+            BTreeMap::new()
+        );
+    }
+
+    /// [`contested_duplicates`]: a target referenced more than once, not
+    /// every time plainly; plain duplicates read the same whichever counts.
+    #[test]
+    fn contested_duplicates_are_shared_targets_with_a_flagged_reference() {
+        let plain = project_reference_item(None);
+        let flagged = ResolvedItem {
+            include_assets: ItemMetadataValue::known("none"),
+            ..project_reference_item(None)
+        };
+        let other = ResolvedItem {
+            include: PathBuf::from("/proj/C/C.fsproj"),
+            ..flagged.clone()
+        };
+        let target = lexically_normalize(&plain.include);
+        assert!(contested_duplicates(&[plain.clone(), plain.clone()]).is_empty());
+        assert!(contested_duplicates(&[flagged.clone(), other.clone()]).is_empty());
+        assert_eq!(
+            contested_duplicates(&[flagged.clone(), plain.clone()]),
+            HashSet::from([target.clone()])
+        );
+        assert_eq!(
+            contested_duplicates(&[plain, other, flagged]),
+            HashSet::from([target])
+        );
+        // Each metadatum that shapes the reference makes it not plain.
+        assert!(is_plain_reference(&project_reference_item(None)));
+        type Field = fn(&mut ResolvedItem) -> &mut ItemMetadataValue;
+        let fields: [Field; 5] = [
+            |i| &mut i.reference_output_assembly,
+            |i| &mut i.include_assets,
+            |i| &mut i.exclude_assets,
+            |i| &mut i.private_assets,
+            |i| &mut i.output_item_type,
+        ];
+        for (n, field) in fields.into_iter().enumerate() {
+            for value in [ItemMetadataValue::known("x"), ItemMetadataValue::Unknown] {
+                let mut item = project_reference_item(None);
+                *field(&mut item) = value;
+                assert!(!is_plain_reference(&item), "field {n}");
+            }
+        }
+        let unmodelled = ResolvedItem {
+            unmodelled_reference_metadata: true,
+            ..project_reference_item(None)
+        };
+        assert!(!is_plain_reference(&unmodelled));
+        assert_eq!(
+            meet(Some(EdgeKind::Full), Some(EdgeKind::OutputOnly)),
+            Some(EdgeKind::OutputOnly)
+        );
+        assert_eq!(meet(Some(EdgeKind::OutputOnly), None), None);
+        assert_eq!(
+            meet(Some(EdgeKind::Full), Some(EdgeKind::Full)),
+            Some(EdgeKind::Full)
+        );
+    }
+
+    /// The entry's `DisableTransitiveProjectReferences` as the SDK reads it:
+    /// its target runs unless the value compares `true` (an MSBuild `!=`,
+    /// boolean-aware), and `ResolvePackageAssets` takes it as a boolean. A
+    /// value that is no MSBuild boolean is read apart by the two, and one the
+    /// walk does not hold for certain may be anything.
+    #[test]
+    fn transitive_policy_reads_the_property_as_msbuild_does() {
+        use borzoi_msbuild::{InexactUnset, PropertyRead};
+        let of = |read: PropertyRead| TransitiveReferences::of(&read);
+        let value = |v: &str| of(PropertyRead::Value(v.to_string()));
+        assert_eq!(of(PropertyRead::Unset), TransitiveReferences::Included);
+        for v in ["", "false", "FALSE", "off", "no", "!true"] {
+            assert_eq!(value(v), TransitiveReferences::Included, "{v:?}");
+        }
+        for v in ["true", "True", "on", "yes", "!false"] {
+            assert_eq!(value(v), TransitiveReferences::Disabled, "{v:?}");
+        }
+        for v in [" true ", "1", "0", "maybe", "%74rue"] {
+            assert_eq!(value(v), TransitiveReferences::Unknown, "{v:?}");
+        }
+        assert_eq!(
+            of(PropertyRead::UnsetInexact(InexactUnset::Refused)),
+            TransitiveReferences::Unknown
+        );
+    }
+
+    /// With the entry's transitive references disabled only its own
+    /// references' outputs reach it: an F# reference is exactly its output,
+    /// and a C# one, which the env can follow only with its subtree, is
+    /// followed not at all and inexact. Under an unknown policy an edge is
+    /// what both policies reference. A non-entry edge is not the entry's, and
+    /// the walk reaches one only through a `Full` entry edge.
+    #[test]
+    fn the_entrys_transitive_policy_bounds_its_edges() {
+        let fsharp = project_reference_item(None);
+        let csharp = ResolvedItem {
+            include: PathBuf::from("/proj/C/C.csproj"),
+            ..project_reference_item(None)
+        };
+        let exact = CompileContribution::exact;
+        let entry = |policy| EdgeOwner::Entry(policy);
+        assert_eq!(
+            compile_edge_kind(&fsharp, entry(TransitiveReferences::Disabled)),
+            exact(Some(EdgeKind::OutputOnly))
+        );
+        assert_eq!(
+            compile_edge_kind(&csharp, entry(TransitiveReferences::Disabled)),
+            CompileContribution::UNKNOWN
+        );
+        assert_eq!(
+            compile_edge_kind(&fsharp, entry(TransitiveReferences::Unknown)),
+            CompileContribution {
+                edge: Some(EdgeKind::OutputOnly),
+                exact: false
+            }
+        );
+        assert_eq!(
+            compile_edge_kind(&csharp, entry(TransitiveReferences::Unknown)),
+            CompileContribution::UNKNOWN
+        );
+        for item in [&fsharp, &csharp] {
+            assert_eq!(compile_edge_kind(item, ENTRY), exact(Some(EdgeKind::Full)));
+        }
+        // Nothing flows through a blocked edge, whatever the policy.
+        let blocked = ResolvedItem {
+            exclude_assets: ItemMetadataValue::known("compile"),
+            ..project_reference_item(None)
+        };
+        assert_eq!(
+            compile_edge_kind(&blocked, entry(TransitiveReferences::Unknown)),
+            exact(Some(EdgeKind::OutputOnly))
+        );
+    }
+
+    /// An evaluated value that still holds an escape is one NuGet's restore
+    /// decodes again before it reads it (probed, SDK 10.0.401:
+    /// `ExcludeAssets="co%256dpile"` excludes compile), so NuGet's reading of
+    /// it is unknown, in every metadatum the restore reads.
+    #[test]
+    fn values_the_restore_decodes_again_are_inexact() {
+        for (field, owner) in [
+            ("include", ENTRY),
+            ("exclude", ENTRY),
+            ("include", EdgeOwner::Transitive),
+            ("exclude", EdgeOwner::Transitive),
+            ("private", EdgeOwner::Transitive),
+        ] {
+            for v in ["co%6dpile", "%41ll", "runtime%3bcompile"] {
+                let mut item = project_reference_item(None);
+                let value = ItemMetadataValue::known(v);
+                match field {
+                    "include" => item.include_assets = value,
+                    "exclude" => item.exclude_assets = value,
+                    _ => item.private_assets = value,
+                }
+                let got = compile_edge_kind(&item, owner);
+                assert!(!got.exact, "{field}={v:?} {owner:?}: {got:?}");
+                assert_ne!(got.edge, Some(EdgeKind::Full), "{field}={v:?} {owner:?}");
+            }
+        }
+        // `ReferenceOutputAssembly` too, though the grid finds the restore
+        // reads it as evaluated: declining costs only spellings no project
+        // writes.
+        for owner in [ENTRY, EdgeOwner::Transitive] {
+            let got = compile_edge_kind(&project_reference_item(Some("%74rue")), owner);
+            assert_eq!(got, CompileContribution::UNKNOWN, "{owner:?}");
+        }
+        // A `%` that is no escape is read as written.
+        let mut item = project_reference_item(None);
+        item.exclude_assets = ItemMetadataValue::known("runtime;%zz");
+        assert_eq!(
+            compile_edge_kind(&item, ENTRY),
+            CompileContribution::exact(Some(EdgeKind::Full))
+        );
+    }
+
+    /// The probed answers the classifier gives on an entry edge besides
+    /// `ReferenceOutputAssembly`'s spellings (SDK 10.0.401):
+    /// `ReferenceOutputAssembly="false" OutputItemType="Reference"` still
+    /// puts Lib on `ReferencePath`; with `Analyzer` nothing; `IncludeAssets=";"`
+    /// is the default filter; and a C# entry edge whose flow a known filter
+    /// blocks references the output the sidecar cannot give alone.
+    #[test]
+    fn output_item_type_empty_asset_lists_and_blocked_csharp_edges() {
+        let with = |f: &dyn Fn(&mut ResolvedItem)| {
+            let mut item = project_reference_item(None);
+            f(&mut item);
+            compile_edge_kind(&item, ENTRY)
+        };
+        let exact = CompileContribution::exact;
+        assert_eq!(
+            with(&|i| {
+                i.reference_output_assembly = ItemMetadataValue::known("false");
+                i.output_item_type = ItemMetadataValue::known("Reference");
+            }),
+            CompileContribution {
+                edge: None,
+                exact: false
+            }
+        );
+        assert_eq!(
+            with(&|i| {
+                i.reference_output_assembly = ItemMetadataValue::known("false");
+                i.output_item_type = ItemMetadataValue::known("Analyzer");
+            }),
+            exact(None)
+        );
+        assert_eq!(
+            with(&|i| i.output_item_type = ItemMetadataValue::known("Reference")),
+            CompileContribution {
+                edge: Some(EdgeKind::Full),
+                exact: false
+            }
+        );
+        assert_eq!(
+            with(&|i| i.include_assets = ItemMetadataValue::known(";")),
+            exact(Some(EdgeKind::Full))
+        );
+        assert_eq!(
+            with(&|i| i.exclude_assets = ItemMetadataValue::known(" ; ")),
+            exact(Some(EdgeKind::Full))
+        );
+        assert_eq!(
+            with(&|i| {
+                i.include = PathBuf::from("/proj/C/C.csproj");
+                i.exclude_assets = ItemMetadataValue::known("compile");
+            }),
+            CompileContribution::UNKNOWN
+        );
     }
 
     #[test]
@@ -8761,6 +9656,7 @@ mod tests {
             exclude_assets: ItemMetadataValue::ABSENT,
             include_assets: ItemMetadataValue::ABSENT,
             private_assets: ItemMetadataValue::ABSENT,
+            output_item_type: ItemMetadataValue::ABSENT,
             unmodelled_reference_metadata: false,
             span: 0..0,
         }

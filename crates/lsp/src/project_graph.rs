@@ -190,10 +190,15 @@ pub struct ProjectNode {
     /// the build has
     /// ([`borzoi_msbuild::ParsedProject::project_references_incomplete`]: an
     /// `Include` the evaluator dropped behind a gate it could not decide,
-    /// say), or a kept reference's compile contribution turns on metadata the
-    /// evaluator could not resolve
-    /// ([`borzoi_msbuild::ItemMetadataValue::Unknown`]), whose edge is dropped
-    /// or degraded (`workspace::compile_edge_kind`). The edges it keeps are
+    /// say), or a kept reference's compile contribution is not one the edges
+    /// can express exactly: it turns on metadata the evaluator could not
+    /// resolve ([`borzoi_msbuild::ItemMetadataValue::Unknown`]), or the build
+    /// references through it what no [`EdgeKind`] is, and its edge is
+    /// dropped or degraded (`workspace::compile_edge_kind`), or it is one of
+    /// several references to one project not all of which are plain, and the
+    /// walk follows only what every one of them allows
+    /// (`workspace::contested_duplicates`, and for the entry
+    /// `workspace::contested_targets`). The edges it keeps are
     /// real; the env built over them is not complete, for the same reason
     /// [`Self::references_uncertain`]'s is not.
     pub references_incomplete: bool,
