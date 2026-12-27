@@ -1463,6 +1463,23 @@ pub struct WholeRead {
     pub digest: u128,
 }
 
+impl WholeRead {
+    /// Record this read, of the file at `path`, in `observer` as well: for a
+    /// set of the reads of something computed from its bytes, where another
+    /// set holds the read itself. It is the same read, made when that one was,
+    /// so `observer`'s set must be dated no later. Nothing is counted: the
+    /// open was.
+    pub fn record_in(&self, observer: &Observer, path: &Path) {
+        observer.push(
+            path,
+            Observation::Stamp(Ok(ReadStamp {
+                stamp: self.stamp,
+                read: StampedRead::Bytes(self.digest),
+            })),
+        );
+    }
+}
+
 /// [`read_stamped`], with the stamp and the digest it recorded.
 pub fn read_stamped_whole(observer: &Observer, path: &Path) -> Result<WholeRead, Failure> {
     let (stamp, bytes) = stamped_bytes(path);
