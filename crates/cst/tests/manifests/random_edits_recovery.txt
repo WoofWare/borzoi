@@ -90,8 +90,6 @@
 10237 | loses NestedModule@34, we have nothing: `module M`
 10237 | loses Types@143, we have nothing: `type U = {`
 10241 | FCS rejects, we accept
-10248 | loses Let@101, we have nothing: `let z = 3`
-10248 | loses Let@90, we have Expr in anonymous/nested@0: `let y = 1`
 10251 | FCS rejects, we accept
 10265 | loses Types@28, we have nothing: `type T with`
 10268 | loses NestedModule@10, we have nothing: `module M`
@@ -278,8 +276,6 @@
 10735 | moves Let@102 from anonymous/nested@0, we have Let in anonymous: `let z = 3`
 10736 | loses NestedModule@11, we have nothing: `module M`
 10741 | loses NestedModule@14, we have nothing: `module M`
-10745 | loses Let@102, we have nothing: `let z = 3`
-10745 | loses Let@92, we have Expr in anonymous/nested@2: `let y = 1`
 10756 | loses Types@23, we have nothing: `type T = int`
 10757 | FCS accepts, we reject
 10760 | FCS accepts, we reject
@@ -360,8 +356,6 @@
 10981 | moves Let@100 from anonymous/nested@81, we have Let in anonymous: `let v = 2`
 11 | loses NestedModule@19, we have nothing: `module M`
 11003 | loses NestedModule@13, we have nothing: `module M`
-11005 | loses Let@117, we have Expr in anonymous/nested@0/nested@19: `let y = 1`
-11005 | loses Let@127, we have nothing: `let x = 1`
 11005 | loses Let@139, we have nothing: `let z = 3`
 11007 | loses NestedModule@13, we have nothing: `module M`
 11009 | loses Types@3, we have nothing: `type U = {`
@@ -613,8 +607,6 @@
 11617 | loses Exception@68, we have nothing: `exception E of int with`
 1162 | FCS accepts, we reject
 1162 | loses Let@93, we have nothing: `let y = 1`
-11626 | loses Let@57, we have Expr in anonymous: `let y = 1`
-11626 | loses Let@67, we have nothing: `let z = 3`
 11626 | loses Let@85, we have nothing: `let v = 2`
 11626 | loses NestedModule@95, we have nothing: `module A =`
 1164 | loses Exception@68, we have nothing: `exception E of int with`
@@ -747,8 +739,6 @@
 11971 | loses Let@173, we have nothing: `let f a =`
 11973 | loses NestedModule@34, we have nothing: `module M = begin`
 11976 | loses Exception@22, we have nothing: `exception E`
-11981 | loses Let@101, we have nothing: `let z = 3`
-11981 | loses Let@90, we have Expr in anonymous/nested@0: `let y = 1`
 11986 | FCS accepts, we reject
 11986 | loses Let@115, we have nothing: `let z = 3`
 11989 | loses Let@176, we have nothing: `let z = 3`
@@ -760,8 +750,6 @@
 120 | loses Let@92, we have nothing: `let y = 1`
 1208 | loses Let@217, we have nothing: `let k =`
 121 | loses NestedModule@34, we have nothing: `module M`
-1212 | loses Let@100, we have nothing: `let z = 3`
-1212 | loses Let@90, we have Expr in anonymous/nested@0: `let y = 1`
 1216 | loses NestedModule@20, we have nothing: `module M`
 1228 | loses Exception@68, we have nothing: `exception E of intwith`
 1240 | FCS accepts, we reject
@@ -923,8 +911,6 @@
 1697 | moves Let@113 from anonymous/nested@0, we have Let in anonymous: `let z = 3`
 1697 | moves Let@123 from anonymous/nested@0, we have Let in anonymous: `let z = 3`
 17 | loses Exception@68, we have nothing: `exception E of int with`
-170 | loses Let@21, we have Expr in anonymous/nested@0: `let f a = a + 1`
-170 | loses Let@37, we have nothing: `let private p = 1`
 1703 | FCS accepts, we reject
 1703 | loses Exception@80, we have nothing: `exception E of int with`
 1720 | FCS accepts, we reject
@@ -988,8 +974,6 @@
 1829 | loses Types@12, we have nothing: `type V = | A | B of int`
 1831 | FCS rejects, we accept
 1844 | loses Expr@198, we have nothing: `G: int`
-185 | loses Let@72, we have Expr in anonymous/nested@0: `let y = 1`
-185 | loses Let@83, we have nothing: `let z = 3`
 1853 | loses Let@36, we have nothing: `let after = T()`
 1865 | FCS accepts, we reject
 1865 | loses Expr@68, we have nothing: `exce`
@@ -1189,8 +1173,6 @@
 2317 | loses NestedModule@18, we have nothing: `module M`
 2318 | FCS accepts, we reject
 2318 | loses Exception@68, we have nothing: `exception E of int with`
-2326 | loses Let@101, we have nothing: `let z = 3`
-2326 | loses Let@90, we have Expr in anonymous/nested@0: `let y = 1`
 2328 | FCS rejects, we accept
 2333 | loses NestedModule@15, we have nothing: `module M`
 2334 | loses Let@260, we have nothing: `[<A>]`
@@ -1319,8 +1301,6 @@
 2661 | moves Let@98 from anonymous/nested@0, we have Let in anonymous: `let z = 3`
 2665 | FCS rejects, we accept
 2669 | loses Exception@68, we have nothing: `exception E of int with`
-2675 | loses Let@101, we have nothing: `let z = 3`
-2675 | loses Let@90, we have Expr in anonymous/nested@0: `let y = 1`
 2683 | loses NestedModule@21, we have nothing: `module M`
 2684 | loses NestedModule@9, we have nothing: `module M`
 2688 | FCS accepts, we reject
@@ -1407,7 +1387,6 @@
 2868 | FCS rejects, we accept
 2874 | loses Exception@68, we have nothing: `exception E of int with`
 2878 | loses Types@49, we have nothing: `type B = int`
-2882 | loses Let@0, we have Attributes in anonymous: `[<A>] let k = 1`
 2882 | loses Types@20, we have nothing: `type T with`
 2884 | loses Exception@67, we have nothing: `exception E of int with`
 2886 | loses Let@171, we have nothing: `let k `
@@ -1416,8 +1395,6 @@
 2890 | loses NestedModule@82, we have nothing: `module M = begin`
 2891 | FCS accepts, we reject
 2891 | loses Exception@77, we have nothing: `exception E of int with`
-2894 | loses Let@175, we have Expr in anonymous/nested@0/nested@84/nested@102: `let v = 2`
-2894 | loses Let@185, we have nothing: `let z = 3`
 2898 | loses NestedModule@22, we have nothing: `module M`
 2898 | loses Types@31, we have nothing: `type R =`
 2900 | FCS accepts, we reject
@@ -1542,7 +1519,6 @@
 3189 | moves Let@84 from anonymous/nested@0, we have Let in anonymous: `let y = 1`
 3193 | loses Let@41, we have nothing: `let a = 1`
 3196 | loses Let@102, we have nothing: `let z  3`
-3199 | loses Expr@293, we have Let in anonymous/nested@0: `let k =`
 3199 | loses NestedModule@20, we have nothing: `module M`
 3200 | loses Types@124, we have nothing: `type V = | A | B of int`
 3201 | loses Types@8, we have nothing: `type R =`
@@ -2008,8 +1984,6 @@
 4259 | loses module@0, we have nothing: `module `
 4260 | loses Types@27, we have nothing: `type T with`
 4261 | loses NestedModule@12, we have nothing: `module M`
-4262 | loses Let@100, we have nothing: `let`
-4262 | loses Let@90, we have Expr in anonymous/nested@0: `let y = 1`
 4264 | FCS accepts, we reject
 4264 | loses Let@113, we have nothing: `let y = 1`
 4264 | moves Let@131 from anonymous/nested@0, we have Let in anonymous: `let z = 3`
@@ -2017,8 +1991,6 @@
 4268 | loses NestedModule@80, we have nothing: `module C =`
 4268 | loses Types@49, we have nothing: `type B = int`
 4268 | moves Exception@101 from anonymous/nested@80, we have Exception in anonymous: `exception E`
-4270 | loses Let@89, we have Expr in anonymous/nested@0: `let y = 1`
-4270 | loses Let@99, we have nothing: `let z = 3`
 4284 | loses Exception@68, we have nothing: `exception E of int with`
 4288 | loses Exception@68, we have nothing: `exception E of int with`
 4289 | loses Let@85, we have nothing: `let y = 1`
@@ -2425,8 +2397,6 @@
 5260 | loses NestedModule@20, we have nothing: `module M`
 5271 | FCS accepts, we reject
 5271 | loses Exception@68, we have nothing: `exception E of int with`
-5272 | loses Let@100, we have nothing: `let z = 3`
-5272 | loses Let@90, we have Expr in anonymous/nested@0: `let y = 1`
 5281 | loses Exception@68, we have nothing: `exception E of int with`
 5285 | loses Types@64, we have nothing: `type T = int`
 5286 | loses Expr@20, we have Let in module M@0: `let after = T()`
@@ -2565,8 +2535,6 @@
 5638 | loses NestedModule@34, we have nothing: `module M`
 564 | FCS accepts, we reject
 564 | loses Exception@68, we have nothing: `exception E of int with`
-5643 | loses Let@100, we have nothing: `let z = 3`
-5643 | loses Let@90, we have Expr in anonymous/nested@0: `let y = 1`
 5644 | FCS rejects, we accept
 5645 | loses NestedModule@103, we have nothing: `module C ==`
 5647 | moves Let@121 from anonymous/nested@0, we have Let in anonymous: `let z = 3`
@@ -2637,7 +2605,6 @@
 5801 | loses Exception@68, we have nothing: `exception E of int with`
 5803 | loses Let@193, we have nothing: `let q = 1`
 5803 | loses NestedModule@182, we have nothing: `module N = let q = 1`
-5805 | loses Expr@34, we have Let in anonymous/nested@0: `let a = 1`
 5805 | loses NestedModule@19, we have nothing: `module M`
 5813 | FCS rejects, we accept
 5816 | loses Types@69, we have nothing: `type C = int`
@@ -2935,8 +2902,6 @@
 6580 | moves NestedModule@85 from anonymous/nested@0, we have NestedModule in anonymous: `module C =`
 6584 | loses Types@30, we have nothing: `type`
 6591 | loses Types@41, we have nothing: `type U = {`
-66 | loses Let@101, we have nothing: `let zz = 3`
-66 | loses Let@90, we have Expr in anonymous/nested@0: `let y = 1`
 6600 | loses Types@9, we have nothing: `type`
 6612 | FCS accepts, we reject
 6612 | loses Exception@68, we have nothing: `exception E of int with`
@@ -3007,8 +2972,6 @@
 678 | loses Let@220, we have nothing: `let g = { new I with member _.M = 1 }`
 6782 | loses Exception@69, we have nothing: `exception E of int with`
 6783 | loses Types@48, we have nothing: `[<A>] type S = int`
-6789 | loses Let@101, we have nothing: `let z = 3`
-6789 | loses Let@90, we have Expr in anonymous/nested@0: `let y = 1`
 679 | loses NestedModule@68, we have nothing: `module B =`
 6794 | loses Let@16, we have nothing: `let w =`
 68 | FCS accepts, we reject
@@ -3061,8 +3024,6 @@
 6901 | loses Exception@68, we have nothing: `exception E of int with`
 6902 | loses NestedModule@13, we have nothing: `module M`
 6914 | loses NestedModule@36, we have nothing: `module M`
-6919 | loses Let@101, we have nothing: `let z = 3`
-6919 | loses Let@90, we have Expr in anonymous/nested@0: `let y = 1`
 6931 | loses Let@100, we have nothing: `let z = 3`
 6931 | loses Let@72, we have nothing: `let y = 1`
 6931 | loses Let@90, we have nothing: `let v = 2`
@@ -3078,9 +3039,7 @@
 6955 | loses Exception@67, we have nothing: `exception E of int with`
 6955 | loses Let@168, we have nothing: `let g = { new I with member _.M = 1 }`
 6971 | loses Exception@76, we have nothing: `exception E of int with`
-6974 | loses Let@101, we have nothing: `let rec h x = h x`
 6974 | loses Let@119, we have nothing: `let z = 3`
-6974 | loses Let@90, we have Expr in anonymous/nested@0: `let y = 1`
 6979 | loses NestedModule@14, we have nothing: `module M`
 6984 | loses Exception@68, we have nothing: `exception E of int with`
 6987 | FCS accepts, we reject
@@ -3611,8 +3570,6 @@
 8249 | loses Exception@68, we have nothing: `exception E of int with`
 8249 | loses Expr@135, we have Let in namespace N@0/nested@120: `let f a =`
 8251 | loses NestedModule@15, we have nothing: `module M`
-8252 | loses Let@100, we have nothing: `let z = 3`
-8252 | loses Let@90, we have Expr in anonymous/nested@0: `let y = 1`
 8255 | loses Expr@14, we have nothing: `async {`
 8257 | FCS accepts, we reject
 8257 | loses Let@168, we have nothing: `let z = 3`
@@ -4145,9 +4102,7 @@
 9572 | loses Let@262, we have nothing: `[<A>>]`
 9572 | loses NestedModule@14, we have nothing: `module M`
 9576 | loses Let@53, we have nothing: `let private p = 1`
-9579 | loses Let@101, we have nothing: `let z = 3`
 9579 | loses Let@111, we have nothing: `let z = 3`
-9579 | loses Let@90, we have Expr in anonymous/nested@0: `let y = 1`
 9585 | FCS accepts, we reject
 9585 | loses Exception@68, we have nothing: `exception E of int with`
 9587 | moves Types@78 from anonymous, we have Types in anonymous/nested@0: `type C = int`
@@ -4186,7 +4141,6 @@
 9690 | loses Let@112, we have nothing: `let y = 1`
 9691 | loses NestedModule@20, we have nothing: `module M`
 9698 | loses Types@17, we have nothing: `type`
-97 | loses Expr@21, we have Let in anonymous/nested@0: `let x = 1`
 970 | loses Expr@3, we have nothing: `x.`
 970 | loses Expr@9, we have nothing: `[|`
 9702 | loses Let@36, we have nothing: `let g () =`

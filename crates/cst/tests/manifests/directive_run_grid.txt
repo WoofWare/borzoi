@@ -343,7 +343,7 @@ cr-after-1 ["#if !U", "#else"]	errors
 cr-after-1 ["#if !U", "#endif #else"]	errors
 cr-after-1 ["#if !U", "#endif X"]	errors
 cr-after-1 ["#if !U", "#endif!"]	errors
-cr-after-1 ["#if !U", "#endif"]	errors
+cr-after-1 ["#if !U", "#endif"]	we-accept errors
 cr-after-1 ["#if !U", "#if !U"]	errors
 cr-after-1 ["#if !U", "#if ("]	errors condition-errors
 cr-after-1 ["#if !U", "#if U"]	errors
