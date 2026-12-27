@@ -192,7 +192,7 @@ fn check_printed_at<V: Version>(
 }
 
 /// A caught panic's message.
-fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
+pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
     payload
         .downcast_ref::<&str>()
         .copied()

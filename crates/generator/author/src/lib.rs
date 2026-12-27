@@ -83,7 +83,9 @@ impl Given {
 /// of an [`Output`].
 ///
 /// Bytes that are no input are refused, as is a file nested deeper than
-/// [`MAX_DEPTH`](borzoi_print_wire::MAX_DEPTH), however deep that is.
+/// [`MAX_DEPTH`](borzoi_print_wire::MAX_DEPTH), however deep that is. Such a file is leaked,
+/// as dropping it would take stack for each level it has. The refusal ends the run, so a run
+/// leaks one at most, and a module's memory goes with the call.
 pub fn step<V: Version>(
     input: &[u8],
     generate: impl FnOnce(&Given) -> Result<ImplFile<V>, Stop>,
@@ -94,7 +96,6 @@ pub fn step<V: Version>(
         Ok(file) => match borzoi_print_wire::write(&file) {
             Ok(file) => Output::Done(file),
             Err(borzoi_print_wire::TooDeep) => {
-                // Dropping it would take stack for each level it has.
                 std::mem::forget(file);
                 Output::Refuse(format!(
                     "the generated file is nested deeper than {}",

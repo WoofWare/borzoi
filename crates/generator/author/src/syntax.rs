@@ -30,11 +30,14 @@ pub fn unquoted(token: &str) -> &str {
 ///
 /// # Errors
 ///
-/// If it is no [`Ident`]. `global`, which starts a path at the root and names nothing, is
-/// not one.
+/// If it is no [`Ident`]. A path may hold other tokens than identifiers: an operator, and
+/// `global` or `base` at its start, which is not the name ``` ``global`` ``` or
+/// ``` ``base`` ```. So a token is read if it is in backticks, or is a word but those two.
 pub fn ident(token: &str) -> Result<Ident, String> {
-    if token == "global" {
-        return Err("a path from `global`".to_owned());
+    let is_quoted = token.starts_with("``");
+    let is_word = token.starts_with(|c: char| c.is_alphabetic() || c == '_');
+    if !is_quoted && (!is_word || matches!(token, "global" | "base")) {
+        return Err(format!("a path with `{token}`, which is no name"));
     }
     Ident::new(unquoted(token)).map_err(|error| format!("the name {token}: {error:?}"))
 }

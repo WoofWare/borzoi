@@ -5,7 +5,7 @@
 //! exported with it runs as a module, [`super::module`] holds.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
@@ -24,7 +24,7 @@ use crate::common::{
     catch_unwind_silent, collect_fsharp_corpus_files, corpus_root, myriad_corpus_root, par_map,
     read_corpus_source,
 };
-use crate::print_roundtrip::lower;
+use crate::print_roundtrip::{lower, panic_message};
 use crate::syntax_wire::bounds::{node, v11 as facade};
 use crate::syntax_wire::schema::{File, Schema, Value};
 
@@ -54,12 +54,10 @@ fn wanted_defns<'t>(decls: &'t [NormalisedDecl], out: &mut Vec<&'t NormalisedTyp
 }
 
 /// How many were read, and how many were not.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Copy)]
 struct Tally {
     types: [usize; 2],
     attributes: [usize; 2],
-    /// Files that the oracle has no tree of.
-    unmodelled: Vec<PathBuf>,
 }
 
 impl Tally {
@@ -68,7 +66,7 @@ impl Tally {
     fn check_type(&mut self, got: v11::Type<'_>, wanted: &NormalisedType) {
         let read = ty(got);
         let wanted = lower::ty(wanted);
-        let rooted = read == Err("a path from `global`".to_owned());
+        let rooted = read == Err("a path with `global`, which is no name".to_owned());
         if !(rooted && format!("{wanted:?}").contains("Ident(\"global\")")) {
             assert_eq!(
                 read.clone().ok(),
@@ -150,10 +148,9 @@ fn sweep(path: &Path) -> Tally {
     let wanted = match catch_unwind_silent(|| normalise_parse(&parse)) {
         Ok(NormalisedRoot::Impl(wanted)) => wanted,
         Ok(NormalisedRoot::Sig(_)) => panic!("{path:?} is an implementation file"),
-        Err(_) => {
-            tally.unmodelled.push(path.to_owned());
-            return tally;
-        }
+        // The oracle does not model a type given as inline IL, `(# … #)`.
+        Err(payload) if panic_message(&*payload).contains("LibraryOnlyILAssembly") => return tally,
+        Err(payload) => std::panic::resume_unwind(payload),
     };
     let file = v11::File::read(&wire).expect("a wire");
     let v11::ParsedInput::ImplFile(got) = file.root() else {
@@ -189,12 +186,6 @@ fn types_and_attributes_are_read_as_the_lowering_reads_them() {
             total[0] += one[0];
             total[1] += one[1];
         }
-        total.unmodelled.extend(tally.unmodelled);
-    }
-    // The oracle does not model a type given as inline IL, `(# … #)`.
-    for path in &total.unmodelled {
-        let src = read_corpus_source(path).expect("read before");
-        assert!(src.contains("(#"), "{path:?} is not modelled");
     }
     assert!(
         total.types[0] > 3000 && total.attributes[0] > 3000,
@@ -304,7 +295,7 @@ fn decls(file: &v11::File) -> Vec<v11::ModuleDecl<'_>> {
 }
 
 /// A path is all of its names or is refused: the wire has an active pattern's apart from the
-/// others, and `global` is no name.
+/// others, and has operators, `global` and `base` among them, which are no names.
 #[test]
 fn a_path_is_read_whole() {
     let path_of = |text: &str| {
@@ -324,7 +315,17 @@ fn a_path_is_read_whole() {
     assert_eq!(path_of("A.B.c\n"), names(&["A", "B", "c"]));
     assert_eq!(path_of("A.``b c``\n"), names(&["A", "b c"]));
     assert_eq!(path_of("A.``global``\n"), names(&["A", "global"]));
-    for refused in ["A.B.(|C|_|)\n", "A.(|C|D|)\n", "global.A.b\n"] {
+    assert_eq!(path_of("``base``.b\n"), names(&["base", "b"]));
+    for refused in [
+        "A.B.(|C|_|)\n",
+        "A.(|C|D|)\n",
+        "global.A.b\n",
+        "base.b\n",
+        "A.(+)\n",
+        "A.( * )\n",
+        "A.(.. ..)\n",
+        "A.(..   ..)\n",
+    ] {
         assert!(path_of(refused).is_err(), "{refused}");
     }
 }
