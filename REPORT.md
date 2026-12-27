@@ -2,8 +2,28 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its fifth review.** Branch `claude/composed-sources-2124`, one commit, `d0263b6e4`, on `main` at `edcfcac12`.
+**Ready for its sixth review.** Branch `claude/composed-sources-2124`, one commit, `b6975594e`, on `main` at `edcfcac12`.
 It changes tests and one document, and no parser code. The filter branches sit on it, so please land it before them.
+
+## Since the fifth review: one digest for each set
+
+The header of each of the three base files now has a line such as `# Sources: 12000, fnv1a64:…`. It is the 64-bit FNV-1a hash of
+every name and source in turn, each after its length, so it is the same on every platform and version. It is checked before
+anything is parsed or compared. A base made from other sources fails, and the message says to run
+`tools/cst-grid-base.sh`.
+
+- **The test** (`a_base_is_of_its_own_sources_alone`) changes a source, renames one, swaps two, drops one, and moves a
+  letter from a name to its source. Each is refused, and so is a base with no digest.
+- **For real:** with another seed in `random_edits.rs`, the sweep fails with that message alone.
+- No key moves in the three base files. Nothing else in the branch has changed, but for one number in the commit message:
+  **the table has 24,123 programs, not 25,245.** I had given you the full product. 1,122 of its cells can't exist, as nothing
+  starts left of column 0. The counts out of it (4,217, 2,652, 1,850) are counts of real programs and stand. #2242 quotes
+  the wrong total.
+
+**Six other grids with a base have the same gap,** for you to file. They name a cell by labels and not by its whole text:
+`bracket_leftovers_grid`, `debris_grid`, `glued_brack_pat_recovery`, `module_recover_grid`, `nested_module_scope` and
+`rhs_error_grid`. The other four have the whole source in the key: `brace_field_equals_grid`, `decl_sequence_grid`,
+`record_field_grid` and `unfinished_followers`. The six could use the same function, with the pairs that they already build.
 
 ## Since the fourth review
 
@@ -27,7 +47,7 @@ accepted lines are deleted.
 | Valid code: two keys | `misread`, and `misread without an error` as well for a wrong tree or one that can't be compared. A wrong tree may become a rejection, and not the reverse |
 | Nothing accepted for valid code | An accepted key of a source that F# accepts fails the sweep |
 | The check that the lines are whole | For every random case, what we have at each of F#'s declarations is put together again from the lines, and must equal what our tree has |
-| The base script itself | Run twice, over `c914fea7d` and `edcfcac12`: it works. It also refreshes nine other grids' base files, which `main` has outgrown. I left those out, as they have nothing to do with this |
+| The base script itself | Run three times, the last over `edcfcac12`: it works. It also refreshes nine other grids' base files, which `main` has outgrown. I left those out, as they have nothing to do with this |
 
 **I tried the whole-lines check** by making the lines drop a distinction, twice: always saying "nothing", and ignoring which
 module. The sweep fails at once, each time.
@@ -41,7 +61,7 @@ it where the parser on `main` agrees.
 
 | set | sources | what is compared |
 |---|---|---|
-| `composed_pairs`: every declaration after every other | 25,245 programs: 17 first ones, 11 second ones, three ways to give attributes, nine ways to follow, five containers | verdicts, and trees of accepted files |
+| `composed_pairs`: every declaration after every other | 24,123 programs: 17 first ones, 11 second ones, three ways to give attributes, nine ways to follow, five containers | verdicts, and trees of accepted files |
 | `composed_programs`: random nested programs | 6,000, a good third valid | the same, and what we have at each module-level declaration and file header that F# keeps |
 | `random_edits_recovery`: random damage | 12,000 | the same |
 
@@ -50,7 +70,7 @@ The three take about two minutes together. In their first form they found what t
 
 ## What it says about `main`
 
-Of the 25,245 programs, `main` rejects 4,217 that F# accepts, has another tree for 429, and accepts 807 that F# rejects.
+Of the 24,123 programs, `main` rejects 4,217 that F# accepts, has another tree for 429, and accepts 807 that F# rejects.
 
 - **In 2,652 of the 4,217 the first declaration has two members on one line** (`member _.M = 1; member _.N = 2`). `main`
   then rejects what follows. This is #2242.
@@ -65,7 +85,7 @@ Of the 25,245 programs, `main` rejects 4,217 that F# accepts, has another tree f
 | `cargo clippy -p borzoi-cst --lib -- -D warnings` | pass |
 | `cargo doc`, `-D warnings`, `borzoi-cst` and `borzoi-oracle-harness` | pass |
 | `cargo test -p borzoi-oracle-harness` (it wants a row for each new generator) | 290 pass |
-| `cargo test -p borzoi-cst --test all`, the case groups' check and the groups that use `common/recovery.rs` | 73 pass |
+| `cargo test -p borzoi-cst --test all`, the case groups' check, `common::` and every grid with a base file | 81 pass |
 | `bash tools/ci/corpus-sweeps.sh recovery` | 6 pass, the three new ones among them |
 
 I didn't run the other tests: no code of theirs has changed. Nothing was run on macOS.
@@ -101,7 +121,7 @@ can't (`type`, `module`, `open`), it is rejected, as in the table's 2,652.
 
 The correction in the parked 2124a fixes both, and #2242's own example. As a change of its own, on these sets:
 
-- 1,850 more of the table's 25,245 programs are read right: 1,540 that `main` rejects and 310 that it gives the wrong tree. Another 106 go from
+- 1,850 more of the table's 24,123 programs are read right: 1,540 that `main` rejects and 310 that it gives the wrong tree. Another 106 go from
   the wrong tree to a rejection, and wait for the change to module declarations. None that `main` reads right changes.
 - Of the random edits, 218 more valid ones are read right, and hundreds of declarations are no longer lost.
 - Five keys are worse, all in broken code, and each named with its reason. **One needs an issue:** `main` accepts
