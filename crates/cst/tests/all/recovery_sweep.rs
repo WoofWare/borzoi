@@ -48,9 +48,15 @@
 //! `BORZOI_RECOVERY_SOAK=all` runs every token and every member name of every
 //! file instead (a long soak, not a gate).
 //!
+//! [`random_edits`] damages sources at random, and [`composed`] builds valid ones
+//! and near ones out of declarations; both hold what we read to a base file from `main`.
+//!
 //! `BORZOI_RECOVERY_EXPLAIN=<path> … explain_recovered_file -- --ignored
 //! --nocapture` prints one file's units on both sides, which are damaged, and
 //! the verdict: the triage tool for a divergent manifest line.
+
+mod composed;
+mod random_edits;
 
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
@@ -70,6 +76,10 @@ use crate::common::{
     catch_unwind_silent, collect_fsharp_corpus_files, corpus_root, fcs_ast_batch,
     fcs_parse_had_errors, par_map, read_corpus_source,
 };
+
+/// Regenerates the manifests of [`random_edits`] and [`composed`], for a failure
+/// message.
+const UPDATE: &str = "BORZOI_UPDATE_MANIFESTS=1 bash tools/ci/corpus-sweeps.sh recovery";
 
 /// Token positions drawn per file by the default (gating) FCS-free sample.
 const TOKEN_POSITIONS_PER_FILE: usize = 2;
