@@ -53,9 +53,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, SystemTime};
@@ -290,8 +290,10 @@ impl DiskEntry {
 #[derive(Debug)]
 pub struct DiskCache<D: Disk = HostDisk> {
     disk: D,
-    /// What each path read held, keyed by the spelling it was read under.
-    entries: RefCell<HashMap<PathBuf, Cached>>,
+    /// What each path read held, keyed by the spelling it was read under: raw,
+    /// since `Path`'s equality ignores a trailing separator, which the kernel
+    /// does not.
+    entries: RefCell<HashMap<OsString, Cached>>,
     /// The latest generation's number. Generation 0 is the work done before
     /// the first one begins.
     generation: u64,
@@ -341,7 +343,7 @@ impl<D: Disk> DiskCache<D> {
             return answer(&self.read(path, Nanos(0), None));
         };
         let mut entries = self.entries.borrow_mut();
-        match entries.get_mut(path) {
+        match entries.get_mut(path.as_os_str()) {
             Some(cached) => {
                 let fresh = match cached.confirmed {
                     Confirmed::In(generation) if generation == self.generation => None,
@@ -360,7 +362,7 @@ impl<D: Disk> DiskCache<D> {
                 let entry = self.read(path, now, None);
                 let result = answer(&entry);
                 entries.insert(
-                    path.to_path_buf(),
+                    path.as_os_str().to_owned(),
                     Cached {
                         key: path_dedup_key(&lexically_normalize(path)),
                         entry,
