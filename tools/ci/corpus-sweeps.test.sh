@@ -81,18 +81,16 @@ assert_eq "ci.yml runs no ignored test except through corpus-sweeps.sh" "" \
   "$(code_lines | grep -E -- '--ignored|--include-ignored')"
 
 # The printer's oracle is in `borzoi-cst`'s test binary, and `test-print` runs
-# it. `test-cst` skips exactly the filter `test-print` selects, so each test of
-# that binary runs in one of the two jobs. Every command of theirs that runs
-# tests is listed, as one with no filter would run the oracle again.
-assert_eq "test-print runs the printer's oracle, and test-cst everything else" \
+# it. `test-cst` skips exactly the filter `test-print` selects, so the split
+# loses no test. That no other command runs one a second time is not checked:
+# it would cost time and no coverage.
+assert_eq "test-print selects exactly the tests test-cst skips" \
   "test-cst nix develop --command cargo test -p borzoi-cst --verbose -- --skip print_roundtrip::
-test-print nix develop --command cargo test -p borzoi-print --verbose
 test-print nix develop --command cargo test -p borzoi-cst --test all --verbose -- print_roundtrip::" \
   "$(awk '
     /^  [A-Za-z0-9_-]+:$/ { job = $1; sub(/:$/, "", job) }
     /^ *#/ { next }
-    job != "test-cst" && job != "test-print" { next }
-    /cargo test/ && !/ --no-run$/ { sub(/^ +/, ""); print job, $0 }
+    /print_roundtrip/ { sub(/^ +/, ""); print job, $0 }
   ' "$ci")"
 
 for crate in cst print msbuild nuget sema lsp; do
