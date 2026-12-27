@@ -1,6 +1,6 @@
 # Report: #2032, restarted with plain closures only
 
-- **Commit:** `458cd0e` on `claude/plain-framework-producers-2032`, one commit on `origin/main` `1880a1e`.
+- **Commit:** `0a26f85` on `claude/plain-framework-producers-2032`, one commit on `origin/main` `c914fea`. Round 2: round 1 was `458cd0e`, reviewed as `b03561f`.
 - **Restart:** this restarts `claude/producer-framework-is-the-builds-2032` (round 1 reviewed as `9d7eb8f`; the branch is kept at `d258d42`, with its `Build` type and one-walk design). That branch took one round. This is round 1 of the restart.
 - **Report branch:** `claude/cloud-report/2032`. The earlier report is in this branch's history.
 
@@ -113,3 +113,68 @@ All under `nix develop`, tests under `setpriv --bounding-set=-dac_override,-dac_
    - `bash tools/ci/corpus-sweeps.sh lsp`.
 
    After the reference check changed, the no-plainness mutation was run again on this commit: 24 cells wrong in the pairs grid and 3 in the SDK 8 run, as before.
+
+## Round 2: the first review's three findings
+
+I started from `b03561f`, the signed `458cd0e` with an identical tree, and kept its credit lines. The change is amended in place to `0a26f85`, still one commit, rebased onto `c914fea`.
+
+### 1. Every project in the closure is built once (P1)
+
+**Reproduced.** In App `net10.0` → X `net10.0` → Y `net8.0` → Deep `net8.0;net10.0`, App and X record Deep as `net10.0`, and Y builds against Deep's `net8.0`. The plan accepted X, so the sidecar would substitute Deep's `net10.0` into Y.
+
+**The rule.** The plan's choice of builds is unchanged; it is `main`'s, now named `csharp_build_by_alias`. `csharp_build` keeps a plan only where, for the entry and for each member at the build the plan gives it, every project that build references is the plan's build of that project.
+
+What each build references comes from the project's own restore: `project_assets::recorded_project_frameworks(project, build)` reads its `targets` entry for that build through `main`'s own `enumerate_one_for_tfm`, so a long `targets` key is found. That list covers the project's own references and the transitive ones the SDK adds, recorded as the build MSBuild chooses for them. The review's App and X recording Deep at `net10.0` is that.
+
+A member whose own file doesn't read, or which records a project the closure leaves out, declines too. The reason string, `CSHARP_CLOSURE_BUILT_TWICE`, now says all of this.
+
+**Held to real builds.** `every_project_of_a_named_closure_is_built_once` checks two things:
+- where a plan is named, every build that reads a project of its closure chooses the same build of it, the plan's: App's build and each member's at its planned build, as reported by `PrepareProjectReferences`;
+- where a plan is declined for a project not built once, MSBuild really does build some project of the alias-only plan's closure twice.
+
+| Case | Expected | Result |
+|---|---|---|
+| App → X (`net8.0`) → Deep (`net8.0;net10.0`) | X declined | declined |
+| The same, Deep `net8.0` only | X named | named |
+| App → X (`net10.0`) → Y (`net8.0`) → Deep (the review's chain) | X declined | declined |
+| The same, App also referencing Y | Y declined, and X declined too | both declined |
+| Diamond App → A, B → Deep, both `net10.0` | both named | both named |
+| Diamond with B `net8.0` | B declined, A named (Deep `net10.0`, as App and A take it) | as expected |
+
+**The property.** `a_named_closure_builds_each_project_as_every_referrer_chooses`, a fixed-seed generator over 80 graphs of two to five plain C# projects, with builds from `net8.0`, `net10.0` and `netstandard2.0` and forward edges only. Each project's assets file is written as a restore records it: for each build, every reachable project at the build `borzoi_nuget`'s `get_nearest` picks for it. For each of an F# entry's references, the plan is either declined, or builds every project of its closure as every build referencing it chooses (the entry's, and each member's at its planned build). Both outcomes occur.
+
+**Mutation:** without the per-member check, keeping the entry's, both fail.
+- The property: a plan builds a member whose build takes another project as another build.
+- The real-build chain test: "X's plan builds Deep as net10.0, which MSBuild builds as each of these".
+
+### 2. The linked folder, asked of MSBuild through the link (P2)
+
+Through `ws/Mid/Mid.csproj`, the path App references, MSBuild resolves Mid's `../Deep` beside the link, so the decoy `ws/Deep` is built. I made the decoy plain `net8.0` so App's build succeeds and there is an answer to hold.
+
+Restored through the link, Mid's own restore drops the relative reference and records none. So `main`'s plan, and this one (the test checks they are equal), names Mid with a closure holding no Deep. The sidecar opens `vault/Mid`, finds `vault/Deep` among its references, and refuses the closure (`MissingProjectTfm`), so the reference is unread.
+
+`a_linked_folder_s_reference_is_left_to_the_sidecar_to_refuse` pins this: MSBuild's reading through the link (Deep `net8.0`, the decoy), and the plan's closure holding Mid alone. My earlier version restored and queried `vault/Mid`, which isn't what App's build does.
+
+### 3. "Declined as main declines" is checked (P2)
+
+`planned_csharp_build` (`test-support`) takes a `guarded` switch. For every plain cell, the grid now requires the guarded plan to equal the plan without the guards exactly, whether named (same build and closure) or declined (same reason), and a named cell to be MSBuild's build. So losing, for example, SDK 8's long-key lookup would now fail on the cells it moves.
+
+### Commands, round 2
+
+All under `nix develop`, tests under `setpriv --bounding-set=-dac_override,-dac_read_search`.
+
+- `cargo test -p borzoi --test all -- producer_framework_msbuild_diff::`: 6 passed, 1 ignored. Pairs grid 206 / 51 / 17 / 138 / 34; SDK 8 run 31 / 12 / 12 / 7 / 1, the same tallies as round 1.
+- `cargo test -p borzoi --lib -- a_named_closure_builds_each_project`: the first run failed. The test compared the closure's keys, spelt `P0/../P2/P2.csproj`, with canonical paths. That was the test's own fault; it canonicalises now, and passes.
+- The mutation above.
+- The full gate on `8cfc13b` (on `f5a34d6`), all passing:
+  - `cargo fmt --check`;
+  - workspace clippy with all features;
+  - `borzoi` docs with `-D warnings`;
+  - `hostile::`;
+  - `cargo test -p borzoi`: lib 1223 passed, `tests/all` 793 passed;
+  - the whole grid: 454 / 60 / 20 / 374 / 56, the 20 now checked equal to the unguarded plan;
+  - `bash tools/ci/corpus-sweeps.sh lsp`.
+- `origin/main` then moved twice: #2238 (`generator`, `boundaries.tsv`, `flake.nix`), then #2240 (`cst`). I rebased with no conflict each time.
+  - After #2238: workspace clippy, `hostile::` and `cargo test -p borzoi` (1223 + 793) passed.
+  - After #2240, on `0a26f85`: workspace clippy and `cargo test -p borzoi` (1223 + 793) passed.
+  - The fmt, docs, whole-grid and sweep steps weren't rerun after the rebases. The rebases touched no file of this change.
