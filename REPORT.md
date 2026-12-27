@@ -2,9 +2,16 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for review.** Branch `claude/swallowed-closer-2124g`, one commit, `58b24c92f`, on the test branch `claude/composed-sources-2124`
-(`7b56dbf0b`), which lands first. Both are on `main` at `d609041da`. No file is accepted, rejected or given another tree than on
+**Ready for its last review.** Branch `claude/swallowed-closer-2124g`, one commit, `3b106b5cb`, on the test branch's reviewed head
+`1f35a1a77` (#2268), which lands first. No file is accepted, rejected or given another tree than on
 `main`.
+
+**Since its first review:** the row in `boundaries.tsv` for `lexfilter_diff/swallowed_tokens.rs`. Nothing else in its diff has
+changed, but for the spelling of the modules in the two `random_edits_recovery` lines that go. They are the same two, 2428 and 8968.
+
+**No line of `operator_field_grid` goes.** I merged #2260 (`eed03b61f`) into this branch in a scratch worktree and
+regenerated that grid and the four others about fields, glued lists and stray closers: nothing moves. So this branch needs nothing from #2260, and the two can
+land in either order.
 
 ## What it does
 
@@ -82,13 +89,13 @@ None of the three new sets has anything worse than `main`, with a loss in valid 
 
 ## Checks
 
-The parser code is the same in all of these. What came between is the test branch's last two rounds, and two changes of
-`main` that don't touch the parser.
+The parser code is the same in all of these. What came between is the test branch's last rounds, and changes of `main` that
+don't touch the parser.
 
 On the final commit:
 
 - `cargo fmt --check`, and clippy over `borzoi-cst` with all targets and features
-- the sweep `recovery`, with the three new sets
+- the three new sets, and `borzoi-oracle-harness` (290 tests), which checks the new row
 
 On `main` at `edcfcac12`:
 
