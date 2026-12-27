@@ -2495,8 +2495,8 @@ immutable-root contents exempt as in D3. A `.dll` event marks paths for
 re-`stat`. It no longer clears every env. `pdb_images` is keyed by the DLL's
 stamp.
 
-**C# references** keep their event-driven invalidation. With
-`enableCSharpProjectReferences`, a `.cs` edit changes neither the F#
+**C# references** keep their event-driven invalidation. With C# references
+read (which the server offers no host yet, #2279), a `.cs` edit changes neither the F#
 project's evaluation nor any DLL in the env's read set. The sidecar
 re-derives its content-addressed metadata only when the env is rebuilt
 (`metadata_dlls_for_csproj`). So a `.cs`/`.csproj` event still drops every
