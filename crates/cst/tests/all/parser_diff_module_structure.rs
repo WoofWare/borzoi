@@ -4301,7 +4301,7 @@ fn diff_ast_val_field_attr_then_plain() {
 /// once `parse_attribute_lists` has consumed the run).
 #[test]
 fn diff_ast_class_local_let_attr_volatile() {
-    assert_asts_match_fcs_rejects_ours_accepts(
+    assert_asts_match_allow_errors(
         "type Foo private (i : int) =\n  [<VolatileField>] let mutable foo = i\n  member _.Foo = foo\n",
     );
 }
@@ -4309,7 +4309,7 @@ fn diff_ast_class_local_let_attr_volatile() {
 /// Phase 10.7l — an attribute on a plain (immutable) class-local `let`.
 #[test]
 fn diff_ast_class_local_let_attr_plain() {
-    assert_asts_match_fcs_rejects_ours_accepts("type T() =\n  [<A>] let x = 1\n  member _.X = x\n");
+    assert_asts_match_allow_errors("type T() =\n  [<A>] let x = 1\n  member _.X = x\n");
 }
 
 /// Phase 10.7l — the offside `[<A>]⏎let …` layout (the attribute on its own
@@ -4322,23 +4322,19 @@ fn diff_ast_class_local_let_attr_offside() {
 /// Phase 10.7l — a multi-attribute list (`[<A; B>]`) on a class-local `let`.
 #[test]
 fn diff_ast_class_local_let_attr_multi() {
-    assert_asts_match_fcs_rejects_ours_accepts(
-        "type T() =\n  [<A; B>] let x = 1\n  member _.X = x\n",
-    );
+    assert_asts_match_allow_errors("type T() =\n  [<A; B>] let x = 1\n  member _.X = x\n");
 }
 
 /// Phase 10.7l — two attribute lists ahead of a class-local `let`.
 #[test]
 fn diff_ast_class_local_let_attr_two_lists() {
-    assert_asts_match_fcs_rejects_ours_accepts(
-        "type T() =\n  [<A>]\n  [<B>] let x = 1\n  member _.X = x\n",
-    );
+    assert_asts_match_allow_errors("type T() =\n  [<A>]\n  [<B>] let x = 1\n  member _.X = x\n");
 }
 
 /// Phase 10.7l — a class-local-`let` attribute with an argument (composing 10.5b).
 #[test]
 fn diff_ast_class_local_let_attr_arg() {
-    assert_asts_match_fcs_rejects_ours_accepts(
+    assert_asts_match_allow_errors(
         "type T() =\n  [<CompiledName(\"X\")>] let x = 1\n  member _.X = x\n",
     );
 }
@@ -4346,9 +4342,7 @@ fn diff_ast_class_local_let_attr_arg() {
 /// Phase 10.7l — an attribute on a class-local `let rec`.
 #[test]
 fn diff_ast_class_local_let_attr_rec() {
-    assert_asts_match_fcs_rejects_ours_accepts(
-        "type T() =\n  [<A>] let rec f x = f x\n  member _.M = 1\n",
-    );
+    assert_asts_match_allow_errors("type T() =\n  [<A>] let rec f x = f x\n  member _.M = 1\n");
 }
 
 /// Phase 10.7l — a class-local `let … and …` group: FCS homes the attribute on
@@ -4356,7 +4350,7 @@ fn diff_ast_class_local_let_attr_rec() {
 /// empty), mirroring the module-level projection.
 #[test]
 fn diff_ast_class_local_let_attr_and_chain() {
-    assert_asts_match_fcs_rejects_ours_accepts(
+    assert_asts_match_allow_errors(
         "type T() =\n  [<A>] let rec a = 1\n  and b = 2\n  member _.S = a + b\n",
     );
 }
@@ -4380,7 +4374,7 @@ fn diff_ast_class_local_let_attr_only() {
 /// the first carries attributes (the second's binding `attributes` is empty).
 #[test]
 fn diff_ast_class_local_let_attr_then_plain() {
-    assert_asts_match_fcs_rejects_ours_accepts(
+    assert_asts_match_allow_errors(
         "type T() =\n  [<A>] let x = 1\n  let y = 2\n  member _.S = x + y\n",
     );
 }

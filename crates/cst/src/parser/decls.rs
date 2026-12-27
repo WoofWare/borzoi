@@ -1497,26 +1497,12 @@ impl<'src> Parser<'src> {
                 place = ModulePlace::Separated;
                 continue;
             }
-            if self.peek_is_expr_start() {
-                // `depth > 0`: inside an offside block this body did not open
-                // and no declaration owns — the remains of a construct a
-                // declaration parser abandoned part-way (a type whose member
-                // did not parse leaves the rest of its body here). Those
-                // tokens sit deeper than this body's offside line, so they
-                // cannot begin a declaration of it; FCS never makes one of
-                // them either. Same handling as a same-line continuation.
-                if place != ModulePlace::Separated || depth > 0 {
-                    // Same-line continuation that couldn't be absorbed by
-                    // the prior decl. Record an error and bump as ERROR;
-                    // keep `place` as it is, so any further dangling raws on
-                    // this row also error rather than starting fresh decls.
-                    self.errors.push(ParseError {
-                        message: "unexpected token".to_string(),
-                        span,
-                    });
-                    self.bump_into(SyntaxKind::ERROR);
-                    continue;
-                }
+            // Behind a definition or an expression with no separator, or inside an
+            // offside block this body did not open and no declaration owns (the
+            // remains of a construct a declaration parser abandoned part-way, such
+            // as a type whose member did not parse), an expression cannot begin a
+            // declaration; FCS never makes one of it either. It is debris, below.
+            if place == ModulePlace::Separated && depth <= 0 && self.peek_is_expr_start() {
                 self.parse_module_decl();
                 place = ModulePlace::AfterExpression;
                 seen_decl = true;

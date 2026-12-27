@@ -147,9 +147,6 @@ fn known(cell: &Cell) -> Option<&'static str> {
     use std::cmp::Ordering::{Equal, Greater, Less};
     let order = cell.item_col.cmp(&cell.repr_col);
     match (cell.item, order) {
-        // A `let` undented from the type body, at the end of the file: FCS
-        // takes it as a module-level declaration.
-        (Item::Let, Less) if !cell.trailer && cell.shape != Shape::InlineIl => Some("#558"),
         // A class `let` indented deeper than (or on the line of) a union,
         // enum, abbreviation or object model, before a module-level
         // declaration, and one aligned with a lone case or an inline-IL

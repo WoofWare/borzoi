@@ -43,29 +43,16 @@ const FOLLOWERS: &[&str] = &[
 /// The followers only an implementation file can have.
 const IMPL_FOLLOWERS: &[&str] = &["let y = 1\n", "1\n", "extern int f()\n", "do ()\n"];
 
-/// Valid files we reject: in a nested module's block, which this grid has only
-/// for contrast, a line left of the first declaration and right of the `module`.
-fn known(header: &str, follower: &str, signature: bool) -> bool {
-    header.ends_with('=') && follower.starts_with(" t") && !signature
-}
-
-fn grade(signature: bool, followers: &[&str], verdicts_match: impl Fn(&str) -> bool) {
+fn grade(followers: &[&str], verdicts_match: impl Fn(&str) -> bool) {
     let (mut accepted, mut total, mut failures) = (0, 0, Vec::new());
     for header in HEADERS {
         for first in FIRST {
             for follower in followers {
                 let source = format!("{header}\n  {first}\n{follower}");
-                let known = known(header, follower, signature);
                 total += 1;
                 match catch_unwind_silent(std::panic::AssertUnwindSafe(|| verdicts_match(&source)))
                 {
-                    Ok(verdict) => {
-                        accepted += usize::from(verdict);
-                        if known {
-                            failures.push(format!("{source:?} agrees now; narrow `known`"));
-                        }
-                    }
-                    Err(_) if known => drop(take_silenced_panic()),
+                    Ok(verdict) => accepted += usize::from(verdict),
                     Err(_) => {
                         let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
                         failures.push(message.lines().next().unwrap_or_default().to_owned());
@@ -89,10 +76,10 @@ fn grade(signature: bool, followers: &[&str], verdicts_match: impl Fn(&str) -> b
 #[test]
 fn nothing_follows_the_block_of_an_implementation_file() {
     let followers = [FOLLOWERS, IMPL_FOLLOWERS].concat();
-    grade(false, &followers, assert_parse_verdicts_match);
+    grade(&followers, assert_parse_verdicts_match);
 }
 
 #[test]
 fn nothing_follows_the_block_of_a_signature_file() {
-    grade(true, FOLLOWERS, assert_sig_parse_verdicts_match);
+    grade(FOLLOWERS, assert_sig_parse_verdicts_match);
 }

@@ -263,10 +263,7 @@ const WRAPPER: &[Wrapper] = &[
 /// ASCII controls diverge too. Each is `(wrapper head, construct name, delta,
 /// issue)`, and every cell it names must still diverge, so an entry cannot
 /// outlive its defect.
-const KNOWN: &[(&str, &str, i32, u32)] = &[
-    ("module @ = ", "let/let", -1, 558),
-    ("module @ = ", "type/type", -1, 558),
-];
+const KNOWN: &[(&str, &str, i32, u32)] = &[];
 
 /// The column of the end of `text`, in UTF-16 code units: FCS's scale.
 fn utf16_width(text: &str) -> usize {
