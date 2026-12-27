@@ -1,0 +1,84 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_glued_brack_pat_grid::glued_brack_pattern_recovery
+member with an argument after the list | fcs-accepts we-reject
+type T() =⏎    member this.M[b; c] : int = 1 | do | fcs-accepts we-reject
+type T() =⏎    member this.M[b; c] : int = 1 | first | fcs-accepts we-reject
+type T() =⏎    member this.M[b; c] : int = 1 | let | fcs-accepts we-reject
+type T() =⏎    member this.M[b; c] : int = 1 | semi | fcs-accepts we-reject
+type T() =⏎    member this.M[b; c] = 1 | do | fcs-accepts we-reject
+type T() =⏎    member this.M[b; c] = 1 | first | fcs-accepts we-reject
+type T() =⏎    member this.M[b; c] = 1 | let | fcs-accepts we-reject
+type T() =⏎    member this.M[b; c] = 1 | semi | fcs-accepts we-reject
+type T() =⏎    member this.M[b; c] x = 1 | do | fcs-accepts we-reject
+type T() =⏎    member this.M[b; c] x = 1 | first | fcs-accepts we-reject
+type T() =⏎    member this.M[b; c] x = 1 | let | fcs-accepts we-reject
+type T() =⏎    member this.M[b; c] x = 1 | semi | fcs-accepts we-reject
+type T() =⏎    member this.M[b] : int = 1 | do | fcs-accepts we-reject
+type T() =⏎    member this.M[b] : int = 1 | first | fcs-accepts we-reject
+type T() =⏎    member this.M[b] : int = 1 | let | fcs-accepts we-reject
+type T() =⏎    member this.M[b] : int = 1 | semi | fcs-accepts we-reject
+type T() =⏎    member this.M[b] = 1 | do | fcs-accepts we-reject
+type T() =⏎    member this.M[b] = 1 | first | fcs-accepts we-reject
+type T() =⏎    member this.M[b] = 1 | let | fcs-accepts we-reject
+type T() =⏎    member this.M[b] = 1 | semi | fcs-accepts we-reject
+type T() =⏎    member this.M[b] x = 1 | do | fcs-accepts we-reject
+type T() =⏎    member this.M[b] x = 1 | first | fcs-accepts we-reject
+type T() =⏎    member this.M[b] x = 1 | let | fcs-accepts we-reject
+type T() =⏎    member this.M[b] x = 1 | semi | fcs-accepts we-reject
+type T() =⏎    member this.M[|b|] | do | loses Expr `do ()`
+type T() =⏎    member this.M[|b|] | first | loses Let `let after = 2`
+type T() =⏎    member this.M[|b|] | let | loses Let `let after = 2`
+type T() =⏎    member this.M[|b|] | semi | loses Let `let after = 2`
+type T() =⏎    member this.P with get[b; c] = 1 | do | fcs-accepts we-reject
+type T() =⏎    member this.P with get[b; c] = 1 | first | fcs-accepts we-reject
+type T() =⏎    member this.P with get[b; c] = 1 | let | fcs-accepts we-reject
+type T() =⏎    member this.P with get[b; c] = 1 | semi | fcs-accepts we-reject
+type T() =⏎    member this.P with get[b] = 1 | do | fcs-accepts we-reject
+type T() =⏎    member this.P with get[b] = 1 | first | fcs-accepts we-reject
+type T() =⏎    member this.P with get[b] = 1 | let | fcs-accepts we-reject
+type T() =⏎    member this.P with get[b] = 1 | semi | fcs-accepts we-reject
+type T() =⏎    member this.P with set[b; c] v = () | do | fcs-accepts we-reject
+type T() =⏎    member this.P with set[b; c] v = () | first | fcs-accepts we-reject
+type T() =⏎    member this.P with set[b; c] v = () | let | fcs-accepts we-reject
+type T() =⏎    member this.P with set[b; c] v = () | semi | fcs-accepts we-reject
+type T() =⏎    member this.P with set[b] v = () | do | fcs-accepts we-reject
+type T() =⏎    member this.P with set[b] v = () | first | fcs-accepts we-reject
+type T() =⏎    member this.P with set[b] v = () | let | fcs-accepts we-reject
+type T() =⏎    member this.P with set[b] v = () | semi | fcs-accepts we-reject
+type T() =⏎    member this.P[|b|] | do | loses Expr `do ()`
+type T() =⏎    member this.P[|b|] | first | loses Let `let after = 2`
+type T() =⏎    member this.P[|b|] | let | loses Let `let after = 2`
+type T() =⏎    member this.P[|b|] | semi | loses Let `let after = 2`
+type T() =⏎    static member (+) x[|b|] | do | loses Expr `do ()`
+type T() =⏎    static member (+) x[|b|] | first | loses Let `let after = 2`
+type T() =⏎    static member (+) x[|b|] | let | loses Let `let after = 2`
+type T() =⏎    static member (+) x[|b|] | semi | loses Let `let after = 2`
+type T() =⏎    static member (|A|_|) x[|b|] | do | loses Expr `do ()`
+type T() =⏎    static member (|A|_|) x[|b|] | first | loses Let `let after = 2`
+type T() =⏎    static member (|A|_|) x[|b|] | let | loses Let `let after = 2`
+type T() =⏎    static member (|A|_|) x[|b|] | semi | loses Let `let after = 2`
+type T() =⏎    static member M[b; c] = 1 | do | fcs-accepts we-reject
+type T() =⏎    static member M[b; c] = 1 | first | fcs-accepts we-reject
+type T() =⏎    static member M[b; c] = 1 | let | fcs-accepts we-reject
+type T() =⏎    static member M[b; c] = 1 | semi | fcs-accepts we-reject
+type T() =⏎    static member M[b] = 1 | do | fcs-accepts we-reject
+type T() =⏎    static member M[b] = 1 | first | fcs-accepts we-reject
+type T() =⏎    static member M[b] = 1 | let | fcs-accepts we-reject
+type T() =⏎    static member M[b] = 1 | semi | fcs-accepts we-reject
+type T() =⏎    static member M[|b|] | do | loses Expr `do ()`
+type T() =⏎    static member M[|b|] | first | loses Let `let after = 2`
+type T() =⏎    static member M[|b|] | let | loses Let `let after = 2`
+type T() =⏎    static member M[|b|] | semi | loses Let `let after = 2`
+type T() =⏎    static member P[|b|] | do | loses Expr `do ()`
+type T() =⏎    static member P[|b|] | first | loses Let `let after = 2`
+type T() =⏎    static member P[|b|] | let | loses Let `let after = 2`
+type T() =⏎    static member P[|b|] | semi | loses Let `let after = 2`
+type T(a: int) =⏎    new(x[b; c]) = T(1) | do | fcs-accepts we-reject
+type T(a: int) =⏎    new(x[b; c]) = T(1) | first | fcs-accepts we-reject
+type T(a: int) =⏎    new(x[b; c]) = T(1) | let | fcs-accepts we-reject
+type T(a: int) =⏎    new(x[b; c]) = T(1) | semi | fcs-accepts we-reject
+type T(a: int) =⏎    new(x[b]) = T(1) | do | fcs-accepts we-reject
+type T(a: int) =⏎    new(x[b]) = T(1) | first | fcs-accepts we-reject
+type T(a: int) =⏎    new(x[b]) = T(1) | let | fcs-accepts we-reject
+type T(a: int) =⏎    new(x[b]) = T(1) | semi | fcs-accepts we-reject
