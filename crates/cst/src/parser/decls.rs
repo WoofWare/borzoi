@@ -1545,13 +1545,7 @@ impl<'src> Parser<'src> {
                 // decl, or EOF). Ground-truthed against the filtered stream for
                 // single-decl, multi-decl, expr-body, open-body, empty-body,
                 // and doubly-nested bodies.
-                if scope == BodyScope::Nested
-                    && *v == Virtual::BlockEnd
-                    && !matches!(
-                        self.next_non_trivia_filtered_after_pos(),
-                        Some(FilteredToken::Virtual(Virtual::DeclEnd))
-                    )
-                {
+                if scope == BodyScope::Nested && *v == Virtual::BlockEnd && depth <= 0 {
                     return (seen_decl, seen_non_hash_decl, header_parsed);
                 }
                 self.bump_layout_virtual();
