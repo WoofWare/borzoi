@@ -1,6 +1,6 @@
 # Report: #2032, restarted with plain closures only
 
-- **Commit:** `0a26f85` on `claude/plain-framework-producers-2032`, one commit on `origin/main` `c914fea`. Round 2: round 1 was `458cd0e`, reviewed as `b03561f`.
+- **Commit:** `79d1300` on `claude/plain-framework-producers-2032`, one commit on `origin/main` `c914fea`. Round 3. Round 1 was `458cd0e`, reviewed as `b03561f`; round 2 was `0a26f85`, reviewed as `5847e02`.
 - **Restart:** this restarts `claude/producer-framework-is-the-builds-2032` (round 1 reviewed as `9d7eb8f`; the branch is kept at `d258d42`, with its `Build` type and one-walk design). That branch took one round. This is round 1 of the restart.
 - **Report branch:** `claude/cloud-report/2032`. The earlier report is in this branch's history.
 
@@ -178,3 +178,72 @@ All under `nix develop`, tests under `setpriv --bounding-set=-dac_override,-dac_
   - After #2238: workspace clippy, `hostile::` and `cargo test -p borzoi` (1223 + 793) passed.
   - After #2240, on `0a26f85`: workspace clippy and `cargo test -p borzoi` (1223 + 793) passed.
   - The fmt, docs, whole-grid and sweep steps weren't rerun after the rebases. The rebases touched no file of this change.
+
+## Round 3: the second review's four findings
+
+I started from `5847e02`, the signed `0a26f85` with an identical tree, and kept its credit lines. The change is amended in place to `79d1300`, still one commit, on `c914fea`. Following your request, each fix is the smallest that declines rather than handles more.
+
+### 1. Two projects of one file by a link (P2): declined
+
+**The rule.** `recorded_project_frameworks` now keys each project by the path as the restore spells it, beside the project, normalised as text (`paths::lexically_normalize`, as `ProjectId` does). That is MSBuild's notion of a project, and two spellings of one linked file are two projects.
+
+`csharp_build` collects every spelling the restores recorded, the entry's (`entry_recorded_frameworks`) and each member's. Where two different spellings lead to one file of the closure, it declines with the new `CSHARP_CLOSURE_LINKED`. That check runs before any comparison keyed by real path. The plan's own keying, `main`'s, is unchanged.
+
+**Held to a real build.** `two_projects_of_one_file_by_a_link_are_declined`: X `net10.0` references Deep and ZDep, where `ZDep/ZDep.csproj` links to `Deep/Deep.csproj` and `$(MSBuildProjectName)` chooses `net10.0` or `net8.0`. MSBuild builds Deep `net10.0` and ZDep `net8.0`, and the plan declines X.
+
+**In the generator.** One project in four (after the first) has its file as a link to an earlier project's file, with builds of its own. A named closure must now also hold no file that two of the projects involved share. Links occur in the 80 graphs, and the test asserts that they do.
+
+The generator also found a shape `main` has: `main`'s own recovery is keyed by the file, so it gives a link's build to the file's own project. Where that build is none of the project's own, its closure lookup fails, the closure comes back empty, and the sidecar refuses it. The property counts such a plan as unread, as the grid does.
+
+**Ordinary linked folders are untouched.** `a_linked_folder_s_reference_is_left_to_the_sidecar_to_refuse` still passes, with the plan equal to the unguarded one. There, one project has one spelling in each restore that records it, and the plan's canonical spelling of the reference isn't a recorded spelling. The whole grid's tallies are unchanged.
+
+### 2. `hold_to_msbuild` checks membership (P2)
+
+`msbuild_closure` walks MSBuild's own choices, independently of the plan:
+- it starts at the reference, at the build App takes of it;
+- it follows each project's references (the transitive ones the SDK adds included) at each build of it chosen;
+- it adds App's choice for each project reached, so App's unrelated references stay out.
+
+A named plan must equal that map exactly: the same projects, each at its one build. A decline must be one where some project there has two builds.
+
+**Mutation:** a plan that drops one project from its closure fails `every_project_of_a_named_closure_is_built_once`. The intersection-only comparison would have passed it.
+
+### 3. An unreadable or targetless restore has its own reason (P3)
+
+`CSHARP_CLOSURE_UNRECORDED`: "the restore of a project the C# reference's build reads does not record the build the closure takes of it". `CSHARP_CLOSURE_BUILT_TWICE` is kept for actual disagreements, and for a recorded project the closure leaves out.
+
+### 4. The whole grid (P3)
+
+Adding a step to `tools/ci/corpus-sweeps.sh` without naming it in `ci.yml` fails `corpus-sweeps.test.sh`, which CI runs, and I may not edit `ci.yml`. So the whole grid, producers of up to three builds, now runs in the ordinary suite. It replaces its own two-build subset, and nothing of the claim rests on an ignored test.
+
+It takes about two minutes. The whole group took 170 s on this machine, running beside `tests/all`'s other groups. `corpus-sweeps.sh` is unchanged, so there's no CI change to make. If you'd rather keep it ignored and run it as a sweep, the step would be `"lsp producer-framework-grid"` in `steps`, a `run_step` arm running `ignored --test all producer_framework_msbuild_diff::`, and a `run: bash tools/ci/corpus-sweeps.sh producer-framework-grid` line in the `test-lsp-sweeps` job.
+
+### Mutations, round 3
+
+Each was restored.
+
+| Mutation | Fails |
+|---|---|
+| No link check | the property ("P0's plan is named, though P0's file is another project's too"), and `two_projects_of_one_file_by_a_link_are_declined` |
+| Closure drops one project | `every_project_of_a_named_closure_is_built_once` |
+
+### Commands, round 3
+
+- `cargo test -p borzoi --test all -- producer_framework_msbuild_diff::`: 7 passed, 0 ignored (170 s). The whole grid gave 454 / 60 / 20 / 374 / 56 and the SDK 8 run 31 / 12 / 12 / 7 / 1, both unchanged.
+- The property failed twice on the way, both times through faults in the test, not the plan:
+  - it counted a plan with an empty closure (which the sidecar refuses) as named;
+  - it keyed its stand-in for the entry's recorded frameworks by spelling, where the product's map is keyed by file.
+
+  Both are fixed and commented in the test.
+- The two mutations above.
+- The full gate on `79d1300`, all passing:
+  - `cargo fmt --check`;
+  - workspace clippy with all features;
+  - `borzoi` docs with `-D warnings`;
+  - `hostile::`;
+  - `bash tools/ci/corpus-sweeps.test.sh`;
+  - `cargo test -p borzoi`: lib 1223 passed, `tests/all` 794 passed (the whole grid now among them: 454 / 60 / 20 / 374 / 56);
+  - `bash tools/ci/corpus-sweeps.sh lsp`.
+
+  In the sweeps, `path-equal-buffers` first failed with ENOSPC: the container's disk was full, and the panics were `No space left on device` writes in the test's fixtures. I deleted `target/debug/incremental` (29 GB) and reran that step alone, and it passed (3 + 1). The other four steps passed in the first run.
+- `origin/main` hadn't moved by the push.
