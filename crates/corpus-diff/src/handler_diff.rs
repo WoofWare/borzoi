@@ -401,6 +401,9 @@ pub struct HandlerReport {
     /// Per probed source, how many of its gradable oracle records each copy
     /// asks everything of by a rule that reads only the oracle and the text.
     pub selected: BTreeMap<PathBuf, Selected>,
+    /// The uses FCS reports that break the premise of find-references'
+    /// empty list ([`crate::name_premise`]).
+    pub premise_exceptions: Vec<crate::name_premise::Exception>,
 }
 
 /// How many of one source's gradable oracle records each copy asks

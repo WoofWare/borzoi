@@ -57,6 +57,8 @@ mod project_deferral_e2e;
 mod project_file_answers;
 mod project_load;
 mod reference_set_msbuild_diff;
+mod references_by_name_grid;
+mod references_empty_answer_damage;
 mod references_equality_argument_grid;
 mod references_refusals;
 mod references_served_target_exhaustive;
