@@ -5,7 +5,9 @@
 
 use std::fmt;
 
-/// The longest path, in bytes: macOS opens no longer one.
+/// The longest path that is taken, in bytes, so that reading a manifest takes memory in
+/// proportion to it. It is no claim that a system opens one as long: that depends on where
+/// the manifest is too.
 const MAX_BYTES: usize = 1024;
 
 /// Why text is no path of its kind.

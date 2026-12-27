@@ -327,9 +327,9 @@ fn a_value_of_another_kind_is_refused() {
     }
 }
 
-/// A path of 1024 bytes is one, and a longer one is not.
+/// A path of 1024 bytes is taken, and a longer one is not.
 #[test]
-fn a_path_is_no_longer_than_macos_opens() {
+fn a_path_is_of_a_bounded_length() {
     for (bytes, is_one) in [(1023, true), (1024, true), (1025, false), (100_001, false)] {
         // `a/a/…/aa…`, whose parts but the last are of one letter.
         let text = format!("{}{}", "a/".repeat(500), "a".repeat(bytes - 1000));

@@ -49,8 +49,9 @@ Of each `output`:
 ## Paths
 
 A path is relative to the manifest, but for `file`, which is relative to `directory`. Its
-parts are separated by `/`, and none is empty or `.`. It is no longer than 1024 bytes. The
-systems this is for are Linux and macOS.
+parts are separated by `/`, and none is empty or `.`. One longer than 1024 bytes is
+refused, and a system may not open one that is shorter. The systems this is for are Linux and
+macOS.
 
 - `generator` and `inputs` may start with `..`, any number of times, and hold `..` nowhere
   else. They hold no `\` and no control character.
