@@ -2,8 +2,20 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its sixth review.** Branch `claude/composed-sources-2124`, one commit, `b6975594e`, on `main` at `edcfcac12`.
+**Ready for its seventh review.** Branch `claude/composed-sources-2124`, one commit, `7b56dbf0b`, on `main` at `d609041da`.
 It changes tests and one document, and no parser code. The filter branches sit on it, so please land it before them.
+
+## Since the sixth review: the four changes
+
+| asked for | done |
+|---|---|
+| 1. A panic is fatal | The sweep fails with the case, its source and the message. There is no key for one, so no accepted entry can excuse it. `a_panic_names_its_case` gives the wrapper a parser that panics |
+| 2. No lone backtick or `§` | Both are gone from `LINES`, and the sweep is regenerated. **None of the 12,000 new sources panics** |
+| 3. A lost declaration is a key in valid code too | 481 keys more: 61 for the random programs and 420 for the random edits. A move is still recorded alone, and the text says so |
+| 4. The text | "The base parser" is `main`'s at the revision that the base file names. Both texts now say what isn't seen: one wrong tree can become another, and a program of the table that we reject can lose everything |
+
+The manifest of the random edits is new from end to end, as its sources are. The table's manifest and the random programs'
+don't move. The base files come from `tools/cst-grid-base.sh`, run over `edcfcac12`; the parser is the same at `d609041da`.
 
 ## Since the fifth review: one digest for each set
 
@@ -85,15 +97,15 @@ Of the 24,123 programs, `main` rejects 4,217 that F# accepts, has another tree f
 | `cargo clippy -p borzoi-cst --lib -- -D warnings` | pass |
 | `cargo doc`, `-D warnings`, `borzoi-cst` and `borzoi-oracle-harness` | pass |
 | `cargo test -p borzoi-oracle-harness` (it wants a row for each new generator) | 290 pass |
-| `cargo test -p borzoi-cst --test all`, the case groups' check, `common::` and every grid with a base file | 81 pass |
+| `cargo test -p borzoi-cst --test all`, the case groups' check, `common::` and every grid with a base file | 82 pass |
 | `bash tools/ci/corpus-sweeps.sh recovery` | 6 pass, the three new ones among them |
 
 I didn't run the other tests: no code of theirs has changed. Nothing was run on macOS.
 
 ## `main` panics on two broken files (#2231)
 
-Both are debug assertions, and both have a line that is only a backtick. The first is random edit 11767, and the manifest pins
-it. The second I reported on `claude/cloud-report/2124-order`.
+Both are debug assertions, and both have a line that is only a backtick. No source of the sweeps has one now. You have both on
+#2231 already.
 
 ```text
 type T() =
@@ -131,5 +143,5 @@ It still has to have its full checks. It goes right after 2124h.
 
 ## The order after this
 
-One at a time: 2124g, 2124e, 2124d, 2124f, 2124h, then #2242. All five filter
-branches pass these sets with nothing worse than `main`. Their last checks wait for this base, so please hold each until its report names this commit.
+As you gave it: 2124g, then #2120, then 2124e, 2124d, 2124f, 2124h and #2242, one at a time. 2124g and 2124d are being rerun over
+these sets. Please hold each until its report names this commit.
