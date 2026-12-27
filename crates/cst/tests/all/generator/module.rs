@@ -25,6 +25,11 @@ static FIXTURE: LazyLock<Module> = LazyLock::new(|| built("borzoi-generator-fixt
 
 /// The generator that the crate `package` is, built as its author would build it.
 pub fn built(package: &str) -> Module {
+    Module::load(&bytes_of(package)).expect("a generator")
+}
+
+/// The bytes of [`built`].
+pub fn bytes_of(package: &str) -> Vec<u8> {
     let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("generator-modules");
     let mut cargo = Command::new(env!("CARGO"));
     cargo
@@ -38,7 +43,7 @@ pub fn built(package: &str) -> Module {
         .run_ok("building the generator as a module");
     let name = package.replace('-', "_");
     let module = format!("wasm32-unknown-unknown/release/{name}.wasm");
-    Module::load(&std::fs::read(target.join(module)).unwrap()).expect("a generator")
+    std::fs::read(target.join(module)).unwrap()
 }
 
 proptest! {

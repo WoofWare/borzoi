@@ -255,6 +255,9 @@ dependencies = [
 name = "borzoi-generate"
 version = "0.1.0"
 dependencies = [
+ "borzoi-cst",
+ "borzoi-generator",
+ "borzoi-print-wire",
  "serde",
  "toml",
 ]
