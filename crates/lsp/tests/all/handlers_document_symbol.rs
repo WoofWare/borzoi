@@ -777,8 +777,7 @@ fn every_hostile_mutation_of_a_source_gets_an_outline_inside_its_text() {
     for _ in 0..GENERATED_CASES {
         let base = generated.new_tree(&mut runner).expect("a source").current();
         let entropy = runner.rng().next_u64();
-        let drawn = source::alphabet()
-            .sample(entropy)
+        let drawn = source::draw(entropy)
             .and_then(|entry| Some((entry.dimension, mutated(entry.value, &base)?)));
         match drawn {
             Some((dimension, src)) => {

@@ -59,7 +59,12 @@ ena = "0.14"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 foldhash = "0.2"
 libc = "0.2"
-logos = "0.16"
+# `state_machine_codegen`: Logos's generated lexer is a loop over states,
+# where its default is a call per state, which a debug build cannot turn into
+# a jump. A rule that repeats over a Unicode class (an identifier's
+# characters, a comment's) then recursed once a character, and a long
+# identifier or comment overflowed the stack (`lexer::tests::long_runs_do_not_overflow_the_stack`).
+logos = { version = "0.16", features = ["state_machine_codegen"] }
 lsp-server = "0.10"
 lsp-types = "0.97"
 # `https-rustls` is rustls with the bundled `webpki-roots` trust store (no

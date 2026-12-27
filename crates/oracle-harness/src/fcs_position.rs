@@ -411,7 +411,7 @@ mod tests {
         for _ in 0..GENERATED_CASES {
             let base = text().new_tree(&mut runner).expect("a text").current();
             let entropy = runner.rng().next_u64();
-            if let Some(entry) = source::alphabet().sample(entropy) {
+            if let Some(entry) = source::draw(entropy) {
                 mixed.extend(check_mutated(&census, &base, entry));
             } else {
                 agrees_at_every_edge(&base);
