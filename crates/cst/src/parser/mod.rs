@@ -1514,6 +1514,15 @@ struct Parser<'src> {
     /// on a parse [`parse_inner`] redoes because its tree came out taller than
     /// [`MAX_TREE_HEIGHT`].
     tree_height_stop: usize,
+    /// The filtered positions an array type whose `]` never came starts and
+    /// ends at, the last such ([`Parser::parse_app_type`]). A type
+    /// abbreviation whose type starts and ends at the same positions is that
+    /// array type and nothing else.
+    unclosed_array_type: Option<Range<usize>>,
+    /// Set when a type abbreviation ended at an unclosed array suffix before
+    /// a declaration FCS recovers on the next line; the module loop takes
+    /// that declaration without a separator, and clears this.
+    type_ended_at_unclosed_suffix: bool,
 }
 
 /// Maximum nesting depth of the recursive-descent productions (expression /

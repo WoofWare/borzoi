@@ -707,6 +707,7 @@ impl<'src> Parser<'src> {
     /// FCS side (`appTypeWithoutNull arrayTypeSuffix` is left-recursive).
     pub(super) fn parse_app_type(&mut self) {
         let cp = self.builder.checkpoint();
+        let start = self.filtered.pos();
         // `intersectionType` (`pars.fsy:6328-6335`, phase 10.10): a bare
         // `typar`/`^T` or `hashConstraint` head, *immediately* followed by `&`,
         // opens a `SynType.Intersection` rather than continuing the
@@ -826,6 +827,7 @@ impl<'src> Parser<'src> {
                         message: "unterminated array type: expected `]`".to_string(),
                         span,
                     });
+                    self.unclosed_array_type = Some(start..self.filtered.pos());
                 }
                 self.builder.finish_node();
             } else if next.as_ref().is_some_and(raw_starts_postfix_app_head)

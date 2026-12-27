@@ -1392,3 +1392,130 @@ fn recover_rhs_error_grid_loses_no_declaration() {
     );
     crate::common::corpus_manifest::check_no_worse_than_base("rhs_error_grid", &keys, &[]);
 }
+
+/// An array type whose `]` never comes leaves the lex filter's bracket open to
+/// the end of the file, so no block end closes the type. FCS ends the type all
+/// the same before a `let`, `open`, `exception` or attribute that starts a
+/// later line, and keeps that declaration as the module's, not as a member of
+/// the type. Before any other line it keeps nothing more. Each case's
+/// declarations are FCS's exactly.
+#[test]
+fn recover_unclosed_array_type_ends_before_the_next_declaration() {
+    use crate::common::recovery::{fcs_units, our_units};
+    let keys = |units: &[crate::common::recovery::Unit]| {
+        let mut keys: Vec<String> = units.iter().map(|u| u.key.to_string()).collect();
+        keys.sort();
+        keys
+    };
+    for source in [
+        "type A = b[\nlet z = 1\n",
+        "type A = b[,\nlet z = 1\n",
+        "type A = int[\nlet z = 1\nlet w = 2\n",
+        "type A = b[] [\nlet z = 1\n",
+        "type A = b[\n// c\nlet z = 1\n",
+        "type A = b[  \n\nlet z = 1\n",
+        "type A =\n    b[\nlet z = 1\n",
+        "type A =\n    b[\n    let z = 1\n",
+        "let x = 1\ntype A = b[\nlet z = 1\n",
+        "[<X>]\ntype A = b[\nlet z = 1\n",
+        "type A = b[\nopen System\nlet z = 1\n",
+        "type A = b[\nexception E\n",
+        "type A = b[\n[<A>]\nlet z = 1\n",
+        // Before any other line, FCS ends the type and keeps nothing more.
+        "type A = b[\ntype C = int\n",
+        "type A = b[\nmodule N = begin end\n",
+        "type A = b[\nand C = int\n",
+        "type A = b[\nz\n",
+    ] {
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        std::io::Write::write_all(&mut tmp, source.as_bytes()).expect("write source");
+        let json = crate::common::fcs_ast_batch(tmp.path());
+        let parse = borzoi_cst::parser::parse(source);
+        assert_eq!(
+            keys(&our_units(&parse)),
+            keys(&fcs_units(&json, source)),
+            "declarations of {source:?}"
+        );
+        crate::common::recovery::assert_recovered_trees_agree(source, 1);
+    }
+}
+
+/// Where an unclosed array type stands in a type abbreviation, by the type
+/// around it (alone, in a tuple on either side, on either side of a
+/// function, as a generic's argument, in brackets, with a postfix type after
+/// it, with rank commas), by the indent of the next line, and by the
+/// declaration that starts it: FCS keeps the declarations it keeps. The rule
+/// that ends the type before the next line's `let`, `open`, `exception` or
+/// attribute holds only where the abbreviation's type is that array type.
+/// The cells FCS reads otherwise and we do not are [`UNCLOSED_ARRAY_GAPS`],
+/// each with its issue.
+#[test]
+fn unclosed_array_types_by_what_surrounds_them() {
+    use crate::common::recovery::{fcs_units, our_units};
+    let keys = |units: &[crate::common::recovery::Unit]| {
+        let mut keys: Vec<String> = units.iter().map(|u| u.key.to_string()).collect();
+        keys.sort();
+        keys
+    };
+    let mut cells = Vec::new();
+    for ty in [
+        "b[",
+        "b[,",
+        "int * b[",
+        "b[ * int",
+        "int -> b[",
+        "b[ -> int",
+        "list<b[>",
+        "(b[)",
+        "b[ list",
+    ] {
+        for indent in ["", "    "] {
+            for next in [
+                "let z = 1",
+                "open System",
+                "exception E",
+                "[<A>]\nlet z = 1",
+                "type C = int",
+                "do ()",
+                "module N = begin end",
+                "z",
+            ] {
+                let next = next.replace('\n', &format!("\n{indent}"));
+                cells.push(format!("type A = {ty}\n{indent}{next}\n"));
+            }
+        }
+    }
+    let graded = crate::common::par_map(cells.len(), |i| {
+        let source = &cells[i];
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        std::io::Write::write_all(&mut tmp, source.as_bytes()).expect("write source");
+        let json = crate::common::fcs_ast_batch(tmp.path());
+        let parse = borzoi_cst::parser::parse(source);
+        let (ours, fcs) = (keys(&our_units(&parse)), keys(&fcs_units(&json, source)));
+        (ours != fcs).then(|| (source.clone(), format!("ours {ours:?}, FCS {fcs:?}")))
+    });
+    let divergent: std::collections::BTreeMap<String, String> =
+        graded.into_iter().flatten().collect();
+    let gaps: std::collections::BTreeMap<&str, &str> =
+        UNCLOSED_ARRAY_GAPS.iter().copied().collect();
+    let unlisted: Vec<String> = divergent
+        .iter()
+        .filter(|(source, _)| !gaps.contains_key(source.as_str()))
+        .map(|(source, why)| format!("{source:?}: {why}"))
+        .collect();
+    let stale: Vec<&&str> = gaps
+        .keys()
+        .filter(|s| !divergent.contains_key(**s))
+        .collect();
+    assert!(
+        unlisted.is_empty() && stale.is_empty(),
+        "{} of {} cells keep other declarations than FCS:\n{}\nlisted gaps that agree now: {stale:?}",
+        unlisted.len(),
+        cells.len(),
+        unlisted.join("\n"),
+    );
+}
+
+/// The cells of [`unclosed_array_types_by_what_surrounds_them`] whose
+/// declarations are not FCS's, each with why.
+const UNCLOSED_ARRAY_GAPS: &[(&str, &str)] = &[];

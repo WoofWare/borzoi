@@ -235,3 +235,29 @@ fn array_suffix_does_not_consume_past_swallowed_rparen() {
         debug_tree(&parse.root),
     );
 }
+
+/// On one long line of type abbreviations whose array suffix never closes,
+/// the look for a declaration starting the next line is no longer than the
+/// white space before the token it looks at: four times the line may look at
+/// most four times as far. A look back from each token to the start of its
+/// line would be quadratic.
+#[test]
+fn the_look_for_the_next_line_is_linear_on_one_long_line() {
+    use crate::parser::decls_type::LOOK_BACK;
+    for unit in [
+        "type A = b[;; ",
+        "type A = b[ let z = 1 ",
+        "type A = b[ open X ",
+    ] {
+        let look = |n: usize| {
+            LOOK_BACK.with(|c| c.set(0));
+            std::hint::black_box(parse(&unit.repeat(n)));
+            LOOK_BACK.with(std::cell::Cell::get)
+        };
+        let (small, large) = (look(500), look(2_000));
+        assert!(
+            large <= 4 * small + 16,
+            "{unit:?}: 500 units look back over {small} characters, 2,000 over {large}"
+        );
+    }
+}

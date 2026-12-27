@@ -154,6 +154,32 @@ impl<'src> Parser<'src> {
         self.builder.finish_node(); // TYPE_DEFNS
     }
 
+    /// Whether the next token starts a later line and opens a declaration
+    /// that FCS's recovery keeps after a type whose array suffix never
+    /// closed: a `let`, an `open`, an `exception` or an attribute.
+    fn next_starts_line_with_recovered_decl(&self) -> bool {
+        let Some((tok, span)) = self.peek() else {
+            return false;
+        };
+        // The token first, then back over the white space before it alone, so
+        // that the look is no longer than that white space.
+        matches!(
+            tok,
+            Ok(FilteredToken::Virtual(Virtual::Let)
+                | FilteredToken::Raw(
+                    Token::Let | Token::Open | Token::Exception | Token::LBrackLess
+                ))
+        ) && self.source[..span.start]
+            .chars()
+            .rev()
+            .inspect(|_| {
+                #[cfg(test)]
+                LOOK_BACK.with(|n| n.set(n.get() + 1));
+            })
+            .find(|c| !c.is_whitespace() || matches!(c, '\n' | '\r'))
+            .is_some_and(|c| matches!(c, '\n' | '\r'))
+    }
+
     /// Parse one type definition's `SynComponentInfo` header (name + optional
     /// type parameters) and its `= <repr>` body, after the leading keyword
     /// (`TYPE_TOK` / `AND_TOK`) has been claimed. Shared by the head and
@@ -1567,6 +1593,20 @@ impl<'src> Parser<'src> {
             self.builder.start_node(SyntaxKind::TYPE_ABBREV);
             self.parse_type();
             self.builder.finish_node();
+            // An array suffix whose `]` never came leaves the lex filter's
+            // bracket context open, so no block end separates the type from
+            // the next line. FCS's recovery ends the definition all the same
+            // before a `let`, `open`, `exception` or attribute that starts a
+            // later line, and the declaration there is the module's
+            // (`type A = b[⏎let z = 1`): no member of this type, and needing
+            // no separator before it. Only where the abbreviation's type is
+            // that array type, from its first token to its `[`: one inside a
+            // tuple, a function or a generic, or one the type reads on past
+            // (`b[ list`), is not.
+            let unclosed_before_sibling = self.unclosed_array_type
+                == Some(start..self.filtered.pos())
+                && self.next_starts_line_with_recovered_decl();
+            self.type_ended_at_unclosed_suffix |= unclosed_before_sibling;
             // A lone identifier, quoted or not, could still be a bar-less
             // union's first case, so only it declines a member behind the
             // separator.
@@ -1578,7 +1618,8 @@ impl<'src> Parser<'src> {
                         _
                     ))
                 );
-            admits_bare_members = !lone_ident;
+            admits_bare_members = !lone_ident && !unclosed_before_sibling;
+            admits_direct_members = !unclosed_before_sibling;
         } else {
             let span = self
                 .peek()
@@ -2030,4 +2071,12 @@ impl<'src> Parser<'src> {
             self.filtered.advance();
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The characters [`Parser::next_starts_line_with_recovered_decl`] has
+    /// looked back over on this thread, for the test that holds the look to
+    /// the white space before the token.
+    pub(super) static LOOK_BACK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

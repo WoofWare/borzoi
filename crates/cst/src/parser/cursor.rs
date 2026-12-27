@@ -41,6 +41,8 @@ impl<'src> Parser<'src> {
             depth: 0,
             depth_limit_hit: false,
             depth_limit_span: None,
+            type_ended_at_unclosed_suffix: false,
+            unclosed_array_type: None,
             tree_height_stop: TREE_HEIGHT_STOP,
         }
     }
