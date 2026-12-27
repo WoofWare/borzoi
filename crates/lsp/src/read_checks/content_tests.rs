@@ -949,7 +949,7 @@ fn run(
     ];
     for _ in 0..3 {
         checkers[1].hint(
-            &checkers[1].event(),
+            &checkers[1].event(&Mounts::default()),
             &checkers[1].look([Path::new("/elsewhere")]),
         );
     }
@@ -962,7 +962,10 @@ fn run(
         fs.borrow_mut().apply(op);
         if let Op::Hint(at) | Op::Announced(.., at) = op {
             for checker in checkers {
-                checker.hint(&checker.event(), &checker.look([path_of(HINTED[*at])]));
+                checker.hint(
+                    &checker.event(&Mounts::default()),
+                    &checker.look([path_of(HINTED[*at])]),
+                );
             }
         }
     };
@@ -1508,7 +1511,10 @@ fn a_stealthy_change_fails_a_stamp_after_an_unrelated_event() {
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
     stealth(&fs, b"/w/b", b'z');
     assert_state(&fs, b"/w/b", Expect::StampKeptBytesChanged(&read));
-    checker.hint(&checker.event(), &checker.look([Path::new("/elsewhere")]));
+    checker.hint(
+        &checker.event(&Mounts::default()),
+        &checker.look([Path::new("/elsewhere")]),
+    );
     let (held, opens) = confirm(&fs, &mut checker, &check);
     assert!(!held && opens == 1, "held {held}, opened {opens}");
 }
@@ -1550,7 +1556,10 @@ fn a_stamp_through_a_link_gone_and_back_does_not_hold_over_new_bytes() {
     fs.borrow_mut().apply(&Op::Remove(2));
     stealth(&fs, b"/w/a", b'z');
     assert_state(&fs, b"/w/l", Expect::Absent);
-    checker.hint(&checker.event(), &checker.look([Path::new("/w/a")]));
+    checker.hint(
+        &checker.event(&Mounts::default()),
+        &checker.look([Path::new("/w/a")]),
+    );
     fs.borrow_mut().apply(&Op::Restore);
     assert_state(&fs, b"/w/l", Expect::SameFileAs(b"/w/a"));
     assert_state(&fs, b"/w/l", Expect::StampKeptBytesChanged(&read));
@@ -1575,7 +1584,10 @@ fn a_stamp_whose_link_moved_before_its_check_does_not_hold_over_new_bytes() {
         .insert(b"/w/l".to_vec(), Name::Link(b"a".to_vec()));
     stealth(&fs, b"/w/a", b'z');
     assert_state(&fs, b"/w/l", Expect::StampKeptBytesChanged(&read));
-    checker.hint(&checker.event(), &checker.look([Path::new("/w/./a")]));
+    checker.hint(
+        &checker.event(&Mounts::default()),
+        &checker.look([Path::new("/w/./a")]),
+    );
     assert!(!confirm(&fs, &mut checker, &check).0);
 }
 
@@ -1591,7 +1603,10 @@ fn a_stamp_does_not_hold_over_new_bytes_named_while_its_directory_was_away() {
     assert_state(&fs, b"/w/away", Expect::Absent);
     fs.borrow_mut().rename(b"/w/d", b"/w/away");
     assert_state(&fs, b"/w/d/x", Expect::Absent);
-    checker.hint(&checker.event(), &checker.look([Path::new("/w/d/x")]));
+    checker.hint(
+        &checker.event(&Mounts::default()),
+        &checker.look([Path::new("/w/d/x")]),
+    );
     fs.borrow_mut().rename(b"/w/away", b"/w/d");
     assert_state(&fs, b"/w/d/x", Expect::StampKeptBytesChanged(&read));
     assert!(!confirm(&fs, &mut checker, &check).0);
@@ -1608,7 +1623,10 @@ fn an_event_between_a_read_and_its_check_puts_the_check_in_doubt() {
     assert_state(&fs, b"/w/b", Expect::SettledRead(&read));
     stealth(&fs, b"/w/b", b'z');
     assert_state(&fs, b"/w/b", Expect::StampKeptBytesChanged(&read));
-    checker.hint(&checker.event(), &checker.look([Path::new("/elsewhere")]));
+    checker.hint(
+        &checker.event(&Mounts::default()),
+        &checker.look([Path::new("/elsewhere")]),
+    );
     let check = issue(&checker, &read, epoch, Basis::Content);
     assert!(!confirm(&fs, &mut checker, &check).0);
 }
@@ -1622,10 +1640,16 @@ fn a_stamp_confirmed_by_its_bytes_opens_nothing_until_the_next_event() {
     let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Content));
     assert_state(&fs, b"/w/b", Expect::SettledRead(&read));
     let check = issue(&checker, &read, hints(&checker), Basis::Content);
-    checker.hint(&checker.event(), &checker.look([Path::new("/elsewhere")]));
+    checker.hint(
+        &checker.event(&Mounts::default()),
+        &checker.look([Path::new("/elsewhere")]),
+    );
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 1));
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
-    checker.hint(&checker.event(), &checker.look([Path::new("/elsewhere")]));
+    checker.hint(
+        &checker.event(&Mounts::default()),
+        &checker.look([Path::new("/elsewhere")]),
+    );
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 1));
 }
 
@@ -1637,7 +1661,10 @@ fn an_installed_stamp_opens_nothing_after_an_event() {
     let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Installed));
     assert_state(&fs, b"/w/b", Expect::SettledRead(&read));
     let check = issue(&checker, &read, hints(&checker), Basis::Installed);
-    checker.hint(&checker.event(), &checker.look([Path::new("/w/b")]));
+    checker.hint(
+        &checker.event(&Mounts::default()),
+        &checker.look([Path::new("/w/b")]),
+    );
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
 }
 
@@ -1652,7 +1679,10 @@ fn an_identity_holds_across_events_while_its_file_does() {
     assert_state(&fs, b"/w/l", Expect::RacyRead(&stamped));
     let read = read_now(&fs, b"/w/l", Kind::Identity);
     let check = issue(&checker, &read, hints(&checker), Basis::Content);
-    checker.hint(&checker.event(), &checker.look([Path::new("/w/a")]));
+    checker.hint(
+        &checker.event(&Mounts::default()),
+        &checker.look([Path::new("/w/a")]),
+    );
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
     let before = fs.borrow().led_to(b"/w/l").unwrap();
     fs.borrow_mut().apply(&Op::Write(0, b'q'));
@@ -1661,7 +1691,10 @@ fn an_identity_holds_across_events_while_its_file_does() {
         after.0 == before.0 && after.3 != before.3,
         "precondition: the same file, its stamp moved"
     );
-    checker.hint(&checker.event(), &checker.look([Path::new("/w/a")]));
+    checker.hint(
+        &checker.event(&Mounts::default()),
+        &checker.look([Path::new("/w/a")]),
+    );
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
     // `/w/l` retargeted to another file.
     fs.borrow_mut().apply(&Op::Symlink(2, 2));
@@ -1754,7 +1787,10 @@ fn an_installed_check_costs_the_same_beside_a_check_by_content() {
         let content = issue(&checker, &read, hints(&checker), Basis::Content);
         let installed = issue(&checker, &read, hints(&checker), Basis::Installed);
         assert_state(&fs, b"/w/b", Expect::SettledRead(&read));
-        checker.hint(&checker.event(), &checker.look([Path::new("/elsewhere")]));
+        checker.hint(
+            &checker.event(&Mounts::default()),
+            &checker.look([Path::new("/elsewhere")]),
+        );
         fs.borrow_mut().apply(&Op::Touch(1));
         assert_state(&fs, b"/w/b", Expect::StampMovedBytesKept(&read));
         fs.borrow_mut().clock += SECOND;
@@ -1782,7 +1818,10 @@ fn an_installed_check_costs_the_same_beside_a_check_by_content() {
 fn a_check_confirmed_by_another_checker_is_in_doubt_after_its_event() {
     let (fs, mut issuer) = settled();
     for _ in 0..5 {
-        issuer.hint(&issuer.event(), &issuer.look([Path::new("/elsewhere")]));
+        issuer.hint(
+            &issuer.event(&Mounts::default()),
+            &issuer.look([Path::new("/elsewhere")]),
+        );
     }
     let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Content));
     let check = issue(&issuer, &read, hints(&issuer), Basis::Content);
@@ -1790,7 +1829,10 @@ fn a_check_confirmed_by_another_checker_is_in_doubt_after_its_event() {
     let mut other = ReadChecks::with_disk(Rc::clone(&fs));
     stealth(&fs, b"/w/b", b'z');
     assert_state(&fs, b"/w/b", Expect::StampKeptBytesChanged(&read));
-    other.hint(&other.event(), &other.look([Path::new("/w/b")]));
+    other.hint(
+        &other.event(&Mounts::default()),
+        &other.look([Path::new("/w/b")]),
+    );
     let (held, opens) = confirm(&fs, &mut other, &check);
     assert!(!held && opens == 1, "held {held}, opened {opens}");
 }

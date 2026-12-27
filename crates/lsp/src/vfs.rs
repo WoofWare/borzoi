@@ -40,8 +40,10 @@
 //! is at most [`RACY_WINDOW`] and which move `ctime` on every write (Linux's
 //! ext4, xfs, btrfs and tmpfs; APFS and HFS+; NTFS). It does not hold where
 //! timestamps come from another machine's clock (NFS or SMB with skew past the
-//! window), or where `ctime` is not maintained; there a watch event puts in
-//! doubt the texts its paths match ([`Vfs::hint`]), whatever their stamps say.
+//! window), or where `ctime` is not maintained; there any watch event puts
+//! every text in doubt, whatever it names and whatever their stamps say
+//! ([`DiskCache::event`]). Which mounts those are is [`Disk::mount_is_known`]'s
+//! to say.
 //!
 //! Every disk call is counted per generation ([`ReadCounts`]), and
 //! [`Vfs::end_generation`] sends the ended [`Generation`] to the log a caller
@@ -50,8 +52,8 @@
 //! and a model with a generated clock in the tests.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::collections::hash_map;
+use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map};
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -133,6 +135,33 @@ pub trait Disk {
     }
 }
 
+/// Which of the mounts that cached answers rest on are known, as one watch
+/// event finds them: each is asked about once, for the first cache with an
+/// answer that rests on it. It is made for the event and goes with it, since a
+/// device number can name another mount later.
+#[derive(Debug, Default)]
+pub struct Mounts {
+    known: RefCell<HashMap<u64, bool>>,
+}
+
+impl Mounts {
+    /// Whether the mount holding `dev` is known ([`Disk::mount_is_known`]),
+    /// `path` being one whose stamp had that device. If `disk` is asked,
+    /// `count` counts it.
+    pub(crate) fn is_known(
+        &self,
+        disk: &impl Disk,
+        path: &Path,
+        dev: u64,
+        count: impl FnOnce(),
+    ) -> bool {
+        *self.known.borrow_mut().entry(dev).or_insert_with(|| {
+            count();
+            disk.mount_is_known(path, dev)
+        })
+    }
+}
+
 /// Where the shell takes each generation's time from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Clock {
@@ -203,8 +232,9 @@ enum Confirmed {
     /// ([`DiskCache::hint`]): the next read confirms it by its stamp, in any
     /// generation.
     ByStamp,
-    /// Not since a watch event that put it in doubt ([`DiskCache::hint`]): its
-    /// stamp does not speak for it, and the file is read again.
+    /// Not since a watch event that put it in doubt ([`DiskCache::event`],
+    /// [`DiskCache::hint`]): its stamp does not speak for it, and the file is
+    /// read again.
     InDoubt,
 }
 
@@ -368,10 +398,14 @@ impl<D: Disk> DiskCache<D> {
 
     /// `stat` `path`, counted.
     fn stat(&self, path: &Path) -> io::Result<Stamp> {
+        self.count_stat();
+        self.disk.stat(path)
+    }
+
+    fn count_stat(&self) {
         let mut counts = self.counts.get();
         counts.stats += 1;
         self.counts.set(counts);
-        self.disk.stat(path)
     }
 
     /// Read `path` (stamp, then read), counted, as an entry stamped at `now`.
@@ -405,6 +439,47 @@ impl<D: Disk> DiskCache<D> {
                 DiskEntry::Absent(Failure::of(&err))
             }
             Err(err) => DiskEntry::Failed(Failure::of(&err)),
+        }
+    }
+
+    /// A watch event has arrived, whatever it names, if it can be read: put in
+    /// doubt every text of a file on a mount that is not known, as `mounts`
+    /// finds them, so its next read reads the file whatever its stamp says. A
+    /// path that led to no file, or to none that could be read, is on no mount
+    /// known of, and is asked about again.
+    pub fn event(&self, mounts: &Mounts) {
+        let mut entries = self.entries.borrow_mut();
+        // Each device is asked about by the least path to a file on it, by its
+        // bytes, so that an event makes the same calls whatever order a map has.
+        // A text in doubt already needs no asking for, and may never be read
+        // again: a file since deleted would have every event doubt its device.
+        let mut paths: BTreeMap<u64, &OsStr> = BTreeMap::new();
+        for (path, cached) in entries.iter() {
+            if let Some(file) = cached.entry.file()
+                && cached.confirmed != Confirmed::InDoubt
+            {
+                let path = path.as_os_str();
+                let least = paths.entry(file.dev()).or_insert(path);
+                *least = (*least).min(path);
+            }
+        }
+        let known: BTreeSet<u64> = paths
+            .into_iter()
+            .filter(|&(dev, path)| {
+                mounts.is_known(&self.disk, Path::new(path), dev, || self.count_stat())
+            })
+            .map(|(dev, _)| dev)
+            .collect();
+        for cached in entries.values_mut() {
+            match cached.entry.file() {
+                Some(file) if known.contains(&file.dev()) => {}
+                Some(_) => cached.confirmed = Confirmed::InDoubt,
+                None => {
+                    if let Confirmed::In(_) = cached.confirmed {
+                        cached.confirmed = Confirmed::ByStamp;
+                    }
+                }
+            }
         }
     }
 
@@ -655,6 +730,13 @@ impl<D: Disk> Vfs<D> {
     /// every time (see the module docs).
     pub fn disk_text(&self, path: &Path) -> Option<Arc<str>> {
         self.disk.disk_text(path)
+    }
+
+    /// A watch event has arrived: put in doubt what the disk held on every
+    /// mount that is not known ([`DiskCache::event`]).
+    /// [`crate::workspace::Workspace::watch_event`] is what calls it.
+    pub(crate) fn event(&self, mounts: &Mounts) {
+        self.disk.event(mounts);
     }
 
     /// A watch event named `named`: put in doubt what the disk held at every

@@ -968,7 +968,7 @@ fn checks(model: &Model) -> Vec<Check> {
 /// change no event names landed while it looked ([`Op::InterleaveAtStat`]).
 /// Such a change can take the file an event reports away from its path
 /// before the look and put it back after, and a text read by another name is
-/// then matched by nothing (#2127). A witness holds the walk to its answer,
+/// then matched by nothing. A witness holds the walk to its answer,
 /// and knows a path spelt by no symlink by its spelling, whatever the look
 /// finds there, so it is owed the truth all the same. A text holds only the
 /// path asked and the file it led to, so a run asserts nothing more of its texts; and nothing but
@@ -1012,7 +1012,7 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
                 return Ok(());
             }
             moved_under_look |= moved;
-            checker.hint(&checker.event(), &named);
+            checker.hint(&checker.event(&Mounts::default()), &named);
             sources.hint(&named);
             stealthy = true;
             continue;
@@ -1290,8 +1290,8 @@ fn run_recording_again(
                     return Ok(());
                 }
                 moved_under_look |= moved;
-                checker.hint(&checker.event(), &named);
-                other.hint(&other.event(), &named);
+                checker.hint(&checker.event(&Mounts::default()), &named);
+                other.hint(&other.event(&Mounts::default()), &named);
             }
             Step::Op(op) => model.borrow_mut().apply(op),
             Step::Record {
@@ -1673,7 +1673,7 @@ fn a_witness_is_distrusted_by_an_event_spelt_through_a_symlink() {
         let [hinted, unhinted] = &mut twins;
         let named = hinted.0.look([Path::new(event)]);
         assert_eq!(model.borrow().failing, None, "{event}: no such call");
-        hinted.0.hint(&hinted.0.event(), &named);
+        hinted.0.hint(&hinted.0.event(&Mounts::default()), &named);
         assert!(!holds(hinted), "{event}, {fails:?}");
         assert!(holds(unhinted), "{event}, {fails:?}: no event");
     }
@@ -1683,7 +1683,7 @@ fn a_witness_is_distrusted_by_an_event_spelt_through_a_symlink() {
 /// directory above it the same way, even where another check's look at that
 /// directory has failed since the listing's witness was taken, so that its
 /// entry says nothing of which directory it is. (Codex, round 2.) A read
-/// spelt otherwise is not: that is #2100.
+/// spelt otherwise is not.
 #[test]
 fn a_listing_is_distrusted_by_its_own_spelling_after_a_failed_look() {
     let model = Rc::new(RefCell::new(Model::new(1)));
@@ -1720,7 +1720,10 @@ fn a_listing_is_distrusted_by_its_own_spelling_after_a_failed_look() {
     model
         .borrow_mut()
         .keeping_stamps(|model| model.replace(replaced, entry));
-    checker.hint(&checker.event(), &checker.look([Path::new("/l/b")]));
+    checker.hint(
+        &checker.event(&Mounts::default()),
+        &checker.look([Path::new("/l/b")]),
+    );
     model.borrow_mut().clock += 1;
     checker.begin_generation(Nanos(model.borrow().clock));
     assert!(!checker.holds(&listing), "the listing lost an entry");
@@ -2057,7 +2060,7 @@ fn a_racy_stamp_holds_while_its_bytes_do_on_the_host() {
     // An event puts the stamp in doubt, and the file is read.
     std::fs::write(&path, b"abcd").unwrap();
     checker.hint(
-        &checker.event(),
+        &checker.event(&Mounts::default()),
         &checker.look([tmp.path().join("elsewhere").as_path()]),
     );
     checker.begin_generation(Nanos(i128::MAX / 2 + 4));
@@ -2602,7 +2605,7 @@ fn run_ancestor_changes(
                 let named = churn.apply(&mut model.borrow_mut());
                 if let Some(report) = churn.stealthy {
                     let (named, failed) = report.look(&model, &checker, named);
-                    checker.hint(&checker.event(), &named);
+                    checker.hint(&checker.event(&Mounts::default()), &named);
                     looked_in_vain |= failed;
                 }
                 churned.push(PathBuf::from(CHURNED[churn.dir]));
@@ -2621,7 +2624,7 @@ fn run_ancestor_changes(
                         }
                     });
                     let (named, failed) = report.look(&model, &checker, named);
-                    checker.hint(&checker.event(), &named);
+                    checker.hint(&checker.event(&Mounts::default()), &named);
                     looked_in_vain |= failed;
                 } else {
                     for op in ops {

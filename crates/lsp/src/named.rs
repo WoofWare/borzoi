@@ -3,9 +3,8 @@
 //! ([`crate::read_checks::ReadChecks::hint`], [`crate::vfs::DiskCache::hint`];
 //! `docs/incremental-lsp-plan.md`, "A hint, not a drop").
 //!
-//! An event says that something changed at a path. On a file system whose
-//! stamps do not move (D1's "not covered") nothing else says so, so a cache
-//! asks again what the event's paths match, whatever the stamps say. The
+//! An event says that something changed at a path. A cache asks again what the
+//! event's paths match, whatever the stamps say. The
 //! event spells a path its watcher's way, and a cached answer its reader's,
 //! so they are matched by spelling, which needs no look at the disk, and by
 //! the device and inode the look finds.
@@ -28,13 +27,16 @@
 //! what the event names is unknown, and everything is in doubt. Where it
 //! cannot tell only what a named symlink leads to, every text is.
 //!
-//! Where stamps do not move, a change these do not match is not seen. The
-//! device and inode are those the look finds at the named path when the event
-//! is handled: a path gone or replaced by then is matched by its spelling
-//! alone, whether or not an event named that change too (#2127). A witness's
-//! step is known by its last look, which need not be the one the witness rests
-//! on (#2100). An event that names a symlink to a directory names the symlink,
-//! not the steps that hold the directory (#2117).
+//! These do not match every change. The device and inode are those the look
+//! finds at the named path when the event is handled: a path gone or replaced
+//! by then is matched by its spelling alone, whether or not an event named that
+//! change too. A witness's step is known by its last look, which need not be
+//! the one the witness rests on. An event that names a symlink to a directory
+//! names the symlink, not the steps that hold the directory. No answer rests on
+//! them: on a known mount the stamps show every change (D1), and on any other
+//! every event puts everything in doubt, whatever it names
+//! ([`crate::read_checks::ReadChecks::event`],
+//! [`crate::vfs::DiskCache::event`]).
 
 use std::collections::HashSet;
 use std::io;
@@ -58,6 +60,11 @@ impl EntryId {
             dev: stamp.dev,
             ino: stamp.ino,
         }
+    }
+
+    /// The device the entry is on.
+    pub fn dev(self) -> u64 {
+        self.dev
     }
 }
 
@@ -197,7 +204,7 @@ impl Named {
     /// The path of a client's event holds no `.` or `..` by then:
     /// `UriExt::to_file_path` resolves them from the URI's spelling (`uri`'s
     /// property `client_file_uri_denotes_one_component_per_segment`). So a
-    /// `..` after a symlink names another file than the kernel would (#2117).
+    /// `..` after a symlink names another file than the kernel would.
     pub fn look<'a>(
         disk: &impl Probe,
         paths: impl IntoIterator<Item = &'a Path>,

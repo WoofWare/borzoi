@@ -49,7 +49,7 @@ use crate::named::Named;
 use crate::observed::Calls;
 use crate::observed::EvaluationCounts;
 use crate::read_checks::{Basis, Check, Epoch, ReadChecks, a_fact};
-use crate::vfs::{Nanos, Stamp};
+use crate::vfs::{Mounts, Nanos, Stamp, Vfs};
 use borzoi_msbuild::observed::{
     self as msbuild_observed, ImportDocuments, Listed, Observation, Observer, Read, ReadCounts,
 };
@@ -1691,13 +1691,20 @@ impl Workspace {
     /// installed contents, is in doubt until the file's bytes are read
     /// again ([`ReadChecks::event`]), and every env's next confirmation
     /// covers the installed contents it trusts
-    /// ([`Self::epoch`], [`Self::confirm_env`]). What it names is hinted
-    /// under the event returned ([`Self::hint`]).
-    pub fn watch_event(&self) -> WatchEvent {
-        WatchEvent {
-            checker: self.checker.event(),
-            listings: self.dir_listings.checks.event(),
-        }
+    /// ([`Self::epoch`], [`Self::confirm_env`]). Every text and witness that
+    /// rests on a mount that is not known is in doubt too, those of `docs`, the
+    /// server's sources, among them ([`crate::vfs::DiskCache::event`]): each
+    /// mount is asked about once. What the event names is hinted under the one
+    /// returned
+    /// ([`Self::hint`]).
+    pub fn watch_event(&self, docs: &Vfs) -> WatchEvent {
+        let mounts = Mounts::default();
+        let event = WatchEvent {
+            checker: self.checker.event(&mounts),
+            listings: self.dir_listings.checks.event(&mounts),
+        };
+        docs.event(&mounts);
+        event
     }
 
     /// How many watch events have reached the workspace
@@ -1709,8 +1716,7 @@ impl Workspace {
 
     /// The watch event `event` named `paths`: ask what the evaluations, the
     /// envs and the ownership walks read at each again, whatever the stamps
-    /// say ([`ReadChecks::hint`]). That covers, for the paths an event
-    /// names, a file system whose stamps do not move. Returns what the look
+    /// say ([`ReadChecks::hint`]). Returns what the look
     /// at the paths found, for the other caches of what the disk holds to be
     /// judged by ([`crate::vfs::Vfs::hint`]).
     pub fn hint<'a>(&self, event: &WatchEvent, paths: impl IntoIterator<Item = &'a Path>) -> Named {
@@ -6586,7 +6592,10 @@ mod tests {
             !reads.reads().reads()[0].observation.is_racy_stamp(),
             "precondition: the read's stamp has settled"
         );
-        ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+        ws.hint(
+            &ws.watch_event(&Vfs::new()),
+            [tmp.path().join("elsewhere").as_path()],
+        );
         let env = ws.env_checks(&project, Some(&root), &[], &reads);
         let now = Nanos(
             std::time::SystemTime::now()
@@ -6612,7 +6621,10 @@ mod tests {
             !reads.reads().reads()[0].observation.is_racy_stamp(),
             "precondition: the read's stamp has settled"
         );
-        ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+        ws.hint(
+            &ws.watch_event(&Vfs::new()),
+            [tmp.path().join("elsewhere").as_path()],
+        );
         let cache = ws.cache_checks(&reads);
         ws.begin_generation(now);
         let cache_held = ws.confirm_cache(&cache);
@@ -6684,7 +6696,10 @@ mod tests {
         assert!(ws.confirm_env(&built_checks, false), "no event yet");
         assert!(ws.confirm_env(&installed_checks, false), "no event yet");
         ws.end_generation();
-        ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+        ws.hint(
+            &ws.watch_event(&Vfs::new()),
+            [tmp.path().join("elsewhere").as_path()],
+        );
         ws.begin_generation(now());
         let installed_held = ws.confirm_env(&installed_checks, true);
         let installed_cost = ws.end_generation().envs;
@@ -6736,7 +6751,7 @@ mod tests {
         assert_eq!(settled.evaluations.validation.opens, 0, "{settled:?}");
 
         ws.hint(
-            &ws.watch_event(),
+            &ws.watch_event(&Vfs::new()),
             [dir.join("sub").join("New.fs").as_path()],
         );
         let hinted = generation(&mut ws);
@@ -6744,7 +6759,7 @@ mod tests {
         assert_eq!(hinted.evaluations.validation.opens, 0, "{hinted:?}");
         assert_eq!(generation(&mut ws).ownership.listings, 0);
 
-        ws.hint(&ws.watch_event(), [root.as_path()]);
+        ws.hint(&ws.watch_event(&Vfs::new()), [root.as_path()]);
         let hinted = generation(&mut ws);
         assert_eq!(hinted.ownership.listings, 1, "{hinted:?}");
         assert_eq!(hinted.evaluations.validation.opens, 1, "{hinted:?}");
@@ -11943,7 +11958,10 @@ mod tests {
             ws.begin_generation(Nanos(i128::MAX / 2));
             assert!(ws.project(&a).is_some());
             let evaluated = ws.reads_begin().began();
-            ws.hint(&ws.watch_event(), [root.join("elsewhere").as_path()]);
+            ws.hint(
+                &ws.watch_event(&Vfs::new()),
+                [root.join("elsewhere").as_path()],
+            );
             assert_ne!(ws.reads_begin().began(), evaluated, "precondition");
             assert_eq!(walked(&ws), evaluated, "the event hides the entry's reads");
             ws.end_generation();

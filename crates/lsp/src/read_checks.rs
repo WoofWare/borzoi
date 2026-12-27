@@ -40,9 +40,10 @@
 //!   rename other entries without moving it, so a dotfile made in `$HOME`
 //!   asks nothing below `$HOME` again (#776). An identity has no timestamp,
 //!   so it is never racy. A watch event that names the directory, or one
-//!   above it, distrusts it ([`ReadChecks::hint`]): on a file system whose
+//!   above it, distrusts it ([`ReadChecks::hint`]). On a file system whose
 //!   stamps do not move, a directory moved into its place, with inodes
-//!   reused below it, is seen by nothing else.
+//!   reused below it, is seen by nothing else, so there any event distrusts
+//!   it (below).
 //! - **the stamp of a symlink it follows** (`lstat`): a link replaced is a
 //!   new link, whose ctime is new even where its inode is reused.
 //! - **the stamp of the directory the last name is looked up in**: its
@@ -123,6 +124,15 @@
 //! recorded as the file's identity alone ([`Observation::Identity`]) holds
 //! while a `stat` finds that identity.
 //!
+//! **On a mount that is not known** ([`Disk::mount_is_known`]) a stamp may not
+//! move with a change (D1's "not covered"), so there a watch event is what says
+//! that something did. It need not name what changed, or be readable: any event
+//! puts in doubt every witness that holds anything of such a mount, one step of
+//! many included, and every text of a file on one ([`ReadChecks::event`]), and
+//! each such read is asked again. A mount is asked about at each event, by the
+//! first path a witness found on it, and its class is kept no longer: its device
+//! number can name another mount by the next.
+//!
 //! **Within a generation** an entry is `lstat`ed once, so a check holds as of
 //! the moment its entries were looked at in that generation, as a
 //! [`DiskCache`] read holds as of its file's stamp; a change after that
@@ -154,7 +164,7 @@
 //! entries can confirm it.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::hash::{Hash as _, Hasher as _};
 use std::io;
@@ -172,7 +182,7 @@ use crate::named::{EntryId, Named};
 use crate::observed::HostDisk;
 use crate::paths::{lexically_normalize, path_dedup_key};
 use crate::sdk_host::{HostfxrAsker, HostfxrPath};
-use crate::vfs::{Disk, DiskCache, Nanos, Stamp};
+use crate::vfs::{Disk, DiskCache, Mounts, Nanos, Stamp};
 
 /// Whether a query's answer is a fact about what the disk holds: an answer
 /// with nothing in it that failed, or the absence of the path. Any other
@@ -475,6 +485,15 @@ impl Identity {
 }
 
 impl Seen {
+    /// The device of what was seen.
+    fn dev(&self) -> u64 {
+        match self {
+            Seen::Identity(identity) => identity.dev,
+            Seen::Entry(lstat) => lstat.stamp.dev,
+            Seen::Followed(stamp) => stamp.dev,
+        }
+    }
+
     /// The stamp a witness must not trust while it is racy, if any.
     fn stamp(&self) -> Option<&Stamp> {
         match self {
@@ -538,6 +557,18 @@ struct Entry {
     hinted_entries: u64,
 }
 
+/// A device that witnesses hold something of.
+#[derive(Clone, Copy, Debug, Default)]
+struct Device {
+    /// The first path a witness found on it since an event last doubted it, as
+    /// its index in [`ReadChecks::entries`]: what an event asks about its
+    /// mount by. `None` when no witness taken since holds anything of it.
+    at: Option<usize>,
+    /// The [`ReadChecks::hints`] count of the last watch event that found its
+    /// mount not known, 0 if none has.
+    doubted: u64,
+}
+
 /// Why an `lstat` found no entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Missing {
@@ -567,6 +598,11 @@ pub struct ReadChecks<D: Probe = HostDisk> {
     /// equality ignores a trailing separator, which makes an `lstat` follow
     /// a final symlink.
     entry_ids: RefCell<HashMap<OsString, usize>>,
+    /// The devices witnesses hold something of.
+    devices: RefCell<BTreeMap<u64, Device>>,
+    /// The latest [`Device::doubted`] of any: while every mount is known, all
+    /// that confirming a witness asks of its devices.
+    last_doubt: Cell<u64>,
     /// The queries asked this generation beyond `files`' reads.
     counts: Cell<ReadCounts>,
     /// How many queries [`Self::ask`] has asked, ever.
@@ -607,6 +643,8 @@ impl<D: Probe> ReadChecks<D> {
             files: DiskCache::with_disk(disk),
             entries: RefCell::new(Vec::new()),
             entry_ids: RefCell::new(HashMap::new()),
+            devices: RefCell::new(BTreeMap::new()),
+            last_doubt: Cell::new(0),
             counts: Cell::new(ReadCounts::default()),
             asked: Cell::new(0),
             hints: Cell::new(0),
@@ -766,11 +804,31 @@ impl<D: Probe> ReadChecks<D> {
 
     /// A watch event has arrived: every stamp of a whole-file read outside
     /// the installed contents is in doubt until the file's bytes are read
-    /// again ([`Basis::Content`]), whatever paths the event names, if any.
-    /// What it names is hinted under the event returned ([`Self::hint`]).
-    pub fn event(&self) -> Event {
+    /// again ([`Basis::Content`]), whatever paths the event names, if any. So
+    /// is every text of a file on a mount that is not known, as `mounts` finds
+    /// them ([`DiskCache::event`]), and every witness that holds anything of
+    /// one: the next check of each such read asks its query again. On a known
+    /// mount the stamps show every change, so what a witness holds of it needs
+    /// no event. What the event names is hinted under the one returned
+    /// ([`Self::hint`]).
+    pub fn event(&self, mounts: &Mounts) -> Event {
         let count = self.hints.get() + 1;
         self.hints.set(count);
+        let entries = self.entries.borrow();
+        for (&dev, device) in self.devices.borrow_mut().iter_mut() {
+            if let Some(at) = device.at
+                && !mounts.is_known(self.files.disk(), &entries[at].path, dev, || {
+                    self.count_stat();
+                })
+            {
+                *device = Device {
+                    at: None,
+                    doubted: count,
+                };
+                self.last_doubt.set(count);
+            }
+        }
+        self.files.event(mounts);
         Event {
             checker: self.id,
             count,
@@ -794,10 +852,9 @@ impl<D: Probe> ReadChecks<D> {
     /// by an event that names a sibling: the directory holding them does not
     /// decide what they say.
     ///
-    /// That is what covers a file system whose stamps do not move (D1's "not
-    /// covered") for the paths an event names: a file there is read again
-    /// and compared, and what a path names, whether it is there, its
-    /// canonical spelling and its directory's listing are asked again. A
+    /// So a file at a path an event names is read again and compared, and what
+    /// the path names, whether it is there, its canonical spelling and its
+    /// directory's listing are asked again. A
     /// witness names a path by the spelling its walk reached it by, and a
     /// listing's by the spelling its read used, which may lead through a
     /// symlink, so a path is matched by the device and inode its last look
@@ -888,14 +945,9 @@ impl<D: Probe> ReadChecks<D> {
         }
         // Look, then ask: a change after the look moves a stamp or an
         // identity, so the next generation asks again.
-        let witness = self.deciders(read, generation).map(|items| Witness {
-            checker: self.id,
-            wide: items.iter().any(|item| item.wide),
-            items,
-            born: generation,
-            taken: now,
-            hints: self.hints.get(),
-        });
+        let witness = self
+            .deciders(read, generation)
+            .map(|items| self.witness(items, generation, now));
         let holds = self.ask(read) == read.observation;
         *check.shared.witness.borrow_mut() = witness.filter(|_| holds);
         holds
@@ -1011,14 +1063,7 @@ impl<D: Probe> ReadChecks<D> {
         let witness = looked
             .filter(|_| matches!(read.observation, Observation::Listing(Ok(_))))
             .filter(|_| a_fact(&read.observation))
-            .map(|(items, generation, taken)| Witness {
-                checker: self.id,
-                wide: items.iter().any(|item| item.wide),
-                items,
-                born: generation,
-                taken,
-                hints: self.hints.get(),
-            });
+            .map(|(items, generation, taken)| self.witness(items, generation, taken));
         let check = self.check(&read, self.epoch(), Basis::Content);
         // A witness the check already carries confirms this read as well
         // as the one just taken would, so only a new one replaces it.
@@ -1028,10 +1073,29 @@ impl<D: Probe> ReadChecks<D> {
         check
     }
 
+    /// The witness of `items`, taken in `generation`, at `taken`. An event asks
+    /// about the mount of each device they hold something of from now on.
+    fn witness(&self, items: Vec<Item>, generation: u64, taken: Nanos) -> Witness {
+        let mut devices = self.devices.borrow_mut();
+        for item in &items {
+            let device = devices.entry(item.seen.dev()).or_default();
+            device.at.get_or_insert(item.id);
+        }
+        Witness {
+            checker: self.id,
+            wide: items.iter().any(|item| item.wide),
+            items,
+            born: generation,
+            taken,
+            hints: self.hints.get(),
+        }
+    }
+
     /// Whether `check`'s witness, taken in an earlier generation, still holds:
-    /// this checker took it, none of its stamps is racy, no watch event has
-    /// named the path of one, or an entry of a directory whose entries one
-    /// decides, since it was taken ([`Self::hint`]), and every item finds
+    /// this checker took it, none of its stamps is racy, no watch event since
+    /// it was taken found the mount of anything it holds not known
+    /// ([`Self::event`]), or named the path of one, or an entry of a directory
+    /// whose entries one decides ([`Self::hint`]), and every item finds
     /// what it found. A wide witness that holds narrows (see the module
     /// docs).
     fn witnessed(&self, check: &Check, generation: u64) -> bool {
@@ -1042,7 +1106,8 @@ impl<D: Probe> ReadChecks<D> {
         if witness.checker != self.id {
             return false;
         }
-        let holds = !self.named_since(&witness.items, witness.hints)
+        let holds = !self.doubted_since(&witness.items, witness.hints)
+            && !self.named_since(&witness.items, witness.hints)
             && !witness
                 .items
                 .iter()
@@ -1061,6 +1126,18 @@ impl<D: Probe> ReadChecks<D> {
             witness.wide = false;
         }
         holds
+    }
+
+    /// Whether a watch event, since the checker's [`ReadChecks::hints`] stood
+    /// at `epoch`, found the mount of anything `items` saw not known.
+    fn doubted_since(&self, items: &[Item], epoch: u64) -> bool {
+        if self.last_doubt.get() <= epoch {
+            return false;
+        }
+        let devices = self.devices.borrow();
+        items
+            .iter()
+            .any(|item| devices[&item.seen.dev()].doubted > epoch)
     }
 
     /// Whether a watch event has named, since the checker's

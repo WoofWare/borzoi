@@ -8844,7 +8844,10 @@ mod tests {
                     .is_some_and(|reads| !reads.reads().is_empty()),
                 "precondition: a project naming no SDK is probed for a root"
             );
-            ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+            ws.hint(
+                &ws.watch_event(&Vfs::new()),
+                [tmp.path().join("elsewhere").as_path()],
+            );
             assert!(ws.epoch() > before, "precondition");
             // The entry's evaluation, which the resolution's graph walk
             // reads, is confirmed after the event, so the probe's reads alone
@@ -12153,7 +12156,10 @@ mod tests {
             0,
             "a hit with no event since opened the DLL"
         );
-        ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+        ws.hint(
+            &ws.watch_event(&Vfs::new()),
+            [tmp.path().join("elsewhere").as_path()],
+        );
         assert_eq!(
             lookup(&mut ws, &mut s, false),
             1,
