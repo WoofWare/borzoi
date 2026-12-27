@@ -179,9 +179,12 @@ fn match_char_literal(bytes: &[u8], i: usize) -> Option<usize> {
         }
         return Some(i + 1 + 3);
     }
-    // Plain form: '<one UTF-8 char>'.
+    // Plain form: '<one UTF-16 code unit>'. fslex reads UTF-16, so a
+    // character above U+FFFF (four bytes in UTF-8) is two units, a surrogate
+    // pair, and no `char` body: FCS reads `'😀'` as a `'`, the pair and
+    // another `'`, each alone.
     let first = *rest.first()?;
-    let n = utf8_char_len(first)?;
+    let n = utf8_char_len(first).filter(|&n| n < 4)?;
     if rest.len() < n + 1 || rest[n] != b'\'' {
         return None;
     }

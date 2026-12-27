@@ -1,0 +1,217 @@
+//! Differential test: where a block comment ends, against FCS's lexer.
+//!
+//! `lex.fsl` decides where a `(* … *)` comment ends with four rules:
+//! `comment`, which takes a `char` literal (`'x'`, `'\n'`) whole so that its
+//! body cannot end or open a comment, and opens a string at `"`, `@"` and
+//! `"""`; and `stringInComment`, `verbatimStringInComment` and
+//! `tripleQuoteStringInComment`, which skip their string's escapes
+//! (`\"`, a trigraph `\123`, `\xHH`, `\uHHHH`, `\UHHHHHHHH`, `\` before a line
+//! end) and end at its closing quote. fslex reads UTF-16 code units, so a
+//! character above U+FFFF is two units, a surrogate pair: no `char` body.
+//!
+//! The grid crosses each shape those rules tell apart with one character of
+//! each class they tell apart, and characters above U+FFFF. Each shape stands
+//! in a comment followed by closers, each glued to an identifier
+//! (`*)a *)b *)c`), so the first token after the comment starts where the
+//! comment ends: the token streams agree only if both lexers end the comment
+//! at the same byte. A tree would not show it, since a comment that swallows
+//! code can leave a tree FCS also accepts.
+
+use std::collections::HashSet;
+use std::io::Write;
+
+use borzoi_cst::directives::{PreprocError, lex_with_symbols};
+use borzoi_cst::lexer::LexError;
+
+use crate::common::{
+    NormalisedToken, fcs_tokens_raw_batch, is_trivia, parse_fcs_dump, rust_kind_name,
+};
+
+/// One character of each class the comment rules tell apart: an identifier
+/// letter, a hex letter, a digit, `_`, each of the characters a rule names
+/// (`'`, `"`, `\`, `(`, `*`, `)`, `@`, space, tab, `\n`, `\r`, backspace),
+/// a character no rule names, non-ASCII BMP characters of two and three
+/// UTF-8 bytes, a letter and a symbol above U+FFFF, and the last BMP
+/// character.
+const CLASSES: &[char] = &[
+    'q',
+    'f',
+    '1',
+    '_',
+    '\'',
+    '"',
+    '\\',
+    '(',
+    '*',
+    ')',
+    '@',
+    ' ',
+    '\t',
+    '\n',
+    '\r',
+    '\u{8}',
+    '$',
+    '\u{e9}',
+    '\u{4e2d}',
+    '\u{1d400}',
+    '\u{1f600}',
+    '\u{ffff}',
+];
+
+/// The shapes, `C` standing for a character of [`CLASSES`]: a `char` literal
+/// of each form (plain, escaped, cut short, two characters long, and the
+/// trigraph, hex and Unicode forms, which `comment` does not take), a string
+/// of each kind with each escape form, and `(*`, `(*)` and `*)` around the
+/// character.
+const SHAPES: &[&str] = &[
+    "'C'",
+    "'C",
+    "C'",
+    "'CC'",
+    "'\\C'",
+    "'\\C",
+    "'\\CCC'",
+    "'\\xCC'",
+    "'\\uCCCC'",
+    "'\\UCCCCCCCC'",
+    "\"C\"",
+    "\"\\C\"",
+    "\"\\CCC\"",
+    "\"\\xCC\"",
+    "\"\\uCCCC\"",
+    "\"\\UCCCCCCCC\"",
+    "\"\\\nC\"",
+    "@\"C\"",
+    "@\"C\"\"C\"",
+    "@\"\\C\"",
+    "\"\"\"C\"\"\"",
+    "\"\"\"\"C\"\"\"",
+    "(*C*)",
+    "(*)C",
+    "(C*)",
+    "C*)",
+];
+
+/// Our non-trivia tokens, a lex error as its own kind; an unterminated
+/// comment is left out, as FCS's stream has no token for it.
+fn ours(source: &str) -> Vec<NormalisedToken> {
+    lex_with_symbols(source, &HashSet::new())
+        .filter_map(|(tok, span)| {
+            let kind = match tok {
+                Ok(tok) if is_trivia(&tok) => return None,
+                Ok(tok) => rust_kind_name(&tok),
+                Err(PreprocError::Lex(LexError::UnterminatedComment)) => return None,
+                Err(e) => format!("error {e:?}"),
+            };
+            Some(NormalisedToken {
+                kind,
+                start: span.start,
+                end: span.end,
+            })
+        })
+        .collect()
+}
+
+fn fcs(source: &str) -> Vec<NormalisedToken> {
+    let mut tmp = tempfile::Builder::new()
+        .prefix("Comment")
+        .suffix(".fs")
+        .tempfile()
+        .expect("temp file");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    parse_fcs_dump(&fcs_tokens_raw_batch(tmp.path()), source)
+}
+
+fn show(tokens: &[NormalisedToken]) -> String {
+    tokens
+        .iter()
+        .map(|t| format!("{}@{}..{}", t.kind, t.start, t.end))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Every shape of [`SHAPES`] with every character of [`CLASSES`], inside a
+/// comment (after a space, and glued to its closer), ends the comment where
+/// FCS's lexer does.
+#[test]
+fn every_comment_shape_ends_where_fcs_ends_it() {
+    let mut sources = Vec::new();
+    for shape in SHAPES {
+        for c in CLASSES {
+            // FCS reports the columns of a line that a string's line
+            // continuation runs onto without the indent it skips
+            // ([`fcs_columns_after_a_continuation_in_a_comment_leave_out_its_indent`]), so
+            // where the comment ends is not readable from its ranges there.
+            if shape.starts_with("\"\\\n") && matches!(c, ' ' | '\t') {
+                continue;
+            }
+            let body = shape.replace('C', &c.to_string());
+            sources.push(format!("(* {body} *)a *)b *)c\n"));
+            sources.push(format!("(* {body}*)a *)b *)c\n"));
+        }
+    }
+    // A quote that starts no `char` can end one that a later quote starts,
+    // so a `char` read where FCS reads none, or none where FCS reads one,
+    // shows in what the next character after it does: `'C'D'` for every
+    // pair of classes, where `'D'` hides a `"` from FCS exactly when `'C'`
+    // is no `char` to it.
+    for c in CLASSES {
+        for d in CLASSES {
+            sources.push(format!("(* '{c}'{d}' *)a *)b *)c\n"));
+        }
+    }
+    let divergent: Vec<String> = crate::common::par_map(sources.len(), |i| {
+        let source = &sources[i];
+        let (ours, fcs) = (ours(source), fcs(source));
+        (ours != fcs).then(|| {
+            format!(
+                "{source:?}\n  ours: {}\n  fcs:  {}",
+                show(&ours),
+                show(&fcs)
+            )
+        })
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(
+        divergent.is_empty(),
+        "{} of {} comments end elsewhere than in FCS:\n{}",
+        divergent.len(),
+        sources.len(),
+        divergent.join("\n"),
+    );
+}
+
+/// Inside a comment, FCS's ranges on the line that a string's line
+/// continuation runs onto (`\` before a line end, then white space, which
+/// `stringInComment` skips with it) leave out the skipped white space: in
+/// `(* "\⏎ " *)a` FCS puts `a` a byte early. The tokens are ours, kind for
+/// kind, so the comment ends where ours does; the grid above leaves these
+/// cells out. Outside a comment FCS's ranges there are ours.
+#[test]
+fn fcs_columns_after_a_continuation_in_a_comment_leave_out_its_indent() {
+    for indent in [" ", "\t", "  ", " \t "] {
+        for (source, shift) in [
+            (format!("(* \"\\\n{indent}\" *)a *)b\n"), indent.len()),
+            (format!("let s = \"\\\n{indent}\"a\n"), 0),
+        ] {
+            let (ours, fcs) = (ours(&source), fcs(&source));
+            let kinds =
+                |t: &[NormalisedToken]| t.iter().map(|t| t.kind.clone()).collect::<Vec<_>>();
+            assert_eq!(kinds(&ours), kinds(&fcs), "{source:?}");
+            let shifts: Vec<usize> = ours
+                .iter()
+                .zip(&fcs)
+                .map(|(o, f)| o.start - f.start)
+                .collect();
+            assert!(
+                shifts.iter().all(|&s| s == shift || s == 0),
+                "{source:?}\n  ours: {}\n  fcs:  {}",
+                show(&ours),
+                show(&fcs)
+            );
+            assert_eq!(shifts.last(), Some(&shift), "{source:?}");
+        }
+    }
+}

@@ -36,6 +36,7 @@ mod kind_name_totality;
 mod language_features;
 mod langversion_gate;
 mod layout_perturbation_sweep;
+mod lexer_comment_end_grid;
 mod lexer_diff;
 mod lexer_ident_class_grid;
 mod lexer_numeric_glued_grid;
