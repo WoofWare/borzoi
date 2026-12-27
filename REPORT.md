@@ -1,6 +1,6 @@
 # Report: #2032, restarted with plain closures only
 
-- **Commit:** `0349879` on `claude/plain-framework-producers-2032`, one commit on `origin/main` `a127902`. Round 5. Earlier rounds:
+- **Commit:** `1c34e46` on `claude/plain-framework-producers-2032`, one commit on `origin/main` `a127902`. Round 5, with the F#-in-between test; the code is as in `0349879`. Earlier rounds:
   - round 1: `458cd0e`, reviewed as `b03561f`;
   - round 2: `0a26f85`, reviewed as `5847e02`;
   - round 3: `79d1300`, reviewed as `5729aaf`;
@@ -494,3 +494,37 @@ I didn't probe the F# intermediate case the agent left open (App → Fs → Deep
 ### For the next review
 
 This is the change's fifth round, after its one restart. If the review finds a real defect, by your rule it goes to the user.
+
+## Round 5, continued: F# projects in between
+
+You asked me to close the one open spot. The test is `a_closure_project_behind_an_fsharp_project_is_built_as_the_entry_reads_it`. It found nothing, so the code is unchanged; only the test and this table are new.
+
+The fixture in every row: App is F# `net10.0` and references X (C#, `net10.0`). X references Deep (C#, `net8.0;net10.0`). Deep's namespace depends on its build: `DeepTenDebug`, `DeepEightDebug`, `DeepTenRelease` or `DeepEightRelease`.
+
+Each row is checked three ways:
+- what a real `dotnet build` of App compiles against (`ReferencePath`, under the fixture);
+- the plan for every C# node of App's real graph (`project_graph_with_producer_tfms`), with the graph's C# nodes as `kept`, as the env plans them;
+- App's env built with C# references on, so with the real sidecar run.
+
+The test asserts that every project of every named plan is one App's build compiles against at the build named. It also asserts that the env holds Deep's namespace of that build, and no other's.
+
+| row | F# projects in between | App compiles of Deep | graph's C# nodes | plans | env (Deep) |
+|---|---|---|---|---|---|
+| set-tfm | Fs (`net10.0`) → Deep `SetTargetFramework="TargetFramework=net8.0"` | `Deep/bin/Debug/net10.0` | X | X {X, Deep@net10.0} | `DeepTenDebug` |
+| set-configuration | Fs → Deep `SetConfiguration="Configuration=Release"` | `net10.0`, Debug | X | X {X, Deep@net10.0} | `DeepTenDebug` |
+| skip-tfm | Fs → Deep `SkipGetTargetFrameworkProperties="true"` | `net10.0`, Debug | X | X {X, Deep@net10.0} | `DeepTenDebug` |
+| restore-only | Fs → Deep only where `ExcludeRestorePackageImports` | `net10.0`, Debug | X | X {X, Deep@net10.0} | `DeepTenDebug` |
+| private-compile | Fs → Deep `PrivateAssets="compile"` | `net10.0`, Debug | X | X {X, Deep@net10.0} | `DeepTenDebug` |
+| private-all | Fs → Deep `PrivateAssets="all"` | `net10.0`, Debug | X | X {X, Deep@net10.0} | `DeepTenDebug` |
+| two-fsharp | Fa (`net8.0`) → Deep, Fb (`net10.0`) → Deep | `net10.0`, Debug | X, Deep | X {X, Deep@net10.0}; Deep {Deep@net10.0} | `DeepTenDebug` |
+| two-fsharp-set-tfm | Fa → Deep `SetTargetFramework` `net8.0`, Fb → Deep | `net10.0`, Debug | X, Deep | as above | `DeepTenDebug` |
+| disable-transitive | Fs with `DisableTransitiveProjectReferences`, Fs → Y (C#) → Deep | `net10.0`, Debug | X, Y | X {X, Deep@net10.0}; Y {Y, Deep@net10.0} | `DeepTenDebug` |
+
+**What App's own view always is.** In every row, App compiles against the build of Deep that its own restore records: `net10.0`, through X. The SDK adds Deep to App's build as a transitive reference from App's own restore, whatever an F# project's own edge to Deep says. The graph keeps an F# project's plain edge to Deep as a C# node, and drops one with `Set*` metadata, as for the entry's own edge. The env holds only that build's namespace. So the check that closes W1 to W4 is needed only for the entry's own edges, and doesn't extend to an F# project's.
+
+**What this doesn't cover:** an F# project in between with no App → X → Deep beside it, where App would see Deep only through the F# project. You asked for the rows beside App → X → Deep, and I kept to that.
+
+Commands:
+- the test, run alone: passed (148 s);
+- workspace clippy: clean;
+- the checks on `1c34e46` (on `a127902`, which hadn't moved): fmt, workspace clippy and `cargo test -p borzoi` all passed, with lib 1231 and `tests/all` 801 (the new test among them).
