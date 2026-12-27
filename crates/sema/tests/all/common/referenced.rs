@@ -262,6 +262,7 @@ fn hold_to_fcs_view(name: &str, rows: &Rows, found: &ReferencedFound) {
         il: Vec::new(),
         pickle: PickleLayer::Read(rows.entities.clone()),
         extensions: rows.extensions.clone(),
+        pickle_strings: Vec::new(),
     };
     let failures = crate::assembly_entities_diff::pickle_extension_failures(
         &index,

@@ -812,6 +812,7 @@ impl Ecma335Assembly {
     pub fn existence_index(&self) -> Result<crate::ExistenceIndex, ImportError> {
         let il = crate::existence::il_rows(&self.image)?;
         let mut extensions = crate::existence::il_extension_rows(&self.image, &il);
+        let mut pickle_strings = Vec::new();
         let pickle = if self.fsharp_interface_data_version()?.is_none() {
             crate::PickleLayer::NotFSharp
         } else {
@@ -831,6 +832,7 @@ impl Ecma335Assembly {
                         Ok(ccu) => match crate::existence::pickled_rows(&ccu) {
                             Ok((rows, pickled_extensions)) => {
                                 extensions.extend(pickled_extensions);
+                                pickle_strings = ccu.header.strings;
                                 crate::PickleLayer::Read(rows)
                             }
                             Err(reason) => crate::PickleLayer::Unreadable(reason),
@@ -843,6 +845,7 @@ impl Ecma335Assembly {
             il,
             pickle,
             extensions,
+            pickle_strings,
         })
     }
 

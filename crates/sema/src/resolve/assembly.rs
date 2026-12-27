@@ -1,5 +1,6 @@
 //! Resolution of dotted paths into referenced assemblies.
 
+use super::id_text;
 use crate::FcsRange as _;
 use borzoi_assembly::EntityKind;
 use borzoi_cst::syntax::SyntaxToken;
@@ -194,6 +195,22 @@ impl<'a> Resolver<'a> {
             }),
             owns_path: false,
         }
+    }
+
+    /// Whether a referenced assembly's **module** may take the path from a
+    /// file's own type of its head (#1996): FCS searches the modules in scope
+    /// at an expression's written head before any type. Asked of the
+    /// existence index alone
+    /// ([`ExistenceSet::a_module_may_take_the_path`](crate::assembly_env::existence::ExistenceSet)),
+    /// which asks no scope: what is in scope at a point has more ways in than
+    /// the walk models (#2223). A reference not read at all is left to the
+    /// resolver's incomplete-assembly policy.
+    pub(super) fn assembly_module_may_own_head(&self, segments: &[SyntaxToken]) -> bool {
+        let written: Vec<_> = segments.iter().map(id_text).collect();
+        let written: Vec<&str> = written.iter().map(|s| s.as_ref()).collect();
+        self.assemblies
+            .existence()
+            .a_module_may_take_the_path(&written)
     }
 
     /// The one owner a reading may commit, or `None` when the owners are

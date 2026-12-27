@@ -393,6 +393,7 @@ mod tests {
                     il: Self::type_defs(rows),
                     pickle: PickleLayer::Read(Self::pickled_entities(rows)),
                     extensions: rows.iter().map(Row::extension_row).collect(),
+                    pickle_strings: Vec::new(),
                 }),
                 Assemblies::SignatureUnread(rows) => {
                     assert!(rows.iter().all(|row| row.layer == IndexLayer::TypeDef));
@@ -401,6 +402,7 @@ mod tests {
                         il: Self::type_defs(rows),
                         pickle: PickleLayer::Unreadable("no signature resource".to_string()),
                         extensions: rows.iter().map(Row::extension_row).collect(),
+                        pickle_strings: Vec::new(),
                     })
                 }
             };
