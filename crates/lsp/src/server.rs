@@ -323,6 +323,8 @@ impl State {
                 resolved_again: semantic.envs_resolved_again,
                 resolutions: semantic.env_resolutions,
                 validation: counts.envs,
+                resolution_opens: semantic.env_resolution_opens,
+                contents_opens: semantic.env_contents_opens,
             },
             semantic.folds,
             counts.hostfxr,

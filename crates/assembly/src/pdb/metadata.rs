@@ -109,6 +109,60 @@ impl SourceChecksum {
     }
 }
 
+/// One file's bytes, to compare with many checksums: each algorithm's hash of
+/// them is computed once, when a checksum of that algorithm is first
+/// compared, and every comparison after it reads that hash.
+pub struct ChecksumsOf<'a> {
+    bytes: &'a [u8],
+    sha1: std::cell::OnceCell<[u8; 20]>,
+    sha256: std::cell::OnceCell<[u8; 32]>,
+    hashed: std::cell::Cell<usize>,
+}
+
+impl<'a> ChecksumsOf<'a> {
+    /// `bytes`, hashed under no algorithm yet.
+    pub fn new(bytes: &'a [u8]) -> Self {
+        ChecksumsOf {
+            bytes,
+            sha1: std::cell::OnceCell::new(),
+            sha256: std::cell::OnceCell::new(),
+            hashed: std::cell::Cell::new(0),
+        }
+    }
+
+    /// Whether the bytes hash, under `checksum`'s algorithm, to its value.
+    pub fn is(&self, checksum: &SourceChecksum) -> bool {
+        match checksum {
+            SourceChecksum::Sha1(hash) => self.sha1() == hash,
+            SourceChecksum::Sha256(hash) => self.sha256() == hash,
+        }
+    }
+
+    /// The bytes' SHA-1 hash, computed the first time it is asked for.
+    pub fn sha1(&self) -> &[u8; 20] {
+        use sha1::Digest as _;
+        self.sha1.get_or_init(|| {
+            self.hashed.set(self.hashed.get() + 1);
+            sha1::Sha1::digest(self.bytes).into()
+        })
+    }
+
+    /// The bytes' SHA-256 hash, computed the first time it is asked for.
+    pub fn sha256(&self) -> &[u8; 32] {
+        use sha2::Digest as _;
+        self.sha256.get_or_init(|| {
+            self.hashed.set(self.hashed.get() + 1);
+            sha2::Sha256::digest(self.bytes).into()
+        })
+    }
+
+    /// How many times the bytes have been hashed: at most one for each
+    /// algorithm.
+    pub fn hashed(&self) -> usize {
+        self.hashed.get()
+    }
+}
+
 /// Heap-index byte widths (2 or 4) from the `#~` `HeapSizes` byte.
 #[derive(Clone, Copy)]
 struct HeapWidths {
