@@ -203,6 +203,44 @@ fn what_is_no_output_is_an_error() {
     assert_eq!(errors[3], "Gen/A.fs is not generated yet");
 }
 
+/// A directory that no output is in is not looked into, so one that cannot be read hides
+/// nothing.
+#[test]
+fn a_stray_directory_hides_nothing() {
+    let on_disk = OnDisk::new(&one_output());
+    let stray = on_disk.path("Gen/stray");
+    fs::create_dir_all(&stray).unwrap();
+    let allow = |mode| fs::set_permissions(&stray, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o000);
+    let done = on_disk.run(true);
+    allow(0o755);
+    let errors: Vec<&str> = done.errors.lines().collect();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(
+        errors[0].contains("Gen/stray is in the directory"),
+        "{errors:?}"
+    );
+    assert!(
+        errors[1].ends_with("Gen/A.fs is not generated yet"),
+        "{errors:?}"
+    );
+}
+
+/// A manifest that is a link to an output is refused, and not written over.
+#[test]
+fn a_manifest_that_is_an_output_is_refused() {
+    let on_disk = OnDisk::new("");
+    on_disk.put("Gen/A.fs", one_output().as_bytes());
+    let manifest = on_disk.path("P.fsproj.borzoi.toml");
+    fs::remove_file(&manifest).unwrap();
+    symlink(on_disk.path("Gen/A.fs"), &manifest).unwrap();
+    let errors = on_disk.refused(false);
+    assert!(
+        errors[0].ends_with("in the directory of the generated files"),
+        "{errors:?}"
+    );
+}
+
 /// A link is not written through: not one in an output's place, nor one in its directory's.
 #[test]
 fn a_link_leads_no_output_away() {

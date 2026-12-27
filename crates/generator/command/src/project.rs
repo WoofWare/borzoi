@@ -42,6 +42,8 @@ pub enum Error {
     NotUtf8,
     /// The manifest is none.
     Malformed(Malformed),
+    /// The manifest is, by a link, this file in the directory of the outputs.
+    ManifestInside(PathBuf),
     /// This input or generator is, by a link or by another name of a directory, this file in the
     /// directory of the outputs.
     Inside(SourcePath, PathBuf),
@@ -67,6 +69,11 @@ impl fmt::Display for Error {
             Error::Read(path, error) => write!(f, "cannot read {}: {error}", path.display()),
             Error::NotUtf8 => write!(f, "it is not UTF-8"),
             Error::Malformed(error) => write!(f, "{error}"),
+            Error::ManifestInside(file) => write!(
+                f,
+                "it is {}, in the directory of the generated files",
+                file.display()
+            ),
             Error::Inside(path, file) => write!(
                 f,
                 "{path} is {}, in the directory of the generated files; an input that is \
@@ -131,16 +138,30 @@ impl Outdated {
         let root = root.unwrap_or(Path::new("."));
         let directory = root.join(manifest.directory().as_str());
         real_directories(root, manifest.directory()).map_err(|error| vec![error])?;
-        let mut present = present(&directory).map_err(|error| vec![error])?;
+        // Each directory in it that an output is in.
+        let mut on_the_way = BTreeSet::new();
+        for output in manifest.outputs() {
+            let file = output.file.as_str();
+            on_the_way.extend(file.match_indices('/').map(|(end, _)| &file[..end]));
+        }
+        let mut present = present(&directory, &on_the_way).map_err(|error| vec![error])?;
 
         // None if there is no directory, and then nothing is in it.
         let outputs = identity(&directory);
+        let is_inside = |real: &Path| {
+            let mut above = real.ancestors().skip(1);
+            outputs.is_some() && above.any(|directory| identity(directory) == outputs)
+        };
+        match fs::canonicalize(path) {
+            Ok(real) if is_inside(&real) => return Err(vec![Error::ManifestInside(real)]),
+            Ok(_) => {}
+            Err(error) => return Err(vec![Error::Read(path.to_owned(), error)]),
+        }
         let contents = Contents::read(&manifest, |source| {
             let path = root.join(source.as_str());
             let cannot = |error| Error::Read(path.clone(), error);
             let real = fs::canonicalize(&path).map_err(cannot)?;
-            let mut above = real.ancestors().skip(1);
-            if outputs.is_some() && above.any(|directory| identity(directory) == outputs) {
+            if is_inside(&real) {
                 return Err(Error::Inside(source.clone(), real));
             }
             read(&path).map_err(cannot)
@@ -157,12 +178,6 @@ impl Outdated {
             all.map(Error::Failure).collect::<Vec<_>>()
         })?;
 
-        // Each directory on the way to an output.
-        let mut on_the_way = BTreeSet::new();
-        for file in made.keys() {
-            let ends = file.as_str().match_indices('/').map(|(end, _)| end);
-            on_the_way.extend(ends.map(|end| &file.as_str()[..end]));
-        }
         let mut unexpected = Vec::new();
         let mut outputs = Vec::new();
         for (file, text) in &made {
@@ -183,14 +198,10 @@ impl Outdated {
             };
             outputs.push((file.clone(), change, text.clone()));
         }
-        // What is left is no output. What is in a directory that is told is not told too.
+        // What is left is no output.
         let is_right = |path: &str, kind| kind == Kind::Directory && on_the_way.contains(path);
-        let is_told = |path: &str| {
-            let above = path.rsplit_once('/').map(|(above, _)| above);
-            above.is_some_and(|above| !on_the_way.contains(above))
-        };
         let left = present.files.iter();
-        let left = left.filter(|(path, kind)| !is_right(path, **kind) && !is_told(path));
+        let left = left.filter(|(path, kind)| !is_right(path, **kind));
         unexpected.extend(left.map(|(path, _)| Error::Unexpected(directory.join(path))));
         unexpected.extend(present.unreadable.into_iter().map(Error::Unexpected));
         // What is written is what was looked at, wherever the program is by then.
@@ -222,6 +233,9 @@ impl Outdated {
 
     /// Writes every output that differs, each whole or not at all, up to the first that cannot
     /// be written. Running again writes the rest.
+    ///
+    /// It does not look again at what [`of`](Self::of) looked at: nothing else is to move the
+    /// directories of the project meanwhile.
     ///
     /// # Panics
     ///
@@ -307,7 +321,7 @@ enum Kind {
     Other,
 }
 
-/// What is in a directory, and in the directories in it.
+/// What is in a directory, and in some of the directories in it.
 struct Present {
     /// Each by its path from the directory, with `/` between its parts, by its own spelling.
     files: BTreeMap<String, Kind>,
@@ -315,9 +329,10 @@ struct Present {
     unreadable: Vec<PathBuf>,
 }
 
-/// What is in `directory`, but for any whose name starts with `.`. There is nothing if there
-/// is no directory.
-fn present(directory: &Path) -> Result<Present, Error> {
+/// What is in `directory`, and in each directory in it that is one of `on_the_way`, but for
+/// any whose name starts with `.`. There is nothing if there is no directory. No other
+/// directory is looked into, so none that cannot be read hides anything.
+fn present(directory: &Path, on_the_way: &BTreeSet<&str>) -> Result<Present, Error> {
     let mut present = Present {
         files: BTreeMap::new(),
         unreadable: Vec::new(),
@@ -342,7 +357,9 @@ fn present(directory: &Path) -> Result<Present, Error> {
             let path = format!("{prefix}{name}");
             let kind = entry.file_type().map_err(cannot)?;
             let kind = if kind.is_dir() {
-                left.push((entry.path(), format!("{path}/")));
+                if on_the_way.contains(path.as_str()) {
+                    left.push((entry.path(), format!("{path}/")));
+                }
                 Kind::Directory
             } else if kind.is_file() {
                 Kind::File

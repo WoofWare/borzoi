@@ -104,6 +104,8 @@ gives the text of every output (`generate`), and brings the disk to them (`Outda
 - **What to do is decided first.** `Outdated::of` reads and writes nothing, and only
   `Outdated::write` writes. So `--check` is the first without the second, and a refusal
   leaves every file as it was. A disk that fails half way leaves some written, each whole.
+  **Nothing else is to move the project's directories meanwhile**: `write` does not look
+  again, and what follows here is said of the disk as `of` found it.
 - **An output stays in its directory, and nothing in it is an input.** The manifest refuses
   what the text of a path shows, and `Outdated::of` what the disk does: a link on the way to
   an output, or an input with the directory above its real path, whatever it is called.
