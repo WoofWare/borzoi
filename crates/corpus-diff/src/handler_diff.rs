@@ -131,6 +131,7 @@ use crate::{
 };
 
 pub mod hover_type;
+pub mod whole_lists;
 
 pub use hover_type::{
     HoverType, HoverTypeCensus, SymbolClass, TypeVerdict, ValueLabel, Withheld, parse_canonical,
@@ -401,6 +402,10 @@ pub struct HandlerReport {
     /// Per probed source, how many of its gradable oracle records each copy
     /// asks everything of by a rule that reads only the oracle and the text.
     pub selected: BTreeMap<PathBuf, Selected>,
+    /// The lists find-references gives from a declaration that leave out
+    /// uses FCS reports, of symbols no signature file declares
+    /// ([`whole_lists`]).
+    pub partial_lists: Vec<whole_lists::PartialList>,
 }
 
 /// How many of one source's gradable oracle records each copy asks

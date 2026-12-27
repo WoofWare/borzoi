@@ -172,7 +172,7 @@ project with a signature file, Sig.fsi at 1:8-2:1 "Sig\n"	hover: explains	with d
 project with a signature file, Sig.fsi at 2:1-2:6 "type "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with a signature file, Sig.fsi at 2:12-2:14 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with a signature file, Sig.fsi at 2:14-3:1 "int\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-project with a signature file, Sig.fsi at 2:6-2:12 "Inner "	hover: describes a symbol	with declaration: list	without: []
+project with a signature file, Sig.fsi at 2:6-2:12 "Inner "	hover: describes a symbol	with declaration: refused: signature file	without: refused: signature file
 project with a signature file, Sig.fsi at 3:1-3:2 " "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with no .NET root, Refusals.fs at 10:1-10:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with no .NET root, Refusals.fs at 10:10-10:11 " "	hover: silent	with declaration: refused: no name	without: refused: no name
