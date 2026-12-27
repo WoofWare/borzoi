@@ -294,6 +294,12 @@ pub fn project_corpus_manifest(
 ///   on the copy, when the perturbed run could not be made;
 /// - `<file> handlers` → `skipped owned-by-another-project` for a source the
 ///   server answers as another project's, which is not probed;
+/// - `<file>:<span> "<name>" references whole list` → `leaves out <n> of <m>
+///   uses, lists <k> others` (and `, a signature file declares it` where one
+///   does) — every list find-references gives from a declaration that is not
+///   FCS's whole list; or `not graded: <why>` for a symbol the check does not
+///   grade, and `<project> references whole list` → `not graded=<n>`, their
+///   count ([`crate::handler_diff::whole_lists`]);
 /// - `<file>:<span> "<name>" hover-type <copy>` → `<class> <verdict> at
 ///   <probes>` — every record whose hover describes its symbol with a verdict
 ///   other than its class's expected one
@@ -389,6 +395,54 @@ fn handler_entries(
         items.push((
             format!("{record} hover-type {variant}"),
             format!("{class} {verdict} at {}", probes.join(",")),
+        ));
+    }
+    let whole = &handlers.whole_lists;
+    let at_declaration = |path: &Path| {
+        plain.get(path).ok_or_else(|| {
+            ManifestError::Entry(format!(
+                "a references list asked in {}, which is not a source of {}",
+                path.display(),
+                record.project.display()
+            ))
+        })
+    };
+    for list in &whole.partial {
+        let file = file_key(root, &record.project, project, &list.file)?;
+        items.push((
+            format!(
+                "{file}:{} {:?} references whole list",
+                span(at_declaration(&list.file)?, list.range),
+                list.name
+            ),
+            format!(
+                "leaves out {} of {} uses, lists {} others{}",
+                list.left_out,
+                list.uses,
+                list.extra,
+                if list.signature {
+                    ", a signature file declares it"
+                } else {
+                    ""
+                }
+            ),
+        ));
+    }
+    for symbol in &whole.ungraded {
+        let file = file_key(root, &record.project, project, &symbol.file)?;
+        items.push((
+            format!(
+                "{file}:{} {:?} references whole list",
+                span(at_declaration(&symbol.file)?, symbol.range),
+                symbol.name
+            ),
+            format!("not graded: {}", symbol.why.label()),
+        ));
+    }
+    if !whole.ungraded.is_empty() {
+        items.push((
+            format!("{project} references whole list"),
+            format!("not graded={}", whole.ungraded.len()),
         ));
     }
     for path in &handlers.owned_elsewhere {

@@ -2630,6 +2630,100 @@ fn a_real_projects_reference_rewritten_in_place_is_read() {
     );
 }
 
+/// The whole-list check's join of a signature declaration with its
+/// implementation's, held to F#: `X.fsi` pairs with `A.fs`, both `module A`,
+/// by the qualified name, not the file name; each of two overloads joins its
+/// own; and a member's parameter, which F# names in the signature with no
+/// kind and may name otherwise in the implementation, is not graded.
+#[test]
+#[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
+fn the_whole_list_check_joins_what_f_sharp_pairs() {
+    use borzoi_corpus_diff::handler_diff::whole_lists::{UngradedWhy, joins};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("Pair.fsproj");
+    write(
+        &project,
+        "<Project>\n  <ItemGroup>\n    <Compile Include=\"X.fsi\" />\n    \
+         <Compile Include=\"A.fs\" />\n    <Compile Include=\"B.fs\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    let sig = "module A\nval limit: int\ntype C =\n    new: unit -> C\n    \
+               member M: int -> int\n    member M: string -> int\n    member Named: x: int -> int\n";
+    let imp = "module A\nlet limit = 1\ntype C() =\n    member _.M(i: int) = i\n    \
+               member _.M(s: string) = s.Length\n    member _.Named(b: int) = b\n";
+    write(&tmp.path().join("X.fsi"), sig);
+    write(&tmp.path().join("A.fs"), imp);
+    write(
+        &tmp.path().join("B.fs"),
+        "module B\nlet c = A.C()\nlet r = A.limit + c.M 1 + c.M \"s\" + c.Named(x = 2)\n",
+    );
+    let loaded = load_lsp_project(&project).expect("project should load");
+    let json = UsesProjectOracle::default()
+        .uses_project(&loaded)
+        .expect("fcs-dump uses-project-batch");
+    let sources: Vec<_> = loaded
+        .parses
+        .paths()
+        .iter()
+        .cloned()
+        .zip(loaded.parses.texts().iter().cloned())
+        .collect();
+    let fcs = parse_project_uses(&json, &sources).expect("parse FCS uses");
+    for file in &fcs {
+        assert!(
+            !file.has_error_diagnostics(),
+            "FCS rejects {}",
+            file.path.display()
+        );
+    }
+    let (joined, ungraded) = joins(loaded.parses.paths(), loaded.parses.files(), &fcs);
+    let x = loaded.parses.paths()[0].clone();
+    let a = loaded.parses.paths()[1].clone();
+    let at = |path: &PathBuf, text: &str, needle: &str, n: usize| {
+        let (start, end) = nth_text_range(text, needle, n);
+        (path.clone(), start, end)
+    };
+    let pair = |one, two| {
+        joined
+            .iter()
+            .any(|symbol| symbol.contains(&one) && symbol.contains(&two) && symbol.len() == 2)
+    };
+    assert!(
+        pair(at(&x, sig, "limit", 0), at(&a, imp, "limit", 0)),
+        "{joined:#?}"
+    );
+    assert!(
+        pair(at(&x, sig, "M", 0), at(&a, imp, "M", 0)),
+        "{joined:#?}"
+    );
+    assert!(
+        pair(at(&x, sig, "M", 1), at(&a, imp, "M", 1)),
+        "{joined:#?}"
+    );
+    assert_eq!(
+        ungraded.get(&{
+            let start = sig.find("Named: x").expect("x") + "Named: ".len();
+            (x.clone(), start, start + 1)
+        }),
+        Some(&UngradedWhy::Parameter),
+        "{ungraded:#?}"
+    );
+    assert_eq!(
+        ungraded.get(&{
+            let start = imp.find("(b:").expect("b") + 1;
+            (a.clone(), start, start + 1)
+        }),
+        Some(&UngradedWhy::Parameter),
+        "{ungraded:#?}"
+    );
+    assert!(
+        !ungraded
+            .values()
+            .any(|why| *why == UngradedWhy::AmbiguousJoin),
+        "{ungraded:#?}"
+    );
+}
+
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn tiny_project_matches_fcs() {
@@ -4133,6 +4227,7 @@ fn the_manifest_lists_every_inconsistent_handler_probe() {
     use borzoi_corpus_diff::handler_diff::{
         Expectation, Handler, HandlerReport, Outcome, PerturbedError, PerturbedSkip, Probe,
         ProbeItem, Selected, Variant,
+        whole_lists::{PartialList, Ungraded, UngradedWhy, WholeLists},
     };
 
     let lib = "module Shared\nlet foo = 1\n";
@@ -4212,6 +4307,23 @@ fn the_manifest_lists_every_inconsistent_handler_probe() {
             },
         )]
         .into(),
+        whole_lists: WholeLists {
+            partial: vec![PartialList {
+                file: loaded.parses.paths()[0].clone(),
+                range: text_range(lib, "foo"),
+                name: "foo".to_string(),
+                left_out: 1,
+                uses: 2,
+                extra: 0,
+                signature: true,
+            }],
+            ungraded: vec![Ungraded {
+                file: loaded.parses.paths()[0].clone(),
+                range: text_range(lib, "Shared"),
+                name: "Shared".to_string(),
+                why: UngradedWhy::AmbiguousJoin,
+            }],
+        },
     };
     let projects = vec![ProjectRecord {
         project: loaded.project.clone(),
@@ -4246,6 +4358,25 @@ fn the_manifest_lists_every_inconsistent_handler_probe() {
             "Synthetic.fsproj B.fs:2:5 handlers perturbed fcs-error\tFS0039",
             "Synthetic.fsproj handlers perturbed\tskipped fcs-errors errors=2",
             "Synthetic.fsproj handlers perturbed fcs-error in no file\tFS0708",
+        ]
+        .map(String::from)
+        .iter()
+        .collect::<Vec<_>>()
+    );
+    // A partial list is a line at the declaration it was asked from, in the
+    // plain copy.
+    let lists: Vec<&String> = manifest
+        .entries()
+        .iter()
+        .filter(|line| line.contains("whole list"))
+        .collect();
+    assert_eq!(
+        lists,
+        [
+            "Synthetic.fsproj A.fs:1:8-14 \"Shared\" references whole list\tnot graded: ambiguous join",
+            "Synthetic.fsproj A.fs:2:5-8 \"foo\" references whole list\tleaves out 1 of 2 uses, \
+             lists 0 others, a signature file declares it",
+            "Synthetic.fsproj references whole list\tnot graded=1",
         ]
         .map(String::from)
         .iter()
