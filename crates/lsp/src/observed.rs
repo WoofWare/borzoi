@@ -471,6 +471,12 @@ impl Unobserved {
         std::fs::metadata(path)
     }
 
+    /// The stamp of the file `path` leads to, as [`HostDisk`] takes it.
+    #[cfg(unix)]
+    pub(crate) fn stat(self, path: &Path) -> std::io::Result<Stamp> {
+        HostDisk.stat(path)
+    }
+
     /// [`std::fs::canonicalize`].
     pub fn canonicalize(self, path: impl AsRef<Path>) -> std::io::Result<std::path::PathBuf> {
         std::fs::canonicalize(path)

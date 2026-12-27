@@ -5744,6 +5744,50 @@ and no recorded read of the file (a rewrite of a file the read set does not
 name); a file whose bytes are recorded but whose time is read unrecorded is
 not, since every perturbation of it but a retime moves its bytes too.
 
+### Follow-up: a hostfxr server outlives an event only on a known mount
+
+**Dependencies**: the follow-up "any event doubts what rests on a mount that is
+not known".
+
+Each generation that confirms an evaluation asks hostfxr again which SDK it
+resolves, in one resident server (`sdk_host::ResidentHostfxr`). The server loaded
+the library once, and answers from what it loaded for as long as the library's
+stamp stands. On a mount that is not known the stamp can stand through a change.
+
+**The rule.** After any watch event, whatever it names and whether or not it can
+be read, no answer comes from a server started before the event for a library on a
+mount that is not known. The event drops the server, and the next ask starts
+another. On a known mount an event starts no server and drops none.
+
+- The mount is the one holding the device in the stamp the server was started
+  under, asked about through the event's `Mounts`. If the path has moved to
+  another file since, the next ask finds another stamp and replaces the server.
+- An event and an ask are never concurrent: both run on the dispatch thread, and
+  an ask keeps that thread until the server has answered or is dropped. So an
+  event finds no server that is still starting.
+- An event ends the answers kept for its generation too.
+
+**Not covered here:** a library that is another file for a moment while its
+server starts (#1461).
+
+**Cost.** On known mounts an event's own instructions are what they were: 28.0 M
+for `edit_counts`' `unrelated-save` on WoofWare.Incremental, where the library is
+on a device the event looks at anyway. On one that is not known the event ends the
+server, 0.2 ms, and the next ask starts another: 2.6 ms where the live server
+takes 0.05 ms (medians, a debug build).
+
+Oracle:
+
+- `sdk_host_resident::every_watch_event_drops_the_server_of_a_library_on_a_mount_that_is_not_known`:
+  a library changed behind its stamp, and notifications that name another file,
+  the library, its directory or nothing, or that cannot be read; which library
+  answers, and how many servers have started, on both kinds of mount.
+- `sdk_host_crosscheck::an_evaluation_outlives_no_silent_change_to_its_hostfxr_past_an_event`:
+  the evaluation goes with the library, as a fresh workspace's does.
+- `sdk_host_crosscheck::an_event_ends_the_answers_of_its_generation`, which also
+  holds the look to the event's own table, and
+  `resident::tests::an_event_asks_of_the_device_the_server_was_spawned_under`.
+
 ## Non-goals
 
 - **Semantic diagnostics.** The server publishes syntactic diagnostics only.
