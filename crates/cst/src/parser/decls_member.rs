@@ -2385,8 +2385,7 @@ impl<'src> Parser<'src> {
         };
         if let Some(type_span) = swallowed_type_span {
             self.drain_raw_up_to(type_span.start);
-            self.emit_text(SyntaxKind::TYPE_TOK, type_span.clone());
-            self.raw_pos += 1;
+            self.claim_type_or_module(SyntaxKind::TYPE_TOK, type_span.clone());
             // FCS's `openDecl` target is `appTypeWithoutNull`
             // (`pars.fsy:1402`), NOT the full `typ`: top-level `->`, `*`, and
             // `| null` *terminate* the open target rather than extend it

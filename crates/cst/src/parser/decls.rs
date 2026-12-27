@@ -1199,11 +1199,7 @@ impl<'src> Parser<'src> {
                     needs_sep = true;
                     seen_decl = true;
                     seen_non_hash_decl = true;
-                } else if !matches!(
-                    self.peek(),
-                    None | Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
-                ) && matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Exception))
-                {
+                } else if self.exception_follows_separators() {
                     // Exception-header carrier (phase 10.7m): `[<A>]⏎exception E`.
                     // The attribute lists attach to `SynExceptionDefnRepr.attributes`
                     // (FCS's leading `$1`). Unlike `type`/`module`, `exception` is
@@ -1214,12 +1210,12 @@ impl<'src> Parser<'src> {
                     // *not* `bump_layout_virtual` (there is no swallowed keyword
                     // riding the virtual's span to preserve). `parse_exception_defn_at`
                     // then bumps the real keyword and wraps the attribute lists into
-                    // the `EXCEPTION_DEFN` via the checkpoint. The filtered-peek-is-
-                    // not-end-of-scope guard mirrors the nested-module carrier: the
-                    // raw lookahead would otherwise cross a body-closing `OBLOCKEND`
-                    // and wrongly claim an *outer* scope's `exception` (a trailing
-                    // `[<…>]` at a nested body's end is a standalone `Attributes`
-                    // decl, handled by the gate below).
+                    // the `EXCEPTION_DEFN` via the checkpoint. The keyword is looked
+                    // for on the filtered stream, where anything but a separator
+                    // stops the search: past a body-closing `OBLOCKEND` it is an
+                    // *outer* scope's `exception` (a trailing `[<…>]` at a nested
+                    // body's end is a standalone `Attributes` decl, handled by the
+                    // gate below).
                     while matches!(
                         self.peek(),
                         Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _))
@@ -1785,8 +1781,16 @@ impl<'src> Parser<'src> {
         // What the debris absorbed past its last filtered token, so the raw
         // cursor stands where the declaration loop resumes: a swallowed
         // `module` keyword after it is then the next raw token.
+        // A token the filter split (`@>|}`) may have been absorbed in part; the
+        // filtered stream still carries the rest, so the drain stops at it.
         if let Some(end) = absorbed_end {
-            self.drain_raw_up_to(end);
+            let next = self
+                .filtered
+                .tokens()
+                .items_from(self.filtered.pos())
+                .find(|(res, _)| matches!(res, Ok(FilteredToken::Raw(_))))
+                .map_or(end, |(_, span)| span.start);
+            self.drain_raw_up_to(end.min(next));
         }
         separated
     }
@@ -1886,8 +1890,7 @@ impl<'src> Parser<'src> {
         // stream, so `bump_into` would mark it ERROR — mirror
         // `parse_let_head_and_bindings`'s raw-`let` claim).
         self.drain_raw_up_to(module_span.start);
-        self.emit_text(SyntaxKind::MODULE_TOK, module_span.clone());
-        self.raw_pos += 1;
+        self.claim_type_or_module(SyntaxKind::MODULE_TOK, module_span.clone());
 
         // After-keyword attributes (phase 10.7k): `module [<A>] Foo` — FCS's
         // `moduleKeyword opt_attributes …`. They become direct children of the
@@ -2186,8 +2189,7 @@ impl<'src> Parser<'src> {
         // mark it ERROR).
         self.drain_raw_up_to(module_span.start);
         let cp = outer_cp.unwrap_or_else(|| self.builder.checkpoint());
-        self.emit_text(SyntaxKind::MODULE_TOK, module_span.clone());
-        self.raw_pos += 1;
+        self.claim_type_or_module(SyntaxKind::MODULE_TOK, module_span.clone());
 
         // After-keyword attributes (phase 10.7k): `module [<A>] M = …` — FCS's
         // `moduleKeyword opt_attributes …`. They sit between `MODULE_TOK` and the

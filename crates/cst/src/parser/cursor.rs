@@ -337,6 +337,14 @@ impl<'src> Parser<'src> {
             span.start
         };
         self.drain_raw_up_to(drain_to);
+        // A production may take a token from the raw stream only when the
+        // filtered one doesn't carry it. If it does, the token comes round
+        // again here with its text already in the tree.
+        debug_assert!(
+            is_virtual || span.is_empty() || span.end > self.raw_consumed_end,
+            "bump_into took {kind:?} a second time, from {}, at {span:?}",
+            std::panic::Location::caller()
+        );
 
         self.filtered.advance();
         // For Raw filtered tokens, advance `raw_pos` past every raw token the
@@ -362,6 +370,24 @@ impl<'src> Parser<'src> {
         } else {
             self.emit_text(kind, span);
         }
+    }
+
+    /// Take the `type` or `module` at `span`, the raw token at the cursor, as
+    /// `kind`.
+    ///
+    /// LexFilter turns the keyword into faux tokens we don't model, so mostly
+    /// it is on the raw stream alone. With no context open (a line left of the
+    /// file's first) it passes the keyword through as itself, and then the
+    /// filtered stream moves past it too.
+    pub(super) fn claim_type_or_module(&mut self, kind: SyntaxKind, span: Range<usize>) {
+        if matches!(
+            self.peek(),
+            Some((Ok(FilteredToken::Raw(Token::Type | Token::Module)), s)) if *s == span
+        ) {
+            self.filtered.advance();
+        }
+        self.emit_text(kind, span);
+        self.raw_pos += 1;
     }
 
     /// Emit a `ParseError` + zero-width ERROR placeholder for a missing
@@ -934,6 +960,16 @@ impl Parser<'_> {
             }
         }
         met == n
+    }
+
+    /// Whether the next filtered token but for block separators is an
+    /// `exception` keyword.
+    pub(super) fn exception_follows_separators(&self) -> bool {
+        self.filtered
+            .tokens()
+            .items_from(self.filtered.pos())
+            .find(|(res, _)| !matches!(res, Ok(FilteredToken::Virtual(Virtual::BlockSep))))
+            .is_some_and(|(res, _)| matches!(res, Ok(FilteredToken::Raw(Token::Exception))))
     }
 
     /// Whether the filtered cursor reaches the real token starting at byte

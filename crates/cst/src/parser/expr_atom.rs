@@ -4918,13 +4918,19 @@ impl<'src> Parser<'src> {
         };
         if let Some(type_span) = type_kw_span {
             self.drain_raw_up_to(type_span.start);
-            self.emit_text(SyntaxKind::TYPE_TOK, type_span);
-            self.raw_pos += 1;
+            self.claim_type_or_module(SyntaxKind::TYPE_TOK, type_span);
             self.skip_inline_il_layout();
             // The `(` must be the *immediate* raw token. Testing `peek()` alone
             // would, for `(# "x" type) (T)` (the closing `)` is swallowed), read
-            // the following parenthesised expression as the type argument.
-            if matches!(self.next_non_trivia_raw_at_pos(), Some(Token::LParen)) {
+            // the following parenthesised expression as the type argument. It
+            // must be the next filtered one too: outside FSharp.Core the filter
+            // closes the blocks around a `type`, so a block end stands here.
+            if matches!(self.next_non_trivia_raw_at_pos(), Some(Token::LParen))
+                && matches!(
+                    self.peek(),
+                    Some((Ok(FilteredToken::Raw(Token::LParen)), _))
+                )
+            {
                 self.bump_into(SyntaxKind::LPAREN_TOK);
                 self.parse_type();
                 self.bump_swallowed_rparen(SyntaxKind::RPAREN_TOK);
