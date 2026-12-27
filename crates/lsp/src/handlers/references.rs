@@ -42,8 +42,11 @@ use std::sync::Arc;
 
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
-use borzoi_sema::{DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject};
+use borzoi_sema::{
+    DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject, signature_partners,
+};
 use lsp_types::{Location, ReferenceParams, Uri};
+use std::path::PathBuf;
 
 use crate::handlers::definition_availability::{Analysis, DefinitionUnavailable, classify};
 use crate::handlers::hover::single_file_unavailable_reason_in;
@@ -83,6 +86,10 @@ pub enum UsesUnknown {
     /// of the value it names. The filter is a coarser test than the
     /// resolver's, so hover and definition may know the name.
     PossibleLabel,
+    /// The target is declared in a signature file, `signature`, or in the
+    /// implementation file the project pairs with it: a later file names it
+    /// through the signature, which the search does not follow.
+    ThroughSignature { signature: PathBuf },
 }
 
 /// What the server says where the cursor's name is one the analyzer did not
@@ -121,6 +128,12 @@ impl UsesUnknown {
                                            go-to-definition do, so they may know more here. This \
                                            doesn't mean the name has no uses."
                 .to_string(),
+            UsesUnknown::ThroughSignature { signature } => format!(
+                "This symbol may be used through a signature file, {}, and find-references \
+                 can't list uses made through a signature file yet. This doesn't mean it has \
+                 no uses.",
+                signature.display()
+            ),
         }
     }
 }
@@ -413,6 +426,15 @@ fn project_references(
         }));
     }
     let decl_anchor = declaration_anchor(&fold.resolved, target_res, idx);
+    if let Some(signature) = through_signature(&fold, decl_anchor) {
+        return Ok(ProjectAnswer::Answer(ReferencesAnswer {
+            mode: "project",
+            target_kind: resolution_kind(target_res),
+            project_files,
+            scan: Err(UsesUnknown::ThroughSignature { signature }),
+            label_cost: labels.cost,
+        }));
+    }
     let scan = collect_locations(
         &mut labels,
         uri,
@@ -429,6 +451,26 @@ fn project_references(
         scan: Ok(scan),
         label_cost: labels.cost,
     }))
+}
+
+/// The signature file through which a later file may name a target declared
+/// at `decl_anchor`, which find-references does not follow: the target's
+/// own file where that is a signature file, or the one the project pairs
+/// its implementation file with ([`signature_partners`]). A target with no
+/// declaration in the project is a referenced assembly's, which no signature
+/// file of the project declares.
+fn through_signature(
+    fold: &ProjectFold,
+    decl_anchor: Option<(usize, TextRange)>,
+) -> Option<PathBuf> {
+    let files = fold.parses.files();
+    let (file, _) = decl_anchor?;
+    let signature = if files[file].file.as_impl().is_none() {
+        Some(file)
+    } else {
+        signature_partners(files)[file]
+    }?;
+    Some(fold.parses.paths()[signature].clone())
 }
 
 /// The (file_idx, range) of the binder for `target_res`, if any. `Local` is
@@ -1246,12 +1288,14 @@ mod tests {
     /// A chain of `n` implementation files, each with a signature file or
     /// without, each calling the previous one's `g` through an `open`, as
     /// `g (x = true)` or `g true`. Every implementation file exports `g`, `x`
-    /// and `r` (the first, `g` alone), and every signature file `g`.
-    fn chain(n: usize, labelled: bool, signatures: bool) -> Vec<(String, String)> {
+    /// and `r` (the first, `g` alone), and every signature file `g`. The
+    /// file `asked` (`F{asked}.fs`) has no signature: a target declared in a
+    /// file with one has no list ([`UsesUnknown::ThroughSignature`]).
+    fn chain(n: usize, labelled: bool, signatures: bool, asked: usize) -> Vec<(String, String)> {
         let argument = if labelled { "(x = true)" } else { "true" };
         let mut files = Vec::new();
         for k in 0..n {
-            if signatures {
+            if signatures && k != asked {
                 files.push((
                     format!("F{k}.fsi"),
                     format!("module F{k}\nval g: bool -> bool\n"),
@@ -1280,7 +1324,7 @@ mod tests {
     #[test]
     fn a_head_exported_through_a_signature_is_not_proved() {
         for signatures in [false, true] {
-            let files = chain(2, true, signatures);
+            let files = chain(2, true, signatures, 1);
             let cursor = files.iter().position(|(name, _)| name == "F1.fs").unwrap();
             let (_tmp, mut state, uris) = project_state(&files);
             let mut params = params(uris[cursor].clone(), false);
@@ -1301,12 +1345,44 @@ mod tests {
         }
     }
 
+    /// A target declared in a signature file's implementation is refused,
+    /// with the signature named, from its declaration and from a later
+    /// file's use; one in a file with no signature keeps its list.
+    #[test]
+    fn a_target_with_a_signature_is_refused() {
+        let files = [
+            ("X.fsi", "module X\nval f: int -> int\n"),
+            ("X.fs", "module X\nlet f x = x\n"),
+            ("Y.fs", "module Y\nlet g x = x\n"),
+            ("Use.fs", "module Use\nlet a = X.f 1 + Y.g 2\n"),
+        ]
+        .map(|(name, text)| (name.to_string(), text.to_string()));
+        let (_tmp, mut state, uris) = project_state(&files);
+        let ask = |state: &mut State, file: usize, line: u32, character: u32| {
+            let mut params = params(uris[file].clone(), false);
+            params.text_document_position.position = Position { line, character };
+            handle(state, params)
+        };
+        for (file, line, character) in [(1, 1, 4), (3, 1, 10)] {
+            assert!(
+                matches!(
+                    ask(&mut state, file, line, character),
+                    Err(UsesUnknown::ThroughSignature { ref signature })
+                        if signature.ends_with("X.fsi")
+                ),
+                "{file}:{line}:{character}"
+            );
+        }
+        assert_eq!(ask(&mut state, 2, 1, 4).map(|l| l.len()), Ok(1));
+        assert_eq!(ask(&mut state, 3, 1, 18).map(|l| l.len()), Ok(1));
+    }
+
     #[test]
     fn other_files_heads_cost_one_pass_over_the_exports() {
         for n in [4_usize, 32] {
             for signatures in [false, true] {
                 for labelled in [true, false] {
-                    let files = chain(n, labelled, signatures);
+                    let files = chain(n, labelled, signatures, 0);
                     let cursor = files.iter().position(|(name, _)| name == "F0.fs").unwrap();
                     let (steps, entries) = label_cost_at(
                         &files,
@@ -1319,7 +1395,7 @@ mod tests {
                     let calls = (n - 1) as i64;
                     // Each call, and each call's equality.
                     let applications = if labelled { 2 * calls } else { calls };
-                    let exports = (1 + 3 * (n - 1) + if signatures { n } else { 0 }) as i64;
+                    let exports = (1 + 3 * (n - 1) + if signatures { n - 1 } else { 0 }) as i64;
                     let what = format!("n = {n}, signatures = {signatures}, labelled = {labelled}");
                     assert_eq!(steps, applications, "{what}");
                     assert_eq!(entries, if labelled { exports } else { 0 }, "{what}");
