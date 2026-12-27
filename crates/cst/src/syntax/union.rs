@@ -54,6 +54,18 @@ fn token(parent: &SyntaxNode, kind: SyntaxKind) -> Option<SyntaxToken> {
         .find(|t| t.kind() == kind)
 }
 
+/// The access modifier `parent` is given: its first direct
+/// [`SyntaxKind::ACCESS_TOK`], whose text is the keyword (`private`, `internal` or
+/// `public`), unless a child of one of the kinds `end` comes first. What is after
+/// such a child is not `parent`'s own.
+fn access_before(parent: &SyntaxNode, end: &[SyntaxKind]) -> Option<SyntaxToken> {
+    parent
+        .children_with_tokens()
+        .take_while(|child| !end.contains(&child.kind()))
+        .filter_map(|child| child.into_token())
+        .find(|t| t.kind() == SyntaxKind::ACCESS_TOK)
+}
+
 /// `true` for an `ELIF_TOK`-headed nested `IF_THEN_ELSE_EXPR` — an `elif`
 /// branch, which occupies an enclosing `if`'s else slot. Distinct from a nested
 /// `if` headed by `IF_TOK` (`if a then if p then q`), which is itself the
@@ -93,6 +105,13 @@ impl SigFile {
 }
 
 impl ModuleOrNamespace {
+    /// The module's accessibility modifier, FCS's `SynModuleOrNamespace.accessibility`:
+    /// the `internal` of `module internal M`. A namespace takes none.
+    pub fn access(&self) -> Option<SyntaxToken> {
+        accessor!("ModuleOrNamespace::access");
+        access_before(&self.0, &[SyntaxKind::LONG_IDENT])
+    }
+
     pub fn decls(&self) -> impl Iterator<Item = ModuleDecl> + '_ {
         accessor!("ModuleOrNamespace::decls");
         children(&self.0)
@@ -248,6 +267,25 @@ impl TupleTypeExtensionHead {
 }
 
 impl TypeDefn {
+    /// The type's own accessibility modifier, FCS's `SynComponentInfo.accessibility`:
+    /// the `internal` of `type internal T = …`, before the name.
+    ///
+    /// The representation has its own, `type T = private { … }`
+    /// ([`RecordRepr::access`], [`UnionRepr::access`]), and so has the primary
+    /// constructor, `type T private () = …` ([`ImplicitCtor::access`]). F# takes one
+    /// after the name of a type with no constructor too, `type T private = …`, and
+    /// ignores it, as this does.
+    pub fn access(&self) -> Option<SyntaxToken> {
+        accessor!("TypeDefn::access");
+        access_before(
+            &self.0,
+            &[
+                SyntaxKind::LONG_IDENT,
+                SyntaxKind::TUPLE_TYPE_EXTENSION_HEAD,
+            ],
+        )
+    }
+
     /// The type-header attribute lists — FCS's `SynComponentInfo.attributes`
     /// (phase 10.7a). Leading [`AttributeList`] children of the `TYPE_DEFN`,
     /// before the `TYPE_TOK`/`AND_TOK` keyword. Only the first definition of a
@@ -585,6 +623,14 @@ impl DelegateRepr {
 }
 
 impl RecordRepr {
+    /// The representation's accessibility modifier, FCS's
+    /// `SynTypeDefnSimpleRepr.Record.accessibility`: the `private` of
+    /// `type R = private { … }`.
+    pub fn access(&self) -> Option<SyntaxToken> {
+        accessor!("RecordRepr::access");
+        access_before(&self.0, &[])
+    }
+
     /// The record's fields in source order — FCS's
     /// `SynTypeDefnSimpleRepr.Record.recordFields`, the fields of
     /// [`Self::items`].
@@ -661,10 +707,7 @@ impl UnionRepr {
     /// inside its [`UnionCase`] and is not this.
     pub fn access(&self) -> Option<SyntaxToken> {
         accessor!("UnionRepr::access");
-        self.0
-            .children_with_tokens()
-            .filter_map(|el| el.into_token())
-            .find(|t| t.kind() == SyntaxKind::ACCESS_TOK)
+        access_before(&self.0, &[])
     }
 }
 
@@ -969,6 +1012,15 @@ impl AbstractSlot {
 }
 
 impl MemberSig {
+    /// The member's own accessibility modifier, FCS's `SynValSig.accessibility`: the
+    /// `internal` of `member internal M : …`, and the `private` of `private new : …`.
+    /// One in its `with` clause, `with private get`, is an accessor's and is not this.
+    pub fn access(&self) -> Option<SyntaxToken> {
+        accessor!("MemberSig::access");
+        access_before(&self.0, &[SyntaxKind::VAL_SIG])
+            .or_else(|| child::<ValSig>(&self.0).and_then(|sig| sig.access()))
+    }
+
     /// The value signature — FCS's `SynMemberSig.Member.memberSig` (`SynValSig`):
     /// the sole [`VAL_SIG`](SyntaxKind::VAL_SIG) child holding the name and
     /// `: <type>`. `None` only on a malformed (parser-bailed) member sig.
@@ -1035,6 +1087,14 @@ impl MemberSig {
 }
 
 impl ValSig {
+    /// The value's accessibility modifier, FCS's `SynValSig.accessibility`: the
+    /// `internal` of `val internal x : int`, before the name. That of a signature's
+    /// constructor, `private new : …`, is outside this node ([`MemberSig::access`]).
+    pub fn access(&self) -> Option<SyntaxToken> {
+        accessor!("ValSig::access");
+        access_before(&self.0, &[SyntaxKind::IDENT_TOK])
+    }
+
     /// The signature's identifier — FCS's `SynValSig.ident` (`abstract M : …` →
     /// `M`). The first [`SyntaxKind::IDENT_TOK`] child (the signature type's
     /// idents nest inside the type node). For an operator-named value
@@ -1183,6 +1243,13 @@ impl MemberDo {
 }
 
 impl ValField {
+    /// The field's accessibility modifier, FCS's `SynField.accessibility`: the
+    /// `internal` of `val mutable internal x : int`.
+    pub fn access(&self) -> Option<SyntaxToken> {
+        accessor!("ValField::access");
+        access_before(&self.0, &[])
+    }
+
     /// The field's attribute lists — FCS's `SynField.attributes` (phase 10.7i,
     /// field 0), e.g. `[<DefaultValue>] val mutable x : int`. The leading
     /// `ATTRIBUTE_LIST` children of the `VAL_FIELD` (the field type nests inside
@@ -1293,6 +1360,14 @@ impl InterfaceImpl {
 }
 
 impl GetSetMember {
+    /// The property's own accessibility modifier: the `private` of
+    /// `member private this.P with …`. It is of each accessor that has none of its own
+    /// ([`GetSetAccessor::access`]).
+    pub fn access(&self) -> Option<SyntaxToken> {
+        accessor!("GetSetMember::access");
+        access_before(&self.0, &[])
+    }
+
     /// The property's attribute lists — FCS's `SynBinding.attributes` (phase
     /// 10.7f), e.g. `[<A>] member this.P with get … and set …`. The leading
     /// `ATTRIBUTE_LIST` children of the `GET_SET_MEMBER`; FCS duplicates the
@@ -1353,6 +1428,14 @@ impl GetSetMember {
 }
 
 impl GetSetAccessor {
+    /// The accessor's own accessibility modifier, the `private` of
+    /// `with get () = … and private set v = …`, before the `get` or `set`. Without
+    /// one the property's is the accessor's ([`GetSetMember::access`]).
+    pub fn access(&self) -> Option<SyntaxToken> {
+        accessor!("GetSetAccessor::access");
+        access_before(&self.0, &[SyntaxKind::GET_TOK, SyntaxKind::SET_TOK])
+    }
+
     /// `true` iff this is the `get` accessor (a [`SyntaxKind::GET_TOK`] child),
     /// `false` for the `set` accessor (a [`SyntaxKind::SET_TOK`]).
     pub fn is_get(&self) -> bool {
@@ -1398,6 +1481,14 @@ impl GetSetAccessor {
 }
 
 impl AutoProperty {
+    /// The property's own accessibility modifier: the `private` of
+    /// `member val private X = …`, before the name. One in its `with` clause,
+    /// `with get, private set`, is an accessor's and is not this.
+    pub fn access(&self) -> Option<SyntaxToken> {
+        accessor!("AutoProperty::access");
+        access_before(&self.0, &[SyntaxKind::IDENT_TOK])
+    }
+
     /// The property's attribute lists — FCS's
     /// `SynMemberDefn.AutoProperty.attributes` (phase 10.7h, field 0), e.g.
     /// `[<A>] member val X = 0`. The leading `ATTRIBUTE_LIST` children of the
@@ -1473,6 +1564,14 @@ impl AutoProperty {
 }
 
 impl ImplicitCtor {
+    /// The constructor's accessibility modifier, FCS's
+    /// `SynMemberDefn.ImplicitCtor.accessibility`: the `private` of
+    /// `type T private () = …`.
+    pub fn access(&self) -> Option<SyntaxToken> {
+        accessor!("ImplicitCtor::access");
+        access_before(&self.0, &[])
+    }
+
     /// The constructor's attribute lists — FCS's
     /// `SynMemberDefn.ImplicitCtor.attributes` (phase 10.7j, field 1), e.g.
     /// `type T [<A>] ()`. The leading `ATTRIBUTE_LIST` children of the
@@ -1543,6 +1642,13 @@ impl OpenDecl {
 }
 
 impl NestedModuleDecl {
+    /// The module's accessibility modifier, FCS's `SynComponentInfo.accessibility`:
+    /// the `internal` of `module internal M = …`.
+    pub fn access(&self) -> Option<SyntaxToken> {
+        accessor!("NestedModuleDecl::access");
+        access_before(&self.0, &[SyntaxKind::LONG_IDENT])
+    }
+
     /// The module header's attribute lists — FCS's nested
     /// `SynComponentInfo.attributes`, e.g. `[<AutoOpen>]` on a `module M = …` head.
     /// Covers both the *leading* `[<A>] module M` form (phase 10.7d) and the
@@ -1621,6 +1727,13 @@ impl ModuleAbbrevDecl {
 }
 
 impl ExceptionDefnDecl {
+    /// The exception's accessibility modifier, FCS's
+    /// `SynExceptionDefnRepr.accessibility`: the `internal` of `exception internal E`.
+    pub fn access(&self) -> Option<SyntaxToken> {
+        accessor!("ExceptionDefnDecl::access");
+        access_before(&self.0, &[])
+    }
+
     /// The exception's attribute lists — FCS's `SynExceptionDefnRepr.attributes`
     /// (phase 10.7m). The leading `[<A>] exception …` lists and any after-keyword
     /// `exception [<B>] …` lists are both direct [`AttributeList`] children of the
@@ -1710,6 +1823,14 @@ impl LetDecl {
 }
 
 impl ExternDecl {
+    /// The function's accessibility modifier: the `private` of
+    /// `extern int private f()`. FCS has it on the head pattern of the binding it
+    /// makes of the declaration.
+    pub fn access(&self) -> Option<SyntaxToken> {
+        accessor!("ExternDecl::access");
+        access_before(&self.0, &[])
+    }
+
     /// The leading `[< … >]` attribute groups (FCS's `SynBinding.attributes` —
     /// the `[<DllImport(…)>]`). Only the *direct* `ATTRIBUTE_LIST` children; the
     /// return type's own attributes are nested inside the `EXTERN_RET` child and
@@ -1879,6 +2000,14 @@ impl Attribute {
 }
 
 impl Binding {
+    /// The accessibility modifier of what is bound: the `private` of
+    /// `let private x = …` and of `member private this.M () = …`. FCS has it on the
+    /// binding's head pattern.
+    pub fn access(&self) -> Option<SyntaxToken> {
+        accessor!("Binding::access");
+        access_before(&self.0, &[])
+    }
+
     /// The `as <self-id>` of a secondary constructor (`new () as this = …`) —
     /// FCS's `SynValData.thisIdOpt` on that constructor's
     /// `SynMemberDefn.Member` binding. The [`SyntaxKind::IDENT_TOK`] directly after a direct

@@ -12,7 +12,7 @@ use crate::schema::{Elem, Facade, Field, NodeType, Shape, Variant};
 use crate::tree::{Answer, Tree, Value, file, node_enum, node_type, variant};
 
 static FACADE: Facade = Facade {
-    schema: 0xf9c11e54d14965e0,
+    schema: 0x12c16f800c47506e,
     nodes: NODES,
     root: PARSED_INPUT,
 };
@@ -251,49 +251,55 @@ impl<'t> AttributesDecl<'t> {
 node_type!(AutoProperty, 20);
 
 impl<'t> AutoProperty<'t> {
+    pub fn access(self) -> Option<&'t str> {
+        self.0.get(0)
+    }
     pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
-        self.0.iter(0)
+        self.0.iter(1)
     }
     pub fn expr(self) -> Option<Expr<'t>> {
-        self.0.get(1)
-    }
-    pub fn ident(self) -> Option<&'t str> {
         self.0.get(2)
     }
-    pub fn is_static(self) -> bool {
+    pub fn ident(self) -> Option<&'t str> {
         self.0.get(3)
     }
-    pub fn prop_kind(self) -> AutoPropertyKind {
+    pub fn is_static(self) -> bool {
         self.0.get(4)
     }
-    pub fn ty(self) -> Option<Type<'t>> {
+    pub fn prop_kind(self) -> AutoPropertyKind {
         self.0.get(5)
+    }
+    pub fn ty(self) -> Option<Type<'t>> {
+        self.0.get(6)
     }
 }
 
 node_type!(Binding, 21);
 
 impl<'t> Binding<'t> {
+    pub fn access(self) -> Option<&'t str> {
+        self.0.get(0)
+    }
     pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
-        self.0.iter(0)
+        self.0.iter(1)
     }
     pub fn ctor_self_id(self) -> Option<&'t str> {
-        self.0.get(1)
-    }
-    pub fn expr(self) -> Option<Expr<'t>> {
         self.0.get(2)
     }
-    pub fn is_inline(self) -> bool {
+    pub fn expr(self) -> Option<Expr<'t>> {
         self.0.get(3)
     }
-    pub fn is_mutable(self) -> bool {
+    pub fn is_inline(self) -> bool {
         self.0.get(4)
     }
-    pub fn pat(self) -> Option<Pat<'t>> {
+    pub fn is_mutable(self) -> bool {
         self.0.get(5)
     }
-    pub fn return_type(self) -> Option<Type<'t>> {
+    pub fn pat(self) -> Option<Pat<'t>> {
         self.0.get(6)
+    }
+    pub fn return_type(self) -> Option<Type<'t>> {
+        self.0.get(7)
     }
 }
 
@@ -472,14 +478,17 @@ impl<'t> ExceptionDefnDecl<'t> {
     pub fn abbrev_path(self) -> Option<LongIdent<'t>> {
         self.0.get(0)
     }
-    pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
-        self.0.iter(1)
+    pub fn access(self) -> Option<&'t str> {
+        self.0.get(1)
     }
-    pub fn members(self) -> impl Iterator<Item = MemberDefn<'t>> + 't {
+    pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
         self.0.iter(2)
     }
+    pub fn members(self) -> impl Iterator<Item = MemberDefn<'t>> + 't {
+        self.0.iter(3)
+    }
     pub fn union_case(self) -> Option<UnionCase<'t>> {
-        self.0.get(3)
+        self.0.get(4)
     }
 }
 
@@ -514,17 +523,20 @@ impl<'t> ExternArg<'t> {
 node_type!(ExternDecl, 42);
 
 impl<'t> ExternDecl<'t> {
-    pub fn args(self) -> impl Iterator<Item = ExternArg<'t>> + 't {
-        self.0.iter(0)
+    pub fn access(self) -> Option<&'t str> {
+        self.0.get(0)
     }
-    pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
+    pub fn args(self) -> impl Iterator<Item = ExternArg<'t>> + 't {
         self.0.iter(1)
     }
+    pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
+        self.0.iter(2)
+    }
     pub fn name(self) -> Option<LongIdent<'t>> {
-        self.0.get(2)
+        self.0.get(3)
     }
     pub fn return_info(self) -> Option<ExternRet<'t>> {
-        self.0.get(3)
+        self.0.get(4)
     }
 }
 
@@ -612,43 +624,49 @@ impl<'t> FunType<'t> {
 node_type!(GetSetAccessor, 49);
 
 impl<'t> GetSetAccessor<'t> {
-    pub fn args(self) -> impl Iterator<Item = Pat<'t>> + 't {
-        self.0.iter(0)
+    pub fn access(self) -> Option<&'t str> {
+        self.0.get(0)
     }
-    pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
+    pub fn args(self) -> impl Iterator<Item = Pat<'t>> + 't {
         self.0.iter(1)
     }
-    pub fn body(self) -> Option<Expr<'t>> {
-        self.0.get(2)
+    pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
+        self.0.iter(2)
     }
-    pub fn is_get(self) -> bool {
+    pub fn body(self) -> Option<Expr<'t>> {
         self.0.get(3)
     }
-    pub fn return_type(self) -> Option<Type<'t>> {
+    pub fn is_get(self) -> bool {
         self.0.get(4)
+    }
+    pub fn return_type(self) -> Option<Type<'t>> {
+        self.0.get(5)
     }
 }
 
 node_type!(GetSetMember, 50);
 
 impl<'t> GetSetMember<'t> {
+    pub fn access(self) -> Option<&'t str> {
+        self.0.get(0)
+    }
     pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
-        self.0.iter(0)
+        self.0.iter(1)
     }
     pub fn getter(self) -> Option<GetSetAccessor<'t>> {
-        self.0.get(1)
-    }
-    pub fn head_pat(self) -> Option<LongIdentPat<'t>> {
         self.0.get(2)
     }
-    pub fn is_static(self) -> bool {
+    pub fn head_pat(self) -> Option<LongIdentPat<'t>> {
         self.0.get(3)
     }
-    pub fn name(self) -> Option<LongIdent<'t>> {
+    pub fn is_static(self) -> bool {
         self.0.get(4)
     }
-    pub fn setter(self) -> Option<GetSetAccessor<'t>> {
+    pub fn name(self) -> Option<LongIdent<'t>> {
         self.0.get(5)
+    }
+    pub fn setter(self) -> Option<GetSetAccessor<'t>> {
+        self.0.get(6)
     }
 }
 
@@ -698,14 +716,17 @@ impl<'t> ImplFile<'t> {
 node_type!(ImplicitCtor, 56);
 
 impl<'t> ImplicitCtor<'t> {
-    pub fn args(self) -> Option<Pat<'t>> {
+    pub fn access(self) -> Option<&'t str> {
         self.0.get(0)
     }
+    pub fn args(self) -> Option<Pat<'t>> {
+        self.0.get(1)
+    }
     pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
-        self.0.iter(1)
+        self.0.iter(2)
     }
     pub fn self_id(self) -> Option<&'t str> {
-        self.0.get(2)
+        self.0.get(3)
     }
 }
 
@@ -1161,14 +1182,17 @@ impl<'t> MemberMethod<'t> {
 node_type!(MemberSig, 97);
 
 impl<'t> MemberSig<'t> {
+    pub fn access(self) -> Option<&'t str> {
+        self.0.get(0)
+    }
     pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
-        self.0.iter(0)
+        self.0.iter(1)
     }
     pub fn leading_keyword(self) -> MemberSigLeading {
-        self.0.get(1)
+        self.0.get(2)
     }
     pub fn val_sig(self) -> Option<ValSig<'t>> {
-        self.0.get(2)
+        self.0.get(3)
     }
 }
 
@@ -1186,26 +1210,29 @@ impl<'t> ModuleAbbrevDecl<'t> {
 node_type!(ModuleOrNamespace, 99);
 
 impl<'t> ModuleOrNamespace<'t> {
-    pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
-        self.0.iter(0)
+    pub fn access(self) -> Option<&'t str> {
+        self.0.get(0)
     }
-    pub fn decls(self) -> impl Iterator<Item = ModuleDecl<'t>> + 't {
+    pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
         self.0.iter(1)
     }
-    pub fn is_anon(self) -> bool {
-        self.0.get(2)
+    pub fn decls(self) -> impl Iterator<Item = ModuleDecl<'t>> + 't {
+        self.0.iter(2)
     }
-    pub fn is_rec(self) -> bool {
+    pub fn is_anon(self) -> bool {
         self.0.get(3)
     }
-    pub fn kind(self) -> ModuleOrNamespaceKind {
+    pub fn is_rec(self) -> bool {
         self.0.get(4)
     }
-    pub fn long_id(self) -> Option<LongIdent<'t>> {
+    pub fn kind(self) -> ModuleOrNamespaceKind {
         self.0.get(5)
     }
+    pub fn long_id(self) -> Option<LongIdent<'t>> {
+        self.0.get(6)
+    }
     pub fn sig_decls(self) -> impl Iterator<Item = SigDecl<'t>> + 't {
-        self.0.iter(6)
+        self.0.iter(7)
     }
 }
 
@@ -1242,20 +1269,23 @@ impl<'t> NamedPat<'t> {
 node_type!(NestedModuleDecl, 103);
 
 impl<'t> NestedModuleDecl<'t> {
-    pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
-        self.0.iter(0)
+    pub fn access(self) -> Option<&'t str> {
+        self.0.get(0)
     }
-    pub fn decls(self) -> impl Iterator<Item = ModuleDecl<'t>> + 't {
+    pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
         self.0.iter(1)
     }
-    pub fn is_rec(self) -> bool {
-        self.0.get(2)
+    pub fn decls(self) -> impl Iterator<Item = ModuleDecl<'t>> + 't {
+        self.0.iter(2)
     }
-    pub fn long_id(self) -> Option<LongIdent<'t>> {
+    pub fn is_rec(self) -> bool {
         self.0.get(3)
     }
+    pub fn long_id(self) -> Option<LongIdent<'t>> {
+        self.0.get(4)
+    }
     pub fn sig_decls(self) -> impl Iterator<Item = SigDecl<'t>> + 't {
-        self.0.iter(4)
+        self.0.iter(5)
     }
 }
 
@@ -1504,8 +1534,11 @@ impl<'t> RecordPatField<'t> {
 node_type!(RecordRepr, 126);
 
 impl<'t> RecordRepr<'t> {
+    pub fn access(self) -> Option<&'t str> {
+        self.0.get(0)
+    }
     pub fn fields(self) -> impl Iterator<Item = RecordFieldDecl<'t>> + 't {
-        self.0.iter(0)
+        self.0.iter(1)
     }
 }
 
@@ -1769,26 +1802,29 @@ impl<'t> TypeAppExpr<'t> {
 node_type!(TypeDefn, 149);
 
 impl<'t> TypeDefn<'t> {
-    pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
-        self.0.iter(0)
+    pub fn access(self) -> Option<&'t str> {
+        self.0.get(0)
     }
-    pub fn constraints(self) -> impl Iterator<Item = TyparConstraint<'t>> + 't {
+    pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
         self.0.iter(1)
     }
-    pub fn implicit_ctor(self) -> Option<ImplicitCtor<'t>> {
-        self.0.get(2)
+    pub fn constraints(self) -> impl Iterator<Item = TyparConstraint<'t>> + 't {
+        self.0.iter(2)
     }
-    pub fn long_id(self) -> Option<LongIdent<'t>> {
+    pub fn implicit_ctor(self) -> Option<ImplicitCtor<'t>> {
         self.0.get(3)
     }
+    pub fn long_id(self) -> Option<LongIdent<'t>> {
+        self.0.get(4)
+    }
     pub fn members(self) -> impl Iterator<Item = MemberDefn<'t>> + 't {
-        self.0.iter(4)
+        self.0.iter(5)
     }
     pub fn repr(self) -> Option<TypeDefnRepr<'t>> {
-        self.0.get(5)
+        self.0.get(6)
     }
     pub fn typar_decls(self) -> Option<TyparDecls<'t>> {
-        self.0.get(6)
+        self.0.get(7)
     }
 }
 
@@ -1900,43 +1936,49 @@ impl<'t> ValDecl<'t> {
 node_type!(ValField, 159);
 
 impl<'t> ValField<'t> {
+    pub fn access(self) -> Option<&'t str> {
+        self.0.get(0)
+    }
     pub fn attributes(self) -> impl Iterator<Item = AttributeList<'t>> + 't {
-        self.0.iter(0)
+        self.0.iter(1)
     }
     pub fn ident(self) -> Option<&'t str> {
-        self.0.get(1)
-    }
-    pub fn is_mutable(self) -> bool {
         self.0.get(2)
     }
-    pub fn is_static(self) -> bool {
+    pub fn is_mutable(self) -> bool {
         self.0.get(3)
     }
-    pub fn ty(self) -> Option<Type<'t>> {
+    pub fn is_static(self) -> bool {
         self.0.get(4)
+    }
+    pub fn ty(self) -> Option<Type<'t>> {
+        self.0.get(5)
     }
 }
 
 node_type!(ValSig, 160);
 
 impl<'t> ValSig<'t> {
-    pub fn active_pat_name(self) -> Option<ActivePatName<'t>> {
+    pub fn access(self) -> Option<&'t str> {
         self.0.get(0)
     }
+    pub fn active_pat_name(self) -> Option<ActivePatName<'t>> {
+        self.0.get(1)
+    }
     pub fn constraints(self) -> impl Iterator<Item = TyparConstraint<'t>> + 't {
-        self.0.iter(1)
+        self.0.iter(2)
     }
     pub fn ident(self) -> Option<&'t str> {
-        self.0.get(2)
-    }
-    pub fn literal_value(self) -> Option<Expr<'t>> {
         self.0.get(3)
     }
-    pub fn ty(self) -> Option<Type<'t>> {
+    pub fn literal_value(self) -> Option<Expr<'t>> {
         self.0.get(4)
     }
-    pub fn typar_decls(self) -> Option<TyparDecls<'t>> {
+    pub fn ty(self) -> Option<Type<'t>> {
         self.0.get(5)
+    }
+    pub fn typar_decls(self) -> Option<TyparDecls<'t>> {
+        self.0.get(6)
     }
 }
 
@@ -2831,6 +2873,10 @@ static NODES: &[NodeType] = &[
         name: "AutoProperty",
         fields: &[
             Field {
+                name: "access",
+                shape: Shape::Option(Elem::Text),
+            },
+            Field {
                 name: "attributes",
                 shape: Shape::List(Elem::Node(&[18])),
             },
@@ -2859,6 +2905,10 @@ static NODES: &[NodeType] = &[
     NodeType {
         name: "Binding",
         fields: &[
+            Field {
+                name: "access",
+                shape: Shape::Option(Elem::Text),
+            },
             Field {
                 name: "attributes",
                 shape: Shape::List(Elem::Node(&[18])),
@@ -3074,6 +3124,10 @@ static NODES: &[NodeType] = &[
                 shape: Shape::Option(Elem::Node(&[73])),
             },
             Field {
+                name: "access",
+                shape: Shape::Option(Elem::Text),
+            },
+            Field {
                 name: "attributes",
                 shape: Shape::List(Elem::Node(&[18])),
             },
@@ -3122,6 +3176,10 @@ static NODES: &[NodeType] = &[
     NodeType {
         name: "ExternDecl",
         fields: &[
+            Field {
+                name: "access",
+                shape: Shape::Option(Elem::Text),
+            },
             Field {
                 name: "args",
                 shape: Shape::List(Elem::Node(&[41])),
@@ -3240,6 +3298,10 @@ static NODES: &[NodeType] = &[
         name: "GetSetAccessor",
         fields: &[
             Field {
+                name: "access",
+                shape: Shape::Option(Elem::Text),
+            },
+            Field {
                 name: "args",
                 shape: Shape::List(Elem::Node(PAT)),
             },
@@ -3264,6 +3326,10 @@ static NODES: &[NodeType] = &[
     NodeType {
         name: "GetSetMember",
         fields: &[
+            Field {
+                name: "access",
+                shape: Shape::Option(Elem::Text),
+            },
             Field {
                 name: "attributes",
                 shape: Shape::List(Elem::Node(&[18])),
@@ -3339,6 +3405,10 @@ static NODES: &[NodeType] = &[
     NodeType {
         name: "ImplicitCtor",
         fields: &[
+            Field {
+                name: "access",
+                shape: Shape::Option(Elem::Text),
+            },
             Field {
                 name: "args",
                 shape: Shape::Option(Elem::Node(PAT)),
@@ -3876,6 +3946,10 @@ static NODES: &[NodeType] = &[
         name: "MemberSig",
         fields: &[
             Field {
+                name: "access",
+                shape: Shape::Option(Elem::Text),
+            },
+            Field {
                 name: "attributes",
                 shape: Shape::List(Elem::Node(&[18])),
             },
@@ -3905,6 +3979,10 @@ static NODES: &[NodeType] = &[
     NodeType {
         name: "ModuleOrNamespace",
         fields: &[
+            Field {
+                name: "access",
+                shape: Shape::Option(Elem::Text),
+            },
             Field {
                 name: "attributes",
                 shape: Shape::List(Elem::Node(&[18])),
@@ -3971,6 +4049,10 @@ static NODES: &[NodeType] = &[
     NodeType {
         name: "NestedModuleDecl",
         fields: &[
+            Field {
+                name: "access",
+                shape: Shape::Option(Elem::Text),
+            },
             Field {
                 name: "attributes",
                 shape: Shape::List(Elem::Node(&[18])),
@@ -4259,10 +4341,16 @@ static NODES: &[NodeType] = &[
     },
     NodeType {
         name: "RecordRepr",
-        fields: &[Field {
-            name: "fields",
-            shape: Shape::List(Elem::Node(&[123])),
-        }],
+        fields: &[
+            Field {
+                name: "access",
+                shape: Shape::Option(Elem::Text),
+            },
+            Field {
+                name: "fields",
+                shape: Shape::List(Elem::Node(&[123])),
+            },
+        ],
     },
     NodeType {
         name: "SequentialExpr",
@@ -4563,6 +4651,10 @@ static NODES: &[NodeType] = &[
         name: "TypeDefn",
         fields: &[
             Field {
+                name: "access",
+                shape: Shape::Option(Elem::Text),
+            },
+            Field {
                 name: "attributes",
                 shape: Shape::List(Elem::Node(&[18])),
             },
@@ -4719,6 +4811,10 @@ static NODES: &[NodeType] = &[
         name: "ValField",
         fields: &[
             Field {
+                name: "access",
+                shape: Shape::Option(Elem::Text),
+            },
+            Field {
                 name: "attributes",
                 shape: Shape::List(Elem::Node(&[18])),
             },
@@ -4743,6 +4839,10 @@ static NODES: &[NodeType] = &[
     NodeType {
         name: "ValSig",
         fields: &[
+            Field {
+                name: "access",
+                shape: Shape::Option(Elem::Text),
+            },
             Field {
                 name: "active_pat_name",
                 shape: Shape::Option(Elem::Node(&[1])),

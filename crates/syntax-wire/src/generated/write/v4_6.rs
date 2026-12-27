@@ -81,6 +81,7 @@ write_node!(v4_6::Attribute = 17, |n| [
 write_node!(v4_6::AttributeList = 18, |n| [list(n.attributes())]);
 write_node!(v4_6::AttributesDecl = 19, |n| [list(n.attributes())]);
 write_node!(v4_6::AutoProperty = 20, |n| [
+    n.access().into_wire(),
     list(n.attributes()),
     n.expr().into_wire(),
     n.ident().into_wire(),
@@ -89,6 +90,7 @@ write_node!(v4_6::AutoProperty = 20, |n| [
     n.ty().into_wire()
 ]);
 write_node!(v4_6::Binding = 21, |n| [
+    n.access().into_wire(),
     list(n.attributes()),
     n.ctor_self_id().into_wire(),
     n.expr().into_wire(),
@@ -140,6 +142,7 @@ write_node!(v4_6::EnumCase = 36, |n| [
 write_node!(v4_6::EnumRepr = 37, |n| [list(n.cases())]);
 write_node!(v4_6::ExceptionDefnDecl = 38, |n| [
     n.abbrev_path().into_wire(),
+    n.access().into_wire(),
     list(n.attributes()),
     list(n.members()),
     n.union_case().into_wire()
@@ -153,6 +156,7 @@ write_node!(v4_6::ExternArg = 40, |n| [
     n.ty().into_wire()
 ]);
 write_node!(v4_6::ExternDecl = 41, |n| [
+    n.access().into_wire(),
     list(n.args()),
     list(n.attributes()),
     n.name().into_wire(),
@@ -186,6 +190,7 @@ write_node!(v4_6::FunType = 47, |n| [
     n.ret().into_wire()
 ]);
 write_node!(v4_6::GetSetAccessor = 48, |n| [
+    n.access().into_wire(),
     list(n.args()),
     list(n.attributes()),
     n.body().into_wire(),
@@ -193,6 +198,7 @@ write_node!(v4_6::GetSetAccessor = 48, |n| [
     n.return_type().into_wire()
 ]);
 write_node!(v4_6::GetSetMember = 49, |n| [
+    n.access().into_wire(),
     list(n.attributes()),
     n.getter().into_wire(),
     n.head_pat().into_wire(),
@@ -211,6 +217,7 @@ write_node!(v4_6::IfThenElseExpr = 53, |n| [
 ]);
 write_node!(v4_6::ImplFile = 54, |n| [list(n.modules())]);
 write_node!(v4_6::ImplicitCtor = 55, |n| [
+    n.access().into_wire(),
     n.args().into_wire(),
     list(n.attributes()),
     n.self_id().into_wire()
@@ -352,6 +359,7 @@ write_node!(v4_6::MemberMethod = 93, |n| [
     n.leading_keyword().into_wire()
 ]);
 write_node!(v4_6::MemberSig = 94, |n| [
+    n.access().into_wire(),
     list(n.attributes()),
     n.leading_keyword().into_wire(),
     n.val_sig().into_wire()
@@ -361,6 +369,7 @@ write_node!(v4_6::ModuleAbbrevDecl = 95, |n| [
     n.long_id().into_wire()
 ]);
 write_node!(v4_6::ModuleOrNamespace = 96, |n| [
+    n.access().into_wire(),
     list(n.attributes()),
     list(n.decls()),
     n.is_anon().into_wire(),
@@ -379,6 +388,7 @@ write_node!(v4_6::NamedPat = 99, |n| [
     n.ident().into_wire()
 ]);
 write_node!(v4_6::NestedModuleDecl = 100, |n| [
+    n.access().into_wire(),
     list(n.attributes()),
     list(n.decls()),
     n.is_rec().into_wire(),
@@ -453,7 +463,10 @@ write_node!(v4_6::RecordPatField = 122, |n| [
     n.name().into_wire(),
     n.pat().into_wire()
 ]);
-write_node!(v4_6::RecordRepr = 123, |n| [list(n.fields())]);
+write_node!(v4_6::RecordRepr = 123, |n| [
+    n.access().into_wire(),
+    list(n.fields())
+]);
 write_node!(v4_6::SequentialExpr = 124, |n| [list(n.statements())]);
 write_node!(v4_6::SigFile = 125, |n| [list(n.modules())]);
 write_node!(v4_6::SignatureParameterType = 126, |n| [
@@ -534,6 +547,7 @@ write_node!(v4_6::TypeAppExpr = 145, |n| [
     n.type_args().into_wire()
 ]);
 write_node!(v4_6::TypeDefn = 146, |n| [
+    n.access().into_wire(),
     list(n.attributes()),
     list(n.constraints()),
     n.implicit_ctor().into_wire(),
@@ -579,6 +593,7 @@ write_node!(v4_6::ValDecl = 155, |n| [
     n.val_sig().into_wire()
 ]);
 write_node!(v4_6::ValField = 156, |n| [
+    n.access().into_wire(),
     list(n.attributes()),
     n.ident().into_wire(),
     n.is_mutable().into_wire(),
@@ -586,6 +601,7 @@ write_node!(v4_6::ValField = 156, |n| [
     n.ty().into_wire()
 ]);
 write_node!(v4_6::ValSig = 157, |n| [
+    n.access().into_wire(),
     n.active_pat_name().into_wire(),
     list(n.constraints()),
     n.ident().into_wire(),
