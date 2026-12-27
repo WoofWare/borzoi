@@ -484,3 +484,152 @@ fn a_builds_reads_are_counted_once_whether_or_not_its_env_is_kept() {
     let none = AssemblyCache::disabled();
     assert_eq!(counted(false, none), (build + after, 1), "kept");
 }
+
+/// What stands at a version's `.nupkg.metadata`, settled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stands {
+    File,
+    LinkToAFile,
+    Directory,
+    LinkToADirectory,
+    LinkToNothing,
+    Fifo,
+    Nothing,
+}
+
+impl Stands {
+    const ALL: [Stands; 7] = [
+        Stands::File,
+        Stands::LinkToAFile,
+        Stands::Directory,
+        Stands::LinkToADirectory,
+        Stands::LinkToNothing,
+        Stands::Fifo,
+        Stands::Nothing,
+    ];
+
+    /// Whether it marks its version committed: what NuGet writes is a file, and
+    /// NuGet too follows a link to one.
+    fn commits(self) -> bool {
+        matches!(self, Stands::File | Stands::LinkToAFile)
+    }
+
+    /// Put it at `marker`, what it leads to being in `aside`.
+    fn lay(self, marker: &Path, aside: &Path) {
+        let _ = std::fs::remove_file(marker);
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(aside.join("directory")).unwrap();
+        std::fs::write(aside.join("file"), "{}").unwrap();
+        let link = |to: &str| std::os::unix::fs::symlink(aside.join(to), marker).unwrap();
+        match self {
+            Stands::File => std::fs::write(marker, "{}").unwrap(),
+            Stands::LinkToAFile => link("file"),
+            Stands::Directory => std::fs::create_dir(marker).unwrap(),
+            Stands::LinkToADirectory => link("directory"),
+            Stands::LinkToNothing => link("nothing"),
+            Stands::Fifo => {
+                use std::os::unix::ffi::OsStrExt as _;
+                let marker = std::ffi::CString::new(marker.as_os_str().as_bytes()).unwrap();
+                // SAFETY: `marker` is a NUL-terminated string that outlives the call.
+                assert_eq!(unsafe { libc::mkfifo(marker.as_ptr(), 0o644) }, 0);
+            }
+            Stands::Nothing => {}
+        }
+    }
+}
+
+/// Only a regular file marks a version committed, for the reads that find an env's
+/// DLLs: where anything else stands there, an env sees a DLL added to the version's
+/// list. (Where a file does, the version is trusted not to change.)
+#[test]
+fn an_envs_list_of_dlls_is_trusted_only_on_a_marker_that_is_a_file() {
+    use super::package_swap_tests as swaps;
+    let cell = swaps::cells(0)
+        .into_iter()
+        .find(|cell| cell.kind == swaps::Kind::Framework)
+        .unwrap();
+    let template = swaps::template();
+    let (_tmp, root) = swaps::temporary();
+    let rows: Vec<_> = Stands::ALL
+        .into_iter()
+        .map(|stands| {
+            let root = root.join(format!("{stands:?}"));
+            let fixture = swaps::Fixture::lay(&root.join("in"), &cell, &template);
+            let version = root.join("in/a/nuget/microsoft.netcore.app.ref/1.0.0");
+            stands.lay(&version.join(".nupkg.metadata"), &root.join("aside"));
+            (stands, fixture, version)
+        })
+        .collect();
+    swaps::settle();
+    swaps::on_threads(&rows, |_, (stands, fixture, version)| {
+        let mut server = swaps::Server::new(fixture);
+        let (_, first, _) = server.generation(fixture, || {}, |_| {}, false);
+        assert_eq!(first, swaps::twin(fixture), "precondition; {stands:?}");
+        let added = version.join("ref/net10.0/R9.dll");
+        swaps::write_dll(&added, &swaps::assembly(&template, "NEWx"));
+        let (_, later, _) = server.generation(fixture, || {}, |_| {}, false);
+        assert!(
+            swaps::twin(fixture).holds("NEWx"),
+            "precondition; {stands:?}"
+        );
+        assert_eq!(
+            later.holds("NEWx"),
+            !stands.commits(),
+            "whether the env sees it; {stands:?}"
+        );
+    });
+}
+
+/// And for an evaluation's: where anything but a file stands there, one sees a
+/// change to a file it imported from the version.
+#[test]
+fn an_evaluations_imports_are_trusted_only_on_a_marker_that_is_a_file() {
+    for stands in Stands::ALL {
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let write = |path: &Path, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let version = root.join("nuget/pkg/1.0.0");
+        let props = version.join("build/pkg.props");
+        let defines = |what: &str| {
+            format!(
+                "<Project><PropertyGroup><DefineConstants>{what}</DefineConstants>\
+                 </PropertyGroup></Project>"
+            )
+        };
+        write(&props, &defines("BEFORE"));
+        stands.lay(&version.join(".nupkg.metadata"), &root.join("aside"));
+        let project = root.join("App/App.fsproj");
+        let import = format!(
+            r#"<Project><Import Project="{}" /></Project>"#,
+            props.display()
+        );
+        write(&project, &import);
+        std::fs::create_dir_all(root.join("dotnet")).unwrap();
+        // What NuGet needs to say which folder is the project's.
+        write(
+            &root.join("home/.nuget/NuGet/NuGet.Config"),
+            "<configuration />",
+        );
+        let env = crate::sdk_discovery::SdkDiscoveryEnv {
+            dotnet_root: Some(root.join("dotnet")),
+            nuget_packages_dir: Some(root.join("nuget")),
+            home_dir: Some(root.join("home")),
+            ..Default::default()
+        };
+        let mut workspace = Workspace::with_env(crate::sdk_host::hosted::checked(env));
+        // Late enough that everything has settled.
+        let mut defined = |at: i128, what: &str| {
+            workspace.begin_generation(Nanos(i128::MAX / 2 + at));
+            let defined = workspace.symbols_for_project(&project).contains(what);
+            workspace.end_generation();
+            defined
+        };
+        assert!(defined(0, "BEFORE"), "precondition; {stands:?}");
+        write(&props, &defines("AFTER"));
+        let seen = defined(1, "AFTER");
+        assert_eq!(seen, !stands.commits(), "whether it sees it; {stands:?}");
+    }
+}

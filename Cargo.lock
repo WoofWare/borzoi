@@ -234,6 +234,7 @@ dependencies = [
  "borzoi-oracle-harness",
  "borzoi-print",
  "borzoi-print-wire",
+ "borzoi-remove-options",
  "borzoi-stats",
  "borzoi-syntax-wire",
  "logos",
@@ -336,6 +337,15 @@ name = "borzoi-print-wire"
 version = "0.1.0"
 dependencies = [
  "borzoi-print",
+]
+
+[[package]]
+name = "borzoi-remove-options"
+version = "0.1.0"
+dependencies = [
+ "borzoi-generator-author",
+ "borzoi-print",
+ "borzoi-syntax-wire",
 ]
 
 [[package]]

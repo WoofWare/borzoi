@@ -30,6 +30,12 @@ rowan-reference = ["dep:rowan"]
 # parser's recovery by. Test-only, on for this crate's own tests through the
 # self-reference below.
 fsyacc-reference = []
+# FsYacc's engine over the terminals FCS's parser reads
+# (`parser::fsyacc::engine`), and the tests that use it. Test-only, on for
+# this crate's own tests through the self-reference below; a revision without
+# the engine has no such feature, so `tools/cst-grid-base.sh` compiles those
+# tests out there.
+fsyacc-engine = ["fsyacc-reference"]
 # Asserts on every lex that the raw token table rebuilds exactly the stream of
 # the full-trivia driver iterator, which runs the same preprocessor through a
 # queue (`docs/token-pipeline-soa-plan.md`, D7).
@@ -85,6 +91,7 @@ unstable-preview = []
 borzoi-cst = { path = ".", features = [
     "accessor-trace",
     "fsyacc-reference",
+    "fsyacc-engine",
     "rowan-reference",
     "token-reference",
     "walk-reference",
@@ -106,8 +113,9 @@ borzoi-cst = { path = ".", features = [
 borzoi-generator = { workspace = true, features = ["host", "test-support"] }
 # The generators it is run on, natively and as a module.
 borzoi-generator-fixture.workspace = true
-# What a generator is written with.
+# What a generator is written with, and the first one written.
 borzoi-generator-author.workspace = true
+borzoi-remove-options.workspace = true
 borzoi-oracle-harness.workspace = true
 # The printer the `print_roundtrip` oracle grades against FCS, with the
 # unchecked constructors that let it show F# refuses what the tree refuses.

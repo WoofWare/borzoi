@@ -353,13 +353,7 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                     "read through a handle, though it has a `..`"
                 } else if trusted != (through.is_some() && by_marker) {
                     "not trusted just where read through a handle and the marker rule trusts it"
-                } else if ordinary
-                    && by_marker
-                    // Which the marker rule takes for one, and a handle not.
-                    && layout.1 != Marker::Directory
-                    && by_path.is_some()
-                    && through.is_none()
-                {
+                } else if ordinary && by_marker && by_path.is_some() && through.is_none() {
                     "not read through a handle"
                 } else {
                     continue;

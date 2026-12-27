@@ -8,10 +8,12 @@
 //! ([`input_of`], [`output_of`]).
 //!
 //! [`run`] holds the loop that runs a generator, and [`module`] a generator that is a
-//! WebAssembly module. [`author`] holds what one is written with.
+//! WebAssembly module. [`author`] holds what one is written with, and
+//! [`remove_options`] the first that does what a plugin of Myriad's does.
 
 mod author;
 mod module;
+mod remove_options;
 mod run;
 mod schema;
 

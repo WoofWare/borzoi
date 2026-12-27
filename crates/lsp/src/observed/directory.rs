@@ -95,7 +95,7 @@ impl Directory {
     /// The stamp of the regular file at `below` in this directory.
     pub fn regular_stamp(&self, below: &Path, calls: &mut Calls) -> Option<Stamp> {
         let (_, meta) = self.open_regular(below, calls)?;
-        Some(super::stamp_of(&meta))
+        super::regular_stamp_of(&meta)
     }
 }
 

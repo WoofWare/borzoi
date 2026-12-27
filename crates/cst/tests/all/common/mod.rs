@@ -398,6 +398,96 @@ pub struct FcsTerminal {
 /// compiler: the terminals, like the tables that read them, are the current
 /// compiler's, whose lex filter need not agree with the one `ast-batch` asks.
 pub fn fcs_terminals_at(path: &Path, source: &str, lang_text: &str) -> Vec<FcsTerminal> {
+    let line_index = LineIndex::new(source);
+    fcs_terminal_dump(path, lang_text)
+        .into_iter()
+        .map(|t| FcsTerminal {
+            name: t.kind,
+            tag: t.tag,
+            span: line_index.offset(t.range.start.line, t.range.start.col)
+                ..line_index.offset(t.range.end.line, t.range.end.col),
+        })
+        .collect()
+}
+
+/// The tags of [`fcs_terminals_at`]'s terminals, without their spans: all
+/// FsYacc's engine reads, so it needs no text of the file's, which need not
+/// be UTF-8.
+pub fn fcs_terminal_tags_at(path: &Path, lang_text: &str) -> Vec<usize> {
+    fcs_terminal_dump(path, lang_text)
+        .into_iter()
+        .map(|t| t.tag)
+        .collect()
+}
+
+/// Whether `fcs-dump` reads the file at `path` as a script, with the
+/// `INTERACTIVE` symbol: its `isScriptPath`, .NET's `Path.GetExtension`
+/// (from the last `.` of the file name, so `.fsx` alone has one), compared
+/// lower-cased with `.fsx` and `.fsscript`.
+pub fn is_fcs_script_path(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    match name.rfind('.') {
+        Some(dot) => matches!(&name[dot..], ".fsx" | ".fsscript"),
+        None => false,
+    }
+}
+
+/// Where FCS puts something: its start and end as (line, column), lines
+/// from 1 and columns from 0, as FCS's ranges count them, before any
+/// `#line` directive is applied.
+pub type FcsPlace = ((u32, u32), (u32, u32));
+
+impl FcsRange {
+    fn place(&self) -> FcsPlace {
+        (
+            (self.start.line, self.start.col),
+            (self.end.line, self.end.col),
+        )
+    }
+}
+
+/// [`fcs_terminal_tags_at`]'s terminals, each with its place as FCS's lexer
+/// buffer holds it (no `#line` directive applied), which is the range F#
+/// reports a syntax error at when that terminal is the parser's lookahead.
+/// Needs no text of the file's, which need not be UTF-8.
+pub fn fcs_terminal_places_at(path: &Path, lang_text: &str) -> Vec<(usize, FcsPlace)> {
+    fcs_terminal_dump(path, lang_text)
+        .into_iter()
+        .map(|t| (t.tag, t.range.place()))
+        .collect()
+}
+
+/// The places of the FS0010 errors in an `fcs-dump ast` record: the syntax
+/// errors FsYacc's engine reports (pars.fsy's `parse_error_rich`, at the
+/// lexer buffer's range), with the file's `#line` directives applied, as F#
+/// applies them to every diagnostic it reports.
+pub fn fcs_syntax_error_places(json: &str) -> Vec<FcsPlace> {
+    let dump: FcsAstDiagnostics =
+        serde_json::from_str(json).expect("fcs-dump ast diagnostics shape");
+    dump.diagnostics
+        .iter()
+        .filter(|d| d.error_number == 10)
+        .map(|d| d.range.place())
+        .collect()
+}
+
+/// One terminal of `fcs-dump`'s terminals request, as it writes it.
+#[derive(Deserialize)]
+struct DumpedTerminal {
+    #[serde(rename = "Kind")]
+    kind: String,
+    #[serde(rename = "Tag")]
+    tag: usize,
+    #[serde(rename = "Range")]
+    range: FcsRange,
+}
+
+/// `fcs-dump`'s terminals request for the file at `path` at `lang_text`
+/// ([`fcs_terminals_at`] has what it holds and when it panics).
+fn fcs_terminal_dump(path: &Path, lang_text: &str) -> Vec<DumpedTerminal> {
     assert!(
         matches!(Oracle::for_lang_text(lang_text), Oracle::Current),
         "the terminals are the current compiler's, which does not grade {lang_text}"
@@ -407,16 +497,7 @@ pub fn fcs_terminals_at(path: &Path, source: &str, lang_text: &str) -> Vec<FcsTe
     #[derive(Deserialize)]
     struct Dump {
         #[serde(rename = "Tokens")]
-        tokens: Vec<Token>,
-    }
-    #[derive(Deserialize)]
-    struct Token {
-        #[serde(rename = "Kind")]
-        kind: String,
-        #[serde(rename = "Tag")]
-        tag: usize,
-        #[serde(rename = "Range")]
-        range: FcsRange,
+        tokens: Vec<DumpedTerminal>,
     }
     let dump: Dump = serde_json::from_str(&json).unwrap_or_else(|e| {
         panic!(
@@ -424,16 +505,7 @@ pub fn fcs_terminals_at(path: &Path, source: &str, lang_text: &str) -> Vec<FcsTe
             path.display()
         )
     });
-    let line_index = LineIndex::new(source);
     dump.tokens
-        .into_iter()
-        .map(|t| FcsTerminal {
-            name: t.kind,
-            tag: t.tag,
-            span: line_index.offset(t.range.start.line, t.range.start.col)
-                ..line_index.offset(t.range.end.line, t.range.end.col),
-        })
-        .collect()
 }
 
 /// [`fcs_ast_batch`] at the `<LangVersion>` `lang_text`, which the request
@@ -859,6 +931,22 @@ struct FcsAstDiagnostic {
     /// severity, not just span + message.
     #[serde(rename = "Severity")]
     severity: String,
+}
+
+/// The numbers of the errors (not warnings) in an `fcs-dump ast` payload,
+/// sorted, each once.
+pub fn fcs_error_numbers(json: &str) -> Vec<i64> {
+    let dump: FcsAstDiagnostics =
+        serde_json::from_str(json).expect("fcs-dump ast diagnostics shape");
+    let mut numbers: Vec<i64> = dump
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.severity == "Error")
+        .map(|d| d.error_number)
+        .collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    numbers
 }
 
 pub fn fcs_parse_had_errors(json: &str) -> bool {

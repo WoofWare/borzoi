@@ -20,34 +20,26 @@ use proptest::prelude::*;
 use super::run::{declared, expected, plan};
 use super::schema::DOCUMENT;
 
-/// The fixture, built as a generator's author would build it.
-static FIXTURE: LazyLock<Module> = LazyLock::new(|| {
-    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("generator-fixture");
+/// The fixture, as a module.
+static FIXTURE: LazyLock<Module> = LazyLock::new(|| built("borzoi-generator-fixture"));
+
+/// The generator that the crate `package` is, built as its author would build it.
+pub fn built(package: &str) -> Module {
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("generator-modules");
     let mut cargo = Command::new(env!("CARGO"));
     cargo
-        .args([
-            "rustc",
-            "--release",
-            "--locked",
-            "-p",
-            "borzoi-generator-fixture",
-        ])
-        .args([
-            "--lib",
-            "--crate-type",
-            "cdylib",
-            "--target",
-            "wasm32-unknown-unknown",
-            "--target-dir",
-        ])
+        .args(["rustc", "--release", "--locked", "-p", package])
+        .args(["--lib", "--crate-type", "cdylib"])
+        .args(["--target", "wasm32-unknown-unknown", "--target-dir"])
         .arg(&target)
         .current_dir(env!("CARGO_MANIFEST_DIR"));
     BoundedCommand::new(cargo)
         .timeout(Duration::from_secs(900))
         .run_ok("building the generator as a module");
-    let module = "wasm32-unknown-unknown/release/borzoi_generator_fixture.wasm";
+    let name = package.replace('-', "_");
+    let module = format!("wasm32-unknown-unknown/release/{name}.wasm");
     Module::load(&std::fs::read(target.join(module)).unwrap()).expect("a generator")
-});
+}
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
