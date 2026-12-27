@@ -32,6 +32,9 @@ parameters, and the files the project declares, with their contents.
   be made again from any call's input, with no host.
 - **Containment.** `run` opens no file. A request for a path that is not declared, to the
   letter, ends the run, naming it.
+- **No symbol is assumed.** A file whose conditions ask about a symbol that `Declared` gives
+  no value ends the run, naming both. Read as undefined, it would give a tree that the
+  project's compiler does not see, and what is generated from it can still compile.
 - **Bounds.** A generator that asks only for what it has been given is refused at once,
   and one that is not finished after `MAX_ROUNDS` calls is refused then, whatever the
   last of them asks for. So is a file longer than `MAX_SOURCE_BYTES`, unparsed. One call

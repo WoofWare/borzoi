@@ -25,14 +25,19 @@ pub const MAX_ROUNDS: usize = 1024;
 /// leaves 64 elements for each byte.
 pub const MAX_SOURCE_BYTES: usize = 64 << 20;
 
+/// The symbol that F# defines in every file that it compiles, and not in a script.
+pub const COMPILED: &str = "COMPILED";
+
 /// What the project declares that an output may be made from.
 #[derive(Debug, Clone, Default)]
 pub struct Declared {
     /// The files, each by the path the project declares it by. A generator asks for
     /// one by that path to the letter.
     pub files: BTreeMap<String, SourceFile>,
-    /// The project's conditional compilation symbols.
-    pub symbols: HashSet<String>,
+    /// Whether each conditional compilation symbol is defined. A file that asks about one
+    /// that is not here is refused ([`Refusal::Unassigned`]), and not read as if it were
+    /// undefined. [`COMPILED`] is defined, whatever this says of it.
+    pub symbols: BTreeMap<String, bool>,
 }
 
 /// An F# file.
@@ -58,6 +63,14 @@ pub enum Refusal {
     Undeclared(String),
     /// It asked for the syntax tree of a file longer than [`MAX_SOURCE_BYTES`], this one.
     TooLong(String),
+    /// It asked for the syntax tree of a file, `path`, that depends on whether `symbols`
+    /// are defined, which the project does not say. There is one at least.
+    Unassigned {
+        /// The file.
+        path: String,
+        /// The symbols, in order.
+        symbols: Vec<String>,
+    },
     /// It asked for the syntax tree of a file that is not F# of the version it named.
     Unparsed {
         /// The file.
@@ -98,6 +111,14 @@ impl fmt::Display for Refusal {
             Refusal::TooLong(path) => {
                 write!(f, "{path:?} is longer than {MAX_SOURCE_BYTES} bytes")
             }
+            Refusal::Unassigned { path, symbols } => write!(
+                f,
+                "{path:?} asks whether {} defined, and the project does not say",
+                match symbols.as_slice() {
+                    [symbol] => format!("{symbol} is"),
+                    symbols => format!("{} are", symbols.join(", ")),
+                }
+            ),
             Refusal::Unparsed {
                 path,
                 language,
@@ -183,12 +204,27 @@ impl Declared {
                 if file.text.len() > MAX_SOURCE_BYTES {
                     return Err(Refusal::TooLong(path.clone()));
                 }
+                let defined = self.symbols.iter().filter(|(_, defined)| **defined);
+                let mut defined: HashSet<String> = defined.map(|(name, _)| name.clone()).collect();
+                defined.insert(COMPILED.to_owned());
                 let options = ParseOptions {
                     file_kind: file.kind,
-                    symbols: &self.symbols,
+                    symbols: &defined,
                     lang: version_of(*language),
                 };
                 let parse = parse_with_options(&file.text, options);
+                // The tree depends on the symbols through these alone.
+                let asked = parse.preprocessor.queried_symbols.iter();
+                let unassigned = asked
+                    .filter(|name| *name != COMPILED && !self.symbols.contains_key(*name))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if !unassigned.is_empty() {
+                    return Err(Refusal::Unassigned {
+                        path: path.clone(),
+                        symbols: unassigned,
+                    });
+                }
                 borzoi_syntax_wire::write(&parse).map_err(|error| match error {
                     WriteError::HasErrors => Refusal::Unparsed {
                         path: path.clone(),

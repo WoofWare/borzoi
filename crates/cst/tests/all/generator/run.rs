@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, HashSet};
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_generator::{
-    Declared, Input, Language, MAX_ROUNDS, MAX_SOURCE_BYTES, Malformed, Output, Refusal, Request,
-    SourceFile, Stopped, run,
+    COMPILED, Declared, Input, Language, MAX_ROUNDS, MAX_SOURCE_BYTES, Malformed, Output, Refusal,
+    Request, SourceFile, Stopped, run,
 };
 use borzoi_generator_fixture::{Plan, file_of, step};
 use borzoi_print::names::{Ident, LongIdent};
@@ -60,7 +60,7 @@ pub fn declared(n: usize) -> Declared {
     files.extend((0..n).map(|i| (format!("{i}.fs"), file("let x = 1\n", FileKind::Impl))));
     Declared {
         files,
-        symbols: HashSet::from(["SYMBOL".to_owned()]),
+        symbols: BTreeMap::from([("SYMBOL".to_owned(), true)]),
     }
 }
 
@@ -93,7 +93,7 @@ pub fn expected(plan: &Plan, declared: &Declared) -> Result<File, (Request, bool
         let file = declared.files.get(path).ok_or((ask.clone(), true))?;
         let options = ParseOptions {
             file_kind: file.kind,
-            symbols: &declared.symbols,
+            symbols: &HashSet::from(["SYMBOL".to_owned()]),
             lang: LanguageVersion::from_lang_version_text(language.name()).expect("a version"),
         };
         let parse = parse_with_options(&file.text, options);
@@ -232,6 +232,139 @@ proptest! {
         let given = run(|_| Ok(Output::Done(bytes.clone()).write()), Vec::new(), &declared(0));
         prop_assert_eq!(given, borzoi_print_wire::read(&bytes).map_err(Refusal::File));
     }
+}
+
+/// The symbols that a drawn file asks about, and a few of the values they may be given.
+const SYMBOLS: [&str; 3] = ["A", "B", "C"];
+
+/// The condition of an `#if`, over [`SYMBOLS`] and [`COMPILED`].
+fn condition() -> impl Strategy<Value = String> {
+    let symbol = prop::sample::select(&["A", "B", "C", COMPILED][..]);
+    symbol
+        .prop_map(str::to_owned)
+        .prop_recursive(3, 8, 2, |inner| {
+            prop_oneof![
+                inner.clone().prop_map(|c| format!("!({c})")),
+                (inner.clone(), inner.clone()).prop_map(|(a, b)| format!("({a}) && ({b})")),
+                (inner.clone(), inner).prop_map(|(a, b)| format!("({a}) || ({b})")),
+            ]
+        })
+}
+
+/// Declarations, each of its own name, some of them inside conditions.
+fn conditional_file() -> impl Strategy<Value = String> {
+    let leaf = Just("let x# = 1\n".to_owned());
+    let nested = leaf.prop_recursive(3, 12, 3, |inner| {
+        prop_oneof![
+            (inner.clone(), inner.clone()).prop_map(|(a, b)| a + &b),
+            (condition(), inner.clone()).prop_map(|(c, a)| format!("#if {c}\n{a}#endif\n")),
+            (condition(), inner.clone(), inner)
+                .prop_map(|(c, a, b)| format!("#if {c}\n{a}#else\n{b}#endif\n")),
+        ]
+    });
+    nested.prop_map(|text| {
+        let parts = text.split('#').enumerate();
+        // A `#` that starts no directive stands for a number.
+        let parts = parts.map(|(i, part)| match part {
+            _ if i == 0 => part.to_owned(),
+            part if part.starts_with(' ') => format!("{i}{part}"),
+            part => format!("#{part}"),
+        });
+        parts.collect()
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// No symbol is assumed. If a tree is given where some symbols have no value, it is the
+    /// tree whatever they are; and if not, what the refusal names has none, and is asked
+    /// about.
+    #[test]
+    fn a_tree_does_not_depend_on_a_symbol_with_no_value(
+        text in conditional_file(),
+        assigned in prop::array::uniform3(any::<Option<bool>>()),
+    ) {
+        let answer = |assigned: [Option<bool>; 3]| {
+            let values = SYMBOLS.into_iter().zip(assigned);
+            let symbols = values.filter_map(|(name, value)| Some((name.to_owned(), value?)));
+            let file = SourceFile { text: text.clone(), kind: FileKind::Impl };
+            let declared = Declared {
+                files: BTreeMap::from([("a.fs".to_owned(), file)]),
+                symbols: symbols.collect(),
+            };
+            let plan = Plan {
+                asks: vec![tree_of("a.fs", Language::V9_0)],
+                rounds: vec![1],
+                again: false,
+                nested: 0,
+                rest: Vec::new(),
+            };
+            run(native, plan.parameters(), &declared)
+        };
+        // Each way to give the symbols with no value one.
+        let completed = (0..8_usize).filter_map(|bits| {
+            let values = std::array::from_fn(|i| Some(bits & (1 << i) != 0));
+            let agrees = std::iter::zip(assigned, values).all(|(a, v)| a.is_none() || a == v);
+            agrees.then_some(values)
+        });
+        match answer(assigned) {
+            Ok(file) => for values in completed {
+                let given = answer(values);
+                prop_assert_eq!(given.as_ref(), Ok(&file), "{:?} of:\n{}", values, text);
+            },
+            Err(Refusal::Unassigned { path, symbols }) => {
+                prop_assert_eq!(path, "a.fs");
+                prop_assert!(!symbols.is_empty());
+                for symbol in symbols {
+                    let i = SYMBOLS.iter().position(|name| **name == symbol);
+                    prop_assert_eq!(i.map(|i| assigned[i]), Some(None), "{} of:\n{}", symbol, text);
+                    prop_assert!(text.contains(&symbol));
+                }
+            }
+            Err(other) => prop_assert!(false, "{other} of:\n{text}"),
+        }
+    }
+}
+
+/// What a file is read under: `COMPILED` whatever is said of it, a symbol by its value, and
+/// one with no value not at all.
+#[test]
+fn a_symbol_with_no_value_is_refused_by_name() {
+    let ask = |text: &str, symbols: &[(&str, bool)]| {
+        let file = SourceFile {
+            text: text.to_owned(),
+            kind: FileKind::Impl,
+        };
+        let symbols = symbols
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), *value));
+        let declared = Declared {
+            files: BTreeMap::from([("a.fs".to_owned(), file)]),
+            symbols: symbols.collect(),
+        };
+        let asks = |_, _: &Input| Output::Need(tree_of("a.fs", Language::V9_0), Vec::new());
+        refused(asks, &declared)
+    };
+    // With the answer given, there is nothing new.
+    let given = (Refusal::NothingNew, 2);
+    // A file that parses only if the symbol is defined.
+    let only_if = |symbol| format!("#if {symbol}\nlet x = 1\n#else\nlet x = (\n#endif\n");
+    assert_eq!(ask(&only_if("COMPILED"), &[]), given);
+    assert_eq!(ask(&only_if("COMPILED"), &[("COMPILED", false)]), given);
+    assert_eq!(ask(&only_if("A"), &[("A", true)]), given);
+    let (refusal, _) = ask(&only_if("A"), &[("A", false)]);
+    assert!(matches!(refusal, Refusal::Unparsed { .. }), "{refusal}");
+
+    let says = |text: &str| ask(text, &[("a", true)]).0.to_string();
+    assert_eq!(
+        says(&only_if("A")),
+        "\"a.fs\" asks whether A is defined, and the project does not say"
+    );
+    assert_eq!(
+        says("#if B || A\n#endif\n"),
+        "\"a.fs\" asks whether A, B are defined, and the project does not say"
+    );
 }
 
 /// The plans drawn are not all of one kind: some end in a file after several rounds,
@@ -397,7 +530,7 @@ fn a_source_the_parser_does_not_take_is_refused() {
         let ask = tree_of("big.fs", Language::V9_0);
         let kind = FileKind::Impl;
         let files = BTreeMap::from([("big.fs".to_owned(), SourceFile { text, kind })]);
-        let symbols = HashSet::new();
+        let symbols = BTreeMap::from([("A".to_owned(), false)]);
         let declared = Declared { files, symbols };
         let on_its_stack = move || refused(|_, _| Output::Need(ask.clone(), Vec::new()), &declared);
         std::thread::Builder::new()

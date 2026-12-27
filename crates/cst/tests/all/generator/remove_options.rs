@@ -34,10 +34,14 @@ fn generated(text: &str) -> Result<File, Refusal> {
 }
 
 fn generated_of(text: &str, kind: FileKind) -> Result<File, Refusal> {
-    generated_under(HashSet::new(), text, kind)
+    generated_under(BTreeMap::new(), text, kind)
 }
 
-fn generated_under(symbols: HashSet<String>, text: &str, kind: FileKind) -> Result<File, Refusal> {
+fn generated_under(
+    symbols: BTreeMap<String, bool>,
+    text: &str,
+    kind: FileKind,
+) -> Result<File, Refusal> {
     let path = "sub/Source.fs";
     let text = text.to_owned();
     let declared = Declared {
@@ -702,18 +706,21 @@ fn the_copys_name_is_refused_in_any_type() {
     }
 }
 
-/// The records are those that the project's symbols leave in the file, which are those that
-/// F# compiles. (The plugin takes no symbol to be defined.)
+/// The records are those that the symbols leave in the file. (The plugin takes none to be
+/// defined.)
 #[test]
-fn the_projects_symbols_say_what_is_in_the_file() {
+fn the_symbols_say_what_is_in_the_file() {
     let record = |name: &str| format!("[<RemoveOptions>]\ntype {name} = {{ F : int }}\n");
     let (one, two) = (record("One"), record("Two"));
-    let text = format!("namespace N\n#if FLAG\n{one}#else\n{two}#endif\n");
-    for (symbols, kept) in [
-        (HashSet::from(["FLAG".to_owned()]), one),
-        (HashSet::new(), two),
+    for (symbol, assigned, is_defined) in [
+        ("FLAG", Some(true), true),
+        ("FLAG", Some(false), false),
+        ("COMPILED", None, true),
     ] {
-        let given = generated_under(symbols, &text, FileKind::Impl);
+        let text = format!("namespace N\n#if {symbol}\n{one}#else\n{two}#endif\n");
+        let symbols = assigned.map(|value| (symbol.to_owned(), value));
+        let given = generated_under(symbols.into_iter().collect(), &text, FileKind::Impl);
+        let kept = if is_defined { &one } else { &two };
         assert_eq!(given, generated(&format!("namespace N\n{kept}")));
     }
 }

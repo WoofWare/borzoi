@@ -35,7 +35,9 @@ mod wire;
 use std::collections::BTreeMap;
 
 #[cfg(feature = "host")]
-pub use host::{Declared, MAX_ROUNDS, MAX_SOURCE_BYTES, Refusal, SourceFile, SyntaxErrors, run};
+pub use host::{
+    COMPILED, Declared, MAX_ROUNDS, MAX_SOURCE_BYTES, Refusal, SourceFile, SyntaxErrors, run,
+};
 #[cfg(feature = "host")]
 pub use module::{MAX_FUEL, MAX_MEMORY, Module, NotAGenerator, Stopped, TABLE_ELEMENT_BYTES};
 pub use wire::{Malformed, ReadError};
