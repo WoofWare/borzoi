@@ -533,6 +533,11 @@ impl<D: Disk> DiskCache<D> {
         self.counts.get()
     }
 
+    /// The file that `path`, whose text is held, led to when it was last read.
+    pub(crate) fn file_at(&self, path: &Path) -> Option<EntryId> {
+        self.entries.borrow().get(path)?.entry.file()
+    }
+
     /// The disk the cache reads.
     pub fn disk(&self) -> &D {
         &self.disk

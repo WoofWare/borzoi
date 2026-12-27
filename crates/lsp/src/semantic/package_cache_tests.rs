@@ -28,7 +28,7 @@ const PLANTED: &str = "OLDx";
 /// Every DLL's file name, the pack's first.
 const DLLS: [&str; 5] = ["Fwk.dll", "bar0.dll", "bar1.dll", "foo0.dll", "foo1.dll"];
 
-fn lay(root: &Path) -> Fixture {
+pub(super) fn lay(root: &Path) -> Fixture {
     let cell: Cell = cells(0)
         .into_iter()
         .find(|cell| cell.kind == Kind::Packages)
@@ -37,7 +37,7 @@ fn lay(root: &Path) -> Fixture {
 }
 
 /// The path of the DLL called `name`, as an env of the fixture spells it.
-fn dll(fixture: &Fixture, name: &str) -> PathBuf {
+pub(super) fn dll(fixture: &Fixture, name: &str) -> PathBuf {
     let dlls = twin(fixture).paths(fixture);
     dlls.into_iter()
         .find(|dll| dll.file_name().unwrap() == name)
@@ -45,7 +45,7 @@ fn dll(fixture: &Fixture, name: &str) -> PathBuf {
 }
 
 /// The version directory `dll`, a package's, lies in.
-fn version(dll: &Path) -> &Path {
+pub(super) fn version(dll: &Path) -> &Path {
     dll.ancestors().nth(3).unwrap()
 }
 
@@ -101,7 +101,7 @@ fn event(server: &mut Server, path: &Path) {
 
 /// A watched-files notification of `changes` reaches `server` through the
 /// language server's own handler.
-fn notify(server: &mut Server, changes: serde_json::Value) {
+pub(super) fn notify(server: &mut Server, changes: serde_json::Value) {
     let mut state = crate::server::State::default();
     let swap = |state: &mut crate::server::State, server: &mut Server| {
         std::mem::swap(&mut state.workspace, &mut server.workspace);

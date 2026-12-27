@@ -5665,7 +5665,7 @@ What the hints match is as it was, and on a known mount they are all an event
 does to texts and witnesses.
 
 **Not covered here** (#2132): a DLL trusted as installed content, the envs and
-evaluations that trust one, and the on-disk assembly cache.
+evaluations that trust one (the next follow-up), and the on-disk assembly cache.
 
 **Cost.** Where every mount is known, an event looks at each device that a cached
 answer rests on, once: an open, an `fstat` and an `fstatfs` (and on macOS a
@@ -5703,6 +5703,85 @@ Oracle:
   takes the place and the device number of a known one.
 - `server::tests::every_watched_files_notification_asks_again_on_a_mount_that_is_not_known`:
   the notification reaches each cache, with whatever params it carries.
+
+### Follow-up: any event doubts what is trusted on a mount that is not known
+
+**Dependencies**: the follow-up "any event doubts what rests on a mount that is
+not known".
+
+An evaluation, an env and the diagnostics shown for a `.fsproj` buffer trust what
+an installed version holds (D3's axiom) and do not confirm it in every generation.
+The axiom is that an installer never changes a version in place, and an event is
+what covers one that does. That cover rested on stamps, which on a mount that is
+not known may show nothing:
+
+- an env asked what it trusts after any event, but compared a DLL's stamp and
+  never its bytes;
+- an evaluation, and shown diagnostics, asked only after a structural event;
+- diagnostics computed before an event and shown after it missed it.
+
+**The rule.** After any watch event, nothing served from an env, an evaluation or
+shown `.fsproj` diagnostics rests on a trusted read, or a trusted DLL stamp, on a
+mount that is not known, unless the disk has been asked since the event: a DLL by
+its bytes. On known mounts trust is as it was: an env asks after any event, an
+evaluation and shown diagnostics after a structural one.
+
+**What a trusted read rests on.** Only a DLL's stamp records a device. A trusted
+text, listing, kind or canonical path has none until it is asked. So the first
+event after it was read asks it, wherever it is, and it then rests on the devices
+of every step of the walk to it and of the file it is of
+(`ReadChecks::confirm_trusted`). Unknown devices are doubted ones; there is no
+third state. The mount of the version's directory would not do in their place: a
+file in a version can be a link into another mount.
+
+A read shared by several holders is asked once (`ReadChecks::still_trusted`), so
+the first event costs what the distinct reads cost, however many projects share an
+SDK.
+
+A value made while another directory stood in for one trusts what it saw until an
+event, as before: that is a change no event follows.
+
+**Not covered here:** the on-disk assembly cache (#2132), and hostfxr's SDK pick,
+which a resident server answers from the library it loaded (#2259).
+
+**Cost.** On known mounts the first event after an evaluation asks what it trusts,
+which an env already did, and looks once at each file for a link and a device: 194
+more `stat`s, and no more files opened. No later event but a structural one asks
+again, and a structural one costs less than it did, since an env asks nothing that
+the evaluation asked for the same event. `edit_counts`, the instructions of a
+round, the median of three interleaved runs, on WoofWare.Incremental (82 Compile
+items) and Fantomas.Core.Tests:
+
+| | before | after | every mount taken as unknown |
+|---|---:|---:|---:|
+| Incremental: `keystroke` | 42.1 M | 41.9 M | no event, so the same |
+| the first `source-save` after an evaluation | 184.8 M | 195.5 M | 350 M |
+| a later one | 60.9 M | 60.9 M | 352 M |
+| the first `unrelated-save` after an evaluation | 200.3 M | 195.8 M | 353 M |
+| a later one | 75.1 M | 60.9 M | 357 M |
+| Fantomas: `keystroke` | 157.4 M | 157.2 M | no event, so the same |
+| the first `source-save` after an evaluation | 195 M | 204 M | 461 M |
+| a later one | 94.7 M | 94.8 M | 463 M |
+| the first `unrelated-save` after an evaluation | 207 M | 202 M | 465 M |
+| a later one | 106.2 M | 94.0 M | 468 M |
+
+A first round on Fantomas takes 17 M more in about half the runs, before and
+after alike; the figures are of the others. Where no mount is known every event
+costs the last column, which grows with the distinct files read and not with the
+projects that share them.
+
+Oracle:
+
+- `read_checks::tests::mounts` grades what evaluations and envs trust beside what
+  is confirmed, a DLL's bytes among it, with either mount quiet and with both. An
+  env is graded over every case; an evaluation over changes to quiet mounts, D3's
+  axiom being what it has of the others.
+- `semantic::silent_change_tests`: #2132's rows for an env that exists, each
+  project's evaluation and shown diagnostics, over an SDK or a DLL changed with
+  its stamps held (`held_still::hold_tree_still`), each against a server that
+  starts then; and that a known mount's are asked once, whoever shares them.
+- `read_checks::content_tests`' property, over a volume that is known and one that
+  is not, where an installed file's bytes change behind its stamp as any other's.
 
 
 ### Follow-up: a file's modification time is a read of its own
