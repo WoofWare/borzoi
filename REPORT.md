@@ -2,39 +2,27 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its third review.** Branch `claude/composed-sources-2124`, one commit, `78c04fd4f`, on `main` at `62ba4c1f5`.
-It changes tests alone, and no parser code. The filter branches sit on it, so please land it before them.
+**Ready for its fourth review.** Branch `claude/composed-sources-2124`, one commit, `ea9699ab8`, on `main` at `c914fea7d`.
+It changes tests and one document, and no parser code. The filter branches sit on it, so please land it before them.
 
-## The second review's three finds, all fixed
+## After the third review and the design review: less is graded
 
-| find | fix |
+What is inside a declaration is no longer looked at in code that F# rejects. The file for it, its tests, and the special rule for
+accepted lines are deleted.
+
+| asked for | done |
 |---|---|
-| Members were compared by how many there are | Each thing inside a declaration now has a kind, a start and what holds it, and is matched by kind and start: members, object members, types and bindings after `and` |
-| One construct that a normaliser doesn't model hid them all | All four come from the raw trees on both sides (new file `common/inside.rs`), so nothing is skipped, and the line `is not compared` is gone. The first point and this one are one change |
-| A declaration kept in another place failed the gate | It is in the exact manifest, and is no longer held to `main` |
+| Broken code: what we have at each of F#'s declarations | `loses Let@99, we have nothing`, `loses Let@99, we have Expr in module[0]`, or `moves Let@99 from …, we have Let in …`. Only `loses` is held to `main`, with a key that leaves our side out |
+| File headers, by name | `loses module M@0, we have nothing` in random edit 161. A header is matched by its keyword's place and its name. 75 random edits have such a line |
+| Valid code: two keys | `misread`, and `misread without an error` as well for a wrong tree or one that can't be compared. A wrong tree may become a rejection, and not the reverse |
+| Nothing accepted for valid code | An accepted key of a source that F# accepts fails the sweep |
+| The check that the lines are whole | For every random case, what we have at each of F#'s declarations is put together again from the lines, and must equal what our tree has |
+| The base script itself | Run once, over `c914fea7d`: it works. It also refreshes nine other grids' base files, which `main` has outgrown. I left those out, as they have nothing to do with this |
 
-**Your two cases are fixed tests.** In random edit 10598, F#'s `N` is reported lost although we keep `M`
-(`another_member_does_not_make_up_for_a_lost_one`). In case 2246, taking the object expression's member out of our tree
-is reported, beside the `[<A` that can't be normalised (`a_loss_shows_beside_what_no_normaliser_models`). A third test holds the
-rule about places.
+**I tried the whole-lines check** by making the lines drop a distinction, twice: always saying "nothing", and ignoring which
+module. The sweep fails at once, each time.
 
-**The two sides are checked against each other.** Where both accept a program and the trees are equal, the lists of what
-is inside must be equal too, or the sweep fails. Over 19,318 real sources with equal trees I found one shape where they
-aren't: a type extension on a tuple (`type (A * B) with …`), whose start the two sides give differently. None of the three
-sets has one, and one that came in would fail loudly.
-
-**The gate, read against the whole of "What recovery must match":**
-
-| what differs | what happens |
-|---|---|
-| Code F# accepts, and `main` reads right | a hard failure, and the accepted list is refused for it |
-| Code F# accepts, and `main` already misreads | a new kind of misreading fails, and may be accepted by name |
-| Code F# rejects: a loss, or a new wrong accept | fails unless it is in the accepted list, with its issue |
-| Code F# rejects: a declaration kept elsewhere | recorded in the manifest only |
-
-**One judgement to check, in the second row.** #2242's fix alone turns 106 of the table's programs from "accepted, with the
-wrong tree" into "rejected". `main` reads none of them right. I let such a line be accepted by name, and don't let it
-pass in silence.
+"The gates" in `docs/parser-recovery-oracle.md` has the sweeps, with the limits you gave.
 
 ## What it adds
 
@@ -44,7 +32,7 @@ it where the parser on `main` agrees.
 | set | sources | what is compared |
 |---|---|---|
 | `composed_pairs`: every declaration after every other | 25,245 programs: 17 first ones, 11 second ones, three ways to give attributes, nine ways to follow, five containers | verdicts, and trees of accepted files |
-| `composed_programs`: random nested programs | 6,000, a good third valid | the same, and the declarations kept and what is inside them, by kind and start |
+| `composed_programs`: random nested programs | 6,000, a good third valid | the same, and what we have at each module-level declaration and file header that F# keeps |
 | `random_edits_recovery`: random damage | 12,000 | the same |
 
 The three take about two minutes together. In their first form they found what the two reviews of 2124a had found: 89 and
@@ -67,12 +55,32 @@ Of the 25,245 programs, `main` rejects 4,217 that F# accepts, has another tree f
 | `cargo clippy -p borzoi-cst --lib -- -D warnings` | pass |
 | `cargo doc`, `-D warnings`, `borzoi-cst` and `borzoi-oracle-harness` | pass |
 | `cargo test -p borzoi-oracle-harness` (it wants a row for each new generator) | 290 pass |
-| `cargo test -p borzoi-cst --test all`, the case groups' check and the groups that use `common/recovery.rs` | 74 pass |
+| `cargo test -p borzoi-cst --test all`, the case groups' check and the groups that use `common/recovery.rs` | 73 pass |
 | `bash tools/ci/corpus-sweeps.sh recovery` | 6 pass, the three new ones among them |
 
-I didn't run the other tests: no code of theirs has changed. I didn't run `tools/cst-grid-base.sh` itself, which would
-regenerate every base file. I made these three the way it does, over `62ba4c1f5`'s parser, and its new lines are checked
-with `bash -n` alone. Nothing was run on macOS.
+I didn't run the other tests: no code of theirs has changed. Nothing was run on macOS.
+
+## `main` panics on two broken files, which want an issue
+
+Both are debug assertions, and both have a line that is only a backtick. The first is random edit 11767, and the manifest pins
+it. The second I reported on `claude/cloud-report/2124-order`.
+
+```text
+type T() =
+    `
+    member val V = 1
+```
+
+"bump_into stamped VAL_TOK onto the layout virtual BlockSep" (`decls_member.rs`). It is the same after `{ new I with`.
+
+```text
+type T with
+ [<
+`
+let
+```
+
+"Virtual::Let must be backed by a raw Token::Let" (`expr_atom.rs`).
 
 ## #2242, two members on one line
 
@@ -86,5 +94,5 @@ right after 2124h, as you asked.
 
 ## The order after this
 
-One at a time: 2124g, 2124e, 2124d, 2124f, 2124h, then #2242. 2124g and 2124d are running over these corrected sets now,
-and their searches will be repeated with the same comparison. Please hold them until their reports name this commit.
+One at a time: 2124g, 2124e, 2124d, 2124f, 2124h, then #2242. I'm running 2124g and 2124d over these sets
+now. Please hold them until their reports name this commit.
