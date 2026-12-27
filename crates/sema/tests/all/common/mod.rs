@@ -21,6 +21,7 @@ pub mod fold_matrix;
 pub mod fsharp_member_corpus;
 pub mod generator;
 pub mod head_corpus;
+pub mod infer_answers;
 pub mod measure_corpus;
 pub mod measure_fn_corpus;
 pub mod member_hiding_corpus;
@@ -3814,6 +3815,10 @@ pub struct NormalisedUse {
     pub value_kind: Option<String>,
     /// Whether FCS made the value rather than the author writing it.
     pub is_compiler_generated: bool,
+    /// The symbol's documentation comment ID (`FSharpSymbol.XmlDocSig`), which
+    /// for a method names the overload FCS chose. Empty or `None` for a symbol
+    /// with none.
+    pub xml_doc_sig: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -3854,6 +3859,8 @@ struct RawUse {
     is_compiler_generated: bool,
     #[serde(rename = "Value", default)]
     value: Option<RawValue>,
+    #[serde(rename = "XmlDocSig", default)]
+    xml_doc_sig: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -3926,6 +3933,7 @@ pub fn parse_fcs_uses(json: &str, source: &str) -> Vec<NormalisedUse> {
                 logical_name: u.logical_name,
                 value_kind: u.value.and_then(|v| v.kind),
                 is_compiler_generated: u.is_compiler_generated,
+                xml_doc_sig: u.xml_doc_sig,
             }
         })
         .collect()

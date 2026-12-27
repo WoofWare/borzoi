@@ -653,7 +653,8 @@ impl<'a> Gen<'a> {
             }
         };
         for (el, param) in args.elements.iter().zip(params) {
-            let expected = param.map_or(Expected::Unknown, Expected::Known);
+            let expected =
+                param.map_or(Expected::Unknown, |p| Expected::Known(p, KnownAt::Argument));
             let _ = self.walk_method_arg(scope, el, expected);
         }
         entry
@@ -681,7 +682,7 @@ impl<'a> Gen<'a> {
             .iter()
             .map(|el| {
                 let fresh = self.solver.table.fresh();
-                self.walk_method_arg(scope, el, Expected::Known(fresh))
+                self.walk_method_arg(scope, el, Expected::Fresh(fresh))
             })
             .collect();
         let tys = self.solver.tys;

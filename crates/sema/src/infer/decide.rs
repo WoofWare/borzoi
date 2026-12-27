@@ -26,7 +26,15 @@ pub(super) enum Expected {
     /// The expected type is this variable's, and the relation FCS takes
     /// against it is one inference models: equality first, undone when it
     /// fails ([`Gen::decide`]).
-    Known(TyVid),
+    Known(TyVid, KnownAt),
+    /// As [`Self::Known`], of a type FCS makes for this expression, so that
+    /// nothing has fixed it where the expression is met: a statement's, a
+    /// loop's body's, an element's of a tuple that is related at its end. It
+    /// is so whatever inference has missed before, where any other open
+    /// variable may be one FCS knows. Only the first expression checked
+    /// against it is given it as this: what that one fixed it to is
+    /// [`Self::Known`] to the next.
+    Fresh(TyVid),
     /// The expected type is this variable's, related by equality alone
     /// (`MustEqual`: a `let` pattern's type against its right-hand side), so
     /// no coercion can make the node's type another, and the node is recorded
@@ -38,6 +46,40 @@ pub(super) enum Expected {
     /// against it [taints](Gen::taint) what it touches, at the point FCS
     /// takes it.
     Unknown,
+}
+
+/// Where a [known](Expected::Known) type is passed on: every place there is.
+///
+/// A known type gives what is inside an expression types it would not have,
+/// and there the holes of typed code are open: the arguments of a call that
+/// FCS does not come to (#2139), a call whose overload FCS does not choose
+/// (#2230). So where FCS knows a type and inference passes on
+/// [`Expected::Unknown`], that costs answers and is not a wrong one, and a new
+/// place is a new variant here, with its own evidence. These are such places:
+///
+/// - the right-hand side of a `let` pattern that holds an annotation;
+/// - a `match` clause after one whose result is not typed;
+/// - the body of a lambda behind a parameter that is not modelled;
+/// - the branch of an `if` with no `else`, once the prefix has ended.
+///
+/// [`Expected::Fresh`] is not one: it says that nothing is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum KnownAt {
+    /// An argument, whose type the function, the method or the conversion says.
+    Argument,
+    /// The right-hand side of a binding of a name with an annotation.
+    Annotation,
+    /// An `else` branch, checked against the `if`'s type or the `then` branch's.
+    Else,
+    /// A later clause of a `match`, against the `match`'s type or the first's.
+    Clause,
+    /// The branch of an `if` with no `else`, where `unit` was taken for the
+    /// `if`'s type.
+    ElselessBranch,
+    /// A tuple's element or a lambda's body, whose type is part of one known.
+    Part,
+    /// A right-hand side that is only a name, against a type of its own.
+    BoundDirectly,
 }
 
 /// What becomes of a tuple's expected type when its elements' are split from
@@ -103,7 +145,7 @@ impl Expected {
     /// The expected type's variable, where it is known.
     pub(super) fn target(self) -> Option<TyVid> {
         match self {
-            Expected::Known(d) | Expected::Equal(d) => Some(d),
+            Expected::Known(d, _) | Expected::Fresh(d) | Expected::Equal(d) => Some(d),
             Expected::Synth | Expected::Unknown => None,
         }
     }
@@ -197,7 +239,7 @@ impl<'a> Gen<'a> {
     ) -> (Option<Decision>, Discharged) {
         let decision = match expected {
             Expected::Synth => None,
-            Expected::Known(d) => Some(self.decide(scope, actual, d)),
+            Expected::Known(d, _) | Expected::Fresh(d) => Some(self.decide(scope, actual, d)),
             Expected::Equal(d) => Some(self.decide_equal(scope, actual, d)),
             Expected::Unknown => {
                 self.taint(scope, self.solver.tys.var(actual));
@@ -320,10 +362,12 @@ impl<'a> Gen<'a> {
         expected: Expected,
         arity: usize,
     ) -> (Vec<Expected>, TupleSplit) {
+        let known = |d| Expected::Known(d, KnownAt::Part);
         let (d, wrap): (TyVid, fn(TyVid) -> Expected) = match expected {
             Expected::Synth => return (vec![expected; arity], TupleSplit::Split(Discharged(()))),
             Expected::Unknown => return (vec![expected; arity], TupleSplit::ByElements),
-            Expected::Known(d) => (d, Expected::Known),
+            Expected::Known(d, _) => (d, known),
+            Expected::Fresh(d) => (d, Expected::Fresh),
             Expected::Equal(d) => (d, Expected::Equal),
         };
         let tys = self.solver.tys;
@@ -355,16 +399,16 @@ impl<'a> Gen<'a> {
                     self.decide(scope, tv, d)
                 };
                 let split = TupleSplit::Split(Discharged(()));
-                match decision {
-                    Decision::Taken => (vars.into_iter().map(wrap).collect(), split),
-                    Decision::Declined | Decision::Failed => {
-                        (vec![Expected::Unknown; arity], split)
-                    }
+                // FCS splits a type it has just made whatever inference knows.
+                if decision == Decision::Taken || matches!(expected, Expected::Fresh(_)) {
+                    (vars.into_iter().map(wrap).collect(), split)
+                } else {
+                    (vec![Expected::Unknown; arity], split)
                 }
             }
             _ => {
                 let fresh = (0..arity)
-                    .map(|_| Expected::Known(self.solver.table.fresh()))
+                    .map(|_| Expected::Fresh(self.solver.table.fresh()))
                     .collect();
                 (fresh, TupleSplit::AtEnd)
             }
@@ -417,7 +461,7 @@ impl<'a> Gen<'a> {
                 };
                 return (split, Discharged(()));
             }
-            Expected::Known(k) => (k, false),
+            Expected::Known(k, _) | Expected::Fresh(k) => (k, false),
             Expected::Equal(k) => (k, true),
         };
         let resolved = self.solver.table.resolve(tys.var(k));
@@ -434,7 +478,7 @@ impl<'a> Gen<'a> {
                 FunctionSplit::Split {
                     domain,
                     result,
-                    rest: Expected::Known(result),
+                    rest: Expected::Known(result, KnownAt::Part),
                     fresh: false,
                 }
             }
@@ -451,9 +495,19 @@ impl<'a> Gen<'a> {
                     Decision::Taken => FunctionSplit::Split {
                         domain,
                         result,
-                        rest: Expected::Known(result),
+                        rest: Expected::Known(result, KnownAt::Part),
                         fresh: false,
                     },
+                    // FCS splits a type it has just made whatever inference
+                    // knows, into two more.
+                    Decision::Declined if matches!(expected, Expected::Fresh(_)) => {
+                        FunctionSplit::Split {
+                            domain,
+                            result,
+                            rest: Expected::Fresh(result),
+                            fresh: false,
+                        }
+                    }
                     // Not applied: FCS's parts are what it bound them to,
                     // which a declined decision has tainted.
                     Decision::Declined => FunctionSplit::Split {
@@ -504,7 +558,7 @@ impl<'a> Gen<'a> {
     pub(super) fn taint_expected(&mut self, scope: &mut Scope, expected: Expected) -> Discharged {
         let tys = self.solver.tys;
         match expected {
-            Expected::Known(d) => self.taint(scope, tys.var(d)),
+            Expected::Known(d, _) | Expected::Fresh(d) => self.taint(scope, tys.var(d)),
             Expected::Equal(d) => {
                 let resolved = self.solver.table.resolve(tys.var(d));
                 if !matches!(tys.kind(resolved), TyKind::Var(_)) {

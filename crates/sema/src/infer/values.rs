@@ -39,6 +39,7 @@ impl<'a> Gen<'a> {
         scope.poison.push(v);
         if !tys.is_named(self.facts.env.names(), ty, &OBJECT_PATH) {
             scope.bounded_flex.push(v);
+            self.solver.table.mark_var(v, VarMark::Bounded);
         }
         tys.var(v)
     }
