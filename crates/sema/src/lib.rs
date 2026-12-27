@@ -62,10 +62,10 @@ mod unify;
 pub use assembly_env::{
     AbbreviationVisibility, AssemblyEnv, AssemblyProjectionInput, EntityHandle, ExistenceInput,
     ExtensionMembers, IlTypeDefinition, MemberIndex, OpenFoldName, OpenFoldSpace, OpenFoldSurface,
-    OpenFoldTarget, StaticLookup, UnionCaseIndex, ValueSurface, fsharp_core_intrinsic_tycons,
+    OpenFoldTarget, SpikeLib, StaticLookup, UnionCaseIndex, ValueSurface, fsharp_core_intrinsic_tycons,
 };
 pub use binders::{BinderRole, PatternName, pattern_names};
-pub use def::{Def, DefId, DefKind, DefSpace, SemanticClass};
+pub use def::{Def, DefId, DefKind, DefSpace, SemanticClass, id_text};
 pub use diagnostics::{SemaDiagnostic, SemaDiagnosticKind};
 pub use fcs_range::FcsRange;
 pub use function_ty::FunctionTyGap;

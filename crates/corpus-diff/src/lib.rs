@@ -1665,7 +1665,7 @@ impl fmt::Display for ParseProjectUsesError {
 
 impl std::error::Error for ParseProjectUsesError {}
 
-fn path_key(path: &Path) -> PathBuf {
+pub fn path_key(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
@@ -4475,7 +4475,7 @@ fn grade_use(
 /// Whether committed answer `res` names the oracle's declaration: the
 /// in-project definition site (`Ok`) or the assembly identity (`Err`). An
 /// answer of the other kind never agrees.
-fn served_answer_agrees(
+pub fn served_answer_agrees(
     loaded: &LoadedProject,
     file_idx: usize,
     res: Resolution,
@@ -4612,7 +4612,7 @@ fn oracle_shape(file_uses: &FileUses) -> OracleShape {
     }
 }
 
-fn assembly_decl(use_: &ProjectUse) -> Option<AssemblyDecl> {
+pub fn assembly_decl(use_: &ProjectUse) -> Option<AssemblyDecl> {
     match (&use_.assembly, &use_.full_name) {
         (Some(assembly), Some(full_name)) => Some(AssemblyDecl {
             assembly: assembly.clone(),

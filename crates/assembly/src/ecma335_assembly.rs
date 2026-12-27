@@ -758,6 +758,21 @@ impl Ecma335Assembly {
         Ok(found)
     }
 
+    /// For the name-environment spike: the assembly's own attributes, by
+    /// namespace and name, each with its first argument where that is a string.
+    pub fn spike_assembly_attributes(&self) -> Vec<(String, String, Option<String>)> {
+        let widths = EnumWidths::new();
+        let one = |raw| {
+            let owning = self.image.attribute_owning_type(raw).ok()?;
+            let arg = self.image.decode_attribute(raw, &widths).ok().and_then(|d| match d.fixed_args.first() {
+                Some(FixedArg::String(s)) => s.clone(),
+                _ => None,
+            });
+            Some((owning.namespace.to_string(), owning.name.to_string(), arg))
+        };
+        self.image.assembly_attributes.iter().filter_map(one).collect()
+    }
+
     /// How the host pickle's entities join to this image's `TypeDef` rows (the
     /// `pickle_join` module): `None` when the image has no decodable host
     /// pickle. Test-support only — the census the projection-skip sweep reports.

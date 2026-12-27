@@ -10164,3 +10164,126 @@ mod tests {
         }
     }
 }
+
+/// What an F# signature says of one type or module, for the name-environment
+/// spike: what the projection leaves out, or takes from the IL instead.
+#[derive(Debug, Clone)]
+pub struct SpikeFact {
+    /// The namespace, the enclosing modules and types, and the entity itself,
+    /// by compiled name without arity.
+    pub path: Vec<String>,
+    pub arity: usize,
+    pub is_module: bool,
+    pub auto_open: bool,
+    pub require_qualified_access: bool,
+    /// The signature hides what it is (`TNoRepr`).
+    pub hidden: bool,
+    /// A union's cases, the private ones too, with whether each is public.
+    pub cases: Vec<(String, bool)>,
+    /// How many of `path` are namespaces.
+    pub namespaces: usize,
+    pub is_namespace: bool,
+    pub public: bool,
+    /// Its place in the signature.
+    pub place: usize,
+    pub abbreviation: bool,
+    /// A module's static extension members, a property by its own name, each
+    /// with the name of the type that it extends.
+    pub static_extensions: Vec<(String, Option<String>)>,
+    /// A module's active patterns, by the value's name, with how many
+    /// arguments each takes before the one it matches.
+    pub active_patterns: Vec<(String, usize)>,
+}
+
+/// Every type and module of the signature, in its order.
+pub fn spike_facts(pickled: &PickledCcu) -> Result<Vec<SpikeFact>, ImportError> {
+    let mut out = Vec::new();
+    walk_entity_tree(
+        pickled,
+        pickled.root_entity,
+        true,
+        &[],
+        &[],
+        &mut Vec::new(),
+        &mut |_, e, is_root, namespace, chain| {
+            if is_root {
+                return Ok(());
+            }
+            let is_module = e.flags & ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE != 0;
+            let is_namespace = is_module && matches!(e.module_type.is_type, IsType::Namespace);
+            let cases = match &e.repr {
+                PickledTyconRepr::Union(c) | PickledTyconRepr::UnionWithStaticFields { cases: c, .. } => {
+                    c.iter().map(|c| (c.ident.name.clone(), c.access.is_empty())).collect()
+                }
+                _ => Vec::new(),
+            };
+            let place = out.len();
+            out.push(SpikeFact {
+                path: namespace.iter().chain(chain).cloned().chain([clr_name(e)]).collect(),
+                arity: e.typars.len(),
+                is_module,
+                auto_open: has_auto_open_attribute(pickled, &e.attribs),
+                require_qualified_access: has_pickled_attribute(
+                    pickled,
+                    &e.attribs,
+                    &["Microsoft", "FSharp", "Core", "RequireQualifiedAccessAttribute"],
+                ),
+                hidden: !is_module
+                    && matches!(e.repr, PickledTyconRepr::NoRepr)
+                    && e.type_abbrev.is_none()
+                    && matches!(e.exn_repr, PickledExnRepr::None),
+                cases,
+                namespaces: namespace.len(),
+                is_namespace,
+                public: e.access.is_empty(),
+                place,
+                abbreviation: e.type_abbrev.is_some(),
+                active_patterns: {
+                    let mut out = Vec::new();
+                    for &v in e.module_type.vals.iter().filter(|_| is_module) {
+                        let v = pickled.tables.vals.get(v)?;
+                        if !v.logical_name.starts_with('|') {
+                            continue;
+                        }
+                        let (mut arrows, mut ty) = (0usize, &v.ty);
+                        loop {
+                            ty = match ty {
+                                PickledType::Forall { body, .. } => body,
+                                PickledType::Fun { range, .. } => {
+                                    arrows += 1;
+                                    range
+                                }
+                                _ => break,
+                            };
+                        }
+                        out.push((v.logical_name.clone(), arrows.saturating_sub(1)));
+                    }
+                    out
+                },
+                static_extensions: {
+                    let mut out = Vec::new();
+                    for &v in e.module_type.vals.iter().filter(|_| is_module) {
+                        let v = pickled.tables.vals.get(v)?;
+                        let Some(member) = &v.member_info else { continue };
+                        if v.flags & VAL_FLAGS_IS_EXTENSION_MEMBER == 0 || member.flags.is_instance {
+                            continue;
+                        }
+                        let of = match &member.apparent_parent {
+                            PickledTcRef::Local(stamp) => Some(clr_name(pickled.tables.tycons.get(*stamp)?)),
+                            PickledTcRef::NonLocal(i) => match decode_nonlocal_named(pickled, *i, Vec::new())? {
+                                AbbreviationTarget::Named { path, .. } => path.last().map(|n| n.split('`').next().unwrap_or(n).to_owned()),
+                                _ => None,
+                            },
+                        };
+                        let n = &v.logical_name;
+                        let n = n.strip_prefix("get_").or(n.strip_prefix("set_")).unwrap_or(n);
+                        out.push((n.to_owned(), of));
+                    }
+                    out
+                },
+            });
+            Ok(())
+        },
+    )?;
+    Ok(out)
+}

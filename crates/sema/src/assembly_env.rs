@@ -991,6 +991,10 @@ pub struct AssemblyEnv {
     /// distinguishes same-named views. An entity's [`EntityNode::assembly`]
     /// indexes this.
     assemblies: Vec<Option<PathBuf>>,
+    /// What the name-environment spike asks of each reference.
+    spike_libs: Vec<SpikeLib>,
+    /// The namespaces of [`Self::mark_namespace_dropped_type`].
+    spike_dropped: Vec<Vec<String>>,
     /// Manifest identity per [`AssemblyId`], parallel to [`Self::assemblies`] —
     /// one entry per *loaded* DLL, **including one whose types were all dropped**
     /// (a rootless assembly contributes no [`Self::top_level_types`], so counting
@@ -1313,6 +1317,16 @@ pub fn fsharp_core_intrinsic_tycons() -> &'static HashSet<String> {
 type MeasureHeadCache =
     std::sync::Arc<std::sync::RwLock<HashMap<(EntityHandle, NamedTypeHead), bool>>>;
 
+/// One reference, for the name-environment spike.
+#[derive(Debug, Clone)]
+pub struct SpikeLib {
+    pub path: PathBuf,
+    pub name: Option<String>,
+    pub auto_opens: Vec<String>,
+    /// [`AbbreviationVisibility::Unknowable`].
+    pub unread: bool,
+}
+
 /// One referenced assembly as
 /// [`AssemblyEnv::from_assemblies_with_projection_knowability`] takes it.
 pub struct AssemblyProjectionInput {
@@ -1612,6 +1626,13 @@ impl AssemblyEnv {
         }
     }
 
+    pub fn spike_libs(&self) -> &[SpikeLib] {
+        &self.spike_libs
+    }
+    pub fn spike_dropped_namespaces(&self) -> Vec<Vec<String>> {
+        self.spike_dropped.clone()
+    }
+
     /// How many names and paths this env's table holds beyond its seed (the
     /// namespaces and type names its indexes are keyed by). The table only
     /// grows, by each distinct name and path the walks against this env meet,
@@ -1763,6 +1784,15 @@ impl AssemblyEnv {
             let id = AssemblyId(
                 u32::try_from(env.assemblies.len()).expect("more than u32::MAX assemblies"),
             );
+            env.spike_libs.push(SpikeLib {
+                path: path.clone(),
+                name: manifest_identity
+                    .as_ref()
+                    .or_else(|| roots.first().map(|r| &r.assembly))
+                    .map(|i| i.name.clone()),
+                auto_opens: raw_auto_opens.clone(),
+                unread: visibility == AbbreviationVisibility::Unknowable,
+            });
             env.assemblies.push(Some(path));
             if let Some(dialect) = doc_id_dialect {
                 env.assembly_doc_id_dialects.insert(id, dialect);
@@ -5484,6 +5514,7 @@ impl AssemblyEnv {
     /// (the LSP), which observes the drop. `namespace` is the dropped type's
     /// enclosing namespace (empty for a root-namespace type).
     pub fn mark_namespace_dropped_type(&mut self, namespace: Vec<String>) {
+        self.spike_dropped.push(namespace.clone());
         for len in 0..=namespace.len() {
             self.dropped_type_namespace_prefixes
                 .insert(&self.names, &namespace[..len]);

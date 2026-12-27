@@ -7592,9 +7592,15 @@ let private checkedProjectRecords
     (projectUse: FSharpSymbolUse -> 'U)
     (paths: string[])
     (inputsMayChange: bool)
+    (inspect: FSharpProjectOptions -> FSharpCheckProjectResults -> unit)
     =
     let results, release = checkProjectNow checker projOpts userOpName inputsMayChange
     try
+        // The stamp `checkProjectNowWith` gave the options it checked.
+        let checkedOpts =
+            { withFullReferencePaths projOpts with
+                Stamp = Some(System.Threading.Interlocked.Read(&projectCheckRequests)) }
+        inspect checkedOpts results
         projectCheckRecords projectUse results paths
     finally
         release ()
@@ -7639,7 +7645,7 @@ let private checkedProjectRecords
 /// `System.IO.FileSystem`, and the differential recorded a divergence for a
 /// resolution both sides had right. A caller whose refs merely *supplement* the
 /// SDK's (the fixture harnesses) must leave it off.
-let private usesProjectFiles
+let private usesProjectFilesThen
     (checker: FSharpChecker)
     (paths: string[])
     (refArgs: string[])
@@ -7647,6 +7653,7 @@ let private usesProjectFiles
     (defineArgs: string[])
     (langVersionArgs: string[])
     (inputsMayChange: bool)
+    (inspect: FSharpProjectOptions -> FSharpCheckProjectResults -> unit)
     =
     // Script resolution supplies the SDK's references and nothing else, so it
     // reads no source: a script's directives (`#r`, `#load`, `#I`) are read
@@ -7697,7 +7704,10 @@ let private usesProjectFiles
             OtherOptions = otherOptions
             UseScriptResolutionRules = false }
 
-    checkedProjectRecords checker projOpts "fcs-dump-uses-project" projectSymbolUse paths inputsMayChange
+    checkedProjectRecords checker projOpts "fcs-dump-uses-project" projectSymbolUse paths inputsMayChange inspect
+
+let private usesProjectFiles checker paths refArgs exclusiveRefs defineArgs langVersionArgs inputsMayChange =
+    usesProjectFilesThen checker paths refArgs exclusiveRefs defineArgs langVersionArgs inputsMayChange (fun _ _ -> ())
 
 let private dumpUsesProject () =
     let paths =
@@ -7789,6 +7799,214 @@ let private usesProjectBatch () =
         System.Threading.Thread(
             (fun () ->
                 try usesProjectBatchCore ()
+                with ex -> captured <- Some ex),
+            512 * 1024 * 1024)
+    worker.Start()
+    worker.Join()
+    match captured with
+    | Some ex -> raise ex
+    | None -> ()
+
+// ---------------------------------------------------------------------------
+// `name-env-batch` (the name-environment spike): F#'s own name tables.
+//
+// The request is `uses-project-batch`'s, plus `sample` (how many captured name
+// resolutions of each file to print the environment of, evenly spaced; 0 for
+// none) and `names` (print only the keys whose bare name is one of these;
+// absent for all). The response is `uses-project-batch`'s `Files` and
+// `Diagnostics`, plus:
+//   Imports: every referenced assembly in the order F# imported it;
+//   Strings: a pool; Envs: one per sampled resolution, whose tables are rows
+//   of indexes into the pool, `[key; item; ...]`, newest first.
+//
+// It reads FCS's internals by reflection, and fails loudly where one has moved.
+// ---------------------------------------------------------------------------
+
+type private NameEnvRequest =
+    { Project: ProjectRequest
+      Sample: int
+      /// `--targetprofile`, which decides the primary assembly and so the
+      /// order of import.
+      Profile: string
+      Names: Set<string> option }
+
+let private nameEnvRequest (line: string) : NameEnvRequest =
+    readRequest
+        [ "paths"; "refs"; "defines"; "langversion"; "exclusiveRefs"; "inputsMayChange"; "sample"; "names"; "profile" ]
+        line
+        (fun fields ->
+            { Project =
+                { Paths = pathsField fields
+                  Refs = refsField fields
+                  Defines = definesField fields
+                  LangVersion = langVersionField fields
+                  ExclusiveRefs = boolField fields "exclusiveRefs"
+                  InputsMayChange = boolField fields "inputsMayChange" }
+              Sample =
+                match Map.tryFind "sample" fields with
+                | Some v -> v.GetInt32()
+                | None -> 0
+              Profile = requiredString fields "profile"
+              Names =
+                match Map.tryFind "names" fields with
+                | Some _ -> Some(Set.ofArray (stringsField fields "names"))
+                | None -> None })
+
+let private anyMember =
+    BindingFlags.Instance ||| BindingFlags.Static ||| BindingFlags.Public ||| BindingFlags.NonPublic
+
+/// A property or field, wherever in the type's bases it stands.
+let private peek (o: obj) (name: string) : objnull =
+    let rec go (t: System.Type) =
+        match t.GetProperty(name, anyMember) with
+        | null ->
+            match t.GetField(name, anyMember) with
+            | null ->
+                match t.BaseType with
+                | null -> failwithf "name-env: no member %s on %s" name (o.GetType().FullName)
+                | b -> go b
+            | f -> f.GetValue o
+        | p -> p.GetValue o
+    go (o.GetType())
+
+let private peek1 o name = nonNullObj (peek o name)
+let private items (o: obj) : seq<obj> =
+    (o :?> System.Collections.IEnumerable) |> Seq.cast<obj>
+
+let private envRange (o: obj) =
+    let r = o :?> range
+    sprintf "@%s:%d:%d" r.FileName r.StartLine r.StartColumn
+
+/// A type, module or namespace: where it is declared, for one of this project;
+/// its assembly and its path of logical names, for one that is imported.
+let private envEntity (e: obj) : string =
+    match peek e "nlr" with
+    | null -> envRange (peek1 (peek1 e "Deref") "Range")
+    | n ->
+        let path = peek1 n "Path" :?> string[]
+        sprintf "%s|%s" (string (peek1 (peek1 n "Ccu") "AssemblyName")) (String.concat "/" path)
+
+let private envVal (v: obj) : string =
+    let d = peek1 v "Deref"
+    match peek v "nlr" with
+    | null -> envRange (peek1 d "Range")
+    | n -> sprintf "%s/%s" (envEntity (peek1 n "EnclosingEntity")) (string (peek1 d "LogicalName"))
+
+let private envItem (i: obj) : string =
+    match i.GetType().Name with
+    | "Value" -> "val " + envVal (peek1 i "Item")
+    | "UnionCase" -> "case " + envEntity (peek1 (peek1 (peek1 i "Item1") "UnionCaseRef") "TyconRef")
+    | "ExnCase" -> "exn " + envEntity (peek1 i "Item")
+    | "ActivePatternCase" -> "ap " + envVal (peek1 (peek1 i "Item") "ActivePatternVal")
+    | "ActivePatternResult" -> "apresult"
+    | "UnqualifiedType" -> "types " + (items (peek1 i "Item") |> Seq.map envEntity |> String.concat ",")
+    | other -> "member " + other
+
+let private nameEnvTables (intern: string -> int) (names: Set<string> option) (nenv: obj) =
+    let table (name: string) (render: obj -> seq<string>) : int[][] =
+        let t = peek1 nenv name
+        let t =
+            match t with
+            | :? System.Collections.IEnumerable -> t
+            | _ -> peek1 t "contents"
+        [| for kv in items t do
+               let bare, key =
+                   match peek1 kv "Key" with
+                   | :? string as s -> s, s
+                   | k ->
+                       let nm = string (peek1 k "Item1")
+                       nm, sprintf "%s`%O" nm (peek k "Item2")
+               if (match names with None -> true | Some ns -> ns.Contains bare) then
+                   yield [| yield intern key
+                            for item in render (peek1 kv "Value") do
+                                yield intern item |] |]
+    let one f (o: obj) = Seq.singleton (f o)
+    let many f (o: obj) = items o |> Seq.map f
+    {| Unqualified = table "eUnqualifiedItems" (one envItem)
+       Pattern = table "ePatItems" (one envItem)
+       Modules = table "eModulesAndNamespaces" (many envEntity)
+       RootModules = table "eFullyQualifiedModulesAndNamespaces" (many envEntity)
+       Types = table "eTyconsByAccessNames" (many envEntity)
+       TypesByArity = table "eTyconsByDemangledNameAndArity" (one envEntity)
+       RootTypes = table "eFullyQualifiedTyconsByAccessNames" (many envEntity)
+       Labels = table "eFieldLabels" (many (fun f -> envEntity (peek1 f "TyconRef"))) |}
+
+let private nameEnvBatchCore () =
+    let checker = projectChecker ()
+    let compact = buildOptionsCompact ()
+    let respond (line: string) : string =
+        try
+            let request = nameEnvRequest line
+            let paths = request.Project.Paths |> Array.map Path.GetFullPath
+            let defineArgs = request.Project.Defines |> Array.map (fun d -> "--define:" + d)
+            let mutable kept: objnull = null
+            let payload =
+                usesProjectFilesThen
+                    checker
+                    paths
+                    // `Profile` may be `netcore,Name`: the assembly's name,
+                    // which says whose internals it sees.
+                    (match request.Profile.Split(',') with
+                     | [| _; name |] -> Array.append (requestRefArgs request.Project.Refs) [| "-o:" + name + ".dll" |]
+                     | _ -> requestRefArgs request.Project.Refs)
+                    request.Project.ExclusiveRefs
+                    defineArgs
+                    (Array.append
+                        [| "--targetprofile:" + request.Profile.Split(',').[0] |]
+                        (pinnedLangVersionArgs request.Project.LangVersion))
+                    request.Project.InputsMayChange
+                    (fun opts results ->
+                        let pool = System.Collections.Generic.Dictionary<string, int>()
+                        let strings = ResizeArray<string>()
+                        let intern (s: string) =
+                            match pool.TryGetValue s with
+                            | true, i -> i
+                            | false, _ ->
+                                let i = strings.Count
+                                pool[s] <- i
+                                strings.Add s
+                                i
+                        let envs =
+                            [| if request.Sample > 0 then
+                                   for path in paths do
+                                       let _, file =
+                                           checker.GetBackgroundCheckResultsForFileInProject(path, opts)
+                                           |> Async.RunSynchronously
+                                       let details = peek1 (peek1 file "details") "Value"
+                                       let scope = peek1 details "Item1"
+                                       let captured =
+                                           items (peek1 (peek1 scope "ScopeResolutions") "CapturedNameResolutions")
+                                           |> Seq.filter (fun c ->
+                                               (peek1 c "Range" :?> range).FileName = path
+                                               && (peek1 c "ItemOccurrence").ToString() <> "Binding"
+                                               && (peek1 c "Item").GetType().Name <> "TypeVar")
+                                           |> Seq.toArray
+                                       let n = captured.Length
+                                       let take = min request.Sample n
+                                       for k in 0 .. take - 1 do
+                                           let c = captured[(k * n + n / 2) / take]
+                                           let r = peek1 c "Range" :?> range
+                                           yield
+                                               {| File = path
+                                                  Range = r
+                                                  Occurrence = (peek1 c "ItemOccurrence").ToString()
+                                                  Tables = nameEnvTables intern request.Names (peek1 c "NameResolutionEnv") |} |]
+                        let imports =
+                            [| for a in results.ProjectContext.GetReferencedAssemblies() do
+                                   {| Name = a.SimpleName
+                                      File = Option.toObj a.FileName |} |]
+                        kept <- box {| Imports = imports; Envs = envs; Strings = strings.ToArray() |})
+            JsonSerializer.Serialize({| Project = payload; Env = kept |}, compact)
+        with ex ->
+            JsonSerializer.Serialize({| BatchError = ex.ToString() |}, compact)
+    answerEachLine respond
+
+let private nameEnvBatch () =
+    let mutable captured: exn option = None
+    let worker =
+        System.Threading.Thread(
+            (fun () ->
+                try nameEnvBatchCore ()
                 with ex -> captured <- Some ex),
             512 * 1024 * 1024)
     worker.Start()
@@ -11097,7 +11315,7 @@ let private xmlDocProjectFiles
                         switches
                 Array.concat [ switches; refArgs; defineArgs; langVersionArgs ]
             UseScriptResolutionRules = false }
-    checkedProjectRecords checker projOpts "fcs-dump-xmldoc" projectXmlDocUse paths inputsMayChange
+    checkedProjectRecords checker projOpts "fcs-dump-xmldoc" projectXmlDocUse paths inputsMayChange (fun _ _ -> ())
 
 /// Resident source-XML-doc oracle. One JSON request per stdin line —
 /// `{ "paths": [<abs .fs/.fsi>…], "defines": [<sym>…], "langversion": <token|null>,
@@ -11425,6 +11643,9 @@ let private run (argv: string[]) : int =
         0
     | [| "uses-project-batch" |] ->
         usesProjectBatch ()
+        0
+    | [| "name-env-batch" |] ->
+        nameEnvBatch ()
         0
     | [| "uses-project-graph-batch" |] ->
         usesProjectGraphBatch ()

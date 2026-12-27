@@ -298,6 +298,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "borzoi-name-env"
+version = "0.0.0"
+dependencies = [
+ "borzoi",
+ "borzoi-assembly",
+ "borzoi-corpus-diff",
+ "borzoi-cst",
+ "borzoi-oracle-harness",
+ "borzoi-sema",
+ "borzoi-verdict",
+ "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "borzoi-nuget"
 version = "0.1.0"
 dependencies = [

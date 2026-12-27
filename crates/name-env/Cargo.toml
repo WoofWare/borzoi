@@ -1,0 +1,21 @@
+[package]
+name = "borzoi-name-env"
+version = "0.0.0"
+edition = "2024"
+license.workspace = true
+publish = false
+
+# A spike (claude/name-environment-spike): F#'s name environment, replayed,
+# and measured beside today's resolver. Never merged.
+[dependencies]
+borzoi.workspace = true
+borzoi-assembly.workspace = true
+borzoi-corpus-diff = { path = "../corpus-diff" }
+borzoi-cst = { workspace = true, features = ["unstable-union"] }
+borzoi-oracle-harness.workspace = true
+borzoi-sema = { workspace = true, features = ["test-support"] }
+borzoi-verdict.workspace = true
+
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true

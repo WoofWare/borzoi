@@ -56,7 +56,9 @@ pub use existence::{
     PickledEntityKind, PickledEntityRow,
 };
 pub use fsharp_pickle::{CcuRef, PickledCcu, PickledHeader, PickledNleRef, unpickle_signature};
-pub use fsharp_pickle_merge::{ModuleMemberTarget, ModuleMemberVal, collect_module_member_targets};
+pub use fsharp_pickle_merge::{
+    ModuleMemberTarget, ModuleMemberVal, SpikeFact, collect_module_member_targets, spike_facts,
+};
 pub use model::{
     AbbreviationTarget, Access, AccessorSlot, ArgGroup, ArgGroups, AssemblyIdentity,
     AssemblyProjectionSkips, Augmentation, CaseFields, CompilerFeatureRequired, CompilerMessage,

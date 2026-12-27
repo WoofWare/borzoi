@@ -524,7 +524,7 @@ impl Def {
 /// function handed a name that is already canonical must use it as it is, and
 /// the type keeps it from normalising twice. A binder's spelling goes
 /// through [`Def`]'s constructors, the one other entry point.
-pub(crate) fn id_text(tok: &SyntaxToken) -> Cow<'_, str> {
+pub fn id_text(tok: &SyntaxToken) -> Cow<'_, str> {
     if is_prefix_operator(tok) {
         prefix_op_name(tok.text())
     } else {
