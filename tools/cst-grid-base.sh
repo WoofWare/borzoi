@@ -38,6 +38,7 @@ mkdir "$scratch/out"
     parser_diff_record_field_grid:: \
     parser_diff_brace_field_equals_grid:: parser_diff_operator_field_grid:: \
     parser_diff_glued_brack_pat_grid::glued_brack_pattern_recovery \
+    parser_diff_glued_ident_suffix_grid::glued_suffixes_keep_the_declarations_around_them \
     >"$scratch/run.log" 2>&1) || true
 
 for checked_in in "$manifests"/*.base.txt; do
