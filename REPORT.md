@@ -313,8 +313,14 @@ On the tests of the ordinary suite. The numbers are failures in each test that c
 | An `else` met as if nothing had fixed its type | caught by 2 tests, 6 and 290 |
 | A later clause met as if nothing had fixed its type | caught by 1 test, 40 |
 
-The one that is not caught cannot be: nothing inside a tuple met with a type that isn't a
-tuple is recorded, so what its elements are checked against doesn't show.
+**Correction.** This report first said that the one not caught can't be. That is wrong. A tuple
+of another length has its elements checked, each against a new type, and we publish what is
+inside them. With `take (x: int * int)`, after `let k = [ 1 ]`:
+
+    take (A ("s".Length), 1, "s")
+
+F# has this `Length`, and so do we. The mutation would lose it. The code is right, and the grid
+has no such cell. I haven't added one, so as not to move the commit under review.
 
 Four more survived at first: a clause after an untyped one, a new type split into an unknown
 result, an overloaded call's argument, and a later clause met as if nothing had fixed its
@@ -352,6 +358,19 @@ Those marked (1) ran on `05154eaf`, which differs from the pushed commit in a fe
 - `project-corpus-gate.sh`. I ran no `codex` review, as the brief asks.
 
 ## Still wrong, on `main` too
+
+- **A function applied to too many arguments**, which I found after pushing this. With
+  `take (x: int * int) = 1`:
+
+      let f (c: bool) = take (if c then ("s", 1, "s") else (A ("s".Length), 1, "s")) 1
+
+  We publish `Length`, and F# doesn't have it. F# finds that `take ...` is not a function,
+  drops the application, and checks each argument against a type of its own
+  (`RecordNameAndTypeResolutionsDelayed`). So the first branch fixes the type, and `A` meets
+  `string`. We check the argument against `take`'s parameter. FCS rejects every such program.
+  In the 74 sets it makes 9 wrong members, in the grid of 2084a, all of them on `main` too.
+  Two simpler ones that `main` gets wrong, `take (if c then "s" else A ("s".Length)) 1` among
+  them, are silent here.
 
 - What waits for 2081b and 2084a, above.
 - `let f p : obj = A (mono p)`, valid, gets `'a -> obj` for `bool -> obj`. 2084a closes this.
