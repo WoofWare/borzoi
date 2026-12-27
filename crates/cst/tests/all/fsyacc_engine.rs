@@ -43,8 +43,7 @@ use borzoi_cst::parser::fsyacc::engine::{self, End, Run};
 use borzoi_cst::parser::fsyacc::tables::IMPLEMENTATION_FILE_START_STATE;
 
 use crate::common::FcsPlace;
-use crate::common::is_fcs_script_path;
-use crate::parser_corpus_diff::BatchMeta;
+use crate::parser_corpus_diff::{FcsVerdict, fcs_verdict};
 
 /// The engine's run over the file at `path`: over the tags of the terminals
 /// FCS's lex filter returns for it, which is all it reads, so the file need
@@ -108,33 +107,18 @@ fn show(place: &FcsPlace) -> String {
 }
 
 /// Grade the engine's run over the file at `path` against `fcs_json`, F#'s
-/// `ast-batch` record for it. The record is checked first, as
-/// `parser_corpus_diff`'s `classify` checks it: it must be for this path
-/// and this kind of file, and carry either its own error or a parse status.
+/// `ast-batch` record for it. The record is checked first
+/// (`parser_corpus_diff::fcs_verdict`, as `classify` checks it): it must be
+/// for this path and this kind of file, and carry either its own error or a
+/// parse status.
 pub fn grade(path: &Path, fcs_json: &str) -> Graded {
     grade_within(path, fcs_json, engine::STEP_LIMIT)
 }
 
 /// [`grade`] with the engine run for at most `step_limit` steps.
 fn grade_within(path: &Path, fcs_json: &str, step_limit: usize) -> Graded {
-    let Ok(meta) = serde_json::from_str::<BatchMeta>(fcs_json) else {
-        return Graded::NoFcsVerdict("fcs-record-malformed");
-    };
-    assert_eq!(
-        Path::new(&meta.path),
-        path,
-        "fcs-dump ast-batch response path did not match request"
-    );
-    if meta.error.is_some() {
-        return Graded::NoFcsVerdict("fcs-error");
-    }
-    assert_eq!(
-        meta.is_script,
-        Some(is_fcs_script_path(path)),
-        "fcs-dump ast-batch script classification did not match request"
-    );
-    if meta.parse_had_errors.is_none() {
-        return Graded::NoFcsVerdict("fcs-missing-parse-status");
+    if let FcsVerdict::None(why) = fcs_verdict(path, fcs_json) {
+        return Graded::NoFcsVerdict(why);
     }
     let terminals =
         crate::common::fcs_terminal_places_at(path, &LanguageVersion::DEFAULT.to_string());
