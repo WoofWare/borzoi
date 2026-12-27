@@ -809,8 +809,10 @@ impl<D: Probe> ReadChecks<D> {
     /// them ([`DiskCache::event`]), and every witness that holds anything of
     /// one: the next check of each such read asks its query again. On a known
     /// mount the stamps show every change, so what a witness holds of it needs
-    /// no event. What the event names is hinted under the one returned
-    /// ([`Self::hint`]).
+    /// no event. The checker's hostfxr asker answers from no server started
+    /// before the event for a library on a mount that is not known, and what it
+    /// answered in this generation serves nothing more. What the event names is
+    /// hinted under the one returned ([`Self::hint`]).
     pub fn event(&self, mounts: &Mounts) -> Event {
         let count = self.hints.get() + 1;
         self.hints.set(count);
@@ -829,6 +831,12 @@ impl<D: Probe> ReadChecks<D> {
             }
         }
         self.files.event(mounts);
+        if let Some(asker) = &self.hostfxr {
+            asker.event(|library, dev| {
+                mounts.is_known(self.files.disk(), library, dev, || self.count_stat())
+            });
+        }
+        *self.hostfxr_answers.borrow_mut() = None;
         Event {
             checker: self.id,
             count,

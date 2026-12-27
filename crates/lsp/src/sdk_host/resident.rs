@@ -13,7 +13,7 @@
 //! but given only what is left of the ask's budget, or, where nothing is
 //! left, an `Err`. It returns a server's answer only where:
 //! - the server is the one live server (a single slot), spawned for
-//!   `library` after a reading of `library`'s stamp (`LibraryStamp`: its
+//!   `library` after a reading of `library`'s stamp ([`Stamp`]: its
 //!   device, inode, size, mtime and ctime, read through its links) equal to
 //!   the reading taken when this ask began; and
 //! - the server answered this request with an answer, which the server
@@ -47,7 +47,19 @@
 //! taken before its server was spawned, before the server loaded it, and
 //! put back with the same stamp before a later ask, which the server serves
 //! from what it loaded until the stamp next moves (#1461); and a rewrite
-//! that moves none of the stamp's fields.
+//! that moves none of the stamp's fields, until a watch event.
+//!
+//! ## Watch events
+//!
+//! After a watch event ([`ResidentHostfxr::event`]) no answer comes from a
+//! server spawned before it for a library on a mount that is not known
+//! ([`crate::vfs::Disk::mount_is_known`]), whose stamp may not show a change:
+//! the event drops that server. It spawns none, and drops none for a library
+//! on a known mount.
+//!
+//! No server is still starting when an event comes: an ask has the
+//! accelerator to itself (`&mut self`) until its server has answered or is
+//! dropped, so the slot holds, between asks, none or one that has answered.
 //!
 //! The server's own bounds rest on no signal state of this process: it puts
 //! `SIGALRM` and `SIGCHLD` at their default dispositions, and unblocks
@@ -68,6 +80,7 @@ use super::{
     CALL_BOUND, HostfxrAnswer, HostfxrPath, Reply, SERVE_SUBCOMMAND, Served, ask_on_unix,
     encode_request, parse_response,
 };
+use crate::vfs::Stamp;
 
 /// The budget of each ask, the server's response and the fresh helper's it
 /// falls back to together (the module docs): longer than the interval of the
@@ -79,38 +92,19 @@ pub const SERVER_ASK: Duration = Duration::from_secs(10);
 const _: () = assert!(SERVER_ASK.as_millis() > CALL_BOUND.as_millis());
 const _: () = assert!(SERVER_ASK.as_millis() <= borzoi_spawn::MOST_DEADLINE.as_millis());
 
-/// The identity and stamp of a library file, read through its links.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct LibraryStamp {
-    dev: u64,
-    ino: u64,
-    size: u64,
-    mtime: (i64, i64),
-    ctime: (i64, i64),
-}
-
-impl LibraryStamp {
-    /// `library`'s stamp now; or `None` where it cannot be read.
-    fn read(library: &HostfxrPath) -> Option<LibraryStamp> {
-        use std::os::unix::fs::MetadataExt;
-        let metadata = crate::observed::Unobserved::SdkHost
-            .metadata(Path::new(library.as_os_str()))
-            .ok()?;
-        Some(LibraryStamp {
-            dev: metadata.dev(),
-            ino: metadata.ino(),
-            size: metadata.size(),
-            mtime: (metadata.mtime(), metadata.mtime_nsec()),
-            ctime: (metadata.ctime(), metadata.ctime_nsec()),
-        })
-    }
+/// `library`'s stamp now, read through its links; or `None` where it cannot
+/// be read.
+fn stamp_of(library: &HostfxrPath) -> Option<Stamp> {
+    crate::observed::Unobserved::SdkHost
+        .stat(Path::new(library.as_os_str()))
+        .ok()
 }
 
 /// The one live server: the library it was spawned for, the stamp read
 /// before it was spawned, and the server.
 struct Slot {
     library: HostfxrPath,
-    stamp: LibraryStamp,
+    stamp: Stamp,
     server: ResidentChild,
 }
 
@@ -159,6 +153,16 @@ impl ResidentHostfxr {
         self.slot.as_ref().map(|slot| slot.server.id())
     }
 
+    /// A watch event has arrived: drop the live server unless `known` says
+    /// that the mount its library was on is known. It is asked of the
+    /// library's path and of the device in the stamp the server was spawned
+    /// under; a path that leads to another file since has another stamp, for
+    /// which the next ask replaces the server.
+    pub(crate) fn event(&mut self, known: impl FnOnce(&Path, u64) -> bool) {
+        self.slot
+            .take_if(|slot| !known(Path::new(slot.library.as_os_str()), slot.stamp.dev));
+    }
+
     /// `library`'s `hostfxr_resolve_sdk2(exe_dir, working_dir, 0)`: the live
     /// server's answer, or a fresh helper's result. See the module docs.
     pub fn ask(
@@ -197,7 +201,7 @@ impl ResidentHostfxr {
             return None;
         }
         let request = encode_request(exe_dir, working_dir);
-        let stamp = LibraryStamp::read(library)?;
+        let stamp = stamp_of(library)?;
         let current = self
             .slot
             .as_ref()
@@ -250,4 +254,46 @@ fn spawn(helper: &Path, library: &HostfxrPath) -> Option<ResidentChild> {
     crate::observed::Unobserved::SdkHost
         .spawn_resident(cmd)
         .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vfs::Nanos;
+
+    /// An event asks about the mount of the live server's library once, by the
+    /// path the server was spawned for and the device in the stamp it was
+    /// spawned under, whatever is at that path now; and with no live server it
+    /// asks nothing.
+    #[test]
+    fn an_event_asks_of_the_device_the_server_was_spawned_under() {
+        // A file on this host's disk, so a device other than the stamp's.
+        let library = HostfxrPath::parse(b"/bin/sh").unwrap();
+        let stamp = Stamp {
+            dev: u64::MAX,
+            ino: 1,
+            size: 1,
+            mtime: Nanos(1),
+            ctime: Some(Nanos(1)),
+        };
+        assert_ne!(stamp_of(&library).unwrap().dev, stamp.dev);
+        // Any child stands in for the server: it is asked nothing.
+        let server = spawn(Path::new("/bin/sh"), &library).unwrap();
+        let mut resident = ResidentHostfxr::new(PathBuf::from("/bin/sh"));
+        resident.slot = Some(Slot {
+            library,
+            stamp,
+            server,
+        });
+        let mut asked = Vec::new();
+        for known in [true, false, true] {
+            resident.event(|path, dev| {
+                asked.push((path.to_path_buf(), dev));
+                known
+            });
+            assert_eq!(resident.server_id().is_some(), known && asked.len() == 1);
+        }
+        assert_eq!(asked, vec![(PathBuf::from("/bin/sh"), u64::MAX); 2]);
+        assert_eq!(resident.spawns(), 0);
+    }
 }

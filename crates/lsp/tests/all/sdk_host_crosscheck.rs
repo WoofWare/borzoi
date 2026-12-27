@@ -2389,3 +2389,83 @@ fn two_spellings_of_a_question_are_two_questions() {
     assert_eq!(asker.asks() - before, 2, "each spelling is asked once");
     checker.end_generation();
 }
+
+/// An evaluation whose pick a hostfxr on a mount that is not known confirmed
+/// goes with that library: once the library has changed behind its stamp, the
+/// generation after any watch event serves what a fresh workspace does.
+#[test]
+fn an_evaluation_outlives_no_silent_change_to_its_hostfxr_past_an_event() {
+    use borzoi::observed::held_still::{hold_ancestors_still, hold_every_mount};
+    let _class = hold_every_mount(false);
+    let tree = Tree::build(&base());
+    let library = tree
+        .root()
+        .join("host/fxr")
+        .join(real_hostfxr().parent().unwrap().file_name().unwrap())
+        .join(real_hostfxr().file_name().unwrap());
+    let staged = tree.root().join("staged");
+    let place = |bytes: &[u8]| {
+        std::fs::write(&staged, bytes).unwrap();
+        std::fs::rename(&staged, &library).unwrap();
+    };
+    let real = host_fs::read(real_hostfxr()).unwrap();
+    place(&real);
+    let asker = HostfxrAsker::new(helper().to_path_buf());
+    let env = env(&tree.root(), &asker);
+    let mut workspace = crate::common::workspace(env.clone());
+    let pick = in_a_generation(&mut workspace, &tree.project());
+    assert!(pick.is_some());
+    let _still = hold_ancestors_still(&library.join("held"));
+    // No library at all, with the stamp of the one that answered.
+    place(&vec![0; real.len()]);
+    assert_eq!(
+        in_a_generation(&mut workspace, &tree.project()),
+        pick,
+        "the stamp shows nothing"
+    );
+    assert_eq!(fresh_pick(&env, &tree.project()), None);
+    let _ = workspace.watch_event(&borzoi::vfs::Vfs::new());
+    assert_eq!(in_a_generation(&mut workspace, &tree.project()), None);
+}
+
+/// A generation asks each question once, and once more after a watch event
+/// that arrives within it: what was answered before the event serves nothing
+/// after it. The event looks at the mount of the server's library through the
+/// table it is given, so where that has the device it does not look again.
+#[test]
+fn an_event_ends_the_answers_of_its_generation() {
+    use borzoi::observed::held_still::hold_every_mount;
+    use borzoi::read_checks::ReadChecks;
+    let _class = hold_every_mount(true);
+    let tree = Tree::build(&base());
+    let asker = HostfxrAsker::new(helper().to_path_buf());
+    let working = host_fs::canonicalize(tree.project_dir()).unwrap();
+    let observer = Unobserved::Harness.msbuild_observer();
+    borzoi_msbuild::observed::hostfxr(&observer, &real_hostfxr(), &tree.root(), &working, || {
+        asker.ask(
+            &hostfxr_path(&real_hostfxr()),
+            &hostfxr_path(&tree.root()),
+            &hostfxr_path(&working),
+        )
+    });
+    let (reads, _) = observer.finish();
+    let [read] = reads.reads() else {
+        panic!("{reads:?}")
+    };
+    let mut checker: ReadChecks = ReadChecks::default();
+    checker.ask_hostfxr_in(Some(asker.clone()));
+    checker.begin_generation(Nanos::of(SystemTime::now()));
+    let check = checker.check(read, checker.epoch(), borzoi::read_checks::Basis::Content);
+    let before = asker.asks();
+    let mounts = borzoi::vfs::Mounts::default();
+    for (asks, looks) in [(1, 1), (2, 0)] {
+        for _ in 0..2 {
+            assert!(checker.holds(&check));
+            assert_eq!(asker.asks() - before, asks);
+        }
+        let stats = checker.counts_so_far().stats;
+        let _ = checker.event(&mounts);
+        assert_eq!(checker.counts_so_far().stats - stats, looks);
+    }
+    checker.end_generation();
+}

@@ -198,6 +198,21 @@ impl HostfxrAsker {
         }
     }
 
+    /// A watch event has arrived: no later answer comes from a server started
+    /// before it for a library on a mount that is not known, as `known` says
+    /// of the library's path and the device it was on
+    /// (`ResidentHostfxr::event`).
+    ///
+    /// No ask of this asker or a clone is running, so no server is still
+    /// starting: they are all on the calling thread, which an ask keeps until
+    /// it is answered.
+    pub(crate) fn event(&self, known: impl FnOnce(&Path, u64) -> bool) {
+        #[cfg(unix)]
+        self.resident.borrow_mut().event(known);
+        #[cfg(not(unix))]
+        let _ = known;
+    }
+
     /// How many asks have been made through this asker and its clones.
     pub fn asks(&self) -> u64 {
         self.asks.get()
