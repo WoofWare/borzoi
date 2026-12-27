@@ -2164,9 +2164,14 @@ fn resolver_matches(manifest: &str, file: &str) -> usize {
         let Some(rest) = key.strip_prefix(&format!("{file}:")) else {
             continue;
         };
-        if [" handlers ", " hover-type ", " fcs-error"]
-            .iter()
-            .any(|kind| rest.contains(kind))
+        if [
+            " handlers ",
+            " hover-type ",
+            " references whole list",
+            " fcs-error",
+        ]
+        .iter()
+        .any(|kind| rest.contains(kind))
         {
             continue;
         }
@@ -2629,6 +2634,342 @@ fn a_real_projects_reference_rewritten_in_place_is_read() {
         "the rewritten reference does not hold the type: {after}"
     );
 }
+
+/// The whole-list check's join of a signature declaration with its
+/// implementation's, held to F#: `X.fsi` pairs with `A.fs`, both `module A`,
+/// by the qualified name, not the file name; each of two overloads joins its
+/// own; and a member's parameter, which F# names in the signature with no
+/// kind and may name otherwise in the implementation, is not graded.
+#[test]
+#[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
+fn the_whole_list_check_joins_what_f_sharp_pairs() {
+    use borzoi_corpus_diff::handler_diff::whole_lists::{Class, UngradedWhy, symbols_of};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("Pair.fsproj");
+    write(
+        &project,
+        "<Project>\n  <ItemGroup>\n    <Compile Include=\"X.fsi\" />\n    \
+         <Compile Include=\"A.fs\" />\n    <Compile Include=\"B.fs\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    let sig = "module A\nval limit: int\ntype C =\n    new: unit -> C\n    \
+               member M: int -> int\n    member M: string -> int\n    member Named: x: int -> int\n";
+    let imp = "module A\nlet limit = 1\ntype C() =\n    member _.M(i: int) = i\n    \
+               member _.M(s: string) = s.Length\n    member _.Named(b: int) = b\n";
+    write(&tmp.path().join("X.fsi"), sig);
+    write(&tmp.path().join("A.fs"), imp);
+    write(
+        &tmp.path().join("B.fs"),
+        "module B\nlet c = A.C()\nlet r = A.limit + c.M 1 + c.M \"s\" + c.Named(x = 2)\n",
+    );
+    let loaded = load_lsp_project(&project).expect("project should load");
+    let json = UsesProjectOracle::default()
+        .uses_project(&loaded)
+        .expect("fcs-dump uses-project-batch");
+    let sources: Vec<_> = loaded
+        .parses
+        .paths()
+        .iter()
+        .cloned()
+        .zip(loaded.parses.texts().iter().cloned())
+        .collect();
+    let fcs = parse_project_uses(&json, &sources).expect("parse FCS uses");
+    for file in &fcs {
+        assert!(
+            !file.has_error_diagnostics(),
+            "FCS rejects {}",
+            file.path.display()
+        );
+    }
+    let (rows, unclaimed) = symbols_of(loaded.parses.paths(), loaded.parses.files(), &fcs);
+    assert_eq!(unclaimed, Vec::new(), "every record is a symbol's");
+    let x = loaded.parses.paths()[0].clone();
+    let a = loaded.parses.paths()[1].clone();
+    let at = |path: &PathBuf, text: &str, needle: &str, n: usize| {
+        let (start, end) = nth_text_range(text, needle, n);
+        (path.clone(), start, end)
+    };
+    let row = |site: &(PathBuf, usize, usize), class: Class| {
+        rows.iter()
+            .find(|r| r.at == *site && r.class == class)
+            .unwrap_or_else(|| panic!("no {class:?} at {site:?}: {rows:#?}"))
+    };
+    let joined = |one: (PathBuf, usize, usize), two: (PathBuf, usize, usize), class| {
+        row(&one, class).joined == vec![two.clone()] && row(&two, class).joined == vec![one]
+    };
+    assert!(
+        joined(
+            at(&x, sig, "limit", 0),
+            at(&a, imp, "limit", 0),
+            Class::Value
+        ),
+        "{rows:#?}"
+    );
+    assert!(
+        joined(at(&x, sig, "M", 0), at(&a, imp, "M", 0), Class::Value),
+        "{rows:#?}"
+    );
+    assert!(
+        joined(at(&x, sig, "M", 1), at(&a, imp, "M", 1), Class::Value),
+        "{rows:#?}"
+    );
+    // `type C()`: the type and its constructor at one place, two symbols;
+    // the type joined to the signature's.
+    let c = at(&a, imp, "C", 0);
+    assert!(
+        joined(at(&x, sig, "C", 0), c.clone(), Class::Type),
+        "{rows:#?}"
+    );
+    assert_eq!(
+        row(&c, Class::Constructor).ungraded,
+        Some(UngradedWhy::Class(Class::Constructor))
+    );
+    let x_param = {
+        let start = sig.find("Named: x").expect("x") + "Named: ".len();
+        (x.clone(), start, start + 1)
+    };
+    assert!(row(&x_param, Class::Other).ungraded.is_some(), "{rows:#?}");
+    let b_param = {
+        let start = imp.find("(b:").expect("b") + 1;
+        (a.clone(), start, start + 1)
+    };
+    assert_eq!(
+        row(&b_param, Class::Value).ungraded,
+        Some(UngradedWhy::Parameter),
+        "{rows:#?}"
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.ungraded == Some(UngradedWhy::AmbiguousJoin)),
+        "{rows:#?}"
+    );
+}
+
+/// Every kind of declaration F# has, in one source, as the whole-list check
+/// reads F#'s records of it: per declared symbol, F#'s kind, the check's
+/// class, whether it is graded, and the records it claims. Every record is
+/// some symbol's. Pinned in `tests/manifests/whole_list_kinds.txt`.
+#[test]
+#[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
+fn every_kind_of_declaration_is_read_as_f_sharp_records_it() {
+    use borzoi_corpus_diff::handler_diff::whole_lists::symbols_of;
+    use borzoi_oracle_harness::manifest::{Manifest, check};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("Kinds.fsproj");
+    write(
+        &project,
+        "<Project>\n  <ItemGroup>\n    <Compile Include=\"Kinds.fs\" />\n    \
+         <Compile Include=\"Space.fs\" />\n    <Compile Include=\"Space2.fs\" />\n  \
+         </ItemGroup>\n</Project>\n",
+    );
+    write(&tmp.path().join("Kinds.fs"), KINDS);
+    write(&tmp.path().join("Space.fs"), KINDS_NAMESPACE);
+    write(&tmp.path().join("Space2.fs"), KINDS_NAMESPACE_AGAIN);
+    let loaded = load_lsp_project(&project).expect("project should load");
+    let json = UsesProjectOracle::default()
+        .uses_project(&loaded)
+        .expect("fcs-dump uses-project-batch");
+    let sources: Vec<_> = loaded
+        .parses
+        .paths()
+        .iter()
+        .cloned()
+        .zip(loaded.parses.texts().iter().cloned())
+        .collect();
+    let fcs = parse_project_uses(&json, &sources).expect("parse FCS uses");
+    for file in &fcs {
+        assert!(
+            !file.has_error_diagnostics(),
+            "FCS rejects {}: {:?}",
+            file.path.display(),
+            file.error_diagnostics().collect::<Vec<_>>()
+        );
+    }
+    let (rows, unclaimed) = symbols_of(loaded.parses.paths(), loaded.parses.files(), &fcs);
+    assert_eq!(unclaimed, Vec::new(), "every record is a symbol's");
+    let line_col = |path: &Path, offset: usize| {
+        let (name, text) = if path.ends_with("Space.fs") {
+            ("Space.fs", KINDS_NAMESPACE)
+        } else if path.ends_with("Space2.fs") {
+            ("Space2.fs", KINDS_NAMESPACE_AGAIN)
+        } else {
+            ("Kinds.fs", KINDS)
+        };
+        let before = &text[..offset];
+        let line = before.matches('\n').count() + 1;
+        let col = offset - before.rfind('\n').map_or(0, |i| i + 1) + 1;
+        format!("{name}:{line}:{col}")
+    };
+    let lines: Vec<String> = rows
+        .iter()
+        .map(|r| {
+            format!(
+                "{} {:?} {}\t{}\t{}\trecords={}",
+                line_col(&r.at.0, r.at.1),
+                r.name,
+                r.class.label(),
+                r.kind.as_deref().unwrap_or("(no kind)"),
+                r.ungraded.map_or("graded".to_string(), |why| format!(
+                    "not graded: {}",
+                    why.label()
+                )),
+                r.records
+            )
+        })
+        .collect();
+    check(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/manifests/whole_list_kinds.txt"),
+        &Manifest::from_entries(lines).expect("each symbol is one line"),
+        "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-corpus-diff --test project_resolution \
+         every_kind_of_declaration -- --ignored",
+    );
+}
+
+/// The whole-list check end to end over the kinds fixture, with the server:
+/// what came of each graded symbol (each file's counts of lists that agree,
+/// differ, are refused, are wrong or were not asked), each place a list
+/// differs, and each symbol refused, not asked or not graded, pinned in
+/// `tests/manifests/whole_list_outcomes.txt`. A list that turns into a
+/// refusal, or a refusal into a list, moves a line.
+#[test]
+#[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
+fn every_kinds_list_has_one_pinned_outcome() {
+    use borzoi_oracle_harness::manifest::{Manifest, check};
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let dir = root.path().join("kinds");
+    let project = dir.join("Kinds.fsproj");
+    write(
+        &project,
+        "<Project>\n  <ItemGroup>\n    <Compile Include=\"Kinds.fs\" />\n    \
+         <Compile Include=\"Space.fs\" />\n    <Compile Include=\"Space2.fs\" />\n  \
+         </ItemGroup>\n</Project>\n",
+    );
+    write(&dir.join("Kinds.fs"), KINDS);
+    write(&dir.join("Space.fs"), KINDS_NAMESPACE);
+    write(&dir.join("Space2.fs"), KINDS_NAMESPACE_AGAIN);
+    let run = run_handler_fixtures(vec![project]);
+    // The other handlers' grading is theirs; the whole list's divergences
+    // are this test's.
+    let whole: Vec<&String> = run
+        .divergence_details
+        .iter()
+        .filter(|d| d.contains("references, whole list"))
+        .collect();
+    assert_eq!(whole, Vec::<&String>::new());
+    let manifest = project_corpus_manifest(&run.projects, root.path()).expect("renders");
+    let lines: Vec<String> = manifest
+        .entries()
+        .iter()
+        .filter(|line| line.contains(" references whole list"))
+        .cloned()
+        .collect();
+    let counted: usize = lines
+        .iter()
+        .filter(|line| line.contains("\trecords="))
+        .flat_map(|line| line.split(' ').skip(3))
+        .filter_map(|field| {
+            field
+                .split_once('=')
+                .and_then(|(_, n)| n.parse::<usize>().ok())
+        })
+        .sum();
+    assert!(counted > 0, "some symbol is graded: {lines:#?}");
+    check(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/manifests/whole_list_outcomes.txt"),
+        &Manifest::from_entries(lines).expect("one line a key"),
+        "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-corpus-diff --test project_resolution \
+         every_kinds_list_has_one_pinned_outcome -- --ignored",
+    );
+}
+
+/// One source with every kind of declaration F# has, each used once.
+const KINDS: &str = "module Kinds
+[<Measure>]
+type m
+type Abbrev = int
+type Record<'T> = { Field: 'T }
+type Union =
+    | Case1
+    | Case2 of payload: int
+type Enum =
+    | One = 1
+    | Two = 2
+exception Problem of string
+type Class(seed: int) =
+    let hidden = seed
+    new() = Class(0)
+    member val Auto = 0 with get, set
+    member _.Method(x: int) = x + hidden
+    member _.Property = seed
+    static member Static = 1
+    abstract Virtual: unit -> int
+    default _.Virtual() = 0
+    interface System.IDisposable with
+        member _.Dispose() = ()
+type Interface =
+    abstract Do: unit -> unit
+[<Struct>]
+type Point =
+    val X: int
+type Delegate = delegate of int -> int
+type System.String with
+    member s.Shout = s.ToUpper()
+let doIt (i: Interface) = i.Do ()
+let value = 1
+let mutable variable = 2
+let func (p: int) = p
+let generic<'G> (g: 'G) = g
+let (|Even|Odd|) n = if n % 2 = 0 then Even else Odd
+let (|Small|_|) n = if n < 10 then Some n else None
+let (+++) a b = a + b
+let (|>>) a b = a - b
+let ``a|b`` = 5
+type Holder() =
+    member _.Do(a: int) = a
+[<Struct>]
+type Single = | Single
+let ofSingle Single.Single = ()
+[<Literal>]
+let Lit = 3
+module Nested =
+    let inner = 4
+let uses () =
+    let local = value + variable + func 1 + generic 2 + Lit + Nested.inner + (1 +++ 2)
+    let r: Record<int<m>> = { Field = 1<m> }
+    let a: Abbrev = 0
+    let u = Case2 5
+    match u with
+    | Case1 -> ()
+    | Case2 payload -> ignore payload
+    match local with
+    | Even -> ()
+    | Odd -> ()
+    match local with
+    | Small s -> ignore s
+    | _ -> ()
+    let c = Class(1)
+    ignore (c.Method 1, c.Property, Class.Static, c.Auto, Enum.One, r.Field, \"a\".Shout, a)
+    let d = Delegate(fun i -> i)
+    ignore (d.Invoke 1, Point().X, u.IsCase1, (fun (x, _) -> x) (1, 2))
+    let w = new System.IO.BinaryWriter(System.IO.Stream.Null, System.Text.Encoding.UTF8, leaveOpen = true)
+    w.Dispose()
+    try raise (Problem \"x\") with :? Problem as e -> ignore e.Data0
+    ignore (1 |>> 2, ``a|b``, Holder().Do(a = 2), ofSingle Single.Single)
+let inline zero< ^Z when ^Z: (static member Zero: ^Z)> () = (^Z: (static member Zero: ^Z) ())
+";
+
+/// A second file of the kinds fixture, headed by a namespace.
+const KINDS_NAMESPACE: &str = "namespace Space.Name
+type InSpace = { V: int }
+";
+
+/// A third, headed by the same namespace.
+const KINDS_NAMESPACE_AGAIN: &str = "namespace Space.Name
+type AlsoInSpace = { W: InSpace }
+";
 
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
@@ -4133,6 +4474,10 @@ fn the_manifest_lists_every_inconsistent_handler_probe() {
     use borzoi_corpus_diff::handler_diff::{
         Expectation, Handler, HandlerReport, Outcome, PerturbedError, PerturbedSkip, Probe,
         ProbeItem, Selected, Variant,
+        whole_lists::{
+            Accounted, Class, Differs, Discrepancy, ListOutcome, NotAsked, OutcomeCount,
+            Unanswered, Ungraded, UngradedWhy, WholeLists,
+        },
     };
 
     let lib = "module Shared\nlet foo = 1\n";
@@ -4212,6 +4557,74 @@ fn the_manifest_lists_every_inconsistent_handler_probe() {
             },
         )]
         .into(),
+        whole_lists: WholeLists {
+            discrepancies: vec![
+                Discrepancy {
+                    file: loaded.parses.paths()[0].clone(),
+                    range: text_range(lib, "foo"),
+                    name: "foo".to_string(),
+                    class: Class::Value,
+                    at: (b.clone(), foo.0, foo.1),
+                    how: Differs::Missing,
+                    signature: true,
+                },
+                Discrepancy {
+                    file: loaded.parses.paths()[0].clone(),
+                    range: text_range(lib, "foo"),
+                    name: "foo".to_string(),
+                    class: Class::Value,
+                    at: (
+                        b.clone(),
+                        text_range(using, "bar").0,
+                        text_range(using, "bar").1,
+                    ),
+                    how: Differs::Extra,
+                    signature: false,
+                },
+                Discrepancy {
+                    file: loaded.parses.paths()[0].clone(),
+                    range: text_range(lib, "foo"),
+                    name: "foo".to_string(),
+                    class: Class::Value,
+                    at: (b.clone(), 0, 6),
+                    how: Differs::NotAUse,
+                    signature: false,
+                },
+            ],
+            unanswered: vec![
+                Unanswered {
+                    file: b.clone(),
+                    range: text_range(using, "bar"),
+                    name: "bar".to_string(),
+                    outcome: ListOutcome::Refused(format!(
+                        "written at {}/B.fs:2\n\nso not known\nhere",
+                        root.display()
+                    )),
+                },
+                Unanswered {
+                    file: loaded.parses.paths()[0].clone(),
+                    range: text_range(lib, "foo"),
+                    name: "foo".to_string(),
+                    outcome: ListOutcome::NotAsked(NotAsked::Contested),
+                },
+            ],
+            ungraded: vec![Ungraded {
+                file: loaded.parses.paths()[0].clone(),
+                range: text_range(lib, "Shared"),
+                name: "Shared".to_string(),
+                why: UngradedWhy::Class(Class::Module),
+            }],
+            accounted: [(
+                b.clone(),
+                Accounted {
+                    records: 3,
+                    graded: 2,
+                    ungraded: 1,
+                    outcomes: [(OutcomeCount::Agrees, 4), (OutcomeCount::Refused, 1)].into(),
+                },
+            )]
+            .into(),
+        },
     };
     let projects = vec![ProjectRecord {
         project: loaded.project.clone(),
@@ -4246,6 +4659,34 @@ fn the_manifest_lists_every_inconsistent_handler_probe() {
             "Synthetic.fsproj B.fs:2:5 handlers perturbed fcs-error\tFS0039",
             "Synthetic.fsproj handlers perturbed\tskipped fcs-errors errors=2",
             "Synthetic.fsproj handlers perturbed fcs-error in no file\tFS0708",
+        ]
+        .map(String::from)
+        .iter()
+        .collect::<Vec<_>>()
+    );
+    // A partial list is a line at the declaration it was asked from, in the
+    // plain copy.
+    let lists: Vec<&String> = manifest
+        .entries()
+        .iter()
+        .filter(|line| line.contains("whole list"))
+        .collect();
+    assert_eq!(
+        lists,
+        [
+            "Synthetic.fsproj A.fs:1:8-14 \"Shared\" references whole list\tnot graded: its kind, module",
+            "Synthetic.fsproj A.fs:2:5-8 \"foo\" references whole list\tnot asked: another \
+             record stands where it would be asked",
+            "Synthetic.fsproj A.fs:2:5-8 \"foo\" references whole list value extra \
+             Synthetic.fsproj B.fs:2:5-8\t-",
+            "Synthetic.fsproj A.fs:2:5-8 \"foo\" references whole list value missing \
+             Synthetic.fsproj B.fs:2:11-21\ta signature file declares it",
+            "Synthetic.fsproj A.fs:2:5-8 \"foo\" references whole list value not-a-use \
+             Synthetic.fsproj B.fs:1:1-7\t-",
+            "Synthetic.fsproj B.fs references whole list\trecords=3 graded=2 not-graded=1 \
+             agree=4 refused=1",
+            "Synthetic.fsproj B.fs:2:5-8 \"bar\" references whole list\trefused: written at \
+             B.fs:2 ¶ so not known here",
         ]
         .map(String::from)
         .iter()

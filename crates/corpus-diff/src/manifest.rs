@@ -294,6 +294,20 @@ pub fn project_corpus_manifest(
 ///   on the copy, when the perturbed run could not be made;
 /// - `<file> handlers` → `skipped owned-by-another-project` for a source the
 ///   server answers as another project's, which is not probed;
+/// - `<file>:<span> "<name>" references whole list <class> missing|extra
+///   <file>:<span>` → `a signature file declares it` or `-` — each place a
+///   list find-references gives from a declaration leaves out, or names
+///   where FCS has no record of the symbol; `<file>:<span> "<name>"
+///   references whole list` → `not graded: <why>` for a symbol the check
+///   does not grade, `refused: <message>` (its paragraphs joined by ` ¶ `)
+///   for a graded one the server
+///   refused, and `not asked: <why>` for one it was not asked; and `<file>
+///   references whole list` → `records=<n> graded=<g> not-graded=<u>`, how
+///   the file's records with an in-project declaration fell, then
+///   `agree= differ= refused= wrong= not-asked=`, each that is not zero, what
+///   came of the graded symbols counted in the file
+///   ([`crate::handler_diff::whole_lists`]). A place is `missing`, `extra`,
+///   or `not-a-use`, named where only a record that is not a use holds it;
 /// - `<file>:<span> "<name>" hover-type <copy>` → `<class> <verdict> at
 ///   <probes>` — every record whose hover describes its symbol with a verdict
 ///   other than its class's expected one
@@ -389,6 +403,86 @@ fn handler_entries(
         items.push((
             format!("{record} hover-type {variant}"),
             format!("{class} {verdict} at {}", probes.join(",")),
+        ));
+    }
+    let whole = &handlers.whole_lists;
+    let at_place = |path: &Path| {
+        plain.get(path).ok_or_else(|| {
+            ManifestError::Entry(format!(
+                "a references list's place in {}, which is not a source of {}",
+                path.display(),
+                record.project.display()
+            ))
+        })
+    };
+    for d in &whole.discrepancies {
+        let file = file_key(root, &record.project, project, &d.file)?;
+        let (place_path, start, end) = &d.at;
+        let place = file_key(root, &record.project, project, place_path)?;
+        items.push((
+            format!(
+                "{file}:{} {:?} references whole list {} {} {place}:{}",
+                span(at_place(&d.file)?, d.range),
+                d.name,
+                d.class.label(),
+                d.how.label(),
+                span(at_place(place_path)?, (*start, *end)),
+            ),
+            if d.signature {
+                "a signature file declares it".to_string()
+            } else {
+                "-".to_string()
+            },
+        ));
+    }
+    for symbol in &whole.ungraded {
+        let file = file_key(root, &record.project, project, &symbol.file)?;
+        items.push((
+            format!(
+                "{file}:{} {:?} references whole list",
+                span(at_place(&symbol.file)?, symbol.range),
+                symbol.name
+            ),
+            format!("not graded: {}", symbol.why.label()),
+        ));
+    }
+    for symbol in &whole.unanswered {
+        let file = file_key(root, &record.project, project, &symbol.file)?;
+        items.push((
+            format!(
+                "{file}:{} {:?} references whole list",
+                span(at_place(&symbol.file)?, symbol.range),
+                symbol.name
+            ),
+            match &symbol.outcome {
+                crate::handler_diff::whole_lists::ListOutcome::Refused(message) => format!(
+                    "refused: {}",
+                    message
+                        .replace(&format!("{}/", root.display()), "")
+                        .replace("\n\n", " ¶ ")
+                        .replace('\n', " ")
+                ),
+                crate::handler_diff::whole_lists::ListOutcome::NotAsked(why) => {
+                    format!("not asked: {}", why.label())
+                }
+                other => format!("{other:?}"),
+            },
+        ));
+    }
+    for (path, accounted) in &whole.accounted {
+        let mut value = format!(
+            "records={} graded={} not-graded={}",
+            accounted.records, accounted.graded, accounted.ungraded
+        );
+        for (count, n) in &accounted.outcomes {
+            value.push_str(&format!(" {}={n}", count.label()));
+        }
+        items.push((
+            format!(
+                "{} references whole list",
+                file_key(root, &record.project, project, path)?
+            ),
+            value,
         ));
     }
     for path in &handlers.owned_elsewhere {
