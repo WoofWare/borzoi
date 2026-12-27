@@ -1,3 +1,118 @@
+# Report: the engine restart, round 2 (#2)
+
+**Branch:** `claude/fsyacc-engine-error-places-2`, one commit `beff9598` on `main` at `c914fea7`.
+It starts from `5638047c`, the parent of `refs/reviews/claude/fsyacc-engine-error-places-2/1`, and
+keeps both credit lines. Round 1's report follows below.
+
+## Findings 1 and 2: no directive is recognised
+
+As you suggested, `may_have_line_directive` is gone, and the places are compared first.
+
+| Case | Result |
+|---|---|
+| places equal | **agree**, directive or not |
+| places differ, counts equal, and the bytes hold a `#` anywhere or aren't UTF-8 | **`not-compared: may hold a line directive fsharp[…] engine[…]`**, with both lists (`Graded::NotCompared`) |
+| anything else whose places differ | **differs** |
+
+The module doc and the message say that a file whose places really differ can land in the
+not-compared class, and that it's listed, not passed.
+
+**New counts:**
+
+| Grading | not-compared | differs | agree |
+|---|---|---|---|
+| corpus | 0 (round 1 declined 1) | 0 | `prim-types.fs` now agrees, places and all |
+| grids | 0 | 0 | every cell |
+| deletion sweep | **11** (round 1 declined 95) | 6, unchanged | the rest |
+
+The 11 not-compared deletion cases all come from generated files with `# line` directives:
+- 4 in `fslexlex.fs`;
+- 5 in `fsyaccpars.fs`;
+- 2 in `pathmap.fs`.
+
+In every one, the two lists differ by a constant line offset.
+
+**Test `a_line_directive_leaves_the_places_not_compared`:**
+- Each of these leaves a file with a stray `)` not compared, with the engine's place 2:8–2:9 in the
+  text:
+  - `# 1 "a.fs"`, `#line 3`;
+  - **`#42 "x.fs"`**, with no blank after the `#`;
+  - `# 7 "b.fs"` after other text on its line;
+  - the first again as **UTF-16 with a BOM**.
+- `# 2` on line 1, which moves nothing, agrees, and so does a directive in a file with no syntax
+  error.
+- Round 1's test used `# 2` after `let a = 1`: that also moves nothing, so it had passed only
+  because the old rule matched it. This one uses `# 7`.
+
+## Finding 3: the panic tests, and each check taken out once
+
+- **The records:** the two wrong-record cases now carry `Diagnostics: []` and a parse status, so
+  each would grade if its check were missing. A new `panic_message` helper checks the message:
+  "path did not match" and "script classification did not match". The same record for the right
+  file agrees.
+- **The step-limit test** now checks its message too ("steps over" and the path).
+- **A new test,** `a_moved_place_is_not_compared_only_beside_a_hash`, came out of the run below.
+  `let x = )` against a written F# record, whose one FS0010 is elsewhere, differs; with a `#` in a
+  comment it isn't compared. No real file moves a place without a directive, so the `#` check
+  needed a written record.
+
+**Each check, taken out once, fails a test:**
+
+| Check taken out | Test that fails |
+|---|---|
+| record's path | `the_record_is_checked_before_grading` |
+| script classification | `the_record_is_checked_before_grading` |
+| fcs-dump's own error | `the_record_is_checked_before_grading` |
+| parse status | `the_record_is_checked_before_grading` |
+| unreadable record | `the_record_is_checked_before_grading` |
+| the step limit's panic | `running_out_of_steps_is_no_verdict` |
+| the not-compared class | `a_line_directive_leaves_the_places_not_compared` |
+| its need of a `#` | `a_moved_place_is_not_compared_only_beside_a_hash` |
+
+Removing the `#` check first survived, and the new test is the fix.
+
+## A mistake of mine in the gate, found and undone
+
+The gate's first test run failed `syntax_wire::locks::a_schema_has_a_place_for_every_line_of_its_lock`
+(395 against 381). A rerun then failed eight lib tests over hostile sources, each looking for a
+manifest under `/tmp/nix-shell…/base/…`.
+
+**The cause was me.** `tools/cst-grid-base.sh` builds its copy of `main` in its own
+`target/grid-base`, unless `CARGO_TARGET_DIR` is set. I had set it to the shared target in every
+round, so the base copy's build overwrote this checkout's artifacts.
+
+**The fix:**
+- I ran `cargo clean` on the five crates both builds share;
+- I reran the whole cst suite: 1369 unit and 4242 integration tests, all ok;
+- I reran `corpus-sweeps.sh cst`: ok;
+- from now on the grid base gets its own target directory.
+
+Earlier rounds' greens came from runs that may have shared the same state. This round's checks are
+from the clean reruns.
+
+## Commands (all in `nix develop`; tests under `setpriv --bounding-set=-dac_override,-dac_read_search`)
+
+```
+cargo fmt --check                                                     ok
+cargo clippy --workspace --all-targets --all-features -- -D warnings  ok
+cargo clippy -p borzoi-cst --lib -- -D warnings                       ok
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi-cst   ok
+the same, featureless                                                 ok
+cargo test -p borzoi-cst --all-features (after the clean: 1369 unit, 4242 integration)   ok
+bash tools/ci/corpus-sweeps.sh cst (after the clean)                  ok
+tools/cst-grid-base.sh c914fea7                                       ok (9 bases written, reverted)
+```
+
+## 2e
+
+`claude/fsyacc-units-2e` is now `f0054555` locally, on `beff9598`. Its gate is next, then the push.
+Its count on round 1 of the restart (the units code is unchanged since):
+- 6 of 724 rejected files differ: 0.83%, under the 1% limit;
+- all 14,330 grid cells agree;
+- with the namespace rule or the `error EOF` rule taken out, the limit fails (38 and 28 files).
+
+---
+
 # Report: the engine restart, graded on where it reports syntax errors (#2)
 
 **Branch:** `claude/fsyacc-engine-error-places-2`, one commit `887636a7` on `origin/main` at
