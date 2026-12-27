@@ -1272,7 +1272,7 @@ fn format_def(env: &AssemblyEnv, name: &str, kind: DefKind, ty: Option<&Ty>) -> 
 /// itself, but for a type parameter, which F# shows with a tick whichever way
 /// the source wrote it. FCS's tooltip on a statically resolved `^Z` reads
 /// `'Z`, as it does on `'Z`.
-pub fn binder_hover_name(spelling: &str, kind: DefKind) -> Cow<'_, str> {
+fn binder_hover_name(spelling: &str, kind: DefKind) -> Cow<'_, str> {
     match (kind, spelling.strip_prefix('^')) {
         (DefKind::TypeParam, Some(name)) => Cow::Owned(format!("'{name}")),
         _ => Cow::Borrowed(spelling),

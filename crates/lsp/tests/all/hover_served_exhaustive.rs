@@ -40,7 +40,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use borzoi::handlers::hover::{
-    assembly_union_case_hover_label, binder_hover_name, entity_hover_label, member_hover_label,
+    assembly_union_case_hover_label, entity_hover_label, member_hover_label,
 };
 use borzoi::handlers::{
     ResolverVerdict, ServedBy, hover, innermost_inferred_type_with_range, resolver_verdict,
@@ -244,7 +244,12 @@ fn names(folds: &FileFolds<'_>, res: Resolution, head: &str) -> bool {
         Resolution::Deferred(_) | Resolution::Unresolved => return false,
     };
     let spelling = def.spelling(env);
-    let spelling = binder_hover_name(&spelling, def.kind);
+    // F# shows a type parameter with a tick however the source spelt it:
+    // FCS's tooltip on `^Z` reads `'Z`. Every other binder shows its spelling.
+    let spelling = match (def.kind, spelling.strip_prefix('^')) {
+        (DefKind::TypeParam, Some(name)) => format!("'{name}"),
+        _ => spelling.into_owned(),
+    };
     let kind = kind_label(def.kind);
     let line = head.lines().next().unwrap_or_default();
     // Fixtures hold no backticks, so a single-backtick code span is exact.
