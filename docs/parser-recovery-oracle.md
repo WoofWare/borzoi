@@ -170,6 +170,22 @@ corpus manifest one line per file.
   file in twelve whose clean trees already agree with FCS. It grades one token
   deletion and one member deletion per file against FCS, and pins each case in
   `crates/cst/tests/manifests/recovery_sweep.txt`.
+- **`recovery_sweep::composed` and `recovery_sweep::random_edits`** hold sources
+  that nobody chose one by one to FCS, and to what `main` reads: a table of every
+  kind of declaration after every other, random programs made of declarations,
+  members and expressions, and random damage to valid files. Each difference
+  from FCS is pinned in `composed_pairs.txt`, `composed_programs.txt` and
+  `random_edits_recovery.txt`, and those that make a source worse must be in the
+  base file from `main` beside it.
+  - In code that FCS accepts, they grade the verdict and the tree. A source that
+    `main` reads right must stay right, and one that it rejects may not come to be
+    accepted with the wrong tree. In code that `main` already misreads, a change
+    that misreads it differently is recorded, not seen.
+  - In code that FCS rejects, they grade a new accept, and which module-level
+    declarations and file headers FCS keeps that we lose, keep as another kind, or
+    keep elsewhere (the last recorded only). They do not look inside a
+    declaration, and do not report one that only we have. The table grades the
+    verdict alone.
 
 ## Unfinished constructs
 
