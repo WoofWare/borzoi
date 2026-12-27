@@ -62,7 +62,8 @@ use borzoi_cst::directives::{Directive, recognise_directive};
 use borzoi_cst::lexfilter::{ContextPush, Opener, PushedContext};
 use borzoi_cst::parser::Parse;
 use borzoi_cst::syntax::{
-    AstNode, ImplFile, ModuleDecl, ModuleOrNamespace, SigDecl, SigFile, SyntaxKind, SyntaxNode,
+    AstNode, ImplFile, MemberDefn, ModuleDecl, ModuleOrNamespace, ObjExpr, SigDecl, SigFile,
+    SyntaxKind, SyntaxNode,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -70,9 +71,10 @@ use serde_json::Value;
 use super::LineIndex;
 use super::catch_unwind_silent;
 use super::normalised_ast::{
-    NormalisedDecl, NormalisedModule, NormalisedSigDecl, NormalisedSigModule, fcs_impl_decl_unit,
-    fcs_impl_module_header, fcs_sig_decl_unit, fcs_sig_module_header, impl_decl_unit,
-    impl_module_header, normalise_fcs_dump, normalise_parse, sig_decl_unit, sig_module_header,
+    NormalisedDecl, NormalisedMember, NormalisedModule, NormalisedRoot, NormalisedSigDecl,
+    NormalisedSigModule, NormalisedTypeRepr, fcs_impl_decl_unit, fcs_impl_module_header,
+    fcs_sig_decl_unit, fcs_sig_module_header, impl_decl_unit, impl_module_header,
+    normalise_fcs_dump, normalise_parse, sig_decl_unit, sig_module_header,
 };
 use super::range_audit::{
     fcs_byte_range, fcs_impl_decl_range, fcs_sig_decl_range, first_significant_token_from,
@@ -1354,4 +1356,380 @@ pub fn crlf_units_differ(source: &str) -> Option<String> {
         };
         format!("LF: [{}]\nCRLF: [{}]", show(&want), show(&got))
     })
+}
+
+/// Grades sources that nobody chose one by one: a table's product, or random ones.
+/// `cases` are `(name, source)` pairs, each parsed by us and by FCS. Everything
+/// that differs from FCS is held to `main`, and nothing else is. Whoever adds a
+/// source to a hand-made grid has to answer for how we read it; these only show
+/// whether we read one worse than `main` does. Each difference is a line:
+///
+/// - `{name} | FCS accepts, we reject`, `both accept, with different trees`,
+///   `both accept, and a tree cannot be compared` (its normaliser does not model
+///   it), `FCS rejects, we accept` or `we panic`;
+/// - `{name} | loses {kind}@{offset} `{first line}`` for a declaration FCS keeps and
+///   we do not, matched by start and kind; the file's header unit is not graded,
+///   its first declaration is;
+/// - `{name} | places {kind}@{offset} `{first line}` in {ours}, FCS in {fcs}` for one
+///   that we keep in another module;
+/// - `{name} | loses {what} {n} of {total}` for each thing inside a declaration
+///   that FCS has more of than we do, in the whole file ([`Inside`]): `member`,
+///   `object member`, `type after and` or `binding after and`;
+/// - `{name} | is not compared` where either tree has a node that its normaliser
+///   does not model, so that a tree coming to have one is a difference too.
+///
+/// With [`Compared::Verdicts`], only the first of these.
+///
+/// The lines are pinned in `tests/manifests/{sweep}.txt`, and each must be in the
+/// base file, which has those of the parser on `main` (`tools/cst-grid-base.sh`).
+/// `accepted` names the ones it does not have, each with its reason at the call
+/// site. `update` is the command that regenerates the manifest, for the failure
+/// message.
+///
+/// With `explain` naming one case, prints its source and its lines and checks
+/// nothing.
+pub fn check_sources_no_worse_than_on_main(
+    sweep: &str,
+    compared: Compared,
+    update: &str,
+    cases: &[(String, String)],
+    accepted: &[&str],
+    explain: Option<&str>,
+) {
+    use super::par_map;
+    use borzoi_oracle_harness::manifest::Manifest;
+
+    if let Some(wanted) = explain {
+        let (name, source) = cases
+            .iter()
+            .find(|(name, _)| name == wanted)
+            .unwrap_or_else(|| panic!("no case is named {wanted:?}"));
+        println!("{source}");
+        for line in differences_from_fcs(compared, name, source) {
+            println!("{line}");
+        }
+        return;
+    }
+    let lines: Vec<String> = par_map(cases.len(), |i| {
+        differences_from_fcs(compared, &cases[i].0, &cases[i].1)
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    super::corpus_manifest::check_no_worse_than_base(sweep, &lines, accepted);
+    let actual = Manifest::from_entries(lines).expect("one line per case and finding");
+    super::corpus_manifest::check_manifest(sweep, &actual, update);
+}
+
+/// What [`check_sources_no_worse_than_on_main`] compares of each source.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Compared {
+    /// The verdict, and the tree of a source that both accept.
+    Verdicts,
+    /// Those, and the declarations and members kept.
+    Everything,
+}
+
+/// The lines of [`check_sources_no_worse_than_on_main`] for one source.
+fn differences_from_fcs(compared: Compared, name: &str, source: &str) -> Vec<String> {
+    use super::{fcs_ast_batch, fcs_parse_had_errors};
+    use std::io::Write;
+
+    let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let json = fcs_ast_batch(tmp.path());
+    let fcs_accepts = !fcs_parse_had_errors(&json);
+    // A parse that panics keeps nothing.
+    let parse = catch_unwind_silent(|| borzoi_cst::parser::parse(source)).ok();
+    // `Err` for a tree that its normaliser does not model.
+    let normalise = |f: &dyn Fn() -> NormalisedRoot| {
+        catch_unwind_silent(std::panic::AssertUnwindSafe(f)).map_err(|_| ())
+    };
+    let fcs = normalise(&|| normalise_fcs_dump(&json));
+    let ours = parse
+        .as_ref()
+        .map(|parse| normalise(&|| normalise_parse(parse)));
+
+    let mut lines = Vec::new();
+    match &parse {
+        None => lines.push(format!("{name} | we panic")),
+        Some(parse) if fcs_accepts && !parse.errors.is_empty() => {
+            lines.push(format!("{name} | FCS accepts, we reject"));
+        }
+        Some(parse) if !fcs_accepts && parse.errors.is_empty() => {
+            lines.push(format!("{name} | FCS rejects, we accept"));
+        }
+        Some(_) => {
+            if fcs_accepts {
+                let ours = ours.as_ref().expect("a parse that did not panic");
+                lines.extend(
+                    accepted_trees_differ(ours, &fcs).map(|what| format!("{name} | {what}")),
+                );
+            }
+        }
+    }
+    if compared == Compared::Verdicts {
+        return lines;
+    }
+    let our_units = parse.as_ref().map_or_else(Vec::new, our_units);
+    for unit in fcs_units(&json, source) {
+        let UnitKey { scope, start, kind } = &unit.key;
+        if kind == "Module" && scope.is_empty() {
+            continue;
+        }
+        let line = source[*start..].lines().next().unwrap_or("");
+        match our_units
+            .iter()
+            .find(|o| o.key.start == *start && o.key.kind == *kind)
+        {
+            None => lines.push(format!("{name} | loses {kind}@{start} `{line}`")),
+            Some(o) if o.key.scope != *scope => lines.push(format!(
+                "{name} | places {kind}@{start} `{line}` in {}, FCS in {}",
+                show_scope(&o.key.scope),
+                show_scope(scope)
+            )),
+            Some(_) => {}
+        }
+    }
+    match (&ours, &fcs) {
+        (Some(Err(())), _) | (_, Err(())) => lines.push(format!("{name} | is not compared")),
+        (ours, Ok(fcs)) => {
+            let mut fcs = inside(fcs);
+            fcs.object_members = fcs_object_members(&json);
+            let mut kept = ours.iter().flatten().map(inside).next().unwrap_or_default();
+            kept.object_members = parse.as_ref().map_or(0, our_object_members);
+            for ((what, ours), (_, fcs)) in kept.counts().into_iter().zip(fcs.counts()) {
+                lines.extend(
+                    (ours..fcs).map(|n| format!("{name} | loses {what} {} of {fcs}", n + 1)),
+                );
+            }
+        }
+    }
+    lines
+}
+
+/// The finding for a source that both accept, given each side's tree, `Err` where
+/// its normaliser does not model it.
+fn accepted_trees_differ<T: PartialEq>(
+    ours: &Result<T, ()>,
+    fcs: &Result<T, ()>,
+) -> Option<&'static str> {
+    match (ours, fcs) {
+        (Ok(ours), Ok(fcs)) if ours == fcs => None,
+        (Ok(_), Ok(_)) => Some("both accept, with different trees"),
+        _ => Some("both accept, and a tree cannot be compared"),
+    }
+}
+
+/// A unit's enclosing modules, outermost first, as `module[0]/nested@12`.
+fn show_scope(scope: &[Scope]) -> String {
+    let parts: Vec<String> = scope
+        .iter()
+        .map(|s| match s {
+            Scope::Module(i) => format!("module[{i}]"),
+            Scope::Nested(at) => format!("nested@{at}"),
+        })
+        .collect();
+    if parts.is_empty() {
+        "the file".to_string()
+    } else {
+        parts.join("/")
+    }
+}
+
+/// How many of each thing a file holds inside its declarations, in every module
+/// and nested module. A declaration is matched by its start and kind alone, so
+/// one that we keep without these would show no difference.
+#[derive(Debug, Clone, Copy, Default)]
+struct Inside {
+    /// Each type definition's object-model and outer members, and each exception's,
+    /// an interface block's members among them.
+    members: usize,
+    /// The same of each object expression, its value bindings among them.
+    object_members: usize,
+    /// The definitions of a `type … and …` after the first.
+    types_after_and: usize,
+    /// The bindings of a `let … and …` after the first, a class's among them.
+    bindings_after_and: usize,
+}
+
+impl Inside {
+    /// Each count, by the name that a finding has for it.
+    fn counts(self) -> [(&'static str, usize); 4] {
+        [
+            ("member", self.members),
+            ("object member", self.object_members),
+            ("type after and", self.types_after_and),
+            ("binding after and", self.bindings_after_and),
+        ]
+    }
+
+    fn add_members(&mut self, members: &[NormalisedMember]) {
+        self.members += members.len();
+        for member in members {
+            match member {
+                NormalisedMember::Interface {
+                    members: Some(inner),
+                    ..
+                } => self.add_members(inner),
+                NormalisedMember::LetBindings { bindings, .. } => {
+                    self.bindings_after_and += bindings.len().saturating_sub(1);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn add_decls(&mut self, decls: &[NormalisedDecl]) {
+        for decl in decls {
+            match decl {
+                NormalisedDecl::Types(defs) => {
+                    self.types_after_and += defs.len().saturating_sub(1);
+                    for def in defs {
+                        if let NormalisedTypeRepr::ObjectModel { members, .. } = &def.repr {
+                            self.add_members(members);
+                        }
+                        self.add_members(&def.members);
+                    }
+                }
+                NormalisedDecl::Exception(def) => self.add_members(&def.members),
+                NormalisedDecl::NestedModule { decls, .. } => self.add_decls(decls),
+                NormalisedDecl::Let { bindings, .. } => {
+                    self.bindings_after_and += bindings.len().saturating_sub(1);
+                }
+                NormalisedDecl::Expr(_)
+                | NormalisedDecl::Open { .. }
+                | NormalisedDecl::ModuleAbbrev { .. }
+                | NormalisedDecl::Attributes(_)
+                | NormalisedDecl::HashDirective { .. } => {}
+            }
+        }
+    }
+}
+
+/// All of [`Inside`] but the object members, which are in expressions.
+fn inside(root: &NormalisedRoot) -> Inside {
+    let mut out = Inside::default();
+    if let NormalisedRoot::Impl(file) = root {
+        for module in &file.modules {
+            out.add_decls(&module.decls);
+        }
+    }
+    out
+}
+
+/// [`Inside::object_members`] of our tree.
+fn our_object_members(parse: &Parse) -> usize {
+    parse
+        .root
+        .descendants()
+        .filter_map(ObjExpr::cast)
+        .map(|object| {
+            let extra: usize = object
+                .extra_impls()
+                .map(|member| match member {
+                    MemberDefn::Interface(interface) => 1 + interface.members().count(),
+                    _ => 1,
+                })
+                .sum();
+            object.bindings().count() + object.members().count() + extra
+        })
+        .sum()
+}
+
+/// [`Inside::object_members`] of an FCS dump: the lists of each
+/// `SynExpr.ObjExpr(objType, argOptions, withKeyword, bindings, members,
+/// extraImpls, …)` and of each `SynInterfaceImpl(interfaceTy, withKeyword,
+/// bindings, members, …)` among the last.
+fn fcs_object_members(json: &str) -> usize {
+    fn length(value: &Value) -> usize {
+        value.as_array().map_or(0, Vec::len)
+    }
+    fn walk(value: &Value) -> usize {
+        let here = match (&value["Case"], value["Fields"].as_array()) {
+            (Value::String(case), Some(fields)) if case == "ObjExpr" => {
+                let extra: usize = fields[5]
+                    .as_array()
+                    .map_or(&[][..], |impls| impls)
+                    .iter()
+                    .map(|one| 1 + length(&one["Fields"][2]) + length(&one["Fields"][3]))
+                    .sum();
+                length(&fields[3]) + length(&fields[4]) + extra
+            }
+            _ => 0,
+        };
+        let below: usize = match value {
+            Value::Array(items) => items.iter().map(walk).sum(),
+            Value::Object(fields) => fields.values().map(walk).sum(),
+            _ => 0,
+        };
+        here + below
+    }
+    walk(&crate::common::fcs_record::read_fcs_record(json))
+}
+
+/// A tree that cannot be compared is a finding, whichever side it is on.
+#[test]
+fn an_accepted_tree_that_cannot_be_compared_is_a_finding() {
+    let uncompared = Some("both accept, and a tree cannot be compared");
+    assert_eq!(accepted_trees_differ(&Ok(1), &Ok(1)), None);
+    assert_eq!(
+        accepted_trees_differ(&Ok(1), &Ok(2)),
+        Some("both accept, with different trees")
+    );
+    assert_eq!(accepted_trees_differ(&Err(()), &Ok(1)), uncompared);
+    assert_eq!(accepted_trees_differ(&Ok(1), &Err(())), uncompared);
+    assert_eq!(accepted_trees_differ::<u8>(&Err(()), &Err(())), uncompared);
+}
+
+/// Both sides count what is inside each kind of declaration that can hold
+/// something, and count it alike.
+#[test]
+fn what_is_inside_a_declaration_is_counted() {
+    use std::io::Write;
+    // The source, then members, object members, types and bindings after `and`.
+    let cases = [
+        (
+            "type T() =\n    member _.M = 1\n    member _.N = 2\n",
+            [3, 0, 0, 0],
+        ),
+        ("type T = { X: int } with member _.M = 1\n", [1, 0, 0, 0]),
+        (
+            "type T() =\n    interface I with\n        member _.M = 1\n",
+            [3, 0, 0, 0],
+        ),
+        ("exception E with\n    member _.M = 1\n", [1, 0, 0, 0]),
+        (
+            "module A =\n    exception E with\n        member _.M = 1\n",
+            [1, 0, 0, 0],
+        ),
+        ("type T = int\nand U = int\nand V = int\n", [0, 0, 2, 0]),
+        ("let rec f = 1\nand g = 2\n", [0, 0, 0, 1]),
+        (
+            "type T() =\n    let rec f = 1\n    and g = 2\n",
+            [2, 0, 0, 1],
+        ),
+        (
+            "let o = f { new I with\n              member _.M = 1\n              member _.N = 2 }\n",
+            [0, 2, 0, 0],
+        ),
+        (
+            "let o = { new I with\n            member _.M = 1\n          interface J with\n            member _.N = 2 }\n",
+            [0, 3, 0, 0],
+        ),
+        ("let o = { new T() with X = 1 and Y = 2 }\n", [0, 2, 0, 0]),
+    ];
+    for (source, wanted) in cases {
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        tmp.write_all(source.as_bytes()).expect("write source");
+        let json = super::fcs_ast_batch(tmp.path());
+        assert!(!super::fcs_parse_had_errors(&json), "{source:?}");
+        let parse = borzoi_cst::parser::parse(source);
+        let mut fcs = inside(&normalise_fcs_dump(&json));
+        fcs.object_members = fcs_object_members(&json);
+        let mut ours = inside(&normalise_parse(&parse));
+        ours.object_members = our_object_members(&parse);
+        assert_eq!(fcs.counts().map(|(_, n)| n), wanted, "FCS, {source:?}");
+        assert_eq!(ours.counts().map(|(_, n)| n), wanted, "ours, {source:?}");
+    }
 }
