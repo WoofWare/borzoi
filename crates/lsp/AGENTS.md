@@ -9,7 +9,10 @@ diagnostics, project-assets resolution, and the C# sidecar, which the server
 runs for no host yet: the `enableCSharpProjectReferences` initialization option
 is ignored, and every C# reference is unread, until the sidecar reads the
 builds MSBuild chooses (#2279); only tests and library embeddings switch it on
-(`SemanticState::set_csharp_project_references_enabled`). On-demand restore
+(`SemanticState::set_csharp_project_references_enabled`). `csharp_compiler`
+asks MSBuild for the compiler and arguments that a C# project's build would
+use, and runs that compiler with its output sent elsewhere (the first step of
+#2279). Nothing calls it yet. On-demand restore
 runs only for a host that sets `enableOnDemandRestore`, as it executes the
 workspace's MSBuild targets. One native call needs no opt-in: `sdk_host` asks the
 install root SDK discovery found which SDK its own `libhostfxr` resolves,

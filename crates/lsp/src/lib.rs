@@ -47,6 +47,7 @@
 pub mod assembly_cache;
 pub mod batch;
 pub mod built_from;
+pub mod csharp_compiler;
 pub mod csharp_sidecar;
 pub mod cst_panic_safe;
 pub mod dated_reads;
