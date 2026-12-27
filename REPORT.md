@@ -2,8 +2,18 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its fourth review.** Branch `claude/composed-sources-2124`, one commit, `ea9699ab8`, on `main` at `c914fea7d`.
+**Ready for its fifth review.** Branch `claude/composed-sources-2124`, one commit, `d0263b6e4`, on `main` at `edcfcac12`.
 It changes tests and one document, and no parser code. The filter branches sit on it, so please land it before them.
+
+## Since the fourth review
+
+**A case that doesn't exist is refused.** With `BORZOI_COMPOSED_EXPLAIN`, a number goes to the random programs and anything
+else to the table. The sweep that a case is for fails on one that it doesn't have. I tried `6000`, `5999`, a real and a
+made-up name, and an empty one. `BORZOI_RANDOM_EDITS_EXPLAIN` already refused `12000`.
+
+**Rebased on #2247, and no line moves,** in the manifests or the base files. Only the revision in the three headers changes. So the sweep passes over #2247, but says nothing about it: none of its sources has a record
+field that is cut short at its `}`. #2247's own grid is what holds that. I had also run the three sets over #2247's branch
+before it merged, with the same result.
 
 ## After the third review and the design review: less is graded
 
@@ -17,7 +27,7 @@ accepted lines are deleted.
 | Valid code: two keys | `misread`, and `misread without an error` as well for a wrong tree or one that can't be compared. A wrong tree may become a rejection, and not the reverse |
 | Nothing accepted for valid code | An accepted key of a source that F# accepts fails the sweep |
 | The check that the lines are whole | For every random case, what we have at each of F#'s declarations is put together again from the lines, and must equal what our tree has |
-| The base script itself | Run once, over `c914fea7d`: it works. It also refreshes nine other grids' base files, which `main` has outgrown. I left those out, as they have nothing to do with this |
+| The base script itself | Run twice, over `c914fea7d` and `edcfcac12`: it works. It also refreshes nine other grids' base files, which `main` has outgrown. I left those out, as they have nothing to do with this |
 
 **I tried the whole-lines check** by making the lines drop a distinction, twice: always saying "nothing", and ignoring which
 module. The sweep fails at once, each time.
@@ -60,7 +70,7 @@ Of the 25,245 programs, `main` rejects 4,217 that F# accepts, has another tree f
 
 I didn't run the other tests: no code of theirs has changed. Nothing was run on macOS.
 
-## `main` panics on two broken files, which want an issue
+## `main` panics on two broken files (#2231)
 
 Both are debug assertions, and both have a line that is only a backtick. The first is random edit 11767, and the manifest pins
 it. The second I reported on `claude/cloud-report/2124-order`.
@@ -89,10 +99,17 @@ none for the second's. We take the end of the type's block for the end of the se
 takes what follows. If that can stand in a class (`let`, `do`), it is lost with no error, as in #2242's example. If it
 can't (`type`, `module`, `open`), it is rejected, as in the table's 2,652.
 
-The correction in the parked 2124a fixes both, and #2242's own example. I'm preparing it as a change of its own, to go
-right after 2124h, as you asked.
+The correction in the parked 2124a fixes both, and #2242's own example. As a change of its own, on these sets:
+
+- 1,850 more of the table's 25,245 programs are read right: 1,540 that `main` rejects and 310 that it gives the wrong tree. Another 106 go from
+  the wrong tree to a rejection, and wait for the change to module declarations. None that `main` reads right changes.
+- Of the random edits, 218 more valid ones are read right, and hundreds of declarations are no longer lost.
+- Five keys are worse, all in broken code, and each named with its reason. **One needs an issue:** `main` accepts
+  `{ new I with member _.P with get () = 1; member _.S() = 1 }`, which F# rejects.
+
+It still has to have its full checks. It goes right after 2124h.
 
 ## The order after this
 
-One at a time: 2124g, 2124e, 2124d, 2124f, 2124h, then #2242. I'm running 2124g and 2124d over these sets
-now. Please hold them until their reports name this commit.
+One at a time: 2124g, 2124e, 2124d, 2124f, 2124h, then #2242. All five filter
+branches pass these sets with nothing worse than `main`. Their last checks wait for this base, so please hold each until its report names this commit.
