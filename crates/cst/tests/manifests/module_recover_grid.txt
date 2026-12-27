@@ -1,7 +1,6 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_module_recover_grid::
-anon d1 | after-def +deeper | ) | `let a`: FCS in Let A, ours in Expr A
 anon d1 | after-def +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
 anon d1 | after-def same-line +deeper | ) | `let x`: FCS in Let A, ours in Let file
 anon d1 | after-def same-line +deeper | -> | `let x`: FCS in Let A, ours in Let file
@@ -615,7 +614,6 @@ anon d1 | in-open-paren | with | `let z`: FCS in Let A, ours in nowhere
 anon d1 | start +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
 anon d1 | start | ;; | `let x`: FCS in Let file, ours in Expr file
 anon d1 | start | ;; | `let z`: FCS in Let file, ours in nowhere
-anon d2 | after-def +deeper | ) | `let a`: FCS in Let A, ours in Expr A
 anon d2 | after-def +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
 anon d2 | after-def prior0 | let b = 1 | `let x`: FCS in Let file, ours in Let O
 anon d2 | after-def prior0 | module B = List | `let x`: FCS in Let file, ours in Let O
@@ -1410,7 +1408,6 @@ anon d2 | start prior3 | type T = int | `let x`: FCS in Let file, ours in Let O
 anon d2 | start | ;; | `let x`: FCS in Let file, ours in Expr file
 anon d2 | start | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d2 | start | ;; | `let z`: FCS in Let file, ours in nowhere
-anon d3 | after-def +deeper | ) | `let a`: FCS in Let A, ours in Expr A
 anon d3 | after-def +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
 anon d3 | after-def same-line +deeper | ) | `let x`: FCS in Let A, ours in Let P
 anon d3 | after-def same-line +deeper | ) | `let y`: FCS in Let O, ours in Let file
@@ -1718,7 +1715,6 @@ anon d3 | start +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
 anon d3 | start | ;; | `let x`: FCS in Let file, ours in Expr file
 anon d3 | start | ;; | `let y`: FCS in Let file, ours in nowhere
 anon d3 | start | ;; | `let z`: FCS in Let file, ours in nowhere
-begin d1 | after-def +deeper | ) | `let a`: FCS in Let A, ours in Expr A
 begin d1 | after-def +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
 begin d1 | after-def prior0 | end | `let x`: FCS in Let M, ours in nowhere
 begin d1 | after-def prior1 | end | `let x`: FCS in Let M, ours in nowhere
@@ -2173,7 +2169,6 @@ begin d1 | start prior1 | end | `let x`: FCS in Let M, ours in nowhere
 begin d1 | start prior2 | end | `let x`: FCS in Let M, ours in nowhere
 begin d1 | start prior3 | end | `let x`: FCS in Let M, ours in nowhere
 begin d1 | start | end | `let x`: FCS in Let M, ours in nowhere
-begin d2 | after-def +deeper | ) | `let a`: FCS in Let A, ours in Expr A
 begin d2 | after-def +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
 begin d2 | after-def prior0 | end | `let x`: FCS in Let O, ours in nowhere
 begin d2 | after-def prior1 | end | `let x`: FCS in Let O, ours in nowhere
@@ -2647,7 +2642,6 @@ begin d2 | start prior1 | end | `let x`: FCS in Let O, ours in nowhere
 begin d2 | start prior2 | end | `let x`: FCS in Let O, ours in nowhere
 begin d2 | start prior3 | end | `let x`: FCS in Let O, ours in nowhere
 begin d2 | start | end | `let x`: FCS in Let O, ours in nowhere
-begin d3 | after-def +deeper | ) | `let a`: FCS in Let A, ours in Expr A
 begin d3 | after-def +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
 begin d3 | after-def same-line +deeper | ) | `let x`: FCS in Let A, ours in Let P
 begin d3 | after-def same-line +deeper | ) | `let y`: FCS in Let O, ours in Let M
@@ -2823,7 +2817,6 @@ begin d3 | in-open-paren | type T = int | `type T`: FCS in Types A, ours in nowh
 begin d3 | in-open-paren | with | `let y`: FCS in Let O, ours in Let M
 begin d3 | start +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
 begin d3 | start | end | `let x`: FCS in Let P, ours in nowhere
-named d1 | after-def +deeper | ) | `let a`: FCS in Let A, ours in Expr A
 named d1 | after-def +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
 named d1 | after-def same-line +deeper | ) | `let x`: FCS in Let A, ours in Let M
 named d1 | after-def same-line +deeper | -> | `let x`: FCS in Let A, ours in Let M
@@ -3354,7 +3347,6 @@ named d1 | in-open-paren | open System | `let z`: FCS in Let A, ours in nowhere
 named d1 | in-open-paren | type T = int | `type T`: FCS in Types A, ours in nowhere
 named d1 | in-open-paren | with | `let z`: FCS in Let A, ours in nowhere
 named d1 | start +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
-named d2 | after-def +deeper | ) | `let a`: FCS in Let A, ours in Expr A
 named d2 | after-def +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
 named d2 | after-def prior0 | let b = 1 | `let x`: FCS in Let M, ours in Let O
 named d2 | after-def prior0 | module B = List | `let x`: FCS in Let M, ours in Let O
@@ -4020,7 +4012,6 @@ named d2 | start prior2 | type T = int | `let x`: FCS in Let M, ours in Let O
 named d2 | start prior3 | let b = 1 | `let x`: FCS in Let M, ours in Let O
 named d2 | start prior3 | module B = List | `let x`: FCS in Let M, ours in Let O
 named d2 | start prior3 | type T = int | `let x`: FCS in Let M, ours in Let O
-named d3 | after-def +deeper | ) | `let a`: FCS in Let A, ours in Expr A
 named d3 | after-def +deeper | let b = 1 | `let b`: FCS in Expr A, ours in Let A
 named d3 | after-def same-line +deeper | ) | `let x`: FCS in Let A, ours in Let P
 named d3 | after-def same-line +deeper | ) | `let y`: FCS in Let O, ours in Let M

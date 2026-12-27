@@ -3302,14 +3302,6 @@
 "module M\nlet a = 1\nlet x = { A = { r with a = b\n            }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@76
 "module M\nlet a = 1\nlet x = { A = { r with global.\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a =  }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a =  }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = \n                }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = \n                }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = \n              }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = \n              }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = \n            }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = \n            }\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = \n        b }; B = 1 } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = \n        b }; B = 1 } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = \n        b }; B = 1 } + y\ndo ()\n" | loses module[0]/Let@19
@@ -3458,94 +3450,22 @@
 "module M\nlet a = 1\nlet x = { A = { r with global.a = \n        b\n;\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = \n        b\ndo ()\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = \n        b\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c = d }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c = d }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c = d\n                }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c = d\n                }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c = d\n              }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c = d\n              }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c = d\n            }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c = d\n            }\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b; c = d\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b; c = d\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c = }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c = }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c =\n                }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c =\n                }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c =\n              }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c =\n              }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c =\n            }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c =\n            }\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b; c =\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b; c =\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c d }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c d }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c d\n                }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c d\n                }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c d\n              }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c d\n              }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c d\n            }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c d\n            }\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b; c d\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b; c d\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c\n                }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c\n                }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c\n              }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c\n              }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c\n            }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; c\n            }\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b; c\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b; c\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b; }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b;\n                }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b;\n                }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b;\n              }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b;\n              }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b;\n            }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b;\n            }\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b;\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c = d }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c = d }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c = d\n                }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c = d\n                }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c = d\n              }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c = d\n              }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c = d\n            }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c = d\n            }\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c = d\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c = d\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c = }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c = }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c =\n                }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c =\n                }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c =\n              }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c =\n              }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c =\n            }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c =\n            }\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c =\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c =\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c\n                }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c\n                }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c\n              }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c\n              }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c\n            }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c\n            }\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                       c\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n                }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n              }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n              }\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n            }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { A = { r with global.a = b\n            }\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b\n      c }; B = 1 } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b\n      c }; B = 1 } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { A = { r with global.a = b\n      c }; B = 1 } + y\ndo ()\n" | loses module[0]/Let@19
@@ -5252,62 +5172,6 @@
 "module M\nlet a = 1\nlet x = { r with global.\ndo ()\n" | loses module[0]/Expr@19
 "module M\nlet a = 1\nlet x = { r with global.\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.\nlet z = 2\n" | loses module[0]/Let@44
-"module M\nlet a = 1\nlet x = { r with global.a =  } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a =  } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a =  } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a =  } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a =  } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a =  } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a =  } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a =  } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = \n          } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = \n          } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = \n          } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = \n          } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = \n          } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = \n          } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = \n          } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = \n          } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = \n        } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = \n        } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = \n        } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = \n        } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = \n        } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = \n        } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = \n        } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = \n        } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n          } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n          } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n          } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n          } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n          } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n          } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n          } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n          } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n        } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n        } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n        } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n        } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n        } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n        } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n        } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n        } y\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@60
 "module M\nlet a = 1\nlet x = { r with global.a = b; c = d\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@70
@@ -5315,30 +5179,6 @@
 "module M\nlet a = 1\nlet x = { r with global.a = b; c = d\ndo ()\n" | loses module[0]/Expr@19
 "module M\nlet a = 1\nlet x = { r with global.a = b; c = d\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b; c = d\nlet z = 2\n" | loses module[0]/Let@56
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c = } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c =\n          } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c =\n          } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c =\n          } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c =\n          } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c =\n          } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c =\n          } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c =\n          } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c =\n          } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c =\n        } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c =\n        } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c =\n        } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c =\n        } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c =\n        } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c =\n        } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c =\n        } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c =\n        } y\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b; c =\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b; c =\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@58
 "module M\nlet a = 1\nlet x = { r with global.a = b; c =\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@68
@@ -5346,30 +5186,6 @@
 "module M\nlet a = 1\nlet x = { r with global.a = b; c =\ndo ()\n" | loses module[0]/Expr@19
 "module M\nlet a = 1\nlet x = { r with global.a = b; c =\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b; c =\nlet z = 2\n" | loses module[0]/Let@54
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d\n          } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d\n          } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d\n          } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d\n          } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d\n          } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d\n          } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d\n          } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d\n          } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d\n        } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d\n        } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d\n        } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d\n        } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d\n        } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d\n        } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d\n        } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c d\n        } y\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b; c d\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b; c d\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@58
 "module M\nlet a = 1\nlet x = { r with global.a = b; c d\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@68
@@ -5377,30 +5193,6 @@
 "module M\nlet a = 1\nlet x = { r with global.a = b; c d\ndo ()\n" | loses module[0]/Expr@19
 "module M\nlet a = 1\nlet x = { r with global.a = b; c d\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b; c d\nlet z = 2\n" | loses module[0]/Let@54
-"module M\nlet a = 1\nlet x = { r with global.a = b; c } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c\n          } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c\n          } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c\n          } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c\n          } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c\n          } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c\n          } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c\n          } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c\n          } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c\n        } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c\n        } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c\n        } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c\n        } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c\n        } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c\n        } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c\n        } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; c\n        } y\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b; c\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b; c\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@56
 "module M\nlet a = 1\nlet x = { r with global.a = b; c\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@66
@@ -5408,30 +5200,6 @@
 "module M\nlet a = 1\nlet x = { r with global.a = b; c\ndo ()\n" | loses module[0]/Expr@19
 "module M\nlet a = 1\nlet x = { r with global.a = b; c\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b; c\nlet z = 2\n" | loses module[0]/Let@52
-"module M\nlet a = 1\nlet x = { r with global.a = b; } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b; } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b;\n          } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b;\n          } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b;\n          } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b;\n          } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b;\n          } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b;\n          } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b;\n          } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b;\n          } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b;\n        } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b;\n        } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b;\n        } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b;\n        } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b;\n        } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b;\n        } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b;\n        } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b;\n        } y\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b;\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b;\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@54
 "module M\nlet a = 1\nlet x = { r with global.a = b;\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@64
@@ -5439,30 +5207,6 @@
 "module M\nlet a = 1\nlet x = { r with global.a = b;\ndo ()\n" | loses module[0]/Expr@19
 "module M\nlet a = 1\nlet x = { r with global.a = b;\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b;\nlet z = 2\n" | loses module[0]/Let@50
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n          } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n          } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n          } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n          } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n          } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n          } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n          } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n          } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n        } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n        } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n        } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n        } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n        } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n        } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n        } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n        } y\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@76
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@86
@@ -5470,30 +5214,6 @@
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\ndo ()\n" | loses module[0]/Expr@19
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = d\nlet z = 2\n" | loses module[0]/Let@72
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c = } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n          } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n          } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n          } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n          } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n          } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n          } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n          } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n          } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n        } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n        } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n        } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n        } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n        } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n        } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n        } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n        } y\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@74
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@84
@@ -5501,30 +5221,6 @@
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\ndo ()\n" | loses module[0]/Expr@19
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c =\nlet z = 2\n" | loses module[0]/Let@70
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n          } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n          } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n          } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n          } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n          } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n          } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n          } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n          } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n        } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n        } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n        } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n        } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n        } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n        } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n        } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n        } y\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@72
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@82
@@ -5532,22 +5228,6 @@
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\ndo ()\n" | loses module[0]/Expr@19
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b\n                 c\nlet z = 2\n" | loses module[0]/Let@68
-"module M\nlet a = 1\nlet x = { r with global.a = b\n          } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n          } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n          } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n          } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n          } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n          } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n          } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n          } y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n        } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n        } + y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n        } + y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n        } + y\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n        } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n        } y\n;\nlet z = 2\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n        } y\ndo ()\n" | loses module[0]/Let@19
-"module M\nlet a = 1\nlet x = { r with global.a = b\n        } y\nlet z = 2\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@19
 "module M\nlet a = 1\nlet x = { r with global.a = b\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@53
 "module M\nlet a = 1\nlet x = { r with global.a = b\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@63
@@ -14507,20 +14187,8 @@
 "module M\nlet x = { A = { r with global.\n    let z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a =  }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@79
-"module M\nlet x = { A = { r with global.a =  }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a =  }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a =  }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = \n                }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@95
-"module M\nlet x = { A = { r with global.a = \n                }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = \n                }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = \n                }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = \n              }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@93
-"module M\nlet x = { A = { r with global.a = \n              }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = \n              }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = \n              }\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = \n            }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = \n            }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = \n            }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = \n        b }; B = 1 } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = \n        b }; B = 1 } + y\n    let z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = \n        b }; B = 1 } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
@@ -14673,164 +14341,56 @@
 "module M\nlet x = { A = { r with global.a = \n        b\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = \n        b\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@80
-"module M\nlet x = { A = { r with global.a = b }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c = d }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@87
-"module M\nlet x = { A = { r with global.a = b; c = d }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c = d }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c = d }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c = d\n                }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@103
-"module M\nlet x = { A = { r with global.a = b; c = d\n                }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c = d\n                }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c = d\n                }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c = d\n              }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@101
-"module M\nlet x = { A = { r with global.a = b; c = d\n              }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c = d\n              }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c = d\n              }\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c = d\n            }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c = d\n            }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c = d\n            }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c = d\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c = d\n    let z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c = d\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c = }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@85
-"module M\nlet x = { A = { r with global.a = b; c = }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c = }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c = }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c =\n                }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@101
-"module M\nlet x = { A = { r with global.a = b; c =\n                }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c =\n                }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c =\n                }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c =\n              }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@99
-"module M\nlet x = { A = { r with global.a = b; c =\n              }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c =\n              }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c =\n              }\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c =\n            }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c =\n            }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c =\n            }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c =\n    let z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c =\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c d }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@85
-"module M\nlet x = { A = { r with global.a = b; c d }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c d }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c d }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c d\n                }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@101
-"module M\nlet x = { A = { r with global.a = b; c d\n                }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c d\n                }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c d\n                }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c d\n              }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@99
-"module M\nlet x = { A = { r with global.a = b; c d\n              }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c d\n              }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c d\n              }\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c d\n            }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c d\n            }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c d\n            }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c d\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c d\n    let z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c d\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@83
-"module M\nlet x = { A = { r with global.a = b; c }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c\n                }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@99
-"module M\nlet x = { A = { r with global.a = b; c\n                }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c\n                }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c\n                }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c\n              }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@97
-"module M\nlet x = { A = { r with global.a = b; c\n              }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c\n              }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c\n              }\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c\n            }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c\n            }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; c\n            }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c\n    let z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; c\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b; }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@81
-"module M\nlet x = { A = { r with global.a = b; }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b; }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b;\n                }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@97
-"module M\nlet x = { A = { r with global.a = b;\n                }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b;\n                }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b;\n                }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b;\n              }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@95
-"module M\nlet x = { A = { r with global.a = b;\n              }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b;\n              }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b;\n              }\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b;\n            }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b;\n            }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b;\n            }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b;\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b;\n    let z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b;\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c = d }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@109
-"module M\nlet x = { A = { r with global.a = b\n                       c = d }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c = d }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c = d }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c = d\n                }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@125
-"module M\nlet x = { A = { r with global.a = b\n                       c = d\n                }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c = d\n                }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c = d\n                }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c = d\n              }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@123
-"module M\nlet x = { A = { r with global.a = b\n                       c = d\n              }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c = d\n              }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c = d\n              }\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c = d\n            }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c = d\n            }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c = d\n            }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c = d\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c = d\n    let z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c = d\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c = }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@107
-"module M\nlet x = { A = { r with global.a = b\n                       c = }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c = }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c = }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c =\n                }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@123
-"module M\nlet x = { A = { r with global.a = b\n                       c =\n                }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c =\n                }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c =\n                }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c =\n              }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@121
-"module M\nlet x = { A = { r with global.a = b\n                       c =\n              }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c =\n              }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c =\n              }\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c =\n            }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c =\n            }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c =\n            }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c =\n    let z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c =\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@105
-"module M\nlet x = { A = { r with global.a = b\n                       c }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c\n                }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@121
-"module M\nlet x = { A = { r with global.a = b\n                       c\n                }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c\n                }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c\n                }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c\n              }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@119
-"module M\nlet x = { A = { r with global.a = b\n                       c\n              }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c\n              }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c\n              }\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c\n            }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c\n            }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                       c\n            }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c\n    let z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                       c\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n                }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@96
-"module M\nlet x = { A = { r with global.a = b\n                }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n                }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n              }; B =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@94
-"module M\nlet x = { A = { r with global.a = b\n              }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n              }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n              }\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n            }\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n            }\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { A = { r with global.a = b\n            }\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n      c }; B = 1 } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n      c }; B = 1 } + y\n    let z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { A = { r with global.a = b\n      c }; B = 1 } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
@@ -17796,62 +17356,6 @@
 "module M\nlet x = { r with global.\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@48
 "module M\nlet x = { r with global.\nlet z = 2\n" | loses module[0]/Let@34
 "module M\nlet x = { r with global.\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a =  } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a =  } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a =  } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a =  } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a =  } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a =  } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a =  } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a =  } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = \n          } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = \n          } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = \n          } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = \n          } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = \n          } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = \n          } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = \n          } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = \n          } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = \n        } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = \n        } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = \n        } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = \n        } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = \n        } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = \n        } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = \n        } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = \n        } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d\n          } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d\n          } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d\n          } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d\n          } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d\n          } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d\n          } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d\n          } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d\n          } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d\n        } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d\n        } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d\n        } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d\n        } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d\n        } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d\n        } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d\n        } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = d\n        } y\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { r with global.a = b; c = d\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@50
 "module M\nlet x = { r with global.a = b; c = d\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@64
 "module M\nlet x = { r with global.a = b; c = d\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@74
@@ -17862,30 +17366,6 @@
 "module M\nlet x = { r with global.a = b; c = d\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@60
 "module M\nlet x = { r with global.a = b; c = d\nlet z = 2\n" | loses module[0]/Let@46
 "module M\nlet x = { r with global.a = b; c = d\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c = } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c =\n          } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c =\n          } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c =\n          } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c =\n          } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c =\n          } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c =\n          } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c =\n          } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c =\n          } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c =\n        } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c =\n        } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c =\n        } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c =\n        } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c =\n        } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c =\n        } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c =\n        } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c =\n        } y\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { r with global.a = b; c =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@48
 "module M\nlet x = { r with global.a = b; c =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@62
 "module M\nlet x = { r with global.a = b; c =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@72
@@ -17896,30 +17376,6 @@
 "module M\nlet x = { r with global.a = b; c =\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@58
 "module M\nlet x = { r with global.a = b; c =\nlet z = 2\n" | loses module[0]/Let@44
 "module M\nlet x = { r with global.a = b; c =\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d\n          } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d\n          } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d\n          } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d\n          } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d\n          } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d\n          } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d\n          } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d\n          } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d\n        } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d\n        } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d\n        } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d\n        } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d\n        } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d\n        } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d\n        } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c d\n        } y\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { r with global.a = b; c d\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@48
 "module M\nlet x = { r with global.a = b; c d\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@62
 "module M\nlet x = { r with global.a = b; c d\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@72
@@ -17930,30 +17386,6 @@
 "module M\nlet x = { r with global.a = b; c d\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@58
 "module M\nlet x = { r with global.a = b; c d\nlet z = 2\n" | loses module[0]/Let@44
 "module M\nlet x = { r with global.a = b; c d\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c\n          } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c\n          } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c\n          } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c\n          } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c\n          } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c\n          } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c\n          } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c\n          } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c\n        } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c\n        } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c\n        } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c\n        } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c\n        } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c\n        } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c\n        } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; c\n        } y\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { r with global.a = b; c\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@46
 "module M\nlet x = { r with global.a = b; c\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@60
 "module M\nlet x = { r with global.a = b; c\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@70
@@ -17964,30 +17396,6 @@
 "module M\nlet x = { r with global.a = b; c\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@56
 "module M\nlet x = { r with global.a = b; c\nlet z = 2\n" | loses module[0]/Let@42
 "module M\nlet x = { r with global.a = b; c\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b; } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b;\n          } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b;\n          } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b;\n          } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b;\n          } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b;\n          } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b;\n          } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b;\n          } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b;\n          } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b;\n        } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b;\n        } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b;\n        } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b;\n        } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b;\n        } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b;\n        } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b;\n        } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b;\n        } y\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { r with global.a = b;\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@44
 "module M\nlet x = { r with global.a = b;\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@58
 "module M\nlet x = { r with global.a = b;\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@68
@@ -17998,30 +17406,6 @@
 "module M\nlet x = { r with global.a = b;\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@54
 "module M\nlet x = { r with global.a = b;\nlet z = 2\n" | loses module[0]/Let@40
 "module M\nlet x = { r with global.a = b;\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d\n          } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d\n          } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d\n          } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d\n          } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d\n          } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d\n          } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d\n          } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d\n          } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d\n        } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d\n        } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d\n        } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d\n        } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d\n        } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d\n        } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d\n        } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = d\n        } y\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { r with global.a = b\n                 c = d\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@66
 "module M\nlet x = { r with global.a = b\n                 c = d\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@80
 "module M\nlet x = { r with global.a = b\n                 c = d\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
@@ -18032,30 +17416,6 @@
 "module M\nlet x = { r with global.a = b\n                 c = d\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@76
 "module M\nlet x = { r with global.a = b\n                 c = d\nlet z = 2\n" | loses module[0]/Let@62
 "module M\nlet x = { r with global.a = b\n                 c = d\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c = } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c =\n          } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c =\n          } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c =\n          } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c =\n          } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c =\n          } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c =\n          } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c =\n          } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c =\n          } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c =\n        } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c =\n        } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c =\n        } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c =\n        } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c =\n        } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c =\n        } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c =\n        } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c =\n        } y\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { r with global.a = b\n                 c =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@64
 "module M\nlet x = { r with global.a = b\n                 c =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@78
 "module M\nlet x = { r with global.a = b\n                 c =\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@88
@@ -18066,30 +17426,6 @@
 "module M\nlet x = { r with global.a = b\n                 c =\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@74
 "module M\nlet x = { r with global.a = b\n                 c =\nlet z = 2\n" | loses module[0]/Let@60
 "module M\nlet x = { r with global.a = b\n                 c =\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c\n          } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c\n          } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c\n          } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c\n          } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c\n          } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c\n          } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c\n          } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c\n          } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c\n        } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c\n        } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c\n        } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c\n        } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c\n        } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c\n        } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c\n        } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n                 c\n        } y\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { r with global.a = b\n                 c\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@62
 "module M\nlet x = { r with global.a = b\n                 c\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@76
 "module M\nlet x = { r with global.a = b\n                 c\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@86
@@ -18100,22 +17436,6 @@
 "module M\nlet x = { r with global.a = b\n                 c\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@72
 "module M\nlet x = { r with global.a = b\n                 c\nlet z = 2\n" | loses module[0]/Let@58
 "module M\nlet x = { r with global.a = b\n                 c\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n          } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n          } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n          } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n          } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n          } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n          } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n          } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n          } y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n        } + y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n        } + y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n        } + y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n        } + y\nlet z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n        } y\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n        } y\n    let z = 2\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n        } y\n  ; let z = 2\nlet y = 3\n" | loses module[0]/Let@9
-"module M\nlet x = { r with global.a = b\n        } y\nlet z = 2\n" | loses module[0]/Let@9
 "module M\nlet x = { r with global.a = b\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@43
 "module M\nlet x = { r with global.a = b\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@57
 "module M\nlet x = { r with global.a = b\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@67
