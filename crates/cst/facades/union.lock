@@ -463,12 +463,14 @@ accessor	Attribute	target	option token
 accessor	Attribute	type_name	option node LongIdent
 accessor	AttributeList	attributes	iter node Attribute
 accessor	AttributesDecl	attributes	iter node AttributeList
+accessor	AutoProperty	access	option token
 accessor	AutoProperty	attributes	iter node AttributeList
 accessor	AutoProperty	expr	option enum Expr
 accessor	AutoProperty	ident	option token
 accessor	AutoProperty	is_static	bool
 accessor	AutoProperty	prop_kind	value AutoPropertyKind
 accessor	AutoProperty	ty	option enum Type
+accessor	Binding	access	option token
 accessor	Binding	attributes	iter node AttributeList
 accessor	Binding	ctor_self_id	option token
 accessor	Binding	expr	option enum Expr
@@ -505,6 +507,7 @@ accessor	EnumCase	operator_name	option (static-str, text-range)
 accessor	EnumCase	value	option enum Expr
 accessor	EnumRepr	cases	iter node EnumCase
 accessor	ExceptionDefnDecl	abbrev_path	option node LongIdent
+accessor	ExceptionDefnDecl	access	option token
 accessor	ExceptionDefnDecl	attributes	iter node AttributeList
 accessor	ExceptionDefnDecl	members	iter enum MemberDefn
 accessor	ExceptionDefnDecl	union_case	option node UnionCase
@@ -514,6 +517,7 @@ accessor	ExternArg	c_type_base	option value ExternCTypeBase
 accessor	ExternArg	c_type_suffixes	iter value ExternCTypeSuffix
 accessor	ExternArg	name	option token
 accessor	ExternArg	ty	option node LongIdent
+accessor	ExternDecl	access	option token
 accessor	ExternDecl	args	iter node ExternArg
 accessor	ExternDecl	attributes	iter node AttributeList
 accessor	ExternDecl	name	option node LongIdent
@@ -535,11 +539,13 @@ accessor	FunExpr	args	iter enum Pat
 accessor	FunExpr	body	option enum Expr
 accessor	FunType	arg	option enum Type
 accessor	FunType	ret	option enum Type
+accessor	GetSetAccessor	access	option token
 accessor	GetSetAccessor	args	iter enum Pat
 accessor	GetSetAccessor	attributes	iter node AttributeList
 accessor	GetSetAccessor	body	option enum Expr
 accessor	GetSetAccessor	is_get	bool
 accessor	GetSetAccessor	return_type	option enum Type
+accessor	GetSetMember	access	option token
 accessor	GetSetMember	attributes	iter node AttributeList
 accessor	GetSetMember	getter	option node GetSetAccessor
 accessor	GetSetMember	head_pat	option node LongIdentPat
@@ -553,6 +559,7 @@ accessor	IfThenElseExpr	else_branch	option enum Expr
 accessor	IfThenElseExpr	has_else	bool
 accessor	IfThenElseExpr	then_branch	option enum Expr
 accessor	ImplFile	modules	iter node ModuleOrNamespace
+accessor	ImplicitCtor	access	option token
 accessor	ImplicitCtor	args	option enum Pat
 accessor	ImplicitCtor	attributes	iter node AttributeList
 accessor	ImplicitCtor	self_id	option token
@@ -643,11 +650,13 @@ accessor	MemberMethod	attributes	iter node AttributeList
 accessor	MemberMethod	binding	option node Binding
 accessor	MemberMethod	is_static	bool
 accessor	MemberMethod	leading_keyword	value MemberLeading
+accessor	MemberSig	access	option token
 accessor	MemberSig	attributes	iter node AttributeList
 accessor	MemberSig	leading_keyword	value MemberSigLeading
 accessor	MemberSig	val_sig	option node ValSig
 accessor	ModuleAbbrevDecl	ident	option node LongIdent
 accessor	ModuleAbbrevDecl	long_id	option node LongIdent
+accessor	ModuleOrNamespace	access	option token
 accessor	ModuleOrNamespace	attributes	iter node AttributeList
 accessor	ModuleOrNamespace	decls	iter enum ModuleDecl
 accessor	ModuleOrNamespace	is_anon	bool
@@ -660,6 +669,7 @@ accessor	NamePatPair	pat	option enum Pat
 accessor	NamePatPairs	pairs	iter node NamePatPair
 accessor	NamedPat	active_pat_name	option node ActivePatName
 accessor	NamedPat	ident	option token
+accessor	NestedModuleDecl	access	option token
 accessor	NestedModuleDecl	attributes	iter node AttributeList
 accessor	NestedModuleDecl	decls	iter enum ModuleDecl
 accessor	NestedModuleDecl	is_rec	bool
@@ -710,6 +720,7 @@ accessor	RecordFieldDecl	ty	option enum Type
 accessor	RecordPat	fields	iter node RecordPatField
 accessor	RecordPatField	name	option node LongIdent
 accessor	RecordPatField	pat	option enum Pat
+accessor	RecordRepr	access	option token
 accessor	RecordRepr	fields	iter node RecordFieldDecl
 accessor	RecordRepr	items	iter enum RecordReprItem
 accessor	RecordSpread	expr	option enum Expr
@@ -766,6 +777,7 @@ accessor	TyparExpr	ident	option token
 accessor	TypeAbbrev	ty	option enum Type
 accessor	TypeAppExpr	expr	option enum Expr
 accessor	TypeAppExpr	type_args	vec enum Type
+accessor	TypeDefn	access	option token
 accessor	TypeDefn	attributes	iter node AttributeList
 accessor	TypeDefn	constraints	iter node TyparConstraint
 accessor	TypeDefn	implicit_ctor	option node ImplicitCtor
@@ -794,11 +806,13 @@ accessor	UpcastExpr	expr	option enum Expr
 accessor	UpcastExpr	ty	option enum Type
 accessor	ValDecl	attributes	iter node AttributeList
 accessor	ValDecl	val_sig	option node ValSig
+accessor	ValField	access	option token
 accessor	ValField	attributes	iter node AttributeList
 accessor	ValField	ident	option token
 accessor	ValField	is_mutable	bool
 accessor	ValField	is_static	bool
 accessor	ValField	ty	option enum Type
+accessor	ValSig	access	option token
 accessor	ValSig	active_pat_name	option node ActivePatName
 accessor	ValSig	constraints	iter node TyparConstraint
 accessor	ValSig	ident	option token

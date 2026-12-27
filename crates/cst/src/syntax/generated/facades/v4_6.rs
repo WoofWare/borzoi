@@ -2903,6 +2903,9 @@ impl AttributesDecl {
 }
 
 impl AutoProperty {
+    pub fn access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.access()
+    }
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
     }
@@ -2924,6 +2927,9 @@ impl AutoProperty {
 }
 
 impl Binding {
+    pub fn access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.access()
+    }
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
     }
@@ -3080,6 +3086,9 @@ impl ExceptionDefnDecl {
     pub fn abbrev_path(&self) -> Option<LongIdent> {
         self.0.abbrev_path().and_then(LongIdent::from_union)
     }
+    pub fn access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.access()
+    }
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
     }
@@ -3116,6 +3125,9 @@ impl ExternArg {
 }
 
 impl ExternDecl {
+    pub fn access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.access()
+    }
     pub fn args(&self) -> impl Iterator<Item = ExternArg> + '_ {
         self.0.args().filter_map(ExternArg::from_union)
     }
@@ -3200,6 +3212,9 @@ impl FunType {
 }
 
 impl GetSetAccessor {
+    pub fn access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.access()
+    }
     pub fn args(&self) -> impl Iterator<Item = Pat> + '_ {
         self.0.args().filter_map(Pat::from_union)
     }
@@ -3218,6 +3233,9 @@ impl GetSetAccessor {
 }
 
 impl GetSetMember {
+    pub fn access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.access()
+    }
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
     }
@@ -3272,6 +3290,9 @@ impl ImplFile {
 }
 
 impl ImplicitCtor {
+    pub fn access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.access()
+    }
     pub fn args(&self) -> Option<Pat> {
         self.0.args().and_then(Pat::from_union)
     }
@@ -3644,6 +3665,9 @@ impl MemberMethod {
 }
 
 impl MemberSig {
+    pub fn access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.access()
+    }
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
     }
@@ -3665,6 +3689,9 @@ impl ModuleAbbrevDecl {
 }
 
 impl ModuleOrNamespace {
+    pub fn access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.access()
+    }
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
     }
@@ -3713,6 +3740,9 @@ impl NamedPat {
 }
 
 impl NestedModuleDecl {
+    pub fn access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.access()
+    }
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
     }
@@ -3929,6 +3959,9 @@ impl RecordPatField {
 }
 
 impl RecordRepr {
+    pub fn access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.access()
+    }
     pub fn fields(&self) -> impl Iterator<Item = RecordFieldDecl> + '_ {
         self.0.fields().filter_map(RecordFieldDecl::from_union)
     }
@@ -4162,6 +4195,9 @@ impl TypeAppExpr {
 }
 
 impl TypeDefn {
+    pub fn access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.access()
+    }
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
     }
@@ -4273,6 +4309,9 @@ impl ValDecl {
 }
 
 impl ValField {
+    pub fn access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.access()
+    }
     pub fn attributes(&self) -> impl Iterator<Item = AttributeList> + '_ {
         self.0.attributes().filter_map(AttributeList::from_union)
     }
@@ -4291,6 +4330,9 @@ impl ValField {
 }
 
 impl ValSig {
+    pub fn access(&self) -> Option<crate::syntax::SyntaxToken> {
+        self.0.access()
+    }
     pub fn active_pat_name(&self) -> Option<ActivePatName> {
         self.0.active_pat_name().and_then(ActivePatName::from_union)
     }

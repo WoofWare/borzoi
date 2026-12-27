@@ -39,98 +39,9 @@ fn cst_access_from_token(t: &SyntaxToken) -> NormalisedAccess {
     }
 }
 
-/// Read the accessibility modifier a facade node captured as a *direct-child*
-/// `ACCESS_TOK` token. `None` when the node has no such child. Every access
-/// site except the type header (which has two candidate slots — see
-/// [`cst_type_header_access`]) carries at most one such token.
-fn cst_access(node: &borzoi_cst::syntax::SyntaxNode) -> Option<NormalisedAccess> {
-    node.children_with_tokens()
-        .filter_map(|e| e.into_token())
-        .find(|t| t.kind() == SyntaxKind::ACCESS_TOK)
-        .map(|t| cst_access_from_token(&t))
-}
-
-/// A property accessor's *own* access (`with private get () = …`): the
-/// `ACCESS_TOK` before its `get` or `set`. One after it is an argument's
-/// ([`NormalisedPat::Access`]).
-fn cst_accessor_access(node: &borzoi_cst::syntax::SyntaxNode) -> Option<NormalisedAccess> {
-    node.children_with_tokens()
-        .filter_map(|e| e.into_token())
-        .take_while(|t| !matches!(t.kind(), SyntaxKind::GET_TOK | SyntaxKind::SET_TOK))
-        .find(|t| t.kind() == SyntaxKind::ACCESS_TOK)
-        .map(|t| cst_access_from_token(&t))
-}
-
-/// The type definition's *own* before-name access (`type internal Foo`): the
-/// `ACCESS_TOK` that precedes the name's `LONG_IDENT`. A `TYPE_DEFN` can also
-/// carry an after-name `ACCESS_TOK` (`type C private = …`, which FCS *discards*
-/// — no `ImplicitCtor`, `SynComponentInfo.accessibility` stays `None`), so this
-/// stops at the name and ignores any access at or after it.
-fn cst_type_header_access(node: &borzoi_cst::syntax::SyntaxNode) -> Option<NormalisedAccess> {
-    for elem in node.children_with_tokens() {
-        match elem {
-            borzoi_cst::syntax::NodeOrToken::Token(t) if t.kind() == SyntaxKind::ACCESS_TOK => {
-                return Some(cst_access_from_token(&t));
-            }
-            // The name is the first `LONG_IDENT` child (or a tuple type
-            // extension's head); a before-name access must precede it. Anything
-            // from here on is the after-name slot.
-            borzoi_cst::syntax::NodeOrToken::Node(n)
-                if matches!(
-                    n.kind(),
-                    SyntaxKind::LONG_IDENT | SyntaxKind::TUPLE_TYPE_EXTENSION_HEAD
-                ) =>
-            {
-                return None;
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// The access modifier appearing *before* the first `IDENT_TOK` (a construct's
-/// name). Used for an auto-property, whose *overall* access (`member val
-/// private X`) sits before the name, while a trailing `with private get`
-/// accessor modifier — which FCS homes on the getter slot, not the property's
-/// overall `SynValSigAccess` field — sits after and must be ignored.
-fn cst_access_before_name_ident(node: &borzoi_cst::syntax::SyntaxNode) -> Option<NormalisedAccess> {
-    for elem in node.children_with_tokens() {
-        if let borzoi_cst::syntax::NodeOrToken::Token(t) = elem {
-            match t.kind() {
-                SyntaxKind::ACCESS_TOK => return Some(cst_access_from_token(&t)),
-                SyntaxKind::IDENT_TOK => return None,
-                _ => {}
-            }
-        }
-    }
-    None
-}
-
-/// The *leading* accessibility of a signature member (`SynMemberSig.Member`),
-/// which FCS keeps in `SynValSig.accessibility` (the overall `SynValSigAccess`
-/// slot). A `private new : …` ctor sig captures the modifier as a `MEMBER_SIG`
-/// child *before* the `VAL_SIG`; a `member internal M : …` captures it inside
-/// the `VAL_SIG`, before the name. A *trailing* accessor modifier
-/// (`member P : int with private get`) sits after the `VAL_SIG` and is
-/// deliberately ignored — FCS homes it on the per-accessor slot, leaving the
-/// overall access `None`.
-fn cst_member_sig_access(
-    ms: &borzoi_cst::syntax::SyntaxNode,
-    vs: &borzoi_cst::syntax::SyntaxNode,
-) -> Option<NormalisedAccess> {
-    for elem in ms.children_with_tokens() {
-        match elem {
-            borzoi_cst::syntax::NodeOrToken::Token(t) if t.kind() == SyntaxKind::ACCESS_TOK => {
-                return Some(cst_access_from_token(&t));
-            }
-            // The `VAL_SIG` holds the name (and any `with get/set` accessor
-            // access after it); a leading modifier must precede it.
-            borzoi_cst::syntax::NodeOrToken::Node(n) if n.kind() == SyntaxKind::VAL_SIG => break,
-            _ => {}
-        }
-    }
-    cst_access_before_name_ident(vs)
+/// What a node's `access` accessor answers.
+fn access(token: Option<SyntaxToken>) -> Option<NormalisedAccess> {
+    token.map(|t| cst_access_from_token(&t))
 }
 
 pub fn normalise_parse(parse: &Parse) -> NormalisedRoot {
@@ -175,7 +86,7 @@ pub fn impl_module_header(m: &ModuleOrNamespace) -> NormalisedModule {
         kind: module_kind(m),
         is_rec: m.is_rec(),
         attributes: normalise_attribute_lists(m.attributes(), &mut local),
-        access: cst_access(m.syntax()),
+        access: access(m.access()),
         decls: Vec::new(),
     }
 }
@@ -187,7 +98,7 @@ pub fn sig_module_header(m: &ModuleOrNamespace) -> NormalisedSigModule {
         kind: module_kind(m),
         is_rec: m.is_rec(),
         attributes: normalise_attribute_lists(m.attributes(), &mut local),
-        access: cst_access(m.syntax()),
+        access: access(m.access()),
         decls: Vec::new(),
     }
 }
@@ -244,7 +155,7 @@ fn normalise_sig_module(m: &ModuleOrNamespace) -> NormalisedSigModule {
         kind: module_kind(m),
         is_rec: m.is_rec(),
         attributes: normalise_attribute_lists(m.attributes(), &mut local),
-        access: cst_access(m.syntax()),
+        access: access(m.access()),
         decls: m
             .sig_decls()
             .filter(|d| !is_light_sig_hash_directive(d))
@@ -304,7 +215,7 @@ fn normalise_sig_decl_with(d: &SigDecl, recurse: bool) -> NormalisedSigDecl {
             NormalisedSigDecl::Val {
                 attributes,
                 name,
-                access: cst_access(vs.syntax()),
+                access: access(vs.access()),
                 is_inline: has_token(vs.syntax(), SyntaxKind::INLINE_TOK),
                 is_mutable: has_token(vs.syntax(), SyntaxKind::MUTABLE_TOK),
                 typars: val_sig_typars(&vs),
@@ -329,7 +240,7 @@ fn normalise_sig_decl_with(d: &SigDecl, recurse: bool) -> NormalisedSigDecl {
                 long_id,
                 is_rec: nm.is_rec(),
                 attributes,
-                access: cst_access(nm.syntax()),
+                access: access(nm.access()),
                 decls: if recurse {
                     nm.sig_decls()
                         .filter(|d| !is_light_sig_hash_directive(d))
@@ -420,7 +331,7 @@ fn normalise_module(m: &ModuleOrNamespace) -> NormalisedModule {
         kind: module_kind(m),
         is_rec: m.is_rec(),
         attributes,
-        access: cst_access(m.syntax()),
+        access: access(m.access()),
         decls: m
             .decls()
             .filter(|d| !is_light_hash_directive(d))
@@ -535,7 +446,7 @@ fn normalise_decl_with(d: &ModuleDecl, recurse: bool) -> NormalisedDecl {
                 long_id,
                 is_rec: nm.is_rec(),
                 attributes,
-                access: cst_access(nm.syntax()),
+                access: access(nm.access()),
                 decls: if recurse {
                     nm.decls()
                         .filter(|d| !is_light_hash_directive(d))
@@ -703,7 +614,7 @@ fn normalise_exception_defn(e: &ExceptionDefnDecl) -> NormalisedExnDefn {
     let members = e.members().map(|m| normalise_member(&m)).collect();
     NormalisedExnDefn {
         attributes,
-        access: cst_access(e.syntax()),
+        access: access(e.access()),
         case,
         abbrev,
         members,
@@ -817,7 +728,7 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
             // `extern [access] ret Name(…)` — the modifier is an `ACCESS_TOK`
             // child of the `EXTERN_DECL`; FCS homes it on the lowered binding's
             // `LongIdent` head pattern.
-            access: cst_access(e.syntax()),
+            access: access(e.access()),
             self_id: None,
             pat,
             return_type: Some(ret_ty),
@@ -980,7 +891,7 @@ fn normalise_type_defn(d: &TypeDefn) -> NormalisedTypeDefn {
     };
     NormalisedTypeDefn {
         attributes,
-        access: cst_type_header_access(d.syntax()),
+        access: access(d.access()),
         long_id,
         head_type,
         typars,
@@ -1039,7 +950,7 @@ fn normalise_implicit_ctor(c: &ImplicitCtor) -> NormalisedMember {
         args,
         self_id,
         attributes,
-        access: cst_access(c.syntax()),
+        access: access(c.access()),
     }
 }
 
@@ -1170,7 +1081,7 @@ fn normalise_type_repr(r: &TypeDefnRepr) -> NormalisedTypeRepr {
                 .expect("TYPE_ABBREV must wrap a type (its `rhsType`)"),
         )),
         TypeDefnRepr::Record(rec) => NormalisedTypeRepr::Record {
-            access: cst_access(rec.syntax()),
+            access: access(rec.access()),
             fields: record_items(rec.items(), rec.fields(), |item| match item {
                 RecordReprItem::Field(f) => Some(f.clone()),
                 RecordReprItem::Spread(_) => None,
@@ -1186,7 +1097,7 @@ fn normalise_type_repr(r: &TypeDefnRepr) -> NormalisedTypeRepr {
             .collect(),
         },
         TypeDefnRepr::Union(u) => NormalisedTypeRepr::Union {
-            access: u.access().map(|t| cst_access_from_token(&t)),
+            access: access(u.access()),
             cases: u.cases().map(|c| normalise_union_case(&c)).collect(),
         },
         TypeDefnRepr::Enum(e) => {
@@ -1401,7 +1312,7 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
             // onto *every* present accessor binding's head pattern. A
             // per-accessor `and private set` modifier lives inside the
             // `GET_SET_ACCESSOR` and takes precedence.
-            let member_access = cst_access(gsm.syntax());
+            let member_access = access(gsm.access());
             let accessor = |a: GetSetAccessor, is_setter: bool| {
                 let mut counter = 0u32;
                 // The accessor binding's `SynBinding.attributes` (phase 10.7f) is the
@@ -1441,7 +1352,7 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 let body = annotated_body(body, return_type.as_ref());
                 NormalisedAccessor {
                     attributes,
-                    access: cst_accessor_access(a.syntax()).or(member_access),
+                    access: access(a.access()).or(member_access),
                     args,
                     return_type,
                     body,
@@ -1512,7 +1423,7 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 // The *overall* access (`member val private X`), before the
                 // name — not a trailing `with private get`, which is the
                 // accessor's.
-                access: cst_access_before_name_ident(ap.syntax()),
+                access: access(ap.access()),
             }
         }
         MemberDefn::AbstractSlot(a) => {
@@ -1645,7 +1556,7 @@ fn normalise_member_sig(ms: &MemberSig) -> NormalisedMember {
         // FCS keeps a legal sig member's *overall* access in
         // `SynValSig.accessibility`; a trailing `with private get` accessor
         // modifier lives on the per-accessor slot (overall stays `None`).
-        access: cst_member_sig_access(ms.syntax(), vs.syntax()),
+        access: access(ms.access()),
     }
 }
 
@@ -1837,7 +1748,7 @@ fn normalise_val_field(f: &ValField) -> NormalisedField {
     NormalisedField {
         attributes: normalise_attribute_lists(f.attributes(), &mut counter),
         // `SynField.accessibility` (field 6) — `val mutable internal x : int`.
-        access: cst_access(f.syntax()),
+        access: access(f.access()),
         name: f.ident().map(|t| strip_backticks(t.text()).to_string()),
         ty: type_slot(f.ty()),
         is_mutable: f.is_mutable(),
@@ -1926,7 +1837,7 @@ fn normalise_binding(
         // FCS homes a binding's access on its head pattern; our tree captures it
         // as an `ACCESS_TOK` child of the `BINDING` node (a sibling of the
         // pattern), so read it here.
-        access: cst_access(b.syntax()),
+        access: access(b.access()),
         self_id: b
             .ctor_self_id()
             .map(|t| strip_backticks(t.text()).to_string()),

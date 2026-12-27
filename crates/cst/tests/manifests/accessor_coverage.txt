@@ -45,12 +45,14 @@ Attribute::target
 Attribute::type_name
 AttributeList::attributes
 AttributesDecl::attributes
+AutoProperty::access
 AutoProperty::attributes
 AutoProperty::expr
 AutoProperty::ident
 AutoProperty::is_static
 AutoProperty::prop_kind
 AutoProperty::ty
+Binding::access
 Binding::attributes
 Binding::ctor_self_id
 Binding::expr
@@ -85,6 +87,7 @@ EnumCase::operator_name
 EnumCase::value
 EnumRepr::cases
 ExceptionDefnDecl::abbrev_path
+ExceptionDefnDecl::access
 ExceptionDefnDecl::attributes
 ExceptionDefnDecl::members
 ExceptionDefnDecl::union_case
@@ -94,6 +97,7 @@ ExternArg::c_type_base
 ExternArg::c_type_suffixes
 ExternArg::name
 ExternArg::ty
+ExternDecl::access
 ExternDecl::args
 ExternDecl::attributes
 ExternDecl::name
@@ -114,10 +118,12 @@ FunExpr::args
 FunExpr::body
 FunType::arg
 FunType::ret
+GetSetAccessor::access
 GetSetAccessor::args
 GetSetAccessor::attributes
 GetSetAccessor::body
 GetSetAccessor::return_type
+GetSetMember::access
 GetSetMember::attributes
 GetSetMember::getter
 GetSetMember::head_pat
@@ -131,6 +137,7 @@ IfThenElseExpr::else_branch
 IfThenElseExpr::has_else
 IfThenElseExpr::then_branch
 ImplFile::modules
+ImplicitCtor::access
 ImplicitCtor::args
 ImplicitCtor::attributes
 ImplicitCtor::self_id
@@ -215,11 +222,13 @@ MemberMethod::attributes
 MemberMethod::binding
 MemberMethod::is_static
 MemberMethod::leading_keyword
+MemberSig::access
 MemberSig::attributes
 MemberSig::leading_keyword
 MemberSig::val_sig
 ModuleAbbrevDecl::ident
 ModuleAbbrevDecl::long_id
+ModuleOrNamespace::access
 ModuleOrNamespace::attributes
 ModuleOrNamespace::decls
 ModuleOrNamespace::is_rec
@@ -231,6 +240,7 @@ NamePatPair::pat
 NamePatPairs::pairs
 NamedPat::active_pat_name
 NamedPat::ident
+NestedModuleDecl::access
 NestedModuleDecl::attributes
 NestedModuleDecl::decls
 NestedModuleDecl::is_rec
@@ -280,6 +290,7 @@ RecordFieldDecl::ty
 RecordPat::fields
 RecordPatField::name
 RecordPatField::pat
+RecordRepr::access
 RecordRepr::fields
 RecordRepr::items
 RecordSpread::expr
@@ -335,6 +346,7 @@ TyparExpr::ident
 TypeAbbrev::ty
 TypeAppExpr::expr
 TypeAppExpr::type_args
+TypeDefn::access
 TypeDefn::attributes
 TypeDefn::constraints
 TypeDefn::implicit_ctor
@@ -363,11 +375,13 @@ UpcastExpr::expr
 UpcastExpr::ty
 ValDecl::attributes
 ValDecl::val_sig
+ValField::access
 ValField::attributes
 ValField::ident
 ValField::is_mutable
 ValField::is_static
 ValField::ty
+ValSig::access
 ValSig::active_pat_name
 ValSig::constraints
 ValSig::ident

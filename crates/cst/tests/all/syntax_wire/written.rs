@@ -157,6 +157,11 @@ const FIXTURES: &[(&str, FileKind, &[&str])] = &[
         &["ExternRet.c_type_suffixes[] true"],
     ),
     (
+        "extern int private f()\n",
+        FileKind::Impl,
+        &["ExternDecl.access? true"],
+    ),
+    (
         "let inline f x =\n    g x\n    when 'T struct = h x\n",
         FileKind::Impl,
         &["StaticOptCondition.is_struct true"],
