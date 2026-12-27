@@ -580,6 +580,14 @@ impl Disk for Rc<RefCell<Model>> {
         let model = self.borrow();
         Ok((model.stamp(path)?, model.bytes(path)?))
     }
+
+    fn mount_is_known(&self, path: &Path, dev: u64) -> bool {
+        crate::observed::mounts::is_known(path, dev, |path| {
+            let dev = self.stat(path).ok()?.dev;
+            let known = !self.borrow().quiet.contains(&dev);
+            Some(crate::observed::mounts::Mount { dev, known })
+        })
+    }
 }
 
 /// Whether `path` ends with a separator, which makes the kernel resolve its

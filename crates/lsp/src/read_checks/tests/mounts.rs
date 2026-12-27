@@ -1130,6 +1130,32 @@ fn stamps_that_show_every_change_need_no_event() {
     }
 }
 
+/// The model's disk knows each mount but the quiet one, asked by any path on
+/// it, and nothing of a device that neither the path nor its parent is on.
+#[test]
+fn the_model_knows_every_mount_but_the_quiet_one() {
+    use crate::vfs::Disk as _;
+    for tree in trees(&[Quiet::Root, Quiet::Mount, Quiet::Neither]) {
+        let disk = Rc::new(RefCell::new(tree.model()));
+        for at in tree.paths() {
+            let Ok(stamp) = disk.stat(p(at)) else {
+                continue;
+            };
+            let known = match stamp.dev {
+                1 => tree.quiet != Quiet::Root,
+                MOUNT => tree.quiet != Quiet::Mount,
+                dev => panic!("{at} is on {dev}"),
+            };
+            assert_eq!(
+                disk.mount_is_known(p(at), stamp.dev),
+                known,
+                "{tree:?}, {at}"
+            );
+            assert!(!disk.mount_is_known(p(at), 3), "{tree:?}, {at}");
+        }
+    }
+}
+
 /// A row of an issue's table: the reads it says are stale, and those it says
 /// are right.
 struct Row {
