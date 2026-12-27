@@ -922,6 +922,38 @@ impl Parser<'_> {
             })
     }
 
+    /// Whether a stray `)` or `}` that LexFilter swallowed starts at byte `start`, at
+    /// or after the cursor. One that closes a bracket after the cursor isn't stray.
+    pub(super) fn stray_swallowed_closer_starts_at(&self, start: usize) -> bool {
+        let mut open = Vec::new();
+        for i in self.raw_pos..self.raw_tokens.len() {
+            let at = self.raw_tokens.span(i).start;
+            if at > start {
+                break;
+            }
+            let closer = match self.raw_tokens.kind(i) {
+                RawKind::Lexed(TokenKind::LParen) => {
+                    open.push(TokenKind::RParen);
+                    continue;
+                }
+                RawKind::Lexed(TokenKind::LBrace) => {
+                    open.push(TokenKind::RBrace);
+                    continue;
+                }
+                RawKind::Lexed(closer @ (TokenKind::RParen | TokenKind::RBrace)) => closer,
+                _ => continue,
+            };
+            let closes = open.last() == Some(&closer);
+            if at == start {
+                return !closes && !self.filtered_stream_carries(start);
+            }
+            if closes {
+                open.pop();
+            }
+        }
+        false
+    }
+
     /// Whether the filtered cursor meets the next `n` raw tokens with no layout
     /// virtual ([`VirtualClass::Layout`]) before any of them. A production that
     /// approves `n` tokens through a raw-stream lookahead and then bumps them

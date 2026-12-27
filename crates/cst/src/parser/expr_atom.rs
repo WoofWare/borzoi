@@ -1226,6 +1226,9 @@ impl<'src> Parser<'src> {
     /// follow with none, so a raw `let` is the next one: `LET` ranks below
     /// `decl_let` in `pars.fsy`, and FsYacc ends the first.
     ///
+    /// Nor is it a body if a stray closer that LexFilter swallowed comes first
+    /// (`let x = 1⏎) y`): the closer is what follows the `let`.
+    ///
     /// A keyword that LexFilter relabels (`do`, `fun`, …) starts a body after a
     /// `clean` binding alone. After one with an error in it, FCS's parser has
     /// most often given up the binding before it gets there.
@@ -1233,7 +1236,12 @@ impl<'src> Parser<'src> {
         match self.filtered.tokens().get(idx) {
             Some((Ok(FilteredToken::Raw(Token::Let | Token::Use)), _)) => false,
             Some((Ok(FilteredToken::Virtual(v)), _)) if is_layout_virtual(&v) || !clean => false,
-            _ => self.expr_start_at(idx),
+            _ => {
+                self.expr_start_at(idx)
+                    && !self.stray_swallowed_closer_starts_at(
+                        self.filtered.tokens().span(idx - 1).start,
+                    )
+            }
         }
     }
 

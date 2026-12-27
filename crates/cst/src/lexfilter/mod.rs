@@ -696,6 +696,11 @@ enum Step {
     Pass,
     /// Rule consumed or delayed the token; restart the dispatch loop.
     Restart,
+    /// Rule took a token that FCS's filter returns but its parser doesn't see
+    /// under its own name: a `)` or `}`, which the outer wrapper hides, or a `type`
+    /// or `module`, which becomes faux tokens. FCS starts a new fetch after it, so
+    /// the block rule is on again.
+    Swallow,
     /// Rule produced a token to emit from `hw_token_fetch`.
     Emit(TokenTup),
 }
@@ -1313,12 +1318,13 @@ impl<'a> Filter<'a> {
     }
 
     /// Drop `tt`, a `)`, `}`, `type` or `module`, from the stream, recording
-    /// it in [`Self::swallowed`] when that is kept.
-    fn swallow(&mut self, kind: SwallowedKind, tt: &TokenTup) {
+    /// it in [`Self::swallowed`] when that is kept. Returns the step to take.
+    #[must_use]
+    fn swallow(&mut self, kind: SwallowedKind, tt: &TokenTup) -> Step {
         self.last_real_end = tt.span.end;
         let raw = self.raw;
         let Some(log) = &mut self.swallowed else {
-            return;
+            return Step::Swallow;
         };
         // The raw table is in source order, but an entry can start where the
         // dropped token does and have no width (an unknown character's `Err`,
@@ -1344,6 +1350,7 @@ impl<'a> Filter<'a> {
             raw_index: log.cursor,
             filtered_index: self.emitted,
         });
+        Step::Swallow
     }
 
     fn delay_token(&mut self, tt: TokenTup) {
@@ -3081,6 +3088,10 @@ impl<'a> Filter<'a> {
                     match $call {
                         Step::Pass => {}
                         Step::Restart => continue,
+                        Step::Swallow => {
+                            use_block_rule = true;
+                            continue;
+                        }
                         Step::Emit(t) => return Some(t),
                     }
                 };

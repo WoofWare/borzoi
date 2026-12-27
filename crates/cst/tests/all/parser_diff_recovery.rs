@@ -7,9 +7,15 @@
 //! parsing; every case here also requires the declaration after it to survive.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 
-use crate::common::assert_asts_match_allow_errors;
-use crate::common::recovery::{Relation, layout_grid, our_units, recovered_verdict};
+use borzoi_cst::parser::parse;
+use tempfile::NamedTempFile;
+
+use crate::common::recovery::{
+    Relation, Unit, fcs_units, layout_grid, our_units, recovered_verdict,
+};
+use crate::common::{assert_asts_match_allow_errors, fcs_ast_batch, par_map};
 
 /// `foo.` — a one-segment receiver. FCS keeps it as `Ident`, not a one-segment
 /// `LongIdent`.
@@ -1427,4 +1433,94 @@ fn recover_rhs_error_grid_loses_no_declaration() {
         ),
     );
     crate::common::corpus_manifest::check_no_worse_than_base("rhs_error_grid", &keys, &[]);
+}
+
+/// The kind of the declaration that starts at byte `start`, by FCS and by us.
+fn kinds_at(source: &str, start: usize) -> (Option<String>, Option<String>) {
+    let kind = |units: Vec<Unit>| {
+        units
+            .into_iter()
+            .find(|u| u.key.start == start && !u.key.scope.is_empty())
+            .map(|u| u.key.kind)
+    };
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    (
+        kind(fcs_units(&fcs_ast_batch(tmp.path()), source)),
+        kind(our_units(&parse(source))),
+    )
+}
+
+/// Stray closers at the edge of a `let`'s module, one or more of them, on one line or
+/// on several, and maybe one before them on the `let`'s own line, end the `let`, with
+/// or without a right-hand side. So what follows the last one on its line is not the
+/// `let`'s body: both keep the `let` as a declaration.
+#[test]
+fn recover_a_let_that_a_stray_closer_ended_is_a_declaration() {
+    let mut cases = Vec::new();
+    for (module, column) in [("", 0), ("module M =\n", 4)] {
+        for head in ["let w =", "let w = 1", "let f x =\n     x", "use d = 1"] {
+            for on_its_line in ["", ")", "))", "}"] {
+                for closers in [")", "}", "))", ")}", "})", ")\n)", "}\n)", ")\n}\n)"] {
+                    for after in ["", "let y = 2", " let", "let y = 2 in y", "x"] {
+                        let edge = " ".repeat(column);
+                        let closers = closers.replace('\n', &format!("\n{edge}"));
+                        cases.push((
+                            format!(
+                                "{module}{edge}{head}{on_its_line}\n{edge}{closers}{after}\n{edge}let z = 3\n"
+                            ),
+                            module.len() + column,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert_lets_are_declarations(&cases);
+}
+
+/// A closer isn't stray if it closes a bracket of the `let`'s own right-hand side. After
+/// an attribute on the `let`'s line, FS0058 ends the `let` at the `}` of an object
+/// expression. Both keep the `let` when something comes after the `}`.
+#[test]
+fn recover_a_let_that_ends_at_a_closer_of_its_own_is_a_declaration() {
+    let mut cases = Vec::new();
+    for attributes in ["[<A>] ", "[<A; B>] [<C>] "] {
+        for head in ["let y =\n    ", "let f x =\n  ", "use y =\n "] {
+            for value in [
+                "{ new I with member _.M = 1 }",
+                "{ new I with member _.M = (1) }",
+                "({ new I with member _.M = 1 })",
+                "{ new I with\n        member _.M = { X = 1 } }",
+            ] {
+                for after in [" do ()", " { X = 1 }", " y", " type T = int"] {
+                    cases.push((
+                        format!("{attributes}{head}{value}{after}\nlet z = 3\n"),
+                        attributes.len(),
+                    ));
+                }
+            }
+        }
+    }
+    assert_lets_are_declarations(&cases);
+}
+
+/// Check that FCS and we both have a `let` declaration at the given byte of each source.
+fn assert_lets_are_declarations(cases: &[(String, usize)]) {
+    let failures: Vec<String> = par_map(cases.len(), |i| {
+        let (source, start) = &cases[i];
+        let (fcs, ours) = kinds_at(source, *start);
+        (fcs.as_deref() != Some("Let") || ours != fcs)
+            .then(|| format!("{source:?}: FCS {fcs:?}, ours {ours:?}"))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {}:\n{}",
+        failures.len(),
+        cases.len(),
+        failures.join("\n")
+    );
 }

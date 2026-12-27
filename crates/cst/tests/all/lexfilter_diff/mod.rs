@@ -30,5 +30,6 @@ mod ranges;
 mod record_update;
 mod semisemi;
 mod seqblock_continuation;
+mod swallowed_tokens;
 mod typars;
 mod type_definitions;
