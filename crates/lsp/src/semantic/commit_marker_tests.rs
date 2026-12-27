@@ -22,7 +22,7 @@
 //! - every read of a present DLL of a version whose marker was untouched is
 //!   exempt.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use borzoi_msbuild::observed::ReadCounts;
@@ -30,7 +30,7 @@ use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
 use tempfile::TempDir;
 
-use super::{DllCache, ProjectId, ReferenceSet, SemanticState, build_env_through};
+use super::{DllCache, JudgedBuilds, ProjectId, ReferenceSet, SemanticState, build_env_through};
 use crate::assembly_cache::{AssemblyCache, DoubtedDlls};
 use crate::vfs::Nanos;
 use crate::workspace::{ReadThrough, Workspace};
@@ -221,7 +221,7 @@ fn run(
         let folders = std::slice::from_ref(&fixture.nuget);
         let packages = ws.package_dirs(&project, None, folders, &dlls, observer.began());
         let paths = dlls.iter().map(PathBuf::as_path);
-        build_env_through(paths, used, &packages, &observer);
+        build_env_through(paths, used, &packages, &HashMap::new(), &observer);
         ws.end_generation();
     }
 
@@ -247,8 +247,13 @@ fn run(
     for (i, (dll, _, present)) in fixture.dlls.iter().enumerate() {
         make_ops_at(i);
         let observer = reads.began().observer();
-        let (.., one, _) =
-            build_env_through(std::iter::once(dll.as_path()), used, &packages, &observer);
+        let (.., one, _) = build_env_through(
+            std::iter::once(dll.as_path()),
+            used,
+            &packages,
+            &HashMap::new(),
+            &observer,
+        );
         through.absorb(one);
         let (read, counts) = observer.finish();
         if *present && counts.opens == 0 {
@@ -446,6 +451,7 @@ fn a_builds_reads_are_counted_once_whether_or_not_its_env_is_kept() {
             unrecorded: Vec::new(),
             package_folders: vec![nuget.clone()],
             declined: None,
+            builds: JudgedBuilds::default(),
         };
         let (reads, counts) = ws.reads_begin().finish();
         let (env, again) = state.build_and_cache(key, None, &refs, reads, counts, &ws);

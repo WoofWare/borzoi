@@ -196,6 +196,11 @@ pub struct EnvCounts {
     /// own open ([`ENV_RESOLUTION_EVENT`] reports that). Files and directories
     /// opened, paths `stat`ed, directories listed and paths canonicalised.
     pub validation: borzoi_msbuild::observed::ReadCounts,
+    /// Files the resolutions counted in `resolutions` opened to read them.
+    pub resolution_opens: u64,
+    /// Files opened to be read whole, of the DLLs of the envs built
+    /// (`crate::semantic::SemanticCounts::env_contents_opens`).
+    pub contents_opens: u64,
 }
 
 /// The host's file system, as the [`crate::vfs::Vfs`] reads it.
