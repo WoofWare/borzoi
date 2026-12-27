@@ -108,7 +108,13 @@ fn entries(directory: &'static str, cyclic: bool) -> impl Strategy<Value = Vec<E
             let others = others.into_iter().map(|file| format!("{directory}/{file}"));
             let sources = SOURCES.iter().map(|&source| source.to_owned());
             let inputs = prop::sample::select(others.chain(sources).collect::<Vec<_>>());
-            let names = prop::sample::select(vec!["source", "", "a b", "é.\"q\"", "file"]);
+            let names = prop::sample::select(vec![
+                "source",
+                "",
+                "a b",
+                "é.\"q\"",
+                "$__toml_private_datetime",
+            ]);
             let inputs = prop::collection::btree_map(names.prop_map(str::to_owned), inputs, 0..4);
             let parameters = prop::option::of(prop::sample::select(vec!["", "a = 1\n", "\"\\é"]));
             let file = files[i].to_owned();
@@ -582,7 +588,9 @@ fn a_path_into_the_directory_is_never_read_from_disk() {
             }
         }
     }
-    if cfg!(target_os = "macos") {
+    // A volume of macOS may tell a letter from its capital, and then has none of these.
+    std::fs::create_dir(root.path().join("probe")).unwrap();
+    if cfg!(target_os = "macos") && root.path().join("PROBE").exists() {
         assert!(aliases > 5, "{aliases}");
     }
     census.finish(

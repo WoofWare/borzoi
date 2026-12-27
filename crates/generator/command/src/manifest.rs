@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use serde::Deserialize;
+use toml::Spanned;
+use toml::de::{DeTable, DeValue};
 
 use crate::path::{BadPath, OutputPath, SourcePath};
 
@@ -190,7 +192,7 @@ impl Manifest {
         if version != VERSION {
             return Err(Malformed::Version(version));
         }
-        tables(&text.parse().map_err(toml)?)?;
+        tables(text)?;
         let written: Written = toml::from_str(text).map_err(toml)?;
         let directory = path("directory", written.directory, OutputPath::directory)?;
         if written.symbols.contains_key(COMPILED) {
@@ -271,17 +273,27 @@ impl Manifest {
     }
 }
 
-/// Refuses a manifest with something else where it has tables. Serde takes an array for one,
-/// by the order of the fields, and a date too.
-fn tables(manifest: &toml::Table) -> Result<(), Malformed> {
-    let is_table = |value: Option<&toml::Value>| value.is_none_or(toml::Value::is_table);
-    if !is_table(manifest.get("symbols")) {
+/// Refuses the manifest `text` if it has something else where a manifest has tables. Serde
+/// takes an array for one, by the order of the fields, and a date too.
+fn tables(text: &str) -> Result<(), Malformed> {
+    let manifest = DeTable::parse(text).map_err(|error| Malformed::Toml(error.to_string()))?;
+    let is_table = |table: &DeTable<'_>, key| {
+        let value = table.get(key).map(Spanned::get_ref);
+        value.is_none_or(|value| matches!(value, DeValue::Table(_)))
+    };
+    let manifest = manifest.get_ref();
+    if !is_table(manifest, "symbols") {
         return Err(Malformed::NoTable("symbols"));
     }
-    let outputs = manifest.get("output").and_then(toml::Value::as_array);
-    for output in outputs.into_iter().flatten() {
-        let output = output.as_table().ok_or(Malformed::NoTable("output"))?;
-        if !is_table(output.get("inputs")) {
+    let Some(DeValue::Array(outputs)) = manifest.get("output").map(Spanned::get_ref) else {
+        // It is not there, or is of a kind that Serde refuses.
+        return Ok(());
+    };
+    for output in outputs.iter() {
+        let DeValue::Table(output) = output.get_ref() else {
+            return Err(Malformed::NoTable("output"));
+        };
+        if !is_table(output, "inputs") {
             return Err(Malformed::NoTable("inputs"));
         }
     }
