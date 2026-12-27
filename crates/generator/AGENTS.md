@@ -82,6 +82,19 @@ an `open`, or clash with what the project declares, as the plugin's may, and F# 
 either; the refusals are not a list of those, and a case of one is no defect. Another
 generator for a plugin is another crate beside it.
 
+## What a project generates
+
+`command/` (`borzoi-generate`) is what runs the generators of a project. So far it reads the
+project's `Manifest`, whose format is `docs/generator-manifest.md`.
+
+- **A `Manifest` is one that can be run.** Its outputs are in an order in which each comes
+  after those that it is made from, and an input that is generated is an `Input::Output`,
+  which nothing takes for a file on disk.
+- **What is read is refused or is exact.** A path that some systems would take for another is
+  refused on all of them, so a manifest means one thing everywhere.
+- **It reads text and opens nothing.** That two paths lead to one file, by a link or by
+  leaving the project and coming back, it cannot see.
+
 ## Changing the format
 
 A new kind of request needs a line in the grammar, a variant in `src/lib.rs`, its two
@@ -102,6 +115,9 @@ function written with `author/` does as a generator.
 `remove_options.rs` holds that generator to the file that the plugin wrote for
 WoofWare.Myriad's own test, at the pinned commit; to a reference that writes the plugin's
 text for drawn files; and to F#'s checker, which takes what is generated beside its source.
+
+`manifest.rs` writes out drawn manifests and reads them back, and holds paths to the standard
+library's reading of every short text.
 
 ```sh
 nix develop -c cargo test -p borzoi-cst --test all generator::

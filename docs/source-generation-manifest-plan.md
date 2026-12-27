@@ -90,6 +90,8 @@ generator = "generators/remove-options.wasm"
 source = "RecordFile.fs"
 ```
 
+This much is built, and `docs/generator-manifest.md` is the format.
+
 | Key | Meaning |
 | --- | --- |
 | `version` | The manifest's format. Any other is refused |

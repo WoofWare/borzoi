@@ -116,6 +116,8 @@ borzoi-generator-fixture.workspace = true
 # What a generator is written with, and the first one written.
 borzoi-generator-author.workspace = true
 borzoi-remove-options.workspace = true
+# What reads the manifest of the files that a project generates.
+borzoi-generate.workspace = true
 borzoi-oracle-harness.workspace = true
 # The printer the `print_roundtrip` oracle grades against FCS, with the
 # unchecked constructors that let it show F# refuses what the tree refuses.
