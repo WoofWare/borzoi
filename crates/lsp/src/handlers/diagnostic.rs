@@ -451,7 +451,7 @@ mod tests {
         std::fs::write(&proj, fsproj_define("BAR")).unwrap();
         state.begin_generation();
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[FileEvent {
                 uri: Uri::from_file_path(&proj).unwrap(),
                 typ: FileChangeType::CHANGED,

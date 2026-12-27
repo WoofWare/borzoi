@@ -403,14 +403,15 @@ after it sees it. Per platform:
 - **Not covered**: filesystems whose timestamps come from another machine's
   clock (NFS and SMB mounts with clock skew greater than `G`), and those that
   do not maintain `ctime`. A write there can be missed until its stamp moves
-  for another reason. A watch event, which is a hint (below), still covers it.
+  for another reason. There any watch event, whatever it names, has every text
+  and every witnessed read asked of the disk again (the follow-up "any event
+  doubts what rests on a mount that is not known").
 - **overlayfs** counts as Linux's others do, at an accepted risk: its stamps
   are as good as those of the file system beneath, which a container cannot
   ask about, and which can be a remote one.
 
 `Disk::mount_is_known` tells the mounts that are covered from the others, by a
-closed list per platform (`crates/lsp/src/observed/mounts.rs`). Nothing asks it
-yet.
+closed list per platform (`crates/lsp/src/observed/mounts.rs`).
 
 The existing on-disk caches accept a wider hole: they have no racy rule.
 
@@ -3100,8 +3101,9 @@ and the env's confirmation notices the move
   structural clear covered such a file system for every evaluation; a hint
   covers it for the paths the event names, and for each directory holding
   one, under the spelling the event uses or the inode it resolves to now.
-  A change on such a file system that no event names is outside the
-  guarantee, as D1 says.
+  A change on such a file system that no event names was outside the
+  guarantee; the follow-up "any event doubts what rests on a mount that is not
+  known" brings in every change that some event follows.
 - **An env is dropped by an event only for a DLL whose stamp it read**
   (above). Stage 6b's broader rule rebuilt the env of a project whose own
   `.fsproj` was saved unchanged.
@@ -5540,12 +5542,12 @@ confirmed it: its file may have been taken away, or another put there.
 **The claim** is about what a hint did before. Every text and witness that was
 put in doubt still is, by construction: each term it was matched by is a term
 now. What the paragraphs above add comes beside them. These are not matched, as
-before:
+before. The next follow-up covers them where stamps do not move, and elsewhere
+the stamps do:
 
 - The device and inode are those the look finds at the named path when the event
   is handled. A path gone or replaced by then is matched by its spelling alone,
-  whether or not an event named that change too, so a text read by another name
-  of the file that was rewritten is served stale (#2127).
+  whether or not an event named that change too (#2127).
 - A witness's step is known by its last look, which need not be the one the
   witness rests on (#2100).
 - An event that names a symlink to a directory does not name the steps of
@@ -5608,13 +5610,79 @@ Oracle:
   what it names.
 - `server::tests::a_watched_files_notification_reads_the_sources_it_can_have_moved`:
   the notification reaches the server's own sources.
-- `read_checks::tests::mounts`: what is not matched, over two mounts, one of
-  whose stamps never show a change. `tests/manifests/quiet_mount_hints.txt` pins
-  each case of one change, or of the routes above, that leaves an answer stale;
-  the rows of the tables in #2100, #2117 and #2127 are tests by name. Some event
-  follows whatever is left stale, in these and in every two changes and sampled
-  longer runs. Where every mount's stamps show every change, nothing is stale,
-  with the events or without them.
+
+### Follow-up: any event doubts what rests on a mount that is not known
+
+**Dependencies**: the follow-up "an event's paths are looked at once, and matched
+by more than spelling".
+
+What an event names cannot say all that changed: a path is gone by the time it
+is looked at (#2127), a witness's entry was last seen as another (#2100), an
+event names a symlink where the witness holds the directory (#2117), or the
+event cannot be read. Where stamps show every change that costs nothing. Where
+they may not, no matching rule is enough.
+
+**The rule.** A mount is *known* if its file system is on D1's list
+(`Disk::mount_is_known`). Any watch event, whatever it names and whether or not
+it can be read, puts in doubt every text and every witness that rests on a mount
+that is not known. So on such a mount nothing cached before an event is served
+after it without the disk being asked, and what is left out is a change that no
+event follows at all.
+
+- A text rests on the mount of its file, by the device in its stamp. Each
+  generation `stat`s the file through its path, so on a known mount a stamp that
+  holds is of that version of that file, however the path leads there.
+- A witness rests on the mount of every step it holds, not of its last alone.
+- `Workspace::watch_event` raises the doubt before the notification's params are
+  read, for the evaluations' checker, the ownership walks' and the server's
+  sources.
+- Each device is asked about once per event (`Mounts`), and the answer goes with
+  the event: the number can name another mount later. A path gone from the device
+  leaves it to its parent, and if that is gone too the device is unknown for that
+  event, which doubts its answers once.
+
+What the hints match is as it was, and on a known mount they are all an event
+does to texts and witnesses.
+
+**Not covered here** (#2132): a DLL trusted as installed content, the envs and
+evaluations that trust one, and the on-disk assembly cache.
+
+**Cost.** Where every mount is known, an event looks at each device that a cached
+answer rests on, once: an open, an `fstat` and an `fstatfs` (and on macOS a
+`stat` first), counted as one `stat`. Nothing is asked after it that was not
+before. `edit_counts` on WoofWare.Incremental (82 Compile items, two devices):
+the minimum of a round over 5 rounds, the median of five interleaved runs.
+
+| | before | after | every mount taken as unknown |
+|---|---:|---:|---:|
+| `keystroke`, the round | 41.9 M | 42.0 M | no event, so the same |
+| `unrelated-save`, the event | 28.0 M | 28.3 M | 184 M |
+| `unrelated-save`, the round | 74.7 M | 75.0 M | 251 M |
+| the round's files opened | 9 | 9 | 293 |
+| `stat`s | 1,549 | 1,551 | 2,367 |
+| directories listed | 0 | 0 | 48 |
+| paths canonicalised | 0 | 0 | 158 |
+
+Of the event's 0.3 M more, the two looks are 0.2 M. The last column is what every
+event costs on a file system that is not known, the SDK and the packages on it
+too.
+
+Oracle:
+
+- `read_checks::tests::mounts`: over two mounts, one of whose stamps never show
+  a change, nothing is stale after every one change and the routes above, every
+  two changes, and sampled longer runs. `tests/manifests/quiet_mount_hints.txt`
+  pins how many cases the suite makes. The rows of the tables in #2100, #2117 and
+  #2127 are tests by name, of reads that a server told of no event answers stale.
+  Where every mount's stamps show every change, nothing is stale without the
+  events either.
+- `an_event_on_known_mounts_costs_a_look_at_each`: where every mount is known, an
+  event that cannot be read has the next generation ask what it would have asked
+  anyway.
+- `a_mount_is_asked_about_at_every_event`: a mount whose stamps show nothing
+  takes the place and the device number of a known one.
+- `server::tests::every_watched_files_notification_asks_again_on_a_mount_that_is_not_known`:
+  the notification reaches each cache, with whatever params it carries.
 
 
 ### Follow-up: a file's modification time is a read of its own
