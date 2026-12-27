@@ -579,6 +579,16 @@ const REFUSED: &[Refused] = &[
         plugins: None,
     },
     Refused {
+        source: "namespace Z\n[<!>]\nexception Bad of int",
+        says: "is an exception, and not a record",
+        plugins: None,
+    },
+    Refused {
+        source: "namespace Z\nmodule M =\n    [<!>]\n    exception Bad",
+        says: "is an exception, and not a record",
+        plugins: None,
+    },
+    Refused {
         source: "namespace Z\n[<!>]\ntype Bad () = class end",
         says: "is not a record",
         plugins: None,

@@ -42,7 +42,8 @@
 //!
 //! # What it refuses
 //!
-//! A file with no marked record; and, wherever it is in the file, a marked type that is
+//! A file with no marked record; and, wherever it is in the file, a marked type, whether a
+//! `type` or an `exception`, that is
 //!
 //! * no record, or one with type parameters or a field spread from another;
 //! * `private` or `internal`, or a record whose fields are: `shorten` would say more of it
@@ -55,6 +56,9 @@
 //!   written in backticks: the plugin loses those of a namespace and of a field's default;
 //! * of a field whose type or attribute `borzoi-print`'s tree does not hold: an attribute
 //!   with an argument is one.
+//!
+//! A mark on anything else, a module, a value or a member, is not looked for: the plugin
+//! passes over it.
 
 mod read;
 
@@ -106,9 +110,12 @@ fn generate(given: &Given) -> Result<ImplFile<V>, Stop> {
         };
         find_marked(section.decls(), namespace, &mut found);
     }
-    let sections = found.into_iter().map(|(defn, place)| {
-        let why = |why| format!("{}, which is marked RemoveOptions, {why}", name_of(defn));
-        section_of(defn, place).map_err(why)
+    let sections = found.into_iter().map(|marked| {
+        let section = match marked {
+            Marked::Type(defn, place) => section_of(defn, place),
+            Marked::Exception(_) => Err("is an exception, and not a record".to_owned()),
+        };
+        section.map_err(|why| format!("{}, which is marked RemoveOptions, {why}", marked.name()))
     });
     let sections = sections.collect::<Result<_, _>>()?;
     let sections = Vec1::from_vec(sections)
@@ -122,18 +129,44 @@ const IN_A_MODULE: &str = "is in a module";
 /// Where a type is: the namespace it is directly in, or why it is in none.
 type Place<'t> = Result<v11::LongIdent<'t>, &'static str>;
 
-/// Adds to `found` each marked type of `decls`, which are at `place`, and of the modules
+/// What is marked.
+#[derive(Clone, Copy)]
+enum Marked<'t> {
+    Type(v11::TypeDefn<'t>, Place<'t>),
+    Exception(v11::ExceptionDefnDecl<'t>),
+}
+
+impl Marked<'_> {
+    /// Its name, to say in a refusal.
+    fn name(self) -> String {
+        let name = match self {
+            Marked::Type(defn, _) => defn.long_id().map(|name| {
+                let names = name.idents().collect::<Vec<_>>();
+                names.join(".")
+            }),
+            Marked::Exception(defn) => defn
+                .union_case()
+                .and_then(|case| case.ident().map(str::to_owned)),
+        };
+        name.unwrap_or_default()
+    }
+}
+
+/// Adds to `found` each marked type or exception of `decls`, which are at `place`, and of the modules
 /// in them, in order.
 fn find_marked<'t>(
     decls: impl Iterator<Item = v11::ModuleDecl<'t>>,
     place: Place<'t>,
-    found: &mut Vec<(v11::TypeDefn<'t>, Place<'t>)>,
+    found: &mut Vec<Marked<'t>>,
 ) {
     for decl in decls {
         match decl {
             v11::ModuleDecl::Types(types) => {
-                let marked = types.defns().filter(|defn| is_marked(*defn));
-                found.extend(marked.map(|defn| (defn, place)));
+                let marked = types.defns().filter(|defn| is_marked(defn.attributes()));
+                found.extend(marked.map(|defn| Marked::Type(defn, place)));
+            }
+            v11::ModuleDecl::Exception(defn) if is_marked(defn.attributes()) => {
+                found.push(Marked::Exception(defn));
             }
             v11::ModuleDecl::NestedModule(module) => {
                 find_marked(module.decls(), Err(IN_A_MODULE), found);
@@ -143,20 +176,13 @@ fn find_marked<'t>(
     }
 }
 
-/// Whether `defn` has an attribute whose name, after any path, is `RemoveOptions`, or that
-/// with the `Attribute` that F# lets an attribute's name leave out.
-fn is_marked(defn: v11::TypeDefn<'_>) -> bool {
-    let mut names = defn
-        .attributes()
+/// Whether an attribute's name in `lists`, after any path, is `RemoveOptions`, or that with
+/// the `Attribute` that F# lets an attribute's name leave out.
+fn is_marked<'t>(lists: impl Iterator<Item = v11::AttributeList<'t>>) -> bool {
+    let mut names = lists
         .flat_map(|list| list.attributes())
         .filter_map(|attribute| attribute.type_name()?.idents().last());
     names.any(|name| matches!(unquoted(name), "RemoveOptions" | "RemoveOptionsAttribute"))
-}
-
-/// `defn`'s name, to say in a refusal.
-fn name_of(defn: v11::TypeDefn<'_>) -> String {
-    let names = defn.long_id().map(|name| name.idents().collect::<Vec<_>>());
-    names.unwrap_or_default().join(".")
 }
 
 /// A field of the record.
