@@ -298,7 +298,7 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                     &reader.finish(),
                 );
                 let trusted = checks.exempt_paths().any(|path| path == dll);
-                let immutable = ws.env_roots(&project, None, folders).immutable;
+                let immutable = ws.env_roots(&project, None, folders);
                 let by_marker = partition_reads(reads.reads().reads(), &immutable, |version| {
                     nuget_committed_before(&ws.checker, version, began.time())
                 });
