@@ -793,7 +793,7 @@ tests/fsharp/typecheck/sigs/neg101.fs:57:7 "Extension" decline
 tests/fsharp/typecheck/sigs/neg120.fs compared fcs-check-errors
 tests/fsharp/typecheck/sigs/neg120.fs:10:3 "RequireQualifiedAccess" commit
 tests/fsharp/typecheck/sigs/neg15.fs compared fcs-check-errors
-tests/fsharp/typecheck/sigs/neg35.fs compared fcs-check-errors
+tests/fsharp/typecheck/sigs/neg35.fs our-parse-errors
 tests/fsharp/typecheck/sigs/neg53.fs compared fcs-check-errors
 tests/fsharp/typecheck/sigs/neg94-pre.fs compared fcs-clean
 tests/fsharp/typecheck/sigs/neg94-pre.fs:10:7 "CLIEvent" commit

@@ -42,17 +42,17 @@
 //!   tree is a prefix application (or the address-of or from-the-end index
 //!   FCS builds instead), and where it accepts `(op) p` it is an application
 //!   of the path `op`.
-//! * **Our parser agrees with FCS.** No cell both accept has differing trees.
-//!   The manifest pins every cell's verdict on each side, and FCS's tree where
-//!   ours is compared with it, at every version; so the cells where the two
-//!   verdicts differ are pinned exactly. Each is a diagnostic of FCS's that our
-//!   parser does not model, or one it reports that FCS's parser leaves to its
+//! * **Our parser agrees with FCS.** No cell both accept has differing trees,
+//!   and a cell whose only FCS error is FS1208 has FCS's tree, and FS1208 and
+//!   no other error but a feature gate's from our parser (an operator the
+//!   grammar takes before an operand that is not a valid prefix operator,
+//!   `~-p`, or a `~` name that defines none, `(~++)`), which FCS's grammar
+//!   reports in a semantic action over the tree it builds anyway. The manifest
+//!   pins every cell's verdict on each side, and FCS's tree where ours is
+//!   compared with it, at every version; so the cells where the two verdicts
+//!   differ are pinned exactly. Each is a diagnostic of FCS's that our parser
+//!   does not model, or one it reports that FCS's parser leaves to its
 //!   checker:
-//!     * FS1208, an operator the grammar takes before an operand that is not a
-//!       valid prefix operator (`~-p`), or a `~` name that defines none
-//!       (`(~++)`): we accept, with FCS's tree (#1639). Where our parser
-//!       rejects such an operator too (`++p`), for a reason of its own, the
-//!       trees are not compared;
 //!     * FS1141, a `!` glued to the identifier before it (`a!p`): #1059;
 //!     * `^p` outside an index, which FCS's parser accepts and its checker
 //!       rejects; ours reports the checker's error below `preview`
@@ -60,6 +60,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write as _;
+use std::ops::Range;
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
@@ -71,7 +72,7 @@ use crate::common::fcs_record::read_fcs_record;
 use crate::common::normalised_ast::{
     NormalisedDecl, NormalisedExpr, NormalisedRoot, normalise_fcs_dump, normalise_parse,
 };
-use crate::common::{fcs_ast_batch_at, fcs_parse_had_errors, par_map};
+use crate::common::{fcs_ast_batch_at, fcs_diagnostic_spans, fcs_parse_had_errors, par_map};
 
 /// The hole a form's operator goes in.
 const HOLE: &str = "@";
@@ -261,8 +262,19 @@ struct Graded {
     fcs_errors: Vec<i64>,
     /// Whether our parser reports an error.
     we_reject: bool,
-    /// Whether our normalised tree equals FCS's.
+    /// Whether our parser reports FS1208 and, beside it, only the errors of a
+    /// language version's feature gate.
+    we_report_only_fs1208: bool,
+    /// Each feature gate our parser reports, with its span, in source order:
+    /// pinned with the cell at each version.
+    gates: Vec<String>,
+    /// Whether our normalised tree equals FCS's: never where our parser
+    /// reports an error besides FS1208 and the gates.
     same_tree: bool,
+    /// The byte span of each FS1208 FCS reports, in source order.
+    fcs_fs1208: Vec<Range<usize>>,
+    /// The byte span of each FS1208 our parser reports, in source order.
+    our_fs1208: Vec<Range<usize>>,
     /// FCS's normalised tree, whole, for [`assert_currency_keeps_fcs_trees_apart`].
     fcs_tree: String,
     /// The right-hand side of FCS's normalised tree.
@@ -278,9 +290,44 @@ impl Graded {
         !self.fcs_errors.is_empty()
     }
 
-    /// The cell's manifest value: each side's verdict, and FCS's tree where
-    /// ours is compared with it.
+    /// Whether FCS's only error is FS1208, which its grammar reports in a
+    /// semantic action over the tree it builds anyway, so our tree is held to
+    /// its tree as where it accepts.
+    fn fcs_rejects_only_fs1208(&self) -> bool {
+        self.fcs_errors == [1208]
+    }
+
+    /// Whether every FS1208 is where FCS reports one, and no other: the same
+    /// spans, as many times.
+    fn same_fs1208(&self) -> bool {
+        self.fcs_fs1208 == self.our_fs1208
+    }
+
+    /// Whether our tree must be FCS's: where both accept, and where FCS's
+    /// only error is FS1208.
+    fn trees_compared(&self) -> bool {
+        (!self.fcs_rejects() && !self.we_reject) || self.fcs_rejects_only_fs1208()
+    }
+
+    /// The cell's manifest value: each side's verdict, FCS's tree where ours
+    /// is compared with it, the FS1208s where they differ, and our feature
+    /// gates.
     fn pin(&self) -> String {
+        let mut pin = self.verdict_pin();
+        if !self.same_fs1208() {
+            pin = format!(
+                "{pin} | FS1208 ours {:?} fcs {:?}",
+                self.our_fs1208, self.fcs_fs1208
+            );
+        }
+        if !self.gates.is_empty() {
+            pin = format!("{pin} | gates {}", self.gates.join(", "));
+        }
+        pin
+    }
+
+    /// [`Self::pin`] without the FS1208 spans.
+    fn verdict_pin(&self) -> String {
         let codes = self
             .fcs_errors
             .iter()
@@ -290,6 +337,7 @@ impl Graded {
         let verdict = match (self.fcs_rejects(), self.we_reject, self.same_tree) {
             (false, false, _) => "agree".to_string(),
             (false, true, _) => "fcs-accepts we-reject".to_string(),
+            (true, true, _) if self.fcs_rejects_only_fs1208() => format!("both-reject({codes})"),
             (true, true, _) => return format!("both-reject({codes})"),
             (true, false, true) => format!("fcs-rejects({codes}) we-accept-its-tree"),
             (true, false, false) => return format!("fcs-rejects({codes}) we-accept-another-tree"),
@@ -301,6 +349,13 @@ impl Graded {
         format!("{verdict}: {tree:?}")
     }
 }
+
+/// FS1208's two messages (`FSComp.txt`: `parsInvalidPrefixOperator`,
+/// `parsInvalidPrefixOperatorDefinition`), as our parser reports them.
+const FS1208_MESSAGES: &[&str] = &[
+    "Invalid prefix operator",
+    "Invalid operator definition. Prefix operator definitions must use a valid prefix operator name.",
+];
 
 /// `let x = <rhs>` through FCS and our parser at `lang`.
 fn grade(rhs: &str, lang: LanguageVersion) -> Graded {
@@ -338,11 +393,44 @@ fn grade(rhs: &str, lang: LanguageVersion) -> Graded {
             lang,
         },
     );
-    let ours = normalise_parse(&parse);
+    let we_report_only_fs1208 = parse
+        .errors
+        .iter()
+        .any(|e| FS1208_MESSAGES.contains(&e.message.as_str()))
+        && parse
+            .errors
+            .iter()
+            .all(|e| e.gate.is_some() || FS1208_MESSAGES.contains(&e.message.as_str()));
+    // A tree with other errors has recovery holes the normaliser does not
+    // read, and is never compared.
+    let ours = (parse.errors.is_empty() || we_report_only_fs1208).then(|| normalise_parse(&parse));
+    let mut our_fs1208: Vec<Range<usize>> = parse
+        .errors
+        .iter()
+        .filter(|e| FS1208_MESSAGES.contains(&e.message.as_str()))
+        .map(|e| e.span.clone())
+        .collect();
+    our_fs1208.sort_by_key(|r| (r.start, r.end));
+    let mut fcs_fs1208 = fcs_diagnostic_spans(&json, &source, 1208);
+    fcs_fs1208.sort_by_key(|r| (r.start, r.end));
+    let mut gated: Vec<_> = parse
+        .errors
+        .iter()
+        .filter_map(|e| e.gate.map(|gate| (e.span.start, e.span.end, gate)))
+        .collect();
+    gated.sort_by_key(|&(start, end, _)| (start, end));
+    let gates = gated
+        .into_iter()
+        .map(|(start, end, gate)| format!("{gate:?} {start}..{end}"))
+        .collect();
     Graded {
+        gates,
+        fcs_fs1208,
+        our_fs1208,
         fcs_errors: fcs_errors.into_iter().collect(),
         we_reject: !parse.errors.is_empty(),
-        same_tree: ours == fcs,
+        we_report_only_fs1208,
+        same_tree: ours.as_ref() == Some(&fcs),
         fcs_tree: format!("{fcs:?}"),
         fcs_rhs: right_hand_side(&fcs).cloned(),
         fcs_raw,
@@ -484,15 +572,28 @@ fn diff_prefix_operator_grid() {
         assert_currency_keeps_fcs_trees_apart(lang, &cells, &at);
         assert_forms_read_as_they_are(lang, &cells, &at);
         for ((rhs, graded), pins) in cells.iter().zip(&at).zip(&mut pins) {
-            if !graded.fcs_rejects() && !graded.we_reject && !graded.same_tree {
+            if graded.trees_compared() && !graded.same_tree {
                 failures.push(format!("{rhs:?} at {lang}\n  {}", graded.both));
+            }
+            if graded.fcs_rejects_only_fs1208()
+                && !(graded.we_reject && graded.we_report_only_fs1208)
+            {
+                failures.push(format!(
+                    "{rhs:?} at {lang}: FCS reports only FS1208, and we do not"
+                ));
+            }
+            if graded.fcs_errors.iter().all(|&n| n == 1208) && !graded.same_fs1208() {
+                failures.push(format!(
+                    "{rhs:?} at {lang}: FS1208 ours {:?}, FCS's {:?}",
+                    graded.our_fs1208, graded.fcs_fs1208
+                ));
             }
             pins.push(graded.pin());
         }
     }
     assert!(
         failures.is_empty(),
-        "{} cells both parsers accept have different trees:\n{}",
+        "{} cells whose trees are compared have different trees:\n{}",
         failures.len(),
         failures.join("\n"),
     );
@@ -577,4 +678,382 @@ fn diff_amp_operator_name_spacing() {
             );
         }
     }
+}
+
+/// The operands [`diff_prefix_operand_grid`] puts after each operator: every
+/// kind of literal, with and without a suffix; ranges, type applications,
+/// indexers, `?name`, the expressions that start with a keyword (`do`, `if`,
+/// `fun`, `let`, `match`, `lazy`, …), interpolated strings, and the atomic and
+/// prefix forms beside them.
+const OPERANDS: &[&str] = &[
+    // Literals.
+    "1",
+    "1y",
+    "1uy",
+    "1s",
+    "1us",
+    "1l",
+    "1u",
+    "1L",
+    "1UL",
+    "1ul",
+    "1n",
+    "1un",
+    "1I",
+    "0x1",
+    "0x1L",
+    "0b1",
+    "0o1",
+    "1.0",
+    "1.",
+    "1e3",
+    "1.0f",
+    "1.0F",
+    "1.0m",
+    "1.0M",
+    "1.0e3f",
+    "'c'",
+    "'c'B",
+    "\"s\"",
+    "\"s\"B",
+    "@\"s\"",
+    "\"\"\"s\"\"\"",
+    "true",
+    "()",
+    "null",
+    // Interpolated strings.
+    "$\"s\"",
+    "$\"s{p}\"",
+    "$@\"s{p}\"",
+    "$\"\"\"s{p}\"\"\"",
+    // Ranges.
+    "1..2",
+    "1 .. 2",
+    "p..q",
+    "1..p",
+    "p..2",
+    // Type applications.
+    "f<int>",
+    "f<int> p",
+    "f<int>(p)",
+    "typeof<int>",
+    // Indexers.
+    "p[0]",
+    "p.[0]",
+    "p[0..1]",
+    "p.[0..]",
+    // `?name`, and what continues it: an application keeps the name's start,
+    // a qualification takes the `?`'s.
+    "?foo",
+    "?foo.bar",
+    "?foo()",
+    "?foo p",
+    "?foo<int>",
+    "?foo[0]",
+    "?foo.[0]",
+    "?foo.bar()",
+    "?foo.bar p",
+    "?foo(p).q",
+    "?foo[0].q",
+    "?foo<int>.q",
+    "?foo?bar",
+    // Keyword-led expressions.
+    "do ()",
+    "if a then b else c",
+    "if a then b",
+    "fun x -> x",
+    "function _ -> p",
+    "let a = 1 in a",
+    "match p with _ -> p",
+    "lazy p",
+    "assert p",
+    "upcast p",
+    "downcast p",
+    "new T()",
+    "try p with _ -> p",
+    "while a do ()",
+    "for a in b do ()",
+    "yield p",
+    "return p",
+    // Atomic forms and applications.
+    "p",
+    "(p)",
+    "p.q",
+    "p.q()",
+    "f(p)",
+    "f p",
+    "[p]",
+    "[|p|]",
+    "{| A = p |}",
+    "struct (p, q)",
+    "<@ p @>",
+    "``p``",
+    "global.p",
+    // Prefix forms.
+    "-p",
+    "-1",
+    "~~~p",
+    "!p",
+    "&p",
+    "^p",
+    "%p",
+    "++p",
+];
+
+/// The places [`diff_prefix_operand_grid`] puts an operator and its operand,
+/// where FCS's grammar has a rule of its own: a binding's right-hand side
+/// (`minusExpr`), an argument (`argExpr`), a range's ends, inside brackets, an
+/// index, after an infix operator and before one. `{}` is the hole.
+const CONTEXTS: &[&str] = &[
+    "{}",
+    "f {}",
+    "[{} .. 2]",
+    "[1 .. {}]",
+    "({})",
+    "[{}]",
+    "[|{}|]",
+    "a.[{}]",
+    "a + {}",
+    "{} + b",
+];
+
+/// The contexts where an operator is also written spaced from its operand:
+/// where the lex filter reads a glued operator differently (an argument), and
+/// where the grammar does not (a right-hand side, after an infix operator).
+const SPACED_CONTEXTS: &[&str] = &["{}", "f {}", "a + {}"];
+
+/// The brackets an operator with no operand is put last inside, alone and
+/// after an infix operator, each kind the grammar has: the lex filter drops a
+/// closing `)` or `}` from the stream the grammar reads, and the operator must
+/// not take what follows it as an operand. `{}` is the hole.
+const CLOSED_CONTEXTS: &[&str] = &[
+    "({})",
+    "(a + {})",
+    "(a, {})",
+    "f ({})",
+    "[{}]",
+    "[a + {}]",
+    "[|{}|]",
+    "[|a + {}|]",
+    "a.[{}]",
+    "a.[a + {}]",
+    "{| A = {} |}",
+    "{| A = a + {} |}",
+    "{ A = {} }",
+    "begin {} end",
+    "begin a + {} end",
+    "struct (a, {})",
+    "<@ {} @>",
+];
+
+/// What follows the closing bracket of a [`CLOSED_CONTEXTS`] cell: a name, a
+/// bracketed expression, a member, an infix operator, and a new line aligned
+/// with the right-hand side and indented past it.
+const AFTER_CLOSER: &[&str] = &[
+    "",
+    " y",
+    " (y)",
+    "(y)",
+    " [y]",
+    ".x",
+    " + y",
+    "\n        y",
+    "\n          y",
+];
+
+/// The prefix operators a chain is made of: one of each kind of token
+/// FCS's grammar takes before an operand, valid and invalid.
+const CHAIN_LINKS: &[&str] = &["-", "++", "%", "&", "!", "~-", ".!", "^", "@"];
+
+/// The places [`diff_prefix_operand_grid`] puts a chain of prefix operators.
+const CHAIN_CONTEXTS: &[&str] = &["{}", "f {}", "[{}]", "a.[{}]"];
+
+/// The operands of a chain: one or two more operators from [`CHAIN_LINKS`],
+/// spaced, with an operand after the last (whole) and without (cut short).
+fn chain_operands() -> Vec<String> {
+    let mut out = Vec::new();
+    for a in CHAIN_LINKS {
+        out.push(format!(" {a}"));
+        out.push(format!(" {a} p"));
+        for b in CHAIN_LINKS {
+            out.push(format!(" {a} {b}"));
+            out.push(format!(" {a} {b} p"));
+        }
+    }
+    out
+}
+
+/// Every cell of [`diff_prefix_operand_grid`], each text once:
+/// * each operator before each operand, glued (and spaced in
+///   [`SPACED_CONTEXTS`]), and before no operand, in each context;
+/// * each operator with no operand last inside each bracket, with each thing
+///   that can follow the bracket ([`CLOSED_CONTEXTS`], [`AFTER_CLOSER`]);
+/// * each operator before chains of one or two more ([`chain_operands`]).
+fn operand_cells() -> Vec<String> {
+    let mut cells = BTreeSet::new();
+    let chains = chain_operands();
+    for op in ops() {
+        for context in CONTEXTS {
+            cells.insert(context.replace("{}", op));
+            for operand in OPERANDS {
+                cells.insert(context.replace("{}", &format!("{op}{operand}")));
+                if SPACED_CONTEXTS.contains(context) {
+                    cells.insert(context.replace("{}", &format!("{op} {operand}")));
+                }
+            }
+        }
+        for context in CLOSED_CONTEXTS {
+            for after in AFTER_CLOSER {
+                cells.insert(format!("{}{after}", context.replace("{}", op)));
+            }
+        }
+        for context in CHAIN_CONTEXTS {
+            for chain in &chains {
+                cells.insert(context.replace("{}", &format!("{op}{chain}")));
+            }
+        }
+    }
+    cells.into_iter().collect()
+}
+
+/// Every cell of [`operand_cells`], at the default language version, followed
+/// by a declaration, through FCS and our parser.
+///
+/// * Where FCS's only errors are FS1208, ours are FS1208 alone, our tree is
+///   FCS's and our FS1208s are FCS's, by place and number. Every cell that differs from FCS in any way
+///   (verdict, FS1208s, tree where compared, a declaration lost) is pinned in
+///   `tests/manifests/prefix_operand_grid.txt`.
+/// * Nothing `main`'s parser accepts with FCS's tree where FCS accepts may be
+///   rejected or read otherwise, and no declaration FCS keeps that `main`
+///   keeps may be lost (`prefix_operand_limits.base.txt`).
+#[test]
+fn diff_prefix_operand_grid() {
+    use crate::common::fcs_ast_batch;
+    use crate::common::recovery::{fcs_units, our_units};
+
+    let cells = operand_cells();
+    let graded = par_map(cells.len(), |i| {
+        let rhs = &cells[i];
+        let source = format!("let x = {rhs}\nlet after = 2\n");
+        let mut tmp = tempfile::Builder::new()
+            .prefix("Cell")
+            .suffix(".fs")
+            .tempfile()
+            .expect("create tempfile");
+        tmp.write_all(source.as_bytes()).expect("write source");
+        let json = fcs_ast_batch(tmp.path());
+        let record = read_fcs_record(&json);
+        let fcs_errors: BTreeSet<i64> = record["Diagnostics"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no diagnostics for {source:?}: {json}"))
+            .iter()
+            .filter(|d| d["Severity"] == "Error")
+            .map(|d| d["ErrorNumber"].as_i64().expect("an error number"))
+            .collect();
+        let parse = borzoi_cst::parser::parse(&source);
+        let mut our_fs1208: Vec<Range<usize>> = parse
+            .errors
+            .iter()
+            .filter(|e| FS1208_MESSAGES.contains(&e.message.as_str()))
+            .map(|e| e.span.clone())
+            .collect();
+        our_fs1208.sort_by_key(|r| (r.start, r.end));
+        let mut fcs_fs1208 = fcs_diagnostic_spans(&json, &source, 1208);
+        fcs_fs1208.sort_by_key(|r| (r.start, r.end));
+        let fcs_rejects = !fcs_errors.is_empty();
+        let we_reject = !parse.errors.is_empty();
+        let only_fs1208 = fcs_errors.iter().all(|&n| n == 1208);
+        let ours_only_fs1208 = parse
+            .errors
+            .iter()
+            .all(|e| FS1208_MESSAGES.contains(&e.message.as_str()));
+        // A tree with errors other than FS1208 has recovery holes the
+        // normaliser does not read, so it is compared only where both sides
+        // report FS1208 alone.
+        let trees_compared = (!fcs_rejects && !we_reject)
+            || (fcs_rejects && we_reject && only_fs1208 && ours_only_fs1208);
+        let same_tree = !trees_compared || normalise_parse(&parse) == normalise_fcs_dump(&json);
+        let ours = our_units(&parse);
+        let lost: Vec<String> = fcs_units(&json, &source)
+            .into_iter()
+            .filter(|unit| !(unit.key.kind == "Module" && unit.key.scope.is_empty()))
+            .filter(|unit| {
+                !ours
+                    .iter()
+                    .any(|o| o.key.start == unit.key.start && o.key.kind == unit.key.kind)
+            })
+            .map(|unit| {
+                let line = source[unit.key.start..].lines().next().unwrap_or("");
+                format!("loses {} `{line}`", unit.key.kind)
+            })
+            .collect();
+
+        let codes = fcs_errors
+            .iter()
+            .map(|n| format!("FS{n:04}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut notes = Vec::new();
+        match (fcs_rejects, we_reject) {
+            (false, false) => {}
+            (false, true) => notes.push("fcs-accepts we-reject".to_string()),
+            (true, false) => notes.push(format!("fcs-rejects({codes}) we-accept")),
+            (true, true) => {}
+        }
+        if fcs_rejects && we_reject && only_fs1208 && !ours_only_fs1208 {
+            notes.push("errors besides FS1208".to_string());
+        }
+        if !same_tree {
+            notes.push("other tree".to_string());
+        }
+        if fcs_fs1208 != our_fs1208 {
+            notes.push(format!("FS1208 ours {our_fs1208:?} fcs {fcs_fs1208:?}"));
+        }
+        notes.extend(lost.iter().cloned());
+        // The limits: `main`'s parser is held to them through the base.
+        let mut limits = Vec::new();
+        if !fcs_rejects && (we_reject || !same_tree) {
+            limits.push(format!(
+                "{rhs:?} | fcs-accepts, we reject or read otherwise"
+            ));
+        }
+        limits.extend(lost.iter().map(|l| format!("{rhs:?} | {l}")));
+        let hard = only_fs1208
+            && fcs_rejects
+            && (!ours_only_fs1208 || !same_tree || fcs_fs1208 != our_fs1208);
+        (notes, limits, hard)
+    });
+
+    let limits: Vec<String> = graded
+        .iter()
+        .flat_map(|(_, limits, _)| limits.iter().cloned())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    crate::common::corpus_manifest::check_no_worse_than_base("prefix_operand_limits", &limits, &[]);
+
+    let entries = cells
+        .iter()
+        .zip(&graded)
+        .filter(|(_, (notes, _, _))| !notes.is_empty())
+        .map(|(rhs, (notes, _, _))| (format!("{rhs:?}"), notes.join(" | ")));
+    let manifest = Manifest::from_keyed(entries).expect("one line per cell");
+    check_manifest(
+        "prefix_operand_grid",
+        &manifest,
+        &regenerate("parser_diff_prefix_operator_grid::diff_prefix_operand_grid"),
+    );
+
+    let hard: Vec<String> = cells
+        .iter()
+        .zip(&graded)
+        .filter(|(_, (_, _, hard))| *hard)
+        .map(|(rhs, (notes, _, _))| format!("{rhs:?}: {}", notes.join(" | ")))
+        .collect();
+    assert!(
+        hard.is_empty(),
+        "{} cells where FCS's only error is FS1208 differ from FCS:\n{}",
+        hard.len(),
+        hard.join("\n")
+    );
 }

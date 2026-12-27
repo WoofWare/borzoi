@@ -4,6 +4,7 @@
 
 use super::decls_type::TypeAltOperand;
 use super::expr::SeqBody;
+use super::expr_op::INVALID_PREFIX_OPERATOR_DEFINITION_MESSAGE;
 use super::*;
 
 /// Which `braceExprBody` form a non-`new`-headed `{ … }` is, decided by
@@ -3902,6 +3903,20 @@ impl<'src> Parser<'src> {
         }
     }
 
+    /// Record that the atomic expression starting at `head_start` is being
+    /// qualified, when it is the `?name` operand
+    /// [`Self::parse_prefix_operand`] is watching: FCS's
+    /// `atomicExpr DOT atomicExprQualification` and `atomicExpr QMARK
+    /// dynamicArg` span every token of the expression, the `?` with them,
+    /// where an application keeps its function's range, the name's.
+    fn note_qualified(&mut self, head_start: Option<usize>) {
+        if let Some((start, qualified)) = &mut self.qmark_operand
+            && head_start == Some(*start)
+        {
+            *qualified = true;
+        }
+    }
+
     /// The postfix tail of FCS's left-recursive `atomicExpr`, applied after
     /// every atomic head ([`Self::parse_atomic_expr`]). One interleaved loop
     /// over the three postfix continuations, each wrapping the already-emitted
@@ -3957,6 +3972,7 @@ impl<'src> Parser<'src> {
             // only by crossing a LexFilter-swallowed `)` belongs to an
             // enclosing construct (see [`Self::at_raw_adjacent_dot`]).
             if self.at_raw_adjacent_dot() {
+                self.note_qualified(head_start);
                 if self.at_cons_field_get(self.filtered.pos()) {
                     // `.( :: ).<int>` — FSharp.Core's library-only cons-cell field
                     // read (`SynExpr.LibraryOnlyUnionCaseFieldGet`). Checked first:
@@ -4022,6 +4038,7 @@ impl<'src> Parser<'src> {
                 // is otherwise unambiguous after an atomic head (the
                 // optional-argument `?ident` form only arises with *no* preceding
                 // atomic expr).
+                self.note_qualified(head_start);
                 self.parse_dynamic_tail(cp);
             } else if self.peek_high_precedence_paren_app() {
                 // `f(x)` — adjacent (no-whitespace) paren application. LexFilter
@@ -4574,6 +4591,19 @@ impl<'src> Parser<'src> {
                 }
             }
         } else {
+            if let Some((Ok(FilteredToken::Raw(Token::Op(text))), span)) = self.peek()
+                && is_prefix_op_text(text)
+                && !is_valid_prefix_operator_definition_name(text)
+            {
+                // `pars.fsy:7051 operatorName: PREFIX_OP`, the one production
+                // every position that names an operator goes through: FS1208
+                // at the name, in the semantic action.
+                let span = span.clone();
+                self.push_in_place_recovery_error(ParseError {
+                    message: INVALID_PREFIX_OPERATOR_DEFINITION_MESSAGE.to_string(),
+                    span,
+                });
+            }
             self.bump_into(SyntaxKind::IDENT_TOK);
         }
         self.bump_swallowed_rparen(SyntaxKind::RPAREN_TOK);

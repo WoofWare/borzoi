@@ -1,7 +1,7 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all recovery_sweep:: -- --ignored
-(cases)	cases=15403
+(cases)	cases=15387
 buildtools/fslex/fslexlex.fs@116309 token	not-compared: may hold a line directive fsharp[229:899-229:900 342:4-342:6] engine[230:899-230:900 343:4-343:6]
 buildtools/fslex/fslexlex.fs@188478 token	not-compared: may hold a line directive fsharp[333:590-333:591 342:4-342:6] engine[334:590-334:591 343:4-343:6]
 buildtools/fslex/fslexlex.fs@44966 token	not-compared: may hold a line directive fsharp[125:1154-125:1155 342:4-342:6] engine[126:1154-126:1155 343:4-343:6]

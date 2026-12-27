@@ -34,6 +34,8 @@ impl<'src> Parser<'src> {
             last_binding_owns_close: false,
             rhs_closed_cleanly: false,
             in_place_recoveries: 0,
+            missing_operand_at: None,
+            qmark_operand: None,
             warnings: Vec::new(),
             interp_nest: Vec::new(),
             obj_brace_base_new: None,
@@ -225,7 +227,7 @@ impl<'src> Parser<'src> {
     /// tree already holds part of: a fused raw token the lex-filter split, of
     /// which an earlier piece has been bumped (see
     /// [`Self::next_non_trivia_raw_at_pos`]).
-    fn raw_pos_is_a_split_token(&self) -> bool {
+    pub(super) fn raw_pos_is_a_split_token(&self) -> bool {
         self.raw_pos < self.raw_tokens.len()
             && self.raw_tokens.span(self.raw_pos).start < self.raw_consumed_end
             && matches!(self.raw_tokens.kind(self.raw_pos), RawKind::Lexed(_))
@@ -374,6 +376,7 @@ impl<'src> Parser<'src> {
     /// emits an ERROR node so the lossless invariant holds and the
     /// surrounding `APP_EXPR` / `ADDRESS_OF_EXPR` still closes cleanly.
     pub(super) fn push_missing_operand_error(&mut self) {
+        self.missing_operand_at = Some(self.filtered.pos());
         self.push_missing_operand_error_with("expected operand after prefix operator");
     }
 

@@ -176,11 +176,12 @@ use crate::syntax::Checkpoint;
 use classify::{
     byte_interp_lit_kind, classify_op_text, ident_text_leads_uppercase, ident_token_text,
     int32_exponent_is_one, int32_exponent_is_zero, is_paren_operator_name, is_prefix_op_text,
-    raw_after_lparen_starts_expr, raw_is_trivia, raw_significant, raw_starts_atomic_expr,
-    raw_starts_atomic_pat, raw_starts_atomic_type, raw_starts_attribute_arg,
-    raw_starts_const_payload, raw_starts_minus_expr, raw_starts_pat_element,
-    raw_starts_postfix_app_head, raw_trivia_kind, token_is_folded_signed_literal,
-    token_is_int32_exponent, trivia_kind,
+    is_valid_prefix_operator_definition_name, is_valid_prefix_operator_use, op_text_is_at_hat,
+    op_text_is_minus_expr_prefix, raw_after_lparen_starts_expr, raw_is_trivia, raw_significant,
+    raw_starts_atomic_expr, raw_starts_atomic_pat, raw_starts_atomic_type,
+    raw_starts_attribute_arg, raw_starts_const_payload, raw_starts_minus_expr,
+    raw_starts_pat_element, raw_starts_postfix_app_head, raw_trivia_kind,
+    token_is_folded_signed_literal, token_is_int32_exponent, trivia_kind,
 };
 use escapes::{
     ByteCharVerdict, MAX_BMP_CODE_UNIT, MAX_UNICODE_SCALAR, byte_string_wide_unit_count,
@@ -1468,6 +1469,16 @@ struct Parser<'src> {
     /// keeps it, its body and the declarations after it; elsewhere (`e, let x
     /// = 1⏎ x`) FCS drops it, and we keep it and read on as if it were clean.
     in_place_recoveries: usize,
+    /// The filtered position of the last operand found missing
+    /// ([`Self::push_missing_operand_error`]): a prefix operator whose operand
+    /// ends there has an operand cut short, so FCS's rule for it never
+    /// reduces.
+    missing_operand_at: Option<usize>,
+    /// The start of the `?` of a `?name` prefix operand being parsed, and
+    /// whether the atomic expression it heads has been qualified (`.member`,
+    /// `.[i]`, `?name`), which gives the whole operand the `?`'s start
+    /// ([`Self::parse_prefix_operand`]).
+    qmark_operand: Option<(usize, bool)>,
     /// Warning-severity diagnostics (FCS `warning(...)` cases that leave
     /// `hadErrors` false). Kept separate from `errors` — see [`Parse`].
     warnings: Vec<ParseError>,
