@@ -1167,6 +1167,81 @@ fn an_event_on_known_mounts_costs_a_look_at_each() {
     }
 }
 
+/// A device whose texts are asked about by one that is gone, and its directory
+/// too, is unknown to the event that finds it so, and to no later one, though
+/// nothing reads that text again: the texts left are opened once.
+#[test]
+fn a_deleted_directory_costs_its_device_one_event() {
+    for tree in trees(&[Quiet::Neither]) {
+        if !matches!(tree.with, With::File) {
+            continue;
+        }
+        let disk = Rc::new(RefCell::new(tree.model()));
+        let mut caches = Caches::new(&disk);
+        let mut opens = |queries: &[Query]| {
+            disk.borrow_mut().clock += 10 * SECOND;
+            let asked = caches.costs(&disk, |caches| {
+                assert_eq!(caches.answers(&disk, queries), BTreeSet::new(), "{tree:?}");
+            });
+            caches.hint(&disk, &[None], None);
+            asked.opens
+        };
+        let left = [(Asked::Source, "/x"), (Asked::Text, "/x")];
+        let all = [
+            left[0],
+            left[1],
+            (Asked::Source, "/a/x"),
+            (Asked::Text, "/a/x"),
+        ];
+        assert_eq!([opens(&all), opens(&all)], [4, 0], "{tree:?}");
+        disk.borrow_mut().change(Change::Remove("/a"));
+        // The event after this read finds `/a/x` gone.
+        assert_eq!(opens(&left), 0, "{tree:?}");
+        assert_eq!(
+            [opens(&left), opens(&left), opens(&left)],
+            [2, 0, 0],
+            "{tree:?}"
+        );
+    }
+}
+
+/// [`a_deleted_directory_costs_its_device_one_event`], of a device that
+/// witnesses hold: it is asked about by the first path one found on it, and by
+/// another once that is gone.
+#[test]
+fn a_deleted_mount_point_costs_its_device_one_event() {
+    let mut model = Model::new(1);
+    let mut put = |at: &str, node: Node, dev: u64| {
+        assert!(model.create(p(at), node), "{at}");
+        model.entries.get_mut(p(at)).unwrap().dev = dev;
+    };
+    // One device, mounted at two places.
+    put("/a", Node::Dir, 1);
+    for at in ["/a/m", "/n"] {
+        put(at, Node::Dir, MOUNT);
+    }
+    put("/a/m/x", Node::File(b"x".to_vec()), MOUNT);
+    put("/n/x", Node::File(b"x".to_vec()), MOUNT);
+    let disk = Rc::new(RefCell::new(model));
+    let mut caches = Caches::new(&disk);
+    // How many queries confirming the reads asked, before an event.
+    let mut asks = |queries: &[Query]| {
+        disk.borrow_mut().clock += 10 * SECOND;
+        let before = caches.checker.asked();
+        assert_eq!(caches.ask(&disk, queries), BTreeSet::new());
+        let asked = caches.checker.asked() - before;
+        caches.hint(&disk, &[None], None);
+        asked
+    };
+    let left = [(Asked::Kind, "/n/x")];
+    let all = [(Asked::Kind, "/a/m/x"), left[0]];
+    assert_eq!([asks(&all), asks(&all)], [2, 0]);
+    disk.borrow_mut().change(Change::Remove("/a"));
+    // The event after this read finds the first of the two gone.
+    assert_eq!(asks(&left), 0);
+    assert_eq!([asks(&left), asks(&left), asks(&left)], [1, 0, 0]);
+}
+
 /// A mount's class is not kept past the event that asked it: a mount whose
 /// stamps show nothing can take the place, and the device number, of one that
 /// an event found known.

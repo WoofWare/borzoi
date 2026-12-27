@@ -4083,7 +4083,7 @@ mod tests {
                     },
                 );
                 let again = asked(&mut state);
-                let expected = again.map(|asked| if known { 0 } else { asked.max(1) });
+                let expected = if known { [0; 4] } else { [1; 4] };
                 assert_eq!(again, expected, "known: {known}, {params}");
                 assert_eq!(asked(&mut state), [0; 4], "asked once: {params}");
             }

@@ -451,9 +451,13 @@ impl<D: Disk> DiskCache<D> {
         let mut entries = self.entries.borrow_mut();
         // Each device is asked about by the least path to a file on it, by its
         // bytes, so that an event makes the same calls whatever order a map has.
+        // A text in doubt already needs no asking for, and may never be read
+        // again: a file since deleted would have every event doubt its device.
         let mut paths: BTreeMap<u64, &OsStr> = BTreeMap::new();
         for (path, cached) in entries.iter() {
-            if let Some(file) = cached.entry.file() {
+            if let Some(file) = cached.entry.file()
+                && cached.confirmed != Confirmed::InDoubt
+            {
                 let path = path.as_os_str();
                 let least = paths.entry(file.dev()).or_insert(path);
                 *least = (*least).min(path);
