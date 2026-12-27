@@ -304,14 +304,19 @@ fn each_failure_is_told_once() {
         output("C.fs", &[("a", "Gen/B.fs"), ("z", "x.json")]),
         output("D.fs", &[("a", "one.fs")]),
         output("E.fs", &[("a", "x.json")]),
+        output("F.fs", &[("a", "Gen/A.fs")]).replace("\"g.wasm\"", "\"no.wasm\""),
     ];
-    let bad: &[(&str, &[u8])] = &[("bad.fs", b"let x = (1\n"), ("x.json", b"{}")];
+    let bad: &[(&str, &[u8])] = &[
+        ("bad.fs", b"let x = (1\n"),
+        ("x.json", b"{}"),
+        ("no.wasm", b"no"),
+    ];
     let said = failures(&outputs.concat(), bad);
     let files: Vec<&str> = said
         .iter()
         .map(|(said, _)| said.split(' ').next().unwrap())
         .collect();
-    assert_eq!(files, ["A.fs", "C.fs", "E.fs"], "{said:?}");
+    assert_eq!(files, ["A.fs", "C.fs", "E.fs", "F.fs"], "{said:?}");
 }
 
 /// Every file that cannot be read is told, with the reader's error.

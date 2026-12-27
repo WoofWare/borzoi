@@ -141,15 +141,18 @@ fn all(contents: &Contents<'_>) -> Result<BTreeMap<OutputPath, String>, Vec<Fail
         let module = modules
             .entry(&output.generator)
             .or_insert_with(|| Module::load(&contents.files[&output.generator]));
-        let declared = match declared(contents, output, &made) {
+        // A generator that is none is a reason of the output's own, whatever else it lacks.
+        let module = module.as_ref();
+        let ready = module
+            .map_err(|why| Why::NotAGenerator(why.clone()))
+            .and_then(|module| Ok((module, declared(contents, output, &made)?)));
+        let ready = match ready {
             // Its reason is that of what it is made from.
-            Ok(None) => continue,
-            Ok(Some(declared)) => Ok(declared),
+            Ok((_, None)) => continue,
+            Ok((module, Some(declared))) => Ok((module, declared)),
             Err(why) => Err(why),
         };
-        let text = declared.and_then(|declared| {
-            let module = module.as_ref();
-            let module = module.map_err(|why| Why::NotAGenerator(why.clone()))?;
+        let text = ready.and_then(|(module, declared)| {
             let parameters = output.parameters.clone().into_bytes();
             let file = run(|input| module.step(input), parameters, &declared);
             let file = file.map_err(|refusal| Why::Refused {
