@@ -167,7 +167,7 @@ All under `nix develop --command`; tests under
 | `cargo test -p borzoi-print` | 55 passed |
 | `cargo test -p borzoi-sema` | lib 370; all 1925 (40 ignored) |
 | `cargo test -p borzoi` | 1222 (5 ignored), 787 (29 ignored), and the small binaries, all ok |
-| `bash tools/ci/corpus-sweeps.sh cst sema` | cst: all 14 steps ok. sema: resolve-corpus, attr-resolution, silent-region, auto-open-member, infer-corpus-diff, infer-corpus-dump ok; the run hit the 2-hour limit in infer-incremental. infer-incremental and infer-extension-damage are rerunning; this report will be updated |
+| `bash tools/ci/corpus-sweeps.sh cst sema` | all 22 steps ok: the 14 cst steps and 6 sema steps in one run, which then hit the 2-hour limit in `infer-incremental`; `infer-incremental` (2 passed) and `infer-extension-damage` (1 passed) rerun on `a202c43` |
 
 The tests and sweeps ran on `ef20b36` (on `ff866fa1b`); the rebase onto
 `edcfcac` changed no file (`git diff ef20b36 HEAD` is empty).
