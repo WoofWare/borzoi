@@ -1,6 +1,9 @@
 # Report: #2032, restarted with plain closures only
 
-- **Commit:** `79d1300` on `claude/plain-framework-producers-2032`, one commit on `origin/main` `c914fea`. Round 3. Round 1 was `458cd0e`, reviewed as `b03561f`; round 2 was `0a26f85`, reviewed as `5847e02`.
+- **Commit:** `4614e61` on `claude/plain-framework-producers-2032`, one commit on `origin/main` `edcfcac`. Round 4, on the design review's rule. Earlier rounds:
+  - round 1: `458cd0e`, reviewed as `b03561f`;
+  - round 2: `0a26f85`, reviewed as `5847e02`;
+  - round 3: `79d1300`, reviewed as `5729aaf`.
 - **Restart:** this restarts `claude/producer-framework-is-the-builds-2032` (round 1 reviewed as `9d7eb8f`; the branch is kept at `d258d42`, with its `Build` type and one-walk design). That branch took one round. This is round 1 of the restart.
 - **Report branch:** `claude/cloud-report/2032`. The earlier report is in this branch's history.
 
@@ -247,3 +250,119 @@ Each was restored.
 
   In the sweeps, `path-equal-buffers` first failed with ENOSPC: the container's disk was full, and the panics were `No space left on device` writes in the test's fixtures. I deleted `target/debug/incremental` (29 GB) and reran that step alone, and it passed (3 + 1). The other four steps passed in the first run.
 - `origin/main` hadn't moved by the push.
+
+## Round 4: the design review's rule
+
+I started from `5729aaf` (the signed `79d1300`) and kept its credit lines. The change is amended in place to `4614e61`, still one commit, on `edcfcac`.
+
+### What changed
+
+**Deleted:**
+- `CSHARP_CLOSURE_LINKED`;
+- the `spellings` map;
+- the comparison with the entry's `base_tfms` (rule 4 takes over);
+- the `unwrap_or_default` in `csharp_build_by_alias`, which now declines with `CSHARP_CLOSURE_UNRECORDED`.
+
+**Kept:** `csharp_build_by_alias` and `main`'s walk, `builds_are_plain`, the member comparison and `CSHARP_CLOSURE_UNRECORDED`. Main's TFM choice is split out as `csharp_tfm_by_alias` so that its declines come first, with their own reasons. Without that, SDK 8's browser entries declined for another reason than `main`'s, which the grid caught.
+
+**New:**
+- `GraphRefTargets::csharp` is a `Vec<CsharpRefTarget { path, spelt }>`, the graph's spelling taken before `canonicalise` (`semantic.rs:3980` before).
+- `project_assets::restored_project` reads `project.restore.projectPath`.
+- `csharp_builds` is the pure part of `plan_csharp_builds`, so a test can start at the graph without a `dotnet`.
+- `csharp_build` applies your four rules to every project of the closure, the reference included. It declines unless the entry's restore file names the entry (`entry_recorded_frameworks` is now a `Result`).
+- Two new reasons: `CSHARP_CLOSURE_NOT_REAL_PATH` and `CSHARP_CLOSURE_FOREIGN_RESTORE`. `CSHARP_CLOSURE_BUILT_TWICE` is reworded for rule 4.
+
+The doc on `csharp_build` states the claim, and the three non-claims: #2232, edits since the last restore, and the SDK.
+
+**SDK 8 writes `projectPath`.** In the SDK 8 run (8.0.425), all 12 named cells still pass the restore-file check, and the tally is unchanged at 31 / 12 / 12 / 7 / 1.
+
+### The four wrong answers, reproduced through the plan, against MSBuild
+
+Each test asserts MSBuild's reading, that the plan without the guards names the reference, and that the plan declines it.
+
+| Test | MSBuild | Without the guards | With them |
+|---|---|---|---|
+| `a_reference_through_a_linked_folder_is_declined` (`ws/Mid` → `vault/Mid`; `ws/Directory.Build.props` defines `WS`) | `WS` is `true` through `ws/Mid`, empty through `vault/Mid` | `Ok(net10.0, {Mid})`, built by the real path | `NOT_REAL_PATH` |
+| `a_reference_to_a_linked_project_file_is_declined` (`Link/Link.csproj` → `Real/Real.csproj`, Real restored too) | `AssemblyName` is `Link` through the link, `Real` by the real path | `Ok(net10.0, {Real})` | `NOT_REAL_PATH` |
+| `a_project_behind_a_private_reference_is_declined` (App → A `net8.0` and Bee `net10.0`, each → Deep with `PrivateAssets="all"`) | App's build reads A and Bee only; A takes Deep `net8.0`, Bee `net10.0` | A `{A, Deep: net8.0}` and Bee `{Bee, Deep: net10.0}`, so both Deeps go to App | `BUILT_TWICE`, both |
+| `a_project_whose_folder_mate_was_restored_last_is_declined` (`AB/A.csproj` `net8.0;banana`, `AB/B.csproj` `net8.0;net10.0`, B restored last) | the folder's restore file names B | A is named | A `FOREIGN_RESTORE`, B named `{B: net10.0}` |
+
+`two_projects_of_one_file_by_a_link_are_declined` (round three's ZDep) now declines through rule 1 on the member. The linked-folder test from rounds 2 and 3 is replaced by the first row. It now asks through the link App references, `ws/Mid`.
+
+### The check that it's whole
+
+`every_project_asked_for_is_one_msbuild_builds_under_its_path_once` replaces round three's property, and starts at `graph_ref_targets`.
+
+**The graphs.** It generates 200 graphs of two to six plain C# projects. Each project is one of four kinds:
+- its own file in its own folder;
+- a link to another's file, in its own folder;
+- in a linked folder (`P{k}` → `P{j}`, spelt `P{k}/P{j}.csproj`);
+- beside another in its folder (`P{j}/Q{k}.csproj`).
+
+Edges go forward, one in four private, and App references a random set.
+
+**The restore files** are written as the entry's restore writes them:
+- every project the entry reaches is restored, in a random order, each writing its folder's one file;
+- each records, at each of its builds, its direct references and what each of those shows through non-private references, at NuGet's nearest build (`get_nearest`);
+- the entry's file records the same for App.
+
+**The comparison.** For the entry, across all its references together, against a stand-in for MSBuild keyed by spelling:
+- a named closure equals MSBuild's walk from the reference, from App's choice of it through each build's records, project for project and build for build;
+- every project in it is read by App's build at the same build;
+- no two plans build one project as two builds.
+
+**Tally:**
+- named: 122;
+- declined: `NOT_REAL_PATH` 57, `UNRECORDED` 23, `BUILT_TWICE` 19, `FOREIGN_RESTORE` 15;
+- kinds generated: 315 own, 49 file links, 33 folder links, 44 folder-mates;
+- private references: 83.
+
+The test asserts that each kind occurs, that private references occur, that there are named plans, and that each of those three check reasons declines something.
+
+**Mutations,** each restored:
+
+| Removed | The property fails on |
+|---|---|
+| rule 1 | a file link: P2's plan against MSBuild's |
+| rule 2 | a folder-mate: P0's plan |
+| the entry-records half of rule 4 | "P0's plan builds P1 as netstandard2.0, which the entry's build reads as another" |
+| the member half of rule 4 | private references: P0's plan against MSBuild's |
+
+**What "only once" is held to.** The property and the chain tests require one build of each project the helper builds, among the builds that read it there: App's, and those of the reference's closure. They don't require it across the entry's whole build. A declined second reference can still make MSBuild build a project of a named one twice, as in round 2's diamond apart (A named, B declined: Deep is built `net10.0` for App and A, `net8.0` for B). Rule 4 doesn't decline that, and I read it as within the claim: App compiles against the build App's own build reads, which is the one served.
+
+### What it costs
+
+As stated in the commit. Measured:
+- The whole grid is unchanged: 454 / 60 / 20 / 374 / 56. All 60 named cells stay named, and the 20 are declined exactly as without the guards.
+- The SDK 8 run is unchanged: 31 / 12 / 12 / 7 / 1.
+- Hand-written fixtures needed `projectPath` and real temp-folder paths:
+  - `csharp_ref_fixture_with_stub_dotnet` now canonicalises its root, and gives App's and Cs's restore files `projectPath`;
+  - the read-set soundness test writes the entry's own restore;
+  - `assets_with_project_refs` takes the project path and names a package folder;
+  - `a_recorded_framework_is_built_only_for_an_entry_with_no_platform` now tests `csharp_tfm_by_alias`, main's choice, directly.
+
+### `covering`
+
+There is no `covering` in `oracle-harness`: not on `main`, not in this branch, and not on any branch on `origin`. The nearest name is `hostile/coverage.rs`, which checks manifest dimensions, not covering arrays. So the grid still takes two to three minutes in the ordinary suite (154 s for nine of this group's tests, run alone). Pairwise covering over the eight-build palette would be the way to bring it under a minute, but it needs the generator written first. I haven't done that, as you said not to let it hold up the rest.
+
+### Size
+
+About 360 lines are added outside the tests:
+- `semantic.rs`: 274, of which the rule's doc comment and the three reason strings are about 90;
+- `project_assets`: 86.
+
+That's over the 200 you set for the restart, mostly in the four-rule loop and its docs.
+
+### Commands, round 4
+
+- `cargo test -p borzoi --lib`, after the change: five failures, all from fixtures without `projectPath` (or without a package folder, which `enumerate_one_for_tfm` needs), or from the old property. Each is fixed as above.
+- `cargo test -p borzoi --test all -- producer_framework_msbuild_diff::`:
+  - the first run failed the old linked-folder test, and SDK 8's 12 declined cells on the reason order;
+  - after the reorder and the new tests: 9 passed (154 s), and SDK 8 passed separately (17 s).
+- The four mutations above.
+- The full gate on `4d08693` (on `c914fea`):
+  - passed: `cargo fmt --check`; workspace clippy; `borzoi` docs with `-D warnings`; `hostile::`; the lib tests (1223); the `lsp` sweeps;
+  - the grids unchanged: whole 454 / 60 / 20 / 374 / 56, SDK 8 31 / 12 / 12 / 7 / 1;
+  - failed: `tests/all`, 796 passed and 1 failed. That was `host_launcher`, whose hand-written restore files had no `projectPath` and no restore for its C# project, so the plan declined (`FOREIGN_RESTORE`) and no sidecar started. I gave the fixture both, and `host_launcher::` passed.
+- `origin/main` moved to `edcfcac` (#2247, `cst`). I amended and rebased with no conflict to `4614e61`, and reran fmt, workspace clippy and `cargo test -p borzoi`: all passed, lib 1223 and `tests/all` 797.
+- The docs and the sweeps weren't rerun after the rebase or the fixture fix; neither touched what they read.
