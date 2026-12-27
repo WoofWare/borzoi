@@ -1348,6 +1348,9 @@ fn run_server(
                 reading = None;
                 at(Point::ContentsRead);
             }
+            // Points of a cached env's confirmation and of judging an F#
+            // library's build: the swaps here are at the points of a build.
+            BuildPoint::ContentsConfirmed | BuildPoint::Judged(_) | BuildPoint::ResolvedAgain => {}
         }
     };
     let (_, returned, mut built) =
