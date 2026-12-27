@@ -3867,6 +3867,14 @@ impl<'a> Resolver<'a> {
                 _ => head_is_value,
             };
             if !value_takes_qualifier {
+                if self.assembly_module_may_own_head(segments) {
+                    self.defer_with_cause(
+                        first.fcs_range(),
+                        segments,
+                        DeclineSite::pre_walk(DeclineCause::AssemblyModuleHeadContends),
+                    );
+                    return;
+                }
                 let type_pos = Self::reached_type_slot_pos(
                     reach,
                     u32::from(self.out.defs[type_id].range.start()),
@@ -3950,15 +3958,18 @@ impl<'a> Resolver<'a> {
             // ([`Self::reached_type_contested`]) and no namesake of lower
             // arity is in scope, whichever way it took the qualifier.
             let takes = takes.map(|takes| {
-                takes.and_then(
-                    |()| match self.reached_type_contested(head, reach, type_pos) {
+                takes.and_then(|()| {
+                    if self.assembly_module_may_own_head(segments) {
+                        return Err(DeclineCause::AssemblyModuleHeadContends);
+                    }
+                    match self.reached_type_contested(head, reach, type_pos) {
                         Some(cause) => Err(cause),
                         None if self.lower_arity_namesake_possible(head, type_id, None) => {
                             Err(DeclineCause::QualifierArityNamesake)
                         }
                         None => Ok(()),
-                    },
-                )
+                    }
+                })
             });
             match takes {
                 None => {}
@@ -4220,6 +4231,12 @@ impl<'a> Resolver<'a> {
                 && let found @ (CrossFileCase::Hit(..) | CrossFileCase::Declined(_)) =
                     self.cross_file_type_case(&written_path, false)
             {
+                let found = match found {
+                    CrossFileCase::Hit(..) if self.assembly_module_may_own_head(segments) => {
+                        CrossFileCase::Declined(DeclineCause::AssemblyModuleHeadContends)
+                    }
+                    found => found,
+                };
                 let CrossFileCase::Hit(_, id) = found else {
                     if let CrossFileCase::Declined(cause) = found {
                         self.defer_with_cause(
@@ -7496,8 +7513,10 @@ impl<'a> Resolver<'a> {
     /// and other shapes defer through the shadow indexes exactly as before
     /// the emits existed. The conflated name-shadow set is consulted
     /// deliberately — any project-introduced name at a reachable completion
-    /// counts as contested. (Assembly modules are NOT consulted: the
-    /// pre-existing pin has the same-file type shadowing an assembly path.)
+    /// counts as contested. A referenced assembly's module of the head's name
+    /// is asked separately, by [`Self::assembly_module_may_own_head`], which
+    /// declines rather than standing down: the fall-through cannot be trusted
+    /// to bind it (#1996).
     ///
     /// Standing down is **not** free, though: the fall-through can commit an
     /// earlier file's same-written-path case, so a same-file module that

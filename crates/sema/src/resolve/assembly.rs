@@ -1,5 +1,6 @@
 //! Resolution of dotted paths into referenced assemblies.
 
+use super::id_text;
 use crate::FcsRange as _;
 use borzoi_assembly::EntityKind;
 use borzoi_cst::syntax::SyntaxToken;
@@ -194,6 +195,96 @@ impl<'a> Resolver<'a> {
             }),
             owns_path: false,
         }
+    }
+
+    /// Whether a referenced assembly's **module** named as the path's written
+    /// head, in scope by any route, may own the rest of the path.
+    ///
+    /// At a written head FCS searches every module and namespace in scope
+    /// before any type (`ResolveExprLongIdentPrim`: `moduleSearch`, then
+    /// `tyconSearch`), whichever `open` brought each in and wherever the type
+    /// is declared. So a project type's member or case of the path is FCS's
+    /// answer only when no such module holds the rest (#1996).
+    ///
+    /// A module is in scope under each contributor's prefix, and under every
+    /// public `[<AutoOpen>]` module a namespace prefix folds
+    /// ([`AssemblyEnv::auto_open_module_paths_in_namespace`](crate::AssemblyEnv)).
+    /// Under a prefix the modules are the top-level entities of the head's
+    /// name, asked by key; under an auto-open module, its public children of
+    /// that name, by F# name or IL name. Each is read as the walk reads it, and
+    /// any reading that is not provably short of the path counts. A module-kinded entity
+    /// whose kind is only an IL heuristic counts too: counting it costs a
+    /// decline, never an answer.
+    pub(super) fn assembly_module_may_own_head(&self, segments: &[SyntaxToken]) -> bool {
+        let source = Segments::new(
+            self.assemblies.names(),
+            segments.iter().map(|t| id_text(t).to_string()).collect(),
+        );
+        let Some(&head) = source.names.first() else {
+            return false;
+        };
+        let head_text = &source.texts[0];
+        // A module the walk can read as the head, given its host's path.
+        let owns = |host: &[String], module: EntityHandle| {
+            let base = host.len();
+            let mut names = host.to_vec();
+            names.extend(source.texts.iter().cloned());
+            match self.rooting_reading(&names, segments, base, base, module) {
+                AssemblyPath::NoMatch
+                | AssemblyPath::Resolved {
+                    owns_path: false, ..
+                } => false,
+                AssemblyPath::Resolved { payload, .. } => {
+                    !self.reading_stops_on_a_non_value(segments, &payload)
+                }
+                _ => true,
+            }
+        };
+        // The public modules an auto-open module `host` holds under the
+        // head's name, by its F# name or its IL one.
+        let nested = |host: EntityHandle| {
+            self.assemblies
+                .children(host)
+                .iter()
+                .copied()
+                .filter(|&child| {
+                    let e = self.assemblies.entity(child);
+                    e.kind == EntityKind::Module
+                        && self.assemblies.is_public(child)
+                        && (e.name == *head_text || e.source_name.as_deref() == Some(head_text))
+                })
+                .collect::<Vec<_>>()
+        };
+        self.contributors_in_order().any(|c| {
+            let prefix = c.prefix.path;
+            let top = self
+                .rooting_candidates(c.prefix.key(), NameKey::new(head, head_text))
+                .into_iter()
+                .filter(|&h| self.assemblies.entity(h).kind == EntityKind::Module)
+                .any(|module| owns(prefix, module));
+            if top {
+                return true;
+            }
+            // The auto-open modules a namespace prefix folds, each with its
+            // path. Those below an opened assembly *module* are not asked: a
+            // head after such an `open` declines as opaque before it gets
+            // here (`DeclineCause::OpaqueValueHead`), which
+            // `opened_module_head_grid`'s `D` cells pin, so lifting that
+            // opacity moves them.
+            let paths = self.assemblies.auto_open_module_paths_in_namespace(prefix);
+            let handles = self
+                .assemblies
+                .auto_open_modules_in_namespace_at(c.prefix.key());
+            debug_assert_eq!(
+                paths.len(),
+                handles.len(),
+                "an auto-open module's path for each handle"
+            );
+            let hosts = paths.iter().zip(handles.iter().copied());
+            hosts
+                .into_iter()
+                .any(|(path, host)| nested(host).into_iter().any(|module| owns(path, module)))
+        })
     }
 
     /// The one owner a reading may commit, or `None` when the owners are

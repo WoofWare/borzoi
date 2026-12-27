@@ -483,6 +483,7 @@ crates/sema/tests/all/namespace_fold_matrix.rs	pending	3
 crates/sema/tests/all/namespace_value_grid.rs	pending	3
 crates/sema/tests/all/open_shortening_matrix.rs	pending	3
 crates/sema/tests/all/open_trace_path.rs	not-applicable	a closed table of the four rootings of an open's target (the global marker, none, the escaped ``global``, the bare marker) crossed with the target's type shape, pinning the path the diagnostic trace records; the marker's spellings are the whole domain, and how the identifiers past it are spelled is id_text's, which the resolution harnesses grade
+crates/sema/tests/all/opened_module_head_grid.rs	not-applicable	a closed table of a referenced assembly's module against a type of the probe file of one name, at an expression path: the type's kind (class, record and union with or without RequireQualifiedAccess, abbreviation), whether it is written before or after the open, the module's route into scope (an opened namespace, an AutoOpen module of it, the enclosing namespace, an assembly-level AutoOpen), which of the two holds the tail, and a second segment, each held to FCS; the shapes are the dimension and every name is the corpus's own, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/overload_corpus_diff.rs	pending	3
 crates/sema/tests/all/project_half_matrix.rs	pending	3
 crates/sema/tests/all/record_label_gen_diff.rs	pending	3
