@@ -883,12 +883,13 @@ pub(crate) fn path_key(path: &Path) -> crate::paths::PathKey {
 
 /// Whether the package version at `version` under the NuGet folder was
 /// extracted completely before `started`: its `.nupkg.metadata`, which NuGet
-/// writes last, is there with a stamp no later than [`crate::vfs::RACY_WINDOW`]
+/// writes last, is there, a regular file (one a link leads to, as NuGet follows
+/// it, and no directory: #2151), with a stamp no later than [`crate::vfs::RACY_WINDOW`]
 /// before `started`. Never outside a generation, where there is no `started`.
 fn nuget_committed_before(checker: &ReadChecks, version: &Path, started: Option<Nanos>) -> bool {
     started.is_some_and(|started| {
         checker
-            .stamp(&version.join(".nupkg.metadata"))
+            .regular_stamp(&version.join(".nupkg.metadata"))
             .is_some_and(|stamp| !stamp.is_racy(started))
     })
 }

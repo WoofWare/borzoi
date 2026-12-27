@@ -264,6 +264,12 @@ pub trait Probe: Disk {
     /// The stamp of the file at `path` now, following symlinks (a `stat`),
     /// as `borzoi_msbuild::observed` would record it.
     fn file_stamp(&self, path: &Path) -> Result<FileStamp, Failure>;
+    /// The stamp of the regular file at `path` now, following symlinks, by one
+    /// `stat`: `None` where anything else is there, or nothing. A disk that cannot
+    /// say has none.
+    fn regular_stamp(&self, _path: &Path) -> Option<Stamp> {
+        None
+    }
     /// The file at `path`, read whole now: its stamp, taken before the read,
     /// if its bytes are the ones `digest` names ([`StampedRead::Bytes`]),
     /// and `None` otherwise. A disk that cannot say confirms nothing.
@@ -785,6 +791,13 @@ impl<D: Probe> ReadChecks<D> {
     pub fn stamp(&self, path: &Path) -> Option<Stamp> {
         self.count_stat();
         self.files.disk().stat(path).ok()
+    }
+
+    /// The stamp of the regular file at `path` now (a counted `stat`), or `None`
+    /// where that is not what is there.
+    pub fn regular_stamp(&self, path: &Path) -> Option<Stamp> {
+        self.count_stat();
+        self.files.disk().regular_stamp(path)
     }
 
     /// Count `opens` opens and `stats` `stat`s the caller made: of directories
