@@ -1,0 +1,15 @@
+[package]
+name = "borzoi-generate"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true
+
+# The crate's tests are `borzoi-cst`'s (`tests/all/generator/`), beside those of the
+# host that it runs generators with.
+[lib]
+test = false
+doctest = false

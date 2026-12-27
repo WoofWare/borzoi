@@ -6,6 +6,7 @@ members = [
     "crates/cst",
     "crates/generator",
     "crates/generator/author",
+    "crates/generator/command",
     "crates/generator/fixture",
     "crates/generator/remove-options",
     "crates/lsp",
@@ -34,6 +35,7 @@ borzoi = { path = "crates/lsp" }
 borzoi-assembly = { path = "crates/assembly" }
 borzoi-astgen = { path = "tools/astgen" }
 borzoi-cst = { path = "crates/cst" }
+borzoi-generate = { path = "crates/generator/command" }
 borzoi-generator = { path = "crates/generator" }
 borzoi-generator-author = { path = "crates/generator/author" }
 borzoi-generator-fixture = { path = "crates/generator/fixture" }
@@ -97,6 +99,8 @@ sha1 = "0.10"
 sha2 = "0.10"
 syn = { version = "2", features = ["full", "visit"] }
 tempfile = "3"
+# Reads the manifest of a project's generated files. Without what writes TOML.
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 text-size = "1.1"
 tracing = "0.1"
 tracing-opentelemetry = "0.34"

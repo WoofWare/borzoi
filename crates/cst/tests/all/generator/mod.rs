@@ -12,6 +12,7 @@
 //! [`remove_options`] the first that does what a plugin of Myriad's does.
 
 mod author;
+mod manifest;
 mod module;
 mod remove_options;
 mod run;

@@ -43,7 +43,7 @@ filter_prefixes() {
     # form of its trees, whose tests are over that oracle's generator and read
     # the format's document. The wire form of crates/cst's facades is tested
     # beside them, and so are the messages that carry both.
-    cst)       echo "crates/cst crates/print crates/print-wire docs/print-wire.md crates/syntax-wire docs/syntax-wire.md crates/generator docs/generator-protocol.md" ;;
+    cst)       echo "crates/cst crates/print crates/print-wire docs/print-wire.md crates/syntax-wire docs/syntax-wire.md crates/generator docs/generator-protocol.md docs/generator-manifest.md" ;;
     # The condition/property oracle and the workload oracle exist solely for
     # crates/msbuild's differential tests, so they live under its filter
     # (mirrors nuget). crates/msbuild's corpus differential and its restore
