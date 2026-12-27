@@ -3874,6 +3874,16 @@ fn edge_dlls(edges: &[ReferenceEdge]) -> Vec<PathBuf> {
     dlls
 }
 
+/// A C# boundary node of the graph ([`GraphRefTargets::csharp`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CsharpRefTarget {
+    /// Its real path, which keys its edge and the assets files' maps.
+    path: PathBuf,
+    /// Its path as the graph spells it, lexically normalised: the project
+    /// MSBuild builds, which a link makes another than `path`.
+    spelt: PathBuf,
+}
+
 /// The project-reference targets the env fold consumes, derived from the
 /// **parsed** `<ProjectReference>` graph (plan E1: the parsed edge set is
 /// authoritative; `project.assets.json` is a post-restore artifact that can
@@ -3887,7 +3897,7 @@ struct GraphRefTargets {
     /// Every `.csproj` boundary node (a direct C# edge of some F# node in the
     /// closure). The sidecar expands each one's own transitive subtree, so the
     /// boundary set is exactly the set to drive it with — never the interior.
-    csharp: Vec<PathBuf>,
+    csharp: Vec<CsharpRefTarget>,
     /// Nodes whose own `<ProjectReference>` list the walk **suppressed**
     /// ([`crate::project_graph::ProjectNode::references_uncertain`]), rather
     /// than finding empty.
@@ -3977,7 +3987,10 @@ fn graph_ref_targets(graph: &ProjectGraph, entry: &Path, observer: &Observer) ->
                     });
                 }
             }
-            ProjectKind::CSharp => targets.csharp.push(canonicalise(&node.path, observer)),
+            ProjectKind::CSharp => targets.csharp.push(CsharpRefTarget {
+                path: canonicalise(&node.path, observer),
+                spelt: node.path.clone(),
+            }),
             // Never a node (an unsupported-kind edge is a GraphProblem), but
             // stay exhaustive so a builder change can't silently fold one.
             ProjectKind::Other => {}
@@ -4346,7 +4359,7 @@ fn csharp_project_ref_edges(
     sidecar: CsharpReferences<'_>,
     project: &Path,
     recovered: &BTreeMap<PathBuf, String>,
-    csproj_refs: &[PathBuf],
+    csproj_refs: &[CsharpRefTarget],
     base_tfms: &BTreeMap<PathBuf, String>,
     observer: &Observer,
 ) -> (Vec<ReferenceEdge>, bool) {
@@ -4358,7 +4371,7 @@ fn csharp_project_ref_edges(
             csproj_refs
                 .iter()
                 .map(|csproj| ReferenceEdge {
-                    project: csproj.clone(),
+                    project: csproj.path.clone(),
                     outcome: ReferenceOutcome::Unread {
                         why,
                         transient: false,
@@ -4529,7 +4542,7 @@ fn plan_csharp_builds(
     project: &Path,
     env: &SdkDiscoveryEnv,
     recovered: &BTreeMap<PathBuf, String>,
-    csproj_refs: &[PathBuf],
+    csproj_refs: &[CsharpRefTarget],
     base_tfms: &BTreeMap<PathBuf, String>,
     observer: &Observer,
 ) -> Result<CsharpPlan, &'static str> {
@@ -4546,38 +4559,269 @@ fn plan_csharp_builds(
         );
         "there is no .NET install whose own `dotnet` could start the C# sidecar"
     })?;
-    let base_is_exact = recovered
-        .get(&canonicalise(project, observer))
-        .is_some_and(|tfm| split_platform(tfm).1.is_none());
-    let references = csproj_refs
-        .iter()
-        .map(|csproj| {
-            let base = base_tfms.get(csproj);
-            let build = match recovered
-                .get(csproj)
-                .or_else(|| base.filter(|_| base_is_exact))
-            {
-                Some(tfm) => Ok(CsharpBuild {
-                    tfm: tfm.clone(),
-                    // Best-effort: a partial restore (the ref's own
-                    // `project.assets.json` missing) makes this error; the
-                    // sidecar accepts an empty map and falls back to `tfm`.
-                    project_tfms: resolve_transitive_project_tfms(csproj, tfm, observer)
-                        .unwrap_or_default(),
-                }),
-                None if base.is_some() => {
-                    Err("which of its platforms the producer is built for is not known")
-                }
-                None => Err("no producer TFM known"),
-            };
-            (csproj.clone(), build)
-        })
-        .collect();
     Ok(CsharpPlan {
         launcher,
         workspace_root: workspace_root.to_path_buf(),
-        references,
+        references: csharp_builds(project, recovered, csproj_refs, base_tfms, observer),
     })
+}
+
+/// [`CsharpPlan::references`]: for each of the entry `project`'s C#
+/// references, its build ([`csharp_build`]) or why none is asked for.
+fn csharp_builds(
+    project: &Path,
+    recovered: &BTreeMap<PathBuf, String>,
+    csproj_refs: &[CsharpRefTarget],
+    base_tfms: &BTreeMap<PathBuf, String>,
+    observer: &Observer,
+) -> Vec<(PathBuf, Result<CsharpBuild, &'static str>)> {
+    let base_is_exact = recovered
+        .get(&canonicalise(project, observer))
+        .is_some_and(|tfm| split_platform(tfm).1.is_none());
+    let entry_recorded = entry_recorded_frameworks(project, recovered, observer);
+    csproj_refs
+        .iter()
+        .map(|csproj| {
+            let build = csharp_build(
+                csproj,
+                recovered,
+                base_tfms,
+                base_is_exact,
+                entry_recorded.as_ref().map_err(|why| *why),
+                observer,
+            );
+            (csproj.path.clone(), build)
+        })
+        .collect()
+}
+
+/// Why a C# reference is unread when a project of its closure declares a
+/// build that is not plain ([`crate::project_assets::builds_are_plain`]).
+pub const CSHARP_CLOSURE_NOT_PLAIN: &str = "a project the C# reference's build reads declares a \
+     build with a platform or an alias of its own, and the analyzer chooses between builds \
+     only where each alias is the framework it targets";
+
+/// Why a C# reference is unread when a project of its closure would not be
+/// built once: the entry's restore does not record it at the build the
+/// closure takes of it (a project behind a private reference is recorded by
+/// none), or a member's restore records a project at another build, or one
+/// the closure leaves out.
+pub const CSHARP_CLOSURE_BUILT_TWICE: &str = "a project the C# reference's build reads is not \
+     built once: the entry's restore does not record it at the build the closure takes of it, \
+     or a build that reads it records another build of it, and the sidecar emits one build of \
+     each";
+
+/// Why a C# reference is unread when the restore of a project its build
+/// reads does not read, or records no target for the build the closure
+/// takes of it.
+pub const CSHARP_CLOSURE_UNRECORDED: &str = "the restore of a project the C# reference's build \
+     reads does not record the build the closure takes of it";
+
+/// Why a C# reference is unread when a project its build reads, itself
+/// included, is reached by a path that is not its real path: through a link,
+/// or spelt in another case. MSBuild knows a project by the path it is
+/// reached by, and the plan by its real path.
+pub const CSHARP_CLOSURE_NOT_REAL_PATH: &str = "a project the C# reference's build reads is \
+     reached by a path other than its real path, and MSBuild knows a project by the path it \
+     is reached by";
+
+/// Why a C# reference is unread when the restore file read for the entry, or
+/// for a project the reference's build reads, was written for another
+/// project (its `projectPath`): two projects in one folder share one file.
+pub const CSHARP_CLOSURE_FOREIGN_RESTORE: &str = "the restore file read for the entry or for a \
+     project the C# reference's build reads was written for another project";
+
+/// What the entry's restore recorded for the projects its build reads
+/// ([`crate::project_assets::recorded_project_frameworks`]), under the build
+/// `recovered` holds for it; or why that is not known: the file read is
+/// another project's ([`CSHARP_CLOSURE_FOREIGN_RESTORE`]), or does not record
+/// the build ([`CSHARP_CLOSURE_UNRECORDED`]).
+fn entry_recorded_frameworks(
+    entry: &Path,
+    recovered: &BTreeMap<PathBuf, String>,
+    observer: &Observer,
+) -> Result<BTreeMap<PathBuf, String>, &'static str> {
+    if crate::project_assets::restored_project(entry, observer)
+        .map(|restored| lexically_normalize(&restored))
+        != Some(lexically_normalize(entry))
+    {
+        return Err(CSHARP_CLOSURE_FOREIGN_RESTORE);
+    }
+    let tfm = recovered
+        .get(&canonicalise(entry, observer))
+        .ok_or(CSHARP_CLOSURE_UNRECORDED)?;
+    crate::project_assets::recorded_project_frameworks(entry, tfm, observer)
+        .map_err(|_| CSHARP_CLOSURE_UNRECORDED)
+}
+
+/// The build of the C# project `csproj` the sidecar is asked for, as chosen
+/// by alias: the producer's TFM, taken from `recovered` ([`env_ref_tfms`],
+/// which holds the entry's own too), else from `base_tfms`, which the
+/// entry's assets record without a platform, only for an entry known to
+/// target no platform (`base_is_exact`); and the TFM of each project of its
+/// closure, as its own assets files record them
+/// ([`resolve_transitive_project_tfms`]).
+fn csharp_build_by_alias(
+    csproj: &Path,
+    recovered: &BTreeMap<PathBuf, String>,
+    base_tfms: &BTreeMap<PathBuf, String>,
+    base_is_exact: bool,
+    observer: &Observer,
+) -> Result<CsharpBuild, &'static str> {
+    let tfm = csharp_tfm_by_alias(csproj, recovered, base_tfms, base_is_exact)?;
+    // A partial restore (the ref's own `project.assets.json` missing), or a
+    // `tfm` that is none of its builds, makes this error.
+    let project_tfms = resolve_transitive_project_tfms(csproj, tfm, observer)
+        .map_err(|_| CSHARP_CLOSURE_UNRECORDED)?;
+    Ok(CsharpBuild {
+        tfm: tfm.clone(),
+        project_tfms,
+    })
+}
+
+/// The build of the C# project `csproj` the sidecar is asked for
+/// ([`csharp_build_by_alias`]).
+fn csharp_tfm_by_alias<'a>(
+    csproj: &Path,
+    recovered: &'a BTreeMap<PathBuf, String>,
+    base_tfms: &'a BTreeMap<PathBuf, String>,
+    base_is_exact: bool,
+) -> Result<&'a String, &'static str> {
+    let base = base_tfms.get(csproj);
+    recovered
+        .get(csproj)
+        .or_else(|| base.filter(|_| base_is_exact))
+        .ok_or(if base.is_some() {
+            "which of its platforms the producer is built for is not known"
+        } else {
+            "no producer TFM known"
+        })
+}
+
+/// [`csharp_build_by_alias`], where that is the build MSBuild builds. Going
+/// by the last restores, every project the sidecar builds for the entry is
+/// one MSBuild builds under the same path, for the same framework, and once.
+/// So the reference is asked for only where the entry's restore file is its
+/// own (`entry_recorded`, [`entry_recorded_frameworks`]), and every project of
+/// its closure, the reference itself included, is:
+///
+/// 1. reached by its real path ([`CSHARP_CLOSURE_NOT_REAL_PATH`]): the
+///    reference as the graph spells it, a member as its referrer's restore
+///    does, `.` and `..` resolved by their text. MSBuild knows a project by
+///    that path, and the plan, the assets files' maps and the sidecar by its
+///    real path, so a link would make one project of two;
+/// 2. read from its own restore file, whose `projectPath` is that path
+///    ([`CSHARP_CLOSURE_FOREIGN_RESTORE`]);
+/// 3. plain, in every build ([`crate::project_assets::builds_are_plain`]), so
+///    that an alias is its framework and choosing builds by alias is choosing
+///    them as NuGet does ([`CSHARP_CLOSURE_NOT_PLAIN`]);
+/// 4. built once ([`CSHARP_CLOSURE_BUILT_TWICE`]): the entry's restore records
+///    it, at the build the closure takes of it, and every project its own
+///    restore records at that build is in the closure at the build recorded
+///    ([`crate::project_assets::recorded_project_frameworks`], the transitive
+///    references the SDK adds included). A restore that does not record that
+///    build declines it ([`CSHARP_CLOSURE_UNRECORDED`]).
+///
+/// Not claimed: a `<ProjectReference>` inside the closure carrying
+/// `SetTargetFramework` (or another of the `Set*` metadata) builds the build
+/// it names, which neither the assets files, which record NuGet's own
+/// choice, nor the evaluator, which stops at a C# project, can see
+/// (WoofWare/borzoi#2232; pinned by `producer_framework_msbuild_diff`). On
+/// the entry's own reference the graph walk drops such an edge. Nor edits
+/// since the last restore, nor which SDK the sidecar builds with.
+fn csharp_build(
+    target: &CsharpRefTarget,
+    recovered: &BTreeMap<PathBuf, String>,
+    base_tfms: &BTreeMap<PathBuf, String>,
+    base_is_exact: bool,
+    entry_recorded: Result<&BTreeMap<PathBuf, String>, &'static str>,
+    observer: &Observer,
+) -> Result<CsharpBuild, &'static str> {
+    let csproj = &target.path;
+    if crate::project_assets::builds_are_plain(csproj, observer) == Some(false) {
+        return Err(CSHARP_CLOSURE_NOT_PLAIN);
+    }
+    // `main`'s own declines first, with their reasons.
+    csharp_tfm_by_alias(csproj, recovered, base_tfms, base_is_exact)?;
+    let entry_recorded = entry_recorded?;
+    if lexically_normalize(&target.spelt) != *csproj {
+        return Err(CSHARP_CLOSURE_NOT_REAL_PATH);
+    }
+    let build = csharp_build_by_alias(csproj, recovered, base_tfms, base_is_exact, observer)?;
+    let closure: BTreeMap<PathBuf, &String> = build
+        .project_tfms
+        .iter()
+        .map(|(project, built_as)| (lexically_normalize(project), built_as))
+        .collect();
+    if !closure.contains_key(csproj) {
+        return Err(CSHARP_CLOSURE_UNRECORDED);
+    }
+    for (project, &built_as) in &closure {
+        if canonicalise(project, observer) != *project {
+            return Err(CSHARP_CLOSURE_NOT_REAL_PATH);
+        }
+        if crate::project_assets::restored_project(project, observer)
+            .map(|restored| lexically_normalize(&restored))
+            .as_ref()
+            != Some(project)
+        {
+            return Err(CSHARP_CLOSURE_FOREIGN_RESTORE);
+        }
+        if crate::project_assets::builds_are_plain(project, observer) != Some(true) {
+            return Err(CSHARP_CLOSURE_NOT_PLAIN);
+        }
+        if entry_recorded.get(project) != Some(built_as) {
+            return Err(CSHARP_CLOSURE_BUILT_TWICE);
+        }
+        let Ok(recorded) =
+            crate::project_assets::recorded_project_frameworks(project, built_as, observer)
+        else {
+            return Err(CSHARP_CLOSURE_UNRECORDED);
+        };
+        if recorded
+            .iter()
+            .any(|(behind, recorded_as)| closure.get(behind) != Some(&recorded_as))
+        {
+            return Err(CSHARP_CLOSURE_BUILT_TWICE);
+        }
+    }
+    Ok(build)
+}
+
+/// What the env build would ask the sidecar for, for the C# reference
+/// `csproj` of the entry project `entry` built as `entry_tfm`, given the
+/// frameworks the entry's assets record for its project references
+/// (`ResolvedAssemblies::project_ref_tfms`): the build and its closure's
+/// TFMs, or why it is unread (`csharp_build`; with `guarded` false, the plan
+/// as chosen by alias, `csharp_build_by_alias`, which the guards keep where
+/// they name a build). Paths canonical. For the differential that holds it
+/// to real builds.
+#[cfg(any(test, feature = "test-support"))]
+pub fn planned_csharp_build(
+    entry: &Path,
+    entry_tfm: &str,
+    csproj: &Path,
+    base_tfms: &BTreeMap<PathBuf, String>,
+    guarded: bool,
+    observer: &Observer,
+) -> Result<(String, BTreeMap<PathBuf, String>), &'static str> {
+    let recovered = env_ref_tfms(entry, Some(entry_tfm), observer);
+    let target = CsharpRefTarget {
+        path: canonicalise(csproj, observer),
+        spelt: lexically_normalize(csproj),
+    };
+    if guarded {
+        let (_, build) = csharp_builds(entry, &recovered, &[target], base_tfms, observer)
+            .pop()
+            .expect("one build for one reference");
+        build
+    } else {
+        let base_is_exact = recovered
+            .get(&canonicalise(entry, observer))
+            .is_some_and(|tfm| split_platform(tfm).1.is_none());
+        csharp_build_by_alias(&target.path, &recovered, base_tfms, base_is_exact, observer)
+    }
+    .map(|build| (build.tfm, build.project_tfms))
 }
 
 /// Locate the on-disk output DLLs for the **F#** project references in
@@ -7276,12 +7520,15 @@ mod tests {
     /// Write a minimal assets file: `targets`/`project.frameworks` for `tfm`,
     /// with the given project-kind entries (`(name_version, framework,
     /// msbuild_project_rel)`).
-    fn write_assets_with_project_refs(path: &Path, tfm: &str, refs: &[(&str, &str, &str)]) {
-        write(path, &assets_with_project_refs(tfm, refs));
+    fn write_assets_with_project_refs(project: &Path, tfm: &str, refs: &[(&str, &str, &str)]) {
+        write(
+            &project.parent().unwrap().join("obj/project.assets.json"),
+            &assets_with_project_refs(project, tfm, refs),
+        );
     }
 
     /// The text [`write_assets_with_project_refs`] writes.
-    fn assets_with_project_refs(tfm: &str, refs: &[(&str, &str, &str)]) -> String {
+    fn assets_with_project_refs(project: &Path, tfm: &str, refs: &[(&str, &str, &str)]) -> String {
         let mut target = serde_json::Map::new();
         let mut libraries = serde_json::Map::new();
         for (name_version, framework, rel) in refs {
@@ -7298,8 +7545,12 @@ mod tests {
             "version": 3,
             "targets": { tfm: target },
             "libraries": libraries,
-            "packageFolders": {},
-            "project": { "frameworks": { tfm: {} } },
+            // A restore names at least one; nothing here is read from it.
+            "packageFolders": { project.parent().unwrap().join("pkgs").to_str().unwrap(): {} },
+            "project": {
+                "frameworks": { tfm: {} },
+                "restore": { "projectPath": project },
+            },
         });
         serde_json::to_string_pretty(&doc).unwrap()
     }
@@ -7319,16 +7570,12 @@ mod tests {
         write(&entry, &fsproj(&[]));
         write(&cs, "<Project></Project>");
         write_assets_with_project_refs(
-            &root.join("Fs/obj/project.assets.json"),
+            &root.join("Fs/Fs.fsproj"),
             "net8.0-windows",
             &[("Cs/1.0.0", ".NETCoreApp,Version=v8.0", "../Cs/Cs.csproj")],
         );
         // The producer's own assets declare the platform-qualified TFM.
-        write_assets_with_project_refs(
-            &root.join("Cs/obj/project.assets.json"),
-            "net8.0-windows",
-            &[],
-        );
+        write_assets_with_project_refs(&root.join("Cs/Cs.csproj"), "net8.0-windows", &[]);
 
         let recovered = entry_ref_tfms(
             &entry,
@@ -7375,7 +7622,7 @@ mod tests {
             write(&unrestored, "<Project></Project>");
             write(&root.join("Deep/Deep.csproj"), "<Project></Project>");
             write_assets_with_project_refs(
-                &root.join("Cs/obj/project.assets.json"),
+                &root.join("Cs/Cs.csproj"),
                 "net8.0",
                 &[(
                     "Deep/1.0.0",
@@ -7383,10 +7630,17 @@ mod tests {
                     "../Deep/Deep.csproj",
                 )],
             );
+            write_assets_with_project_refs(&root.join("Deep/Deep.csproj"), "net8.0", &[]);
+            // The entry's own restore, recording every project its build reads.
+            const NET8: &str = ".NETCoreApp,Version=v8.0";
             write_assets_with_project_refs(
-                &root.join("Deep/obj/project.assets.json"),
+                &entry,
                 "net8.0",
-                &[],
+                &[
+                    ("Cs/1.0.0", NET8, "../Cs/Cs.csproj"),
+                    ("Raw/1.0.0", NET8, "../Raw/Raw.csproj"),
+                    ("Deep/1.0.0", NET8, "../Deep/Deep.csproj"),
+                ],
             );
             let dotnet_root = root.join("dotnet");
             std::fs::create_dir_all(&dotnet_root).unwrap();
@@ -7406,7 +7660,14 @@ mod tests {
             let compute = || {
                 let observer = Unobserved::Harness.msbuild_observer();
                 let recovered = BTreeMap::from([(entry.clone(), "net8.0".to_string())]);
-                let plan = plan_csharp_builds(&entry, &env, &recovered, &refs, &base, &observer);
+                let plan = plan_csharp_builds(
+                    &entry,
+                    &env,
+                    &recovered,
+                    &as_targets(&refs),
+                    &base,
+                    &observer,
+                );
                 (plan, observer.finish().0)
             };
             let extras = [
@@ -7423,6 +7684,7 @@ mod tests {
                     edits: vec![Edit::Write(
                         root.join("Raw/obj/project.assets.json"),
                         assets_with_project_refs(
+                            &unrestored,
                             "net8.0",
                             &[(
                                 "Deep/1.0.0",
@@ -7445,6 +7707,367 @@ mod tests {
         }
     }
 
+    /// The plan for an entry's C# references, from the graph's boundary nodes
+    /// ([`graph_ref_targets`]) through [`csharp_builds`], held to a stand-in
+    /// for MSBuild that knows a project by the path it is reached by. Over
+    /// generated graphs of plain C# projects, some reached through a link to
+    /// another's file or to another's folder, some sharing a folder (and so a
+    /// restore file) with another, and some references private
+    /// (`PrivateAssets="all"`, which a consumer of the referrer does not see),
+    /// the restore files written as a restore of the entry writes them (each
+    /// restored project's records, at each of its builds, every project its
+    /// build reads at the build NuGet chooses for it, `get_nearest`; a
+    /// folder's one file holds the project restored last): every project the
+    /// sidecar is asked to build for the entry, across its references, is one
+    /// MSBuild builds under the same path, at the same build, and at no other
+    /// by any build that reads it there (the entry's, and every build of the
+    /// reference's closure); and a named closure holds exactly the projects
+    /// MSBuild builds for the reference. Every kind occurs, both outcomes do,
+    /// and so does each check's decline.
+    #[test]
+    fn every_project_asked_for_is_one_msbuild_builds_under_its_path_once() {
+        use borzoi_nuget::NuGetFramework;
+        use std::collections::BTreeSet;
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Kind {
+            Own,
+            FileLink(usize),
+            FolderLink(usize),
+            SameFolder(usize),
+        }
+        const FRAMEWORKS: [&str; 3] = ["net8.0", "net10.0", "netstandard2.0"];
+        let long = |f: &str| match f {
+            "net8.0" => ".NETCoreApp,Version=v8.0",
+            "net10.0" => ".NETCoreApp,Version=v10.0",
+            "netstandard2.0" => ".NETStandard,Version=v2.0",
+            other => panic!("{other}"),
+        };
+        let nearest = |consumer: &str, builds: &[&'static str]| -> Option<&'static str> {
+            let candidates: Vec<NuGetFramework> = builds
+                .iter()
+                .map(|b| NuGetFramework::parse(b).unwrap())
+                .collect();
+            NuGetFramework::get_nearest(&NuGetFramework::parse(consumer).unwrap(), &candidates)
+                .map(|i| builds[i])
+        };
+        let mut state: u64 = 0x2032;
+        let mut next = |below: u64| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) % below
+        };
+        let mut named = 0usize;
+        let mut declined: BTreeMap<&'static str, usize> = BTreeMap::new();
+        let mut kinds_seen = [0usize; 4];
+        let mut privates = 0usize;
+        for _ in 0..200 {
+            let n = 2 + next(5) as usize;
+            let kinds: Vec<Kind> = (0..n)
+                .map(|k| {
+                    let owns: Vec<usize> = (0..k).collect();
+                    if owns.is_empty() {
+                        return Kind::Own;
+                    }
+                    let j = owns[next(owns.len() as u64) as usize];
+                    match next(6) {
+                        0 => Kind::FileLink(j),
+                        1 => Kind::FolderLink(j),
+                        2 => Kind::SameFolder(j),
+                        _ => Kind::Own,
+                    }
+                })
+                .collect();
+            // A link or a folder-mate is made beside an `Own` project.
+            let kinds: Vec<Kind> = kinds
+                .iter()
+                .map(|kind| match *kind {
+                    Kind::FileLink(j) | Kind::FolderLink(j) | Kind::SameFolder(j)
+                        if kinds[j] != Kind::Own =>
+                    {
+                        Kind::Own
+                    }
+                    other => other,
+                })
+                .collect();
+            let builds: Vec<Vec<&'static str>> = (0..n)
+                .map(|_| {
+                    let mask = 1 + next(7);
+                    (0..3)
+                        .filter(|i| mask & (1 << i) != 0)
+                        .map(|i| FRAMEWORKS[i])
+                        .collect()
+                })
+                .collect();
+            // Forward edges only, so the graph has no cycle; each private or
+            // not.
+            let edges: Vec<Vec<(usize, bool)>> = (0..n)
+                .map(|i| {
+                    (i + 1..n)
+                        .filter(|_| next(2) == 0)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .map(|t| (t, next(4) == 0))
+                        .collect()
+                })
+                .collect();
+            let app_refs: Vec<usize> = (0..n).filter(|_| next(2) == 0).collect();
+            if app_refs.is_empty() {
+                continue;
+            }
+            // What a consumer of `q` sees through it: what `q` reaches by
+            // references none of which is private.
+            let visible = |q: usize| -> BTreeSet<usize> {
+                let mut seen = BTreeSet::new();
+                let mut todo = vec![q];
+                while let Some(p) = todo.pop() {
+                    for &(t, private) in &edges[p] {
+                        if !private && seen.insert(t) {
+                            todo.push(t);
+                        }
+                    }
+                }
+                seen
+            };
+            // What a build of a project with these references reads, so what
+            // its restore records (`IncludeTransitiveProjectReferences`).
+            let reads_through = |direct: &[usize]| -> BTreeSet<usize> {
+                direct
+                    .iter()
+                    .flat_map(|&t| std::iter::once(t).chain(visible(t)))
+                    .collect()
+            };
+            let reads = |k: usize| -> BTreeSet<usize> {
+                reads_through(&edges[k].iter().map(|&(t, _)| t).collect::<Vec<_>>())
+            };
+            let app_reads = reads_through(&app_refs);
+            // The entry's restore restores every project it reaches.
+            let restored: Vec<usize> = {
+                let mut seen = BTreeSet::new();
+                let mut todo = app_refs.clone();
+                while let Some(p) = todo.pop() {
+                    if seen.insert(p) {
+                        todo.extend(edges[p].iter().map(|&(t, _)| t));
+                    }
+                }
+                seen.into_iter().collect()
+            };
+            // NuGet would refuse a build with an incompatible reference.
+            let restorable = app_reads
+                .iter()
+                .all(|&t| nearest("net10.0", &builds[t]).is_some())
+                && restored.iter().all(|&k| {
+                    builds[k]
+                        .iter()
+                        .all(|b| reads(k).iter().all(|&t| nearest(b, &builds[t]).is_some()))
+                });
+            if !restorable {
+                continue;
+            }
+            let tmp = TempDir::new().unwrap();
+            let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+            // Each project's path as MSBuild reaches it, from the root.
+            let spelling = |k: usize| match kinds[k] {
+                Kind::Own | Kind::FileLink(_) => format!("P{k}/P{k}.csproj"),
+                Kind::FolderLink(j) => format!("P{k}/P{j}.csproj"),
+                Kind::SameFolder(j) => format!("P{j}/Q{k}.csproj"),
+            };
+            let spelt = |k: usize| root.join(spelling(k));
+            for (k, kind) in kinds.iter().enumerate() {
+                match *kind {
+                    Kind::Own | Kind::SameFolder(_) => write(&spelt(k), "<Project />"),
+                    Kind::FileLink(j) => {
+                        fs::create_dir_all(root.join(format!("P{k}"))).unwrap();
+                        std::os::unix::fs::symlink(spelt(j), spelt(k)).unwrap();
+                    }
+                    Kind::FolderLink(j) => {
+                        std::os::unix::fs::symlink(
+                            root.join(format!("P{j}")),
+                            root.join(format!("P{k}")),
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+            let assets = |project: &Path, own: &[&str], read: &BTreeSet<usize>| {
+                let frameworks: serde_json::Map<String, serde_json::Value> = own
+                    .iter()
+                    .map(|b| (b.to_string(), serde_json::json!({})))
+                    .collect();
+                let library = |t: usize| format!("L{t}/1.0.0");
+                let libraries: serde_json::Map<String, serde_json::Value> = read
+                    .iter()
+                    .map(|&t| {
+                        let rel = format!("../{}", spelling(t));
+                        (
+                            library(t),
+                            serde_json::json!({ "type": "project", "path": rel, "msbuildProject": rel }),
+                        )
+                    })
+                    .collect();
+                let targets: serde_json::Map<String, serde_json::Value> = own
+                    .iter()
+                    .map(|build| {
+                        let target: serde_json::Map<String, serde_json::Value> = read
+                            .iter()
+                            .map(|&t| {
+                                (
+                                    library(t),
+                                    serde_json::json!({
+                                        "type": "project",
+                                        "framework": long(nearest(build, &builds[t]).unwrap()),
+                                    }),
+                                )
+                            })
+                            .collect();
+                        (build.to_string(), serde_json::Value::Object(target))
+                    })
+                    .collect();
+                write(
+                    &project.parent().unwrap().join("obj/project.assets.json"),
+                    &serde_json::json!({
+                        "version": 3,
+                        "targets": targets,
+                        "libraries": libraries,
+                        "packageFolders": { root.join("pkgs").to_str().unwrap(): {} },
+                        "project": {
+                            "frameworks": frameworks,
+                            "restore": { "projectPath": project },
+                        },
+                    })
+                    .to_string(),
+                );
+            };
+            // In some order, each restore overwriting its folder's one file.
+            let mut order = restored.clone();
+            for i in (1..order.len()).rev() {
+                order.swap(i, next(i as u64 + 1) as usize);
+            }
+            for &k in &order {
+                assets(&spelt(k), &builds[k], &reads(k));
+            }
+            let entry = root.join("App/App.fsproj");
+            write(&entry, "<Project />");
+            assets(&entry, &["net10.0"], &app_reads);
+            for kind in &kinds {
+                kinds_seen[match kind {
+                    Kind::Own => 0,
+                    Kind::FileLink(_) => 1,
+                    Kind::FolderLink(_) => 2,
+                    Kind::SameFolder(_) => 3,
+                }] += 1;
+            }
+            privates += edges
+                .iter()
+                .flatten()
+                .filter(|(_, private)| *private)
+                .count();
+
+            // MSBuild, knowing projects by spelling: the entry's build reads
+            // each project its restore records at the build NuGet chooses,
+            // and each build of a project each its own build reads.
+            let app_takes: BTreeMap<usize, &str> = app_reads
+                .iter()
+                .map(|&t| (t, nearest("net10.0", &builds[t]).unwrap()))
+                .collect();
+            let msbuild_closure = |r: usize| -> BTreeMap<usize, BTreeSet<&str>> {
+                let mut built: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
+                let mut todo = vec![(r, app_takes[&r])];
+                while let Some((k, b)) = todo.pop() {
+                    if built.entry(k).or_default().insert(b) {
+                        todo.extend(
+                            reads(k)
+                                .into_iter()
+                                .map(|t| (t, nearest(b, &builds[t]).unwrap())),
+                        );
+                    }
+                }
+                built
+            };
+            let index: BTreeMap<PathBuf, usize> = (0..n).map(|k| (spelt(k), k)).collect();
+
+            let observer = Unobserved::Harness.msbuild_observer();
+            let graph = ProjectGraph {
+                nodes: std::iter::once(graph_node(&entry, ProjectKind::FSharp))
+                    .chain(app_refs.iter().map(|&t| {
+                        graph_node(
+                            &root.join("App").join("..").join(spelling(t)),
+                            ProjectKind::CSharp,
+                        )
+                    }))
+                    .collect(),
+                problems: Vec::new(),
+            };
+            let targets = graph_ref_targets(&graph, &entry, &observer).csharp;
+            let recovered = env_ref_tfms(&entry, Some("net10.0"), &observer);
+            // Keyed by the file, as `ResolvedAssemblies::project_ref_tfms` is.
+            let base: BTreeMap<PathBuf, String> = app_takes
+                .iter()
+                .map(|(&t, b)| (canonicalise(&spelt(t), &observer), b.to_string()))
+                .collect();
+            let what = format!(
+                "{kinds:?} {builds:?} {edges:?} App -> {app_refs:?}, restored in {order:?}"
+            );
+            let mut asked: BTreeMap<PathBuf, String> = BTreeMap::new();
+            for (target, (_, build)) in targets.iter().zip(csharp_builds(
+                &entry, &recovered, &targets, &base, &observer,
+            )) {
+                let r = index[&target.spelt];
+                let build = match build {
+                    Ok(build) => build,
+                    Err(why) => {
+                        *declined.entry(why).or_default() += 1;
+                        continue;
+                    }
+                };
+                named += 1;
+                let ours: BTreeMap<usize, BTreeSet<&str>> = build
+                    .project_tfms
+                    .iter()
+                    .map(|(path, b)| {
+                        let k = *index.get(&crate::paths::lexically_normalize(path)).unwrap_or_else(
+                            || panic!("{what}: P{r}'s plan builds {path:?}, which MSBuild does not reach"),
+                        );
+                        (k, BTreeSet::from([b.as_str()]))
+                    })
+                    .collect();
+                let theirs = msbuild_closure(r);
+                assert_eq!(
+                    ours, theirs,
+                    "{what}: P{r}'s plan, against what MSBuild builds for it"
+                );
+                for (k, b) in &ours {
+                    let b = *b.first().unwrap();
+                    assert_eq!(
+                        app_takes.get(k).copied(),
+                        Some(b),
+                        "{what}: P{r}'s plan builds P{k} as {b}, which the entry's build reads \
+                         as another, or not at all"
+                    );
+                    assert_eq!(
+                        asked.entry(spelt(*k)).or_insert_with(|| b.to_string()),
+                        b,
+                        "{what}: two plans build P{k} as two builds"
+                    );
+                }
+            }
+        }
+        assert!(
+            named > 0 && kinds_seen.iter().all(|&seen| seen > 0) && privates > 0,
+            "named {named}, kinds {kinds_seen:?}, private references {privates}"
+        );
+        for why in [
+            CSHARP_CLOSURE_NOT_REAL_PATH,
+            CSHARP_CLOSURE_FOREIGN_RESTORE,
+            CSHARP_CLOSURE_BUILT_TWICE,
+        ] {
+            assert!(
+                declined.contains_key(why),
+                "no decline for {why:?}: {declined:#?}"
+            );
+        }
+    }
+
     /// An assets file records a producer's framework without its platform. So
     /// where the producer's own list did not settle the platform, the recorded
     /// framework is the one to build only for an entry known to target no
@@ -7452,35 +8075,16 @@ mod tests {
     /// MSBuild builds for an entry that targets one.
     #[test]
     fn a_recorded_framework_is_built_only_for_an_entry_with_no_platform() {
-        let tmp = TempDir::new().unwrap();
-        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
-        let entry = root.join("Fs/Fs.fsproj");
-        let cs = root.join("Cs/Cs.csproj");
-        write(&entry, &fsproj(&[]));
-        write(&cs, "<Project></Project>");
-        let dotnet_root = root.join("dotnet");
-        write(&dotnet_root.join("dotnet"), "#!/bin/sh\n");
-        let env = SdkDiscoveryEnv {
-            dotnet_root: Some(dotnet_root),
-            ..SdkDiscoveryEnv::default()
-        };
+        let entry = PathBuf::from("/w/Fs/Fs.fsproj");
+        let cs = PathBuf::from("/w/Cs/Cs.csproj");
         let base = BTreeMap::from([(cs.clone(), "net10.0".to_string())]);
         let planned = |entry_tfm: Option<&str>, producer: Option<&str>| {
-            let recovered = [(&entry, entry_tfm), (&cs, producer)]
+            let recovered: BTreeMap<PathBuf, String> = [(&entry, entry_tfm), (&cs, producer)]
                 .into_iter()
                 .filter_map(|(path, tfm)| Some((path.clone(), tfm?.to_string())))
                 .collect();
-            let refs = std::slice::from_ref(&cs);
-            let plan = plan_csharp_builds(
-                &entry,
-                &env,
-                &recovered,
-                refs,
-                &base,
-                &Unobserved::Harness.msbuild_observer(),
-            );
-            let (_, build) = plan.expect("a plan").references.remove(0);
-            build.map(|build| build.tfm)
+            let base_is_exact = entry_tfm.is_some_and(|tfm| split_platform(tfm).1.is_none());
+            csharp_tfm_by_alias(&cs, &recovered, &base, base_is_exact).cloned()
         };
         for (entry_tfm, producer, built) in [
             (Some("net10.0"), None, Some("net10.0")),
@@ -7681,6 +8285,17 @@ mod tests {
 
     // ---- graph_ref_targets: graph-sourced reference edges ----
 
+    /// C# targets each reached by its real path.
+    fn as_targets(paths: &[PathBuf]) -> Vec<CsharpRefTarget> {
+        paths
+            .iter()
+            .map(|path| CsharpRefTarget {
+                path: path.clone(),
+                spelt: path.clone(),
+            })
+            .collect()
+    }
+
     fn graph_node(path: &Path, kind: ProjectKind) -> crate::project_graph::ProjectNode {
         crate::project_graph::ProjectNode {
             path: lexically_normalize(path),
@@ -7725,7 +8340,10 @@ mod tests {
                 output_name: None,
             }]
         );
-        assert_eq!(targets.csharp, vec![PathBuf::from("/p/CsLib/CsLib.csproj")]);
+        assert_eq!(
+            targets.csharp,
+            as_targets(&[PathBuf::from("/p/CsLib/CsLib.csproj")])
+        );
     }
 
     /// Targets are canonicalised so lookups into the assets-derived
@@ -9173,7 +9791,7 @@ mod tests {
         };
         let mut sidecar = SidecarManager::default();
         let targets = GraphRefTargets {
-            csharp: vec![root.join("Lib/Lib.csproj")],
+            csharp: as_targets(&[root.join("Lib/Lib.csproj")]),
             ..GraphRefTargets::default()
         };
         let unread = resolve_reference_dlls(
@@ -9533,8 +10151,11 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let tmp = TempDir::new().unwrap();
-        let root = tmp.path().to_path_buf();
+        // The real path: the sidecar is asked only for a project reached by
+        // it (`CSHARP_CLOSURE_NOT_REAL_PATH`).
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
         write(&root.join("Cs/Cs.csproj"), "<Project />");
+        write_assets_with_project_refs(&root.join("Cs/Cs.csproj"), "net10.0", &[]);
         let app = root.join("App.fsproj");
         write(&app, &fsproj_with_refs(&["Cs/Cs.csproj"]));
         let pkgs = root.join("pkgs");
@@ -9548,7 +10169,10 @@ mod tests {
                 "Cs/1.0.0": { "type": "project", "path": "Cs/Cs.csproj", "msbuildProject": "Cs/Cs.csproj" }
             },
             "packageFolders": { pkgs.to_str().unwrap(): {} },
-            "project": { "frameworks": { "net10.0": {} } }
+            "project": {
+                "frameworks": { "net10.0": {} },
+                "restore": { "projectPath": app }
+            }
         });
         write(
             &root.join("obj/project.assets.json"),
@@ -9973,7 +10597,7 @@ mod tests {
               </ItemGroup>
             </Project>"#,
         );
-        write_assets_with_project_refs(&root.join("B/obj/project.assets.json"), "net8.0", &[]);
+        write_assets_with_project_refs(&root.join("B/B.csproj"), "net8.0", &[]);
 
         // App: consumes B at net8.0; its assets record the B ref's base
         // framework so recovery maps B → net8.0.
