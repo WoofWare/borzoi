@@ -11,6 +11,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 
+use borzoi_cst::directives::preprocess;
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_generator::{
@@ -277,9 +278,9 @@ fn conditional_file() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// No symbol is assumed. If a tree is given where some symbols have no value, it is the
-    /// tree whatever they are; and if not, what the refusal names has none, and is asked
-    /// about.
+    /// No symbol is assumed. What is refused is exactly the symbols that the file's conditions
+    /// ask about and that have no value; and a tree that is given is the tree whatever those
+    /// with none are.
     #[test]
     fn a_tree_does_not_depend_on_a_symbol_with_no_value(
         text in conditional_file(),
@@ -308,19 +309,27 @@ proptest! {
             let agrees = std::iter::zip(assigned, values).all(|(a, v)| a.is_none() || a == v);
             agrees.then_some(values)
         });
+        let values = SYMBOLS.into_iter().zip(assigned);
+        let defined = values.filter_map(|(name, value)| (value == Some(true)).then_some(name));
+        let defined = defined.chain([COMPILED]).map(str::to_owned).collect();
+        let asked = preprocess(&text, &defined).queried_symbols;
+        let has_none = |name: &String| {
+            let i = SYMBOLS.iter().position(|symbol| symbol == name);
+            i.is_some_and(|i| assigned[i].is_none())
+        };
+        let unassigned: Vec<String> = asked.into_iter().filter(has_none).collect();
         match answer(assigned) {
-            Ok(file) => for values in completed {
-                let given = answer(values);
-                prop_assert_eq!(given.as_ref(), Ok(&file), "{:?} of:\n{}", values, text);
-            },
+            Ok(file) => {
+                prop_assert!(unassigned.is_empty(), "{:?} of:\n{}", unassigned, text);
+                for values in completed {
+                    let given = answer(values);
+                    prop_assert_eq!(given.as_ref(), Ok(&file), "{:?} of:\n{}", values, text);
+                }
+            }
             Err(Refusal::Unassigned { path, symbols }) => {
                 prop_assert_eq!(path, "a.fs");
                 prop_assert!(!symbols.is_empty());
-                for symbol in symbols {
-                    let i = SYMBOLS.iter().position(|name| **name == symbol);
-                    prop_assert_eq!(i.map(|i| assigned[i]), Some(None), "{} of:\n{}", symbol, text);
-                    prop_assert!(text.contains(&symbol));
-                }
+                prop_assert_eq!(symbols, unassigned, "{}", text);
             }
             Err(other) => prop_assert!(false, "{other} of:\n{text}"),
         }

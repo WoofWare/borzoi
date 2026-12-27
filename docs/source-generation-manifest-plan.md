@@ -1,9 +1,9 @@
 # How a project declares its generated files
 
 A design for WoofWare/borzoi#1760 (the manifest and the command) and
-WoofWare/borzoi#2267 (an optional MSBuild step). It has had one
-independent review, by Codex, which changed much of "Proposed"; what was not taken from it
-is at the end, with the reasons.
+WoofWare/borzoi#2267 (an optional MSBuild step). It has had one independent review, by
+Codex, which changed much of "Proposed"; what was not taken from it is at the end, with the
+reasons.
 
 ## The problem
 
