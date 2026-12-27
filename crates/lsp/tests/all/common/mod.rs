@@ -590,6 +590,8 @@ struct RawUse {
     // constructor" — both decline the structural composition.
     #[serde(rename = "IsConstructor", default)]
     is_constructor: Option<bool>,
+    #[serde(rename = "IsCompilerGenerated", default)]
+    is_compiler_generated: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -696,6 +698,9 @@ pub struct NormalisedProjectUse {
     pub start: usize,
     pub end: usize,
     pub is_from_definition: bool,
+    /// Whether FCS made the symbol rather than the author writing it (a
+    /// record's generated `Equals`, which shares its type's range).
+    pub is_compiler_generated: bool,
     pub decl: Option<DeclSite>,
     pub assembly: Option<String>,
     pub full_name: Option<String>,
@@ -869,6 +874,7 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
                         start: idx.offset(u.range.start.line, u.range.start.col),
                         end: idx.offset(u.range.end.line, u.range.end.col),
                         is_from_definition: u.is_from_definition,
+                        is_compiler_generated: u.is_compiler_generated.unwrap_or(false),
                         decl,
                         assembly: u.assembly,
                         full_name,
@@ -1339,4 +1345,31 @@ pub fn checkout_key(path: &Path) -> String {
             .collect::<Vec<_>>()
             .join("/")
     )
+}
+
+/// Where `location`, from a references answer, is among `files` (each a
+/// document's URI and its text): the file's index and the byte range. Or why
+/// it is no place of theirs: a URI none of them has (the same file name in
+/// another directory is another file), or a position past its line's end,
+/// which `position_to_offset` would clamp onto the line's end.
+pub fn located(
+    files: &[(&lsp_types::Uri, &str)],
+    location: &lsp_types::Location,
+) -> Result<(usize, usize, usize), String> {
+    use borzoi::position::{offset_to_position, position_to_offset};
+    let Some(file) = files.iter().position(|(uri, _)| *uri == &location.uri) else {
+        return Err(format!("a location outside the project: {location:?}"));
+    };
+    let text = files[file].1;
+    let offset = |position| {
+        let offset = position_to_offset(text, position);
+        (offset_to_position(text, offset) == position)
+            .then_some(offset)
+            .ok_or_else(|| format!("a location at no position of its file: {location:?}"))
+    };
+    Ok((
+        file,
+        offset(location.range.start)?,
+        offset(location.range.end)?,
+    ))
 }

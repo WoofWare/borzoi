@@ -2051,6 +2051,16 @@ impl Workspace {
         }
     }
 
+    /// Check whether the build might compile `project_path` for more than one
+    /// target framework, or whether we can't tell. Each framework's build can
+    /// compile different files, and we only analyse one of them.
+    pub fn may_build_several_frameworks(&mut self, project_path: &Path) -> bool {
+        match self.evaluated(project_path) {
+            None => true,
+            Some(e) => e.declared_tfms.len() > 1 || e.tfm_untrusted || e.not_an_inner_build,
+        }
+    }
+
     /// Which target framework did we use to evaluate `DefineConstants` and the list
     /// of files to compile? Use this for diagnostics on a `.fsproj` buffer.
     ///

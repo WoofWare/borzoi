@@ -360,6 +360,9 @@ pub struct HandlerReport {
     pub owned_elsewhere: Vec<PathBuf>,
     /// How many FCS records we selected in each file for a full check.
     pub selected: BTreeMap<PathBuf, Selected>,
+    /// Uses FCS reports that aren't written as their declaration's name,
+    /// which find-references' empty list relies on ([`crate::name_premise`]).
+    pub premise_exceptions: Vec<crate::name_premise::Exception>,
 }
 
 /// Counts used to check that each run selects the same number of records in

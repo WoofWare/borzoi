@@ -65,6 +65,7 @@ pub mod deferral_shape;
 pub mod handler_diff;
 pub mod lsp_client;
 pub mod manifest;
+pub mod name_premise;
 pub mod perturb;
 pub mod served_compilation;
 pub mod utf16;
@@ -3052,7 +3053,7 @@ fn compare_project_handlers(
         .iter()
         .map(|path| handler_diff::sample_key(&loaded.project, path))
         .collect();
-    let report = handler_diff::compare_handlers(
+    let mut report = handler_diff::compare_handlers(
         loaded.parses.paths(),
         loaded.parses.texts(),
         &owned,
@@ -3063,6 +3064,7 @@ fn compare_project_handlers(
         &perturbed,
         &start_server,
     );
+    report.premise_exceptions = name_premise::exceptions(loaded, fcs);
     // Keep timings out of the report so repeated runs have the same output.
     eprintln!(
         "handler differential: {} — preparing the modified copy and checking it with FCS took {:.1?}, {} probes took {:.1?}",
