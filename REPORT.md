@@ -2,8 +2,21 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its seventh review.** Branch `claude/composed-sources-2124`, one commit, `7b56dbf0b`, on `main` at `d609041da`.
+**The seventh review's find is fixed; it waits for a rebase on #2260.** Branch `claude/composed-sources-2124`, one commit, `de7e2875b`,
+on `main` at `a12790233`.
 It changes tests and one document, and no parser code. The filter branches sit on it, so please land it before them.
+
+## Since the seventh review: a module goes by its header
+
+A top-level module in a `moves` line is now its header, `module M@0`, or `anonymous`. It was a number. A nested module was already
+named by its own place (`nested@80`), so that stays. The whole-lines check compares the same names.
+
+- **In a test:** the reviewer's example, both ways round (F# keeps an anonymous module and we have `module M`, and the reverse),
+  and an earlier namespace that is lost, where the second one now stays itself.
+- **What moves:** 22 more moves in `random_edits_recovery`, and none fewer. Every other `moves` line only spells its modules
+  the new way.
+- **No key changes,** so the base files are as they were. 150 `loses` lines change, and only in how they spell the module of
+  what *we* have there (`we have Expr in module[0]` is now `in anonymous`). I compared the rest of each line.
 
 ## Since the sixth review: the four changes
 
@@ -54,7 +67,7 @@ accepted lines are deleted.
 
 | asked for | done |
 |---|---|
-| Broken code: what we have at each of F#'s declarations | `loses Let@99, we have nothing`, `loses Let@99, we have Expr in module[0]`, or `moves Let@99 from …, we have Let in …`. Only `loses` is held to `main`, with a key that leaves our side out |
+| Broken code: what we have at each of F#'s declarations | `loses Let@99, we have nothing`, `loses Let@99, we have Expr in anonymous`, or `moves Let@99 from …, we have Let in …`. Only `loses` is held to `main`, with a key that leaves our side out |
 | File headers, by name | `loses module M@0, we have nothing` in random edit 161. A header is matched by its keyword's place and its name. 75 random edits have such a line |
 | Valid code: two keys | `misread`, and `misread without an error` as well for a wrong tree or one that can't be compared. A wrong tree may become a rejection, and not the reverse |
 | Nothing accepted for valid code | An accepted key of a source that F# accepts fails the sweep |
