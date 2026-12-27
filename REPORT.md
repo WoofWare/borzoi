@@ -2,28 +2,45 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its fourth review.** Branch `claude/swallowed-closer-2124g`, one commit, `3b1c16425`, on the test branch's reviewed head
-`1f35a1a77` (#2268), which lands first. No file is accepted, rejected or given another tree than on `main`.
+**Ready for its fifth review.** Branch `claude/swallowed-closer-2124g`, one commit, `dded69968`, on `main` at `863d1f4dc`. No file is accepted, rejected or given another tree than on `main`.
 
-## Since its third review: the wider grid
+## Since its fourth review: the grid's columns
 
-`recover_mismatched_closer_grid` has 13,704 sources now. Nine kinds of opener go before eight kinds of closer, empty and not, in **eight
-places**: the top level, an application, a `do`, a `let`'s right-hand side, an argument there, a type's member, and an application and a `let`
-in a nested module. There are **four layouts**: all on one line, the closer on its own line, and both on their own, aligned or
-indented. The two losses of the review are among them.
+The parser is as it was. `recover_mismatched_closer_grid` is put right, and has 29,032 sources.
 
-**The balance against `main`: 642 declarations come back, and 444 are lost.** All of it is code that F# rejects. The parser hasn't changed since the
-third review: neither new class has a small and certain fix in its condition.
+- **The body of a `let` has its column from the `let` as it came out.** It is a dimension now: beside the `let`, further right, or further left.
+- **I looked at every layout with your question,** whether each is what a person would write but for the one bracket. For that I gave F# each cell's
+  twin, with the right closer: 224 sources, for every place, layout and follower. F# accepts a `let` there in one case: **it starts a line, in the
+  column of the line that the bracket is on.** No cell of the old grid was like that. Each of its cells with a `let` had two mistakes. So four
+  layouts are new: that one, with the closer beside the bracket, below it in the host's column, or below and indented, and one with the closer in
+  the host's column and the `let` beside it.
+- `struct (` is gone from the openers. Its closer is that of `(`.
 
-| class | cells | smallest example | to file |
-|---|---|---|---|
-| one expression in F#, two `let`s for us | 126 | `let x = (] let y =⏎        a` | #2273. It is the same after an argument (`let x = f a (]`), and with the closer on its own line |
-| the declaration after a nested module | 288 | `module M =⏎    f (] let y = 2⏎let z = 3` loses `z` | **New.** `main` loses `z` too after a bracket that nothing closes: `f (a let y = 2`. The module ends with no separator before `z`, and our declaration loop refuses it. The change to module declarations is meant for this |
-| the `let` that the bracket is in | 30 | `let x = [⏎    )⏎    let y = 2⏎let z = 3`: `x` becomes an expression | **New.** `main` does the same after a stray bar: `let x = [⏎    \|⏎    let y = 2`. The end of `y` is taken for the end of `x` |
+**The result against `main`:**
 
-The 642 are all a `let` that `main` reads as an expression, in the three places that have one.
+| the cell's mistakes | back | lost |
+|---|---|---|
+| **the closer alone** | **0** | **0** |
+| the closer, and the `let` is on the closer's line or indented | 702 | 394 |
+| the same, and the `let`'s body is left of it | 24 | 342 |
 
-The accepted file has the 444 by class. The two new ones cite #2124 until they have numbers.
+All of it is code that F# rejects. So in the layouts that people write, this branch changes nothing after a mismatched closer.
+
+| class | cells | smallest example |
+|---|---|---|
+| #2273 | 342 | `let x = (] let y =⏎  a`. It has shrunk as you expected: **every cell has a body left of its `let`**. With the body beside `y` or right of it, F# has two `let`s, and so do we |
+| #1493 | 364 | `module M =⏎    f (] let y = 2⏎let z = 3` loses `z` |
+| #2275 | 30 | `let x = [⏎    )⏎    let y = 2⏎let z = 3`: `x` becomes an expression |
+
+**For #2273's text:** the smallest example is
+
+```fsharp
+let x = (] let y =
+  a
+let z = 3
+```
+
+F# reports `a` as offside of `y`, and reads `x` and `y` as one expression.
 
 ## Since its second review
 
@@ -139,7 +156,7 @@ All on this commit's code:
 - the sweeps `recovery` (with the three new sets), `parser-corpus`, `parser-corpus-diff`, `decl-sequence-streams` and `layout-perturbation`
 - `borzoi-oracle-harness` (290 tests)
 
-The third round changed that grid alone. For it I ran the grid, the others of its group, `fmt` and clippy again.
+The third and fourth rounds changed the mismatched grid alone. For the last I ran it again, on `main` at `863d1f4dc`, with every grid with a base file and the stream tests (309 tests), `fmt` and clippy.
 
 Without the parser's condition, `recover_a_let_that_a_stray_closer_ended_is_a_declaration` fails.
 
