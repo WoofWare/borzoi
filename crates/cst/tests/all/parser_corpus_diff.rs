@@ -120,6 +120,46 @@ pub struct BatchMeta {
     pub is_script: Option<bool>,
 }
 
+/// What F#'s parse of a file says, from its `ast-batch` record, checked as
+/// [`classify`] checks one: the record must be for `path` and for its kind
+/// of file (panicking otherwise), and carry fcs-dump's own error for the
+/// file or a parse status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FcsVerdict {
+    /// F#'s parse reported an error.
+    Rejects,
+    /// It reported none.
+    Accepts,
+    /// There is no parse to go by, for this reason: `fcs-error`,
+    /// `fcs-record-malformed` or `fcs-missing-parse-status`.
+    None(&'static str),
+}
+
+/// [`FcsVerdict`] of the record `json` for the file at `path`.
+pub fn fcs_verdict(path: &Path, json: &str) -> FcsVerdict {
+    let Ok(meta) = serde_json::from_str::<BatchMeta>(json) else {
+        return FcsVerdict::None("fcs-record-malformed");
+    };
+    assert_eq!(
+        Path::new(&meta.path),
+        path,
+        "fcs-dump ast-batch response path did not match request"
+    );
+    if meta.error.is_some() {
+        return FcsVerdict::None("fcs-error");
+    }
+    assert_eq!(
+        meta.is_script,
+        Some(is_script_path(path)),
+        "fcs-dump ast-batch script classification did not match request"
+    );
+    match meta.parse_had_errors {
+        None => FcsVerdict::None("fcs-missing-parse-status"),
+        Some(true) => FcsVerdict::Rejects,
+        Some(false) => FcsVerdict::Accepts,
+    }
+}
+
 /// The one outcome each corpus file gets. The manifest names it by
 /// [`Bucket::name`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -597,5 +637,122 @@ fn fsyacc_engine_over_the_corpus() {
         "fsyacc_corpus",
         &actual,
         &regenerate_ignored("parser_corpus_diff"),
+    );
+}
+
+/// FCS's module-level declarations read off FsYacc's engine
+/// (`crate::fsyacc_units`) over every implementation file FCS rejects, read
+/// from FCS's own terminals for it: each file where the engine's kept units
+/// and FCS's differ is pinned in `tests/manifests/fsyacc_units_corpus.txt`,
+/// with the units missing, extra and starting later
+/// (`crate::fsyacc_units::pin`). At most `crate::fsyacc_units::NO_GO_SHARE`
+/// of the files may differ, in a start or more. Each file's
+/// record is checked first ([`fcs_verdict`]); the files F# accepts, rejects
+/// and gives no verdict on are counted and pinned, and add up to the corpus;
+/// each with no verdict is pinned with why, and so is each rejected file
+/// that is not UTF-8, which has no byte spans to key units by, as declined.
+#[cfg(feature = "fsyacc-units")]
+#[test]
+#[ignore = "full-corpus FsYacc units (us + FCS); run with --ignored under nix develop"]
+fn fsyacc_units_over_the_corpus() {
+    let root = corpus_root();
+    let mut files = collect_fsharp_corpus_files(&root)
+        .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
+    sort_by_corpus_key(&root, &mut files);
+    files.retain(|p| !is_signature_path(p));
+    // Per file: its verdict, and its pin if any.
+    let graded: Vec<(FcsVerdict, Option<(String, String)>)> = par_map(files.len(), |i| {
+        let path = &files[i];
+        let json = fcs_ast_batch(path);
+        let verdict = fcs_verdict(path, &json);
+        match verdict {
+            FcsVerdict::Rejects => {}
+            FcsVerdict::Accepts => return (verdict, None),
+            FcsVerdict::None(why) => {
+                return (
+                    verdict,
+                    Some((
+                        corpus_relative(&root, path),
+                        format!("no-fcs-verdict: {why}"),
+                    )),
+                );
+            }
+        }
+        let src = match read_corpus_source(path) {
+            Ok(src) => src,
+            // The units are keyed by byte spans, which a file that is not
+            // UTF-8 has none of: each one FCS rejects is pinned as declined.
+            Err(err) if err.is_non_utf8() => {
+                return (
+                    verdict,
+                    Some((
+                        corpus_relative(&root, path),
+                        "declined: not UTF-8, so no spans to key units by".to_owned(),
+                    )),
+                );
+            }
+            Err(err) => panic!("{err}"),
+        };
+        (
+            verdict,
+            crate::fsyacc_units::pin(path, &src, &json)
+                .map(|why| (corpus_relative(&root, path), why)),
+        )
+    });
+    let count = |f: &dyn Fn(&FcsVerdict) -> bool| graded.iter().filter(|(v, _)| f(v)).count();
+    let accepted = count(&|v| *v == FcsVerdict::Accepts);
+    let all_rejected = count(&|v| *v == FcsVerdict::Rejects);
+    let neither = count(&|v| matches!(v, FcsVerdict::None(_)));
+    assert_eq!(
+        accepted + all_rejected + neither,
+        files.len(),
+        "every file is accepted, rejected or has no verdict"
+    );
+    let pinned: Vec<(String, String)> = [
+        corpus_count_item(files.len()),
+        ("(corpus) accepted".to_string(), format!("files={accepted}")),
+        (
+            "(corpus) rejected".to_string(),
+            format!("files={all_rejected}"),
+        ),
+        (
+            "(corpus) no verdict".to_string(),
+            format!("files={neither}"),
+        ),
+    ]
+    .into_iter()
+    .chain(graded.into_iter().filter_map(|(_, pin)| pin))
+    .collect();
+    let declined = pinned
+        .iter()
+        .filter(|(_, why)| why.starts_with("declined"))
+        .count();
+    // The rejected files whose units are compared: the share is of these.
+    let rejected = all_rejected - declined;
+    // A declaration missing or extra; or only a start that differs.
+    let differing = pinned
+        .iter()
+        .filter(|(_, why)| why.starts_with("differs"))
+        .count();
+    let later = pinned
+        .iter()
+        .filter(|(_, why)| why.starts_with("starts-later"))
+        .count();
+    eprintln!(
+        "{accepted} accepted, {all_rejected} rejected ({rejected} compared, {differing} \
+         differing, {later} more only in a start, {declined} declined), {neither} with no \
+         verdict"
+    );
+    let actual = Manifest::from_keyed(pinned).expect("one entry per file");
+    check_manifest(
+        "fsyacc_units_corpus",
+        &actual,
+        &regenerate_ignored("parser_corpus_diff"),
+    );
+    // Every difference counts, a start's too.
+    assert!(
+        ((differing + later) as f64) <= crate::fsyacc_units::NO_GO_SHARE * rejected as f64,
+        "{} of {rejected} rejected files disagree: more than the plan's go or no-go allows",
+        differing + later
     );
 }

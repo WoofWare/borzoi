@@ -358,6 +358,55 @@ fn fcs_decl_range(decl: &Value, sig: bool, line_index: &LineIndex<'_>) -> Range<
     fcs_byte_range(range, line_index)
 }
 
+/// Where each module abbreviation's path starts in an `fcs-dump ast`
+/// record, by the abbreviation's own start: the first name of
+/// `SynModuleDecl.ModuleAbbrev`'s path, in implementation files, at every
+/// depth of nested modules. Signature files' are not read.
+pub fn fcs_abbreviation_paths(json: &str, source: &str) -> Vec<(usize, usize)> {
+    fn walk(decls: &[Value], line_index: &LineIndex<'_>, out: &mut Vec<(usize, usize)>) {
+        for decl in decls {
+            match case_name(decl) {
+                "ModuleAbbrev" => {
+                    let path = fields(decl)[1]
+                        .as_array()
+                        .expect("ModuleAbbrev's path must be an array");
+                    let first = path.first().expect("a path has a name");
+                    out.push((
+                        fcs_decl_range(decl, false, line_index).start,
+                        fcs_byte_range(&first["idRange"], line_index).start,
+                    ));
+                }
+                "NestedModule" => {
+                    let inner = fields(decl)[2]
+                        .as_array()
+                        .expect("NestedModule decls must be an array");
+                    walk(inner, line_index, out);
+                }
+                _ => {}
+            }
+        }
+    }
+    let dump = crate::common::fcs_record::read_fcs_record(json);
+    let tree = dump
+        .get("ParseTree")
+        .expect("fcs-dump record has a ParseTree");
+    let mut out = Vec::new();
+    if case_name(tree) != "ImplFile" {
+        return out;
+    }
+    let line_index = LineIndex::new(source);
+    let modules = fields(&fields(tree)[0])[4]
+        .as_array()
+        .expect("ParsedInput modules must be an array");
+    for module in modules {
+        let decls = fields(module)[3]
+            .as_array()
+            .expect("module decls must be an array");
+        walk(decls, &line_index, &mut out);
+    }
+    out
+}
+
 fn fcs_decls(
     decls: &[Value],
     sig: bool,
