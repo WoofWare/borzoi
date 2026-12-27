@@ -29,6 +29,7 @@ assert_eq() { # name expected actual
 job_of() {
   case "$1" in
     cst) echo test-cst ;;
+    print) echo test-print ;;
     msbuild) echo test-msbuild ;;
     nuget) echo test-nuget ;;
     sema) echo test-sema-sweeps ;;
@@ -79,7 +80,7 @@ assert_eq "ci.yml uses corpus-sweeps.sh only as a whole one-line run" "" \
 assert_eq "ci.yml runs no ignored test except through corpus-sweeps.sh" "" \
   "$(code_lines | grep -E -- '--ignored|--include-ignored')"
 
-for crate in cst msbuild nuget sema lsp; do
+for crate in cst print msbuild nuget sema lsp; do
   listed="$(bash "$script" --list "$crate")"
   assert_eq "crate $crate has steps" yes "$([[ -n "$listed" ]] && echo yes)"
 done
@@ -98,11 +99,12 @@ assert_eq "a step name with a regex metacharacter is refused before any step run
   "$(out="$(PATH="$fake:$PATH" bash "$script" parser-corpus parser.corpus 2>/dev/null)"
     echo "$? $out")"
 
-# Every listed step has a command, and it is an ignored cargo test of its own
-# crate's package: one of another package would match no test there and pass.
+# Every listed step has a command, and it is an ignored cargo test of the
+# package that holds its crate's sweeps: one of another package would match no
+# test there and pass. The printer's are in `borzoi-cst`'s test binary.
 package_of() {
   case "$1" in
-    cst) echo borzoi-cst ;;
+    cst | print) echo borzoi-cst ;;
     msbuild) echo borzoi-msbuild ;;
     nuget) echo borzoi-nuget ;;
     sema) echo borzoi-sema ;;
@@ -122,7 +124,7 @@ while read -r crate step; do
   assert_eq "step $step runs an ignored cargo test" "0 yes" \
     "$status $([[ "$out" == "cargo test "*"-- --ignored --nocapture"* ]] && echo yes)"
   packages="$(grep -oE -- '(^| )(-p|--package)( |=)[^ ]+' <<<"$out" | sed 's/^ //' | paste -sd' ' -)"
-  assert_eq "step $step tests $crate's package, and only it" \
+  assert_eq "step $step tests the package of $crate's sweeps, and only it" \
     "-p $(package_of "$crate")" "$packages"
 done < <(bash "$script" --list)
 

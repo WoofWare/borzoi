@@ -9,7 +9,7 @@
 #
 #   corpus-sweeps.sh                every step, in order
 #   corpus-sweeps.sh CRATE...       every step of those crates' jobs
-#                                   (cst, msbuild, nuget, sema, lsp)
+#                                   (cst, print, msbuild, nuget, sema, lsp)
 #   corpus-sweeps.sh STEP...        just those steps
 #   corpus-sweeps.sh --list [CRATE] the steps as `CRATE STEP`, one per line
 #
@@ -36,7 +36,6 @@ steps=(
   "cst parser-corpus-diff"           # ~5.5 min
   "cst feature-gates"                # ~2 min
   "cst version-dependence"           # ~3 min
-  "cst print-roundtrip"              # ~1.5 min
   "cst recovery"                     # ~5.5 min
   "cst decl-sequence-streams"        # ~3 min
   "cst flat-tree"                    # ~2.5 min
@@ -46,6 +45,7 @@ steps=(
   "cst layout-perturbation"          # ~2 min
   "cst utf16-width"                  # ~10 s
   "cst ident-class"                  # ~2 min
+  "print print-roundtrip"            # ~1.5 min
   "msbuild msbuild-corpus"           # ~2.5 min
   "msbuild sdk-chain-attribution"    # ~1 s
   "msbuild hostile-text-soak"        # ~1 min
@@ -68,11 +68,14 @@ steps=(
   "lsp inheritdoc"                   # ~4 min
 )
 
-crates=(cst msbuild nuget sema lsp)
+crates=(cst print msbuild nuget sema lsp)
 
+# The package whose tests hold a crate's sweeps. The printer's oracle is in
+# `borzoi-cst`'s test binary, beside the FCS harness it needs.
 package_of() { # crate
   case "$1" in
     lsp) echo borzoi ;;
+    print) echo borzoi-cst ;;
     *) echo "borzoi-$1" ;;
   esac
 }

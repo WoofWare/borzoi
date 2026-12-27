@@ -197,12 +197,12 @@ clippy and doc pair for it (its `AGENTS.md` gives the commands).
 
 Each crate's CI job also gates on its `#[ignore]`d sweeps, which `cargo test`
 skips. `tools/ci/corpus-sweeps.sh` is the one list of them; run the groups for
-the CI jobs your change triggers (a change to `cst` also runs `sema`'s and
-`lsp`'s):
+the CI jobs your change triggers (a change to `cst` also runs `print`'s,
+`sema`'s and `lsp`'s):
 
 ```sh
-bash tools/ci/corpus-sweeps.sh cst sema lsp    # crates: cst msbuild nuget sema lsp
-bash tools/ci/corpus-sweeps.sh --list          # every step, to run one by name
+bash tools/ci/corpus-sweeps.sh cst print sema lsp    # crates: cst print msbuild nuget sema lsp
+bash tools/ci/corpus-sweeps.sh --list                # every step, to run one by name
 ```
 
 Most sweeps pin every graded item in a manifest and fail on movement **in either
