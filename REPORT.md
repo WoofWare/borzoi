@@ -1,3 +1,141 @@
+# Report: 2e round 3 (#2)
+
+**Branch:** `claude/fsyacc-units-2e`, one commit `17c64831` on `origin/main` at `7fc3ba09` (the
+engine is in, as `440c5781`, #2270). It starts from `d5c0a936`, the parent of
+`refs/reviews/claude/fsyacc-units-2e/2`, and keeps both credit lines. Round 2 follows below.
+
+## The figure
+
+**Unchanged.** 6 of 724 compared rejected files differ (0.83%), the same six. All 14,330 grid
+cells are compared, and none differs.
+
+## 1. The start index leaves the layout's tokens out
+
+The lex filter's tokens take a neighbour's span. Probing `module M⏎/// d⏎let a = 1⏎/// e⏎let b = 2`:
+- `OBLOCKSEP` carries the XML comment's span, 25..31;
+- the `let` is at 31;
+- F# starts the declaration at 25.
+
+The index of starts is now built only from the source's own tokens (`is_layout`). It leaves out:
+- `OBLOCKBEGIN`, `OBLOCKEND`, `OBLOCKEND_IS_HERE`, `OBLOCKSEP`, `ODECLEND`, `OEND`,
+  `ORIGHT_BLOCK_END`, `ODUMMY`, `ORESET`;
+- `HIGH_PRECEDENCE_*`;
+- `EOF`;
+- every `*_COMING_SOON`.
+
+The renamed keywords (`OLET`, `OTHEN`…) and `*_IS_HERE` are real tokens and stay. That source, and
+the same inside a nested module, are now cells. With the layout tokens put back, they fail.
+
+## 2. Abbreviations by the reductions, as pars.fsy's action says
+
+F#'s rule (pars.fsy:1440–1464): `OBLOCKBEGIN moduleDefnsOrExpr oblockend` is an abbreviation when
+the declarations are exactly `[SynModuleDecl.Expr(LongOrSingleIdent(false, path, None, _))]`.
+
+**`LongOrSingleIdent`** (SyntaxTreeOps.fs:145) takes:
+- an `Ident`;
+- a non-optional `LongIdent`;
+- a `DiscardAfterMissingQualificationAfterDot` of either.
+
+So `A.global` is an abbreviation to F#, and `A.global.B` isn't.
+
+**`is_abbreviation` reads what the expression's reductions build, as the actions build it:**
+- **Pass-through:** `declExpr: minusExpr` (5014), `minusExpr: appExpr` (5361),
+  `appExpr: atomicExpr` (5368) and `atomicExpr: identExpr` (5466) pass their child's value up.
+- **Start a path:** `identExpr: ident` is an `Ident` (7181); `identExpr: opName` (7187) and
+  `atomicExpr: GLOBAL` (5460) are `LongIdent`s; `BASE DOT …` (5447) starts with the `Ident` `base`.
+- **Qualify** (`atomicExpr DOT atomicExprQualification`, 5443; `mkSynDot`, SyntaxTreeOps.fs:549):
+  - `identOrOp`, and a bare `( * )`, extend the path;
+  - `GLOBAL`, nothing, and `recover` discard (`mkSynDotMissing`, :560);
+  - anything after a discard is no path.
+- **The declaration list:** it's one `Expr` for `opt_attributes opt_access declExpr [topSeparators]`
+  with no attributes. An access is reported and dropped (1255, 1262). It's also one `Expr` with a
+  rest that makes no declaration, which can only be `opt_attributes error` with no attributes
+  (1272), since every `moduleDefn` makes one.
+
+**New test, `module_abbreviations_are_fcs_s`:**
+- 5 first names (plain, `global`, `base`, `(+)`, a backticked one), crossed with 10 rests (none,
+  `.B`, `.global`, `.global.B`, `.(+)`, a backticked name, `.B.C`, `.`, `.B` then an error, and
+  `.( * )`), on one line and indented;
+- also attributes before the path.
+
+All agree. That's 73 abbreviations and the rest not, among them `A.global.B` and `base` alone.
+`module M = A.(+)` and `A.B⏎    private`, which round 1 pinned as differences, now agree.
+
+## 3. Popped units are gone
+
+Nothing read `kept: false` units. The comparison filtered them out, and the abbreviation rule now
+reads reductions, not popped units. So the `kept` field, the list of reductions and the popped
+units are deleted, and the finding with them. Units are now only those of the tree the parse ends
+with.
+
+## 4. The grid's share is of the compared cells
+
+The share's denominator is now the grid cells whose records have a verdict (all 14,330). The test
+fails if there are none.
+
+## The audit: every rule of `units.rs`, its source, and what holds it
+
+"Held" means taking the rule out (each once) fails the named tests. Corpus is
+`fsyacc_units_over_the_corpus`; grids is `units_over_the_recovery_grids`.
+
+| Rule | pars.fsy | Held by |
+|---|---|---|
+| `implementationFile: error EOF` makes one empty anonymous module | 1145 | grids, corpus, abbreviations |
+| with namespaces after it, the first fragment is no module | 1155–1169 | grids, corpus |
+| `fileModuleImpl` is a `Module` | 1189 | every test |
+| `moduleDefnOrDirective: hashDirective` is a `HashDirective` | 1302 | corpus |
+| `moduleDefnsOrExpr`'s attributes are an `Attributes` decl | 1248–1273 | grids, corpus |
+| `moduleDefnsOrExpr`'s `declExpr` is an `Expr` | 1248–1267 | every test |
+| `moduleDefn: defnBindings` is a `Let` | 1311 | recovered, grids, corpus |
+| `moduleDefn: hardwhiteLetBindings` is a `Let` | 1318 | recovered, grids, corpus |
+| `moduleDefn: … typeKeyword …` is `Types` | 1331 | recovered, grids, corpus |
+| `moduleDefn: … exconDefn` is an `Exception` | 1344 | grids, corpus |
+| `moduleDefn: … moduleIntro EQUALS namedModuleDefnBlock` is a `NestedModule` or `ModuleAbbrev` | 1354 | every test, through the abbreviation rows below |
+| `moduleDefn: … moduleIntro error` is a `NestedModule` | 1383 | grids, corpus |
+| `moduleDefn: attributes recover` is `Attributes` | 1393 | recovered (`[<A>]` alone, new) |
+| `moduleDefn: openDecl` is an `Open` | 1398 | recovered, grids, corpus |
+| a nested module's units are scoped in it | 1354 / `wrappedNamedModuleDefn` 1483 | every test |
+| abbreviation: a rest with no declaration | 1248, 1272 | recovered, abbreviations |
+| abbreviation: attributes make it none | 1252 | abbreviations |
+| abbreviation: `opName` starts a path | 7187 | abbreviations |
+| abbreviation: `GLOBAL` starts a path | 5460 | recovered, abbreviations |
+| abbreviation: `BASE DOT …` | 5447 | abbreviations |
+| abbreviation: a missing qualification discards | 5504–5517; SyntaxTreeOps.fs:145, 560 | recovered, abbreviations |
+| abbreviation: nothing after a discard | SyntaxTreeOps.fs:549–558 | abbreviations |
+| abbreviation: `( * )` extends a path | 5526–5537 | abbreviations |
+| test: layout tokens left out of the start index | — | recovered |
+| test: each unclosed `begin` followed | pars.fsy 5595 (`beginEndExpr … recover`) | recovered |
+
+**Rules deleted, because nothing can hold them:**
+- **`moduleDefn: … doBinding`** (1325, `DO`);
+- **`namedModuleDefnBlock: path`** (1478).
+
+Both are for sources without the layout. Through fcs-dump at the default language version, the lex
+filter always sends `ODO` and opens a block after `module M =`, even under `#light "off"` (probed:
+the terminals still carry `OBLOCKBEGIN`). So no cell can reach them. If F# ever handed the parser
+such a source, these would show as differences, not pass.
+
+## Commands (all in `nix develop`; tests under `setpriv --bounding-set=-dac_override,-dac_read_search`)
+
+```
+cargo fmt --check                                                     ok
+cargo clippy --workspace --all-targets --all-features -- -D warnings  ok (see note)
+cargo clippy -p borzoi-cst --lib -- -D warnings                       ok
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi-cst   ok (see note)
+the same, featureless                                                 ok
+cargo test -p borzoi-cst --all-features (1371 unit, 4266 integration) ok
+bash tools/ci/corpus-sweeps.sh cst                                    ok
+tools/cst-grid-base.sh 7fc3ba09 (own target directory)                ok (14 bases written, reverted)
+```
+
+**Note.** The gate ran on `d6cd8f7e`, where workspace clippy failed (a `for` over one element in
+the new abbreviation test) and the doc build failed (a module doc linking the private
+`is_abbreviation`). `17c64831` fixes both. On it I reran fmt, workspace clippy, both doc builds and
+the changed test, and all pass. The full suite and sweeps above are from `d6cd8f7e`: the fix
+changes no logic, only the shape of one test and one doc link.
+
+---
+
 # Report: 2e round 2 (#2)
 
 **Branch:** `claude/fsyacc-units-2e`, one commit `71305fe5` on the engine's reviewed head `1408260e` (PR #2270),
