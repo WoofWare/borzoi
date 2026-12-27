@@ -1,0 +1,237 @@
+### ap_named_proof
+module M
+type U = Foo | Bar
+let (|Foo|Bar|) = function 1 -> Foo | _ -> Bar
+let r = match 1 with Foo -> 1 | Bar -> 2 //?
+### ap_named_typed
+module M
+type U = Foo | Bar
+let (|Foo|Bar|) : int -> Choice<unit, unit> = fun x -> if x = 1 then Foo else Bar //?
+### ap_named_inner
+module M
+type U = Foo of int
+let f () =
+    let (|Foo|_|) = fun x -> if x = 1 then Some 1 else None
+    match 1 with Foo y -> y | _ -> 0 //?
+### ap_funret_partial
+module M
+let y = 3
+let mk (a: int) : int -> int option = fun v -> Some (a + v)
+let (|F|_|) (a: int) : (int -> int option) = mk a
+let r = match 1 with F y z -> y + z | _ -> 0 //?
+### ap_funret_partial2
+module M
+let y = 3
+type Fn = int -> int option
+let mk (a: int) : Fn = fun v -> Some (a + v)
+let (|F|_|) (a: int) : Fn = mk a
+let r = match 1 with F y z -> y + z | _ -> 0 //?
+### ap_funret_paren
+module M
+let y = 3
+let (|F|_|) (a: int) = (fun (v: int) -> Some (a + v))
+let r = match 1 with F y z -> y + z | _ -> 0 //?
+### ap_total_param
+module M
+let y = 3
+let (|F|) (a: int) (v: int) = a + v
+let r = match 1 with F y z -> y + z //?
+### ap_partial_unit
+module M
+let y = 3
+let (|F|_|) (a: int) (v: int) = a = v
+let (|G|_|) (a: int) (v: int) = if a = v then Some () else None
+let r = match 1 with F y -> y | _ -> 0 //?
+let s = match 1 with G y -> y | _ -> 0 //?
+let t = match 1 with G y () -> y | _ -> 0 //?
+### ap_partial_result
+module M
+let y = 3
+let (|G|_|) (a: int) (v: int) = if a = v then Some 1 else None
+let t = match 1 with G y -> y | _ -> 0 //?
+### op_name2
+module M
+let a = op_Addition 1 2
+let (++) a b = a + b
+let b = op_PlusPlus 1 2
+let c = op_Subtraction 3 1 //?
+let d = op_PlusPlus 1 2 //?
+### op_named_path
+module M
+module N =
+    let (++) a b = a + b
+let b = N.op_PlusPlus 1 2 //?
+let c = N.(++) 1 2 //?
+### exn_abbrev
+module M
+module O =
+    exception Bar of int
+open O
+exception Bar = Bar //?
+let f = Bar 1 //?
+### exn_abbrev2
+module M
+module O =
+    exception Bar of int
+    exception Baz of string
+open O
+exception Bar = Baz //?
+let f = Bar "a" //?
+let g = try 1 with Bar s -> 2 //?
+### curried_let_shadow
+module M
+let g (Some x) x = x //?
+type T() =
+    member _.M (Some x) x = x //?
+### curried_method_tuple
+module M
+let (|Act|_|) (p: int) (v: int) = if v = p then Some v else None
+let q = 5
+type T() =
+    member _.M (Act q b, q) = b + q //?
+let f (Act q b, q) = b + q //?
+let f2 = fun (Act q b, q) -> b + q //?
+### tuple_in_match
+module M
+let (|Act|_|) (p: int) (v: int) = if v = p then Some v else None
+let q = 5
+let f x = match x with (Act q b, q) -> b + q | _ -> 0 //?
+let g x = match x with (q, Act q b) -> b + q | _ -> 0 //?
+### nameof_pat_shadow
+module M
+type Foo = { A: int }
+type U = Bar of int | Baz
+let f s =
+    match s with
+    | nameof Bar -> 1 //?
+    | nameof Baz -> 1 //?
+    | nameof M.Foo -> 1 //?
+    | _ -> 3
+### nameof_pat_bound
+module M
+let bar = "a"
+let f s =
+    match s with
+    | nameof bar -> bar //?
+    | _ -> ""
+### nameof_forms
+module M
+type Foo() =
+    member x.P = 1
+    static member S = 2
+    member x.Q = nameof x.P //?
+let a = nameof Foo //?
+let b = nameof Foo.S //?
+let c = nameof List //?
+let d = nameof List.map //?
+let e = nameof System //?
+let f = nameof System.String //?
+let g = nameof System.String.Empty //?
+let h = nameof M.Foo //?
+let i = nameof(+) //?
+let j = nameof Microsoft.FSharp //?
+let k = nameof List<int> //?
+### nameof_type_param
+module M
+let f<'T> () = nameof<'T> //?
+type C<'T>() = member _.X = nameof C<'T> //?
+### typeapp1
+module M
+type Box = static member V = 1
+type Box<'T> = static member V = 2
+let a = Box<int>.V //?
+let b = Box.V //?
+let c = typeof<Box<int>> //?
+let d = typedefof<Box<_>> //?
+let e = Box<int, int>.V //?
+### typeapp2
+module M
+type Box() = static member V = 1
+type Box<'T>() = static member V = 2
+type Box<'T, 'U>() = static member V = 3
+let a = Box<int>.V //?
+let b = Box<int>() //?
+let c = Box() //?
+let d = Box<int, int>.V //?
+let e = new Box<int>() //?
+let f = Box<int>().ToString() //?
+### typeapp3
+module N
+module M =
+    type Box = static member V = 1
+    type Box<'T> = static member V = 2
+let a = M.Box<int>.V //?
+let b = M.Box.V //?
+### typeapp4
+module M
+type Box<'T>() = static member V = 2
+type Box() = static member V = 1
+let a = Box<int>.V //?
+let b = Box.V //?
+### typeapp5
+module M
+let Box<'T> = 5
+type T = class end
+let a = Box<int>.ToString() //?
+### env_static_member_let
+module M
+type T(a: int) =
+    static let s = 1
+    let s = 2
+    static member A = s //?
+    member _.B = s //?
+### env_static_prop
+module M
+let a = 7
+let q = 8
+type T(a: int) =
+    let q = a //?
+    static member val V = a with get, set //?
+    static member W with get () = q and set (v: int) = () //?
+    member val X = q with get, set //?
+    static member F() = q + a //?
+    new() = T(q + a) //?
+### env_static_let_self
+module M
+let a = 7
+type T(a: int) =
+    static let q = a //?
+    member _.X = q + a //?
+### env_static_do
+module M
+let a = 7
+type T(a: int) =
+    static do printfn "%d" a //?
+    do printfn "%d" a //?
+### env_new_ctor
+module M
+let a = 7
+type T(a: int) =
+    let b = a
+    new(s: string) = T(a) //?
+    new() as this = T(1) then printfn "%d" a //?
+### env_iface
+module M
+type I = abstract F: int -> int
+let a = 7
+type T(a: int) =
+    let b = 1
+    interface I with
+        member _.F x = a + b + x //?
+### env_inherit
+module M
+let b = 9
+type B(x: int) = class end
+type T(a: int) =
+    inherit B(a) //?
+    let b = a //?
+type T2(a: int) =
+    inherit B(b) //?
+    let b = a //?
+### env_base
+module M
+type B() =
+    member _.F() = 1
+type T() =
+    inherit B()
+    member _.F() = base.F() //?

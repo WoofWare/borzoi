@@ -1,0 +1,46 @@
+-- a.fs
+module A
+type B() =
+    static member private Foo = 1
+    static member Bar = 2
+    static member private Baz = "s"
+    static member val private Auto = 1
+    static member Inside = B.Foo //?
+let Foo = 5
+let Baz = 7
+let Auto = 7
+module Inner =
+    let q () = B.Bar //?
+-- b.fs
+module C
+open A
+open type B
+let x = Foo //?
+let y = Bar //?
+let w = Baz //?
+let v = Auto //?
+-- d.fs
+module D
+type Base() =
+    static member Foo = 1
+type Derived() =
+    inherit Base()
+    static member private Foo = "a"
+    static member Here = Derived.Foo //?
+let z = Derived.Foo //?
+module Derived =
+    let zz = Derived.Foo //?
+-- e.fs
+module E
+[<AutoOpen>]
+type T =
+    static member private P = 1
+    static member Q = 2
+let P = 3
+let a = P //?
+module G =
+    let P = 4
+module H =
+    open G
+    let b = P //?
+    let c = Q //?

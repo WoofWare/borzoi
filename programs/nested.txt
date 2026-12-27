@@ -1,0 +1,20 @@
+-- a.fs
+module A
+open System
+type S = System.Environment
+type L = System.Collections.Generic.List<int>
+let a (q : S.SpecialFolder) = 1 //?
+let b (q : System.Environment.SpecialFolder) = 1 //?
+let c (q : Environment.SpecialFolder) = 1 //?
+let d = System.Environment.SpecialFolder.Desktop //?
+let e = Environment.SpecialFolder.Desktop //?
+let f = S.SpecialFolder.Desktop //?
+let g (q : L.Enumerator) = 1 //?
+let h q = match q with | Environment.SpecialFolder.Desktop -> 0 | _ -> 1 //?
+module O =
+    open type System.Environment
+    let a (q : SpecialFolder) = 1 //?
+    let b = SpecialFolder.Desktop //?
+    let c = NewLine //?
+let t = Result.Tags.Ok //?
+let t2 (q : Result<int, int>.Ok) = 1 //?

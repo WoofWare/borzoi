@@ -1,0 +1,15 @@
+### op_only
+module M
+let (++) a b = a + b
+let c = op_Subtraction 3 1 //?
+let d = op_PlusPlus 1 2 //?
+### op_accepted
+module M
+let (++) a b = a + b
+let c : int = op_Subtraction 3 1
+let d : int = op_PlusPlus 1 2
+let e = d //?
+### opt_eq_missing
+module M
+let a = Some (zz = 1) //?
+let b = nameof System.Nope //?

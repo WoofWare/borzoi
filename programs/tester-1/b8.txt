@@ -1,0 +1,225 @@
+### quoted_space
+module M
+let ``a b`` = 1
+let ``a-b`` = 1
+let ``1a`` = 1
+module A =
+    type ``a b``() = class end
+    type ``a-b``() = class end
+    type ``1a``() = class end
+open A
+let a = ``a b`` //?
+let b = ``a-b`` //?
+let c = ``1a`` //?
+### quoted_kw_only
+module M
+module A =
+    type ``begin``() = class end
+    type ``a b``() = class end
+open A
+let a = ``begin`` () //?
+let b = ``a b`` () //?
+### ap_rec
+module rec M
+let (|Foo|_|) a b = if a = b then Some b else None
+let k = 1
+let f x = match x with Foo k z -> z | _ -> k //?
+### ap_named_member
+module M
+type U = Foo | Bar
+type T() =
+    let (|Foo|Bar|) = function 1 -> Foo | _ -> Bar
+    member _.G x = match x with Foo -> 1 | Bar -> 2 //?
+### ap_module_rec_named
+module rec M
+type U = Foo | Bar
+let (|Foo|Bar|) = function 1 -> Foo | _ -> Bar
+let f x = match x with Foo -> 1 | Bar -> 2 //?
+### ap_result_as_pattern
+module M
+type U = Foo | Bar
+let (|Foo|Baz|) x = match x with Foo -> Baz | Bar -> Foo //?
+### ap_result_param
+module M
+let (|Foo|_|) Foo = if Foo then Some 1 else None //?
+let (|Goo|Hoo|) (Goo: int) = if Goo = 1 then Goo else Hoo //?
+### ap_result_inner
+module M
+type U = Foo | Bar
+let (|Foo|Baz|) x =
+    let y () = Foo //?
+    if x = 1 then y () else Baz //?
+### ap_result_path
+module M
+module Foo =
+    let v = 1
+let (|Foo|_|) x = if x = Foo.v then Some 1 else None //?
+### let_attrib_pat
+module M
+type A = Foo of int
+let (Foo x) = Foo 1 //?
+let Foo y = y + 1 //?
+let z = Foo 1 //?
+let (a, Foo b) = 1, A.Foo 2 //?
+### let_upper_bind
+module M
+type U = K | L
+let K = 5 //?
+let f x = let L = x in L //?
+let g x = let (L) = x in L //?
+let h (K) = K //?
+let i K = K //?
+let j x = match x with K -> K //?
+let k = fun K -> K //?
+### use_bind
+module M
+type U = K | L
+let f () =
+    use L = new System.IO.MemoryStream() //?
+    L.Length //?
+let g () =
+    let K, m = 1, 2 //?
+    m
+### unit_ctor
+module M
+type T() = class end
+let T = 5
+let a = T //?
+module N =
+    type T(x: int) = class end
+open N
+let b = T 1 //?
+let c = T.ToString() //?
+### type_vs_val_qualified
+module M
+module N =
+    type T() = static member V = 1
+    let T = "a"
+let a = N.T //?
+let b = N.T.Length //?
+let c = N.T.V //?
+let d = N.T() //?
+### type_vs_case_qualified
+module M
+module N =
+    type U = T of int
+    type T() = static member V = 1
+let a = N.T 1 //?
+let b = N.T.V //?
+open N
+let c = T.V //?
+let d = T 1 //?
+let e = T () //?
+### exn_vs_case
+module M
+module N =
+    exception E of int
+    type U = E of string
+let a = N.E 1 //?
+let f x = match x with N.E y -> 1 | _ -> 2 //?
+open N
+let b = E "a" //?
+let g x = match x with E y -> y.Length //?
+### exn_lib
+module M
+let f () = try 1 with Failure m -> m.Length //?
+let g () = raise (MatchFailureException("a", 1, 2)) //?
+let h () = try 1 with MatchFailureException(a, b, c) -> b //?
+let i () = try 1 with :? System.ArgumentException as e -> e.Message.Length //?
+### core_shadow
+module M
+let a = id 1 //?
+let id = 5
+let b = id //?
+type Option = Some of int
+let c = Some 1 //?
+let d = None //?
+let e = Option.map //?
+let f = Option.Some 1 //?
+type List = { L: int }
+let g = List.map //?
+let h = List.L //?
+type Map() = class end
+let i = Map.empty //?
+let j = Map() //?
+let k = Map [] //?
+let failwith = 1
+let l = failwith //?
+let string = "a"
+let m = string.Length //?
+let n : string = string //?
+type string = int
+let o : string = 1 //?
+### core_mod_vs_type
+module M
+let a = Set.empty //?
+let b = Set.Create //?
+let c = Array.length [||] //?
+let d = Array.Sort([| 1 |]) //?
+open System
+let e = Array.length [||] //?
+let f = Array.Sort([| 1 |]) //?
+let g = String.concat "" [] //?
+let h = String.Concat("a", "b") //?
+let i = List.Empty //?
+let j = Option.None //?
+let k = Result.Ok 1 //?
+let l = Lazy<int>.Create(fun () -> 1) //?
+let m = Lazy.Create //?
+let n = lazy 1 //?
+let o = Async.Start //?
+let p = async.Zero () //?
+let q = Event<int>() //?
+let r = Event.map //?
+let s = Seq.map //?
+let t = Printf.sprintf "a" //?
+### core_attr_lib
+module M
+open System
+[<Obsolete; CompiledName("x")>] //?
+let a = 1
+[<ObsoleteAttribute>] //?
+let b = 1
+type Obs = ObsoleteAttribute
+[<Obs>] //?
+let c = 1
+type FooAttribute() = inherit Attribute()
+type Foo() = class end
+[<Foo>] //?
+let d = 1
+module N =
+    type Bar() = inherit Attribute()
+    [<Bar>] //?
+    let e = 1
+[<N.Bar>] //?
+let f = 1
+[<System.Diagnostics.Conditional("X")>] //?
+let g () = ()
+[<global.System.Obsolete>] //?
+let h = 1
+[<return: Foo>] //?
+let i () = 1
+let k ([<Foo>] x) = x //?
+let l<[<Foo>] 'T> () = 1 //?
+### rqa_open
+module N
+[<RequireQualifiedAccess>]
+module A =
+    let x = 1
+let x = "a"
+open A //?
+let b = x //?
+### rqa_open2
+module N
+module B =
+    [<RequireQualifiedAccess>]
+    module A =
+        let x = 1
+        [<AutoOpen>]
+        module C =
+            let y = 1
+let y = "a"
+open B
+let b = A.y //?
+let c = y //?
+let d = A.C.y //?

@@ -1,0 +1,173 @@
+### abstract_class_slot
+module M
+module A =
+    let Shape = 1
+open A
+[<AbstractClass>]
+type Shape =
+    abstract Area: float
+let a = Shape //?
+### abstract_class_slot2
+module M
+let Shape (x: int) = x
+module B =
+    [<AbstractClass>]
+    type Shape =
+        abstract Area: float
+open B
+let a = Shape 1 //?
+### sealed_slot
+module M
+let Shape (x: int) = x
+module B =
+    [<Sealed>]
+    type Shape =
+        interface System.IDisposable with
+            member _.Dispose() = ()
+open B
+let a = Shape 1 //?
+### iface_inherit_slot
+module M
+let IFoo (x: int) = x
+module B =
+    type IA = abstract A: int
+    type IFoo =
+        inherit IA
+open B
+let a = IFoo 1 //?
+### iface_static_slot
+module M
+let IFoo (x: int) = x
+module B =
+    type IFoo =
+        abstract A: int
+        static member Make() = 1
+open B
+let a = IFoo 1 //?
+### objexpr_as
+module M
+let b = 1
+type B(x: int) =
+    abstract G: int -> int
+    default _.G y = y
+let f () =
+    { new B(1) as b with //?
+        override this.G x = b.G x } //?
+### iface_static_member_env
+module M
+let q = 1
+type I<'T when 'T :> I<'T>> =
+    static abstract F: int -> int
+type T(q: string) =
+    let z = q //?
+    interface I<T> with
+        static member F x = x + q //?
+### exn_static
+module M
+exception Foo of string
+    with
+        static member Create() = Foo "a" //?
+        member x.Up = x.Data0 //?
+let a = Foo.Create() //?
+let f (x: exn) = match x with :? Foo -> 1 | _ -> 2 //?
+let g (x: exn) = match x with :? FooException as e -> 1 | _ -> 2 //?
+let h = Foo.Data0 //?
+### accessor_methods
+module M
+let a = System.Console.get_Out() //?
+let b = System.String.get_Length "a" //?
+type T() = static member P = 1
+let c = T.get_P() //?
+type U() = static member val Q = 1 with get, set
+let d = U.get_Q() //?
+U.set_Q 3 //?
+let e = System.DateTime.op_Addition(System.DateTime.Now, System.TimeSpan.Zero) //?
+let f = System.Decimal.op_Implicit 1 //?
+### getter_shadow
+module M
+let get_P () = 1
+type T() =
+    static member P = "a"
+    static member get_R() = 1
+open type T
+let a = get_P () //?
+let b = P //?
+let c = get_R() //?
+### tuple_private
+module A
+module N =
+    let (private a, b) = 1, 2
+let a = "s"
+open N
+let c = a //?
+let d = b //?
+### letrec_paren
+module M
+let f = "a"
+let rec (f: int -> int) = fun x -> if x = 0 then 0 else f (x - 1) //?
+let g = f 1 //?
+### letrec_local_typed
+module M
+let f = "a"
+let h () =
+    let rec f: int -> int = fun x -> if x = 0 then 0 else f (x - 1) //?
+    f 3 //?
+### attr_generic
+module M
+type FooAttribute<'T>() = inherit System.Attribute()
+type FooAttribute() = inherit System.Attribute()
+type Foo<'T>() = class end
+[<Foo<int>>] //?
+let a = 1
+[<Foo>] //?
+let b = 1
+### enum_vals
+module M
+[<Literal>]
+let L = 4
+type E =
+    | A = 1
+    | B = L //?
+    | C = (L + 1) //?
+let x = E.C //?
+### inherit_self_case
+module M
+type Base(x: int) = class end
+let v = 1
+type D(v: int) as this =
+    inherit Base(v) //?
+    let v = v + 1 //?
+    let q = this.V //?
+    do printfn "%d" v //?
+    member _.V = v //?
+### class_val_ctor
+module M
+let x = "a"
+type T =
+    val x: int
+    val y: string
+    new(x, y) = { x = x; y = y } //?
+    new(x) = { x = x; y = "a" } then printfn "%d" x //?
+    new() = { x = 1; y = x } //?
+    member this.Z = this.x + x.Length //?
+### iface_getset
+module M
+let v = "a"
+type I =
+    abstract P: int with get, set
+    abstract Item: int -> int with get
+type T() =
+    let mutable v = 1
+    interface I with
+        member _.P with get() = v and set v = printfn "%d" v //?
+        member _.Item with get i = v + i //?
+    [<CLIEvent>]
+    member _.E = (new Event<int>()).Publish //?
+### srtp
+module M
+type T() = static member Parse(s: string) = 1
+let inline parse< ^a when ^a: (static member Parse: string -> int)> (s: string) = (^a: (static member Parse: string -> int) s) //?
+let a = parse<T> "a" //?
+let inline p2<'a when 'a: (static member Parse: string -> int)> (s: string) = 'a.Parse s //?
+let inline len (x: ^a) = (^a: (member Length: int) x) //?
+let b = len "a" //?

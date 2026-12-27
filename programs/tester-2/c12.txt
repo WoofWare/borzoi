@@ -1,0 +1,141 @@
+### equals_override
+module M
+type T(x: int) =
+    member _.X = x
+    override _.Equals(o) = match o with :? T as t -> t.X = x | _ -> false
+    override _.GetHashCode() = x
+let a = T.Equals(T(1), T(2)) //?
+[<CustomEquality; NoComparison>]
+type R =
+    { X: int }
+    override this.Equals(o) = match o with :? R as r -> r.X = this.X | _ -> false
+    override this.GetHashCode() = this.X
+let b = R.Equals({ X = 1 }, { X = 2 }) //?
+### lib_inherited_overload
+module M
+open System
+open System.Security.Cryptography
+let a = Uri.Equals(null, null) //?
+let b = String.Equals(1, 2) //?
+let c = SHA256.Create() //?
+let d = HMACSHA256.Create("x") //?
+let e = Version.Equals(1, 2) //?
+let f = Decimal.Equals(box 1, box 2) //?
+let g = ArgumentNullException.ThrowIfNullOrEmpty("a", "b") //?
+let h = Threading.Tasks.Task<int>.Equals(1, 2) //?
+let i = Aes.Create("x") //?
+let j = Exception.ReferenceEquals(1, 2) //?
+let k = Net.Http.HttpMethod.Equals(null, null) //?
+let l = Text.Encoding.Equals(null, null) //?
+let m = Guid.Equals(1, 2) //?
+### iface_inherit_static
+module M
+[<Interface>]
+type I1 =
+    abstract A: int
+    static member Z = 1
+[<Interface>]
+type I2 =
+    inherit I1
+    abstract B: int
+type C() =
+    interface I2 with
+        member _.A = 1
+        member _.B = 1
+let a = I2.Z //?
+let b = I1.Z //?
+let c = C.Z //?
+### iface_inherit_static_open
+module M
+let Z = "a"
+[<Interface>]
+type I1 =
+    abstract A: int
+    static member Z = 1
+[<Interface>]
+type I2 =
+    inherit I1
+    static member Q = 2
+open type I2
+let a = Z //?
+let b = Q //?
+### opentype_inherit_overload
+module M
+type B() =
+    static member F(x: int) = 1
+    static member G = 1
+type D() =
+    inherit B()
+    static member F(x: string) = 2
+open type D
+let a = F "a" //?
+let b = F 1 //?
+### ext_private_and_public
+module M
+type T() =
+    static member private F = 1
+module X =
+    type T with
+        static member F = "a"
+open X
+let a = T.F //?
+### generic_static_overload
+module M
+type B<'T>() =
+    static member Mk(x: 'T) = 1
+type D() =
+    inherit B<int>()
+    static member Mk(x: string) = 2
+let a = D.Mk 1 //?
+let b = D.Mk "a" //?
+### ctor_named_prop_scopes
+module M
+let P = 1
+type T() =
+    member val P = 0 with get, set
+    static member Make() = T(P = P) //?
+    member this.With = T(P = this.P) //?
+let a = T(P = (let P = 2 in P)) //?
+### indexer_static
+module M
+let i = 1
+type T() =
+    static member Item with get (k: int) = k + i //?
+let a = T.Item(i) //?
+let b = T.Item i //?
+### seq_expr_type_test
+module M
+type A() = class end
+type B() = inherit A()
+let f (x: obj) =
+    match x with
+    | :? A as a when (a :? B) -> 1 //?
+    | :? (int list) as l -> l.Length //?
+    | :? System.Collections.IEnumerable -> 2 //?
+    | _ -> 3
+let g (x: A) = x :?> B, (x :> obj) //?
+### lambda_shadow_field
+module M
+type R = { f: int; g: int }
+let f = 1
+let a = { f = f; g = f } //?
+let b = [ a ] |> List.map (fun f -> f.f) //?
+let c = [ a ] |> List.map _.f //?
+let d = { a with f = a.g } //?
+let e { f = x; g = f } = x + f //?
+### union_field_access
+module M
+type U = A of x: int * y: int | B of int * z: string
+let x = 5
+let a = A(y = x, x = x) //?
+let b = B(x, z = "a") //?
+let f u = match u with A(y = x) -> x | B(Item1 = i; z = z) -> z.Length + i //?
+### custom_op_name_clash
+module M
+let select x = x
+let where = 1
+let count = 2
+let a = select where + count //?
+let b = [ for i in 1 .. count do select i ] //?
+let c = seq { yield where } //?
+let d = async { return count } //?

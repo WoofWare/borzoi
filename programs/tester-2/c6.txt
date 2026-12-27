@@ -1,0 +1,209 @@
+### get_set_own
+module M
+let x = 1
+type T() =
+    let mutable v = 0
+    member this.A
+        with get () = v //?
+        and set (x: int) = v <- x //?
+    member this.B
+        with set (v: int) = x + v |> ignore //?
+    static member C with get () = x //?
+    abstract D: int
+    default _.D = x //?
+    override _.ToString() = string x //?
+let t = T()
+let a = t.get_A() //?
+### class_let_types
+module M
+type U = K of int
+let q = 1
+type T(U: int, K: int) =
+    let (|Q|) q = q + U //?
+    let rec f x = if x = 0 then g x else f (x - 1) //?
+    and g (Q x) = x + K //?
+    let K = 5 //?
+    static let q = "z"
+    member val F = f q.Length + K with get, set //?
+    member _.H (q: int) = f q //?
+    new() = T(1, q.Length) //?
+### two_ctor_scopes
+module M
+let arg = "a"
+type T(arg: int) =
+    static let s = arg //?
+    let t = arg //?
+    static member val P = arg + s //?
+    member val Q = arg + t //?
+    static member R(?arg: int) = arg //?
+### base_call
+module M
+type A() =
+    abstract F: int -> int
+    default _.F x = x
+let base' = 1
+type B(x: int) =
+    inherit A()
+    let y = base.F x //?
+    override this.F x = base.F(x + base' + y) //?
+### type_named_args
+module M
+type P(a: int) =
+    member val Name = "" with get, set
+    member val Next : P option = None with get, set
+let Name = "n"
+let a = 1
+let p = P(a, Name = Name, Next = Some(P(a = a, Name = "z"))) //?
+let q = P(a = 1, Name = if Name = "a" then Name else "") //?
+### match_named_lit
+module M
+open System
+[<Literal>]
+let Red = ConsoleColor.Red
+let f c = match c with Red -> 1 | ConsoleColor.Blue -> 2 | _ -> 3 //?
+module C =
+    [<Literal>]
+    let Max = 5
+    let Min = 1
+type C = | Zed
+let g x = match x with C.Max -> 1 | _ -> 2 //?
+let h x = match x with C.Zed -> 1 //?
+let i = C.Min //?
+### enum_module_clash
+module M
+type E = A = 1 | B = 2
+module E =
+    let A = 5
+    let parse x = x
+    [<Literal>]
+    let C = 3
+let a = E.A //?
+let b = E.B //?
+let f x = match x with E.A -> 1 | _ -> 2 //?
+let g x = match x with E.C -> 1 | _ -> 2 //?
+### union_module_clash
+module M
+type S = Circle of int | Square
+module S =
+    let Circle = "a"
+    let area = 1
+    module Square =
+        let side = 1
+let a = S.Circle //?
+let f x = match x with S.Circle r -> r | S.Square -> 0 //?
+let b = S.Square.side //?
+### case_vs_module
+module M
+module Shapes =
+    type S = Circle of int | Square
+    module Square =
+        let side = 1
+let a = Shapes.Square.side //?
+let c = Shapes.S.Square //?
+open Shapes
+let b = Square.side //?
+### type_vs_module_type
+module N
+module A =
+    type B = { X: int }
+    module B =
+        type C = { Y: int }
+        let zero = { X = 0 } //?
+let f (x: A.B.C) = x.Y //?
+let g = A.B.zero //?
+let h : A.B = g //?
+let i = { A.B.C.Y = 1 } //?
+let j = { A.B.X = 1 } //?
+### type_case_name
+module M
+type Name = Name of string
+type Wrapper = { Name: Name }
+let a = Name "a" //?
+let b = { Name = a } //?
+let f (Name n) = n.Length //?
+let g { Name = Name n } = n //?
+let h = b.Name //?
+let i (x: Name) = let (Name s) = x in s //?
+### shadow_params
+module M
+type Option' = Some' of int
+let None = 5
+let a = None //?
+let f x = match x with None -> 1 | Some _ -> 2 //?
+let g = function | Some x when x > None -> x | _ -> None //?
+let Ok = 1
+let h x = match x with Ok y -> y | Error e -> e //?
+let i : Result<int, int> = Result.Ok 1 //?
+let j = Ok //?
+### list_ops
+module M
+let xs = [ 1 ]
+let f x = match x with [] -> 0 | [ y ] -> y | y :: z :: _ -> y + z //?
+let g = (::) (1, xs) //?
+let h = List.Cons(1, xs) //?
+let i = List.Empty //?
+let j = List<int>.Cons(1, xs) //?
+let k x = match x with List.Cons(a, b) -> a | List.Empty -> 0 //?
+let l = xs @ xs |> List.map ((+) 1) //?
+### printf_formats
+module M
+let x = 1
+let a = sprintf "%d %s" x "a" //?
+let b = $"{x} {x + 1:N0} {(if x = 1 then x else 2)}" //?
+let c = $"""{x,10} {"a"}""" //?
+let d : Printf.StringFormat<int -> string> = "%d" //?
+let e = Printf.StringFormat<int -> string>("%d") //?
+### extern_dll
+module M
+open System.Runtime.InteropServices
+[<Literal>]
+let Lib = "libc"
+[<DllImport(Lib, EntryPoint = "getpid")>] //?
+extern int getpid() //?
+[<DllImport(Lib)>] //?
+extern nativeint memcpy(nativeint dest, nativeint src, unativeint n) //?
+let a = getpid() //?
+### cond_attr_targets
+module M
+open System
+type AAttribute() = inherit Attribute()
+[<A>] //?
+type T([<A>] x: int) = //?
+    [<field: A>] //?
+    let y = x
+    [<A>] member _.Y = y //?
+    [<property: A>] //?
+    member val Z = 1 with get, set
+[<type: A>] //?
+type R = { [<A>] X: int } //?
+[<module: A>] //?
+do ()
+[<assembly: A>] //?
+do ()
+### attr_named_scope
+module M
+open System
+[<AttributeUsage(AttributeTargets.All, AllowMultiple = true)>] //?
+type BAttribute(x: string) =
+    inherit Attribute()
+    member val Name = "" with get, set
+module K =
+    [<Literal>]
+    let Name = "k"
+open K
+[<B(Name, Name = Name)>] //?
+let a = 1
+[<B(x = Name)>] //?
+let b = 1
+[<B(K.Name + "x", Name = K.Name)>] //?
+let c = nameof K.Name //?
+### and_bang_pat
+module M
+type P = P of int
+let y = "a"
+let t = async {
+    let! (P x), y = async { return P 1, y } //?
+    for P z in [ P 1; P x ] do printfn "%d%s" z y //?
+    let f (P a) = a + x //?
+    use! _ = async { return new System.IO.MemoryStream() } //?
+    return f (P x) } //?

@@ -1,0 +1,12 @@
+-- a.fs
+module A
+type U = | Aa of int | Bb of int
+let f q = match q with | Aa x | Bb x -> x //?
+let (|Within|_|) (limit : int) (x : int) = if x < limit then Some () else None
+let (|Bigger|_|) (limit : int) (x : int) = if x > limit then Some x else None
+let (|Whole|) (d : int) (x : int) = x + d
+let g (limit : int) (x : int) = match x with | Within limit -> limit | _ -> 0 //?
+let h (limit : int) (x : int) = match x with | Bigger limit y -> y | _ -> limit //?
+let i (d : int) (x : int) = match x with | Whole d z -> z + d //?
+let j (x : int) = let (Whole 1 z) = x in z //?
+let k q = function | Some x | Choice1Of2 x -> x //?

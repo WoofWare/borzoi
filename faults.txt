@@ -1,0 +1,157 @@
+import: in the order of the command line                       |      0      0    1878  |      0      0       0
+tree: no intrinsic types of FSharp.Core                        |      0      0       0  |      0      0       0
+container: no cases                                            |    953    953   44675  |    245    238    1782
+container: a generic [<AutoOpen>] type's statics               |      0      0       0  |      0      0       0
+container: no statics of [<AutoOpen>] types                    |      0      0       0  |      7      7      21
+merge: a file's namespaces of one path stay apart              |      0      0       0  |      0      0     264
+mark: passed                                                   |      0      0       0  |     21      0      14
+parts: the newest library's only                               |   1655   1564   26353  |      9      9      46
+parts: oldest library first                                    |   1737   1646   27510  |      1      1      10
+val_in: finds none                                             |   2574   2874       0  |    127    114       0
+val_in: the last of a name                                     |      0      0       0  |      0      0       0
+active_in: finds none                                          |      0      0       0  |     17     12       0
+active_in: the first                                           |      0      0       0  |      1      1       0
+exn_in: finds none                                             |      0      0       0  |     28     26       0
+case_in: finds none                                            |      0      0       0  |    125    117       0
+case_in: the last union with the case                          |      0      0       0  |      4      4       0
+types_in: finds none                                           |    429    407       0  |    257    251      56
+types_in: oldest first                                         |      0      0       0  |      2      2       0
+type_in: exact arity only                                      |      0      0       0  |      1      1       0
+type_in: any of the name                                       |      0      0       0  |      2      2       0
+sub_in: finds none                                             |   9847   9701  100159  |    156    155     775
+contents: [<AutoOpen>] modules in reverse                      |      0      0       0  |      1      1       1
+contents: [<AutoOpen>] modules before the rest                 |      0      0       0  |     16     15     143
+contents: opens a private [<AutoOpen>] module                  |      0      0       0  |      0      0       0
+contents: no [<AutoOpen>] modules                              |   2741   2741   36990  |    167    161    1407
+contents: private things too                                   |     92     92   53878  |     35     66     560
+contents: no modules                                           |   2517   2805   16044  |    175    164    1621
+contents: no types                                             |  10110   9982  159628  |    431    442    6378
+contents: no labels                                            |      0      0    8399  |      0      0     349
+contents: no extension members                                 |     90     90       0  |     13     11       6
+contents: nothing for patterns                                 |    456    456   24817  |     86     83    1413
+contents: no values                                            |   2771   2771   35452  |    160    163     608
+contents: no exceptions                                        |      0      0     241  |     23     23     179
+contents: exceptions before types                              |      0      0       0  |      3      3      12
+container: values before types                                 |      0      0       0  |     13     14      44
+contents: a pattern's cases before its values                  |      0      0       0  |      0      0       6
+contents: no active patterns                                   |      4      4    1405  |     11      8     182
+contents: no literals                                          |      0      0     192  |     10     10      73
+contents: cases under [<RequireQualifiedAccess>]               |      6      6    1649  |      3     10      38
+add_type: [<RequireQualifiedAccess>] counts inside the type    |      0      0       0  |      4      4      16
+add_type: no cases                                             |    186    186    1092  |    229    229    1896
+add_type: no labels                                            |      0      0     484  |      0      0     631
+add_type: no statics of an [<AutoOpen>] type                   |      0      0       0  |     12     12      51
+add_type: not its name                                         |   3008   3048    1277  |    498    453    6121
+add_type: no exception                                         |      0      0      24  |     55     55     485
+ctor slot: takes no type                                       |      0      0   47841  |    132    154    2183
+ctor slot: takes every type                                    |      7      7   20268  |     91     88    1486
+ctor slot: takes a quoted name                                 |      0      0     341  |      2      2      14
+through: no abbreviation is followed                           |      0      0       0  |      2      2       0
+has_ctor: always                                               |      0      0       0  |     24     62       0
+case_of: finds none                                            |   4429   4467       0  |    157    141       0
+member_of: finds none                                          |   1468   1348       0  |    325    256       0
+member_of: private members too                                 |      0      0       0  |      2      2       0
+member_of: not in bases                                        |      0      0       0  |     23     14       0
+import: no root modules                                        |   2994   2838  101210  |    317    302    4248
+import: root [<AutoOpen>] modules stay shut                    |      0      0       0  |     18     18     177
+import: no root types                                          |      0      0     726  |     39     29     989
+import: `Microsoft` isn't opened                               |      0      0      22  |      9      9      42
+import: no [<assembly: AutoOpen>]                              |   7003   7015  160883  |    433    476    5635
+import: [<assembly: AutoOpen>]s in reverse                     |      0      0       0  |      0      0     106
+scope: never ends                                              |    108    160  170298  |    355   1170   13987
+add_root: a namespace's parts are one whatever comes between   |      0      0      54  |      0      0       0
+add_val: not its name                                          |  12970   9551    1323  |    529    521    3026
+add_val: no active pattern                                     |      0      0       0  |     78     88     260
+add_val: no literal                                            |      0      0       6  |     15     15      86
+add_active_result: does nothing                                |      0      0       0  |      0      0     178
+add_type_name: all of the type                                 |      0      0     299  |      0      0     647
+add_file_root: its exceptions are constructors                 |      0      0       0  |      0      9     105
+add_file_root: no `global` types                               |      0      0     207  |      4      3     462
+add_modules: opened before they are named                      |      0      0       0  |      4      4      72
+add_modules: no names                                          |   7231   7231   50899  |    614    566    9240
+add_file_root: no `global` modules                             |      0      0     209  |     10     10    2210
+add_modules: [<AutoOpen>] ones stay shut                       |      0      0      48  |    122    115    1308
+add_abbreviation: does nothing                                 |      0      0       0  |      7      7      27
+add_abbreviation: oldest first                                 |      0      0       0  |      0      0       3
+add_file_root: does nothing                                    |   7116   7116   50870  |    409    378    8124
+add_file_root: types before modules                            |      0      0       0  |      1      1       4
+add_file_root: no types                                        |      0      0       0  |     55     50     838
+open_type: does nothing                                        |      0      0       0  |     46     43     129
+open_type: statics before cases                                |      0      0       0  |      0      0       0
+open_type: no nested types                                     |      0      0       0  |      4      4      21
+open_type: no cases                                            |      0      0       0  |      1      1       6
+open_type: no labels                                           |      0      0       0  |      0      0       3
+open_type: no statics                                          |      0      0       0  |     34     34      89
+add_extension: does nothing                                    |      2      2       0  |      4      2       0
+open: `global` too                                             |      0      0   89360  |      1     19    4184
+log: an `open` is older than what is declared                  |    120    120     142  |    209    212    1700
+by_arity: keeps duplicates                                     |      0      0       0  |      0      0       0
+by_arity: unsorted                                             |      0      1       0  |     20     22       0
+modules: none before a dot                                     |   3014   3295       0  |    572    522      56
+modules: the newest only                                       |    431    433       0  |    148    153      42
+in_type: any member in a pattern                               |      0      0       0  |     10     31       0
+in_type: no extension members                                  |     92     92       0  |     19      8       0
+in_type: no nested types                                       |      0      0       0  |      8      8       0
+in_type: the classes of a union's cases                        |      0      0       0  |      0      0       0
+expr_in: a private union's cases                               |      0      0       0  |     15     15       0
+expr_in: [<RequireQualifiedAccess>] cases first                |      0      0       0  |      3      3       0
+expr_in: nested modules before types                           |      1      0       0  |      0      0       0
+expr_in: never a [<RequireQualifiedAccess>] case               |      0      0       0  |      9      9       0
+of_arity: written type arguments are ignored                   |      0      0       0  |      3      3       0
+expr: `global` is dropped                                      |      0      0       0  |      4     35       0
+expr: a value isn't first before a dot                         |      2      2       0  |     53     57       0
+expr: not again with what is private                           |      0      0       0  |     32     32       0
+expr: types before modules                                     |     11     54       0  |     46     46       0
+expr: the head is no item                                      |      0      0       0  |    122    122       0
+bare: the newest type of the slot only                         |      0      0       0  |      6      6       0
+bare: written type arguments are ignored                       |      0      0       0  |     11     11       0
+bare: no search for constructors                               |      0      0       0  |      4      4       0
+bare: no search for types                                      |      0      0       0  |     27     27       0
+pattern_in: values before cases                                |      0      0       0  |      4      4       0
+pattern_in: active patterns before cases                       |      0      0       0  |      4      4       0
+pattern_in: no types                                           |    111    111       0  |      8      3       0
+pattern: `global` is dropped                                   |      0      0       0  |      1      9       0
+pattern: a bare name is always new                             |    605    605       2  |    279    286      25
+pattern: not again with what is private                        |      0      0       0  |     12      4       0
+pattern: modules before types                                  |      0      0       0  |     26     12       0
+type_named: the newest, whatever its arity                     |     28     28      80  |     15     13       0
+type_named: exact arity only                                   |      0      0       0  |     62     62       0
+types_in: nothing nested in a type                             |      0      0       0  |      1      1       0
+type: `global` is dropped                                      |      0      0       0  |      1      3       0
+type: not in a type of the environment                         |      0      0       0  |      3      3       0
+type: not again with what is private                           |      0      0       0  |     15     15       0
+type: unsorted                                                 |      0      0       0  |      1      1       0
+modules_at: the newest only                                    |   6640   6628   92443  |    100     96    1164
+modules_at: private ones too                                   |      0      0       0  |      1      1       0
+label: types before modules                                    |      0      0       0  |      1      1       0
+label_in: no record of the module                              |      0      0       0  |     16     16       0
+private: ignored                                               |      0      0      11  |     47     66     202
+file: every prefix of its namespace is opened                  |      0      0     611  |     25     68     672
+file: its own namespace isn't opened                           |   6707   6707   49001  |    157    151    2115
+file: a signature joins at once                                |      1      1      92  |     12     37    1236
+file: the implementation, not the signature                    |    515    515    3369  |     70     83    1407
+open: does nothing                                             |   9305   9145  149838  |    523    486    5807
+open: the parts in reverse                                     |      0      0    1061  |      6      6     233
+rec group: modules not before its `open`s                      |      0      0       0  |      1      1      11
+rec group: modules not again after its types                   |      0      0       0  |      1      1      13
+rec group: values as declared                                  |      0      0       0  |      1      1       6
+attribute: the name as written first                           |      0      0       0  |      3      3       0
+attribute: only with `Attribute`                               |      0      0       0  |      6      6       0
+type W = X: never a case                                       |      0      0       0  |     17     89     139
+type body: its own type isn't added again                      |      0      0       0  |      5      5      18
+type body: statics see the instance's names                    |      0      0       0  |     15     16      44
+or-pattern: the second side binds                              |      0      0       0  |      4      4       0
+active pattern: no argument is a parameter                     |      0      0       0  |     11     35      11
+let: `rec` is taken the other way                              |    209    209     186  |     10     12     922
+computation: no custom operations                              |      0      0       0  |      1      0       0
+named argument: read as a value                                |     29      0       0  |     17      0       0
+nameof: its argument is an expression                          |      0      0       0  |      4      4       0
+148 faults; uncaught by any: 7
+tree: no intrinsic types of FSharp.Core
+container: a generic [<AutoOpen>] type's statics
+val_in: the last of a name
+contents: opens a private [<AutoOpen>] module
+open_type: statics before cases
+by_arity: keeps duplicates
+in_type: the classes of a union's cases
+only by lost answers or tables: ['import: in the order of the command line', "merge: a file's namespaces of one path stay apart", 'contents: no labels', "contents: a pattern's cases before its values", 'add_type: no labels', 'import: [<assembly: AutoOpen>]s in reverse', "add_root: a namespace's parts are one whatever comes between", 'add_active_result: does nothing', 'add_type_name: all of the type', 'add_file_root: its exceptions are constructors', 'add_abbreviation: oldest first', 'open_type: no labels']

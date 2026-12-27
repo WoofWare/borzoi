@@ -1,0 +1,208 @@
+### lib2_a
+refs: /tmp/claude-0/s/015918656664/scratchpad/adv2/programs/lib2/bin/Release/net10.0/lib2.dll
+-- a.fs
+module M
+module Before =
+    let Table (x: int) = x
+    let Hidden (x: int) = x
+    let Klass (x: int) = x
+    let Pair (x: int) = x
+    let Abs (x: int) = x
+    let NestedList = 1
+    let PI = "a"
+    let OwnS = "a"
+open Before
+open Lib2
+open Lib2.S
+let a = Table 1 //?
+let b = Hidden 1 //?
+let d = Pair 1 //?
+let g = PI //?
+let h = OwnS //?
+let i = visible //?
+let j = Klass.K //?
+let k = Table.Create() //?
+let l = System.Int32.Twice //?
+### lib2_b
+refs: /tmp/claude-0/s/015918656664/scratchpad/adv2/programs/lib2/bin/Release/net10.0/lib2.dll
+-- a.fs
+module M
+open Lib2
+let a = NestedList.Enumerator() //?
+let b (x: NestedList.Enumerator) = 1 //?
+let c = Ev.add_E(fun _ _ -> ()) //?
+let d = Ev.get_P() //?
+let e = Ev.E //?
+let f = Ev.P //?
+let g = Exn1.Make() //?
+let h = try 1 with Exn1(code = c) -> c | Exn1 d -> d //?
+let i = Rqa.v //?
+let j = Rqa.RA //?
+let k = Rqa.U.RB //?
+let l = SCase 1 //?
+let m = Name.value (Name "a") //?
+let n = Name.Empty //?
+let o = Op 1 + Op 2 //?
+let p = Name.Name "a" //?
+let q = Lib2.Name.Name "a" //?
+### lib2_c
+refs: /tmp/claude-0/s/015918656664/scratchpad/adv2/programs/lib2/bin/Release/net10.0/lib2.dll
+-- a.fs
+module M
+open Lib2.Ext
+let a = Lib2.Base.Later //?
+let b = Lib2.Base.BS //?
+let c = Lib2.S.hidden //?
+let d = Lib2.S.HA //?
+open type Lib2.Ev
+let e = P, E //?
+let f = get_P() //?
+### into_scope
+module M
+let x = "outer"
+let a = query { for x in [ 1; 2 ] do //?
+                groupBy (x % 2) into g //?
+                select (g.Key, x) } //?
+### select_scope
+module M
+let x = 1
+let a = query { for x in [ "a"; "b" ] do //?
+                select x.Length //?
+                skipWhile (x = 1) } //?
+### join_scope
+module M
+let y = "outer"
+let a = query { for x in [ 1; 2 ] do //?
+                join y in [ 1; 2 ] on (x = y) //?
+                where (x > 1) //?
+                select (x, y) } //?
+### label_abbrev
+module N
+module A =
+    type R = { X: int }
+    type S = { X: string }
+type AR = A.R
+type G<'a> = { V: 'a }
+type GI = G<int>
+let a = { AR.X = 1 } //?
+let b = { G.V = 1 } //?
+let c = { GI.V = 1 } //?
+let f x = match x with { AR.X = y } -> y //?
+open type A.R
+let d = { X = "s" } //?
+### iface_old_inherit
+module M
+let I2 (x: int) = x
+module B =
+    type I1 = abstract A: int
+    type I2 =
+        abstract B: int
+        interface I1
+open B
+let a = I2 1 //?
+### val_only_class
+module M
+let V (x: int) = x
+module B =
+    type V =
+        val x: int
+        static member Z = 1
+open B
+let a = V.Z //?
+### rec_own_case
+module rec M
+let A = 1
+type U =
+    | A
+    | B
+    member _.F = A //?
+type W() =
+    member _.G = A //?
+let z = A //?
+### intrinsic_ext_case
+module M
+type U =
+    | A
+    | B
+let A = "a"
+let x = A //?
+type U with
+    member _.F = A //?
+    static member G = A.Length //?
+let y = A //?
+### extrinsic_ext_case
+module M
+module Q =
+    [<RequireQualifiedAccess>]
+    type U =
+        | A
+        | B
+let A = "a"
+type Q.U with
+    member _.F = A //?
+    static member G = Q.U.A //?
+let y = Q.U.G //?
+### entry
+-- a.fs
+module A
+let x = 1
+-- Program.fs
+open A
+let y = x //?
+module Inner =
+    let z = y //?
+[<EntryPoint>] //?
+let main argv = argv.Length + Inner.z //?
+### global_ns
+-- a.fs
+namespace global
+type G() = static member X = 1
+module GM =
+    let v = 1
+[<AutoOpen>]
+module GA =
+    let w = 1
+-- b.fs
+namespace N
+module B =
+    let a = G.X //?
+    let b = GM.v //?
+    let c = w //?
+    let d = global.G.X //?
+    let e = global.GM.v //?
+    let f (x: global.G) = 1 //?
+### modsuffix
+module M
+[<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>] //?
+module Foo =
+    let x = 1
+type Foo = { Y: int }
+module FooModule =
+    let x = "a"
+let a = Foo.x //?
+let b = FooModule.x //?
+let c = { Foo.Y = 1 } //?
+### scoping_misc
+module M
+let x = "a"
+let f () = let a = 1 in fun b -> a + b //?
+let g () = if true then (let x = 1 in x) else x.Length //?
+let h = [ let x = 1 in yield x; yield x.Length ] //?
+let i () =
+    let x = x.Length //?
+    let x = x + 1 //?
+    fun x -> x + 1 //?
+let j = (fun x -> x + 1) x.Length //?
+let k = try (let x = 1 in x) with x -> x.Message.Length //?
+let l = (let x, y = 1, 2 in x + y) + x.Length //?
+let m = begin let x = 2 in x end //?
+### deep_nested_types
+module M
+open System
+let a : System.Collections.Generic.Dictionary<string, int>.Enumerator = Unchecked.defaultof<_> //?
+let b = Unchecked.defaultof<Environment.SpecialFolderOption> //?
+let c = Environment.SpecialFolderOption.Create //?
+type T = Environment.SpecialFolder
+let d = T.Desktop //?
+let e : (int * string) list option = None //?
+let f : Map<string, Set<int>> = Map.empty //?

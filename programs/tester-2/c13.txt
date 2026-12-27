@@ -1,0 +1,167 @@
+### objexpr_bindings
+module M
+let x = "a"
+let a = { new System.IComparable with x.CompareTo(y) = x.GetHashCode() + y.GetHashCode() } //?
+let b = { new System.Collections.Generic.IComparer<int> with member _.Compare(a, b) = a - b + x.Length } //?
+### objexpr_fmt
+module M
+type I = abstract F: int -> int
+type J = inherit I
+let F = 1
+let f F =
+    { new J //?
+      interface I with //?
+        member _.F(F) = F } //?
+let g F = { new I with member this.F y = (let F = y in F) + F } //?
+### dotlambda_args
+module M
+let x = 1
+let a = [ "abc" ] |> List.map _.Substring(x).Length //?
+let b = [ "abc" ] |> List.map (_.Substring(x, x + 1)) //?
+let c = [ [| 1 |] ] |> List.map _.[x] //?
+let d = [ "a" ] |> List.map (fun x -> x.Substring(startIndex = 0).PadLeft(totalWidth = 3)) //?
+### interp_dollars
+module M
+let x = 1
+let y = 2.0
+let a = $$"""{{x}} {y}""" //?
+let b = $"%d{x} %0.2f{y} {{x}}" //?
+let c = $"{x}{(let x = 2 in x)}{[ for x in 1 .. 2 -> x ]}" //?
+### ns_parent_autoopen
+-- a.fs
+namespace A.B
+[<AutoOpen>]
+module Auto =
+    let v = 1
+type T() = static member X = 1
+module Named =
+    let q = 1
+-- b.fs
+namespace A.B.C
+module Z =
+    let v = "a"
+    let w = v //?
+    let t = A.B.T.X //?
+    let u = B.T.X //?
+module Z2 =
+    let a = Named.q //?
+    let b = v //?
+-- c.fs
+namespace A
+module Z3 =
+    let a = B.Named.q //?
+    let b = B.v //?
+    let c = B.Auto.v //?
+    let d = B.C.Z.w //?
+### two_fragments_one_file
+namespace A
+module M1 =
+    let x = 1
+type T = | P | Q
+namespace B
+open A
+module M2 =
+    let a = M1.x, P //?
+namespace A
+module M3 =
+    let b = M1.x, Q //?
+    let c = B.M2.a //?
+type T2 = { F: T } //?
+namespace A.Sub
+module M4 =
+    let d = A.M1.x, A.M3.b //?
+    let e = { A.T2.F = A.P } //?
+### module_dotted_name
+-- a.fs
+module A.B.C
+let x = 1
+type T = | K
+module D =
+    let y = x //?
+-- b.fs
+module A.B.E
+let a = C.x //?
+let b = C.D.y //?
+let c = A.B.C.K //?
+open C
+let d = K, x //?
+### class_let_pattern
+module M
+type P = { X: int; Y: int }
+let X, Y = "x", "y"
+type T(p: P, (a, b): int * int) =
+    let { X = X; Y = y } = p //?
+    let (c, d) as cd = a, b //?
+    let mutable m = X + y + c //?
+    do m <- m + d //?
+    member _.R = X + fst cd + Y.Length //?
+    member _.S with get () = m and set m2 = m <- m2 //?
+### typar_constraints
+module M
+type IFoo = abstract A: int
+type Foo<'T when 'T :> IFoo and 'T: equality>(x: 'T) = //?
+    member _.B<'U when 'U: (member IFoo: int) and 'U: enum<int>>(u: 'U) = x.A //?
+type Del = delegate of IFoo * int -> unit //?
+let f<'T when 'T: delegate<obj * int, unit>> (x: 'T) = 1 //?
+let g (x: 'T when 'T :> IFoo) (y: #IFoo) = x.A + y.A //?
+### abstract_sig_names
+module M
+let x = 1
+[<AbstractClass>]
+type T(x: string) =
+    abstract F: x: int * y: T -> z: int //?
+    abstract G: int -> int
+    default _.G a = a + x.Length //?
+    abstract H: int with get, set
+    default val H = x.Length with get, set //?
+### stat_val_init
+module M
+let n = 1
+type C(n: string) =
+    static let n = 5
+    static let cache = System.Collections.Generic.Dictionary<int, C>() //?
+    let k = n //?
+    static member Get(i) = match cache.TryGetValue i with | true, v -> v | _ -> C(string n) //?
+    member _.K = k + n //?
+### local_fn_shadow
+module M
+let map = 1
+let f xs =
+    let map f xs = List.map f xs //?
+    let rec filter p = function [] -> [] | x :: xs when p x -> x :: filter p xs | _ :: xs -> filter p xs //?
+    xs |> map (fun map -> map + 1) |> filter (fun x -> x > 1) //?
+let g = map + 1 //?
+### try_scopes
+module M
+exception MyE of code: int * msg: string
+let msg = 1
+let f () =
+    try
+        try raise (MyE(msg = "a", code = msg)) //?
+        with MyE(_, msg) when msg.Length > 0 -> msg.Length //?
+    with
+    | MyE(code = c) as e -> c + e.Message.Length + msg //?
+    | :? System.InvalidOperationException | :? System.ArgumentException as e -> 1 //?
+    | Failure msg -> msg.Length //?
+    | e -> reraise () //?
+### generic_union_paths
+module M
+type Tree<'T> = Leaf | Node of 'T * Tree<'T>
+let a = Tree.Leaf //?
+let b = Tree<int>.Leaf //?
+let c = Tree<int>.Node(1, Leaf) //?
+let f x = match x with Tree.Node(y, Tree.Leaf) -> y | _ -> 0 //?
+type Tree = | Leaf2
+let d = Tree.Leaf2 //?
+let e = Tree.Leaf //?
+### list_module_ext_type
+module M
+open System.Collections.Generic
+module Dictionary =
+    let tryGet (k: 'k) (d: Dictionary<'k, 'v>) = 1 //?
+let a = Dictionary.tryGet 1 (Dictionary<int, int>()) //?
+let b = Dictionary() |> Dictionary.tryGet 1 //?
+module HashSet =
+    let empty<'a> = HashSet<'a>() //?
+let c = HashSet.empty<int> //?
+let d = HashSet<int>.CreateSetComparer() //?

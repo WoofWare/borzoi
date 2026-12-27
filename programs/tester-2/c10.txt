@@ -1,0 +1,223 @@
+### bcl_by_arity
+module M
+open System
+open System.Collections
+open System.Collections.Generic
+open System.Numerics
+open System.Threading.Tasks
+let a = KeyValuePair(1, 2) //?
+let b = Nullable(3) //?
+let c = Nullable.Equals(a, a) //?
+let d = Lazy(fun () -> 1) //?
+let e = Tuple(1, 2) //?
+let f = Vector.Dot(Vector<int>.One, Vector<int>.One) //?
+let g = Vector<int>.Zero //?
+let h = Comparer.Default //?
+let i = EqualityComparer.Default //?
+let j = List() //?
+let k = List [ 1 ] //?
+let l = List.map id [ 1 ] //?
+let m : List<int> = null //?
+let n : Lazy<int> = lazy 1 //?
+let o : Task = Task.CompletedTask //?
+let p : Task<int> = Task.FromResult 1 //?
+let q = String('a', 3) //?
+let r = Action(fun () -> ()) //?
+let s = Action<int>(fun x -> ()) //?
+let t = Action<_, _>(fun x y -> ()) //?
+let u = TaskCompletionSource() //?
+let v = TaskCompletionSource<int>() //?
+let w = ValueTuple(1, 2) //?
+let x = Queue() //?
+let y = Hashtable() //?
+let z (x: IEnumerable) (y: IEnumerable<int>) (z: IComparer) = 1 //?
+### timers1
+module M
+open System.Threading
+open System.Timers
+let a = new Timer(1.0) //?
+let b (t: Timer) = t.Interval //?
+### timers2
+module M
+open System.Timers
+open System.Threading
+let a = new Timer(fun _ -> ()) //?
+let b (t: Timer) = t.Dispose() //?
+### sig_kinds
+-- a.fsi
+module A
+[<Sealed>]
+type T1 =
+    new: unit -> T1
+    member X: int
+[<AbstractClass>]
+type T2 =
+    new: unit -> T2
+    abstract X: int
+[<AbstractClass; Sealed>]
+type T3 =
+    static member F: int -> int
+type T4 =
+    abstract X: int
+[<Sealed>]
+type T5 =
+    interface System.IDisposable
+type T6 = class end
+[<Struct>]
+type T7 = { A: int }
+type T8 = private | C1 | C2
+type T9 = internal { B: int }
+-- a.fs
+module A
+[<Sealed>]
+type T1() =
+    member _.X = 1
+[<AbstractClass>]
+type T2() =
+    abstract X: int
+[<AbstractClass; Sealed>]
+type T3 =
+    static member F(x: int) = x
+type T4 =
+    abstract X: int
+[<Sealed>]
+type T5() =
+    interface System.IDisposable with
+        member _.Dispose() = ()
+type T6 = class end
+[<Struct>]
+type T7 = { A: int }
+type T8 = private | C1 | C2
+type T9 = internal { B: int }
+-- b.fs
+module B
+module Z =
+    let T1, T2, T3, T4, T5, T6, T7 = 1, 1, 1, 1, 1, 1, 1
+    let C1 = 1
+open Z
+open A
+let a1 = T1 //?
+let a2 = T2 //?
+let a3 = T3 //?
+let a4 = T4 //?
+let a5 = T5 //?
+let a6 = T6 //?
+let a7 = T7 //?
+let a8 = C1 //?
+let a9 = T3.F 1 //?
+let a10 = { B = 1 } //?
+### hash_if
+module M
+let x = 1
+#if FOO
+let x = "a"
+#else
+let y = x //?
+#endif
+#if !FOO
+let x = 'c'
+#endif
+let z = x //?
+### paths_deep
+-- a.fs
+namespace Co.Prod
+module A =
+    module B =
+        type U = | C1 of int | C2
+        [<Literal>]
+        let L = 1
+        type E = X = 1
+        type S = static member Q = 1
+        exception Ex of int
+        let (|Ap|_|) x = Some x
+-- b.fs
+namespace Co.Other
+module Z =
+    let a = Co.Prod.A.B.U.C1 1 //?
+    let b = Co.Prod.A.B.C2 //?
+    let f x = match x with Co.Prod.A.B.U.C1 y -> y | Co.Prod.A.B.C2 -> 0 //?
+    let g x = match x with Co.Prod.A.B.L -> 1 | Co.Prod.A.B.Ap z -> z | _ -> 0 //?
+    let h x = match x with Co.Prod.A.B.E.X -> 1 | _ -> 2 //?
+    let i = try 1 with Co.Prod.A.B.Ex n -> n //?
+    let j = Prod.A.B.S.Q + global.Co.Prod.A.B.S.Q //?
+    module P = Co.Prod.A.B
+    let k = P.S.Q, P.C1 1 //?
+    let l x = match x with P.U.C1 y -> y | P.C2 -> P.L //?
+### ext_overload_mix
+module M
+type T() =
+    static member F(x: int) = 1
+module X =
+    type T with
+        static member F(x: string) = 2
+        static member G = 3
+module Y =
+    type T with
+        static member G = "s"
+open X
+let a = T.F "a" //?
+let b = T.F 1 //?
+let c = T.G //?
+open Y
+let d = T.G //?
+let e = (fun () -> T.F "a") () //?
+### ext_generic
+module M
+open System.Collections.Generic
+type List<'T> with
+    static member Make(x: 'T) = List<'T>([ x ]) //?
+type Dictionary<'K, 'V> with
+    static member Emp = 1
+let a = List<int>.Make 1 //?
+let b = Dictionary<int, int>.Emp //?
+let c = List.Make 1 //?
+type Option<'a> with
+    static member OfBool (b: bool) = 1
+let d = Option<int>.OfBool true //?
+let e = Option.map id None //?
+### ext_module_same_name
+module M
+type System.DateTime with
+    static member Foo = 1
+module DateTime =
+    let Foo = "a"
+    let now () = System.DateTime.Now //?
+open System
+let a = DateTime.Foo //?
+let b = DateTime.now () //?
+let c = DateTime.UtcNow //?
+### typar_named
+module M
+type Id<'T> = Id of 'T
+module Id =
+    let value (Id x) = x //?
+    let map f (Id x) = Id(f x) //?
+let a = Id 1 |> Id.map string |> Id.value //?
+let f<'Id> (x: 'Id) (y: Id<'Id>) = x //?
+### struct_union_slot
+module M
+let A = 1
+[<Struct>]
+type V = V of int
+let a = V 1 //?
+let f (V x) = x //?
+module Q =
+    [<Struct>]
+    type W = { X: int }
+let W = "w"
+let b = W //?
+open Q
+let c : W = { X = 1 } //?
+### seq_of_scopes
+module M
+let i = "i"
+let f xs =
+    seq { //?
+        for i in xs do //?
+            let j = i + 1 //?
+            if j > 1 then yield! [ for i in 1 .. j -> i + j ] //?
+        yield i.Length //?
+        while i.Length > 3 do yield 1 //?
+        use i = new System.IO.MemoryStream() //?
+        yield int i.Length } //?
+let g = [| for i, j in [ 1, "a" ] do i; j.Length |] //?

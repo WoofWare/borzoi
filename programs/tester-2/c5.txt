@@ -1,0 +1,265 @@
+### optional_args
+module M
+let opt = 1
+type T() =
+    static member F(a: int, ?opt: int) = defaultArg opt a //?
+    static member G(a: int, [<System.ParamArray>] rest: obj[]) = a + rest.Length //?
+let a = T.F(1, opt = opt) //?
+let b = T.F(1, ?opt = Some opt) //?
+let c = T.F(a = opt) //?
+let d = System.String.Format("{0}", opt) //?
+let e = T.G(1, opt, "a") //?
+### iface_static_inherit
+module M
+type I1 =
+    abstract A: int
+    static member Z = 1
+type I2 =
+    inherit I1
+    abstract B: int
+type C() =
+    interface I2 with
+        member _.A = 1
+        member _.B = 1
+let a = I2.Z //?
+let b = I1.Z //?
+### iface_static_inherit2
+module M
+type I1 =
+    abstract A: int
+    static member Z = 1
+type C() =
+    interface I1 with
+        member _.A = 1
+let c = C.Z //?
+### nested_inherited
+module M
+type L() =
+    inherit System.Collections.Generic.List<int>()
+type L2() =
+    inherit L()
+let b (x: L2.Enumerator) = 1 //?
+let a = L2.Enumerator() //?
+### nested_inherited2
+module M
+type E() =
+    inherit System.Diagnostics.Tracing.EventSource("x") //?
+    static member A = E.EventSourceAttribute() //?
+let a = E.IsSupported //?
+### nested_inherited_open
+module M
+type L() =
+    inherit System.Collections.Generic.List<int>()
+let Enumerator = 1
+open type L
+let a = Enumerator //?
+let f (x: Enumerator) = 1 //?
+### struct_single_case
+module M
+let W = 1
+module A =
+    [<Struct>]
+    type W = X
+open A
+let a = W //?
+let b = X //?
+### rec_intrinsic_ext
+module rec M
+type T() =
+    member _.A = T.B //?
+    static member C = 1
+type T with
+    static member B = T.C //?
+let a = T.B //?
+### rec_intrinsic_ext2
+module rec M
+module A =
+    let f () = T.B //?
+type T() =
+    static member C = 1
+type T with
+    static member B = 2
+### rec_ext_module
+namespace rec N
+module Ext =
+    type System.String with
+        static member Foo = 1
+module Use =
+    open Ext
+    let a = System.String.Foo //?
+module Use2 =
+    let a = System.String.Foo //?
+### rec_ext_module_before
+module rec M
+module Use =
+    open Ext
+    let a = System.String.Foo //?
+module Ext =
+    type System.String with
+        static member Foo = 1
+### rec_members_order
+module rec M
+let v = "a"
+type T(v: int) =
+    let w = v //?
+    member _.X = w + v //?
+    static member Y = v //?
+    interface System.IDisposable with
+        member _.Dispose() = printfn "%d" w //?
+let w = v //?
+### rec_open_type
+module rec M
+open type T
+type T =
+    static member Q = 1
+module N =
+    let a = Q //?
+let b = Q //?
+### rec_open_type_lib
+module rec M
+open type System.Math
+let a = PI //?
+let PI2 = PI //?
+module N =
+    open type System.Environment
+    let b = MachineName, PI //?
+### rec_attr_autoopen
+module rec M
+let x = "a"
+[<AutoOpen>]
+module A =
+    let x = 1
+let y = x //?
+[<AutoOpen>]
+type T = static member z = 1
+let w = z //?
+### rec_literal
+module rec M
+let f x = match x with L -> 1 | _ -> 2 //?
+[<Literal>]
+let L = 1
+[<System.Obsolete(S)>] //?
+let g () = 1
+[<Literal>]
+let S = "a"
+### rec_type_same_name
+module rec M
+open System
+type Version = { V: Action } //?
+type Action = | Go
+let a = Go //?
+let b : Action = Go //?
+let c = Action.Go //?
+### rec_nested_same_name
+module rec M
+module A =
+    module B =
+        let x = 1
+    let y = B.x //?
+module B =
+    let x = "a"
+    let z = A.B.x //?
+let q = B.x //?
+### rec_and_sig
+-- a.fsi
+namespace rec N
+type A =
+    member X: B
+[<Class>]
+type B =
+    member Y: C.D
+module C =
+    type D = { Z: A }
+-- a.fs
+namespace rec N
+[<Sealed>]
+type A(b: B) =
+    member _.X = b
+type B(c: C.D) =
+    member _.Y = c
+module C =
+    type D = { Z: A }
+-- b.fs
+module Q
+open N
+let f (a: A) = a.X.Y.Z //?
+let g : C.D -> A = fun d -> d.Z //?
+### sig_ext_string
+-- a.fsi
+module A
+type System.Int32 with
+    static member Foo: int
+    member Bar: int
+type T = class end
+-- a.fs
+module A
+type System.Int32 with
+    static member Foo = 1
+    member _.Bar = 1
+type T = class end
+-- b.fs
+module B
+let a = System.Int32.Foo //?
+open A
+let b = System.Int32.Foo //?
+let c (x: Int32) = 1 //?
+let d = int.Foo //?
+### sig_ext_opened
+-- a.fsi
+module A
+open System
+type String with
+    static member Foo: int
+-- a.fs
+module A
+open System
+type String with
+    static member Foo = 1
+-- b.fs
+module B
+open A
+let a = System.String.Foo //?
+let b = String.length "a" //?
+### sig_sealed
+-- a.fsi
+namespace N
+[<Sealed>]
+type Table =
+    member Count: int
+    static member Create: unit -> Table
+type U = | Table of int
+-- a.fs
+namespace N
+[<Sealed>]
+type Table() =
+    member _.Count = 1
+    static member Create() = Table()
+type U = | Table of int
+-- b.fs
+namespace N2
+type U2 = | Table of string
+namespace N2.B
+open N2
+open N
+module Q =
+    let a = Table 1 //?
+    let b = N.Table.Create() //?
+### sig_sealed_plain
+-- a.fsi
+module A
+[<Sealed>]
+type Table =
+    member Count: int
+-- a.fs
+module A
+[<Sealed>]
+type Table() =
+    member _.Count = 1
+-- b.fs
+module B
+module Z =
+    let Table (x: int) = x
+open Z
+open A
+let a = Table 1 //?
+let f (t: Table) = t.Count //?

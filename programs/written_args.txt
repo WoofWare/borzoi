@@ -1,0 +1,13 @@
+-- a.fs
+module A
+module M =
+    type X () = class end
+    type X<'a> () = class end
+    type X<'a, 'b> () = class end
+let a = M.X<int> () //?
+let b = M.X<int, int> () //?
+let c = M.X () //?
+open M
+let d = X<int> () //?
+let e = X<int, int> () //?
+let f = X () //?

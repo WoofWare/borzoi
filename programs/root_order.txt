@@ -1,0 +1,11 @@
+-- a.fs
+namespace global
+type Zed () = class end
+[<AutoOpen>]
+module Autos =
+    let Zed = 1
+-- b.fs
+module B
+let a = Zed //?
+let b (q : Zed) = 1 //?
+let c = Autos.Zed //?

@@ -1,0 +1,24 @@
+-- a.fs
+module A
+type U =
+    | Aa
+    | Bb
+    static member Make () = Aa
+type R = { Xx : int } with static member One = { Xx = 1 }
+let Make = 1
+let One = "one"
+module O =
+    open type U
+    open type R
+    let a = Make () //?
+    let b = Aa //?
+    let c = One //?
+    let d (q : R) = q.Xx //?
+    let e = { R.Xx = 1 } //?
+module P =
+    open type System.Math
+    let a = Max (1, 2) //?
+    let b = PI //?
+module Q =
+    open type System.DayOfWeek
+    let a = Monday //?

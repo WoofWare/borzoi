@@ -1,0 +1,20 @@
+-- a.fs
+module A
+open System.Collections.Generic
+type D () =
+    inherit List<int> ()
+type SortedL () =
+    inherit System.Collections.CollectionBase ()
+type Enumerator = | Mine
+module M =
+    open type D
+    let a (q : Enumerator) = 1 //?
+let b = D.Enumerator () //?
+let c (q : D.Enumerator) = 1 //?
+type Ctl () =
+    inherit System.Diagnostics.Tracing.EventSource ()
+let d (q : Ctl.EventData) = 1 //?
+type EventData = | Own
+module N =
+    open type Ctl
+    let e (q : EventData) = 1 //?

@@ -1,0 +1,143 @@
+### lib_a
+refs: /tmp/claude-0/s/015918656664/scratchpad/adv/programs/lib1/bin/Release/net10.0/lib1.dll
+-- a.fs
+module M
+open Lib
+let a = 1.0<mm> //?
+let b = 1.0<alias> //?
+let c = 1.0<mmpermm2> //?
+let d = T.V //?
+let e = T.modV //?
+let f = T.Ext //?
+let g = T.Over 1 //?
+let h = UA 1 //?
+let i = autoV //?
+let j = AS //?
+let k = LL //?
+let l x = match x with LL -> 1 | _ -> 2 //?
+let m x = match x with LT z -> z //?
+let y = 1
+let n x = match x with LP y z -> z | _ -> 1 //?
+let o = Q.QA //?
+let p = QA //?
+let q = AbbrU.UB //?
+let r = Abbr.MaxValue //?
+let s = LibExn 1 //?
+let t = { LX = 1; LY = "a" } //?
+let u = { Rec.LX = 1; Rec.LY = "a" } //?
+### lib_b
+refs: /tmp/claude-0/s/015918656664/scratchpad/adv/programs/lib1/bin/Release/net10.0/lib1.dll
+-- a.fs
+module M
+let a = Lib.Box<int>.BB 1 //?
+let b = Lib.Box.BA //?
+let c = Lib.Derived.S //?
+let d = Lib.Derived.ReferenceEquals(1, 1) //?
+let e = Lib.U.ReferenceEquals(1, 1) //?
+let f = Lib.U.IsUA //?
+let g = Lib.Hidden.pub //?
+let h = Lib.Hidden.i //?
+let i = Lib.Hidden.p //?
+let j = Lib.Hidden.PA //?
+let k = Lib.Hidden.IT() //?
+open Lib
+open Lib.Hidden
+let l = UA //?
+let m = PA //?
+let n = i //?
+let o = Iface.ReferenceEquals(1, 1) //?
+let q = Box<int>.BB 1 //?
+open type T
+let r = V //?
+let s = Ext //?
+let t = Over 1 //?
+### lib_c
+refs: /tmp/claude-0/s/015918656664/scratchpad/adv/programs/lib1/bin/Release/net10.0/lib1.dll
+-- a.fs
+module M
+open type Lib.T
+let r = V //?
+let s = Ext //?
+let ``quoted name`` = 1
+open Lib
+let t = ``quoted name`` //?
+type D() =
+    inherit Derived() //?
+let u = D.S //?
+let v = D.Ext //?
+### tycon_open_order
+module M
+type A = static member X = 1
+module A =
+    let X = "s"
+open type A
+let a = X //?
+open A
+let b = X //?
+### class_let_ap
+module M
+type T(k: int) =
+    let (|Is|_|) x = if x = k then Some x else None //?
+    static let (|Even|Odd|) n = if n % 2 = 0 then Even else Odd //?
+    static member F n = match n with Even -> 1 | Odd -> 2 //?
+    static member G n = match n with Is z -> z | _ -> 2 //?
+    member _.H n = match n with Is z -> z | _ -> k //?
+### objexpr_env
+module M
+let q = 1
+[<AbstractClass>]
+type B(q: string) =
+    abstract G: int -> int
+    member _.Q = q //?
+let f (q: string) =
+    { new B(q) with //?
+        member q.G z = z + q.Q.Length } //?
+### attr_env
+module M
+type XAttribute(s: string) = inherit System.Attribute()
+[<Literal>]
+let L = "a"
+type T(L: int) =
+    [<X(L)>] //?
+    member _.A = L //?
+    [<X(L)>] //?
+    static member B = L //?
+### default_param
+module M
+let v = 1
+type T() =
+    static member F([<System.Runtime.InteropServices.Optional; System.Runtime.InteropServices.DefaultParameterValue(1)>] x: int, y: int) = x + y + v //?
+    member val V = v with get //?
+    member this.Item with get (v: int) = v and set (v: int) (w: int) = ignore (v + w) //?
+### inner_curry_lambda
+module M
+type U = K of int
+let x = "a"
+let f = fun (K x) -> fun x -> x + 1 //?
+let g = fun (K x) (K y) x -> x + y //?
+let h (x: int) (K y) = x + y //?
+let i = List.fold (fun (K acc) acc2 -> K (acc + acc2)) (K 0) [ 1 ] //?
+### member_curry
+module M
+type U = K of int
+let acc = "z"
+type T() =
+    member _.F (K acc) (acc: string) = acc //?
+    member _.G (K acc, acc2) = acc + acc2 //?
+let r (K acc) = fun (acc: string) -> acc.Length //?
+### lambda_curry_as
+module M
+let f = fun ((Some x) as y) x -> x + 1 //?
+let g = fun ((a, b) as x) x2 -> a + b //?
+let h = fun [ x ] x -> x + 1 //?
+let i = fun (x, _) x -> x + 1 //?
+let j = fun { contents = x } x -> x + 1 //?
+### range
+module M
+let i = 1
+let s = "hello"
+let a = s.[i ..] //?
+let b = s[i .. i + 1] //?
+let c = [ i .. 2 .. 5 ] //?
+let d = [ for i in i .. 5 -> i ] //?
+let e = [| while i > 5 do i |] //?

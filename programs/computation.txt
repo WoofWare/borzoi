@@ -1,0 +1,10 @@
+-- a.fs
+module A
+let count = 1
+let xs = [ 1; 2 ]
+let a = query { for x in xs do count } //?
+let b = query { for x in xs do where (x > count) } //?
+let c = query { for x in xs do select x } //?
+let select = 2
+let d = select + count //?
+let e = seq { for x in xs do yield x + count } //?

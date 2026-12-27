@@ -1,0 +1,13 @@
+-- a.fs
+module A
+module M =
+    [<AutoOpen>]
+    type T<'a> =
+        static member Gen = 1
+    [<AutoOpen>]
+    type U =
+        static member Plain = 1
+let Gen = 1
+open M
+let a = Gen //?
+let b = Plain //?

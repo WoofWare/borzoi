@@ -1,0 +1,44 @@
+### attrs
+module M
+open System
+[<Obsolete; CompiledName("x")>] //?
+let a = 1
+[<ObsoleteAttribute>] //?
+let b = 1
+type Obs = ObsoleteAttribute
+[<Obs>] //?
+let c = 1
+type FooAttribute() = inherit Attribute()
+type Foo() = class end
+[<Foo>] //?
+let d = 1
+module N =
+    type Bar() = inherit Attribute()
+    [<Bar>] //?
+    let e = 1
+[<N.Bar>] //?
+let f = 1
+[<global.System.Obsolete>] //?
+let h = 1
+let k ([<Foo>] x) = x //?
+### opentype_iface
+module M
+type I =
+    static member Z = 1
+open type I
+let a = Z //?
+### si3
+module M
+[<Measure>] type kg
+module U = FSharp.Data.UnitSystems.SI.UnitSymbols
+let a = 1.0<kg> //?
+let b = 1.0<U.kg> //?
+let c = 1.0<U.Hz> //?
+let d = 1.0<FSharp.Data.UnitSystems.SI.UnitSymbols.m> //?
+### anon_module_ap_abbrev
+module M
+type Handler = int -> int option
+let y = 3
+let pick (a: int) : Handler = fun v -> Some (a + v)
+let (|H|_|) (a: int) = pick a
+let r = match 1 with H y z -> y + z | _ -> 0 //?

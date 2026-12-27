@@ -1,0 +1,313 @@
+### record_labels5
+module N
+module A =
+    type T = { Z: int }
+    [<AutoOpen>]
+    module I =
+        type S = { X: string }
+type X = { Y: int }
+let a = { A.X = "s" } //?
+### record_labels6
+module N
+module O =
+    type R = { W: int }
+    module A =
+        type S = { X: int }
+module A =
+    type T = { Z: int }
+    [<AutoOpen>]
+    module I =
+        type S = { X: string }
+open O
+let a = { A.X = 1 } //?
+### nested_copy2
+module N
+type In = { P: int; Q: int }
+type Mid = { In: In }
+type Out = { Mid: Mid; O: int }
+let f (o: Out) = { o with Mid.In.P = 1 } //?
+let g (o: Out) = { o with Out.Mid.In.P = 1 } //?
+let h (o: Out) = { o with N.Out.Mid.In.P = 1; O = 1 } //?
+module Mid =
+    type Z = { In: string }
+let i (o: Out) = { o with Mid.In.P = 1 } //?
+let j (o: {| In: In |}) = {| o with In = 1 |} //?
+### fsi_hide
+-- a.fsi
+module A
+val x: int
+type T
+type U = | P | Q
+module N =
+    val z: int
+-- a.fs
+module A
+let y = 1
+let x = y //?
+type T = { S: int }
+type U = | P | Q
+module N =
+    let w = 1
+    let z = w //?
+let q = P //?
+-- b.fs
+module B
+let a = A.x //?
+let b = A.y //?
+let c = A.T() //?
+let e = A.N.w //?
+let f = A.N.z //?
+let y = "s"
+open A
+let g = y //?
+let h = P //?
+let i = { S = 1 } //?
+let j = { A.S = 1 } //?
+let k = { A.T.S = 1 } //?
+### ext2
+module M
+type T() =
+    static member P = 1
+type T with
+    static member Q = T.P //?
+    static member private R = 5
+let a = T.Q //?
+let b = T.R //?
+### ext_abbrev
+module M
+type T() = class end
+type S = T
+module X =
+    type T with
+        static member Z = 1
+open X
+let c = S.Z //?
+let d = T.Z //?
+### ce1
+module M
+let x = 1
+let a = async { //?
+    let! x = async.Return "a" //?
+    and! y = async.Return x //?
+    return x } //?
+### ce2
+module M
+open System.Threading.Tasks
+let x = "a"
+let y = task { return 1 }
+let a =
+    task {
+        let! x = y //?
+        let z = x + 1 //?
+        use s = new System.IO.MemoryStream() //?
+        match! y with //?
+        | x when x > z -> return x //?
+        | _ -> return z //?
+    }
+let b = seq { for x in 1 .. 3 do yield x + 1 } //?
+let c = [ for x in 1 .. 3 do if x > 1 then x ] //?
+let d = seq { let x = 1 in yield x; yield! [ x ] } //?
+let e = async { try return x with e -> return e.Message } //?
+### ce_custom
+module M
+type B() =
+    member _.Yield(x) = [ x ]
+    member _.For(xs: 'a list, f: 'a -> 'b list) = List.collect f xs
+    [<CustomOperation("pick", MaintainsVariableSpace = true)>]
+    member _.Pick(xs: 'a list, [<ProjectionParameter>] f: 'a -> bool) = List.filter f xs
+let b = B()
+let pick = 5
+let q = 3
+let r = b { //?
+    for x in [ 1; 2 ] do //?
+    pick (x > q) //?
+    }
+### ce_builder_shadow
+module M
+let seq = 1
+let a = seq + 1 //?
+let list = 5
+let b = [ list ] //?
+let f (list: int list) = list.Length //?
+### for_loops
+module M
+let i = "a"
+let f () =
+    for i = 0 to 3 do printfn "%d" i //?
+    for i in [ i ] do printfn "%s" i //?
+    for (i, j) in [ 1, i ] do printfn "%d%s" i j //?
+    i //?
+### or_pats
+module M
+let x = "a"
+type U = A of int | B of int * int | C
+let f u = match u with A x | B(x, _) -> x | C -> x.Length //?
+let g u = match u with A x & y -> x | _ -> 0 //?
+let h u = match u with A 1 as x -> x | x -> x //?
+let i u = match u with (A x as y) when x > 1 -> y | _ -> C //?
+let j u = match u with (_ as C) -> 1 | A x as (B(y, z)) -> z //?
+### fun_struct
+module M
+let x = "a"
+let f = fun struct (x, y) -> x + y + 1 //?
+let g (struct (x, y)) = x + y + 1 //?
+let h = function struct (x, 1) -> x | _ -> x.Length //?
+### as_this
+module M
+let self = 1
+type T() as self =
+    let a = self.X //?
+    member _.X = 1
+    member this.Y = self //?
+let b = self //?
+### ctor_param_default
+module M
+type T(a: int, ?b: int) =
+    let b = defaultArg b a //?
+    let a = a + b //?
+    member _.A = a //?
+    member _.M(?a: int, ?b: string) = a, b //?
+### member_self_shadow
+module M
+let x = "a"
+type T(x: int) =
+    member x.A = x //?
+    member y.B = x //?
+    member x.C x = x + 1 //?
+    member _.D with get (x: string) = x and set (x: string) v = ignore x; ignore v //?
+    member __.E = __ //?
+### double_backtick
+module M
+let ``a b`` = 1
+type ``T u``() = static member ``x y`` = 1
+type U = | ``C d``
+let a = ``a b`` //?
+let b = ``T u``() //?
+let c = ``T u``.``x y`` //?
+let d = ``C d`` //?
+let ``T u`` = 5
+let e = ``T u`` //?
+let ``type`` = 1
+let f = ``type`` //?
+### quoted_kw
+module M
+let ``params`` = 1
+let ``type`` = 1
+let ``const`` = 1
+let ``mod`` = 1
+let ``land`` = 1
+let ``asr`` = 1
+let ``select`` = 1
+let ``not`` = 1
+let ``fixed`` = 1
+let ``begin`` = 1
+let ``sig`` = 1
+let ``process`` = 1
+module A =
+    type ``params``() = class end
+    type ``type``() = class end
+    type ``const``() = class end
+    type ``mod``() = class end
+    type ``land``() = class end
+    type ``asr``() = class end
+    type ``select``() = class end
+    type ``not``() = class end
+    type ``fixed``() = class end
+    type ``begin``() = class end
+    type ``sig``() = class end
+    type ``process``() = class end
+open A
+let a = ``params`` //?
+let b = ``type`` //?
+let c = ``const`` //?
+let d = ``mod`` //?
+let e = ``land`` //?
+let f = ``asr`` //?
+let g = ``select`` //?
+let h = ``not`` //?
+let i = ``fixed`` //?
+let j = ``begin`` //?
+let k = ``sig`` //?
+let l = ``process`` //?
+### quoted_kw2
+module M
+let ``params`` = 1
+module A =
+    type ``params``() = class end
+let ``select`` = 1
+let zz' = 1
+module B =
+    type ``select``() = class end
+    type zz'() = class end
+open A
+open B
+let a = ``params`` //?
+let g = ``select`` //?
+let h = zz' //?
+### unicode_ident
+module M
+let é = 1
+let ``a‿b`` = 1
+module A =
+    type é() = class end
+    type ``a‿b``() = class end
+open A
+let a = é //?
+let b = ``a‿b`` //?
+### val_literal_shadow
+module M
+[<Literal>]
+let A = 1
+let f A = A //?
+let g x = match x with A -> 1 | _ -> 2 //?
+let h () =
+    let A = 5
+    match 1 with A -> A | _ -> 2 //?
+let i A = match 1 with A -> A | _ -> 1 //?
+### local_literal
+module M
+let h () =
+    let [<Literal>] A = 5
+    match 1 with A -> A | _ -> 2 //?
+### nested_types_abbrev
+module M
+type L = System.Environment
+type G = System.Collections.Generic.List<int>
+let a = L.SpecialFolder.Desktop //?
+let b : L.SpecialFolder = L.SpecialFolder.Desktop //?
+let c : G.Enumerator = Unchecked.defaultof<_> //?
+let d = G() //?
+### static_abstract
+module M
+type I<'T> =
+    static abstract V: 'T
+type T() =
+    static member V = 1
+    interface I<int> with static member V = 2
+let a = T.V //?
+let f<'T when 'T :> I<int>> () = 'T.V //?
+### iface_explicit
+module M
+type I = abstract V: int
+type T() =
+    interface I with member _.V = 2
+let a = T.V //?
+type E() =
+    inherit System.IO.MemoryStream()
+    member _.F() = base.Length //?
+let b = E.Length //?
+### measure
+module M
+[<Measure>] type m
+[<Measure>] type km = m //?
+let m = 5
+let a = 1<m> //?
+let b = 1.0<m/km> + 1.0<1> //?
+let c : float<m> = 1.0<_> //?
+let d = m //?
+let f (x: int<m^2>) = int x //?
+let g x = match x with 1<m> -> 1 | _ -> 2 //?
+let h = LanguagePrimitives.Int32WithMeasure<m> 1 //?
+open Microsoft.FSharp.Data.UnitSystems.SI.UnitSymbols
+let i = 1.0<m> //?
+let j = m //?

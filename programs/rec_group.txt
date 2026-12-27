@@ -1,0 +1,9 @@
+-- a.fs
+module rec A
+let (|Even|_|) x = if x % 2 = 0 then Some () else None
+let (|Even|Odd|) x = if x % 2 = 0 then Even else Odd
+let f q = match q with | Even -> 0 | Odd -> 1 //?
+let g = later //?
+let later = 1
+type T () =
+    member _.X = later //?

@@ -1,0 +1,23 @@
+-- a.fs
+module A
+module M =
+    type T = { Xx : int }
+    let v = 1
+    module N =
+        let w = 1
+type G<'a> () = class end
+type M2 () = class end
+module M2 =
+    let q = 1
+let a = nameof M //?
+let b = nameof M.T //?
+let c = nameof M.v //?
+let d = nameof M.N //?
+let e = nameof G //?
+let f = nameof M2 //?
+let g = nameof System.String //?
+let h = nameof System.Text //?
+let i = nameof List //?
+let j = nameof List.map //?
+let k (parameter : int) = nameof parameter //?
+let l = nameof G<int> //?

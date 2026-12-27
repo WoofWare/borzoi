@@ -1,0 +1,100 @@
+### lib_ext
+refs: /tmp/claude-0/s/015918656664/scratchpad/adv/programs/lib1/bin/Release/net10.0/lib1.dll
+-- a.fs
+module M
+open Lib
+open Lib.ExtM
+let a = T.EProp //?
+let b = T.EMeth() //?
+let c = T.EGetSet //?
+let d = System.String.SProp //?
+let e = System.String.SMeth() //?
+let f = string.SProp //?
+### lib_ext_shadow
+refs: /tmp/claude-0/s/015918656664/scratchpad/adv/programs/lib1/bin/Release/net10.0/lib1.dll
+-- a.fs
+module M
+let EProp = "s"
+open Lib.ExtM
+open type Lib.T
+let a = EProp //?
+let b = EMeth() //?
+### lib_priv
+refs: /tmp/claude-0/s/015918656664/scratchpad/adv/programs/lib1/bin/Release/net10.0/lib1.dll
+-- a.fs
+module M
+let a = Lib.Pr.priv //?
+let b = Lib.Pr.inte //?
+let c = Lib.Pr.PT() //?
+let d = Lib.Pr.IT2.Z //?
+open Lib.Pr
+let e = priv //?
+let f = PT() //?
+### own_ext_opentype_after
+module M
+type T() = class end
+type U = static member E = 1
+type U with static member F = 1
+module X =
+    type U with static member G = 1
+open type U
+let a = F //?
+open X
+let b = G //?
+open type U
+let c = G //?
+### ext_union_case_type
+module M
+type U = A | B
+module X =
+    type U with static member A2 = 1
+open X
+type V = U
+let a = V.A2 //?
+let b = U.A2 //?
+### scratch_static_priv_infer
+module M
+type B() =
+    static member S = 1
+type D() =
+    inherit B()
+    static member T = D.S //?
+type E = inherit D
+let a = D.S //?
+let b = E.T //?
+module X =
+    type B with static member S = "x"
+open X
+let c = B.S //?
+let d = D.S //?
+### quot
+module M
+let x = 1
+let a = <@ fun x -> x + 1 @> //?
+let b = <@@ x @@> //?
+let f (y: Quotations.Expr<int>) = <@ %y + x @> //?
+let c = $"{x}{(fun x -> x) 1}" //?
+let d = _.Length //?
+let e = "a" |> _.Substring(x).Length //?
+### anon
+module M
+let x = 1
+let a = {| x = x; Y = x |} //?
+let b = {| a with x = "a" |} //?
+let c = a.x //?
+### srtp
+module M
+let Length = 1
+let inline f (x: ^T) = (^T: (member Length: int) x) + Length //?
+let inline g< ^T when ^T: (static member Zero: ^T)> () = (^T: (static member Zero: ^T) ()) //?
+### extern1
+module M
+open System.Runtime.InteropServices
+[<DllImport("x")>] //?
+extern int foo(int bar, nativeint baz) //?
+let a = foo(1, 2n) //?
+### flexible
+module M
+type I = interface end
+let f (x: #I) (y: 'a when 'a :> System.IDisposable) = x //?
+let g (x: I list) (y: list<I>) (z: I[]) (w: struct (I * I)) = x //?

@@ -1,0 +1,12 @@
+-- a.fs
+module A
+module M =
+    type Xx () = class end
+    [<RequireQualifiedAccess>]
+    type U = | Xx of int | Yy
+    [<RequireQualifiedAccess>]
+    type V = | Zz
+let a = M.Xx () //?
+let b = M.Yy //?
+let c = M.U.Xx 1 //?
+let d = M.V.Zz //?

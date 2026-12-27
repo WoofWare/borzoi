@@ -1,0 +1,116 @@
+### measure_arity_mod
+module M
+[<Measure>] type m
+module B =
+    type Vec<[<Measure>] 'u>() = static member S = "a"
+    type Two<'a, [<Measure>] 'u>() = static member S = 1
+let f (x: B.Vec<m>) = 1 //?
+let g = B.Vec<m>.S //?
+let h (x: B.Two<int, m>) = 1 //?
+let i = B.Two<int, m>.S //?
+let j = B.Vec<m>() //?
+open B
+let k = Vec<m>() //?
+let l = Two<int, m>() //?
+let n (x: Two<int, m>) (y: Vec<m>) = 1 //?
+### autoprop_order
+module M
+let x = "a"
+type T(x: int) =
+    member val A = x with get, set //?
+    static member val B = x //?
+    member val C = x + 1 //?
+    interface System.IDisposable with
+        member _.Dispose() = printfn "%d" x //?
+### ext_property_vs_inherited
+module M
+type B() =
+    member _.Inst = 1
+    static member P = 1
+type D() = inherit B()
+module X =
+    type D with
+        static member P = "a"
+        static member Inst = "b"
+open X
+let a = D.P //?
+let b = D.Inst //?
+### nested_type_vs_member
+module M
+type D() =
+    inherit System.Collections.Generic.Dictionary<int, int>()
+    static member KeyCollection = 1
+let a = D.KeyCollection //?
+### event_vs_ext
+module M
+type System.Console with
+    static member Beep(x: string) = 1
+    static member Hello = 1
+let a = System.Console.Hello //?
+open System
+let b = Console.Hello //?
+let c = Console.Beep "x" //?
+let d = Console.WriteLine "a" //?
+### union_case_vs_ext
+module M
+type U = A | B
+type U with
+    static member C = A //?
+module X =
+    type U with
+        static member D = B //?
+open X
+let a = U.C, U.D, U.A //?
+let f x = match x with U.A -> 1 | U.B -> 2 //?
+### abstract_static_class
+module M
+[<AbstractClass; Sealed>]
+type Util =
+    static member F(x: int) = x
+    static member G = 1
+let Util = {| F = 1 |}
+let a = Util.F //?
+module N =
+    [<AbstractClass; Sealed>]
+    type Util = static member H = 1
+open N
+let b = Util.H //?
+### module_let_open_type_mix
+module M
+module A =
+    let log = "f"
+    type Log = static member log = 1
+open type A.Log
+open A
+let a = log //?
+open type A.Log
+let b = log //?
+### option_ext
+module M
+[<AutoOpen>]
+module Ext =
+    type Option<'T> with
+        static member ofPair (b: bool, v: 'T) = if b then Some v else None //?
+    module Option =
+        let ofPair2 x = x
+let a = Option.ofPair2 1 //?
+let b = Option<int>.ofPair(true, 1) //?
+let c = Option.map id (Some 1) //?
+### deleg_event_types
+module M
+type Handler = delegate of obj * int -> unit
+type T() =
+    let ev = Event<Handler, int>() //?
+    [<CLIEvent>]
+    member _.Changed = ev.Publish //?
+    member _.Fire x = ev.Trigger(null, x) //?
+let t = T()
+t.Changed.AddHandler(Handler(fun _ x -> printfn "%d" x)) //?
+t.Changed.Add(fun x -> ()) //?
+### nested_parens_types
+module M
+type A = { F: (int -> string) * (int list) } //?
+let f (g: (int -> int) -> int) (h: struct (int * string)) : unit = () //?
+let x : (int * int)[] = [||] //?
+let y : int[,] = Array2D.zeroCreate 1 1 //?
+type Rec1 = { A: Rec2 option } and Rec2 = { B: Rec1 list } //?

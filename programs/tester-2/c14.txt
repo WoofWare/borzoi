@@ -1,0 +1,150 @@
+### objexpr_fmt
+module M
+type I = abstract F: int -> int
+type J() = class end
+let F = 1
+let f F =
+    { new J() with //?
+        member _.ToString() = string F //?
+      interface I with //?
+        member _.F(F) = F } //?
+let g F = { new I with member this.F y = (let F = y in F) + F } //?
+### class_let_pattern
+module M
+type P = { X: int; Y: int }
+let X, Y = "x", "y"
+type T(p: P, a: int, b: int) =
+    let { X = X; Y = y } = p //?
+    let (c, d) as cd = a, b //?
+    let mutable m = X + y + c //?
+    do m <- m + d //?
+    member _.R = X + fst cd + Y.Length //?
+    member _.S with get () = m and set m2 = m <- m2 //?
+### opentype_linq
+module M
+let Where = 1
+let Count = 2
+let Out = "o"
+let op_Addition = "p"
+open type System.Linq.Enumerable
+let a = Range(1, 2) //?
+let b = Where //?
+let c = Count //?
+open type System.Console
+let d = Out //?
+let e = CancelKeyPress //?
+let f = WriteLine "a" //?
+open type System.Decimal
+let g = op_Addition //?
+let h = MaxValue, Parse "1" //?
+### opentype_ops_own
+module M
+type T() =
+    static member (+) (a: T, b: int) = 1
+    static member op_Explicit (a: T) : int = 1
+let op_Explicit = "a"
+open type T
+let a = op_Explicit //?
+let b = 1 + 1 //?
+### opentype_own_accessors
+module M
+type T() =
+    static member P with get () = 1 and set (v: int) = ()
+let set_P = "a"
+open type T
+let a = set_P //?
+### opentype_nested_ns
+module M
+open System
+open type Environment
+let a : SpecialFolder = SpecialFolder.Desktop //?
+let b = NewLine, GetEnvironmentVariable "a" //?
+open type Convert
+let c = ToInt32 "1" //?
+open type Collections.Generic.Dictionary<string, int>
+let d (k: KeyCollection) = 1 //?
+### opentype_events_own
+module M
+let E = "e"
+type T() =
+    static let e = new Event<int>()
+    [<CLIEvent>]
+    static member E = e.Publish
+open type T
+let a = E //?
+### tag_members
+module M
+type U = A of int | B
+    with member x.T1 = x.Tag //?
+let a = U.Tags.A //?
+let b = U.get_Tag(B) //?
+let c = U.get_IsA(B) //?
+let d = U.NewA 1 //?
+### exn_compiled
+module M
+exception Foo of int
+let a = FooException 1 //?
+let b = Foo(Data0 = 1) //?
+let f (x: FooException) = 1 //?
+let g (x: Foo) = 1 //?
+### record_ctor_name
+module M
+[<CLIMutable>]
+type R = { X: int }
+let a = R() //?
+let b = R(1) //?
+let c = R.X //?
+let d (r: R) = r.X@ //?
+### static_prop_function
+module M
+let x = 1
+type T() =
+    static member P = fun (x: bool) -> x
+    static member Q (a: int) = fun (x: bool) -> x
+let a = T.P (x = 1) //?
+let b = T.Q 1 (x = 1) //?
+let f = T.P
+let c = f (x = 1) //?
+### value_dot_vs_type
+module M
+module Color =
+    let red = 1
+type Color = { R: int }
+    with static member Blue = { R = 1 } //?
+let a = Color.red //?
+let b = Color.Blue //?
+let Color = {| red = "x"; Blue = 1 |}
+let c = Color.red //?
+let d (Color: string) = Color.Length //?
+let e : Color = { R = 1 } //?
+### let_function_named_type
+module M
+type Point = { X: int; Y: int }
+let Point x y = { X = x; Y = y } //?
+let p : Point = Point 1 2 //?
+type Vec(x: int) = member _.X = x
+let Vec x = "v" + string x //?
+let v = Vec 1 //?
+let w = new Vec(1) //?
+module N =
+    type Vec(x: int) = member _.X = x
+    let v = Vec 1 //?
+### nested_module_shadow_type_static
+module M
+type Log() =
+    static member Info(s: string) = ()
+module Log =
+    let warn (s: string) = ()
+    let Info = 5
+let a = Log.Info //?
+let b = Log.warn "a" //?
+let c = Log() //?
+### byref_struct_this
+module M
+[<Struct>]
+type S =
+    val mutable X: int
+    member this.Set v = this.X <- v //?
+    static member Mk x = let mutable s = S() in s.X <- x; s //?
+let f (x: byref<int>) (y: inref<int>) = x <- y //?
+let g () = let mutable x = 1 in f &x &x //?

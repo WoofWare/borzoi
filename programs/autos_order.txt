@@ -1,0 +1,23 @@
+-- a.fs
+module A
+module M =
+    [<AutoOpen>]
+    module P =
+        let v = 1
+    [<AutoOpen>]
+    module Q =
+        let v = "s"
+    [<AutoOpen>]
+    module private R =
+        let w = 1
+    module private Shut =
+        let u = 1
+let w = "w"
+let u = "u"
+module U =
+    open M
+    let a = v //?
+    let b = w //?
+module V =
+    open M.Shut //?
+    let c = u //?

@@ -1,0 +1,150 @@
+### ot_op1
+module M
+type T() =
+    static member (+) (a: T, b: int) = 1
+open type T
+let b = 1 + 1 //?
+### ot_op2
+module M
+let op_Addition = "p"
+type T() =
+    static member op_Addition (a: T, b: int) = 1
+open type T
+let b = op_Addition //?
+### ot_op3
+module M
+open type System.Decimal
+let b = 1m + 1m //?
+let c = (+) 1 2 //?
+### ot_op4
+module M
+type T() =
+    static member (|Foo|_|) (x: int) = Some x
+open type T
+let c = match 1 with Foo x -> x | _ -> 0 //?
+let d = T.(|Foo|_|) 1 //?
+### private_pat_fun
+module M
+module Q =
+    let struct (private a, b) = struct (1, 2)
+    let private (c), d = 1, 2
+    let [ private e ] = [ 1 ]
+let a, b, c, d, e = "a", "b", "c", "d", "e"
+open Q
+let r = a, b, c, d, e //?
+### ap_literal_same
+module M
+let (|Foo|_|) x = Some x
+[<Literal>]
+let Foo = 1
+let a = match 1 with Foo -> 1 | _ -> 2 //?
+module N =
+    [<Literal>]
+    let Goo = 1
+    let (|Goo|_|) x = Some x
+open N
+let b = match 1 with Goo y -> y | _ -> 2 //?
+let c = match 1 with N.Goo y -> y | _ -> 2 //?
+### union_open_reexport
+module M
+module A =
+    type U = X | Y
+    let X = 5
+    type V = X | Z
+open A
+let a = X //?
+let f z = match z with X -> 1 | _ -> 2 //?
+let b = A.X //?
+let g z = match z with A.X -> 1 | _ -> 2 //?
+### rec_ns_files
+-- a.fs
+namespace rec N
+module A =
+    let x : B.T = B.T.Mk() //?
+type R = { A: B.T } //?
+module B =
+    type T() =
+        static member Mk() = T() //?
+        member _.R : R = { A = T() } //?
+-- b.fs
+namespace N
+module C =
+    let a = A.x.R.A //?
+    let b = { A = B.T() } //?
+### rec_inherit
+module rec M
+type A() =
+    inherit B() //?
+    static member X = A.Y //?
+type B() =
+    static member Y = 1
+let a = A.Y //?
+### and_inherit
+module M
+type A() =
+    inherit B() //?
+    static member X = A.Y //?
+and B() =
+    static member Y = 1
+let a = A.Y //?
+### ce_let_rec
+module M
+let g = "g"
+let a = async { //?
+    let rec f x = if x = 0 then 0 else g (x - 1) //?
+    and g x = f x //?
+    let! h = async { return g 1 } //?
+    return! async { let g = h in return g } } //?
+### match_bang_scope
+module M
+let x = "x"
+let a = task { //?
+    let y = x.Length //?
+    use! d = task { return new System.IO.MemoryStream() } //?
+    for x in [ y ] do //?
+        do! task { printfn "%d" x } //?
+    let x, z = 1, d.Length //?
+    if x > 1 then return x //?
+    else
+        match! task { return Some x } with //?
+        | Some x -> return x + int z //?
+        | None -> return y } //?
+### type_abbrev_generic_static
+module M
+type L<'a> = System.Collections.Generic.List<'a>
+type D = System.Collections.Generic.Dictionary<string, int>
+let a = L<int>() //?
+let b = L [ 1 ] //?
+let c = D() //?
+let d (x: D.KeyCollection) = 1 //?
+type E = System.Environment
+let e = E.SpecialFolder.Desktop, E.NewLine //?
+type Cb = System.Action<int>
+let f = Cb(fun x -> ()) //?
+type O<'a> = 'a option
+let g = O<int>.None //?
+let h = O.Some 1 //?
+### static_abstract_iface_name
+module M
+[<Interface>]
+type IP =
+    static abstract Parse: string -> int
+    static member Default = 5
+type T() =
+    interface IP with
+        static member Parse s = IP.Default //?
+let p<'T when 'T :> IP> s = 'T.Parse s //?
+let a = p<T> "a" //?
+### measure_shapes
+module M
+[<Measure>] type s
+module U =
+    [<Measure>] type m
+    [<Measure>] type s2 = m^2 //?
+    let s = 1.0<s> //?
+let a = 1.0<U.m/s> * U.s //?
+let b (x: float<U.s2/s^2>) : float<_> = x //?
+type V<[<Measure>] 'u> = { X: float<'u> } //?
+let c : V<U.m s> = { X = 1.0<_> } //?
+let s = 1
+let d = 2.0<s> * float s //?

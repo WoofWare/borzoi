@@ -1,0 +1,465 @@
+### words00
+module M
+let ``abstract`` = 1
+let ``and`` = 1
+let ``as`` = 1
+let ``assert`` = 1
+let ``base`` = 1
+let ``begin`` = 1
+let ``class`` = 1
+let ``default`` = 1
+let ``delegate`` = 1
+module A =
+    type ``abstract``() = class end
+    type ``and``() = class end
+    type ``as``() = class end
+    type ``assert``() = class end
+    type ``base``() = class end
+    type ``begin``() = class end
+    type ``class``() = class end
+    type ``default``() = class end
+    type ``delegate``() = class end
+open A
+let q0 = ``abstract`` //?
+let q1 = ``and`` //?
+let q2 = ``as`` //?
+let q3 = ``assert`` //?
+let q4 = ``base`` //?
+let q5 = ``begin`` //?
+let q6 = ``class`` //?
+let q7 = ``default`` //?
+let q8 = ``delegate`` //?
+### words01
+module M
+let ``do`` = 1
+let ``done`` = 1
+let ``downcast`` = 1
+let ``downto`` = 1
+let ``elif`` = 1
+let ``else`` = 1
+let ``end`` = 1
+let ``exception`` = 1
+let ``extern`` = 1
+module A =
+    type ``do``() = class end
+    type ``done``() = class end
+    type ``downcast``() = class end
+    type ``downto``() = class end
+    type ``elif``() = class end
+    type ``else``() = class end
+    type ``end``() = class end
+    type ``exception``() = class end
+    type ``extern``() = class end
+open A
+let q0 = ``do`` //?
+let q1 = ``done`` //?
+let q2 = ``downcast`` //?
+let q3 = ``downto`` //?
+let q4 = ``elif`` //?
+let q5 = ``else`` //?
+let q6 = ``end`` //?
+let q7 = ``exception`` //?
+let q8 = ``extern`` //?
+### words02
+module M
+let ``false`` = 1
+let ``finally`` = 1
+let ``fixed`` = 1
+let ``for`` = 1
+let ``fun`` = 1
+let ``function`` = 1
+let ``global`` = 1
+let ``if`` = 1
+let ``in`` = 1
+module A =
+    type ``false``() = class end
+    type ``finally``() = class end
+    type ``fixed``() = class end
+    type ``for``() = class end
+    type ``fun``() = class end
+    type ``function``() = class end
+    type ``global``() = class end
+    type ``if``() = class end
+    type ``in``() = class end
+open A
+let q0 = ``false`` //?
+let q1 = ``finally`` //?
+let q2 = ``fixed`` //?
+let q3 = ``for`` //?
+let q4 = ``fun`` //?
+let q5 = ``function`` //?
+let q6 = ``global`` //?
+let q7 = ``if`` //?
+let q8 = ``in`` //?
+### words03
+module M
+let ``inherit`` = 1
+let ``inline`` = 1
+let ``interface`` = 1
+let ``internal`` = 1
+let ``lazy`` = 1
+let ``let`` = 1
+let ``match`` = 1
+let ``member`` = 1
+let ``module`` = 1
+module A =
+    type ``inherit``() = class end
+    type ``inline``() = class end
+    type ``interface``() = class end
+    type ``internal``() = class end
+    type ``lazy``() = class end
+    type ``let``() = class end
+    type ``match``() = class end
+    type ``member``() = class end
+    type ``module``() = class end
+open A
+let q0 = ``inherit`` //?
+let q1 = ``inline`` //?
+let q2 = ``interface`` //?
+let q3 = ``internal`` //?
+let q4 = ``lazy`` //?
+let q5 = ``let`` //?
+let q6 = ``match`` //?
+let q7 = ``member`` //?
+let q8 = ``module`` //?
+### words04
+module M
+let ``mutable`` = 1
+let ``namespace`` = 1
+let ``new`` = 1
+let ``null`` = 1
+let ``of`` = 1
+let ``open`` = 1
+let ``or`` = 1
+let ``override`` = 1
+let ``private`` = 1
+module A =
+    type ``mutable``() = class end
+    type ``namespace``() = class end
+    type ``new``() = class end
+    type ``null``() = class end
+    type ``of``() = class end
+    type ``open``() = class end
+    type ``or``() = class end
+    type ``override``() = class end
+    type ``private``() = class end
+open A
+let q0 = ``mutable`` //?
+let q1 = ``namespace`` //?
+let q2 = ``new`` //?
+let q3 = ``null`` //?
+let q4 = ``of`` //?
+let q5 = ``open`` //?
+let q6 = ``or`` //?
+let q7 = ``override`` //?
+let q8 = ``private`` //?
+### words05
+module M
+let ``public`` = 1
+let ``rec`` = 1
+let ``return`` = 1
+let ``sig`` = 1
+let ``static`` = 1
+let ``struct`` = 1
+let ``then`` = 1
+let ``to`` = 1
+let ``true`` = 1
+module A =
+    type ``public``() = class end
+    type ``rec``() = class end
+    type ``return``() = class end
+    type ``sig``() = class end
+    type ``static``() = class end
+    type ``struct``() = class end
+    type ``then``() = class end
+    type ``to``() = class end
+    type ``true``() = class end
+open A
+let q0 = ``public`` //?
+let q1 = ``rec`` //?
+let q2 = ``return`` //?
+let q3 = ``sig`` //?
+let q4 = ``static`` //?
+let q5 = ``struct`` //?
+let q6 = ``then`` //?
+let q7 = ``to`` //?
+let q8 = ``true`` //?
+### words06
+module M
+let ``try`` = 1
+let ``type`` = 1
+let ``upcast`` = 1
+let ``use`` = 1
+let ``val`` = 1
+let ``void`` = 1
+let ``when`` = 1
+let ``while`` = 1
+let ``with`` = 1
+module A =
+    type ``try``() = class end
+    type ``type``() = class end
+    type ``upcast``() = class end
+    type ``use``() = class end
+    type ``val``() = class end
+    type ``void``() = class end
+    type ``when``() = class end
+    type ``while``() = class end
+    type ``with``() = class end
+open A
+let q0 = ``try`` //?
+let q1 = ``type`` //?
+let q2 = ``upcast`` //?
+let q3 = ``use`` //?
+let q4 = ``val`` //?
+let q5 = ``void`` //?
+let q6 = ``when`` //?
+let q7 = ``while`` //?
+let q8 = ``with`` //?
+### words07
+module M
+let ``yield`` = 1
+let ``atomic`` = 1
+let ``break`` = 1
+let ``checked`` = 1
+let ``component`` = 1
+let ``constraint`` = 1
+let ``constructor`` = 1
+let ``continue`` = 1
+let ``eager`` = 1
+module A =
+    type ``yield``() = class end
+    type ``atomic``() = class end
+    type ``break``() = class end
+    type ``checked``() = class end
+    type ``component``() = class end
+    type ``constraint``() = class end
+    type ``constructor``() = class end
+    type ``continue``() = class end
+    type ``eager``() = class end
+open A
+let q0 = ``yield`` //?
+let q1 = ``atomic`` //?
+let q2 = ``break`` //?
+let q3 = ``checked`` //?
+let q4 = ``component`` //?
+let q5 = ``constraint`` //?
+let q6 = ``constructor`` //?
+let q7 = ``continue`` //?
+let q8 = ``eager`` //?
+### words08
+module M
+let ``event`` = 1
+let ``external`` = 1
+let ``functor`` = 1
+let ``include`` = 1
+let ``method`` = 1
+let ``mixin`` = 1
+let ``object`` = 1
+let ``parallel`` = 1
+let ``process`` = 1
+module A =
+    type ``event``() = class end
+    type ``external``() = class end
+    type ``functor``() = class end
+    type ``include``() = class end
+    type ``method``() = class end
+    type ``mixin``() = class end
+    type ``object``() = class end
+    type ``parallel``() = class end
+    type ``process``() = class end
+open A
+let q0 = ``event`` //?
+let q1 = ``external`` //?
+let q2 = ``functor`` //?
+let q3 = ``include`` //?
+let q4 = ``method`` //?
+let q5 = ``mixin`` //?
+let q6 = ``object`` //?
+let q7 = ``parallel`` //?
+let q8 = ``process`` //?
+### words09
+module M
+let ``protected`` = 1
+let ``pure`` = 1
+let ``sealed`` = 1
+let ``tailcall`` = 1
+let ``trait`` = 1
+let ``virtual`` = 1
+let ``volatile`` = 1
+let ``const`` = 1
+let ``mod`` = 1
+module A =
+    type ``protected``() = class end
+    type ``pure``() = class end
+    type ``sealed``() = class end
+    type ``tailcall``() = class end
+    type ``trait``() = class end
+    type ``virtual``() = class end
+    type ``volatile``() = class end
+    type ``const``() = class end
+    type ``mod``() = class end
+open A
+let q0 = ``protected`` //?
+let q1 = ``pure`` //?
+let q2 = ``sealed`` //?
+let q3 = ``tailcall`` //?
+let q4 = ``trait`` //?
+let q5 = ``virtual`` //?
+let q6 = ``volatile`` //?
+let q7 = ``const`` //?
+let q8 = ``mod`` //?
+### words10
+module M
+let ``land`` = 1
+let ``lor`` = 1
+let ``lxor`` = 1
+let ``lsl`` = 1
+let ``lsr`` = 1
+let ``asr`` = 1
+let ``select`` = 1
+let ``params`` = 1
+let ``not`` = 1
+module A =
+    type ``land``() = class end
+    type ``lor``() = class end
+    type ``lxor``() = class end
+    type ``lsl``() = class end
+    type ``lsr``() = class end
+    type ``asr``() = class end
+    type ``select``() = class end
+    type ``params``() = class end
+    type ``not``() = class end
+open A
+let q0 = ``land`` //?
+let q1 = ``lor`` //?
+let q2 = ``lxor`` //?
+let q3 = ``lsl`` //?
+let q4 = ``lsr`` //?
+let q5 = ``asr`` //?
+let q6 = ``select`` //?
+let q7 = ``params`` //?
+let q8 = ``not`` //?
+### words11
+module M
+let ``query`` = 1
+let ``reraise`` = 1
+module A =
+    type ``query``() = class end
+    type ``reraise``() = class end
+open A
+let q0 = ``query`` //?
+let q1 = ``reraise`` //?
+### si1
+module M
+open FSharp.Data.UnitSystems.SI.UnitSymbols
+let a = 1.0<m> //?
+let b = 1.0<kg> //?
+let c : float<Hz> = 1.0<Hz> //?
+### si2
+module M
+open FSharp.Data.UnitSystems.SI.UnitNames
+let a = 1.0<metre> //?
+let b = 1.0<kilogram> //?
+let c : float<hertz> = 1.0<hertz> //?
+### si3
+module M
+[<Measure>] type kg
+open FSharp.Data.UnitSystems.SI
+let a = 1.0<kg> //?
+let b = 1.0<UnitSymbols.kg> //?
+let c = 1.0<UnitNames.metre> //?
+open UnitSymbols
+let d = 1.0<kg> //?
+### si4
+module M
+module L =
+    [<Measure>] type m
+    [<Measure>] type kg = m
+module K =
+    [<Measure>] type kg
+open K
+open L
+let a = 1.0<kg> //?
+### record_labels7
+module N
+module O =
+    type R = { W: int }
+    module A =
+        type S = { X: int }
+open O
+module A =
+    type T = { Z: int }
+    [<AutoOpen>]
+    module I =
+        type S = { X: string }
+let a = { A.X = 1 } //?
+### record_labels8
+module N
+module O =
+    module A =
+        type S = { X: int }
+open O
+module A =
+    type S = { X: string }
+let a = { A.X = "a" } //?
+### record_labels9
+module N
+module A =
+    type R = { X: int }
+    type S = { X: string }
+let a = { A.X = 1 } //?
+let f z = { z with A.X = 1 } //?
+let g z = { z with A.R.X = 1 } //?
+let h z = { z with A.S.X = "1" } //?
+### math_ns
+module M
+open FSharp
+let a = Math.Abs 1 //?
+open System
+let b = Math.Abs 1 //?
+### ap_in_class
+module M
+let y = 1
+type T() =
+    let (|Foo|_|) (a: int) b = Some b
+    member _.X = match 1 with Foo y z -> z | _ -> 0 //?
+    member _.Y (|Bar|_|) = match 1 with Bar z -> z | _ -> 0 //?
+### ap_paren_arg
+module M
+let y = 1
+let (|Foo|_|) (a: int, c: int) b = Some b
+let a = match 1 with Foo (y, y) z -> z | _ -> 0 //?
+let (|Goo|_|) (a: int list) b = Some b
+let b = match 1 with Goo [ y; y ] z -> z | _ -> 0 //?
+let (|Hoo|_|) (a: bool) b = Some b
+type U = K of int
+let (|Ioo|_|) (a: U) b = Some b
+let d = match 1 with Ioo (K y) z -> z | _ -> 0 //?
+let (|Joo|_|) (a: int option) b = Some b
+let e = match 1 with Joo (Some y) z -> z | _ -> 0 //?
+### ap_arg_record
+module M
+let y = 1
+type R = { A: int }
+let (|Foo|_|) (a: R) b = Some b
+let a = match 1 with Foo { A = y } z -> z | _ -> 0 //?
+### ap_arg_as_or
+module M
+let y = [ 1 ]
+let (|Foo|_|) (a: int list) b = Some b
+let a = match 1 with Foo (1 :: y) z -> z | _ -> 0 //?
+### ap_reuse_name
+module M
+let (|Foo|_|) a b = if a = b then Some b else None
+let k = "s"
+let a = match 1, 2 with k, Foo k z -> z | _ -> 0 //?
+### ap_total_multi
+module M
+let y = 1
+let (|E|O|) n = if n = 1 then E y else O //?
+let f x = match x with E y -> y | O -> 0 //?
+### ap_inst
+module M
+let y = 1
+let (|Rx|_|) (p: string) (s: string) = if p = s then Some [ s ] else None
+let f x = match x with Rx "a" [ y; z ] -> y + z | Rx "b" (y :: _) -> y | _ -> "" //?

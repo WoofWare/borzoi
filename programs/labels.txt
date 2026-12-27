@@ -1,0 +1,16 @@
+-- a.fs
+module A
+module T =
+    type R = { Xx : int; Yy : int }
+module M =
+    type R = { Xx : string }
+    module N =
+        type R = { Zz : int }
+type T = { Xx : string; Ww : int }
+type Q = { Vv : int }
+let a = { T.Xx = 1; T.Yy = 2 } //?
+let b = { M.Xx = "" } //?
+let c = { M.R.Xx = "" } //?
+let d = { M.N.Zz = 1 } //?
+let e = { Q.Vv = 1 } //?
+let f = { A.Q.Vv = 1 } //?

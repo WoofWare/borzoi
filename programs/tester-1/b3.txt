@@ -1,0 +1,277 @@
+### exn_abbrev3
+module M
+module O =
+    exception Bar of int
+open O
+exception Bar = Bar
+let f : exn = Bar 1 //?
+### lib_generic_static
+module M
+open System.Collections.Generic
+let a = Option<int>.None //?
+let b = Result<int, string>.Ok 1 //?
+let c = EqualityComparer<string>.Default //?
+let d = List<int>.Empty //?
+let e = list<int>.Empty //?
+let f = Set<int>.Empty //?
+let g = System.Array.Empty<int>() //?
+let h = System.Nullable<int>(3) //?
+let i = option<int>.None //?
+let j = System.Tuple<int, int>(1, 2) //?
+let k = System.Tuple.Create(1, 2) //?
+let l = System.Threading.Tasks.Task<int>.Factory //?
+let m = System.Threading.Tasks.Task.Run(fun () -> 1) //?
+let n = Choice<int, int>.Choice1Of2 1 //?
+let o = Map<int, int>([]) //?
+### lib_static_abbrev
+module M
+let a = int.MaxValue //?
+let b = string.Join(",", [ "a" ]) //?
+let c = float.NaN //?
+let d = obj.ReferenceEquals(1, 1) //?
+let e = decimal.Zero //?
+let f = char.IsDigit 'a' //?
+let g = String.length "a" //?
+let h = System.String.Join(",", [ "a" ]) //?
+let i = exn("a") //?
+let j = string 1 //?
+let k = double.MaxValue //?
+let l = uint8.MaxValue //?
+let m = bigint.One //?
+let n = unit.Equals(1, 1) //?
+let o = byref<int>.X //?
+let p = string<int>.X //?
+### bcl_nested
+module M
+open System
+open System.Collections.Generic
+let a = Environment.SpecialFolder.Desktop //?
+let b = Environment.GetFolderPath Environment.SpecialFolder.Desktop //?
+let c = DateTime.Now.Year //?
+let d : List<int>.Enumerator = Unchecked.defaultof<_> //?
+let e = DayOfWeek.Monday //?
+let f x = match x with DayOfWeek.Monday -> 1 | _ -> 2 //?
+let g x = match x with Int32.MaxValue -> 1 | _ -> 2 //?
+let h x = match x with Math.PI -> 1 | _ -> 2 //?
+let i = Console.CancelKeyPress //?
+let j = AppDomain.CurrentDomain.UnhandledException //?
+let k = String.Empty //?
+let l = Convert.ToString 1 //?
+let m = Dictionary<int, int>.KeyCollection(null) //?
+let n = System.IO.Path.Combine("a", "b") //?
+let o = ArraySegment<int>.Empty //?
+let p = Guid.Empty //?
+let q = TimeSpan.Zero //?
+let r = ConsoleColor.Red //?
+let s = StringComparer.Ordinal //?
+let t = Random.Shared //?
+### bcl_inherit
+module M
+open System
+type MyEx() =
+    inherit Exception("a") //?
+    static member X = MyEx.ReferenceEquals(1, 1) //?
+type S() =
+    inherit IO.MemoryStream() //?
+let a = S.Synchronized(null) //?
+let b = S.Null //?
+let c = IO.MemoryStream.Null //?
+let d = IO.MemoryStream.ReferenceEquals(1, 1) //?
+let e = DayOfWeek.Parse<DayOfWeek>("a") //?
+let f = DayOfWeek.GetNames(typeof<DayOfWeek>) //?
+let g = ConsoleKey.ReferenceEquals(1, 1) //?
+### obj_static_shadow
+module N
+type T() = class end
+module A =
+    type T() =
+        static member ReferenceEquals = 5
+open A
+type T = { Q: int }
+let a = T.ReferenceEquals(1, 1) //?
+### members_vs_modules
+module M
+type T() =
+    static member Foo = 1
+module T =
+    let Foo = "a"
+    let Bar = 1
+let a = T.Foo //?
+let b = T.Bar //?
+type Bar = static member T = 1
+### opentype_union
+module M
+type U =
+    | A of int
+    | B
+    static member C = 1
+    member _.D = 1
+module N =
+    let A = 1
+    let C = "s"
+open N
+open type U
+let a = A 1 //?
+let b = C //?
+let c = B //?
+let f x = match x with A y -> y | B -> 1 //?
+### opentype_record
+module M
+type R =
+    { X: int }
+    static member Make() = { X = 1 }
+type R2 = { X: string }
+open type R
+let a = Make() //?
+### opentype_rqa
+module M
+[<RequireQualifiedAccess>]
+type U =
+    | A of int
+    | B
+    static member C = 1
+let A = 5
+open type U
+let a = A //?
+let b = C //?
+let f x = match x with A -> 1 | _ -> 2 //?
+### opentype_enum
+module M
+type E = X = 1 | Y = 2
+open type E
+let a = X //?
+let f x = match x with X -> 1 | _ -> 2 //?
+open type System.DayOfWeek
+let b = Monday //?
+let g x = match x with Monday -> 1 | _ -> 2 //?
+### opentype_literal
+module M
+type T =
+    [<Literal>]
+    static let L = 1
+    static member K = L //?
+open type System.Int32
+let a = MaxValue //?
+let f x = match x with MaxValue -> 1 | _ -> 2 //?
+open type System.Math
+let b = PI //?
+let c = Sin 1.0 //?
+let d = Max(1, 2) //?
+### opentype_nested
+module M
+open type System.Environment
+let a = SpecialFolder.Desktop //?
+let b = MachineName //?
+open type System.Collections.Generic.List<int>
+let c : Enumerator = Unchecked.defaultof<_> //?
+### opentype_instance
+module M
+type T() =
+    member _.Inst = 1
+    static member Stat = 1
+type D() =
+    inherit T()
+    static member Own = 2
+let Stat = "a"
+let Inst = "b"
+open type D
+let a = Stat //?
+let b = Inst //?
+let c = Own //?
+### opentype_methods_props
+module M
+type A =
+    static member F(x: int) = 1
+type B =
+    static member F = "s"
+open type A
+let a = F 1 //?
+open type B
+let b = F //?
+open type A
+let c = F 1 //?
+### opentype_generic
+module M
+type G<'T>() =
+    static member V = 1
+    static member W(x: 'T) = x
+open type G<int>
+let a = V //?
+let b = W 1 //?
+### opentype_abbrev
+module M
+type T() =
+    static member V = 1
+type S = T
+type L = System.Math
+open type S
+let a = V //?
+open type L
+let b = PI //?
+### opentype_iface
+module M
+type I =
+    static abstract V: int
+    static member Z = 1
+open type I
+let a = Z //?
+let b = V //?
+### opentype_operator
+module M
+type T() =
+    static member op_Foo (a: int) = 1
+    static member (+) (a: T, b: int) = 1
+open type T
+let a = op_Foo 1 //?
+### autoopen_type
+module M
+[<AutoOpen>]
+type T() =
+    static member V = 1
+    static member val W = 1 with get, set
+let a = V //?
+let b = W //?
+module N =
+    [<AutoOpen>]
+    type T2 =
+        static member V = "x"
+open N
+let c = V //?
+### autoopen_type_union
+module M
+let V = 5
+module N =
+    let V = 1
+    [<AutoOpen>]
+    type T2 =
+        | V
+        static member Q = "x"
+open N
+let c = V //?
+let d = Q //?
+### statics_val
+module M
+type T =
+    val mutable private X: int
+    [<DefaultValue>]
+    static val mutable private Y: int
+    static member Z = T.Y //?
+let a = T.Y //?
+let b = T.X //?
+open type T
+let c = Z //?
+### union_methods
+module M
+type U =
+    | A of int
+    | B
+    static member A2 = 1
+    static member Of x = A x //?
+let a = U.A 1 //?
+let b = U.B //?
+let c = U.Of 1 //?
+let d = U.get_B() //?
+let e = U.NewA 1 //?
+let g = U.Tags.A //?
+let h = U.IsB //?
+let i = M.U.A //?

@@ -1,0 +1,14 @@
+-- a.fs
+module A
+module M =
+    type X = | C | D
+    type X<'a> = | C | E of 'a
+module N =
+    type X<'a> = | C | E of 'a
+    type X = | C | D
+let f q = match q with | M.X.C -> 0 | _ -> 1 //?
+let g q = match q with | N.X.C -> 0 | _ -> 1 //?
+let h (q : M.X<int>) = 1 //?
+let i (q : M.X) = 1 //?
+let j (q : N.X<int>) = 1 //?
+let k (q : N.X) = 1 //?

@@ -1,0 +1,140 @@
+### inherit_overload
+module M
+type B() =
+    static member F(x: int) = 1
+    static member P = 1
+type D() =
+    inherit B()
+    static member F(x: string) = 2
+    static member P = "a"
+let a = D.F 1 //?
+let b = D.F "a" //?
+let c = D.P //?
+### inherit_overload_lib
+module M
+type S() =
+    inherit System.IO.MemoryStream()
+    static member Synchronized(x: int) = 1
+    static member ReferenceEquals(x: int) = 1
+let a = S.Synchronized(1) //?
+let b = S.Synchronized(new S()) //?
+let c = S.ReferenceEquals(1, 2) //?
+type T() =
+    static member Equals(x: string) = 1
+let d = T.Equals(1, 2) //?
+### ext_overload_lib
+module M
+type System.Math with
+    static member Max(a: string, b: string) = a
+type System.String with
+    static member Join(a: int) = "a"
+let a = System.Math.Max("a", "b") //?
+let b = System.Math.Max(1, 2) //?
+let c = System.String.Join(1) //?
+let d = System.String.Join(",", [ "a" ]) //?
+### ext_over_property
+module M
+type T() =
+    static member P = 1
+type T2() =
+    static member P(x: int) = 1
+module X =
+    type T with
+        static member P(x: string) = "a"
+    type T2 with
+        static member P = 1
+open X
+let a = T.P "a" //?
+let b = T.P //?
+let c = T2.P 1 //?
+### opentype_ext_overload
+module M
+type T() =
+    static member F(x: int) = 1
+module X =
+    type T with
+        static member F(x: string) = 2
+open X
+open type T
+let a = F "a" //?
+let b = F 1 //?
+### opentype_two
+module M
+type A = static member F(x: int) = 1
+type B = static member F(x: string) = 2
+open type A
+open type B
+let a = F "a" //?
+### own_ext_same_group
+module M
+type T() =
+    static member F(x: int) = 1
+type T with
+    static member F(x: string) = 2
+let a = T.F "a" //?
+let b = T.F 1 //?
+### nested_case_enum_lib
+module M
+type U = Tag of int | Item of string
+let a = U.Tag 1 //?
+let f x = match x with U.Item s -> s | Tag _ -> "" //?
+### object_methods_in_type
+module M
+type R =
+    { X: int }
+    static member ToStr(r: R) = string r.X //?
+    override this.ToString() = R.ToStr this //?
+let a = R.ToStr { X = 1 } //?
+let b = R.Equals({ X = 1 }, { X = 1 }) //?
+type E = A = 1
+let c = E.Equals(1, 2) //?
+let d = E.GetName(typeof<E>, 1) //?
+let e = E.TryParse<E>("A") //?
+### abbrev_static_overload
+module M
+type T() =
+    static member F(x: int) = 1
+type S = T
+module X =
+    type T with
+        static member F(x: string) = 2
+        static member Only = 1
+open X
+let a = S.F "a" //?
+let b = S.Only //?
+### stat_field_vs_prop
+module M
+type T() =
+    [<DefaultValue>]
+    static val mutable private X: int
+    static member Y = T.X //?
+let X = "a"
+open type T
+let a = X //?
+### module_fn_vs_ext
+module M
+module List =
+    let foo x = x
+    let map = "s"
+let a = List.foo 1 //?
+let b = List.map //?
+let c = List.filter //?
+module Option =
+    let foo = 1
+let d = Option.foo, Option.map id None, Option.Some 1 //?
+type Result<'a, 'b> with
+    static member Go = 1
+module Result =
+    let go = 2
+let e = Result<int, int>.Go, Result.go, Result.map id (Ok 1) //?
+### record_nested_types
+module M
+type Addr = { City: string }
+type P = { Addr: Addr; Name: string }
+module Addr =
+    let city a = a.City //?
+let p = { Addr = { City = "x" }; Name = "n" } //?
+let a = Addr.city p.Addr //?
+let f { Addr = { City = c }; Name = n } = c + n //?
+let q = { p with Name = "z" }.Addr.City //?
+let r = { P.Name = "a"; P.Addr = { Addr.City = "z" } } //?

@@ -1,0 +1,299 @@
+### obj_static_shadow
+module N
+module O =
+    type T = { Q: int }
+module A =
+    type T<'a>() =
+        static member ReferenceEquals = 5
+open A
+open O
+let a = T.ReferenceEquals(1, 1) //?
+### fsi_hide
+-- a.fsi
+module A
+val x: int
+type T
+type U = | P | Q
+module N =
+    val z: int
+-- a.fs
+module A
+let y = 1
+let x = y //?
+type T() =
+    class end
+type U = | P | Q
+module N =
+    let w = 1
+    let z = w //?
+let q = P //?
+-- b.fs
+module B
+let a = A.x //?
+let b = A.y //?
+let c = A.T() //?
+let e = A.N.w //?
+let f = A.N.z //?
+let y = "s"
+open A
+let g = y //?
+let h = P //?
+let i = T() //?
+### fsi_order
+-- a.fsi
+module A
+type U1 = | P
+type U2 = | P
+val f: int -> int
+val P2: int
+-- a.fs
+module A
+type U2 = | P
+type U1 = | P
+let f (x: int) : int = x
+let P2 = 1
+let z = P //?
+-- b.fs
+module B
+open A
+let a = P //?
+let b = A.P //?
+let g x = match x with P -> 1 //?
+let h x = match x with A.P -> 1 //?
+### let_rec_and
+module M
+let x = "a"
+let rec f y = x + g y //?
+and g x = f x //?
+let a = 1
+let h () =
+    let x = 1 in x + a //?
+let i () =
+    let rec x () = y () //?
+    and y () = x () //?
+    x //?
+### literal_arg
+module M
+[<Literal>]
+let A = "x"
+[<System.Obsolete(A)>]
+let f () = 1
+[<System.Obsolete(message = A)>] //?
+let g () = 1
+type XAttribute() =
+    inherit System.Attribute()
+    member val P = "" with get, set
+[<X(P = A)>] //?
+let h () = 1
+[<X(P = P)>] //?
+let P = 1
+### module_abbrev
+module M
+module A =
+    let x = 1
+    module B =
+        let y = 1
+module C = A
+module D = A.B
+module L = List
+module A2 =
+    module A = D
+    let q = A.y //?
+    let r = A.x //?
+let a = C.x //?
+let b = D.y //?
+let c = C.B.y //?
+let d = L.map //?
+let e = L.x //?
+open C
+let g = x //?
+### rec3
+module rec M
+open A
+module A =
+    let x = 1
+let y = x //?
+let x = 2
+let z = x //?
+### rec4
+module rec M
+open B
+module A =
+    type T = class end
+    let v = 1
+module B =
+    let v = "s"
+    module In =
+        open A
+        let w = v //?
+let q = v //?
+### named_args
+module M
+let x = true
+let y = 1
+type T() =
+    member val P = 1 with get, set
+    static member F(x: int, ?z: int) = x
+    member _.G(b: bool) = b
+    static member H (f: bool -> int) = 1
+let a = T.F(x = 1, z = y) //?
+let b = T(P = y) //?
+let c = T().G((x = true)) //?
+let d = id (x = true) //?
+let e = T.F(1, ?z = Some y) //?
+let f = (T.F)(x = 1) //?
+let g = T.H(fun q -> if x = q then 1 else 2) //?
+let h = new T(P = y) //?
+let i = [ T.F(x = 1); y ] //?
+let j = ignore (T.F(x = 1)) //?
+### union_named_eq
+module M
+let x = 1
+type U = K of bool | J of a: bool
+let a = K (x = 1) //?
+let b = J (a = true) //?
+let c = J (x = 1) //?
+let d = Some (x = 1) //?
+let e = Some (Value = 1) //?
+### union_named_eq_missing
+module M
+let a = Some (zz = 1) //?
+let b = K2 (zz = 1) //?
+let c = id (zz = 1) //?
+### exn_named
+module M
+exception E of msg: string * n: int
+let msg = "a"
+let a = E(msg = msg, n = 1) //?
+let f x = try 1 with E(msg = msg) -> msg.Length //?
+let g x = try 1 with E(msg, n) -> n //?
+### ext1
+module M
+type T() = class end
+module X1 =
+    type T with
+        static member A = 1
+        member x.B = x
+module X2 =
+    type T with
+        static member A = "s"
+open X1
+open X2
+let a = T.A //?
+module T =
+    let A = 1.0
+let b = T.A //?
+type System.String with
+    static member Foo = 1
+    static member Join = 5
+let c = System.String.Foo //?
+let d = System.String.Join("a", [ "b" ]) //?
+let e = string.Foo //?
+### ext2
+module M
+type T() =
+    static member P = 1
+type T with
+    static member Q = T.P //?
+    static member private R = 5
+let a = T.Q //?
+let b = T.R //?
+type S = T
+type S with
+    static member Z = 1
+let c = S.Z //?
+let d = T.Z //?
+### ext3
+module M
+type B() = class end
+type D() = inherit B()
+type B with static member E = 1
+module X =
+    type B with static member F = 1
+open X
+let a = D.E //?
+let b = D.F //?
+let c = B.F //?
+type System.Object with static member Q = 1
+let d = D.Q //?
+let e = System.String.Q //?
+### ext_iface
+module M
+type I = interface end
+type I with static member Z = 1
+type G<'a> = class end
+type G<'a> with static member Y = 1
+let a = I.Z //?
+let b = G<int>.Y //?
+let c = G.Y //?
+### ext_nested_scope
+module M
+module X =
+    type System.Int32 with
+        static member A = 1
+        static member B = System.Int32.A //?
+let a = System.Int32.A //?
+module Y =
+    open X
+    let a = System.Int32.A //?
+    let b = int.A //?
+### objexpr
+module M
+type I =
+    abstract F: int -> int
+type B(x: int) =
+    abstract G: int -> int
+    default _.G y = y
+let x = 1
+let this = 5
+let a = { new I with member this.F x = x + this.F 1 } //?
+let b =
+    { new B(x) with //?
+        override this.G x = this.G x + base.G x //?
+      interface I with //?
+        member _.F y = y + x + this } //?
+let c = { new System.IDisposable with member x.Dispose() = ignore x } //?
+let d = { new B(x = x) with member _.G z = z } //?
+### record_labels
+module N
+module A =
+    type R = { X: int; Y: int }
+    type S = { X: string }
+type R = { X: float }
+let a = { A.X = "a" } //?
+let b = { A.R.X = 1; A.R.Y = 2 } //?
+let c = { R.X = 1.0 } //?
+let d = { N.R.X = 1.0 } //?
+let f x = match x with { A.R.X = q } -> q //?
+let g x = match x with { A.X = q } -> q //?
+### record_labels2
+module N
+module A =
+    type R = { X: int }
+    [<AutoOpen>]
+    module I =
+        type S = { X: string }
+let a = { A.X = 1 } //?
+let f x = match x with { A.X = q } -> q //?
+### record_labels3
+module N
+module A =
+    [<RequireQualifiedAccess>]
+    type R = { X: int }
+    type S = { X: string }
+let a = { A.X = 1 } //?
+module B =
+    type R2 = { X: string }
+    [<RequireQualifiedAccess>]
+    type S2 = { X: int }
+let b = { B.X = "s" } //?
+### record_labels4
+module N
+module A =
+    type R = private { X: int }
+    type S = { X: string }
+let a = { A.X = "a" } //?
+module C =
+    type private R = { X: int }
+    type S = { X: string }
+let b = { C.X = "a" } //?

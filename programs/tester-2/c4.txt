@@ -1,0 +1,258 @@
+### query_nonproj
+module M
+let x = 2
+let a = query { for x in [ "a"; "b" ] do //?
+                take x } //?
+let n = 1
+let b = query { for x in [ 1; 2 ] do //?
+                let n = "s" //?
+                skip n //?
+                select n } //?
+### ce_nonproj
+module M
+type B() =
+    member _.Yield(x) = Some x
+    member _.Bind(x: 'a, f: 'a -> 'b) = f x
+    member _.Return(x: 'a) = Some x
+    [<CustomOperation("named")>]
+    member _.Named(s: 'a option, n: string) = s
+let b = B()
+let x = "outer"
+let r = b { //?
+    let! x = 1 //?
+    named x //?
+    }
+### autoopen_abbrev
+module M
+let PI = "a"
+module N =
+    [<AutoOpen>]
+    type Mth = System.Math
+open N
+let a = PI //?
+let b = Sin 1.0 //?
+### autoopen_abbrev_own
+module M
+type T = static member Q = 1
+let Q = "a"
+[<AutoOpen>]
+type S = T
+let a = Q //?
+### autoopen_exn
+module M
+let Mk = "a"
+[<AutoOpen>]
+exception Foo of int
+    with static member Mk = 1
+let a = Mk //?
+### opentype_exn
+module M
+let Mk = "a"
+exception Foo of int
+    with static member Mk = 1
+open type Foo
+let a = Mk //?
+### sig_struct
+-- a.fsi
+module A
+[<Struct>]
+type S =
+    member X: int
+[<Struct>]
+type S2 =
+    new: int -> S2
+[<Interface>]
+type I =
+    abstract X: int
+[<Sealed>]
+type C =
+    static member Q: int
+-- a.fs
+module A
+[<Struct>]
+type S =
+    val x: int
+    member this.X = this.x
+[<Struct>]
+type S2 =
+    val x: int
+    new(x) = { x = x }
+[<Interface>]
+type I =
+    abstract X: int
+[<Sealed>]
+type C() =
+    static member Q = 1
+-- b.fs
+module B
+let S = 1
+let I = 1
+let C = 1
+let S2 = 1
+open A
+let a = S //?
+let b = I //?
+let c = C //?
+let d = S2 //?
+### bcl_slots
+module M
+type U = IDisposable of int | Version of string | Action | Index of int | DayOfWeek of int
+type R = { Lazy: int }
+let Random = 5
+open System
+let a = IDisposable 1 //?
+let b = Version "1.0" //?
+let c = Action //?
+let d = Index 1 //?
+let e = Random //?
+let f = DayOfWeek 1 //?
+let g x = match x with Version y -> y | IDisposable _ -> "" | Action -> "" | _ -> "z" //?
+### generic_base
+module M
+type B<'T>() =
+    static member S = 1
+    static member F(x: 'T) = x
+type D() =
+    inherit B<int>()
+    static member Q = D.S //?
+type L() =
+    inherit System.Collections.Generic.List<int>()
+type G<'T>() =
+    inherit B<'T>()
+let a = D.S //?
+let b = D.F 1 //?
+let c = L.ReferenceEquals(1, 1) //?
+let d = G<int>.S //?
+let e = G<int>.F 1 //?
+let f = L.Enumerator() //?
+### iface_static_inherit
+module M
+type I1 =
+    abstract A: int
+    static member Z = 1
+type I2 =
+    inherit I1
+    abstract B: int
+type C() =
+    interface I2 with
+        member _.A = 1
+        member _.B = 1
+let a = I2.Z //?
+let b = I1.Z //?
+let c = C.Z //?
+### private_ns_files
+-- a.fs
+namespace N
+type private T() = static member A = 1
+module private P =
+    let x = 1
+module Q =
+    let private y = 1
+    module Inner =
+        let z = y //?
+-- b.fs
+namespace N
+module B =
+    let a = T.A //?
+    let b = P.x //?
+    let y = "s"
+    open Q
+    let c = y //?
+-- c.fs
+namespace N.Sub
+open N
+module C =
+    let a = T.A //?
+    let b = P.x //?
+-- d.fs
+module D
+let P = {| x = "a" |}
+let T = {| A = "a" |}
+open N
+let a = P.x //?
+let b = T.A //?
+### rec_ap
+module M
+let rec (|A|_|) x = if x = 1 then Some x else (match x with B y -> Some y | _ -> None) //?
+and (|B|_|) x = match x - 1 with A z -> Some z | _ -> None //?
+let a = match 1 with A x | B x -> x | _ -> 0 //?
+### ap_local_multi
+module M
+type U = Even | Odd
+let f x =
+    let (|Even|Odd|) n = if n % 2 = 0 then Even else Odd //?
+    match x with Even -> 1 | Odd -> 2 //?
+let g (|Even|Odd|) x = match x with Even -> 1 | Odd -> 2 //?
+let h = function Even -> 1 | Odd -> 2 //?
+### ap_inline_typed
+module M
+let y = 3
+[<return: Struct>]
+let inline (|Eq|_|) (v: 'a) (x: 'a) = if v = x then ValueSome() else ValueNone
+let (|Parse|_|) (s: string) : int option = match System.Int32.TryParse s with | true, v -> Some v | _ -> None
+let f x = match x with Eq y -> 1 | _ -> 2 //?
+let g s = match s with Parse (Eq y) -> 1 | Parse z -> z | _ -> 0 //?
+let (|Key|) (k: string) (m: Map<string, int>) = Map.tryFind k m
+let h m = match m with Key "a" (Some y) & Key "b" z -> y, z | _ -> 0, None //?
+let k = "k"
+let i m = match m with Key k z -> z //?
+### mod_same_type_rec
+module rec M
+type T = { X: int }
+module T =
+    let make x = { X = x } //?
+    let X = 1
+let a = T.make 1 //?
+let b = T.X //?
+### mod_type_order
+module M
+module T =
+    let make x = x
+type T() =
+    static member make = "a"
+    static member other = 1
+let a = T.make //?
+let b = T.other //?
+module W =
+    type T() = static member make2 = "a"
+open W
+let c = T.make //?
+let d = T.make2 //?
+let e = T.other //?
+### optional_args
+module M
+let opt = 1
+type T() =
+    static member F(a: int, ?opt: int, [<System.ParamArray>] rest: obj[]) = defaultArg opt a //?
+let a = T.F(1, opt = opt) //?
+let b = T.F(1, ?opt = Some opt) //?
+let c = T.F(a = opt) //?
+let d = System.String.Format("{0}", opt) //?
+### delegates
+module M
+type D = delegate of x: int * y: int -> int
+let x = 1
+let d = D(fun a b -> a + b + x) //?
+let a = d.Invoke(x, 1) //?
+let b = System.Func<int, int>(fun x -> x) //?
+let c = new System.Action<_>(fun (x: int) -> printfn "%d" x) //?
+### units_static
+module M
+[<Measure>]
+type C =
+    static member ToF (x: float<C>) = x * 1.8<F/C> + 32.0<F> //?
+and [<Measure>] F
+let a = C.ToF 1.0<C> //?
+let F = 1
+let b = F //?
+### curried_named
+module M
+let x = true
+type T() =
+    static member F (a: int) (x: bool) = x //?
+    static member G (a: int) = fun (b: bool) -> b
+    static member P = fun (b: bool) -> b
+let a = T.F (1) (x = x) //?
+let b = T.G (1) (x = true) //?
+let c = T.P (x = true) //?
+let d = (T.G 1) (x = true) //?

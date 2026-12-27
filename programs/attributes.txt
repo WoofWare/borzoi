@@ -1,0 +1,16 @@
+-- a.fs
+module A
+open System
+type MarkAttribute () = inherit Attribute ()
+type Mark () = inherit Attribute ()
+type Plain () = inherit Attribute ()
+[<Mark>] //?
+let a = 1
+[<Plain>] //?
+let b = 1
+[<MarkAttribute>] //?
+let c = 1
+[<A.Mark>] //?
+let d = 1
+[<Obsolete>] //?
+let e = 1

@@ -1,0 +1,24 @@
+-- a.fsi
+namespace N
+type E = | One = 1 | Two = 2
+type U = | Case of int
+[<AutoOpen>]
+module Lits =
+    [<Literal>]
+    val Lit : int = 7
+module M =
+    [<Literal>]
+    val X : int = Lit //?
+    val g : U -> E //?
+-- a.fs
+namespace N
+type E = | One = 1 | Two = 2
+type U = | Case of int
+[<AutoOpen>]
+module Lits =
+    [<Literal>]
+    let Lit = 7
+module M =
+    [<Literal>]
+    let X = Lit //?
+    let g (u : U) = match u with | Case _ -> E.One //?

@@ -1,0 +1,336 @@
+### sig_env_before
+-- a.fsi
+module A
+val x: int
+type T = class end
+-- b.fsi
+module B
+open A
+val y: T //?
+-- a.fs
+module A
+let x = 1
+type T = class end
+-- b.fs
+module B
+open A
+let y : T = Unchecked.defaultof<_> //?
+let z = x //?
+### sig_members
+-- a.fsi
+module A
+[<Class>]
+type T =
+    new: int -> T
+    member X: int
+    static member Make: int -> T
+[<Class>]
+type Abs =
+    static member Foo: int
+type Rec = { A: int; B: Rec option }
+type Rec2
+type E = X = 1 | Y = 2
+type D = delegate of int -> int
+exception Ex of string
+type System.String with
+    static member Extra: int
+[<AutoOpen>]
+module Auto =
+    val inner: int
+    module Deep =
+        val deeper: int
+-- a.fs
+module A
+type T(x: int) =
+    member _.X = x
+    static member Make y = T y
+type Abs() =
+    static member Foo = 1
+type Rec = { A: int; B: Rec option }
+type Rec2 = { A: string }
+type E = X = 1 | Y = 2
+type D = delegate of int -> int
+exception Ex of string
+type System.String with
+    static member Extra = 1
+[<AutoOpen>]
+module Auto =
+    let inner = 1
+    module Deep =
+        let deeper = 1
+-- b.fs
+module B
+let Abs = 1
+let Rec2 = 1
+open A
+let a = T 1 //?
+let b = T.Make 1 //?
+let c = Abs //?
+let d = Rec2 //?
+let e = E.X //?
+let f = D(fun x -> x) //?
+let g = Ex "a" //?
+let h = System.String.Extra //?
+let i = inner //?
+let j = Deep.deeper //?
+let k = A.Auto.Deep.deeper //?
+let l = Abs.Foo //?
+### sig_attr_only_impl
+-- a.fsi
+module A
+[<Literal>]
+val L: int = 1
+module Q =
+    val v: int
+type U = P | R
+-- a.fs
+module A
+[<Literal>]
+let L = 1
+[<AutoOpen>]
+module Q =
+    let v = 1
+[<RequireQualifiedAccess>]
+type U = P | R
+let z = v //?
+-- b.fs
+module B
+open A
+let v = "s"
+let a = v //?
+let b = P //?
+let f x = match x with L -> 1 | _ -> 2 //?
+let g x = match x with P -> 1 | R -> 2 //?
+### sig_namespace
+-- a.fsi
+namespace N
+type T =
+    new: unit -> T
+    member Go: unit -> int
+module M =
+    val f: int -> int
+namespace N.Sub
+type T2 =
+    { X: N.T }
+-- a.fs
+namespace N
+type T() =
+    member _.Go() = 1
+module M =
+    let g x = x
+    let f x = g x //?
+namespace N.Sub
+type T2 =
+    { X: N.T } //?
+-- b.fs
+namespace N.Sub
+module Z =
+    let a = N.M.f 1 //?
+    let b : T2 = { X = N.T() } //?
+    let c = { T2.X = N.T() } //?
+    let d = N.M.g //?
+### sig_rec
+-- a.fsi
+module rec A
+type T = { X: U }
+and U = | C of V
+module I =
+    val f: T -> W
+type V = W
+type W = int
+val g: V
+-- a.fs
+module rec A
+type T = { X: U }
+and U = | C of V
+module I =
+    let f (t: T) : W = 1
+type V = W
+type W = int
+let g : V = 1
+-- b.fs
+module B
+open A
+let a = C 1 //?
+let b = I.f { X = a } //?
+let c : V = g //?
+### sig_ext_same
+-- a.fsi
+namespace N
+module O =
+    type T = class end
+[<Class>]
+type T =
+    member X: int
+type T2 =
+    static member Y: T
+-- a.fs
+namespace N
+module O =
+    type T = class end
+type T() =
+    member _.X = 1
+type T2() =
+    static member Y = T() //?
+-- b.fs
+module B
+let a = N.T2.Y //?
+let b = N.T2.Y.X //?
+### sig_internal
+-- a.fsi
+module A
+val internal x: int
+val private y: int
+type internal T = { Q: int }
+-- a.fs
+module A
+let x = 1
+let y = 1
+type T = { Q: int }
+-- b.fs
+module B
+let a = A.x //?
+let c = { A.Q = 1 } //?
+let d : A.T = c //?
+### partial_ns
+module M
+open System
+open Collections.Generic
+open IO
+let a = Path.Combine("a", "b") //?
+let b = List<int>() //?
+let c = Text.StringBuilder() //?
+let d = Threading.Tasks.Task.FromResult 1 //?
+open System.Text
+let e = RegularExpressions.Regex.IsMatch("a", "b") //?
+let f = Json.JsonSerializer.Serialize 1 //?
+### own_ns_system
+-- a.fs
+namespace System.Collections
+type Mine() =
+    static member A = 1
+module Generic =
+    let zz = 1
+-- b.fs
+module B
+open System
+let a = Collections.Mine.A //?
+let b = Collections.Generic.zz //?
+let c = Collections.Generic.List<int>() //?
+open System.Collections
+let d = Mine() //?
+let e = Generic.zz //?
+### ns_vs_module
+-- a.fs
+namespace Foo.Bar
+module Helpers =
+    let x = 1
+-- b.fs
+namespace Foo
+module Helpers =
+    let x = "a"
+-- c.fs
+namespace Foo.Bar
+module C =
+    let a = Helpers.x //?
+    let b = Foo.Helpers.x //?
+    let c = Foo.Bar.Helpers.x //?
+-- d.fs
+namespace Foo.Bar.Baz
+open Foo
+module D =
+    let a = Helpers.x //?
+    let b = Bar.Helpers.x //?
+    let c = Bar.C.a //?
+### ns_relative_name
+-- a.fs
+namespace Foo.Bar
+module Util =
+    let x = 1
+-- b.fs
+namespace Foo.Baz
+module B =
+    let a = Bar.Util.x //?
+    let b = Foo.Bar.Util.x //?
+### three_files_autoopen
+-- a.fs
+[<AutoOpen>]
+module Prelude
+let x = 1
+type P = { PX: int }
+[<AutoOpen>]
+module Ops =
+    let (|>>) a b = b a
+-- b.fs
+namespace App
+[<AutoOpen>]
+module Internal =
+    let x = "a"
+-- c.fs
+namespace App
+module C =
+    let a = x //?
+    let b = 1 |>> id //?
+    let c = { PX = x.Length } //?
+-- d.fs
+module D
+let a = x //?
+let b = App.C.a //?
+open App
+let c = x //?
+### query
+module M
+open System.Linq
+let xs = [ 1; 2; 3 ]
+let ys = [ "a" ]
+let x = "s"
+let count = 5
+let a =
+    query { //?
+        for x in xs do //?
+        where (x > 1) //?
+        sortBy x //?
+        select (x + 1) //?
+    }
+let b = query { for x in xs do //?
+                let y = x + 1 //?
+                for z in ys do //?
+                yield (y, z) } //?
+let c = query { for x in xs do count } //?
+### ce_builder_member
+module M
+type B() =
+    member _.Bind(x: 'a option, f) = Option.bind f x
+    member _.Return x = Some x
+    member _.Zero() = None
+    member _.MergeSources(a: 'a option, b: 'b option) = Option.map2 (fun x y -> x, y) a b
+let maybe = B()
+module Maybe =
+    let maybe = 5
+let x = "z"
+let a = maybe { let! x = Some 1 //?
+                and! z = Some x //?
+                do! Some () //?
+                return x + z.Length } //?
+let b = Maybe.maybe //?
+### while_bang
+module M
+let r = ref 1
+let t = task { //?
+    let mutable go = true
+    while! task { return go } do //?
+        go <- false //?
+    for i in 1 .. 3 do printfn "%d" i //?
+    try return! task { return 1 } //?
+    finally printfn "%d" r.Value } //?
+### use_bang
+module M
+let s = 1
+let t = async { //?
+    use! s = async { return new System.IO.MemoryStream() } //?
+    use q = s //?
+    let! struct (a, b) = async { return struct (1, 2) } //?
+    let! { contents = c } = async { return ref 1 } //?
+    match! async { return Some a } with //?
+    | Some a when a > b -> return s.Length //?
+    | _ -> return int64 c } //?

@@ -1,0 +1,368 @@
+### rec1
+module rec M
+let a = b //?
+let b = 1
+type T = { X: U } //?
+type U = A | B
+module N =
+    let c = b //?
+    let d = N2.z //?
+module N2 =
+    let z = N.c //?
+### rec2
+namespace rec Q
+module A =
+    let x = 1
+    let y = B.x //?
+module B =
+    let x = A.x //?
+type T() =
+    static member P = B.x //?
+    member _.R = T.P //?
+### rec3
+module rec M
+module A =
+    let x = 1
+open A
+let y = x //?
+let x = 2
+let z = x //?
+### rec4
+module rec M
+module A =
+    type T = class end
+    let v = 1
+module B =
+    let v = "s"
+    open A
+    let w = v //?
+let q = v //?
+open B
+### rec5
+module rec M
+open System
+type String = { A: int }
+let a : String = Unchecked.defaultof<_> //?
+let b = String.Empty //?
+exception Foo of Bar //?
+type Bar = int
+exception Foo2 of Foo //?
+### rec6
+module M
+module rec A =
+    let f x = g x //?
+    let g x = f x //?
+    module Inner =
+        let f = 1
+        let h = f //?
+let k = A.f //?
+let l = A.Inner.f //?
+### rec_static
+module rec M
+let x = 1
+type T(x: string) =
+    static member A = x //?
+    member _.B = x //?
+### rec_let_shadow
+module rec M
+let id x = x
+let a = id 1 //?
+let Some = 3
+let b = Some //?
+let c = match 1 with Some -> 1 //?
+### rec_abbrev_union
+module rec M
+type W = X
+type X = | A | B
+let a = A //?
+let b = W.A //?
+type W2 = Y2
+let c = Y2 //?
+### and_groups
+module M
+type A = { X: B } //?
+and B = | C of A | D //?
+and E() =
+    member _.F = D //?
+    static member G = E() //?
+and F = A //?
+let a = F //?
+### and_shadow
+module M
+module O =
+    type T = | Foo
+    type S = int
+open O
+type T = { X: S } //?
+and S = string
+let a : S = "a" //?
+let b = Foo //?
+### let_rec_and
+module M
+let x = "a"
+let rec f y = x + g y //?
+and g x = f x //?
+let a = 1 and b = x //?
+let h () =
+    let x = 1 and y = x //?
+    x + y.Length //?
+let i () =
+    let rec x () = y ()
+    and y () = x () //?
+    x //?
+### abbreviated_union_type
+module M
+type W = X
+let a = X //?
+type V = W
+let b = V.X //?
+let c = W.X //?
+type Z = Z
+let d = Z //?
+let e = Z.Z //?
+### abbreviation_paren
+module M
+type W = (X)
+let a = X //?
+### abbreviation_attr
+module M
+type W = | X
+type Y = int
+type P = Y
+let a = P.MaxValue //?
+### union_qualified_module
+module M
+module A =
+    type T = X | Y
+    let X = 5
+    exception Y of int
+let a = A.X //?
+let b = A.Y //?
+let f z = match z with A.X -> 1 | _ -> 2 //?
+let g z = match z with A.Y -> 1 | _ -> 2 //?
+### rqa_module
+module M
+module A =
+    [<RequireQualifiedAccess>]
+    type T = X | Y
+    module X =
+        let z = 1
+    type Y() = class end
+let a = A.X //?
+let b = A.X.z //?
+let c = A.Y() //?
+let d = A.T.X //?
+open A
+let e = X //?
+let f = T.X //?
+let g = Y //?
+### rqa_own
+module M
+[<RequireQualifiedAccess>]
+type T =
+    | X
+    | Y
+    static member Z = X //?
+    member this.F = match this with X -> 1 | Y -> 2 //?
+let Xx = T.X //?
+### private_union
+module N
+module A =
+    type T = private | X | Y
+    type private S = P | Q
+    let private v = 1
+    module private I =
+        let w = 1
+    let r = X //?
+let X = "a"
+module B =
+    open A
+    let a = X //?
+    let b = P //?
+    let c = v //?
+    let d = A.X //?
+    let e = A.P //?
+    let f = A.v //?
+    let g = I.w //?
+    let h = A.I.w //?
+    let i (z: T) = match z with X -> 1 | _ -> 2 //?
+    let j (z: T) = match z with A.X -> 1 | _ -> 2 //?
+### private_shadow
+module N
+let v = "a"
+type T = { G: int }
+module A =
+    let private v = 1
+    type private T() = static member H = 1
+module B =
+    open A
+    let a = v //?
+    let b = T.H //?
+    let c : T = Unchecked.defaultof<_> //?
+### literals
+module M
+module L =
+    [<Literal>]
+    let A = 1
+    [<Literal>]
+    let b = 2
+    let C = 3
+let f x = match x with L.A -> 1 | L.b -> 2 | _ -> 3 //?
+let g x = match x with L.C -> 1 | _ -> 3 //?
+open L
+let h x = match x with A -> 1 | _ -> 3 //?
+let i x = match x with b -> b //?
+let j x = match x with C -> C //?
+### literal_arg
+module M
+[<Literal>]
+let A = "x"
+[<System.Obsolete(A)>] //?
+let f () = 1
+[<System.Obsolete(message = A)>] //?
+let g () = 1
+[<System.Obsolete("x", IsError = false)>]
+let A2 = A + "y" //?
+### fsi_hide
+-- a.fsi
+module A
+val x: int
+type T
+type U = | P | Q
+module N =
+    val z: int
+-- a.fs
+module A
+let y = 1
+let x = y //?
+type T() =
+    static member S = 1
+type U = | P | Q
+module N =
+    let w = 1
+    let z = w //?
+let q = P //?
+-- b.fs
+module B
+let a = A.x //?
+let b = A.y //?
+let c = A.T() //?
+let d = A.T.S //?
+let e = A.N.w //?
+let f = A.N.z //?
+let y = "s"
+open A
+let g = y //?
+let h = P //?
+let i = T() //?
+### fsi_order
+-- a.fsi
+module A
+type U1 = | P
+type U2 = | P
+val f: int -> int
+val P2: int
+-- a.fs
+module A
+type U2 = | P
+type U1 = | P
+let f x = x
+let P2 = 1
+let z = P //?
+-- b.fs
+module B
+open A
+let a = P //?
+let b = A.P //?
+let g x = match x with P -> 1 //?
+let h x = match x with A.P -> 1 //?
+### fsi_ap
+-- a.fsi
+module A
+val (|Foo|_|): int -> int -> int option
+val (|Bar|): int -> int
+[<Literal>]
+val L: int = 1
+exception E of int
+-- a.fs
+module A
+let (|Foo|_|) (a: int) (b: int) = Some 1
+let (|Bar|) (a: int) = a
+[<Literal>]
+let L = 1
+exception E of int
+-- b.fs
+module B
+open A
+let y = 1
+let a = match 1 with Foo y z -> z | Bar z -> z //?
+let b = match 1 with L -> 1 | _ -> 2 //?
+let c = E 1 //?
+let d = try 1 with E x -> x //?
+### same_ns_files
+-- a.fs
+namespace N
+type T() = static member A = 1
+module M =
+    let x = 1
+-- b.fs
+namespace N
+type T<'a>() = static member A = 2
+module M2 =
+    let y = M.x //?
+    let z = T.A //?
+    let w = T<int>.A //?
+-- c.fs
+namespace N.Sub
+module Q =
+    let a = N.M.x //?
+    let b = M.x //?
+    let c = M2.y //?
+    let d = N.T.A //?
+namespace N
+module Q2 =
+    let e = Sub.Q.a //?
+    let f = M.x //?
+### global
+-- a.fs
+namespace System
+type Foo() = static member X = 1
+module Bar =
+    let y = 2
+-- b.fs
+module B
+module System =
+    let z = 1
+    type String = { Q: int }
+let a = System.z //?
+let b = global.System.String.Empty //?
+let c = System.String.Empty //?
+let d = global.System.Foo.X //?
+let e = global.System.Bar.y //?
+let f = System.Bar.y //?
+let g = global.B.a //?
+let h : global.System.String = null //?
+let i x = match x with global.System.DayOfWeek.Monday -> 1 | _ -> 2 //?
+let j = global.id 1 //?
+### module_abbrev
+module M
+module A =
+    let x = 1
+    module B =
+        let y = 1
+module C = A
+module D = A.B
+module L = List
+module A2 =
+    module A = D
+    let q = A.y //?
+    let r = A.x //?
+let a = C.x //?
+let b = D.y //?
+let c = C.B.y //?
+let d = L.map //?
+let e = L.x //?
+module S = System
+let f = S.String.Empty //?
+open C
+let g = x //?

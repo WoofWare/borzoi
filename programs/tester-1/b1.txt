@@ -1,0 +1,198 @@
+### static_param
+module M
+let x = 1
+type T(x: string) =
+    let y = x
+    static member A = x + 1 //?
+    member _.B = x //?
+### static_let
+module M
+let y = 1
+type T(x: string) =
+    let y = x
+    static member A = y + 1 //?
+    member _.B = y //?
+### static_self
+module M
+let this = 1
+type T() as this =
+    let q = 1
+    static member A = this + 1 //?
+### curried_shadow
+module M
+let f = fun (Some x) x -> x + 1 //?
+let g (Some x) y = x + y //?
+### curried_param
+module M
+let a = 5
+let (|Act|_|) (p: int) (v: int) = if v = p then Some v else None
+let f = fun (Act a b) a -> b //?
+let g (Act a b) a = b //?
+let h (Act a b) c = b //?
+### nameof_pat
+module M
+type Foo = { A: int }
+let bar = 1
+let f s =
+    match s with
+    | nameof Foo -> 1 //?
+    | nameof bar -> 2 //?
+    | _ -> 3
+### ap_param
+module M
+let f (|Foo|_|) x =
+    match x with
+    | Foo y -> y //?
+    | _ -> 0
+### ap_param_shadow
+module M
+type U = Foo of int
+let f (|Foo|_|) (x: int) =
+    match x with
+    | Foo y -> y //?
+    | _ -> 0
+### ap_named
+module M
+let (|Foo|Bar|) = function 1 -> Foo | _ -> Bar //?
+let r = match 1 with Foo -> 1 | Bar -> 2 //?
+### ap_named2
+module M
+type U = Foo | Bar
+let (|Foo|Bar|) = function 1 -> Foo | _ -> Bar //?
+### ap_funret
+module M
+let y = 3
+let mk (a: int) : int -> int option = fun v -> Some (a + v)
+let (|F|_|) (a: int) : (int -> int option) = mk a
+let r = match 1 with F y z -> z | _ -> 0 //?
+### ap_funret1
+module M
+let y = 3
+let mk (a: int) : int -> bool = fun v -> a = v
+let (|F|_|) (a: int) : (int -> bool) = mk a
+let r = match 1 with F y -> 1 | _ -> 0 //?
+let r2 = match 1 with F y -> y | _ -> 0 //?
+### object_static
+module M
+type T() = class end
+type R = { A: int }
+type U = A1 | B1
+type E = X = 1
+type D = delegate of int -> int
+type I = abstract Foo: int
+let a = T.ReferenceEquals(1, 2) //?
+let b = R.ReferenceEquals(1, 2) //?
+let c = U.ReferenceEquals(1, 2) //?
+let d = E.Parse(typeof<E>, "X") //?
+let e = D.Combine(null, null) //?
+let f = E.ReferenceEquals(1, 2) //?
+let g = I.ReferenceEquals(1, 2) //?
+### object_static2
+module M
+type T() = class end
+module T =
+    let ReferenceEquals = 1
+module N =
+    type T() = class end
+open N
+let a = T.ReferenceEquals(1, 2) //?
+### union_is
+module M
+type U = A of int | B
+let a = U.IsA //?
+let b = U.Tag //?
+let c = U.NewA //?
+### ext_open_type
+module M
+type T() = class end
+module X =
+    type T with
+        static member Ext = 1
+        static member Meth() = 1
+open X
+open type T
+let a = Ext //?
+let b = Meth() //?
+### ext_open_type_shadow
+module M
+type T() = class end
+let Ext = "a"
+module X =
+    type T with
+        static member Ext = 1
+open X
+open type T
+let a = Ext //?
+### typeapp_arity
+module M
+type Box = | A
+type Box<'T> = | B of 'T
+let a = Box<int>.B 3 //?
+let b = Box.A //?
+let c = Box.B 3 //?
+### exn_self
+module M
+module O =
+    type Foo = int
+    exception Bar of int
+open O
+exception Foo of Foo //?
+exception Bar = Bar //?
+### op_name
+module M
+let a = op_Addition 1 2 //?
+let (++) a b = a + b
+let b = op_PlusPlus 1 2 //?
+### nested_copy
+module M
+type In = { P: int }
+type Out = { I: In }
+let f (o: Out) = { o with I.P = 2 } //?
+let g (o: Out) = { o with Out.I.P = 2 } //?
+let h (o: Out) = { o with M.Out.I.P = 2 } //?
+let k (o: Out) = { o with M.I = { P = 1 } } //?
+### nested_copy_shadow
+module M
+type In = { P: int }
+type Out = { I: In }
+module I =
+    type Other = { P: int }
+let f (o: Out) = { o with I.P = 2 } //?
+### quoted_reserved
+module M
+let ``process`` = 1
+type ``process``() = class end
+let a = ``process`` //?
+### quoted_reserved2
+module M
+let ``const`` = 1
+let ``parallel`` = 2
+type ``const``() = class end
+type ``parallel``() = class end
+let a = ``const`` //?
+let b = ``parallel`` //?
+### members_in_module
+module M
+module A =
+    type T() =
+        member x.Foo = 1
+        static member Goo = 1
+    type System.String with
+        member x.Ext = 1
+        static member SExt = 1
+let a = A.Foo //?
+let b = A.Goo //?
+let c = A.Ext //?
+let d = A.SExt //?
+let e = A.``String.Ext`` //?
+### named_union_arg
+module M
+let x = 1
+let a = Some (x = 1) //?
+let b = Ok (x = 1) //?
+### case_named
+module M
+let x = 1
+type C = K of x: int * y: int
+let b = K(x = 1, y = x) //?
+let c = match b with K(x = p; y = q) -> p + q //?

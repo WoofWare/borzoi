@@ -1,0 +1,15 @@
+-- a.fs
+module A
+open FSharp.Reflection
+type T () =
+    static member Make (x : int) = x
+    static member Only (x : int) = x
+module Ext =
+    type T with
+        static member Make (x : string) = x
+let before = T.Make 1 //?
+open Ext
+let after = T.Make "s" //?
+let only = T.Only 1 //?
+let f (o : obj) = FSharpValue.GetUnionFields (o, typeof<int option>, true) //?
+let g = FSharpType.MakeTupleType [| typeof<int> ; typeof<int> |] //?

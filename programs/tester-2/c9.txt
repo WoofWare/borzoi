@@ -1,0 +1,221 @@
+### access_variants
+module M
+let a, b, c, d, e, f = "a", "b", "c", "d", "e", "f"
+let T = "t"
+let E = "e"
+let K = "k"
+module Q =
+    let inline private a () = 1
+    let mutable private b = 1
+    let private c<'T> = 1
+    [<Literal>]
+    let private K = 5
+    type T private (x: int) =
+        static member X = 1
+        static member Mk() = T(1)
+    exception private E of int
+    let private (|Pat|_|) x = Some x
+    let private rec' = 1
+open Q
+let r1 = a //?
+let r2 = b //?
+let r3 = c //?
+let r4 = T.X //?
+let r5 = T.Mk() //?
+let r6 = E //?
+let r7 = match "k" with K -> 1 //?
+let r8 = match 1 with Pat x -> x | _ -> 1 //?
+let r9 = T //?
+### access_members
+module M
+type T() =
+    static member inline private A() = 1
+    static member private B with get () = 1 and set (v: int) = ()
+    static member C with private get () = 1 and set (v: int) = ()
+    static member private (+) (a: T, b: int) = a
+    static member D = 1
+    [<DefaultValue>]
+    static val mutable private e: int
+    [<DefaultValue>]
+    static val mutable private F: int
+    static member val private G = 1
+    static member Use = T.A() + T.B + T.G //?
+let A, B, C, e, F, G = 1, 2, 3, 4, 5, 6
+open type T
+let r = A, B, D, e, F, G //?
+### access_repr
+module M
+let A, B, X = "a", "b", "x"
+module Q =
+    type U = private A of int | B
+    type V = private | C
+    type W = private { X: int }
+    type Z = private Z of int
+        with static member Mk() = Z 1 //?
+    let mk () = A 1 //?
+open Q
+let a = A //?
+let b = B //?
+let c = Z.Mk() //?
+let f x = match x with B -> 1 | _ -> 2 //?
+### operators
+module M
+let x = 1
+let a = -x + (-) x 2 - ~~~x //?
+module Ops =
+    let (~-) (s: string) = s
+    let (+) (a: string) (b: string) = a
+    let (!) x = x
+    let (|>) x f = "shadow"
+    let (.+.) a b = a
+    let (~~) a = a
+open Ops
+let b = -"a" + "b" //?
+let c = !"x" //?
+let d = 1 |> id //?
+let e = x .+. x //?
+let f = ~~x //?
+let g = [ x ] |> List.map ((.+.) 1) //?
+let h = Ops.(!) x //?
+let i = Operators.(+) 1 2 //?
+### literal_paren
+module M
+[<Literal>]
+let (A) = 1
+[<Literal>]
+let B : int = 2
+let [<Literal>] C = 3
+let f x = match x with A -> 1 | B -> 2 | C -> 3 | _ -> 4 //?
+### literal_types
+module M
+open System
+[<Literal>]
+let Flags = AttributeTargets.Class ||| AttributeTargets.Method //?
+[<AttributeUsage(Flags)>] //?
+type XAttribute() = inherit Attribute()
+[<Literal>]
+let N : string = null
+let f x = match x with N -> 1 | _ -> 2 //?
+let g x = match x with Flags -> 1 | AttributeTargets.All -> 2 | _ -> 3 //?
+### interface_impl_env
+module M
+let x = "a"
+type I =
+    abstract M: x: int -> int
+    abstract P: int
+type T(x: int) =
+    interface I with
+        member this.M y = x + y + (this :> I).P //?
+        member _.P = x //?
+    interface System.IComparable with
+        member this.CompareTo(o) = match o with :? T as t -> x | _ -> 0 //?
+    override this.Equals(o) = x = 1 //?
+    override this.GetHashCode() = x //?
+### class_explicit
+module M
+let v = "a"
+type B =
+    class
+        val v: int
+        new(v) = { v = v } //?
+        member this.G = this.v + v.Length //?
+    end
+type D =
+    class
+        inherit B
+        new() = { inherit B(1) } //?
+        new(x: int) = { inherit B(x) } //?
+        static member H = D.S2 + v //?
+        static member S2 = v //?
+    end
+type S =
+    struct
+        val a: int
+        new(a) = { a = a } //?
+    end
+type J =
+    interface
+        abstract Q: int
+    end
+let s = S(1) //?
+let d = D() //?
+let e = S() //?
+### union_static_rec
+module M
+type Expr =
+    | Num of int
+    | Add of Expr * Expr
+    static member (+) (a, b) = Add(a, b) //?
+    static member Zero = Num 0 //?
+    member this.Eval =
+        match this with
+        | Num n -> n //?
+        | Add(l, r) -> l.Eval + r.Eval //?
+and Visitor = { Visit: Expr -> unit; Num: int } //?
+let Num = 5
+let a = Num //?
+let f e = match e with Num n -> n | Expr.Add(Num a, b) -> a | _ -> 0 //?
+### open_order_same_file
+module M
+module A =
+    let f () = 1
+    type R = { X: int }
+module B =
+    let f () = "a"
+    type R = { X: string }
+open A
+let a = f () //?
+let b : R = { X = 1 } //?
+open B
+let c = f () //?
+let d : R = { X = "a" } //?
+open A
+let e = f () //?
+let g : R = { X = 1 } //?
+### inner_module_open_scope
+module M
+module A =
+    let x = 1
+    module B =
+        let y = x //?
+        open System
+        let z = Math.PI //?
+    let w = B.y //?
+module C =
+    open A
+    open B
+    let q = y + x + int z //?
+let y = "a"
+let r = y //?
+### type_in_expr_generic
+module M
+type Box<'T>(v: 'T) =
+    member _.V = v
+    static member Of(x: 'T) = Box<'T>(x) //?
+    static member Empty<'U>() = Unchecked.defaultof<'U> //?
+let a = Box<int>.Of 1 //?
+let b = Box.Of 1 //?
+let c = Box<_>.Of 1 //?
+let d = Box<int>.Empty<string>() //?
+let e = Box 1 //?
+let f = Box<int>(1).V //?
+let g = (Box 1).V //?
+### nested_generic_static_prop
+module M
+open System.Collections.Generic
+let a = Comparer<int>.Default.Compare(1, 2) //?
+let b = KeyValuePair<int, int>(1, 2).Key //?
+let c = KeyValuePair.Create(1, 2) //?
+let d = Dictionary<string, List<int>>() //?
+let e = System.Collections.Immutable.ImmutableArray<int>.Empty //?
+let f = System.Collections.Immutable.ImmutableArray.Create(1) //?
+let g = System.Threading.Tasks.Task<int>.Run(fun () -> 1) //?
+### rec_and_pattern_let
+module M
+let a = 1
+let rec f x = a + g x //?
+and g x = if x = 0 then a else f (x - 1) //?
+let h =
+    let a, b = a, a //?
+    let rec loop a acc = if a = 0 then acc else loop (a - 1) (acc + b) //?
+    loop a 0 //?

@@ -1,0 +1,60 @@
+### exn_abbrev_effect
+module M
+module O =
+    exception Bar of int
+open O
+exception Bar = Bar
+let f x = match x with Bar n -> n + 1 | _ -> 0
+let g = Bar 3 //?
+### exn_self_shadow
+module M
+module O =
+    type Foo = { A: int }
+open O
+exception Foo of Foo
+let g = Foo { A = 1 }
+let f x = match x with Foo r -> r.A | _ -> 0
+### static_inherit
+module M
+type B() =
+    static member S = 1
+type D() =
+    inherit B()
+    static member T = D.S //?
+type E() = inherit D()
+let a = D.S //?
+let b = E.T //?
+let c = E.S //?
+module X =
+    type B with static member S2 = "x"
+open X
+let d = D.S2 //?
+### math_priority
+module M
+module Math =
+    let v = 1
+let a = Math.v //?
+### rqa_union_lib_param
+module M
+let f x = match x with ValueSome y -> y | ValueNone -> 0 //?
+let g x = match x with Choice1Of2 y -> y | Choice2Of2 y -> y //?
+let h (x: Result<int, int>) = match x with Ok y | Error y -> y //?
+let i x = match x with [] -> 0 | y :: _ -> y //?
+let j (x: System.Collections.Generic.KeyValuePair<int, int>) = match x with KeyValue(k, v) -> k + v //?
+### attr_rec
+module rec M
+open System
+[<X>] //?
+let a = 1
+type XAttribute() = inherit Attribute()
+[<X>] //?
+type T() = class end
+### typeapp_minimal
+module M
+type S<'T> = static member V = 1
+let a = S<int>.V //?
+### partial_ap_member_sees_later
+module M
+type T() =
+    member _.F x (y: int) = x + y //?
+    static member G x = T.G x //?

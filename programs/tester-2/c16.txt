@@ -1,0 +1,86 @@
+### measure_arity
+module M
+[<Measure>] type m
+module A =
+    type Vec<'a>() = static member S = 1
+module B =
+    type Vec<[<Measure>] 'u>() = static member S = "a"
+open A
+open B
+let f (x: Vec<m>) = 1 //?
+let g (x: Vec<int>) = 1 //?
+let a = Vec<int>.S //?
+let b = Vec<m>.S //?
+### measure_arity_plain
+module M
+[<Measure>] type m
+module A =
+    type Vec() = static member S = 1
+module B =
+    type Vec<[<Measure>] 'u>() = static member S = "a"
+open B
+open A
+let f (x: Vec<m>) = 1 //?
+let g (x: Vec) = 1 //?
+let a = Vec.S //?
+let b = Vec<m>.S //?
+module C =
+    open A
+    open B
+    let f (x: Vec) = 1 //?
+    let c = Vec<m>.S //?
+### measure_arity_mod
+module M
+[<Measure>] type m
+module A =
+    type Vec<'a, [<Measure>] 'u>() = static member S = 1
+    type Vec<'a>() = static member T = 1
+let f (x: A.Vec<int, m>) = 1 //?
+let g (x: A.Vec<int>) = 1 //?
+let a = A.Vec<int, m>.S //?
+### fsharp_math_ns
+module M
+open FSharp.Math //?
+open Microsoft.FSharp.Math //?
+let a = 1 //?
+### private_struct_pat
+module M
+module Q =
+    let struct (private a, b) = struct (1, 2)
+    let [ private e ] = [ 1 ]
+let a, b, e = "a", "b", "e"
+open Q
+let r = a, b, e //?
+### ot_ap
+module M
+type T() =
+    static member (|Foo|_|) (x: int) = Some x
+let d = T.(|Foo|_|) 1 //?
+### member_ap_name
+module M
+let (|Foo|_|) (x: int) = Some x
+let a = (|Foo|_|) 1 //?
+module N =
+    let (|Bar|) x = x
+let b = N.(|Bar|) 1 //?
+let c = N.``|Bar|`` 1 //?
+### rec_ext_in_type
+namespace rec N
+open System
+type Helper() =
+    member _.Go() = DateTime.Epoch2 + Money.Zero2 //?
+type Money() = class end
+[<AutoOpen>]
+module Exts =
+    type DateTime with
+        static member Epoch2 = 1
+    type Money with
+        static member Zero2 = 2
+### nested_exn_type
+module M
+module A =
+    exception Err of string
+    let Err2 = 1
+type T = { E: A.Err } //?
+let f (e: exn) = match e with :? A.Err as x -> x.Data0 | A.Err s -> s | _ -> "" //?
+let g = typeof<A.Err> //?

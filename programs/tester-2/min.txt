@@ -1,0 +1,246 @@
+### 01_accessor_method
+module M
+let a = System.Console.get_Out() //?
+type T() = static member P = 1
+let b = T.get_P() //?
+### 01b_event_accessor
+module M
+System.Console.add_CancelKeyPress(fun _ _ -> ()) //?
+### 01c_accessor_open_type
+module M
+let get_P () = 1
+type T() = static member P = "a"
+open type T
+let a = get_P () //?
+### 02_overload_extension
+module M
+type T() =
+    static member F(x: int) = 1
+module X =
+    type T with
+        static member F(x: string) = 2
+open X
+let a = T.F "a" //?
+### 02b_overload_extension_lib
+module M
+type System.Math with
+    static member Max(a: string, b: string) = a
+let a = System.Math.Max("a", "b") //?
+### 02c_ext_method_over_property
+module M
+type T() =
+    static member P = 1
+module X =
+    type T with
+        static member P(x: string) = "a"
+open X
+let a = T.P "a" //?
+### 02d_overload_ext_open_type
+module M
+type T() =
+    static member F(x: int) = 1
+module X =
+    type T with
+        static member F(x: string) = 2
+open X
+open type T
+let a = F "a" //?
+### 03_overload_inherited
+module M
+type B() =
+    static member F(x: int) = 1
+type D() =
+    inherit B()
+    static member F(x: string) = 2
+let a = D.F 1 //?
+### 03b_equals_override
+module M
+[<CustomEquality; NoComparison>]
+type R =
+    { X: int }
+    override this.Equals(o) = true
+    override this.GetHashCode() = this.X
+let b = R.Equals({ X = 1 }, { X = 2 }) //?
+### 04_iface_static_env
+module M
+let q = 1
+type I<'T when 'T :> I<'T>> =
+    static abstract F: int -> int
+type T(q: string) =
+    interface I<T> with
+        static member F x = x + q //?
+### 05_rec_extension
+module rec M
+let a = System.String.Foo //?
+type System.String with
+    static member Foo = 1
+### 05b_rec_intrinsic_extension
+module rec M
+let a = T.B //?
+type T() = class end
+type T with
+    static member B = 1
+### 06_sig_extension
+-- a.fsi
+module A
+type System.Int32 with
+    static member Foo: int
+-- a.fs
+module A
+type System.Int32 with
+    static member Foo = 1
+-- b.fs
+module B
+open A
+let b = System.Int32.Foo //?
+### 07_sig_sealed
+-- a.fsi
+module A
+[<Sealed>]
+type Table =
+    member Count: int
+-- a.fs
+module A
+[<Sealed>]
+type Table() =
+    member _.Count = 1
+-- b.fs
+module B
+module Z =
+    let Table (x: int) = x
+open Z
+open A
+let a = Table 1 //?
+### 08_sig_order
+-- a.fsi
+module A
+type T = class end
+-- b.fsi
+module B
+open A
+val y: T //?
+-- a.fs
+module A
+type T = class end
+-- b.fs
+module B
+open A
+let y : T = Unchecked.defaultof<_>
+### 09_custom_op_arg
+module M
+let x = 2
+let a = query { for x in [ "a"; "b" ] do //?
+                take x } //?
+### 09b_into
+module M
+let x = "outer"
+let a = query { for x in [ 1; 2 ] do //?
+                groupBy (x % 2) into g //?
+                select (g.Key, x) } //?
+### 10_autoopen_abbrev
+module M
+module N =
+    [<AutoOpen>]
+    type Mth = System.Math
+open N
+let b = Sin 1.0 //?
+### 11_nested_inherited
+module M
+type L() =
+    inherit System.Collections.Generic.List<int>()
+let a = L.Enumerator() //?
+### 11b_nested_inherited_open_type
+module M
+type L() =
+    inherit System.Collections.Generic.List<int>()
+open type L
+let f (x: Enumerator) = 1 //?
+### 12_struct_tuple_abbrev
+module M
+let P (x: int) = x
+module B =
+    type P = (struct (int * int))
+open B
+let a = P(1, 2) //?
+### 13_abstract_class
+module M
+let Shape (x: int) = x
+module B =
+    [<AbstractClass>]
+    type Shape =
+        abstract Area: float
+open B
+let a = Shape 1 //?
+### 14_private_in_pattern
+module M
+module Q =
+    let (private a, b) = 1, 2
+let a = "s"
+open Q
+let c = a //?
+### 15_private_static_val
+module M
+type T() =
+    [<DefaultValue>]
+    static val mutable private X: int
+let X = "a"
+open type T
+let a = X //?
+### 16_literal_paren
+module M
+[<Literal>]
+let (A) = 1
+let f x = match x with A -> 1 | _ -> 4 //?
+### 17_open_type_operator
+module M
+let op_Addition = "p"
+type T() =
+    static member op_Addition (a: T, b: int) = 1
+open type T
+let b = op_Addition //?
+### 18_measure_arity
+module M
+module A =
+    type Vec<'a>() = static member S = 1
+module B =
+    type Vec<[<Measure>] 'u>() = static member S = "a"
+open A
+open B
+let g (x: Vec<int>) = 1 //?
+### 19_fsharp_math
+module M
+open FSharp.Math //?
+### 20_struct_one_case
+module M
+let W = 1
+module A =
+    [<Struct>]
+    type W = X
+open A
+let a = W //?
+### x_rec_ext_auto
+namespace rec N
+open System
+type Helper() =
+    member _.Go() = DateTime.Epoch2 + Money.Zero2 //?
+type Money() = class end
+[<AutoOpen>]
+module Exts =
+    type DateTime with
+        static member Epoch2 = 1
+    type Money with
+        static member Zero2 = 2
+### x_measure_arity_mod
+module M
+[<Measure>] type m
+module A =
+    type Vec<'a>() = static member S = 1
+module B =
+    type Vec<[<Measure>] 'u>() = static member S = "a"
+let f (x: B.Vec<m>) = 1 //?
+let g = B.Vec<m>.S //?
+### x_shape_realistic
+module M
+type System.String with
+    static member IsNullOrEmpty(xs: string list) = xs.IsEmpty
+let a = System.String.IsNullOrEmpty [ "a" ] //?

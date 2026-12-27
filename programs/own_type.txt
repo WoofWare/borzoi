@@ -1,0 +1,15 @@
+-- a.fs
+module A
+[<RequireQualifiedAccess>]
+type U =
+    | Aa
+    | Bb
+    static member X = Aa //?
+type V =
+    | Cc
+    member _.F () = Cc //?
+and W =
+    | Cc
+    member _.F () = Cc //?
+let z = Aa //?
+let y = Cc //?

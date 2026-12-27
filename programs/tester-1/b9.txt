@@ -1,0 +1,69 @@
+### quoted_space
+module M
+let ``a b`` = 1
+let ``a-b`` = 1
+let ``1a`` = 1
+module A =
+    type ``a b``() = class end
+    type ``a-b``() = class end
+    type ``1a``() = class end
+open A
+let a = ``a b`` //?
+let b = ``a-b`` //?
+let c = ``1a`` //?
+### quoted_generic
+module M
+let ``a b`` = 1
+let ``const`` = 1
+let ``fixed`` = 1
+let ``begin`` = 1
+module A =
+    type ``a b``<'t>() = class end
+    type ``const``<'t>() = class end
+    type ``fixed``<'t>() = class end
+    type ``begin``<'t>() = class end
+open A
+let a = ``a b`` //?
+let b = ``const`` //?
+let c = ``fixed`` //?
+let d = ``begin`` //?
+### core_names
+module M
+let a = int 1 //?
+let b = string 1 //?
+let c = not true //?
+let d : int = 1 //?
+let e : unit = () //?
+let f = int64 1 //?
+module N =
+    let int = "a"
+    let g = int.Length //?
+    let h : int = 1 //?
+type int = string
+let i : int = "a" //?
+let j = int 1 //?
+let k = float 1 //?
+let l = enum<System.DayOfWeek> 1 //?
+let m = ref 1 //?
+let n = Ref.contents //?
+let o = m.Value //?
+let p = nameof //?
+let q = typeof<int> //?
+let r = sizeof<int> //?
+let s = printfn "a" //?
+let t = (|KeyValue|) //?
+let u = dict [] //?
+let v = Checked.int 1 //?
+let w = Operators.Checked.int 1 //?
+let x = Operators.id 1 //?
+let y = FSharp.Core.Operators.id 1 //?
+let z = Core.Operators.id 1 //?
+let aa = LanguagePrimitives.HashCompare.GenericEqualityIntrinsic 1 1 //?
+let ab = Microsoft.FSharp.Core.string 1 //?
+let ac = Collections.List.map //?
+let ad = FSharpList<int>.Empty //?
+let ae = CompilerServices.RuntimeHelpers.EnumerateUsing //?
+### ap_double_backtick
+module M
+let (|``Foo Bar``|_|) x = Some 1
+let a = match 1 with ``Foo Bar`` y -> y | _ -> 0 //?
