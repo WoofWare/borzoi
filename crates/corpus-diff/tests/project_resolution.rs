@@ -4132,7 +4132,7 @@ fn the_manifest_lists_every_inconsistent_handler_probe() {
     use borzoi_corpus_diff::AnswerSurface;
     use borzoi_corpus_diff::handler_diff::{
         Expectation, Handler, HandlerReport, Outcome, PerturbedError, PerturbedSkip, Probe,
-        ProbeItem, Selected, Variant,
+        ProbeItem, Selected, Variant, whole_lists::PartialList,
     };
 
     let lib = "module Shared\nlet foo = 1\n";
@@ -4212,6 +4212,14 @@ fn the_manifest_lists_every_inconsistent_handler_probe() {
             },
         )]
         .into(),
+        partial_lists: vec![PartialList {
+            file: loaded.parses.paths()[0].clone(),
+            range: text_range(lib, "foo"),
+            name: "foo".to_string(),
+            left_out: 1,
+            uses: 2,
+            extra: 0,
+        }],
     };
     let projects = vec![ProjectRecord {
         project: loaded.project.clone(),
@@ -4250,6 +4258,18 @@ fn the_manifest_lists_every_inconsistent_handler_probe() {
         .map(String::from)
         .iter()
         .collect::<Vec<_>>()
+    );
+    // A partial list is a line at the declaration it was asked from, in the
+    // plain copy.
+    let lists: Vec<&String> = manifest
+        .entries()
+        .iter()
+        .filter(|line| line.contains("whole list"))
+        .collect();
+    assert_eq!(
+        lists,
+        [&"Synthetic.fsproj A.fs:2:5-8 \"foo\" references whole list\tleaves out 1 of 2 uses, lists 0 others"
+            .to_string()]
     );
 }
 

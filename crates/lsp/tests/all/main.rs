@@ -60,6 +60,7 @@ mod reference_set_msbuild_diff;
 mod references_equality_argument_grid;
 mod references_refusals;
 mod references_served_target_exhaustive;
+mod references_signature;
 mod resolve_real_project_diff;
 mod restore_cone_globals;
 mod restore_graph;

@@ -641,6 +641,8 @@ fn reason_name(why: &UsesUnknown) -> &'static str {
         UsesUnknown::UndecidedDefines => "undecided defines",
         UsesUnknown::NotAnalysed => "not analysed",
         UsesUnknown::PossibleLabel => "possible label",
+        UsesUnknown::ThroughSignature { .. } => "through a signature",
+        UsesUnknown::SignatureFile => "signature file",
     }
 }
 

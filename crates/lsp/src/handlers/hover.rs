@@ -313,7 +313,7 @@ pub(crate) fn single_file_unavailable_reason_in(
 
 /// Whether `uri` names a signature file (`.fsi`), which is read under the
 /// signature grammar — the same test the diagnostics path uses.
-fn is_signature_buffer(uri: &lsp_types::Uri) -> bool {
+pub(crate) fn is_signature_buffer(uri: &lsp_types::Uri) -> bool {
     path_extension(uri).as_deref() == Some("fsi")
 }
 

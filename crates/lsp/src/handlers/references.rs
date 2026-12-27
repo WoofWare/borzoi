@@ -33,6 +33,15 @@
 //! ([`UsesUnknown::refusal`]), never with `null` or an empty list, which would
 //! read as "no uses": so a list asked for with the declaration is never empty,
 //! as it holds the target's own range.
+//!
+//! A later file names what a signature file declares through the signature,
+//! which the search does not follow, so no list is given for a target a later
+//! file may name through one ([`UsesUnknown::ThroughSignature`]): one
+//! declared in a signature file, or in an implementation file the project
+//! pairs with one, unless it is proved private to the implementation
+//! (`signature_unfollowed`). A cursor in a signature file has no list either
+//! ([`UsesUnknown::SignatureFile`], or hover's reason where it explains the
+//! cursor).
 
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
@@ -42,11 +51,15 @@ use std::sync::Arc;
 
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
-use borzoi_sema::{DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject};
+use borzoi_sema::{
+    Def, DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject,
+    signature_partners,
+};
 use lsp_types::{Location, ReferenceParams, Uri};
+use std::path::PathBuf;
 
 use crate::handlers::definition_availability::{Analysis, DefinitionUnavailable, classify};
-use crate::handlers::hover::single_file_unavailable_reason_in;
+use crate::handlers::hover::{is_signature_buffer, single_file_unavailable_reason_in};
 use crate::handlers::{
     ResolverVerdict, indexed_range_to_lsp, preferred_uri, resolver_verdict, served_records,
     served_resolution_with_range,
@@ -83,6 +96,14 @@ pub enum UsesUnknown {
     /// of the value it names. The filter is a coarser test than the
     /// resolver's, so hover and definition may know the name.
     PossibleLabel,
+    /// The target is declared in an implementation file the project pairs
+    /// with a signature file, `signature` (or in that signature file), and is
+    /// not proved private to the implementation: a later file names it
+    /// through the signature, which the search does not follow.
+    ThroughSignature { signature: PathBuf },
+    /// The cursor is in a signature file, from which the search does not
+    /// start: the uses of what a signature declares are made through it.
+    SignatureFile,
 }
 
 /// What the server says where the cursor's name is one the analyzer did not
@@ -119,6 +140,17 @@ impl UsesUnknown {
                                            find-references doesn't look that parameter up. It \
                                            decides what is applied more coarsely than hover and \
                                            go-to-definition do, so they may know more here. This \
+                                           doesn't mean the name has no uses."
+                .to_string(),
+            UsesUnknown::ThroughSignature { signature } => format!(
+                "This symbol's file has a signature file, {}, through which later files may use \
+                 it, and find-references can't list uses made through a signature file yet. \
+                 This doesn't mean it has no uses.",
+                signature.display()
+            ),
+            UsesUnknown::SignatureFile => "This is a signature file, and find-references can't \
+                                           list the uses of what a signature file declares yet: \
+                                           later files use it through the signature file. This \
                                            doesn't mean the name has no uses."
                 .to_string(),
         }
@@ -172,18 +204,9 @@ pub fn handle_watched(
         // Fallback: orphan / partial-project buffer — single-file references
         // only. `Local` is the only resolution kind that survives without a
         // project context anyway.
-        ProjectAnswer::NotServed {
-            analysis,
-            project_reason,
-        } => single_file_references(
-            state,
-            &uri,
-            &text,
-            byte,
-            include_declaration,
-            analysis,
-            project_reason,
-        ),
+        ProjectAnswer::NotServed(fallback) => {
+            single_file_references(state, &uri, &text, byte, include_declaration, fallback)
+        }
     };
     let scan = answer.scan.as_ref().ok();
     span.record("mode", answer.mode);
@@ -220,10 +243,17 @@ enum ProjectAnswer {
     /// under `analysis`, the analysis hover reads there. `project_reason` is
     /// the reason where the folds serve the file but recorded nothing at the
     /// cursor, given where the single-file analysis identifies nothing either.
-    NotServed {
-        analysis: Analysis,
-        project_reason: Option<UsesUnknown>,
-    },
+    NotServed(Fallback),
+}
+
+/// What the single-file fallback is handed: the analysis hover reads at the
+/// cursor, the project's reason where the folds serve the file but recorded
+/// nothing at the cursor, and the signature file the project pairs the
+/// cursor's file with, where it pairs it with one.
+struct Fallback {
+    analysis: Analysis,
+    project_reason: Option<UsesUnknown>,
+    signature: Option<PathBuf>,
 }
 
 struct ReferenceScan {
@@ -299,15 +329,18 @@ fn project_references(
     include_declaration: bool,
     watch: &Watch,
 ) -> Result<ProjectAnswer, Superseded> {
-    let alone = ProjectAnswer::NotServed {
-        analysis: Analysis::SingleFile,
-        project_reason: None,
+    let alone = || {
+        ProjectAnswer::NotServed(Fallback {
+            analysis: Analysis::SingleFile,
+            project_reason: None,
+            signature: None,
+        })
     };
     let Ok(path) = uri.to_file_path() else {
-        return Ok(alone);
+        return Ok(alone());
     };
     let Some(project) = state.workspace.owning_project_watched(&path, watch)? else {
-        return Ok(alone);
+        return Ok(alone());
     };
     watch.check()?;
     let State {
@@ -319,12 +352,12 @@ fn project_references(
     let Some(prefix) =
         semantic.resolved_prefix_and_env_watched(&project, usize::MAX, workspace, docs, watch)?
     else {
-        return Ok(alone);
+        return Ok(alone());
     };
     // The cursor's item is found in the parses the fold ran over, so the
     // index names the item the fold resolved there.
     let Some(idx) = prefix.parses().index_of(&path) else {
-        return Ok(alone);
+        return Ok(alone());
     };
     // Step 1 of the precedence decides whether inference is read at all: a
     // resolver answer of a kind inference never records is served as it is,
@@ -345,7 +378,7 @@ fn project_references(
         let Some(inferred) =
             semantic.inferred_prefix_watched(&project, usize::MAX, workspace, docs, watch)?
         else {
-            return Ok(alone);
+            return Ok(alone());
         };
         ProjectFold {
             resolved: Arc::clone(inferred.prefix().resolved()),
@@ -362,14 +395,15 @@ fn project_references(
         }
     };
     let Some(idx) = fold.parses.index_of(&path) else {
-        return Ok(alone);
+        return Ok(alone());
     };
     // A signature item is inert in the folds, and hover reads it on its own.
     let Some(impl_file) = fold.parses.files()[idx].file.as_impl() else {
-        return Ok(ProjectAnswer::NotServed {
+        return Ok(ProjectAnswer::NotServed(Fallback {
             analysis: Analysis::Signature,
             project_reason: None,
-        });
+            signature: None,
+        }));
     };
     // What hover explains at the cursor, over the fold this answer reads.
     let project_reason = || {
@@ -387,10 +421,12 @@ fn project_references(
     let Some((target_range, target_res)) =
         served_resolution_with_range(fold.resolved.file(idx), fold.inferred_file(idx), byte)
     else {
-        return Ok(ProjectAnswer::NotServed {
+        return Ok(ProjectAnswer::NotServed(Fallback {
             analysis: Analysis::SingleFile,
             project_reason: Some(project_reason()),
-        });
+            signature: signature_partners(fold.parses.files())[idx]
+                .map(|sig| fold.parses.paths()[sig].clone()),
+        }));
     };
     let project_files = fold.resolved.len();
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
@@ -412,6 +448,15 @@ fn project_references(
             label_cost: labels.cost,
         }));
     }
+    if let Some(signature) = signature_unfollowed(&fold, target_res, idx) {
+        return Ok(ProjectAnswer::Answer(ReferencesAnswer {
+            mode: "project",
+            target_kind: resolution_kind(target_res),
+            project_files,
+            scan: Err(UsesUnknown::ThroughSignature { signature }),
+            label_cost: labels.cost,
+        }));
+    }
     let decl_anchor = declaration_anchor(&fold.resolved, target_res, idx);
     let scan = collect_locations(
         &mut labels,
@@ -429,6 +474,176 @@ fn project_references(
         scan: Ok(scan),
         label_cost: labels.cost,
     }))
+}
+
+/// The file and definition of `target_res`'s declaration (served at a cursor
+/// of item `cursor`), where it is in the project.
+fn target_def(
+    resolved: &ResolvedProject,
+    target_res: Resolution,
+    cursor: usize,
+) -> Option<(usize, &Def)> {
+    match target_res {
+        Resolution::Local(id) => Some((cursor, resolved.file(cursor).def(id))),
+        Resolution::Item(_) | Resolution::EarlierFileType { .. } => resolved.item_def(target_res),
+        Resolution::Entity(_)
+        | Resolution::Member { .. }
+        | Resolution::UnionCase { .. }
+        | Resolution::Deferred(_)
+        | Resolution::Unresolved => None,
+    }
+}
+
+/// The name a use of `def` (declared in the file whose tree is `root`) is
+/// spelled by, without backticks, or `None` where its uses are not looked
+/// for by name: an active pattern or one of its cases, a declaration that is
+/// not one identifier token, and an operator, which is also used by other
+/// spellings than its declaration's (a prefix operator without its `~`, any
+/// operator by its compiled `op_` name, and the reverse).
+fn plain_name(root: &SyntaxNode, def: &Def) -> Option<String> {
+    if matches!(
+        def.kind,
+        DefKind::ActivePattern | DefKind::ActivePatternCase
+    ) {
+        return None;
+    }
+    let name = root
+        .token_at_offset(def.range.start())
+        .find(|token| token.kind() == SyntaxKind::IDENT_TOK && token.fcs_range() == def.range)
+        .map(|token| unticked(token.text()).to_string())?;
+    let plain = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_')
+        && !name.starts_with("op_");
+    plain.then_some(name)
+}
+
+/// `text` without the double backticks that quote it, where they do.
+fn unticked(text: &str) -> &str {
+    text.strip_prefix("``")
+        .and_then(|inner| inner.strip_suffix("``"))
+        .unwrap_or(text)
+}
+
+/// Whether `token` may spell `name`:
+/// - an identifier does exactly where its own text, without backticks, is
+///   `name`;
+/// - a token that holds no code (trivia, a comment, a string or character
+///   literal) and a keyword (all letters, of fixed spelling) never do;
+/// - any other token does where its text holds `name` as a plain substring,
+///   with no look at its neighbours: an `ERROR` token parser recovery left,
+///   an interpolated string's fragment, a lexer error.
+fn may_spell(token: &borzoi_cst::syntax::SyntaxToken, name: &str) -> bool {
+    let kind = token.kind();
+    if kind == SyntaxKind::IDENT_TOK {
+        return unticked(token.text()) == name;
+    }
+    let code_free = kind.is_trivia()
+        || matches!(
+            kind,
+            SyntaxKind::CHAR_LIT
+                | SyntaxKind::STRING_LIT
+                | SyntaxKind::VERBATIM_STRING_LIT
+                | SyntaxKind::TRIPLE_STRING_LIT
+                | SyntaxKind::BYTE_STRING_LIT
+                | SyntaxKind::VERBATIM_BYTE_STRING_LIT
+                | SyntaxKind::TRIPLE_BYTE_STRING_LIT
+                | SyntaxKind::SOURCE_IDENTIFIER_LIT
+        );
+    let text = token.text();
+    // A keyword: a token of fixed spelling, all letters, that is neither an
+    // identifier nor recovery's `ERROR`. FCS lexes the same text as the same
+    // one keyword, so no name hides in it.
+    let keyword = kind != SyntaxKind::ERROR
+        && !text.is_empty()
+        && text.chars().all(|c| c.is_ascii_alphabetic() || c == '_');
+    !code_free && !keyword && text.contains(name)
+}
+
+/// The signature file through which a later file may name `target_res`
+/// (served at a cursor of item `cursor`), which find-references does not
+/// follow, or `None` where no later file can name it through one.
+///
+/// Whether the target's file has a signature is read from the Compile list
+/// ([`signature_partners`]: a signature pairs with the first later
+/// implementation of its qualified name), not from whether the resolver
+/// matched the target's declaration in it. A target declared in a signature
+/// file has one. A target declared in an implementation file the project
+/// pairs with a signature file has one, unless it is proved private to the
+/// implementation:
+/// - a local that no other file can name ([`unnameable_elsewhere`]);
+/// - or a target the signature file never spells: no token of it may spell
+///   the target's name ([`may_spell`]). Whatever a signature file does not
+///   name, it hides, and a later file sees the implementation only through
+///   it.
+///
+/// A target not looked for by name ([`plain_name`]: an operator, an active
+/// pattern) is never proved private. A target of a referenced assembly has
+/// no signature file in the project.
+fn signature_unfollowed(
+    fold: &ProjectFold,
+    target_res: Resolution,
+    cursor: usize,
+) -> Option<PathBuf> {
+    let (decl_file, def) = target_def(&fold.resolved, target_res, cursor)?;
+    let files = fold.parses.files();
+    let signature = if files[decl_file].file.as_impl().is_none() {
+        decl_file
+    } else {
+        let signature = signature_partners(files)[decl_file]?;
+        let root = files[decl_file].file.syntax();
+        if matches!(target_res, Resolution::Local(_)) && unnameable_elsewhere(root, def) {
+            return None;
+        }
+        if let Some(name) = plain_name(root, def)
+            && !files[signature]
+                .file
+                .syntax()
+                .descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+                .any(|token| may_spell(&token, &name))
+        {
+            return None;
+        }
+        signature
+    };
+    Some(fold.parses.paths()[signature].clone())
+}
+
+/// Whether the local `def`, declared in the file whose tree is `root`, is one
+/// that no other file can name: a parameter or a value bound inside an
+/// expression (a lambda's, a `let` in a body, a `match` clause's), a class's
+/// own `let`, or a module-level function's parameter (a named argument names
+/// a method's parameter, never a function's). A method's, a property's, a
+/// constructor's or a primary constructor's parameter is named from another
+/// file by a named argument; a type, a case, a field and anything else this
+/// does not place may be exported.
+fn unnameable_elsewhere(root: &SyntaxNode, def: &Def) -> bool {
+    if !matches!(
+        def.kind,
+        DefKind::Parameter | DefKind::PatternLocal | DefKind::Value { .. }
+    ) {
+        return false;
+    }
+    let Some(token) = root
+        .token_at_offset(def.range.start())
+        .find(|token| token.fcs_range() == def.range)
+    else {
+        return false;
+    };
+    for node in token.parent_ancestors() {
+        if Expr::can_cast(node.kind()) {
+            return true;
+        }
+        match node.kind() {
+            SyntaxKind::MEMBER_LET_BINDINGS => return true,
+            SyntaxKind::LET_DECL => return def.kind == DefKind::Parameter,
+            SyntaxKind::MEMBER_DEFN | SyntaxKind::IMPLICIT_CTOR => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The (file_idx, range) of the binder for `target_res`, if any. `Local` is
@@ -664,11 +879,51 @@ fn single_file_references(
     text: &Arc<str>,
     byte: usize,
     include_declaration: bool,
+    fallback: Fallback,
+) -> ReferencesAnswer {
+    let Fallback {
+        analysis,
+        project_reason,
+        signature,
+    } = fallback;
+    let span = tracing::info_span!("find_references.single_file");
+    let _guard = span.enter();
+    let mut answer = single_file_answer(
+        state,
+        uri,
+        text,
+        byte,
+        include_declaration,
+        analysis,
+        project_reason,
+    );
+    // A signature file gives no list: what it declares is used through it,
+    // from later files. Where the analysis identified nothing at the cursor,
+    // the reason is hover's, which says a signature file is analysed alone.
+    if is_signature_buffer(uri) && answer.scan.is_ok() {
+        answer.scan = Err(UsesUnknown::SignatureFile);
+    }
+    // An implementation file the project pairs with a signature file gives
+    // no list from its single-file analysis, which does not read the
+    // signature file, so cannot prove a target private to it.
+    if let Some(signature) = signature
+        && answer.scan.is_ok()
+    {
+        answer.scan = Err(UsesUnknown::ThroughSignature { signature });
+    }
+    answer
+}
+
+/// [`single_file_references`] before a signature file is accounted for.
+fn single_file_answer(
+    state: &mut State,
+    uri: &Uri,
+    text: &Arc<str>,
+    byte: usize,
+    include_declaration: bool,
     analysis: Analysis,
     project_reason: Option<UsesUnknown>,
 ) -> ReferencesAnswer {
-    let span = tracing::info_span!("find_references.single_file");
-    let _guard = span.enter();
     // Where the folds serve the file, a cursor the single-file analysis
     // cannot identify either has the project's reason, as hover gives it.
     let unknown = |target_kind, why: UsesUnknown| ReferencesAnswer {
@@ -1246,7 +1501,8 @@ mod tests {
     /// A chain of `n` implementation files, each with a signature file or
     /// without, each calling the previous one's `g` through an `open`, as
     /// `g (x = true)` or `g true`. Every implementation file exports `g`, `x`
-    /// and `r` (the first, `g` alone), and every signature file `g`.
+    /// and `r` (the first, `g` and `h`), and every signature file `g`. No
+    /// signature file names `h`, so it keeps its list where they are there.
     fn chain(n: usize, labelled: bool, signatures: bool) -> Vec<(String, String)> {
         let argument = if labelled { "(x = true)" } else { "true" };
         let mut files = Vec::new();
@@ -1258,7 +1514,7 @@ mod tests {
                 ));
             }
             let text = if k == 0 {
-                "module F0\nlet g (x: bool) = x\n".to_string()
+                "module F0\nlet g (x: bool) = x\nlet h = 0\n".to_string()
             } else {
                 format!(
                     "module F{k}\nopen F{}\nlet x = true\nlet r = g {argument}\nlet g (x: bool) = x\n",
@@ -1308,18 +1564,22 @@ mod tests {
                 for labelled in [true, false] {
                     let files = chain(n, labelled, signatures);
                     let cursor = files.iter().position(|(name, _)| name == "F0.fs").unwrap();
+                    // From `h`, which no signature file names, so the list is
+                    // given and the scan reads every file.
                     let (steps, entries) = label_cost_at(
                         &files,
                         cursor,
                         Position {
-                            line: 1,
+                            line: 2,
                             character: 4,
                         },
                     );
                     let calls = (n - 1) as i64;
                     // Each call, and each call's equality.
                     let applications = if labelled { 2 * calls } else { calls };
-                    let exports = (1 + 3 * (n - 1) + if signatures { n } else { 0 }) as i64;
+                    // `F0.fs`'s `g` and `h`, each later file's three, and
+                    // each signature file's `g`.
+                    let exports = (2 + 3 * (n - 1) + if signatures { n } else { 0 }) as i64;
                     let what = format!("n = {n}, signatures = {signatures}, labelled = {labelled}");
                     assert_eq!(steps, applications, "{what}");
                     assert_eq!(entries, if labelled { exports } else { 0 }, "{what}");

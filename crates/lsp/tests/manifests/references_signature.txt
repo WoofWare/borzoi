@@ -1,0 +1,151 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --test all references_signature::
+a class, A.fs:101-102 "y" (declaration)	list of 1
+a class, A.fs:111-117 "secret"	list of 1
+a class, A.fs:118-119 "y"	list of 1
+a class, A.fs:129-130 "_" (declaration)	refused: hover's reason
+a class, A.fs:131-136 "Named" (declaration)	refused: hover's reason
+a class, A.fs:138-139 "x" (declaration)	refused: through a signature
+a class, A.fs:14-15 "C" (declaration)	refused: through a signature
+a class, A.fs:16-20 "seed" (declaration)	refused: through a signature
+a class, A.fs:162-163 "w" (declaration)	list of 1
+a class, A.fs:167-168 "w"	list of 1
+a class, A.fs:171-172 "x"	refused: through a signature
+a class, A.fs:202-203 "_" (declaration)	refused: hover's reason
+a class, A.fs:204-210 "Hidden" (declaration)	refused: hover's reason
+a class, A.fs:212-213 "z" (declaration)	list of 1
+a class, A.fs:222-223 "z"	list of 1
+a class, A.fs:35-41 "secret" (declaration)	list of 1
+a class, A.fs:42-43 "k" (declaration)	list of 1
+a class, A.fs:46-47 "k"	list of 1
+a class, A.fs:50-54 "seed"	refused: through a signature
+a class, A.fs:66-67 "_" (declaration)	refused: hover's reason
+a class, A.fs:68-76 "ToString" (declaration)	refused: hover's reason
+a class, A.fs:7-8 "A" (declaration)	refused: hover's reason
+a class, A.fs:94-95 "_" (declaration)	refused: hover's reason
+a class, A.fs:96-99 "Run" (declaration)	refused: hover's reason
+a class, A.fsi:14-15 "C" (declaration)	refused: signature file
+a class, A.fsi:20-23 "new" (declaration)	refused: no name
+a class, A.fsi:25-29 "seed" (declaration)	refused: hover's reason
+a class, A.fsi:38-39 "C"	refused: hover's reason
+a class, A.fsi:49-52 "Run" (declaration)	refused: hover's reason
+a class, A.fsi:7-8 "A" (declaration)	refused: hover's reason
+a class, A.fsi:74-79 "Named" (declaration)	refused: hover's reason
+a class, A.fsi:81-82 "x" (declaration)	refused: hover's reason
+a class, B.fs:13-14 "c" (declaration)	list of 3
+a class, B.fs:17-18 "A"	refused: hover's reason
+a class, B.fs:17-20 "A.C"	refused: hover's reason
+a class, B.fs:21-25 "seed"	refused: hover's reason
+a class, B.fs:35-36 "s" (declaration)	list of 0
+a class, B.fs:39-40 "c"	list of 3
+a class, B.fs:56-57 "r" (declaration)	list of 0
+a class, B.fs:60-61 "c"	list of 3
+a class, B.fs:60-65 "c.Run"	refused: hover's reason
+a class, B.fs:7-8 "B" (declaration)	refused: hover's reason
+a class, B.fs:70-71 "c"	list of 3
+a class, B.fs:70-77 "c.Named"	refused: hover's reason
+a class, B.fs:78-79 "x"	refused: hover's reason
+a namespace, A.fs:10-11 "N" (declaration)	refused: hover's reason
+a namespace, A.fs:19-20 "M" (declaration)	refused: hover's reason
+a namespace, A.fs:29-30 "v" (declaration)	refused: through a signature
+a namespace, A.fs:41-42 "w" (declaration)	list of 0
+a namespace, A.fs:45-46 "v"	refused: through a signature
+a namespace, A.fsi:10-11 "N" (declaration)	refused: hover's reason
+a namespace, A.fsi:19-20 "M" (declaration)	refused: hover's reason
+a namespace, A.fsi:29-30 "v" (declaration)	refused: hover's reason
+a namespace, B.fs:13-14 "b" (declaration)	list of 0
+a namespace, B.fs:17-18 "N"	refused: hover's reason
+a namespace, B.fs:17-22 "N.M.v"	refused: through a signature
+a namespace, B.fs:19-20 "M"	refused: hover's reason
+a namespace, B.fs:7-8 "B" (declaration)	refused: hover's reason
+module values, A.fs:108-109 "U" (declaration)	list of 0
+module values, A.fs:112-117 "Case1" (declaration)	list of 0
+module values, A.fs:120-125 "Case2" (declaration)	list of 1
+module values, A.fs:129-130 "v" (declaration)	refused: hover's reason
+module values, A.fs:13-18 "limit" (declaration)	refused: through a signature
+module values, A.fs:140-141 "t" (declaration)	list of 0
+module values, A.fs:146-149 "Fld"	refused: hover's reason
+module values, A.fs:152-153 "f"	list of 1
+module values, A.fs:162-163 "u" (declaration)	list of 0
+module values, A.fs:166-171 "Case2"	list of 1
+module values, A.fs:172-173 "v"	refused: hover's reason
+module values, A.fs:183-184 "g" (declaration)	list of 0
+module values, A.fs:192-193 "w" (declaration)	list of 1
+module values, A.fs:197-198 "w"	list of 1
+module values, A.fs:204-209 "limit"	refused: through a signature
+module values, A.fs:214-215 "h" (declaration)	list of 0
+module values, A.fs:229-234 "limit" (declaration)	list of 1
+module values, A.fs:243-248 "limit"	list of 1
+module values, A.fs:27-33 "hidden" (declaration)	list of 1
+module values, A.fs:42-51 "hiddenToo" (declaration)	refused: through a signature
+module values, A.fs:54-60 "hidden"	list of 1
+module values, A.fs:65-66 "f" (declaration)	list of 1
+module values, A.fs:67-68 "q" (declaration)	list of 1
+module values, A.fs:7-8 "A" (declaration)	refused: hover's reason
+module values, A.fs:71-76 "limit"	refused: through a signature
+module values, A.fs:79-80 "q"	list of 1
+module values, A.fs:86-87 "T" (declaration)	list of 0
+module values, A.fs:92-95 "Fld" (declaration)	refused: hover's reason
+module values, A.fsi:39-44 "limit" (declaration)	refused: hover's reason
+module values, A.fsi:54-63 "hiddenToo" (declaration)	refused: hover's reason
+module values, A.fsi:7-8 "A" (declaration)	refused: hover's reason
+module values, B.fs:13-14 "a" (declaration)	list of 1
+module values, B.fs:17-18 "A"	refused: hover's reason
+module values, B.fs:17-24 "A.limit"	refused: through a signature
+module values, B.fs:27-28 "A"	refused: hover's reason
+module values, B.fs:27-38 "A.hiddenToo"	refused: through a signature
+module values, B.fs:7-8 "B" (declaration)	refused: hover's reason
+module values, C.fs:13-14 "c" (declaration)	list of 0
+module values, C.fs:17-18 "B"	refused: hover's reason
+module values, C.fs:17-20 "B.a"	list of 1
+module values, C.fs:23-24 "A"	refused: hover's reason
+module values, C.fs:23-30 "A.limit"	refused: through a signature
+module values, C.fs:7-8 "C" (declaration)	refused: hover's reason
+types, A.fs:101-105 "make" (declaration)	refused: through a signature
+types, A.fs:113-119 "Secret"	refused: hover's reason
+types, A.fs:130-134 "read" (declaration)	refused: through a signature
+types, A.fs:135-136 "a" (declaration)	list of 1
+types, A.fs:139-140 "a"	list of 1
+types, A.fs:139-147 "a.Secret"	refused: hover's reason
+types, A.fs:14-15 "T" (declaration)	refused: through a signature
+types, A.fs:20-23 "Fld" (declaration)	refused: hover's reason
+types, A.fs:36-37 "U" (declaration)	refused: through a signature
+types, A.fs:44-49 "Case1" (declaration)	refused: through a signature
+types, A.fs:54-59 "Case2" (declaration)	refused: through a signature
+types, A.fs:63-64 "v" (declaration)	refused: hover's reason
+types, A.fs:7-8 "A" (declaration)	refused: hover's reason
+types, A.fs:75-78 "Abs" (declaration)	refused: through a signature
+types, A.fs:83-89 "Secret" (declaration)	refused: hover's reason
+types, A.fsi:105-109 "read" (declaration)	refused: hover's reason
+types, A.fsi:111-114 "Abs"	refused: hover's reason
+types, A.fsi:14-15 "T" (declaration)	refused: signature file
+types, A.fsi:20-23 "Fld" (declaration)	refused: hover's reason
+types, A.fsi:36-37 "U" (declaration)	refused: signature file
+types, A.fsi:44-49 "Case1" (declaration)	refused: signature file
+types, A.fsi:54-59 "Case2" (declaration)	refused: signature file
+types, A.fsi:63-64 "v" (declaration)	refused: hover's reason
+types, A.fsi:7-8 "A" (declaration)	refused: hover's reason
+types, A.fsi:75-78 "Abs" (declaration)	refused: signature file
+types, A.fsi:83-87 "make" (declaration)	refused: hover's reason
+types, A.fsi:97-100 "Abs"	refused: hover's reason
+types, B.fs:102-103 "u"	list of 1
+types, B.fs:109-110 "A"	refused: hover's reason
+types, B.fs:109-116 "A.Case1"	refused: hover's reason
+types, B.fs:13-14 "t" (declaration)	list of 1
+types, B.fs:132-133 "t"	list of 1
+types, B.fs:132-137 "t.Fld"	refused: hover's reason
+types, B.fs:16-17 "A"	refused: hover's reason
+types, B.fs:16-19 "A.T"	refused: hover's reason
+types, B.fs:24-27 "Fld"	refused: hover's reason
+types, B.fs:38-39 "u" (declaration)	list of 1
+types, B.fs:42-43 "A"	refused: hover's reason
+types, B.fs:42-49 "A.Case2"	refused: through a signature
+types, B.fs:50-51 "v"	refused: hover's reason
+types, B.fs:61-62 "x" (declaration)	list of 0
+types, B.fs:65-66 "A"	refused: hover's reason
+types, B.fs:65-71 "A.read"	refused: through a signature
+types, B.fs:7-8 "B" (declaration)	refused: hover's reason
+types, B.fs:73-74 "A"	refused: hover's reason
+types, B.fs:73-79 "A.make"	refused: through a signature
+types, B.fs:88-93 "isOne" (declaration)	list of 0
