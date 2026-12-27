@@ -21,6 +21,7 @@ pub mod corpus_manifest;
 pub mod fcs_record;
 pub mod normalised_ast;
 pub mod oracle;
+pub mod pars_fsy;
 mod range_audit;
 pub mod recovery;
 pub mod swallowed;
@@ -398,6 +399,42 @@ pub struct FcsTerminal {
 /// compiler: the terminals, like the tables that read them, are the current
 /// compiler's, whose lex filter need not agree with the one `ast-batch` asks.
 pub fn fcs_terminals_at(path: &Path, source: &str, lang_text: &str) -> Vec<FcsTerminal> {
+    let line_index = LineIndex::new(source);
+    fcs_terminal_dump(path, lang_text)
+        .into_iter()
+        .map(|t| FcsTerminal {
+            name: t.kind,
+            tag: t.tag,
+            span: line_index.offset(t.range.start.line, t.range.start.col)
+                ..line_index.offset(t.range.end.line, t.range.end.col),
+        })
+        .collect()
+}
+
+/// The tags of [`fcs_terminals_at`]'s terminals, without their spans: all
+/// FsYacc's engine reads, so it needs no text of the file's, which need not
+/// be UTF-8.
+pub fn fcs_terminal_tags_at(path: &Path, lang_text: &str) -> Vec<usize> {
+    fcs_terminal_dump(path, lang_text)
+        .into_iter()
+        .map(|t| t.tag)
+        .collect()
+}
+
+/// One terminal of `fcs-dump`'s terminals request, as it writes it.
+#[derive(Deserialize)]
+struct DumpedTerminal {
+    #[serde(rename = "Kind")]
+    kind: String,
+    #[serde(rename = "Tag")]
+    tag: usize,
+    #[serde(rename = "Range")]
+    range: FcsRange,
+}
+
+/// `fcs-dump`'s terminals request for the file at `path` at `lang_text`
+/// ([`fcs_terminals_at`] has what it holds and when it panics).
+fn fcs_terminal_dump(path: &Path, lang_text: &str) -> Vec<DumpedTerminal> {
     assert!(
         matches!(Oracle::for_lang_text(lang_text), Oracle::Current),
         "the terminals are the current compiler's, which does not grade {lang_text}"
@@ -407,16 +444,7 @@ pub fn fcs_terminals_at(path: &Path, source: &str, lang_text: &str) -> Vec<FcsTe
     #[derive(Deserialize)]
     struct Dump {
         #[serde(rename = "Tokens")]
-        tokens: Vec<Token>,
-    }
-    #[derive(Deserialize)]
-    struct Token {
-        #[serde(rename = "Kind")]
-        kind: String,
-        #[serde(rename = "Tag")]
-        tag: usize,
-        #[serde(rename = "Range")]
-        range: FcsRange,
+        tokens: Vec<DumpedTerminal>,
     }
     let dump: Dump = serde_json::from_str(&json).unwrap_or_else(|e| {
         panic!(
@@ -424,16 +452,7 @@ pub fn fcs_terminals_at(path: &Path, source: &str, lang_text: &str) -> Vec<FcsTe
             path.display()
         )
     });
-    let line_index = LineIndex::new(source);
     dump.tokens
-        .into_iter()
-        .map(|t| FcsTerminal {
-            name: t.kind,
-            tag: t.tag,
-            span: line_index.offset(t.range.start.line, t.range.start.col)
-                ..line_index.offset(t.range.end.line, t.range.end.col),
-        })
-        .collect()
 }
 
 /// [`fcs_ast_batch`] at the `<LangVersion>` `lang_text`, which the request
@@ -859,6 +878,22 @@ struct FcsAstDiagnostic {
     /// severity, not just span + message.
     #[serde(rename = "Severity")]
     severity: String,
+}
+
+/// The numbers of the errors (not warnings) in an `fcs-dump ast` payload,
+/// sorted, each once.
+pub fn fcs_error_numbers(json: &str) -> Vec<i64> {
+    let dump: FcsAstDiagnostics =
+        serde_json::from_str(json).expect("fcs-dump ast diagnostics shape");
+    let mut numbers: Vec<i64> = dump
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.severity == "Error")
+        .map(|d| d.error_number)
+        .collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    numbers
 }
 
 pub fn fcs_parse_had_errors(json: &str) -> bool {
