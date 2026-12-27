@@ -2796,6 +2796,18 @@ impl<'src> Parser<'src> {
         self.builder.start_node(SyntaxKind::RECORD_FIELD);
         // Field name — FCS's `RecordFieldName` (a `SynLongIdent`).
         self.parse_long_ident_path("record field");
+        // A field cut short at the record's own `}` (`{ a = b; c }`) has no
+        // `=` and no value. The filtered stream skips that swallowed `}`, so
+        // what it shows next is the enclosing expression's, or the next
+        // declaration's: neither is this field's.
+        if let Some(closer) = self.record_closer_next() {
+            self.push_in_place_recovery_error(ParseError {
+                message: "expected `=` after record field name".to_string(),
+                span: closer,
+            });
+            self.builder.finish_node();
+            return;
+        }
         // `=`.
         if matches!(
             self.peek(),
@@ -2807,7 +2819,7 @@ impl<'src> Parser<'src> {
                 .peek()
                 .map(|(_, s)| s.clone())
                 .unwrap_or_else(|| self.source.len()..self.source.len());
-            self.errors.push(ParseError {
+            self.push_in_place_recovery_error(ParseError {
                 message: "expected `=` after record field name".to_string(),
                 span,
             });
@@ -2825,7 +2837,15 @@ impl<'src> Parser<'src> {
         // it is a single `parse_expr` that stops at the `;`/offside field
         // separator. It must *not* go through the seq-block gatherer, because in
         // a record `;` separates *fields*, not statements within one value.
-        if matches!(
+        //
+        // A value cut short at the record's own `}` (`{ a = b; c = }`) is
+        // missing, as a name cut short there is.
+        if let Some(closer) = self.record_closer_next() {
+            self.push_in_place_recovery_error(ParseError {
+                message: "expected a value for the record field".to_string(),
+                span: closer,
+            });
+        } else if matches!(
             self.peek(),
             Some((Ok(FilteredToken::Virtual(Virtual::BlockBegin)), _)),
         ) {
@@ -2838,12 +2858,21 @@ impl<'src> Parser<'src> {
                 .peek()
                 .map(|(_, s)| s.clone())
                 .unwrap_or_else(|| self.source.len()..self.source.len());
-            self.errors.push(ParseError {
+            self.push_in_place_recovery_error(ParseError {
                 message: "expected a value for the record field".to_string(),
                 span,
             });
         }
         self.builder.finish_node();
+    }
+
+    /// The span of the record's own `}` when it is the next significant raw
+    /// token: the filtered stream has swallowed it.
+    fn record_closer_next(&self) -> Option<Range<usize>> {
+        match self.next_non_trivia_raw_at_pos_with_span() {
+            Some((Token::RBrace, span)) => Some(span),
+            _ => None,
+        }
     }
 
     /// Whether the cursor is at the start of a record binding (FCS's

@@ -62,6 +62,26 @@ fn base_path(name: &str) -> PathBuf {
         .join(format!("{name}.base.txt"))
 }
 
+/// The accepted file of recovery grid `name`
+/// (`tests/manifests/<name>.accepted.txt`): the keys the branch is knowingly
+/// worse on than the base, pinned line by line under the rule in
+/// `docs/parser-recovery-oracle.md` ("What recovery must match"), with the
+/// issue that accounts for them in its header. Written by hand: no
+/// environment variable rewrites it. Pass it to
+/// [`check_no_worse_than_base`] as it is, so a line that no longer diverges
+/// fails as stale and a loss not in it fails as worse.
+pub fn read_accepted(name: &str) -> Vec<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/manifests")
+        .join(format!("{name}.accepted.txt"));
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("no accepted file at {} ({e})", path.display()));
+    Manifest::parse(&text)
+        .unwrap_or_else(|(line, e)| panic!("{} is malformed at line {line}: {e}", path.display()))
+        .entries()
+        .to_vec()
+}
+
 /// A recovery grid must not diverge from FCS on any cell where the base
 /// parser agrees with it: every key in `divergent` (a cell, or a cell and the
 /// declaration it grades, spelled the same under any parser) must be in the
