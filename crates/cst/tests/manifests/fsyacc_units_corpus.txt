@@ -1,0 +1,16 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_corpus_diff:: -- --ignored
+(corpus)	files=6397
+(corpus) accepted	files=5670
+(corpus) no verdict	files=2
+(corpus) rejected	files=725
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/codepage/libCodepage.fs	declined: not UTF-8, so no spans to key units by
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/PermittedLocations/E_orderingOfAccessibilityKeyword_let01.fs	differs missing(module[0]/nested@81/Let@114 module[0]/nested@81/Let@161 module[0]/nested@81/Let@208) extra(module[0]/nested@81/Let@104 module[0]/nested@81/Let@151 module[0]/nested@81/Let@198)
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/PermittedLocations/E_orderingOfAccessibilityKeyword_type01.fs	differs missing(module[0]/nested@79/Types@110) extra(module[0]/nested@79/Types@102)
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleAbbreviations/E_InvalidAbbrevName02.fs	differs missing() extra(module[0]/ModuleAbbrev@105)
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/global/E_AsModuleName.fsx	differs missing() extra(Module@0)
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/E_IndexedPropertySetter01.fs	differs missing() extra(module[0]/Expr@532)
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/match01.fs	differs missing(module[0]/Expr@223) extra(module[0]/Expr@217)
+tests/FSharp.Core.UnitTests/FSharp.Core/ComparersRegression.fs	no-fcs-verdict: fcs-error
+tests/fsharp/core/large/sequential/LargeSequential-maxtested.fs	no-fcs-verdict: fcs-error
