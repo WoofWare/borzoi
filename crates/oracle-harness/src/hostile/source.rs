@@ -210,6 +210,28 @@ const TABLE: &[(Dimension, Mutation, &str)] = &[
         "a backticked module name of a hundred thousand two-byte characters",
     ),
     (
+        Dimension::LongRun,
+        AppendRun(b"", b"1", 100_000, b"\n"),
+        "a number of a hundred thousand ASCII digits",
+    ),
+    (
+        Dimension::LongRun,
+        AppendRun(b"", "\u{663}".as_bytes(), 100_000, b"\n"),
+        "a number of a hundred thousand Arabic-Indic digits, two bytes each: F# reads every \
+         BMP decimal digit as one",
+    ),
+    (
+        Dimension::LongRun,
+        AppendRun(b"", "\u{ff13}".as_bytes(), 100_000, b"\n"),
+        "a number of a hundred thousand fullwidth digits, three bytes each",
+    ),
+    (
+        Dimension::LongRun,
+        AppendRun("let x = \u{663}'".as_bytes(), "\u{663}".as_bytes(), 100_000, b"\n"),
+        "a number glued to a quote and a hundred thousand digits: a malformed literal whose tail \
+         of identifier characters is the run",
+    ),
+    (
         Dimension::ByteOrderMark,
         Prepend("\u{feff}".as_bytes()),
         "a UTF-8 byte order mark, which is no part of the first token",
@@ -737,6 +759,10 @@ mod tests {
                 format!("x{}\n", "a\u{e9}\u{4e2d}_'1".repeat(20_000)).into_bytes(),
                 format!("// {}\n", "\u{e9}".repeat(100_000)).into_bytes(),
                 format!("module ``{}`` =\n    let x = 1\n", "\u{e9}".repeat(100_000)).into_bytes(),
+                format!("{}\n", "1".repeat(100_000)).into_bytes(),
+                format!("{}\n", "\u{663}".repeat(100_000)).into_bytes(),
+                format!("{}\n", "\u{ff13}".repeat(100_000)).into_bytes(),
+                format!("let x = \u{663}'{}\n", "\u{663}".repeat(100_000)).into_bytes(),
             ])
         );
         let line_ends: BTreeSet<_> = alphabet()

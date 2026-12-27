@@ -3238,8 +3238,10 @@ impl<'src> Parser<'src> {
         match self.peek().cloned() {
             Some((Ok(FilteredToken::Raw(Token::Int(text))), span)) => {
                 // The lexer takes any width; FCS rejects an out-of-i32-range
-                // value, so surface the same error.
-                if validate_decimal_int(text).is_err() {
+                // value, so surface the same error. A non-ASCII literal's
+                // value error is its lexeme's ([`numeric_value_is_lexical`]),
+                // so it is not validated here.
+                if !numeric_value_is_lexical(text) && validate_decimal_int(text).is_err() {
                     self.errors.push(ParseError {
                         message: format!("integer literal {text:?} outside 32-bit signed range"),
                         span,
@@ -3248,7 +3250,7 @@ impl<'src> Parser<'src> {
                 self.bump_into(SyntaxKind::INT32_LIT);
             }
             // FCS's malformed numeric literal is the `INT32` 0; its FS1156 is
-            // a lexical diagnostic (`malformed_numeric_diagnostics`).
+            // a lexical diagnostic (`numeric_lexeme_diagnostics`).
             Some((Ok(FilteredToken::Raw(Token::MalformedNumeric(_))), _)) => {
                 self.bump_into(SyntaxKind::INT32_LIT);
             }
@@ -3276,28 +3278,40 @@ impl<'src> Parser<'src> {
                 Ok(FilteredToken::Raw(Token::IntSuffixed(text) | Token::XIntSuffixed(text))),
                 span,
             )) => {
-                match classify_suffixed_int(text) {
-                    Ok(kind) => self.bump_into(kind),
-                    Err(IntSuffixedError::UnsupportedSuffix) => {
-                        // The suffix table grows commit-by-commit (plan
-                        // commits 5/6/7 add small/wide/native widths). Until
-                        // the matching kind lands, treat unsupported suffixes
-                        // as ERROR so the lossless invariant holds and the
-                        // diff test for that suffix is the gating signal.
-                        self.errors.push(ParseError {
-                            message: format!(
-                                "integer suffix in {text:?} not yet supported in phase 2"
-                            ),
-                            span,
-                        });
-                        self.bump_into(SyntaxKind::ERROR);
-                    }
-                    Err(IntSuffixedError::OutOfRange) => {
-                        self.errors.push(ParseError {
-                            message: format!("integer literal {text:?} outside its type's range"),
-                            span,
-                        });
-                        self.bump_into(SyntaxKind::ERROR);
+                // A non-ASCII literal's value error is its lexeme's
+                // ([`numeric_value_is_lexical`]), and FCS keeps the constant
+                // of the kind its suffix names, with that kind's error value 0.
+                let lexical_kind = numeric_value_is_lexical(text)
+                    .then(|| split_int_suffix(split_fold_sign(text).1))
+                    .flatten();
+                if let Some((kind, _)) = lexical_kind {
+                    self.bump_into(kind);
+                } else {
+                    match classify_suffixed_int(text) {
+                        Ok(kind) => self.bump_into(kind),
+                        Err(IntSuffixedError::UnsupportedSuffix) => {
+                            // The suffix table grows commit-by-commit (plan
+                            // commits 5/6/7 add small/wide/native widths). Until
+                            // the matching kind lands, treat unsupported suffixes
+                            // as ERROR so the lossless invariant holds and the
+                            // diff test for that suffix is the gating signal.
+                            self.errors.push(ParseError {
+                                message: format!(
+                                    "integer suffix in {text:?} not yet supported in phase 2"
+                                ),
+                                span,
+                            });
+                            self.bump_into(SyntaxKind::ERROR);
+                        }
+                        Err(IntSuffixedError::OutOfRange) => {
+                            self.errors.push(ParseError {
+                                message: format!(
+                                    "integer literal {text:?} outside its type's range"
+                                ),
+                                span,
+                            });
+                            self.bump_into(SyntaxKind::ERROR);
+                        }
                     }
                 }
             }
@@ -3305,13 +3319,15 @@ impl<'src> Parser<'src> {
                 // Decimal/exponent doubles: FCS's `floatp`/`floate`
                 // (`lex.fsl`:283-285), then `float(removeUnderscores ...)`
                 // parses the cleaned text; `f64::from_str` on the cleaned
-                // text gives the value verdict.
-                if text
-                    .chars()
-                    .filter(|c| *c != '_')
-                    .collect::<String>()
-                    .parse::<f64>()
-                    .is_err()
+                // text gives the value verdict. A non-ASCII literal's value
+                // error is its lexeme's ([`numeric_value_is_lexical`]).
+                if !numeric_value_is_lexical(text)
+                    && text
+                        .chars()
+                        .filter(|c| *c != '_')
+                        .collect::<String>()
+                        .parse::<f64>()
+                        .is_err()
                 {
                     self.errors.push(ParseError {
                         message: format!("invalid float literal {text:?}"),
@@ -3473,17 +3489,22 @@ impl<'src> Parser<'src> {
             Some((Ok(FilteredToken::Raw(Token::Decimal(_))), _)) => {
                 // `SynConst.Decimal` — lex.fsl:489-497 strips the trailing
                 // `m`/`M`, removes `_`, then `System.Decimal.Parse(...)` with
-                // `AllowExponent | Number` under `InvariantCulture`.
-                // Out-of-range values (FS1154 `lexOutsideDecimal`) belong
-                // to the diagnostic phase.
+                // `AllowExponent | Number` under `InvariantCulture`, which
+                // reads ASCII digits only: a non-ASCII `\Nd` digit, which the
+                // lexer's `digit` takes, fails it (FS1154 `lexOutsideDecimal`),
+                // and that error is the lexeme's ([`numeric_value_is_lexical`]).
+                // Out-of-range ASCII values (also FS1154) belong to the
+                // diagnostic phase.
                 self.bump_into(SyntaxKind::DECIMAL_LIT);
             }
             Some((Ok(FilteredToken::Raw(Token::Float32(text))), span)) => {
                 // Decimal/dotless single-precision floats: FCS's `evalFloat`
                 // (lex.fsl:212) strips the trailing `f`/`F` then removes
                 // underscores before `float32(...)`. Match the same prep
-                // before validating with Rust's `f32::from_str`.
-                if !float32_body_parses(text) {
+                // before validating with Rust's `f32::from_str`. A non-ASCII
+                // literal's value error is its lexeme's
+                // ([`numeric_value_is_lexical`]).
+                if !numeric_value_is_lexical(text) && !float32_body_parses(text) {
                     self.errors.push(ParseError {
                         message: format!("invalid float32 literal {text:?}"),
                         span,
@@ -3851,24 +3872,15 @@ impl<'src> Parser<'src> {
             Some((Ok(FilteredToken::Raw(t)), _)) => Some(t),
             _ => None,
         };
-        // FCS's grammar token here is `INT32` — an int32-typed literal: any
-        // unsuffixed decimal (`Token::Int`) / radix (`Token::XInt`,
-        // `0x`/`0o`/`0b`), or one carrying the int32 `l` suffix (`1l`, `0x1l`,
-        // lexed `IntSuffixed`/`XIntSuffixed` and classified `INT32_LIT`). A
-        // non-int32 suffix (`1L` int64, `1u` uint32, …) is a different int type,
-        // which FCS rejects here (FS0010).
-        let is_int32 = |t: Option<Token>| match t {
-            Some(Token::Int(_) | Token::XInt(_) | Token::MalformedNumeric(_)) => true,
-            Some(Token::IntSuffixed(s) | Token::XIntSuffixed(s)) => {
-                matches!(classify_suffixed_int(s), Ok(SyntaxKind::INT32_LIT))
-            }
-            _ => false,
-        };
+        // FCS's grammar token here is `INT32` — an int32-typed literal
+        // ([`token_is_int32_exponent`], the measure exponent's terminal). A
+        // non-int32 suffix (`1L` int64, `1u` uint32, …) is a different int
+        // type, which FCS rejects here (FS0010).
         matches!(raw(idx), Some(Token::Dot))
             && matches!(raw(idx + 1), Some(Token::LParen))
             && matches!(raw(idx + 2), Some(Token::ColonColon))
             && matches!(raw(idx + 3), Some(Token::Dot))
-            && is_int32(raw(idx + 4))
+            && raw(idx + 4).is_some_and(|t| token_is_int32_exponent(&t))
     }
 
     /// Parse FSharp.Core's library-only cons-cell field read `.( :: ).<int>` as a
