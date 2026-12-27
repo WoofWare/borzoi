@@ -1,0 +1,591 @@
+//! The **module-head corpus** behind `opened_module_head_grid` (#1996): a
+//! referenced assembly's module `H`, in scope by one route, against a type
+//! `H` the probe file declares, at an expression path `H.Leaf` or
+//! `H.Leaf.Length`.
+//!
+//! At an expression's written head FCS searches every module in scope before
+//! any type (`ResolveExprLongIdentPrim`: `moduleSearch`, then `tyconSearch`),
+//! so where the module holds `Leaf` it takes the path, wherever the type is
+//! written. The dimensions:
+//!
+//! - the **kind** of the file's type ([`Kind`]): a class or a record with a
+//!   static `Leaf`, a union with a case `Leaf`, each union and record with
+//!   `[<RequireQualifiedAccess>]` or not, and an abbreviation of a referenced
+//!   class with a static `Leaf`;
+//! - where the type is written ([`Placement`]): before the probe's `open` or
+//!   after it;
+//! - the module's **route** into scope ([`Route`]): a namespace the probe
+//!   opens, an `[<AutoOpen>]` module of it, an `[<AutoOpen>]` module nested
+//!   in one of those, an `[<AutoOpen>]` module of a module the probe opens,
+//!   the probe's enclosing namespace, that namespace's parent, a namespace an
+//!   `[<assembly: AutoOpen>]` names, a module one names, and an
+//!   `[<AutoOpen>]` module of that module;
+//! - which of the two holds `Leaf` ([`Holds`]): both, the module or the type
+//!   (with neither, nothing binds and the probe would not check);
+//! - **what** the module holds by the name `Leaf` ([`Content`]): a value, a
+//!   function, a literal, a struct, a class, a record, a union with a case
+//!   `Leaf`, an exception, an active pattern, a nested module, an
+//!   abbreviation, a measure, a delegate, an enum, a private value or an
+//!   extension member. Each but the value is crossed with a class and a union
+//!   kind, both placements, the two holdings where the module holds `Leaf`,
+//!   and the opened namespace's route only: what the module holds does not
+//!   depend on how it came into scope. FCS may bind nothing for some of them
+//!   (an error at the cell's own line), and the cell then pins that;
+//! - the **tail** ([`Tail`]): `H.Leaf`, or `H.Leaf.Length` after it, where
+//!   every `Leaf` is a string (a union case has no `Length`, so union kinds
+//!   are probed without it).
+//!
+//! Every cell has a head of its own, `H<key>`, so one fixture assembly holds
+//! them all, and two probe files ([`probes`]).
+
+use std::fmt::Write as _;
+
+/// The fixture's `<AssemblyName>`.
+pub const ASM: &str = "SemaModuleHeadFixture";
+/// The namespace the probe opens.
+pub const OPENED: &str = "ModHead.Opened";
+/// The probe's enclosing namespace, which the fixture also declares.
+pub const ENCLOSING: &str = "ModHead.Enclosing";
+/// The fixture's namespace-shaped `[<assembly: AutoOpen>]` target.
+pub const IMPLICIT: &str = "ModHead.Implicit";
+/// The fixture's module-shaped `[<assembly: AutoOpen>]` target.
+pub const MANIFEST_MODULE: &str = "ModHead.ManifestHost.Host";
+/// The parent of [`ENCLOSING`].
+pub const PARENT: &str = "ModHead";
+/// The module the probe opens, whose `[<AutoOpen>]` modules hold
+/// [`Route::OpenedModuleAutoOpen`]'s modules.
+pub const OPENED_MODULE: &str = "ModHead.Hosts.HostMod";
+/// The namespace of the classes the abbreviations name.
+pub const TARGETS: &str = "ModHead.Targets";
+/// The name of the probe file that opens [`OPENED`].
+pub const PROBE_FILE: &str = "ModuleHeadProbe.fs";
+/// The name of the probe file that opens [`OPENED_MODULE`].
+pub const PROBE_MODULE_FILE: &str = "ModuleHeadModuleProbe.fs";
+/// The name every path reads after its head.
+pub const LEAF: &str = "Leaf";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Class,
+    Record { rqa: bool },
+    Union { rqa: bool },
+    Abbreviation,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 6] = [
+        Kind::Class,
+        Kind::Record { rqa: false },
+        Kind::Record { rqa: true },
+        Kind::Union { rqa: false },
+        Kind::Union { rqa: true },
+        Kind::Abbreviation,
+    ];
+
+    fn tag(self) -> &'static str {
+        match self {
+            Kind::Class => "c",
+            Kind::Record { rqa: false } => "r",
+            Kind::Record { rqa: true } => "rq",
+            Kind::Union { rqa: false } => "u",
+            Kind::Union { rqa: true } => "uq",
+            Kind::Abbreviation => "a",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Placement {
+    BeforeOpen,
+    AfterOpen,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Route {
+    /// `module H` in [`OPENED`].
+    Opened,
+    /// `module H` in an `[<AutoOpen>]` module of [`OPENED`].
+    OpenedAutoOpen,
+    /// `module H` in an `[<AutoOpen>]` module of the module
+    /// [`OPENED_MODULE`], which the probe opens.
+    OpenedModuleAutoOpen,
+    /// `module H` in [`ENCLOSING`].
+    Enclosing,
+    /// `module H` in [`IMPLICIT`].
+    AssemblyAutoOpen,
+    /// `module H` in [`MANIFEST_MODULE`].
+    AssemblyAutoOpenModule,
+    /// `module H` in an `[<AutoOpen>]` module of [`MANIFEST_MODULE`].
+    AssemblyAutoOpenModuleAutoOpen,
+    /// `module H` in an `[<AutoOpen>]` module of an `[<AutoOpen>]` module of
+    /// [`OPENED`].
+    NestedAutoOpen,
+    /// `module H` in [`PARENT`].
+    Parent,
+}
+
+impl Route {
+    pub const ALL: [Route; 9] = [
+        Route::Opened,
+        Route::OpenedAutoOpen,
+        Route::OpenedModuleAutoOpen,
+        Route::Enclosing,
+        Route::AssemblyAutoOpen,
+        Route::AssemblyAutoOpenModule,
+        Route::AssemblyAutoOpenModuleAutoOpen,
+        Route::NestedAutoOpen,
+        Route::Parent,
+    ];
+
+    fn tag(self) -> &'static str {
+        match self {
+            Route::Opened => "O",
+            Route::OpenedAutoOpen => "A",
+            Route::OpenedModuleAutoOpen => "D",
+            Route::Enclosing => "E",
+            Route::AssemblyAutoOpen => "I",
+            Route::AssemblyAutoOpenModule => "M",
+            Route::AssemblyAutoOpenModuleAutoOpen => "Q",
+            Route::NestedAutoOpen => "N",
+            Route::Parent => "P",
+        }
+    }
+
+    /// The namespace the cell's module is declared in, and the modules
+    /// around it, outermost first, by compiled name.
+    pub fn home(self, head: &str) -> (&'static str, Vec<String>) {
+        let host = OPENED_MODULE.rsplit_once('.').expect("dotted").1;
+        let manifest = MANIFEST_MODULE.rsplit_once('.').expect("dotted");
+        match self {
+            Route::Opened => (OPENED, vec![]),
+            Route::OpenedAutoOpen => (OPENED, vec![format!("Auto{head}")]),
+            Route::NestedAutoOpen => (OPENED, vec![format!("Outer{head}"), format!("Inner{head}")]),
+            Route::OpenedModuleAutoOpen => (
+                OPENED_MODULE.rsplit_once('.').expect("dotted").0,
+                vec![host.to_string(), format!("Auto{head}")],
+            ),
+            Route::Enclosing => (ENCLOSING, vec![]),
+            Route::AssemblyAutoOpen => (IMPLICIT, vec![]),
+            Route::AssemblyAutoOpenModule => {
+                let ns: &'static str = MANIFEST_MODULE.rsplit_once('.').expect("dotted").0;
+                (ns, vec![manifest.1.to_string()])
+            }
+            Route::AssemblyAutoOpenModuleAutoOpen => {
+                let ns: &'static str = MANIFEST_MODULE.rsplit_once('.').expect("dotted").0;
+                (ns, vec![manifest.1.to_string(), format!("Auto{head}")])
+            }
+            Route::Parent => (PARENT, vec![]),
+        }
+    }
+}
+
+/// What the module holds by the name `Leaf`, where it holds it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Content {
+    Value,
+    Function,
+    Literal,
+    Struct,
+    Class,
+    Record,
+    UnionCase,
+    Exception,
+    ActivePattern,
+    NestedModule,
+    Abbreviation,
+    Measure,
+    Delegate,
+    Enum,
+    PrivateValue,
+    Extension,
+}
+
+impl Content {
+    pub const ALL: [Content; 16] = [
+        Content::Value,
+        Content::Function,
+        Content::Literal,
+        Content::Struct,
+        Content::Class,
+        Content::Record,
+        Content::UnionCase,
+        Content::Exception,
+        Content::ActivePattern,
+        Content::NestedModule,
+        Content::Abbreviation,
+        Content::Measure,
+        Content::Delegate,
+        Content::Enum,
+        Content::PrivateValue,
+        Content::Extension,
+    ];
+
+    /// The tag in a cell's head; the value, the base of every route, has none.
+    fn tag(self) -> &'static str {
+        match self {
+            Content::Value => "",
+            Content::Function => "F",
+            Content::Literal => "Li",
+            Content::Struct => "S",
+            Content::Class => "C",
+            Content::Record => "R",
+            Content::UnionCase => "U",
+            Content::Exception => "X",
+            Content::ActivePattern => "Ap",
+            Content::NestedModule => "Nm",
+            Content::Abbreviation => "Ab",
+            Content::Measure => "Me",
+            Content::Delegate => "De",
+            Content::Enum => "En",
+            Content::PrivateValue => "Pv",
+            Content::Extension => "Ex",
+        }
+    }
+
+    /// The declaration of `name` in the module of the cell headed `head`, at
+    /// `indent`. The union is called `U`; the abbreviation names
+    /// [`TARGETS`]'s `Abbr<head>`; the extension extends [`TARGETS`]'s
+    /// `Extended`.
+    fn declare(self, name: &str, head: &str, indent: &str) -> String {
+        let body = match self {
+            Content::Value => format!("let {name} = \"m\""),
+            Content::Function => format!("let {name} () = \"m\""),
+            Content::Literal => format!("[<Literal>]\nlet {name} = \"m\""),
+            Content::Struct => format!("[<Struct>]\ntype {name} = struct end"),
+            Content::Class => format!("type {name}() =\n    member _.X = 1"),
+            Content::Record => format!("type {name} = {{ A : int }}"),
+            Content::UnionCase => format!("type U =\n    | {name}\n    | Spare"),
+            Content::Exception => format!("exception {name} of string"),
+            Content::ActivePattern => format!("let (|{name}|_|) (x : int) = Some x"),
+            Content::NestedModule => format!("module {name} =\n    let x = 1"),
+            Content::Abbreviation => format!("type {name} = {TARGETS}.Abbr{head}"),
+            Content::Measure => format!("[<Measure>]\ntype {name}"),
+            Content::Delegate => format!("type {name} = delegate of int -> int"),
+            Content::Enum => format!("type {name} =\n    | A = 0\n    | B = 1"),
+            Content::PrivateValue => format!("let private {name} = \"m\""),
+            Content::Extension => {
+                format!("type {TARGETS}.Extended with\n    static member {name} = \"m\"")
+            }
+        };
+        let mut out = String::new();
+        for line in body.lines() {
+            let _ = writeln!(out, "{indent}{line}");
+        }
+        out
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Holds {
+    Both,
+    Module,
+    Type,
+}
+
+impl Holds {
+    pub const ALL: [Holds; 3] = [Holds::Both, Holds::Module, Holds::Type];
+
+    pub fn module(self) -> bool {
+        matches!(self, Holds::Both | Holds::Module)
+    }
+
+    pub fn type_(self) -> bool {
+        matches!(self, Holds::Both | Holds::Type)
+    }
+
+    fn tag(self) -> &'static str {
+        match self {
+            Holds::Both => "b",
+            Holds::Module => "m",
+            Holds::Type => "t",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tail {
+    /// `H.Leaf`.
+    Leaf,
+    /// `H.Leaf.Length`.
+    Length,
+}
+
+/// One cell.
+#[derive(Clone, Copy, Debug)]
+pub struct Cell {
+    pub kind: Kind,
+    pub placement: Placement,
+    pub route: Route,
+    pub holds: Holds,
+    pub content: Content,
+    pub tail: Tail,
+}
+
+impl Cell {
+    /// The cell's own head, `H` and its dimensions' tags.
+    pub fn head(&self) -> String {
+        format!(
+            "H{}{}{}{}{}{}",
+            self.route.tag(),
+            self.kind.tag(),
+            match self.placement {
+                Placement::BeforeOpen => "B",
+                Placement::AfterOpen => "A",
+            },
+            self.holds.tag(),
+            self.content.tag(),
+            match self.tail {
+                Tail::Leaf => "",
+                Tail::Length => "L",
+            }
+        )
+    }
+
+    /// The class an abbreviation cell's type names.
+    pub fn target(&self) -> String {
+        format!("T{}", self.head())
+    }
+
+    /// The written path.
+    pub fn path(&self) -> String {
+        match self.tail {
+            Tail::Leaf => format!("{}.{LEAF}", self.head()),
+            Tail::Length => format!("{}.{LEAF}.Length", self.head()),
+        }
+    }
+
+    fn probe_line(&self) -> String {
+        format!("let e{} = {}\n", self.head(), self.path())
+    }
+}
+
+/// Every cell.
+pub fn cells() -> Vec<Cell> {
+    let mut out = Vec::new();
+    for route in Route::ALL {
+        for kind in Kind::ALL {
+            for placement in [Placement::BeforeOpen, Placement::AfterOpen] {
+                for holds in Holds::ALL {
+                    for tail in [Tail::Leaf, Tail::Length] {
+                        if tail == Tail::Length && matches!(kind, Kind::Union { .. }) {
+                            continue;
+                        }
+                        out.push(Cell {
+                            kind,
+                            placement,
+                            route,
+                            holds,
+                            content: Content::Value,
+                            tail,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    for content in Content::ALL.into_iter().skip(1) {
+        for kind in [Kind::Class, Kind::Union { rqa: false }] {
+            for placement in [Placement::BeforeOpen, Placement::AfterOpen] {
+                for holds in [Holds::Both, Holds::Module] {
+                    out.push(Cell {
+                        kind,
+                        placement,
+                        route: Route::Opened,
+                        holds,
+                        content,
+                        tail: Tail::Leaf,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+fn name(holds: bool) -> &'static str {
+    if holds { LEAF } else { "Other" }
+}
+
+/// `Generated.fs` for `tests/fixtures/module_head_env`.
+pub fn fixture_source(cells: &[Cell]) -> String {
+    let mut out = String::from(
+        "// GENERATED by crates/sema/tests/all/common/module_head_corpus.rs — do not edit.\n",
+    );
+    let module = |out: &mut String, c: &Cell, indent: &str| {
+        let _ = writeln!(out, "{indent}module {} =", c.head());
+        let content = if c.holds.module() {
+            c.content
+        } else {
+            Content::Value
+        };
+        out.push_str(&content.declare(name(c.holds.module()), &c.head(), &format!("{indent}    ")));
+        out.push('\n');
+    };
+    let _ = write!(out, "\nnamespace {TARGETS}\n\n");
+    out.push_str("type Extended() =\n    member _.X = 1\n\n");
+    for c in cells
+        .iter()
+        .filter(|c| c.content == Content::Abbreviation && c.holds.module())
+    {
+        let _ = write!(out, "type Abbr{}() =\n    member _.X = 1\n\n", c.head());
+    }
+    let _ = write!(out, "\nnamespace {OPENED}\n\n");
+    for c in cells.iter().filter(|c| c.route == Route::Opened) {
+        module(&mut out, c, "");
+    }
+    for c in cells.iter().filter(|c| c.route == Route::OpenedAutoOpen) {
+        let _ = writeln!(out, "[<AutoOpen>]\nmodule Auto{} =", c.head());
+        module(&mut out, c, "    ");
+    }
+    for c in cells.iter().filter(|c| c.route == Route::NestedAutoOpen) {
+        let _ = writeln!(
+            out,
+            "[<AutoOpen>]\nmodule Outer{0} =\n    [<AutoOpen>]\n    module Inner{0} =",
+            c.head()
+        );
+        module(&mut out, c, "        ");
+    }
+    let _ = write!(out, "\nnamespace {PARENT}\n\n");
+    for c in cells.iter().filter(|c| c.route == Route::Parent) {
+        module(&mut out, c, "");
+    }
+    let (manifest_ns, manifest) = MANIFEST_MODULE
+        .rsplit_once('.')
+        .expect("a dotted module path");
+    let _ = write!(out, "\nnamespace {manifest_ns}\n\nmodule {manifest} =\n");
+    out.push_str("    let manifestMarker = 1\n\n");
+    for c in cells
+        .iter()
+        .filter(|c| c.route == Route::AssemblyAutoOpenModule)
+    {
+        module(&mut out, c, "    ");
+    }
+    for c in cells
+        .iter()
+        .filter(|c| c.route == Route::AssemblyAutoOpenModuleAutoOpen)
+    {
+        let _ = writeln!(out, "    [<AutoOpen>]\n    module Auto{} =", c.head());
+        module(&mut out, c, "        ");
+    }
+    let (host_ns, host) = OPENED_MODULE
+        .rsplit_once('.')
+        .expect("a dotted module path");
+    let _ = write!(out, "\nnamespace {host_ns}\n\nmodule {host} =\n");
+    out.push_str("    let hostMarker = 1\n\n");
+    for c in cells
+        .iter()
+        .filter(|c| c.route == Route::OpenedModuleAutoOpen)
+    {
+        let _ = writeln!(out, "    [<AutoOpen>]\n    module Auto{} =", c.head());
+        module(&mut out, c, "        ");
+    }
+    let _ = write!(out, "\nnamespace {ENCLOSING}\n\n");
+    out.push_str("type FixtureMarker() =\n    member _.X = 1\n\n");
+    for c in cells.iter().filter(|c| c.route == Route::Enclosing) {
+        module(&mut out, c, "");
+    }
+    let _ = write!(out, "\nnamespace {IMPLICIT}\n\n");
+    for c in cells.iter().filter(|c| c.route == Route::AssemblyAutoOpen) {
+        module(&mut out, c, "");
+    }
+    let _ = write!(out, "\nnamespace {TARGETS}\n\n");
+    for c in cells.iter().filter(|c| c.kind == Kind::Abbreviation) {
+        let _ = write!(
+            out,
+            "type {}() =\n    member _.X = 1\n    static member {} = \"t\"\n\n",
+            c.target(),
+            name(c.holds.type_())
+        );
+    }
+    let _ = write!(
+        out,
+        "\nnamespace {IMPLICIT}\n\n[<assembly: AutoOpen(\"{IMPLICIT}\")>]\n\
+         [<assembly: AutoOpen(\"{MANIFEST_MODULE}\")>]\ndo ()\n"
+    );
+    out
+}
+
+/// The type a cell's probe file declares.
+fn declare(out: &mut String, c: &Cell) {
+    let head = c.head();
+    let leaf = name(c.holds.type_());
+    let rqa = |rqa: bool| {
+        if rqa {
+            "[<RequireQualifiedAccess>]\n"
+        } else {
+            ""
+        }
+    };
+    let _ = match c.kind {
+        Kind::Class => write!(
+            out,
+            "type {head}() =\n    member _.X = 1\n    static member {leaf} = \"t\"\n\n"
+        ),
+        Kind::Record { rqa: r } => write!(
+            out,
+            "{}type {head} =\n    {{ F : int }}\n    static member {leaf} = \"t\"\n\n",
+            rqa(r)
+        ),
+        Kind::Union { rqa: r } => write!(
+            out,
+            "{}type {head} =\n    | {leaf}\n    | Spare\n\n",
+            rqa(r)
+        ),
+        Kind::Abbreviation => write!(out, "type {head} = {TARGETS}.{}\n\n", c.target()),
+    };
+}
+
+/// One probe file and the cells it holds.
+pub struct Probe {
+    pub file: String,
+    pub source: String,
+    pub cells: Vec<Cell>,
+}
+
+/// The probe files: [`Route::OpenedModuleAutoOpen`]'s cells in one that
+/// opens [`OPENED_MODULE`], every other cell in one that opens [`OPENED`].
+/// They are apart because opening an assembly module is itself a perturbation
+/// of every head in the file after it, which would mask the other cells.
+pub fn probes(cells: &[Cell]) -> Vec<Probe> {
+    let (module, namespace): (Vec<Cell>, Vec<Cell>) = cells
+        .iter()
+        .partition(|c| c.route == Route::OpenedModuleAutoOpen);
+    vec![
+        probe(PROBE_FILE, "Probe", OPENED, namespace),
+        probe(PROBE_MODULE_FILE, "ProbeModule", OPENED_MODULE, module),
+    ]
+}
+
+/// A probe file: the types written before its `open`, the `open`, those
+/// after it, and then one line per cell.
+fn probe(file: &str, module: &str, opened: &str, cells: Vec<Cell>) -> Probe {
+    let mut out = format!("module {ENCLOSING}.{module}\n\nlet probeAnchor = 1\n\n");
+    for c in cells
+        .iter()
+        .filter(|c| c.placement == Placement::BeforeOpen)
+    {
+        declare(&mut out, c);
+    }
+    let _ = write!(out, "open {opened}\n\n");
+    for c in cells.iter().filter(|c| c.placement == Placement::AfterOpen) {
+        declare(&mut out, c);
+    }
+    for c in &cells {
+        out.push_str(&c.probe_line());
+    }
+    Probe {
+        file: file.to_string(),
+        source: out,
+        cells,
+    }
+}
+
+/// The byte range of a cell's `H.Leaf` (the head and `Leaf`, without any
+/// tail after it) in the probe, and of its `Leaf`.
+pub fn probe_spans(probe: &str, cell: &Cell) -> ((usize, usize), (usize, usize)) {
+    let line = cell.probe_line();
+    let at = probe.rfind(&line).expect("the probe holds the cell's line");
+    let start = at + line.find(&cell.path()).expect("the line writes the path");
+    let end = start + cell.head().len() + 1 + LEAF.len();
+    ((start, end), (end - LEAF.len(), end))
+}

@@ -3447,6 +3447,46 @@ impl AssemblyEnv {
             })
     }
 
+    /// Whether a surface a manifest auto-open retains could hold a **module**
+    /// we do not see, among the assemblies we read: a TypeDef was dropped in a
+    /// contested namespace or in a module-shaped target's owning namespace, or
+    /// the extension surface is unknowable while some TypeDef was dropped (an
+    /// `[<assembly: AutoOpen>]` naming nothing visible may name that type, or
+    /// an assembly lost every type). An undecodable signature pickle is no
+    /// such place: it hides type abbreviations, and no abbreviation is a
+    /// module.
+    ///
+    /// A reference we did not read at all is not asked about here. What it
+    /// could hold is left to the resolver's incomplete-assembly policy
+    /// ([`Self::identities_incomplete`]), which `unread_reference_table`
+    /// pins: it lets a file's own type commit at a head no `open` follows.
+    pub(crate) fn retained_auto_open_may_hide_a_module(&self) -> bool {
+        (self.extension_surface_unknowable && self.dropped_any_type())
+            || self
+                .contested_auto_opens
+                .iter()
+                .any(|(_, ns)| self.namespace_has_dropped_type(ns))
+            || self
+                .auto_open_module_handles
+                .iter()
+                .any(|&(h, effectively_public)| {
+                    effectively_public
+                        && self.namespace_has_dropped_type(&self.nodes[h.index()].owning_namespace)
+                })
+    }
+
+    /// The module-shaped manifest auto-open targets
+    /// ([`Self::auto_open_module_handles`]) FCS imports: those accessible
+    /// cross-assembly.
+    pub(crate) fn manifest_auto_open_module_targets(
+        &self,
+    ) -> impl Iterator<Item = EntityHandle> + '_ {
+        self.auto_open_module_handles
+            .iter()
+            .filter(|&&(_, effectively_public)| effectively_public)
+            .map(|&(h, _)| h)
+    }
+
     /// The [`Self::retained_auto_open_could_supply_entity_named`] counterpart
     /// of [`Self::manifest_auto_open_target_is_uncertain`]: every one of that
     /// predicate's name-blind arms, which likewise license deferral only. The
@@ -4042,6 +4082,62 @@ impl AssemblyEnv {
     fn entity_source_name(&self, handle: EntityHandle) -> &str {
         let e = self.entity(handle);
         e.source_name.as_deref().unwrap_or(e.name.as_str())
+    }
+
+    /// Whether the module `module` could hold **anything** named `name`, by
+    /// its F# name or its compiled one, accessible or not: a member (a value,
+    /// a function, a literal, an active pattern with a case of the name, an
+    /// extension member of the name), a nested entity (a type of any kind, an
+    /// exception, a module, an abbreviation, a measure), a case of a union it
+    /// holds, or the same of an `[<AutoOpen>]` module it holds. A member the
+    /// projection dropped, a type dropped anywhere in its namespace, or an
+    /// abbreviation surface we cannot read counts too, since any of them could
+    /// be named so.
+    ///
+    /// Deliberately not a judgement of what an expression could make of what
+    /// it finds: `false` is a claim that the module holds nothing of the name
+    /// at all.
+    pub(crate) fn module_holds_anything_named(&self, module: EntityHandle, name: &str) -> bool {
+        // A compiled name spells the name as one of its parts: an extension
+        // member's `Extended.get_Leaf.Static`, an active pattern's
+        // `|Leaf|_|`, an accessor's `get_Leaf`.
+        let names_it = |s: &str| {
+            s == name
+                || s.split(['.', '|']).any(|part| {
+                    part == name
+                        || ["get_", "set_", "add_", "remove_"]
+                            .iter()
+                            .any(|p| part.strip_prefix(p) == Some(name))
+                })
+        };
+        let e = self.entity(module);
+        if !e.skipped_members.is_empty()
+            || self.namespace_has_dropped_type(&e.namespace)
+            || self.unknowable_abbreviations_in_namespace(&e.namespace)
+        {
+            return true;
+        }
+        let member_names_it = |m: &Member| {
+            names_it(member_name(m))
+                || match m {
+                    Member::Method(m) => names_it(&m.name),
+                    _ => false,
+                }
+        };
+        e.members.iter().any(member_names_it)
+            || self.children(module).iter().any(|&child| {
+                let c = self.entity(child);
+                names_it(&c.name)
+                    || c.source_name.as_deref().is_some_and(names_it)
+                    || (c.kind == EntityKind::Union
+                        && match &c.union_cases {
+                            UnionCases::Known(cases) => cases.iter().any(|case| case.name == name),
+                            _ => true,
+                        })
+                    || (c.is_auto_open
+                        && c.kind == EntityKind::Module
+                        && self.module_holds_anything_named(child, name))
+            })
     }
 
     /// Whether any entity in the tree **under** `handle` (children at any

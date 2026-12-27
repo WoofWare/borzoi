@@ -1,11 +1,12 @@
 //! Resolution of dotted paths into referenced assemblies.
 
+use super::id_text;
 use crate::FcsRange as _;
 use borzoi_assembly::EntityKind;
 use borzoi_cst::syntax::SyntaxToken;
 use borzoi_cst::syntax::TextRange;
 
-use crate::assembly_env::{AheadOfType, EntityHandle, StaticLookup};
+use crate::assembly_env::{AheadOfType, EntityHandle, ManifestSurfacePosition, StaticLookup};
 
 use super::model::{ContributorKind, DeclineCause, DeclineSite, DeferredReason, Resolution};
 use super::open_scope::PrefixRef;
@@ -194,6 +195,104 @@ impl<'a> Resolver<'a> {
             }),
             owns_path: false,
         }
+    }
+
+    /// Whether a referenced assembly's **module** named as the path's written
+    /// head, in scope by any route, may own the rest of the path.
+    ///
+    /// At a written head FCS searches every module and namespace in scope
+    /// before any type (`ResolveExprLongIdentPrim`: `moduleSearch`, then
+    /// `tyconSearch`), whichever `open` brought each in and wherever the type
+    /// is declared. So a project type's member or case of the path is FCS's
+    /// answer only when no such module holds the rest (#1996).
+    ///
+    /// The question is asked the safe way round: a module of the head's name
+    /// contests unless it holds **nothing** by the next segment's name
+    /// ([`AssemblyEnv::module_holds_anything_named`](crate::AssemblyEnv)), of
+    /// any kind and accessibility. What an expression could make of what it
+    /// holds is not judged here.
+    ///
+    /// The surfaces a module of the head's name can come into scope by, each
+    /// asked here and each a route of `opened_module_head_grid`:
+    ///
+    /// - a contributor's prefix (an explicit `open`, an implicit one, the
+    ///   enclosing namespace, the root): the top-level modules of the head's
+    ///   name there. A prefix of the enclosing namespace is not one: FCS does
+    ///   not see its modules, which the grid's `P` cells pin;
+    /// - every public `[<AutoOpen>]` module a namespace prefix folds, nested
+    ///   ones included
+    ///   ([`AssemblyEnv::auto_open_modules_in_namespace_at`](crate::AssemblyEnv)):
+    ///   its children of the head's name, by F# name or IL name;
+    /// - the surfaces a manifest `[<assembly: AutoOpen>]` keeps out of the
+    ///   prefixes: a module-shaped target
+    ///   ([`AssemblyEnv::manifest_auto_open_module_targets`](crate::AssemblyEnv))
+    ///   and its public `[<AutoOpen>]` descendants, each asked like an
+    ///   auto-open module above; a contested namespace, asked by name alone
+    ///   ([`AssemblyEnv::contested_auto_open_surface_declares`](crate::AssemblyEnv));
+    ///   and any of them that could hold a module we do not see
+    ///   ([`AssemblyEnv::retained_auto_open_may_hide_a_module`](crate::AssemblyEnv)),
+    ///   which contests every head.
+    ///
+    /// An opened assembly *module*'s own children are not asked: a head after
+    /// such an `open` declines as opaque before it gets here
+    /// (`DeclineCause::OpaqueValueHead`), which the grid's `D` cells pin, so
+    /// lifting that opacity moves them. A module-kinded entity whose kind is
+    /// only an IL heuristic counts like any module: counting it costs a
+    /// decline, never an answer.
+    pub(super) fn assembly_module_may_own_head(&self, segments: &[SyntaxToken]) -> bool {
+        let Some(head) = segments.first() else {
+            return false;
+        };
+        let head_text = id_text(head);
+        let head_text: &str = &head_text;
+        let contests = |module: EntityHandle| {
+            segments.get(1).is_none_or(|next| {
+                self.assemblies
+                    .module_holds_anything_named(module, &id_text(next))
+            })
+        };
+        let named_head = |h: EntityHandle| {
+            let e = self.assemblies.entity(h);
+            e.kind == EntityKind::Module
+                && (e.name == head_text || e.source_name.as_deref() == Some(head_text))
+        };
+        // The public modules of the head's name an auto-open host holds.
+        let held_by = |host: EntityHandle| {
+            self.assemblies.children(host).iter().any(|&child| {
+                named_head(child) && self.assemblies.is_public(child) && contests(child)
+            })
+        };
+        let head_key = NameKey::of(self.assemblies.names(), head_text);
+        let at_prefix = |prefix: PrefixRef<'_>| {
+            self.rooting_candidates(prefix.key(), head_key)
+                .into_iter()
+                .filter(|&h| named_head(h))
+                .any(contests)
+                || self
+                    .assemblies
+                    .auto_open_modules_in_namespace_at(prefix.key())
+                    .iter()
+                    .any(|&host| held_by(host))
+        };
+        let retained = || {
+            self.assemblies.retained_auto_open_may_hide_a_module()
+                || self.assemblies.contested_auto_open_surface_declares(
+                    head_text,
+                    ManifestSurfacePosition::AnySegment,
+                )
+                || self
+                    .assemblies
+                    .manifest_auto_open_module_targets()
+                    .any(|target| {
+                        held_by(target)
+                            || self
+                                .assemblies
+                                .auto_open_descendants(target)
+                                .into_iter()
+                                .any(|(host, _)| held_by(host))
+                    })
+        };
+        self.contributors_in_order().any(|c| at_prefix(c.prefix)) || retained()
     }
 
     /// The one owner a reading may commit, or `None` when the owners are
