@@ -353,7 +353,8 @@ pub struct ResolvedItem {
     /// metadata this evaluator recognises as *significant but unmodelled* —
     /// `BuildReference`, `Targets`, `SetConfiguration`/`SetPlatform`/
     /// `SetTargetFramework`, `AdditionalProperties`, `UndefineProperties`,
-    /// `GlobalPropertiesToRemove`, `SkipGetTargetFrameworkProperties` — via
+    /// `Properties`, `GlobalPropertiesToRemove`,
+    /// `SkipGetTargetFrameworkProperties` — via
     /// an attribute or an applicable child element. Probed (dotnet 10):
     /// `BuildReference="false"` and `Targets="Clean"` remove the target from
     /// `ReferencePath` outright, and the `Set*`/property-list names change

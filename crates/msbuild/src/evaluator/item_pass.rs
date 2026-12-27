@@ -1283,6 +1283,7 @@ fn is_unmodelled_significant_reference_metadata(name: &str) -> bool {
         "SetTargetFramework",
         "AdditionalProperties",
         "UndefineProperties",
+        "Properties",
         "GlobalPropertiesToRemove",
         "SkipGetTargetFrameworkProperties",
     ]

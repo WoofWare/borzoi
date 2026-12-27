@@ -4990,6 +4990,7 @@ fn unmodelled_significant_reference_metadata_is_captured() {
         (r#"Targets="Clean""#, true),
         (r#"SetTargetFramework="TargetFramework=net8.0""#, true),
         (r#"AdditionalProperties="Configuration=Release""#, true),
+        (r#"Properties="Configuration=Release""#, true),
         // Probed-inert names stay trusted.
         (r#"Private="false""#, false),
         (r#"Foo="bar""#, false),
