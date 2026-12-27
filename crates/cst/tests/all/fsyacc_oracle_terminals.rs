@@ -154,6 +154,11 @@ fn terminals_are_read_under_the_files_symbols() {
             ("a.fsscript", true),
             (".fsscript", true),
         ] {
+            assert_eq!(
+                crate::common::is_fcs_script_path(Path::new(name)),
+                script,
+                "{name}"
+            );
             let (terminals, rejects) = read(&source, name);
             let faults = stream_faults(&terminals);
             assert!(faults.is_empty(), "{source:?} as {name}: {faults:?}");

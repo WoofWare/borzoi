@@ -20,7 +20,11 @@ recovery by. Those tables are checked in from the FSharp.Compiler.Service
 that `tools/fcs-dump` pins, and `tests/all/fsyacc_tables.rs` holds them to
 it (`fcs-dump parser-tables`) and to pars.fsy; after bumping that package,
 regenerate them with `BORZOI_REGENERATE_FSYACC_TABLES=1 nix develop -c cargo
-test -p borzoi-cst --test all fsyacc_tables::`.
+test -p borzoi-cst --test all fsyacc_tables::`. On top of the tables,
+`fsyacc-engine` runs FsYacc's engine (`parser::fsyacc::engine`) over the
+terminals FCS's own lex filter returns (`common::fcs_terminals_at`), running no
+grammar action; `tests/all/fsyacc_engine.rs` holds it to where F# reports
+FS0010 and to how F#'s parse ends.
 Self-contained: depends only on `logos` and
 `text-size` (and, behind that test-only feature, `rowan`). Intended to be
 reusable outside this repo, through its *substrate*: the untyped tree

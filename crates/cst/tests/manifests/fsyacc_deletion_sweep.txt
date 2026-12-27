@@ -1,0 +1,21 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all recovery_sweep:: -- --ignored
+(cases)	cases=15403
+buildtools/fslex/fslexlex.fs@116309 token	not-compared: may hold a line directive fsharp[229:899-229:900 342:4-342:6] engine[230:899-230:900 343:4-343:6]
+buildtools/fslex/fslexlex.fs@188478 token	not-compared: may hold a line directive fsharp[333:590-333:591 342:4-342:6] engine[334:590-334:591 343:4-343:6]
+buildtools/fslex/fslexlex.fs@44966 token	not-compared: may hold a line directive fsharp[125:1154-125:1155 342:4-342:6] engine[126:1154-126:1155 343:4-343:6]
+buildtools/fslex/fslexlex.fs@57717 token	not-compared: may hold a line directive fsharp[145:425-145:426 342:4-342:6] engine[146:425-146:426 343:4-343:6]
+buildtools/fsyacc/fsyaccpars.fs@1060 token	not-compared: may hold a line directive fsharp[51:4-51:5] engine[49:4-49:5]
+buildtools/fsyacc/fsyaccpars.fs@17934 token	not-compared: may hold a line directive fsharp[450:21-450:22] engine[448:21-448:22]
+buildtools/fsyacc/fsyaccpars.fs@2516 token	not-compared: may hold a line directive fsharp[118:8-118:18] engine[116:8-116:18]
+buildtools/fsyacc/fsyaccpars.fs@4120 token	not-compared: may hold a line directive fsharp[175:2-175:3] engine[173:2-173:3]
+buildtools/fsyacc/fsyaccpars.fs@5089 token	not-compared: may hold a line directive fsharp[202:3-202:7] engine[200:3-200:7]
+src/Compiler/TypedTree/CompilerGeneratedNameMapState.fs@780 token	differs places fsharp[] engine[15:28-15:29] fsharp-also(FS0613)
+src/FSharp.Core/collections.fs@1488 token	differs places fsharp[44:29-44:30 53:52-53:53 53:63-53:69] engine[44:29-44:30 53:52-53:53 53:63-53:69 53:97-53:98 59:4-59:7 66:0-66:0] fsharp-also(FS0613,FS3565,FS3567)
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/determinism/PathMap1/pathmap.fs@1167 token	not-compared: may hold a line directive fsharp[11:5-11:19] engine[39:5-39:19]
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/determinism/PathMap1/pathmap.fs@1186 token	not-compared: may hold a line directive fsharp[12:4-12:11] engine[40:4-40:11]
+tests/service/data/SyntaxTree/Expression/SynExprObjExprContainsTheRangeOfWithKeyword.fs@40 token	differs places fsharp[3:25-3:52] engine[3:25-3:52 6:36-6:37] fsharp-also(FS0058,FS0554,FS0583)
+tests/service/data/SyntaxTree/SynType/Typed LetBang 02.fs@27 token	differs places fsharp[] engine[5:4-5:10] fsharp-also(FS0604,FS0609)
+tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 06.fs@27 token	differs places fsharp[6:4-6:10] engine[5:4-5:8 6:4-6:10] fsharp-also(FS0604,FS0609)
+tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 13.fs@27 token	differs places fsharp[6:4-6:10] engine[5:4-5:8 6:4-6:10] fsharp-also(FS0604,FS0609)
