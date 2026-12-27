@@ -1,17 +1,19 @@
 //! What a source generator is written with (`borzoi-generator-author`): its reading of the
-//! names, types and attributes of a syntax tree, held to the lowering that the printer's
-//! own oracle reads a file with ([`lower`]), over every type definition of the two
-//! corpora; and what a function written with it does as a generator. That one
+//! types and attributes of a syntax tree, held to the lowering that the printer's own
+//! oracle reads a file with ([`lower`]), over those of the two corpora; its reading of a
+//! name, held to the lexer, as the lowering's names have lost their backticks; and what a function written with it does as a generator. That one
 //! exported with it runs as a module, [`super::module`] holds.
 
-use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
 
 use borzoi_cst::language_version::LanguageVersion;
-use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
+use borzoi_cst::lexer::{Token, lex};
+use borzoi_cst::parser::{FileKind, Parse, ParseOptions, parse_with_options};
 use borzoi_generator::{Input, Language, Output, Request};
-use borzoi_generator_author::syntax::{attributes, long_ident, ty};
+use borzoi_generator_author::syntax::{attributes, ident, long_ident, ty, unquoted};
 use borzoi_generator_author::{Given, Stop, step};
+use borzoi_print::names::Ident;
 use borzoi_print::tree::{Expr, ImplFile, ModuleDecl, ModuleDecls, Type};
 use borzoi_print::version::V11_0;
 use borzoi_syntax_wire::{WriteError, v11};
@@ -24,6 +26,7 @@ use crate::common::{
     catch_unwind_silent, collect_fsharp_corpus_files, corpus_root, myriad_corpus_root, par_map,
     read_corpus_source,
 };
+use crate::print_roundtrip::names::{RELEASED_WORDS, fcs_keywords, lexer_words};
 use crate::print_roundtrip::{lower, panic_message};
 use crate::syntax_wire::bounds::{node, v11 as facade};
 use crate::syntax_wire::schema::{File, Schema, Value};
@@ -60,49 +63,51 @@ struct Tally {
     attributes: [usize; 2],
 }
 
+/// What the library must read where the lowering reads `wanted`, in a file of the text
+/// `src`: the same, but for a path from `global`, which the lowering reads as the name
+/// ``` ``global`` ``` (#1562).
+fn expected<T: std::fmt::Debug>(wanted: Option<T>, src: &str) -> Option<T> {
+    wanted.filter(|wanted| {
+        let is_rooted = format!("{wanted:?}").contains("Ident(\"global\")");
+        assert!(
+            !(is_rooted && src.contains("``global``")),
+            "either, in:\n{src}"
+        );
+        !is_rooted
+    })
+}
+
 impl Tally {
-    /// A type is read if and only if the lowering reads it, as the same; but for a path
-    /// from `global`, which the lowering reads as the name ``` ``global`` ``` (#1562).
-    fn check_type(&mut self, got: v11::Type<'_>, wanted: &NormalisedType) {
+    /// A type is read if and only if the lowering reads it, as the same.
+    fn check_type(&mut self, got: v11::Type<'_>, wanted: &NormalisedType, src: &str) {
         let read = ty(got);
-        let wanted = lower::ty(wanted);
-        let rooted = read == Err("a path with `global`, which is no name".to_owned());
-        if !(rooted && format!("{wanted:?}").contains("Ident(\"global\")")) {
-            assert_eq!(
-                read.clone().ok(),
-                wanted.clone().ok(),
-                "{read:?}, {wanted:?}"
-            );
-        }
+        let wanted = expected(lower::ty(wanted).ok(), src);
+        assert_eq!(read.clone().ok(), wanted, "{read:?}");
         self.types[usize::from(read.is_err())] += 1;
     }
 
-    /// Attributes are read as the lowering reads them, or one has a target or an argument,
-    /// or a name that is not read either.
+    /// Attributes are read if and only if the lowering reads them and none has a target or
+    /// an argument, as the same.
     fn check_attributes<'t>(
         &mut self,
         got: impl Iterator<Item = v11::AttributeList<'t>> + Clone,
         wanted: &[Vec<NormalisedAttribute>],
+        src: &str,
     ) {
         let read = attributes::<V11_0>(got.clone());
-        let wanted = lower::attributes_of::<V11_0>(wanted);
-        match &read {
-            Ok(_) => assert_eq!(read.clone().ok(), wanted.ok()),
-            Err(_) => {
-                let more = |a: v11::Attribute<'_>| a.target().is_some() || a.arg().is_some();
-                let more = got.flat_map(|list| list.attributes()).any(more);
-                assert!(more || wanted.is_err(), "{read:?}, {wanted:?}");
-            }
-        }
+        let has_more = |a: v11::Attribute<'_>| a.target().is_some() || a.arg().is_some();
+        let has_more = got.flat_map(|list| list.attributes()).any(has_more);
+        let wanted = expected(lower::attributes_of::<V11_0>(wanted).ok(), src);
+        assert_eq!(read.clone().ok(), wanted.filter(|_| !has_more), "{read:?}");
         self.attributes[usize::from(read.is_err())] += 1;
     }
 
-    fn check_defn(&mut self, got: v11::TypeDefn<'_>, wanted: &NormalisedTypeDefn) {
+    fn check_defn(&mut self, got: v11::TypeDefn<'_>, wanted: &NormalisedTypeDefn, src: &str) {
         let lists = |lists: Vec<_>| lists.into_iter();
-        self.check_attributes(lists(got.attributes().collect()), &wanted.attributes);
+        self.check_attributes(lists(got.attributes().collect()), &wanted.attributes, src);
         match (got.repr(), &wanted.repr) {
             (Some(v11::TypeDefnRepr::Abbrev(got)), NormalisedTypeRepr::Abbrev(wanted)) => {
-                self.check_type(got.ty().expect("a type"), wanted);
+                self.check_type(got.ty().expect("a type"), wanted, src);
             }
             (Some(v11::TypeDefnRepr::Record(got)), NormalisedTypeRepr::Record { fields, .. }) => {
                 assert_eq!(got.items().count(), fields.len());
@@ -112,8 +117,12 @@ impl Tally {
                     else {
                         continue;
                     };
-                    self.check_attributes(lists(got.attributes().collect()), &wanted.attributes);
-                    self.check_type(got.ty().expect("a type"), &wanted.ty);
+                    self.check_attributes(
+                        lists(got.attributes().collect()),
+                        &wanted.attributes,
+                        src,
+                    );
+                    self.check_type(got.ty().expect("a type"), &wanted.ty, src);
                 }
             }
             _ => {}
@@ -123,23 +132,9 @@ impl Tally {
 
 fn sweep(path: &Path) -> Tally {
     let mut tally = Tally::default();
-    if path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("fsi"))
-    {
+    let Some((src, parse)) = parsed(path) else {
         return tally;
-    }
-    let src = match read_corpus_source(path) {
-        Ok(src) => src,
-        Err(error) if error.is_non_utf8() => return tally,
-        Err(error) => panic!("{error}"),
     };
-    let options = ParseOptions {
-        file_kind: FileKind::Impl,
-        symbols: &HashSet::new(),
-        lang: LanguageVersion::V11_0,
-    };
-    let parse = parse_with_options(&src, options);
     let wire = match borzoi_syntax_wire::write(&parse) {
         Ok(wire) => wire,
         Err(WriteError::HasErrors) => return tally,
@@ -147,7 +142,7 @@ fn sweep(path: &Path) -> Tally {
     };
     let wanted = match catch_unwind_silent(|| normalise_parse(&parse)) {
         Ok(NormalisedRoot::Impl(wanted)) => wanted,
-        Ok(NormalisedRoot::Sig(_)) => panic!("{path:?} is an implementation file"),
+        Ok(NormalisedRoot::Sig(_)) => return tally,
         // The oracle does not model a type given as inline IL, `(# … #)`.
         Err(payload) if panic_message(&*payload).contains("LibraryOnlyILAssembly") => return tally,
         Err(payload) => std::panic::resume_unwind(payload),
@@ -165,18 +160,134 @@ fn sweep(path: &Path) -> Tally {
     }
     assert_eq!(found.len(), expected.len(), "{path:?}");
     for (got, wanted) in found.into_iter().zip(expected) {
-        tally.check_defn(got, wanted);
+        tally.check_defn(got, wanted, &src);
     }
     tally
+}
+
+/// Whether `token` is one name, to our lexer: an identifier, in backticks or not.
+fn is_name(token: &str) -> bool {
+    let tokens: Vec<_> = lex(token).map(|(token, _)| token).collect();
+    matches!(tokens[..], [Ok(Token::Ident(_) | Token::QuotedIdent(_))])
+}
+
+/// Whether [`ident`] is right about `token`: it reads each name that [`Ident`] holds, but
+/// for a bare word of `keywords`, which may be a name to F#, and nothing else.
+fn is_read_as_the_lexer_says(token: &str, keywords: &BTreeSet<String>) -> bool {
+    match ident(token) {
+        Ok(name) => is_name(token) && name == Ident::new(unquoted(token)).unwrap(),
+        Err(_) => {
+            !is_name(token) || keywords.contains(token) || Ident::new(unquoted(token)).is_err()
+        }
+    }
+}
+
+/// F#'s keywords and the words it reserves or once did, and our lexer's.
+fn keywords() -> BTreeSet<String> {
+    let released = RELEASED_WORDS.iter().map(|&word| word.to_owned());
+    let words = fcs_keywords().into_iter().chain(lexer_words());
+    words.chain(released).collect()
+}
+
+/// A name is a name. Over every keyword of F#'s own table and of our lexer, and every text of
+/// up to three characters of a pool with one of each kind, bare and in backticks.
+#[test]
+fn a_token_is_read_as_a_name_where_the_lexer_has_one() {
+    const POOL: &str = "Az_0'`.+-*()|!?: @#é中\"/<&";
+    let keywords = keywords();
+    let mut texts: Vec<String> = keywords.iter().cloned().collect();
+    let mut last = vec![String::new()];
+    for _ in 0..3 {
+        let longer = last
+            .iter()
+            .flat_map(|text| POOL.chars().map(move |c| format!("{text}{c}")));
+        last = longer.collect();
+        texts.extend(last.iter().cloned());
+    }
+    texts.extend([".. ..", "..   ..", "``", "````"].map(str::to_owned));
+    let mut read = 0;
+    for text in texts {
+        for token in [format!("``{text}``"), text] {
+            assert!(is_read_as_the_lexer_says(&token, &keywords), "{token:?}");
+            read += usize::from(ident(&token).is_ok());
+        }
+    }
+    assert!(read > 5000, "{read}");
+}
+
+/// The same, over every name of every path that the two corpora hold.
+#[test]
+fn the_corpora_paths_are_read_as_the_lexer_says() {
+    let keywords = keywords();
+    let (_, schema): &(_, Schema) = facade();
+    let ty = schema.types("LongIdent")[0];
+    let idents = schema.nodes[ty].1.iter().position(|f| f.name == "idents");
+    let idents = idents.expect("a path has names");
+    let files = corpora();
+    let checked = par_map(files.len(), |i| {
+        let Some((_, parse)) = parsed(&files[i]) else {
+            return 0;
+        };
+        let wire = match borzoi_syntax_wire::write(&parse) {
+            Ok(wire) => wire,
+            Err(WriteError::HasErrors) => return 0,
+            Err(error) => panic!("{error:?}"),
+        };
+        let file = File::decode(schema, &wire).expect("a wire");
+        let paths = file.nodes.iter().filter(|(of, _)| *of == ty);
+        let mut names = 0;
+        for name in paths.flat_map(|(_, fields)| match &fields[idents] {
+            Value::List(names) => names,
+            other => panic!("{other:?}"),
+        }) {
+            let Value::Text(name) = name else {
+                panic!("{name:?}");
+            };
+            assert!(is_read_as_the_lexer_says(name, &keywords), "{name:?}");
+            names += 1;
+        }
+        names
+    });
+    let checked: usize = checked.into_iter().sum();
+    assert!(checked > 500_000, "{checked}");
+}
+
+/// The files of the two corpora.
+fn corpora() -> Vec<PathBuf> {
+    let roots = [corpus_root(), myriad_corpus_root()];
+    roots
+        .map(|root| collect_fsharp_corpus_files(&root).expect("a corpus"))
+        .concat()
+}
+
+/// The file at `path` and the parse of it, unless it is not UTF-8.
+fn parsed(path: &Path) -> Option<(String, Parse)> {
+    let src = match read_corpus_source(path) {
+        Ok(src) => src,
+        Err(error) if error.is_non_utf8() => return None,
+        Err(error) => panic!("{error}"),
+    };
+    let is_sig = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("fsi"));
+    let options = ParseOptions {
+        file_kind: if is_sig {
+            FileKind::Sig
+        } else {
+            FileKind::Impl
+        },
+        symbols: &HashSet::new(),
+        lang: LanguageVersion::V11_0,
+    };
+    let parse = parse_with_options(&src, options);
+    Some((src, parse))
 }
 
 /// Exactness. Every type that a record's field or an abbreviation has, and every attribute
 /// of a type or a field, is read as the lowering reads it or not at all.
 #[test]
 fn types_and_attributes_are_read_as_the_lowering_reads_them() {
-    let roots = [corpus_root(), myriad_corpus_root()];
-    let files = roots.map(|root| collect_fsharp_corpus_files(&root).expect("a corpus"));
-    let files = files.concat();
+    let files = corpora();
     let mut total = Tally::default();
     for tally in par_map(files.len(), |i| sweep(&files[i])) {
         for (total, one) in [
@@ -316,6 +427,7 @@ fn a_path_is_read_whole() {
     assert_eq!(path_of("A.``b c``\n"), names(&["A", "b c"]));
     assert_eq!(path_of("A.``global``\n"), names(&["A", "global"]));
     assert_eq!(path_of("``base``.b\n"), names(&["base", "b"]));
+    assert_eq!(path_of("A.``or``\n"), names(&["A", "or"]));
     for refused in [
         "A.B.(|C|_|)\n",
         "A.(|C|D|)\n",
@@ -325,6 +437,7 @@ fn a_path_is_read_whole() {
         "A.( * )\n",
         "A.(.. ..)\n",
         "A.(..   ..)\n",
+        "A.(or)\n",
     ] {
         assert!(path_of(refused).is_err(), "{refused}");
     }

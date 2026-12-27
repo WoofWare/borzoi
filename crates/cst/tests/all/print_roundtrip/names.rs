@@ -46,7 +46,7 @@ use crate::common::{corpus_root, fcs_parse_had_errors, par_map};
 /// `__token_*` spellings included) through `KeywordOrIdentifierToken` (the
 /// `__SOURCE_FILE__` family). Reading it rather than copying it keeps the
 /// list from drifting when the corpus moves.
-fn fcs_keywords() -> Vec<String> {
+pub fn fcs_keywords() -> Vec<String> {
     let path = corpus_root().join("src/Compiler/SyntaxTree/LexHelpers.fs");
     let src =
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
@@ -69,7 +69,7 @@ fn fcs_keywords() -> Vec<String> {
 }
 
 /// Words F# once reserved and later released, which lex as identifiers.
-const RELEASED_WORDS: &[&str] = &[
+pub const RELEASED_WORDS: &[&str] = &[
     "atomic",
     "constructor",
     "eager",
@@ -90,7 +90,7 @@ const RELEASED_WORDS: &[&str] = &[
 /// Every word our lexer has a token for, read off its `#[token("…")]`
 /// attributes, so a keyword the lexer gains is checked without a list here
 /// changing.
-fn lexer_words() -> Vec<String> {
+pub fn lexer_words() -> Vec<String> {
     let src = include_str!("../../../src/lexer/mod.rs");
     src.split("#[token(\"")
         .skip(1)

@@ -184,6 +184,28 @@ impl Ident {
         Ok(Ident(text.to_owned()))
     }
 
+    /// The identifier that `token`, one token of F# source, is: text in double
+    /// backticks, or a word that is no keyword. `None` of any other token, so
+    /// of an operator's, and of `global`, `base`, `mod` or `new`, which where
+    /// they stand bare are not the names ``` ``global`` ```, … that
+    /// [`Ident::new`] takes their text for. Words that F#
+    /// reserves (`params`), or did once (`land`), are names to it, and are
+    /// refused bare with the keywords, as the printer quotes them.
+    pub fn of_token(token: &str) -> Option<Self> {
+        let quoted = token.strip_prefix("``").and_then(|t| t.strip_suffix("``"));
+        if let Some(text) = quoted {
+            return Ident::new(text).ok();
+        }
+        let is_word = token.starts_with(|c: char| c.is_alphabetic() || c == '_')
+            && token
+                .chars()
+                .all(|c| !c.is_ascii() || c.is_ascii_alphanumeric() || matches!(c, '_' | '\''));
+        if !is_word || QUOTED_WORDS.contains(&token) {
+            return None;
+        }
+        Ident::new(token).ok()
+    }
+
     /// The identifier's text, unquoted.
     pub fn as_str(&self) -> &str {
         &self.0

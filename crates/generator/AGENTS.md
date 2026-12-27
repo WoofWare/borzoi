@@ -87,8 +87,10 @@ whose answer it computes with no loop. `fixture/` is that language, one generato
 does what its parameters say, and `module.rs` builds it as a module and holds that to the
 native one, call by call. The devshell's toolchain has the target.
 
-`author.rs` holds `syntax` to `print_roundtrip`'s lowering, over every type definition of
-the two corpora.
+`author.rs` holds `syntax` to `print_roundtrip`'s lowering, over the type of every record
+field and abbreviation in the two corpora's `.fs` files, and the attributes of every type and
+record field. That lowering reads names with their backticks gone, so what a name is, is
+held to the lexer: over every keyword, every short text, and every path of the two corpora.
 
 ```sh
 nix develop -c cargo test -p borzoi-cst --test all generator::

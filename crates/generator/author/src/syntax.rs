@@ -26,20 +26,14 @@ pub fn unquoted(token: &str) -> &str {
         .unwrap_or(token)
 }
 
-/// The identifier that `token` spells.
+/// The identifier that `token` is.
 ///
 /// # Errors
 ///
-/// If it is no [`Ident`]. A path may hold other tokens than identifiers: an operator, and
-/// `global` or `base` at its start, which is not the name ``` ``global`` ``` or
-/// ``` ``base`` ```. So a token is read if it is in backticks, or is a word but those two.
+/// If it is none, by [`Ident::of_token`]: a path may hold a keyword or an operator, which is
+/// not the name that its text would be in backticks.
 pub fn ident(token: &str) -> Result<Ident, String> {
-    let is_quoted = token.starts_with("``");
-    let is_word = token.starts_with(|c: char| c.is_alphabetic() || c == '_');
-    if !is_quoted && (!is_word || matches!(token, "global" | "base")) {
-        return Err(format!("a path with `{token}`, which is no name"));
-    }
-    Ident::new(unquoted(token)).map_err(|error| format!("the name {token}: {error:?}"))
+    Ident::of_token(token).ok_or_else(|| format!("`{token}`, which is read as no name"))
 }
 
 /// The path `path` spells.
@@ -56,7 +50,9 @@ pub fn long_ident(path: v11::LongIdent<'_>) -> Result<LongIdent, String> {
     whole(Vec1::from_vec(names), "a path").map(LongIdent)
 }
 
-/// The type `ty`. Parentheses are not part of one.
+/// The type `ty`, of a value. Parentheses are not part of one: in the signature of an
+/// abstract member they are, where `(a * b) -> c` takes a pair and `a * b -> c` takes two
+/// arguments, and this reads both as the same.
 ///
 /// # Errors
 ///

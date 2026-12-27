@@ -48,7 +48,7 @@ mod index;
 mod interfaces;
 pub mod lower;
 mod members;
-mod names;
+pub mod names;
 mod objects;
 mod optional_argument;
 mod prefix_operators;
