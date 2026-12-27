@@ -1,3 +1,112 @@
+# Report: the engine restart, round 3 (#2)
+
+**Branch:** `claude/fsyacc-engine-error-places-2`, one commit `1ad0ce6d` on `main` at `d609041d`.
+It starts from `b1a066f6`, the parent of `refs/reviews/claude/fsyacc-engine-error-places-2/2`, and
+keeps both credit lines. Every check below passed on `1ad0ce6d`, with the grid base in its own
+target directory. Rounds 2 and 1 follow below.
+
+## 1. Places in the order they're reported
+
+Nothing is sorted any more.
+- **Results:** the corpus, the grids and the deletion sweep came out exactly as before.
+- **Order without a directive:** I found no file where F# reports in a different order without a
+  directive. Every difference still listed has a reason recorded:
+  - the corpus has none;
+  - the grids have none;
+  - the deletion sweep's 6 are the raising actions;
+  - its 11 not-compared files all hold `# line` directives.
+- **New test:** your source, `# 4 "a.fs"⏎let x = )⏎# 2 "a.fs"⏎let y = )`, is in
+  `a_line_directive_leaves_the_places_not_compared`. Its line reads
+  `fsharp[4:8-4:9 2:8-2:9] engine[2:8-2:9 4:8-4:9]`, not compared.
+
+## 2. fcs-dump's own script rule
+
+The rule is `common::is_fcs_script_path`: .NET's `GetExtension` (from the last `.` of the file
+name), lower-cased, equal to `.fsx` or `.fsscript`.
+- **Used by:** the record check, and `parser_corpus_diff`'s `is_script_path`, which now delegates
+  to it.
+- **Held to fcs-dump:** `terminals_are_read_under_the_files_symbols` asserts it on every name it
+  tries (`a.fs`, `a.fsi`, `.fs`, `a.fsx`, `A.FSX`, `.fsx`, `a.fsscript`, `.fsscript`), against
+  what fcs-dump itself does with each.
+
+## 3. The boundaries row, and the hostile sources graded
+
+- **The row:** `boundaries.tsv` has `crates/cst/tests/all/fsyacc_engine.rs	draws	fsyacc_engine_source=source`.
+- **The sweep,** `the_grading_holds_over_hostile_source`, grades every text:
+  - three fixed sources, under every mutation of the alphabet;
+  - 256 generated sources of broken declarations;
+  - each run through `grade` against F#.
+- **It's cheap:** about 3 s.
+- **What fails:** a text that differs fails the sweep, naming it.
+- **What's listed:** the census manifest records only which dimensions were reached. So every text
+  that isn't simply agreed (not compared, F# stopped, no verdict) is listed by its text in
+  `fsyacc_hostile.txt`. There are 6, all not compared, each with a line directive.
+- **One adjustment:** the generated pass first missed the byte-order-mark dimension, because the
+  library's sampling is deterministic. I changed the generator's length range from `0..16` to
+  `1..12`, and it reaches every dimension.
+
+## The audit: could this test pass while the engine and F# disagree?
+
+I went through `fsyacc_engine.rs` and the sweeps that call it, item by item:
+
+1. **The record is for another file, or the other kind of file.** It panics. Each of the five
+   record checks, taken out once, fails `the_record_is_checked_before_grading` (round 2).
+2. **The two sides read different files' worth of terminals.**
+   - The script rule is now fcs-dump's own (2 above).
+   - The language version: the terminals are asked for at `LanguageVersion::DEFAULT`, and
+     `ast-batch` uses FCS's default. `language_features.rs` holds `DEFAULT` to FCS's
+     `defaultVersion`, and fails if it moves.
+3. **The places agree as sets but not in order.** Closed: they're compared in order (1 above).
+4. **A place F# reports twice, the engine once.** Compared as lists, so it shows.
+5. **A syntax error placed on the wrong terminal.** The countdown copy's place is held by the
+   mutation that moved it to the first terminal, which the deletion sweep catches.
+   `four_inputs` pins a place exactly.
+6. **FS0010 taken from the wrong diagnostics.** Only number 10, at any severity. F# makes FS0010
+   in one place only (`SyntaxError`).
+7. **F# stops and the engine goes on.** Read from F#'s record (FS0192 or FS0193), never
+   predicted, and listed as `fsharp-stopped(…) engine-…`.
+   - I checked that no action raises an F# `Error`, which would carry another number.
+   - So a parse that stops always shows as 192 or 193. A crash of fcs-dump is its own error,
+     listed as no verdict.
+8. **The engine throws where F# finished.** Listed as `differs end`. Two engine-end mutations
+   fail the corpus.
+9. **The not-compared class hides a real difference.** Only where the counts are equal and the
+   file holds a `#` or isn't UTF-8. Every such file is listed with both lists of places.
+   `a_moved_place_is_not_compared_only_beside_a_hash` holds the `#` condition.
+   - Remaining: a real difference in a file with a `#` lands here, listed rather than failing.
+     The module doc says so.
+10. **No verdict passes unseen.** Every such file is listed.
+11. **The step limit passes as agreement.** It panics, and the test checks the message.
+12. **A whole grading sees too little.**
+    - The grids grade every cell.
+    - The corpus grades every implementation file, UTF-8 or not, and pins the count.
+    - The deletion sweep pins its count of cases.
+    - The hostile sweep fails on any difference and lists the rest.
+13. **A difference in a hostile text is excused.** It can't be: `Differs` fails that sweep, and
+    every other outcome is listed (3 above).
+14. **What no grading sees:**
+    - the end-of-file countdown's 20 copies, and the pop's threshold of 10, stated at both
+      constants and in the module doc;
+    - signature files and the other start symbols;
+    - every language version but the default.
+
+I found nothing else of this kind.
+
+## Commands (all in `nix develop`; tests under `setpriv --bounding-set=-dac_override,-dac_read_search`)
+
+```
+cargo fmt --check                                                     ok
+cargo clippy --workspace --all-targets --all-features -- -D warnings  ok
+cargo clippy -p borzoi-cst --lib -- -D warnings                       ok
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi-cst   ok
+the same, featureless                                                 ok
+cargo test -p borzoi-cst --all-features (1369 unit, 4246 integration) ok
+bash tools/ci/corpus-sweeps.sh cst                                    ok
+tools/cst-grid-base.sh d609041d (own target directory)                ok (10 bases written, reverted)
+```
+
+---
+
 # Report: the engine restart, round 2 (#2)
 
 **Branch:** `claude/fsyacc-engine-error-places-2`, one commit `beff9598` on `main` at `c914fea7`.
