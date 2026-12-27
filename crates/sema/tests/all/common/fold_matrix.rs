@@ -19,7 +19,9 @@ use borzoi_assembly::{Ecma335Assembly, Member};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
-use borzoi_sema::{AssemblyEnv, ItemId, Resolution, resolve_project};
+use borzoi_sema::{AssemblyEnv, ItemId, Resolution};
+
+use super::resolve_clean_project;
 
 /// One cell: a probe reached through a body of `open`s (and, for the contest
 /// cells, interleaved `let` bindings), in expression or pattern position.
@@ -211,7 +213,7 @@ fn our_resolved(env: &AssemblyEnv, decls: &[&str], src: &str, probe: TextRange) 
         .chain(std::iter::once(src))
         .map(parse_clean)
         .collect();
-    let project = resolve_project(&files, env);
+    let project = resolve_clean_project(&files, env);
     let (probe_file, decl_files) = project
         .files()
         .split_last()

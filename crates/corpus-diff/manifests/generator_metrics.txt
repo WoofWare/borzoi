@@ -31,6 +31,7 @@ decline_census.assembly.by_cause.earlier_type_namespace_shared
 decline_census.assembly.by_cause.earlier_type_opened_over
 decline_census.assembly.by_cause.earlier_type_outside_namespace
 decline_census.assembly.by_cause.entity_attributed
+decline_census.assembly.by_cause.extension_may_join
 decline_census.assembly.by_cause.global_marker_head
 decline_census.assembly.by_cause.head_slot_unordered
 decline_census.assembly.by_cause.implicit_surface_unfolded
@@ -237,6 +238,12 @@ decline_census.assembly.by_pair.entity_attributed.implicit_open
 decline_census.assembly.by_pair.entity_attributed.pre_walk
 decline_census.assembly.by_pair.entity_attributed.root
 decline_census.assembly.by_pair.entity_attributed.whole_walk
+decline_census.assembly.by_pair.extension_may_join.enclosing_namespace
+decline_census.assembly.by_pair.extension_may_join.explicit_open
+decline_census.assembly.by_pair.extension_may_join.implicit_open
+decline_census.assembly.by_pair.extension_may_join.pre_walk
+decline_census.assembly.by_pair.extension_may_join.root
+decline_census.assembly.by_pair.extension_may_join.whole_walk
 decline_census.assembly.by_pair.global_marker_head.enclosing_namespace
 decline_census.assembly.by_pair.global_marker_head.explicit_open
 decline_census.assembly.by_pair.global_marker_head.implicit_open
@@ -518,6 +525,7 @@ decline_census.project.by_cause.earlier_type_namespace_shared
 decline_census.project.by_cause.earlier_type_opened_over
 decline_census.project.by_cause.earlier_type_outside_namespace
 decline_census.project.by_cause.entity_attributed
+decline_census.project.by_cause.extension_may_join
 decline_census.project.by_cause.global_marker_head
 decline_census.project.by_cause.head_slot_unordered
 decline_census.project.by_cause.implicit_surface_unfolded
@@ -724,6 +732,12 @@ decline_census.project.by_pair.entity_attributed.implicit_open
 decline_census.project.by_pair.entity_attributed.pre_walk
 decline_census.project.by_pair.entity_attributed.root
 decline_census.project.by_pair.entity_attributed.whole_walk
+decline_census.project.by_pair.extension_may_join.enclosing_namespace
+decline_census.project.by_pair.extension_may_join.explicit_open
+decline_census.project.by_pair.extension_may_join.implicit_open
+decline_census.project.by_pair.extension_may_join.pre_walk
+decline_census.project.by_pair.extension_may_join.root
+decline_census.project.by_pair.extension_may_join.whole_walk
 decline_census.project.by_pair.global_marker_head.enclosing_namespace
 decline_census.project.by_pair.global_marker_head.explicit_open
 decline_census.project.by_pair.global_marker_head.implicit_open

@@ -83,9 +83,14 @@ pub struct ExtensionRow {
     pub enclosing: Vec<String>,
     /// Every name a call may spell the member by, sorted and deduplicated.
     pub names: Vec<String>,
-    /// `Some(true)` for an instance F# extension, `Some(false)` for a static
-    /// one, `None` for a C#-style one (a static method a call reaches as an
-    /// instance one) and for every `TypeDef` row.
+    /// `Some(true)` for an instance extension, `Some(false)` for a static
+    /// one, as a call reaches it. A C#-style extension (every `TypeDef` row,
+    /// and a pickle row that is not an optional extension) is `Some(true)`:
+    /// it is a static method, but F# reaches it only from an instance
+    /// (`c.Tail …`), never as `T.Tail`, whether it is written in C#, in F# or
+    /// as a C# 14 extension block (`static_overload_grid`'s fact rows hold this
+    /// to FCS, place by place). `None` is a row whose call shape is unknown,
+    /// which either call may reach.
     pub instance: Option<bool>,
 }
 
@@ -236,7 +241,8 @@ pub(crate) fn il_extension_rows(image: &Image, rows: &[IlTypeRow]) -> Vec<Extens
                 namespace: row.namespace.clone(),
                 enclosing: enclosing.clone(),
                 names: vec![name],
-                instance: None,
+                // C#-style: reached from an instance only.
+                instance: Some(true),
             });
         }
     }
@@ -541,12 +547,12 @@ pub fn pickled_rows(
                 enclosing,
                 names,
                 // An optional extension is called as its member is declared;
-                // a C#-style one is a static method called as an instance
-                // one, so either call may reach it.
+                // a C#-style one is a static method F# calls only as an
+                // instance one.
                 instance: if optional {
                     v.member_info.as_ref().map(|m| m.flags.is_instance)
                 } else {
-                    None
+                    Some(true)
                 },
             });
         }

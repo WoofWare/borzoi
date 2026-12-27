@@ -205,6 +205,7 @@ impl Output {
             // Stamped by the Compile-order fold; a single file has no
             // preceding files.
             preceding_extension_names: ExtensionNames::default(),
+            type_qualified_statics: HashSet::default(),
             namespace_paths,
             open_extension_namespaces,
             active_pattern_shape,

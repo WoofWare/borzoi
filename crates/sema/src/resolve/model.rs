@@ -3504,6 +3504,11 @@ pub enum DeclineCause {
     /// pattern, namespace fragments) picks a declaration the walk does not
     /// model.
     QualifiedNameDeclaredTwice,
+    /// A referenced type's own static the walk committed, beside which an F#
+    /// static extension of its name may be in scope: FCS's lookup of
+    /// `T.Name` reaches those too, and its overload resolution may pick one
+    /// (`ResolvedFile::withdraw_statics_extensions_may_join`).
+    ExtensionMayJoin,
 }
 
 impl DeclineCause {
@@ -3578,6 +3583,7 @@ impl DeclineCause {
         DeclineCause::EarlierTypeOutsideNamespace,
         DeclineCause::CaseRepresentationInaccessible,
         DeclineCause::QualifiedNameDeclaredTwice,
+        DeclineCause::ExtensionMayJoin,
     ];
 
     /// A stable snake-case label, for a census key that must mean the same
@@ -3650,6 +3656,7 @@ impl DeclineCause {
             DeclineCause::EarlierTypeOutsideNamespace => "earlier_type_outside_namespace",
             DeclineCause::CaseRepresentationInaccessible => "case_representation_inaccessible",
             DeclineCause::QualifiedNameDeclaredTwice => "qualified_name_declared_twice",
+            DeclineCause::ExtensionMayJoin => "extension_may_join",
         }
     }
 }
@@ -4757,6 +4764,11 @@ pub struct ResolvedFile {
     /// Compile-order file, stamped by the fold; empty for a single-file
     /// caller.
     pub(super) preceding_extension_names: ExtensionNames,
+    /// The ranges of the paths the walk read as a referenced type's own
+    /// static written qualified by the type (`T.Name`): those
+    /// [`Self::withdraw_statics_extensions_may_join`] asks about. A static a
+    /// bare name reaches (through `open type`) is not among them.
+    pub(super) type_qualified_statics: HashSet<TextRange>,
     /// The file's declared project **namespace** paths (`["Outer", "Inner"]`),
     /// from its `namespace` header(s), each with its ancestor prefixes. Retained
     /// as a file-level fact because the OV-6 extension gate reads it through the
@@ -4971,6 +4983,7 @@ impl ResolvedFile {
             placed_type_of_def: Some(HashMap::default()),
             unknowables: Unknowables::default(),
             preceding_extension_names: ExtensionNames::default(),
+            type_qualified_statics: HashSet::default(),
             namespace_paths: Vec::new(),
             open_extension_namespaces: Vec::new(),
             active_pattern_shape: HashMap::default(),
@@ -5150,6 +5163,75 @@ impl ResolvedFile {
     /// Compile-order file (empty for a single-file caller).
     pub fn preceding_extension_names(&self) -> &ExtensionNames {
         &self.preceding_extension_names
+    }
+
+    /// Withdraw every committed static of a referenced **type** (not a
+    /// module's `let`, and not a field), at a path qualified by the type
+    /// ([`Self::type_qualified_statics`]), beside which an extension of its
+    /// name may be in scope. FCS's lookup of `T.Name` reaches the static
+    /// extensions of `Name` in scope as well as `T`'s own members, and its
+    /// overload resolution may pick one.
+    ///
+    /// Asked once, after the walk, of the gate inference asks of an overloaded
+    /// call ([`crate::infer::ExtensionScope`]), by the member's own name and
+    /// the static call shape. That gate is file-wide: an extension this file
+    /// or a preceding one declares anywhere, a referenced assembly's under
+    /// any namespace the file enters or opens anywhere, or anything an `open`
+    /// it cannot enumerate may bring. So it declines more than FCS's scope at
+    /// the use does (an `open` after the use counts), never less. A
+    /// C#-style extension never joins `T.Name`: the gate counts it for an
+    /// instance call only.
+    ///
+    /// A field is kept: FCS binds the type's own field beside an extension
+    /// method or property of its name, opened or not (`static_overload_grid`).
+    ///
+    /// The resolver asks this as a file's walk ends ([`super::resolve_file`])
+    /// and again once the project fold has recorded what the files before it
+    /// may declare (`FoldState::stamp`).
+    pub(crate) fn withdraw_statics_extensions_may_join(&mut self, assemblies: &AssemblyEnv) {
+        let scope = crate::infer::ExtensionScope::of(self);
+        let view = assemblies.extension_view();
+        let mut asked: HashMap<&str, bool> = HashMap::default();
+        let withdrawn: Vec<TextRange> = self
+            .resolutions
+            .iter()
+            .filter_map(|(&range, &res)| {
+                let Resolution::Member { parent, idx } = res else {
+                    return None;
+                };
+                if !self.type_qualified_statics.contains(&range)
+                    || assemblies.is_authoritative_module(parent)
+                {
+                    return None;
+                }
+                let member = &assemblies.entity(parent).members[idx.index()];
+                let is_static = match member {
+                    borzoi_assembly::Member::Method(m) => m.is_static,
+                    borzoi_assembly::Member::Field(_) => false,
+                    borzoi_assembly::Member::Property(p) => p.is_static,
+                    borzoi_assembly::Member::Event(e) => e.is_static,
+                };
+                if !is_static {
+                    return None;
+                }
+                let name = crate::assembly_env::member_name(member);
+                let may_join = *asked
+                    .entry(name)
+                    .or_insert_with(|| scope.decline(view, name, true).is_some());
+                may_join.then_some(range)
+            })
+            .collect();
+        for range in withdrawn {
+            self.resolutions
+                .insert(range, Resolution::Deferred(DeferredReason::QualifiedAccess));
+            self.decline_sites.insert(
+                range,
+                DeclineSite {
+                    cause: DeclineCause::ExtensionMayJoin,
+                    tier: ContributorKind::WholeWalk,
+                },
+            );
+        }
     }
 
     /// [`super::extension_names::file_extension_names`] of `root`, this

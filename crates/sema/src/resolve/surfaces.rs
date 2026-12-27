@@ -124,7 +124,7 @@ pub(crate) fn surface_walks(files: &[ProjectFile], assemblies: &AssemblyEnv) -> 
                     &pf.recovery,
                     super::Walk::Surface,
                 );
-                state.stamp(&mut rf);
+                state.stamp(&mut rf, assemblies);
                 rf
             }
         };

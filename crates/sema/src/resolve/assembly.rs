@@ -732,6 +732,7 @@ impl<'a> Resolver<'a> {
                     StaticLookup::Resolved(idx) => {
                         let whole =
                             TextRange::new(segments[0].fcs_range().start(), src.fcs_range().end());
+                        self.type_qualified_statics.borrow_mut().insert(whole);
                         recs.push((whole, Resolution::Member { parent, idx }));
                         i += 1;
                         break;

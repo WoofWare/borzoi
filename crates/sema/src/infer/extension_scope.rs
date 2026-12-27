@@ -323,8 +323,8 @@ mod tests {
         namespace: &'static [&'static str],
         enclosing: &'static [&'static str],
         names: Vec<&'static str>,
-        /// `Some(true)` instance, `Some(false)` static, `None` C#-style (and
-        /// every `TypeDef` row).
+        /// `Some(true)` instance (a C#-style row, every `TypeDef` row among
+        /// them), `Some(false)` static, `None` a row of unknown shape.
         instance: Option<bool>,
     }
 
@@ -532,7 +532,8 @@ mod tests {
         }
     }
 
-    /// A pickle row: a val of either shape, or C#-style, by logical names.
+    /// A pickle row: a val of either shape, C#-style (instance-shaped), or
+    /// of unknown shape, by logical names.
     fn pickle_row() -> impl Strategy<Value = Row> {
         (
             proptest::sample::select(ROW_NAMESPACES.to_vec()),
@@ -549,8 +550,8 @@ mod tests {
             })
     }
 
-    /// A `TypeDef` row: a method in a type, by metadata names, of no known
-    /// shape.
+    /// A `TypeDef` row: a C#-style method in a type, by metadata names,
+    /// which a call reaches from an instance only.
     fn type_def_row() -> impl Strategy<Value = Row> {
         (
             proptest::sample::select(ROW_NAMESPACES.to_vec()),
@@ -562,7 +563,7 @@ mod tests {
                 namespace,
                 enclosing,
                 names,
-                instance: None,
+                instance: Some(true),
             })
     }
 

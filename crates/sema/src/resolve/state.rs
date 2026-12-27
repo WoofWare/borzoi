@@ -1134,6 +1134,12 @@ pub(super) struct Resolver<'a> {
     /// What the walk publishes, moved into the [`ResolvedFile`](super::ResolvedFile)
     /// in one piece ([`Output`]).
     pub(super) out: Output,
+    /// The ranges of the paths the walk read as a referenced type's own
+    /// static, written qualified by the type (`T.Name`), moved into
+    /// [`ResolvedFile::type_qualified_statics`](super::ResolvedFile). Behind a
+    /// cell because the rooting reads that find them borrow the resolver
+    /// shared.
+    pub(super) type_qualified_statics: std::cell::RefCell<crate::hash::HashSet<TextRange>>,
 }
 
 /// What the binders interned so far in **one** pattern walk resolved to, so an

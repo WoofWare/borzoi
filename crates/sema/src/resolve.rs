@@ -152,7 +152,8 @@ pub fn resolve_file(
     assemblies: &AssemblyEnv,
     recovery: &SyntaxRecovery,
 ) -> ResolvedFile {
-    let resolved = walk_file(file, preceding, assemblies, recovery, Walk::Full);
+    let mut resolved = walk_file(file, preceding, assemblies, recovery, Walk::Full);
+    resolved.withdraw_statics_extensions_may_join(assemblies);
     #[cfg(feature = "surface-reference")]
     surface_reference::assert_surface_walk_agrees(file, preceding, assemblies, recovery, &resolved);
     resolved
@@ -478,9 +479,11 @@ fn walk_file(
     #[cfg(feature = "otel")]
     let _phase = tracing::info_span!("resolve_finish").entered();
     let item_base = r.item_base;
+    let type_qualified_statics = r.type_qualified_statics.take();
     let mut rf = r
         .finish()
         .into_resolved_file(prescan, item_base, recovery, walk);
+    rf.type_qualified_statics = type_qualified_statics;
     rf.surface.extension_names = rf.syntactic_extension_names(file.syntax(), assemblies);
     rf.surface.damage = extension_names::damage(file.syntax(), recovery);
     rf.debug_assert_no_range_splits_a_glued_star(file.syntax());
@@ -1583,7 +1586,7 @@ impl FoldOutput for ResolvedFile {
             SourceFile::Sig(sig) => signature_slot(sig, pf, state.preceding(), assemblies),
             SourceFile::Impl(file) => {
                 let mut rf = resolve_file(file, state.preceding(), assemblies, &pf.recovery);
-                state.stamp(&mut rf);
+                state.stamp(&mut rf, assemblies);
                 rf
             }
         }
@@ -1778,9 +1781,12 @@ impl FoldState {
 
     /// Record on `rf` the extension-member names of the files before it,
     /// which its own requests read
-    /// ([`ResolvedFile::preceding_extension_names`]).
-    fn stamp(&self, rf: &mut ResolvedFile) {
+    /// ([`ResolvedFile::preceding_extension_names`]), and withdraw the
+    /// referenced types' statics an extension they may declare could join
+    /// ([`ResolvedFile::withdraw_statics_extensions_may_join`]).
+    fn stamp(&self, rf: &mut ResolvedFile, assemblies: &AssemblyEnv) {
         rf.preceding_extension_names = self.ext.clone();
+        rf.withdraw_statics_extensions_may_join(assemblies);
     }
 
     /// Advance past the file at `slot`, whose surface is `surface` (already
@@ -2357,6 +2363,7 @@ impl<'a> Resolver<'a> {
             index: indexes::Indexes::default(),
             labels: labels::LabelTable::default(),
             out: output::Output::default(),
+            type_qualified_statics: std::cell::RefCell::default(),
         }
     }
 

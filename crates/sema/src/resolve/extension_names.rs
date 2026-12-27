@@ -251,9 +251,10 @@ pub(crate) fn file_extension_names(
             continue;
         }
         match member_name(&member) {
-            // Both groups: which a C#-style method joins is not this pass's
-            // business.
-            MemberName::Named(name) => names.add(&name, true, true),
+            // A member under an attribute that may be `[<Extension>]` is a
+            // C#-style extension, which F# reaches from an instance only,
+            // never as `T.Name` (`static_overload_grid`'s fact rows).
+            MemberName::Named(name) => names.add(&name, true, false),
             MemberName::Unnamed => names.fail(NamesUnknowable::AttributedMemberName),
             MemberName::NotAMember => {}
         }
@@ -817,14 +818,16 @@ type T with
         assert!(statics.contains(&"op_Addition".to_owned()), "{n:?}");
     }
 
+    /// A member that may be `[<Extension>]` is C#-style, so it names the
+    /// instance group alone: F# never reaches it as `T.Name`.
     #[test]
-    fn a_marked_member_names_both_groups_and_its_accessors() {
+    fn a_marked_member_names_the_instance_group_and_its_accessors() {
         let src = "module M\ntype E =\n    [<Ext>]\n    static member Shout(s: string) = s\n";
         let mut expected: Vec<String> = std::iter::once("Shout".to_string())
             .chain(super::ACCESSOR_PREFIXES.iter().map(|p| format!("{p}Shout")))
             .collect();
         expected.sort();
-        assert_eq!(known(&names(src, true)), (expected.clone(), expected));
+        assert_eq!(known(&names(src, true)), (expected, vec![]));
         assert_eq!(known(&names(src, false)), (vec![], vec![]));
     }
 
