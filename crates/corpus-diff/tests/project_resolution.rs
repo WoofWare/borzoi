@@ -4316,6 +4316,17 @@ fn write_handler_fixtures(root: &Path, prefix: &str) -> Vec<PathBuf> {
     file("lineone/A.fs", "module A\nlet x = 1\n");
     file("lineone/B.fs", "let y = A.x + A.x\nlet z = y\n");
 
+    // A statically resolved type parameter, which the source spells `^Z`, FCS
+    // names `Z` and FCS's tooltip shows as `'Z`.
+    write(
+        &root.join("srtp").join("Srtp.fsproj"),
+        "<Project>\n  <ItemGroup>\n    <Compile Include=\"Kinds.fs\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    file(
+        "srtp/Kinds.fs",
+        "module Kinds\nlet inline zero< ^Z when ^Z: (static member Zero: ^Z)> () = (^Z: (static member Zero: ^Z) ())\n",
+    );
+
     vec![
         root.join("siblings").join("Alpha.fsproj"),
         root.join("siblings").join("Zeta.fsproj"),
@@ -4323,6 +4334,7 @@ fn write_handler_fixtures(root: &Path, prefix: &str) -> Vec<PathBuf> {
         quoted,
         root.join("zoo").join("Zoo.fsproj"),
         root.join("lineone").join("P.fsproj"),
+        root.join("srtp").join("Srtp.fsproj"),
     ]
 }
 
@@ -4359,6 +4371,7 @@ fn run_handler_fixtures(visited: Vec<PathBuf>) -> CorpusRun {
 /// - A zoo of declaration and use kinds (unions and their cases, records and
 ///   fields, a class with members, an exception, total and partial active
 ///   patterns, an operator, a generic, quoted names) across two files.
+/// - A statically resolved type parameter, spelt `^Z`, which FCS names `Z`.
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn handler_fixtures_agree_with_fcs() {

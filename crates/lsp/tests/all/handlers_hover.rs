@@ -1267,3 +1267,29 @@ fn an_orphans_own_name_in_its_own_builders_braces_is_not_called_unbound() {
         "{text}"
     );
 }
+
+/// A statically resolved type parameter is shown with F#'s tick, as FCS's
+/// tooltip shows it (`'Z`; its symbol is named `Z`), at the corpus-diff
+/// handler differential's probes (a token's first, middle and last
+/// character): on its declaration and on the trait call's head, which
+/// resolve, and nowhere as the source's `^Z`.
+#[test]
+fn hovers_a_statically_resolved_type_parameter_with_a_tick() {
+    let src = "module Kinds\nlet inline zero< ^Z when ^Z: (static member Zero: ^Z)> () = (^Z: (static member Zero: ^Z) ())\n";
+    let (mut state, uri) = runtime_project_state(src);
+    let line = src.lines().nth(1).unwrap();
+    let mut ticked = Vec::new();
+    for (start, _) in line.match_indices("^Z") {
+        for character in [start, start + 1, start + 2] {
+            let Some(hover) = run(&mut state, &uri, 1, character as u32) else {
+                continue;
+            };
+            let body = body(&hover);
+            assert!(!body.contains("^Z"), "column {character}: {body}");
+            if body == "`'Z` — type parameter" {
+                ticked.push(character);
+            }
+        }
+    }
+    assert_eq!(ticked, [17, 18, 19, 61, 62, 63]);
+}

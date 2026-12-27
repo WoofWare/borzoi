@@ -35,6 +35,7 @@
 //! `docs/hover-signature-plan.md`.
 
 use crate::uri::UriExt as _;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use borzoi_assembly::{
@@ -1257,12 +1258,24 @@ fn format_def(env: &AssemblyEnv, name: &str, kind: DefKind, ty: Option<&Ty>) -> 
         DefKind::Member => "static member",
         DefKind::TypeParam => "type parameter",
     };
+    let name = binder_hover_name(name, kind);
     match ty {
         Some(ty) => format!(
             "{} — {kind_label}",
             code_span(&format!("{name} : {}", ty.render_fsharp(env)))
         ),
-        None => format!("{} — {kind_label}", code_span(name)),
+        None => format!("{} — {kind_label}", code_span(&name)),
+    }
+}
+
+/// The name a binder's hover shows for its source `spelling`: the spelling
+/// itself, but for a type parameter, which F# shows with a tick whichever way
+/// the source wrote it. FCS's tooltip on a statically resolved `^Z` reads
+/// `'Z`, as it does on `'Z`.
+fn binder_hover_name(spelling: &str, kind: DefKind) -> Cow<'_, str> {
+    match (kind, spelling.strip_prefix('^')) {
+        (DefKind::TypeParam, Some(name)) => Cow::Owned(format!("'{name}")),
+        _ => Cow::Borrowed(spelling),
     }
 }
 
