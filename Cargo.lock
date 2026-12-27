@@ -249,6 +249,11 @@ dependencies = [
 [[package]]
 name = "borzoi-generator"
 version = "0.1.0"
+dependencies = [
+ "borzoi-cst",
+ "borzoi-print-wire",
+ "borzoi-syntax-wire",
+]
 
 [[package]]
 name = "borzoi-msbuild"

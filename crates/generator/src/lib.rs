@@ -10,8 +10,9 @@
 //! two things a message carries whole are the wires of `borzoi-print-wire`, the file
 //! a generator gives, and of `borzoi-syntax-wire`, a syntax tree it asks for.
 //!
-//! This crate depends on nothing, so a generator that links it links no parser and
-//! no host.
+//! Without its `host` feature this crate depends on nothing, so a generator that
+//! links it links no parser. With it there is the other side, `run`, which drives
+//! a generator and answers what it asks for.
 //!
 //! # What the readers guarantee
 //!
@@ -24,10 +25,14 @@
 //! A message names the schema it is written to ([`SCHEMA`]), and the readers refuse
 //! any other.
 
+#[cfg(feature = "host")]
+mod host;
 mod wire;
 
 use std::collections::BTreeMap;
 
+#[cfg(feature = "host")]
+pub use host::{Declared, MAX_ROUNDS, MAX_SOURCE_BYTES, Refusal, SourceFile, SyntaxErrors, run};
 pub use wire::{Malformed, ReadError};
 
 /// The schema this crate reads and writes: a digest of the format in
