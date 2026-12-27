@@ -72,11 +72,12 @@ tree: a reader of any type or name in any tree has every place F# writes one to 
 so a generator reads those that it copies itself.
 
 `remove-options/` (`borzoi-remove-options`) is the first generator, and does what
-WoofWare.Myriad's `RemoveOptions` plugin does. **It gives the plugin's file or none**,
-but for the differences that its crate documentation states. That lists what it refuses, by the type's name and the reason: what the
-syntax alone shows that the plugin gives no good file for, and what `borzoi-print` has no
-tree of. What a name in the file is, it cannot see, and F# reports one that needs an `open`,
-as it does of the plugin's. Another generator for a plugin is another crate beside it.
+WoofWare.Myriad's `RemoveOptions` plugin does. **It gives the plugin's file or none**, but
+for the differences that its crate documentation states, which lists what it refuses too.
+**It does not promise that the file compiles.** What it generates may name a type that needs
+an `open`, or clash with what the project declares, as the plugin's may, and F# says so of
+either; the refusals are not a list of those, and a case of one is no defect. Another
+generator for a plugin is another crate beside it.
 
 ## Changing the format
 

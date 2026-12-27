@@ -31,8 +31,12 @@
 //!
 //! Syntax alone, as the plugin does. A field is optional if its type is written `t option`,
 //! `option<t>` or `Option<t>`, with no path before it and no parentheses round it, and
-//! loses the outermost `option`. A type is written in the copy as it is in the record, and
-//! the file generated has none of the source's `open`s: F# reports a name that needs one.
+//! loses the outermost `option`. A type is written in the copy as it is in the record.
+//!
+//! It does not promise that the file compiles beside the source, any more than the plugin
+//! does. The file has none of the source's `open`s, so a type may need one; the module may
+//! clash with one that the project has of the name, `module R`, or a type `RModule`; and a
+//! default may be missing. F# reports each.
 //!
 //! The file is the plugin's but for three things. It has no comments, as `borzoi-print`'s tree
 //! has none, and the plugin copies the record's and writes its own. Its sections are in the
