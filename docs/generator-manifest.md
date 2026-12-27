@@ -30,7 +30,7 @@ A key that is not here is refused, and so is a value of another kind than its ke
 | Key | What it is |
 | --- | --- |
 | `version` | This format's version, which is 1. A manifest of another is refused, whatever else it holds |
-| `directory` | Where every generated file is. It holds nothing else |
+| `directory` | Where every generated file is. It holds nothing else, but for files and directories whose names start with `.` |
 | `symbols` | Optional. For each conditional compilation symbol, whether it is defined |
 | `output` | Any number of generated files |
 
@@ -74,3 +74,25 @@ directory's, is refused when it is read.
 
 The order of the outputs means nothing. One that is made from itself, through any number of
 others, is refused.
+
+## The command
+
+`borzoi-generate MANIFEST...` generates every output of each manifest, and writes those that
+are not on disk as they are to be. `borzoi-generate --check MANIFEST...` writes nothing, and
+fails naming each output that is missing or differs.
+
+- **Everything is generated before anything is written.** If an output cannot be, none of
+  that manifest's is written, and every reason that can be told is.
+- **A file in `directory` that is no output is an error**, with `--check` and without, and is
+  not removed. An output that is renamed leaves its old file, which the project may still
+  compile. A link there is such a file.
+- **What is as it is to be is not touched**, so a build after it has nothing to redo. What is
+  written is written whole: another file beside it takes its name.
+- **An output is UTF-8** with no byte-order mark, and its lines end in a line feed. A
+  repository that commits outputs, and has Git change the ends of lines, says `eol=lf` of
+  `directory` in `.gitattributes`.
+- An input that leads into `directory` by a link, or by leaving the project and coming back,
+  is refused.
+
+It ends with 0 if all is done, 1 if anything is an error, and 2 if it is not told what to do.
+What it writes is said on standard output, and errors on standard error.

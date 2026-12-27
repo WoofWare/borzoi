@@ -132,6 +132,8 @@ each other in the compile order: Rider does not mind, and Visual Studio is not a
 
 ### The command
 
+This much is built, as `borzoi-generate`; `docs/generator-manifest.md` says what it does.
+
 Both forms first compute every output, as a map from path to bytes. An entry whose input is
 another's output is given the bytes just computed, and never what is on disk.
 

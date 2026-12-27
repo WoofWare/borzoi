@@ -5,10 +5,14 @@
 //! [`Contents`] of the files that it names, and writes nothing. `docs/source-generation-manifest-plan.md` is the
 //! design that this is a part of.
 
+mod command;
 mod generate;
 mod manifest;
 mod path;
+mod project;
 
+pub use command::{Arguments, BadArguments, Done, Run, USAGE, execute};
 pub use generate::{Contents, Failure, Why, generate};
 pub use manifest::{Input, Malformed, Manifest, Output};
 pub use path::{BadPath, OutputPath, SourcePath};
+pub use project::{Change, Difference, Error, Outdated};

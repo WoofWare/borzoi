@@ -47,7 +47,8 @@ A Cargo workspace of these crates under `crates/`, and two tools:
   its `host` feature the loop that runs a generator, natively or as a WebAssembly module.
   `fixture/` is the generator its tests run, `author/` (`borzoi-generator-author`) is the
   library a generator is written with, `remove-options/` (`borzoi-remove-options`) is one,
-  and `command/` (`borzoi-generate`) reads what a project generates (`docs/generator-manifest.md`).
+  and `command/` (`borzoi-generate`) is the program that generates a project's files
+  (`docs/generator-manifest.md`).
 - `crates/sema/` — `borzoi-sema`: name resolution and type inference over the
   `borzoi-cst` AST, held to FCS.
 - `crates/lsp/` — `borzoi` (the package id is just `borzoi`, *not*

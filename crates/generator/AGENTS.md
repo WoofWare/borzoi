@@ -84,9 +84,9 @@ generator for a plugin is another crate beside it.
 
 ## What a project generates
 
-`command/` (`borzoi-generate`) is what runs the generators of a project. So far it reads the
-project's `Manifest`, whose format is `docs/generator-manifest.md`, and gives the text of
-every output (`generate`), writing nothing.
+`command/` (`borzoi-generate`) is what runs the generators of a project, and the program of
+the name. It reads the project's `Manifest`, whose format is `docs/generator-manifest.md`,
+gives the text of every output (`generate`), and brings the disk to them (`Outdated`).
 
 - **A `Manifest` is one that can be run.** Its outputs are in an order in which each comes
   after those that it is made from, and an input that is generated is an `Input::Output`,
@@ -101,7 +101,12 @@ every output (`generate`), writing nothing.
   output is what was just generated for it.
 - **Each failure is told, once**: by the output, the generator, the input's file and the line,
   and not for an output that only lacks another.
-- **It reads text and opens nothing.**
+- **What to do is decided first.** `Outdated::of` reads and writes nothing, and only
+  `Outdated::write` writes. So `--check` is the first without the second, and a refusal
+  leaves every file as it was. A disk that fails half way leaves some written, each whole.
+- **An output stays in its directory, and nothing in it is an input.** The manifest refuses
+  what the text of a path shows, and `Outdated::of` what the disk does: a link on the way to
+  an output, or an input with the directory above its real path, whatever it is called.
 
 ## Changing the format
 
@@ -126,7 +131,8 @@ text for drawn files; and to F#'s checker, which takes what is generated beside 
 
 `manifest.rs` writes out drawn manifests and reads them back, and holds paths to the standard
 library's reading of every short text. `generate.rs` holds every output of drawn projects,
-whose generator is the fixture as a module, to a recursion that knows no order.
+whose generator is the fixture as a module, to a recursion that knows no order. `command.rs` runs the command on a disk, over
+projects whose outputs are there or not, right or wrong.
 
 ```sh
 nix develop -c cargo test -p borzoi-cst --test all generator::

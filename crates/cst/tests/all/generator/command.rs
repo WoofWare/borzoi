@@ -1,0 +1,397 @@
+//! The command that generates a project's files (`borzoi_generate::execute`), on a disk: a
+//! project of [`generate`](super::generate)'s in a temporary directory, whose generated files
+//! are there or not, right or wrong, before it is run.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use borzoi_generate::{Arguments, BadArguments, Done, Run, execute};
+use proptest::prelude::*;
+use tempfile::TempDir;
+
+use super::generate::{FILES, FIXTURE, SOURCES, output, project};
+
+/// A project on disk, in `project` of a directory of its own.
+struct OnDisk {
+    root: TempDir,
+}
+
+impl OnDisk {
+    fn new(manifest: &str) -> OnDisk {
+        let root = tempfile::tempdir().unwrap();
+        let on_disk = OnDisk { root };
+        fs::create_dir(on_disk.path("")).unwrap();
+        on_disk.put("P.fsproj.borzoi.toml", manifest.as_bytes());
+        on_disk.put("g.wasm", &FIXTURE);
+        for (path, text) in SOURCES {
+            on_disk.put(path, text.as_bytes());
+        }
+        on_disk
+    }
+
+    fn path(&self, path: &str) -> PathBuf {
+        self.root.path().join("project").join(path)
+    }
+
+    fn put(&self, path: &str, contents: &[u8]) {
+        let path = self.path(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+
+    fn run(&self, check: bool) -> Done {
+        let manifests = vec![self.path("P.fsproj.borzoi.toml")];
+        execute(&Run { check, manifests })
+    }
+
+    /// The errors of a run that has some, each without the manifest that starts it, and
+    /// nothing written.
+    fn refused(&self, check: bool) -> Vec<String> {
+        let before = self.files();
+        let done = self.run(check);
+        assert_eq!(done.said, "", "{}", done.errors);
+        assert!(self.files() == before, "written, after {}", done.errors);
+        let start = format!("{}: error: ", self.path("P.fsproj.borzoi.toml").display());
+        let errors = done
+            .errors
+            .lines()
+            .map(|line| line.strip_prefix(&start).expect(line));
+        let errors: Vec<String> = errors.map(str::to_owned).collect();
+        assert!(!errors.is_empty());
+        errors
+    }
+
+    /// Everything in the directory, but for what is a link: its contents, which file it is
+    /// and when it was written.
+    fn files(&self) -> BTreeMap<PathBuf, (Vec<u8>, u64, SystemTime)> {
+        fn add(directory: &Path, files: &mut BTreeMap<PathBuf, (Vec<u8>, u64, SystemTime)>) {
+            for entry in fs::read_dir(directory).unwrap() {
+                let path = entry.unwrap().path();
+                let metadata = fs::symlink_metadata(&path).unwrap();
+                if metadata.is_dir() {
+                    add(&path, files);
+                } else if metadata.is_file() {
+                    let modified = metadata.modified().unwrap();
+                    let contents = fs::read(&path).unwrap();
+                    files.insert(path, (contents, metadata.ino(), modified));
+                }
+            }
+        }
+        let mut files = BTreeMap::new();
+        add(self.root.path(), &mut files);
+        files
+    }
+}
+
+/// What an output is before the command is run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Before {
+    Missing,
+    Wrong,
+    Right,
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// The command's life. A check says which outputs are not as they are to be, and writes
+    /// nothing; generating writes those and touches no other file; and then a check passes
+    /// and generating again does nothing.
+    #[test]
+    fn what_is_written_is_what_differed(
+        project in project(),
+        before in prop::array::uniform4(prop::sample::select(vec![
+            Before::Missing,
+            Before::Wrong,
+            Before::Right,
+        ])),
+    ) {
+        let on_disk = OnDisk::new(&project.manifest(0));
+        let count = project.made_from.len();
+        let mut wanted = BTreeMap::new();
+        let mut differ = Vec::new();
+        for i in 0..count {
+            let (file, text) = (format!("Gen/{}", FILES[i]), project.expected(i));
+            match before[i] {
+                Before::Missing => differ.push(format!("{file} is not generated yet")),
+                Before::Wrong => {
+                    on_disk.put(&file, format!("{text}\n").as_bytes());
+                    differ.push(format!("{file} is out of date"));
+                }
+                Before::Right => on_disk.put(&file, text.as_bytes()),
+            }
+            wanted.insert(on_disk.path(&file), text);
+        }
+        differ.sort();
+        if !differ.is_empty() {
+            let mut errors = on_disk.refused(true);
+            errors.sort();
+            prop_assert_eq!(&errors, &differ);
+        }
+
+        let earlier = on_disk.files();
+        let done = on_disk.run(false);
+        prop_assert_eq!(&done.errors, "");
+        let written = differ.iter().map(|line| format!("wrote {}", line.split(' ').next().unwrap()));
+        let mut said: Vec<String> = done.said.lines().map(str::to_owned).collect();
+        said.sort();
+        prop_assert_eq!(said, written.collect::<Vec<_>>());
+        let later = on_disk.files();
+        prop_assert_eq!(later.len(), earlier.len() + before[..count].iter().filter(|b| **b == Before::Missing).count());
+        for (path, now) in &later {
+            match wanted.get(path) {
+                Some(text) => prop_assert_eq!(&now.0, text.as_bytes()),
+                None => prop_assert!(earlier.get(path) == Some(now), "{path:?} is touched"),
+            }
+        }
+        for (i, before) in before.iter().enumerate().take(count) {
+            let path = on_disk.path(&format!("Gen/{}", FILES[i]));
+            if *before == Before::Right {
+                prop_assert!(earlier[&path] == later[&path], "{path:?} is touched");
+            }
+        }
+
+        for check in [true, false] {
+            prop_assert_eq!(on_disk.run(check), Done::default());
+        }
+        prop_assert!(on_disk.files() == later, "written again");
+    }
+}
+
+fn one_output() -> String {
+    format!(
+        "version = 1\ndirectory = \"Gen\"\n{}",
+        output("A.fs", &[("a", "one.fs")])
+    )
+}
+
+/// A file in the directory that is no output is an error, and stays; and nothing is written
+/// beside it. One whose name starts with `.` is not looked at.
+#[test]
+fn a_file_that_is_no_output_is_an_error() {
+    let on_disk = OnDisk::new(&one_output());
+    on_disk.put("Gen/.gitattributes", b"* eol=lf\n");
+    on_disk.put("Gen/.hidden/B.fs", b"");
+    assert_eq!(on_disk.run(false).said, "wrote Gen/A.fs\n");
+    on_disk.put("Gen/Old.fs", b"module Old\n");
+    on_disk.put("Gen/sub/a.txt", b"");
+    symlink(on_disk.path("one.fs"), on_disk.path("Gen/Link.fs")).unwrap();
+    for check in [true, false] {
+        let errors = on_disk.refused(check).join("\n");
+        // A link is told alone, before the directory is all read.
+        assert!(
+            errors.contains("Gen/Link.fs is in the directory"),
+            "{errors}"
+        );
+    }
+    fs::remove_file(on_disk.path("Gen/Link.fs")).unwrap();
+    fs::remove_file(on_disk.path("Gen/A.fs")).unwrap();
+    for check in [true, false] {
+        let errors = on_disk.refused(check);
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(
+            errors[0].contains("Gen/Old.fs is in the directory"),
+            "{errors:?}"
+        );
+        assert!(
+            errors[1].contains("Gen/sub/a.txt is in the directory"),
+            "{errors:?}"
+        );
+    }
+}
+
+/// An output that is a link is not written through it, nor is a directory that is one.
+#[test]
+fn a_link_leads_no_output_away() {
+    let on_disk = OnDisk::new(&one_output());
+    on_disk.put("../elsewhere/A.fs", b"");
+    fs::create_dir(on_disk.path("Gen")).unwrap();
+    symlink(on_disk.path("../elsewhere/A.fs"), on_disk.path("Gen/A.fs")).unwrap();
+    on_disk.refused(false);
+
+    fs::remove_dir_all(on_disk.path("Gen")).unwrap();
+    symlink(on_disk.path("../elsewhere"), on_disk.path("Gen")).unwrap();
+    let errors = on_disk.refused(false);
+    assert!(
+        errors[0].contains("Gen is on the way to a generated file"),
+        "{errors:?}"
+    );
+}
+
+/// A refusal, of any output, leaves every file as it was, and says all that is wrong.
+#[test]
+fn a_refusal_writes_nothing() {
+    let outputs = [
+        output("A.fs", &[("a", "one.fs")]),
+        output("B.fs", &[("a", "bad.fs")]),
+        output("C.fs", &[("a", "x.json")]),
+    ];
+    let manifest = format!("version = 1\ndirectory = \"Gen\"\n{}", outputs.concat());
+    let on_disk = OnDisk::new(&manifest);
+    on_disk.put("bad.fs", b"let = 1\n");
+    let errors = on_disk.refused(false);
+    assert_eq!(errors.len(), 1, "a file is missing: {errors:?}");
+    assert!(
+        errors[0].starts_with("cannot read ") && errors[0].contains("x.json"),
+        "{errors:?}"
+    );
+    on_disk.put("x.json", b"{}");
+    let errors = on_disk.refused(false);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors[0].starts_with("B.fs is not generated"), "{errors:?}");
+    assert!(errors[1].starts_with("C.fs is not generated"), "{errors:?}");
+    on_disk.put("P.fsproj.borzoi.toml", b"version = 2");
+    assert!(on_disk.refused(false)[0].contains("version 2"));
+    on_disk.put("P.fsproj.borzoi.toml", b"\xff");
+    assert!(on_disk.refused(false)[0].contains("not UTF-8"));
+}
+
+/// An input that leads into the directory by another way than its path says is refused: what
+/// is there may be old. So is a generator that does.
+#[test]
+fn an_input_that_leads_into_the_directory_is_refused() {
+    // The last two are the directory itself where the system takes them for its name.
+    for input in [
+        "../project/Gen/A.fs",
+        "link.fs",
+        "links/A.fs",
+        "gen/A.fs",
+        "GEN/A.fs",
+    ] {
+        let of_an_input = [output("A.fs", &[]), output("B.fs", &[("a", input)])].concat();
+        let of_a_generator = format!("[[output]]\nfile = \"A.fs\"\ngenerator = {input:?}\n");
+        for outputs in [of_an_input, of_a_generator] {
+            let on_disk = OnDisk::new(&format!("version = 1\ndirectory = \"Gen\"\n{outputs}"));
+            on_disk.put("Gen/A.fs", b"module Old\n");
+            symlink(on_disk.path("Gen/A.fs"), on_disk.path("link.fs")).unwrap();
+            symlink(on_disk.path("Gen"), on_disk.path("links")).unwrap();
+            let errors = on_disk.refused(false);
+            let start = if on_disk.path(input).exists() {
+                format!("{input} is ")
+            } else {
+                "cannot read ".to_owned()
+            };
+            assert!(errors[0].starts_with(&start), "{errors:?}");
+        }
+    }
+}
+
+/// An input in a directory that this system takes for that of the outputs, by a character
+/// that is not ASCII, is refused: over every character of the basic plane, and directories
+/// named by a letter or by a few that one character may be written for.
+///
+/// The system is asked, so this says little on Linux, where each name is its own.
+#[test]
+fn a_directory_by_another_spelling_is_the_directory() {
+    let probe = tempfile::tempdir().unwrap();
+    let letters = ('a'..='z').map(String::from);
+    let several = [
+        "ff", "fi", "fl", "ffi", "ffl", "st", "ss", "ij", "dz", "lj", "nj",
+    ];
+    for name in letters.chain(several.map(str::to_owned)) {
+        fs::create_dir(probe.path().join(&name)).unwrap();
+        fs::write(probe.path().join(&name).join("name"), name).unwrap();
+    }
+    let mut found = 0;
+    for c in ('\u{80}'..='\u{ffff}').map(String::from) {
+        // Most are the name of nothing here.
+        let Ok(name) = fs::read_to_string(probe.path().join(&c).join("name")) else {
+            continue;
+        };
+        found += 1;
+        let input = format!("{c}/A.fs");
+        let outputs = [output("A.fs", &[]), output("B.fs", &[("a", &input)])].concat();
+        let on_disk = OnDisk::new(&format!("version = 1\ndirectory = {name:?}\n{outputs}"));
+        on_disk.put(&format!("{name}/A.fs"), b"module Old\n");
+        let errors = on_disk.refused(false);
+        assert!(errors[0].starts_with(&format!("{input} is ")), "{errors:?}");
+    }
+    // A volume of macOS may tell a letter from its capital, and then has none of these.
+    if cfg!(target_os = "macos") && probe.path().join("SS").exists() {
+        assert!(found > 5, "{found}");
+    }
+}
+
+/// What is no file is not read: a pipe has no end.
+#[test]
+fn an_input_that_is_no_file_is_refused() {
+    let on_disk = OnDisk::new(&one_output());
+    fs::remove_file(on_disk.path("one.fs")).unwrap();
+    fs::create_dir(on_disk.path("one.fs")).unwrap();
+    let errors = on_disk.refused(false);
+    assert!(errors[0].contains("it is not a file"), "{errors:?}");
+}
+
+/// An output is a file as any other that a program makes, and nothing is left beside it.
+#[test]
+fn an_output_is_an_ordinary_file() {
+    let on_disk = OnDisk::new(&one_output());
+    assert_eq!(on_disk.run(false).errors, "");
+    let mode = |path: &str| {
+        fs::metadata(on_disk.path(path))
+            .unwrap()
+            .permissions()
+            .mode()
+    };
+    assert_eq!(mode("Gen/A.fs"), mode("one.fs"));
+    assert_eq!(fs::read_dir(on_disk.path("Gen")).unwrap().count(), 1);
+}
+
+/// Two that run at once each succeed, and leave every output whole.
+#[test]
+fn two_that_run_at_once_both_succeed() {
+    let outputs: Vec<String> = (0..20)
+        .map(|i| output(&format!("F{i}.fs"), &[("a", "one.fs")]))
+        .collect();
+    let manifest = format!("version = 1\ndirectory = \"Gen\"\n{}", outputs.concat());
+    let on_disk = OnDisk::new(&manifest);
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = (0..4).map(|_| scope.spawn(|| on_disk.run(false))).collect();
+        for run in runs {
+            assert_eq!(run.join().unwrap().errors, "");
+        }
+    });
+    assert_eq!(on_disk.run(true), Done::default());
+    assert_eq!(fs::read_dir(on_disk.path("Gen")).unwrap().count(), 20);
+}
+
+/// Each manifest is done, whatever becomes of the others, and one named by its name alone is
+/// beside the working directory's files.
+#[test]
+fn each_manifest_is_done() {
+    let [bad, good] = [OnDisk::new("version = 2"), OnDisk::new(&one_output())];
+    let manifests = [&bad, &good]
+        .map(|p| p.path("P.fsproj.borzoi.toml"))
+        .to_vec();
+    let done = execute(&Run {
+        check: false,
+        manifests,
+    });
+    assert_eq!(done.said, "wrote Gen/A.fs\n");
+    assert_eq!(done.errors.lines().count(), 1, "{}", done.errors);
+}
+
+#[test]
+fn arguments_are_read() {
+    let parse = |arguments: &[&str]| Arguments::parse(arguments.iter().map(Into::into));
+    let run = |check, manifests: &[&str]| {
+        let manifests = manifests.iter().map(PathBuf::from).collect();
+        Ok(Arguments::Run(Run { check, manifests }))
+    };
+    assert_eq!(parse(&["a"]), run(false, &["a"]));
+    assert_eq!(parse(&["a", "--check", "b"]), run(true, &["a", "b"]));
+    assert_eq!(
+        parse(&["--", "--check", "-b"]),
+        run(false, &["--check", "-b"])
+    );
+    assert_eq!(parse(&["--help", "--no"]), Ok(Arguments::Help));
+    assert_eq!(parse(&[]), Err(BadArguments::NoManifest));
+    assert_eq!(parse(&["--check"]), Err(BadArguments::NoManifest));
+    assert_eq!(
+        parse(&["--chekc", "a"]),
+        Err(BadArguments::NoOption("--chekc".into()))
+    );
+}

@@ -18,10 +18,10 @@ use proptest::prelude::*;
 
 use super::module::bytes_of;
 
-static FIXTURE: LazyLock<Vec<u8>> = LazyLock::new(|| bytes_of("borzoi-generator-fixture"));
+pub static FIXTURE: LazyLock<Vec<u8>> = LazyLock::new(|| bytes_of("borzoi-generator-fixture"));
 
-const FILES: [&str; 4] = ["A.fs", "B.fs", "sub/C.fs", "D.fs"];
-const SOURCES: [(&str, &str); 4] = [
+pub const FILES: [&str; 4] = ["A.fs", "B.fs", "sub/C.fs", "D.fs"];
+pub const SOURCES: [(&str, &str); 4] = [
     ("one.fs", "module A\nlet x = 1\n"),
     ("../two.fsi", "module B\nval x : int\n"),
     // A file that starts with a byte-order mark, and has the ends of lines of Windows.
@@ -35,8 +35,8 @@ const SOURCES: [(&str, &str); 4] = [
 /// A project. Its output `FILES[i]` is made from the sources and the other outputs that
 /// `made_from[i]` names, each of which its generator asks for by a name of its own.
 #[derive(Debug, Clone)]
-struct Project {
-    made_from: Vec<BTreeSet<String>>,
+pub struct Project {
+    pub made_from: Vec<BTreeSet<String>>,
     /// How many the generator asks for at a time.
     rounds: usize,
     flag: bool,
@@ -63,7 +63,7 @@ impl Project {
     }
 
     /// The manifest, with its outputs listed from the `from`th on and then the others.
-    fn manifest(&self, from: usize) -> String {
+    pub fn manifest(&self, from: usize) -> String {
         let mut out = format!(
             "version = 1\ndirectory = \"Gen\"\nsymbols.FLAG = {}\n",
             self.flag
@@ -97,7 +97,7 @@ impl Project {
     }
 
     /// The output `FILES[i]`.
-    fn expected(&self, i: usize) -> String {
+    pub fn expected(&self, i: usize) -> String {
         let mut symbols = HashSet::from(["COMPILED".to_owned()]);
         symbols.extend(self.flag.then(|| "FLAG".to_owned()));
         let answers = self.made_from[i].iter().map(|path| {
@@ -119,7 +119,7 @@ impl Project {
     }
 }
 
-fn project() -> impl Strategy<Value = Project> {
+pub fn project() -> impl Strategy<Value = Project> {
     let made_from = |i: usize| {
         let outputs = FILES[..i].iter().map(|file| format!("Gen/{file}"));
         let sources = SOURCES.iter().map(|(path, _)| (*path).to_owned());
@@ -207,7 +207,7 @@ fn failures(outputs: &str, more: &[(&'static str, &[u8])]) -> Vec<(String, Why)>
 }
 
 /// An output whose generator asks for each of `inputs`, by the names before their paths.
-fn output(file: &str, inputs: &[(&str, &str)]) -> String {
+pub fn output(file: &str, inputs: &[(&str, &str)]) -> String {
     let asks = inputs.iter().map(|(name, _)| Request::SyntaxTree {
         input: (*name).to_owned(),
         language: Language::V9_0,
