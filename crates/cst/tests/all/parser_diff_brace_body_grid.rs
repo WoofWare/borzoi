@@ -195,8 +195,8 @@ fn cross<'a>(templates: &'a [&str], shapes: &'a [&str]) -> impl Iterator<Item = 
 }
 
 /// Brace bodies, with and without a builder in front: a bare long identifier
-/// (the shape whose classification looks past the `}`), dotted and
-/// `global`-rooted, a sequence, an application, a record and a copy-and-update
+/// (the shape whose classification looks past the `}`), dotted,
+/// `global`-rooted, and named by an operator or rooted at `base`, a sequence, an application, a record and a copy-and-update
 /// (whose own `=`/`with` sit inside the brace), each with a trailing separator,
 /// and the empty record and copy-and-update, whose field list is empty because
 /// the `}` comes first.
@@ -215,6 +215,9 @@ const BRACE_SHAPES: &[&str] = &[
     "builder { }",
     "builder { r with }",
     "seq { a }",
+    "builder { (+) }",
+    "builder { M.(+) }",
+    "{ base.X }",
     "{ a }",
     "{ a.b }",
     "{ A = 1 }",
@@ -392,16 +395,6 @@ const FIRST_EXPRS: &[&str] = &[
     "$\"s\"",
 ];
 
-/// Long identifiers our record parser does not read as field names
-/// (WoofWare/borzoi#1055): FCS makes the brace a record, and we parse an
-/// equality in a computation expression. Every cell they head is a known
-/// divergence where a complete value follows the `=` (`@ = b`). A bare
-/// `( * )` is no name: in an expression it is a wildcard, so it heads FS0609
-/// like any other `appExpr`.
-const UNMODELLED_FIELD_NAMES: &[&str] = &[
-    "(+)", "(*)", "(|A|_|)", "M.( * )", "M.(+)", "a.(+)", "base.X",
-];
-
 /// Brace bodies whose first expression is followed by `=`: bare and under a
 /// builder, alone, before another binding or a statement, laid out offside,
 /// and with an incomplete value, where FCS reports only the value's error;
@@ -424,28 +417,43 @@ const FIRST_CONTEXTS: &[&str] = &[
 const INCOMPLETE_VALUE: &str = "let x = seq { @ = let y }\n";
 
 /// Every first expression in every context, for FS0609
-/// (WoofWare/borzoi#1054).
+/// (WoofWare/borzoi#1054), and the field names of WoofWare/borzoi#1055,
+/// which make a record.
 #[test]
 fn diff_brace_body_first_app_expr_before_equals() {
-    let complete: Vec<&str> = FIRST_CONTEXTS
-        .iter()
-        .copied()
-        .filter(|c| c.contains("@ = b"))
-        .collect();
-    let known: Vec<String> = cross(&complete, UNMODELLED_FIELD_NAMES).collect();
     // A name with an argument is an application, and so no field name: each
     // applied to an identifier, and to a name spelt as it is.
-    let applied: Vec<String> = UNMODELLED_FIELD_NAMES
+    let applied: Vec<String> = OPERATOR_FIELD_NAMES
         .iter()
         .flat_map(|name| [format!("{name} x"), format!("{name} {name}")])
         .collect();
-    let heads = FIRST_EXPRS.iter().chain(UNMODELLED_FIELD_NAMES);
-    let heads: Vec<&str> = heads
+    let heads: Vec<&str> = FIRST_EXPRS
+        .iter()
+        .chain(OPERATOR_FIELD_NAMES)
         .copied()
         .chain(applied.iter().map(String::as_str))
         .collect();
-    sweep("first-app-expr", cross(FIRST_CONTEXTS, &heads), &known);
+    // The names as a later field, where they name none.
+    let later = cross(LATER_CONTEXTS, OPERATOR_FIELD_NAMES);
+    sweep(
+        "first-app-expr",
+        cross(FIRST_CONTEXTS, &heads).chain(later),
+        &[],
+    );
 }
+
+/// Long identifiers with an operator or active-pattern segment, or rooted at
+/// `base`, which a record's first field may be named by
+/// (WoofWare/borzoi#1055); later fields take a plain path.
+/// An `&` names an operator only when its `)` touches it, so `(&)` is a name
+/// and `( & )` is not.
+const OPERATOR_FIELD_NAMES: &[&str] = &[
+    "(+)", "(*)", "(|A|_|)", "M.(+)", "a.(+)", "M.( * )", "base.X", "(&)", "( & )", "M.(&)",
+];
+
+/// A later field of a record and of a copy-and-update, where only a plain
+/// path names a field (FCS's `recdBinding: pathOrUnderscore EQUALS …`).
+const LATER_CONTEXTS: &[&str] = &["let x = { A = 1; @ = b }\n", "let x = { r with @ = b }\n"];
 
 /// Every brace that opens with a constructed type, followed by each of
 /// [`AFTER_TYPE_SHAPE`], in each context.
@@ -459,4 +467,28 @@ fn a_constructed_type_takes_no_argument_from_past_its_brace() {
         })
     });
     sweep("constructed-type", cells, &[]);
+}
+
+/// A parenthesised brace followed by an operator before the parenthesis's
+/// `)`, then `=`: the brace's own `(` is not an operator name's, since a
+/// swallowed `)` and `}` stand between it and the operator, so the brace is
+/// no record borrowing the enclosing `..` and `=`.
+#[test]
+fn an_operator_name_takes_no_token_past_a_swallowed_closer() {
+    const INNERS: &[&str] = &["()", "(a)", "a", "(f a)", "[a]"];
+    const OPERATORS: &[&str] = &["..", "+", "*", "&", ".. ..", "|A|_|", "|>"];
+    const HOSTS: &[&str] = &[
+        "let x = (builder { @ } #) = b\n",
+        "let x = (seq { @ } #)\n",
+        "let x = f (builder { @ } #) = b\n",
+        "let x = (builder { @ } # ) = b\n",
+    ];
+    let cells = HOSTS.iter().flat_map(|host| {
+        INNERS.iter().flat_map(move |inner| {
+            OPERATORS
+                .iter()
+                .map(move |op| host.replace(HOLE, inner).replace('#', op))
+        })
+    });
+    sweep("swallowed-closer", cells, &[]);
 }
