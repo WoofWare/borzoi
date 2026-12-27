@@ -1,0 +1,7 @@
+<Project>
+  <ItemGroup>
+    <Compile Include="X.fsi" />
+    <Compile Include="X.fs" />
+    <Compile Include="Use.fs" />
+  </ItemGroup>
+</Project>

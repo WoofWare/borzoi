@@ -1,0 +1,175 @@
+diff --git a/crates/corpus-diff/src/handler_diff/whole_lists.rs b/crates/corpus-diff/src/handler_diff/whole_lists.rs
+index 150602a2b..d96211584 100644
+--- a/crates/corpus-diff/src/handler_diff/whole_lists.rs
++++ b/crates/corpus-diff/src/handler_diff/whole_lists.rs
+@@ -875,10 +875,32 @@ pub fn check(
+         client.open(path, text);
+     }
+     let starts: Vec<Vec<usize>> = texts.iter().map(|t| line_starts(t)).collect();
++    let facts = |members: &[Key], status: String, places: usize, sig_places: usize| {
++        if let Ok(out) = std::env::var("BORZOI_FACTS_GROUPS") {
++            use std::io::Write as _;
++            let sites: Vec<String> = members
++                .iter()
++                .map(|k| format!("{}:{}:{}", paths[k.0.0].display(), k.0.1, k.0.2))
++                .collect();
++            let mut f = std::fs::OpenOptions::new()
++                .create(true)
++                .append(true)
++                .open(out)
++                .expect("facts file");
++            writeln!(
++                f,
++                "{}\t{}\t{status}\t{places}\t{sig_places}",
++                sites.join(";"),
++                members[0].1.label()
++            )
++            .expect("write facts");
++        }
++    };
+     for (root, mut members) in groups {
+         // An implementation's declaration first.
+         members.sort_by_key(|key| (is_signature(&paths[key.0.0]), *key));
+         if let Some(why) = group_ungraded.get(&root) {
++            facts(&members, format!("ungraded:{}", why.label()), 0, 0);
+             let key = members[0];
+             let u = census.declared[&key];
+             out.ungraded.push(Ungraded {
+@@ -889,6 +911,7 @@ pub fn check(
+             });
+             continue;
+         }
++        let before = out.discrepancies.len();
+         // What came of it, counted in the file it is asked from, or else in
+         // its first declaration's.
+         let (counted, outcome) = grade_group(
+@@ -908,6 +931,13 @@ pub fn check(
+             divergences,
+             &mut out.discrepancies,
+         );
++        let added = &out.discrepancies[before..];
++        facts(
++            &members,
++            format!("{:?}", OutcomeCount::of(&outcome)),
++            added.len(),
++            added.iter().filter(|d| d.signature).count(),
++        );
+         let u = census.declared[&counted];
+         *out.accounted
+             .entry(paths[counted.0.0].clone())
+diff --git a/crates/corpus-diff/src/lib.rs b/crates/corpus-diff/src/lib.rs
+index 022f301c8..114d34f15 100644
+--- a/crates/corpus-diff/src/lib.rs
++++ b/crates/corpus-diff/src/lib.rs
+@@ -1510,6 +1510,12 @@ struct RawUse {
+     is_from_definition: bool,
+     #[serde(rename = "DeclRange")]
+     decl_range: Option<FcsRange>,
++    #[serde(rename = "SigRange", default)]
++    sig_range: Option<FcsRange>,
++    #[serde(rename = "ImplRange", default)]
++    impl_range: Option<FcsRange>,
++    #[serde(rename = "SymClass", default)]
++    sym_class: Option<String>,
+     #[serde(rename = "Assembly", default)]
+     assembly: Option<String>,
+     #[serde(rename = "FullName", default)]
+@@ -1575,6 +1581,50 @@ pub fn parse_project_uses(
+                 .uses
+                 .into_iter()
+                 .map(|u| {
++                    if let Ok(out) = std::env::var("BORZOI_FACTS") {
++                        use std::io::Write as _;
++                        let at = |r: &Option<FcsRange>| match r {
++                            None => "-".to_string(),
++                            Some(d) => match lookup(&d.file) {
++                                Some((dpath, dsrc)) => {
++                                    let didx = LineIndex::new(dsrc);
++                                    format!(
++                                        "{}:{}:{}",
++                                        dpath.display(),
++                                        didx.offset(d.start.line, d.start.col),
++                                        didx.offset(d.end.line, d.end.col)
++                                    )
++                                }
++                                None => format!("outside:{}", d.file),
++                            },
++                        };
++                        let row = [
++                            format!(
++                                "{}:{}:{}",
++                                path.display(),
++                                idx.offset(u.range.start.line, u.range.start.col),
++                                idx.offset(u.range.end.line, u.range.end.col)
++                            ),
++                            u.symbol_name.clone(),
++                            u.symbol_kind.clone().unwrap_or_default(),
++                            u.sym_class.clone().unwrap_or_default(),
++                            u.is_from_definition.to_string(),
++                            u.is_constructor.unwrap_or(false).to_string(),
++                            u.is_compiler_generated.unwrap_or(false).to_string(),
++                            at(&u.decl_range),
++                            at(&u.sig_range),
++                            at(&u.impl_range),
++                            u.xml_doc_sig.clone().unwrap_or_default(),
++                            u.full_name.clone().unwrap_or_default(),
++                        ]
++                        .join("\t");
++                        let mut f = std::fs::OpenOptions::new()
++                            .create(true)
++                            .append(true)
++                            .open(out)
++                            .expect("facts file");
++                        writeln!(f, "{row}").expect("write facts");
++                    }
+                     let decl = match u.decl_range {
+                         None => UseDecl::Unlocated,
+                         Some(d) if FCS_PSEUDO_FILES.contains(&d.file.as_str()) => {
+diff --git a/tools/fcs-dump/Program.fs b/tools/fcs-dump/Program.fs
+index e40c9830b..a44be5e0f 100644
+--- a/tools/fcs-dump/Program.fs
++++ b/tools/fcs-dump/Program.fs
+@@ -6260,6 +6260,33 @@ let private projectSymbolUse (u: FSharpSymbolUse) =
+             with _ ->
+                 null
+         | _ -> null
++    let sigRange : objnull =
++        try
++            match u.Symbol.SignatureLocation with
++            | Some r -> box r
++            | None -> null
++        with _ -> null
++    let implRange : objnull =
++        try
++            match u.Symbol.ImplementationLocation with
++            | Some r -> box r
++            | None -> null
++        with _ -> null
++    let symClass =
++        match u.Symbol with
++        | :? FSharpMemberOrFunctionOrValue as m ->
++            let p = try m.IsProperty with _ -> false
++            let g = try m.IsPropertyGetterMethod with _ -> false
++            let st = try m.IsPropertySetterMethod with _ -> false
++            let ab = try m.IsDispatchSlot with _ -> false
++            sprintf "Mfv%s%s%s%s" (if p then "+prop" else "") (if g then "+get" else "") (if st then "+set" else "") (if ab then "+abstract" else "")
++        | :? FSharpEntity -> "Entity"
++        | :? FSharpField -> "Field"
++        | :? FSharpUnionCase -> "UnionCase"
++        | :? FSharpActivePatternCase -> "ActivePatternCase"
++        | :? FSharpGenericParameter -> "GenericParameter"
++        | :? FSharpParameter -> "Parameter"
++        | other -> other.GetType().Name
+     {| SymbolName = u.Symbol.DisplayName
+        LogicalName = identity.LogicalName
+        XmlDocSig = xmlDocSig
+@@ -6267,6 +6294,9 @@ let private projectSymbolUse (u: FSharpSymbolUse) =
+        Range = u.Range
+        IsFromDefinition = u.IsFromDefinition
+        DeclRange = declRange
++       SigRange = sigRange
++       ImplRange = implRange
++       SymClass = symClass
+        Assembly = identity.Assembly
+        FullName = identity.FullName
+        SymbolKind = identity.SymbolKind
