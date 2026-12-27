@@ -90,7 +90,8 @@ impl<'a> Gen<'a> {
         // `TcUnionCaseOrExnCaseOrActivePatternResultItemThen`): when it fails,
         // the fields are never checked. A parenthesized case is an expression
         // applied as any other is.
-        let case = matches!(&head, SpineHead::Callee(c) if args.len() == 1 && self.names_case(c));
+        let case =
+            matches!(&head, SpineHead::Callee(c) if args.len() == 1 && self.case_name(c).is_some());
         // What the head records — a lambda's node and its body's — FCS keeps
         // only where the head is applicable to every argument: it rejects an
         // application of a non-function whole, keeping nothing inside it. So
@@ -112,15 +113,15 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// Whether the callee `e` is a bare union case, by name or by qualified
-    /// path.
-    fn names_case(&self, e: &Expr) -> bool {
+    /// The range that names a union case in `e`, a bare case by name or by
+    /// qualified path.
+    pub(super) fn case_name(&self, e: &Expr) -> Option<TextRange> {
         let at = match e {
             Expr::Ident(ident) => ident.ident().map(|t| t.fcs_range()),
             Expr::LongIdent(li) => self.module_value_path(li),
             _ => None,
         };
-        at.is_some_and(|at| self.is_case_at(at))
+        at.filter(|&at| self.is_case_at(at))
     }
 
     /// Whether the application `inner`, in the function position of another,

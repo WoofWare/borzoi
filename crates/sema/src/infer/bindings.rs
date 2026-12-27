@@ -256,6 +256,9 @@ impl<'a> Gen<'a> {
             Some(Pat::LongIdent(head))
                 if head.args().next().is_some() || head.name_pat_pairs().is_some() =>
             {
+                if !self.parameters_hold(scope, &head) {
+                    return Census::Record;
+                }
                 let head_typars = self.open_head_typars(scope, &head, None, Some(rhs));
                 let arg_vars =
                     self.param_vars(scope, &head, AnnotationCx::head(head_typars.as_ref()));
@@ -387,6 +390,9 @@ impl<'a> Gen<'a> {
         rhs: Option<Expr>,
         ann: &Type,
     ) -> Census {
+        if !self.parameters_hold(scope, head) {
+            return Census::Record;
+        }
         let head_typars = self.open_head_typars(scope, head, Some(ann), rhs.as_ref());
         let cx = AnnotationCx::head(head_typars.as_ref());
         let Some(t) = self.facts.annotation_ty(self.solver.tys, ann, cx) else {
@@ -536,6 +542,18 @@ impl<'a> Gen<'a> {
             self.binders.own_param(param, f_def);
         }
         Some(f_def)
+    }
+
+    /// Whether FCS is known to go on to the body of the function `head` past
+    /// its parameters ([`is_checked_past`]). Where it is not, the binding is
+    /// not walked.
+    fn parameters_hold(&mut self, scope: &mut Scope, head: &LongIdentPat) -> bool {
+        let hold = head.args().all(|arg| is_checked_past(&arg));
+        if !hold {
+            scope.mark_incomplete(Incomplete::UndecidedPattern);
+            self.solve(scope);
+        }
+        hold
     }
 
     /// The inference variable for a function parameter's type *inside* the

@@ -59,14 +59,16 @@ impl<'a> Gen<'a> {
         expected: Expected,
     ) -> Inferred {
         self.out.enter_expression();
-        let result = if expected.records() {
-            self.infer_construct(scope, e, expected)
-        } else {
-            let mark = self.out.mark();
-            let result = self.infer_construct(scope, e, expected);
-            self.out.discard_since(mark);
+        let inside = self.inside(scope, e, expected);
+        let result = self.walk_inside(scope, inside, |cx, scope| {
+            if expected.records() {
+                return cx.infer_construct(scope, e, expected);
+            }
+            let mark = cx.out.mark();
+            let result = cx.infer_construct(scope, e, expected);
+            cx.out.discard_since(mark);
             result
-        };
+        });
         self.out.leave_expression();
         result
     }
@@ -277,7 +279,10 @@ impl<'a> Gen<'a> {
                     }
                     // Each branch is checked against the overall type itself,
                     // known or not, which relates it where FCS does.
-                    Expected::Known(_) | Expected::Equal(_) | Expected::Unknown => {
+                    Expected::Known(_)
+                    | Expected::Fresh(_)
+                    | Expected::Equal(_)
+                    | Expected::Unknown => {
                         // Without an `else` FCS relates the overall type to
                         // `unit` before the branch, which it then checks
                         // against `unit`. (An `elif` chain is an `if` in the
@@ -285,19 +290,20 @@ impl<'a> Gen<'a> {
                         if if_expr.else_branch().is_none() {
                             let unit_ty = self.solver.tys.named(self.facts.env.names(), UNIT);
                             let unit = self.fresh_equal(scope, unit_ty);
-                            // FCS's `unit` equality is strict: where it fails, or
-                            // against a type not known here, FCS reports it and
-                            // what it checks next is not known, so the prefix
-                            // ends before the branch.
+                            // FCS's `unit` equality is strict: where it fails, FCS
+                            // reports it and does not check the branch
+                            // ([`Self::inside`]), so the branch is checked against
+                            // `unit` if it is at all. What FCS knows next is not
+                            // known unless the equality is taken here, so the
+                            // prefix ends before the branch.
                             let (decision, d) = self.relate(scope, unit, expected);
-                            let branch_expected = if decision == Some(Decision::Taken) {
-                                Expected::Known(unit)
-                            } else {
+                            if decision != Some(Decision::Taken) {
                                 scope.mark_incomplete(Incomplete::ElselessIf);
-                                Expected::Unknown
-                            };
+                            }
                             if let Some(then_branch) = if_expr.then_branch() {
-                                let _ = self.infer_expr(scope, &then_branch, branch_expected).var();
+                                let _ = self
+                                    .infer_expr(scope, &then_branch, Expected::Known(unit))
+                                    .var();
                             }
                             return Inferred::typed(unit, d);
                         }
@@ -306,7 +312,7 @@ impl<'a> Gen<'a> {
                         // `then` branch fixed, which admits a coercion: it
                         // records nothing.
                         let else_expected = match expected {
-                            Expected::Equal(d) => Expected::Known(d),
+                            Expected::Equal(d) | Expected::Fresh(d) => Expected::Known(d),
                             other => other,
                         };
                         let Some(then_branch) = if_expr.then_branch() else {
@@ -332,7 +338,9 @@ impl<'a> Gen<'a> {
                         // under an equality it is what its `then` branch is,
                         // which the caller compares with what it expected.
                         match expected {
-                            Expected::Known(d) => Inferred::typed(d, then_walk.discharged),
+                            Expected::Known(d) | Expected::Fresh(d) => {
+                                Inferred::typed(d, then_walk.discharged)
+                            }
                             _ => then_walk,
                         }
                     }
@@ -461,15 +469,18 @@ impl<'a> Gen<'a> {
                     // With no expected type the first clause's result fixes
                     // the overall type, and each later one is checked against
                     // it; otherwise each is checked against the expected type.
-                    // After a first clause whose result is not typed, each
-                    // later one is checked against what that clause fixed,
-                    // which inference does not know.
+                    // After a first clause whose result is not typed, that is
+                    // what the clause fixed, which inference does not know.
                     let arm_expected = match (expected, &first) {
-                        _ if untyped.is_some() => Expected::Unknown,
+                        (Expected::Synth, None) if untyped.is_some() => Expected::Unknown,
                         (Expected::Synth, Some((first, _))) => Expected::Known(*first),
                         // Under an equality only the first clause is exact:
                         // the rest are checked against the type it fixed.
-                        (Expected::Equal(d), Some(_)) => Expected::Known(d),
+                        (Expected::Equal(d) | Expected::Fresh(d), _)
+                            if first.is_some() || untyped.is_some() =>
+                        {
+                            Expected::Known(d)
+                        }
                         _ => expected,
                     };
                     let walked = self.infer_expr(scope, &body, arm_expected);
@@ -496,18 +507,18 @@ impl<'a> Gen<'a> {
                 // `match o with x -> x`, is a `let`), so whether its dump has
                 // a node there is its decision compiler's to say.
                 match expected {
-                    Expected::Known(k) => Inferred::typed(k, d),
+                    Expected::Known(k) | Expected::Fresh(k) => Inferred::typed(k, d),
                     _ => Inferred::typed(first, d),
                 }
             }
             // A lambda `fun x … -> body` ([`Self::infer_lambda`]).
             Expr::Fun(fun) => self.infer_lambda(scope, fun, expected),
             // A `while c do body`: the condition is constrained to `bool`
-            // (3.2c-2b), and the body is **checked against `unit`** — a check (not
-            // synth) position — so it is walked in check mode (emission suppressed:
-            // a non-unit body is a coercion/error FCS reports as `unit`, not the
-            // body's synthesized type). The loop's own `unit` type is left to a
-            // later slice. (3.2c-2a / 3.2c-2b)
+            // (3.2c-2b), and the body is a statement (`TcStmt`): FCS checks it
+            // against a type of its own, and warns afterwards if that is not
+            // `unit`, which it then types the body as. So it is walked in check
+            // mode, which records no node. The loop's own `unit` type is left to
+            // a later slice. (3.2c-2a / 3.2c-2b)
             Expr::While(while_expr) => {
                 // A `while` expression's own `unit` type is not modelled yet, so it
                 // defers — and marks the binding incomplete. FCS relates that type
@@ -516,7 +527,8 @@ impl<'a> Gen<'a> {
                 let d = self.decline_expected(scope, Incomplete::While);
                 self.constrain_bool(scope, while_expr.cond());
                 if let Some(body) = while_expr.body() {
-                    let _ = self.infer_expr(scope, &body, Expected::Unknown).var();
+                    let fresh = Expected::Fresh(self.solver.table.fresh());
+                    let _ = self.infer_expr(scope, &body, fresh).var();
                 }
                 Inferred::untyped(d)
             }
@@ -594,6 +606,15 @@ impl<'a> Gen<'a> {
         e: &LetOrUseExpr,
         expected: Expected,
     ) -> Inferred {
+        // FCS drops the whole expression for a pattern it does not get past.
+        let patterns_hold = e.bindings().all(|binding| match binding.pat() {
+            Some(Pat::LongIdent(head)) => head.args().all(|arg| is_checked_past(&arg)),
+            Some(pat) => is_checked_past(&pat),
+            None => true,
+        });
+        if !patterns_hold {
+            return Inferred::untyped(self.decline_expected(scope, Incomplete::UndecidedPattern));
+        }
         for binding in e.bindings() {
             // A local that may carry `[<EntryPoint>]` is not typed, as at
             // module level ([`Self::let_binding`]).
@@ -723,7 +744,8 @@ impl<'a> Gen<'a> {
             // FCS relates the RHS to the annotation as it enters it, so the
             // prefix ends before the RHS is walked.
             scope.mark_incomplete(Incomplete::CoercedPattern);
-            let _ = self.infer_expr(scope, rhs, Expected::Unknown).var();
+            let pattern = Expected::Known(self.fresh_equal(scope, pat_ty));
+            let _ = self.infer_expr(scope, rhs, pattern).var();
             return;
         }
         let bound_directly = site == BinderSite::Local
@@ -752,7 +774,16 @@ impl<'a> Gen<'a> {
         let mark = self.out.mark();
         // The expected type is this function's own: the walk's proof that it
         // was discharged is the equality's, taken inside the walk or below.
-        let rhs_var = self.infer_expr(scope, rhs, expected).var();
+        let inside = if structural && !scope.complete {
+            self.inside_pattern(scope, rhs, pat_ty)
+        } else {
+            Inside::Checked
+        };
+        let rhs_var = self
+            .walk_inside(scope, inside, |cx, scope| {
+                cx.infer_expr(scope, rhs, expected)
+            })
+            .var();
         if structural
             && rhs_var.is_some_and(|v| {
                 self.mentions_inherited_open(scope, v)
@@ -845,7 +876,7 @@ impl<'a> Gen<'a> {
         for stmt in init {
             // FCS checks a statement against a fresh type, and relates it to
             // `unit` afterwards.
-            let fresh = Expected::Known(self.solver.table.fresh());
+            let fresh = Expected::Fresh(self.solver.table.fresh());
             // A statement that does not synthesize a variable has already marked
             // the binding incomplete in its own arm.
             let recorded = scope.reasons_recorded();

@@ -681,7 +681,7 @@ impl<'a> Gen<'a> {
             .iter()
             .map(|el| {
                 let fresh = self.solver.table.fresh();
-                self.walk_method_arg(scope, el, Expected::Known(fresh))
+                self.walk_method_arg(scope, el, Expected::Fresh(fresh))
             })
             .collect();
         let tys = self.solver.tys;
