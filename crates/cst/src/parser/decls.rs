@@ -999,12 +999,7 @@ impl<'src> Parser<'src> {
             if matches!(&res, Ok(FilteredToken::Virtual(Virtual::Let)))
                 || (depth == 0 && matches!(&res, Ok(FilteredToken::Raw(Token::Let | Token::Use))))
             {
-                if !place.takes_definition(depth) {
-                    self.errors.push(ParseError {
-                        message: "unexpected token".to_string(),
-                        span,
-                    });
-                    self.bump_into(SyntaxKind::ERROR);
+                if !self.reads_definition(place.takes_definition(depth), depth, &span) {
                     continue;
                 }
                 let light_let = matches!(&res, Ok(FilteredToken::Virtual(_)));
@@ -1034,12 +1029,7 @@ impl<'src> Parser<'src> {
             // filtered stream; detect it before the expression-starter path
             // since `open` is not an expression starter.
             if let Ok(FilteredToken::Raw(Token::Open)) = &res {
-                if !place.takes_definition(depth) {
-                    self.errors.push(ParseError {
-                        message: "unexpected token".to_string(),
-                        span,
-                    });
-                    self.bump_into(SyntaxKind::ERROR);
+                if !self.reads_definition(place.takes_definition(depth), depth, &span) {
                     continue;
                 }
                 self.parse_open_decl();
@@ -1070,12 +1060,7 @@ impl<'src> Parser<'src> {
             if matches!(self.peek(), Some((Ok(FilteredToken::Raw(_)), _)))
                 && self.raw_module_head_eq() == Some(true)
             {
-                if !place.takes_definition(depth) {
-                    self.errors.push(ParseError {
-                        message: "unexpected token".to_string(),
-                        span,
-                    });
-                    self.bump_into(SyntaxKind::ERROR);
+                if !self.reads_definition(place.takes_definition(depth), depth, &span) {
                     continue;
                 }
                 self.parse_nested_module_decl();
@@ -1100,12 +1085,7 @@ impl<'src> Parser<'src> {
             if matches!(self.peek(), Some((Ok(FilteredToken::Raw(_)), _)))
                 && self.raw_leading_type_defn()
             {
-                if !place.takes_definition(depth) {
-                    self.errors.push(ParseError {
-                        message: "unexpected token".to_string(),
-                        span,
-                    });
-                    self.bump_into(SyntaxKind::ERROR);
+                if !self.reads_definition(place.takes_definition(depth), depth, &span) {
                     continue;
                 }
                 self.parse_type_defn();
@@ -1120,12 +1100,7 @@ impl<'src> Parser<'src> {
             // keyword through — so it surfaces here as a real filtered
             // `Token::Exception`, detected like `open`.
             if let Ok(FilteredToken::Raw(Token::Exception)) = &res {
-                if !place.takes_definition(depth) {
-                    self.errors.push(ParseError {
-                        message: "unexpected token".to_string(),
-                        span,
-                    });
-                    self.bump_into(SyntaxKind::ERROR);
+                if !self.reads_definition(place.takes_definition(depth), depth, &span) {
                     continue;
                 }
                 self.parse_exception_defn();
@@ -1139,12 +1114,7 @@ impl<'src> Parser<'src> {
             // so it surfaces here as a real filtered `Token::Extern`, detected like
             // `exception`.
             if let Ok(FilteredToken::Raw(Token::Extern)) = &res {
-                if !place.takes_extern(depth) {
-                    self.errors.push(ParseError {
-                        message: "unexpected token".to_string(),
-                        span,
-                    });
-                    self.bump_into(SyntaxKind::ERROR);
+                if !self.reads_definition(place.takes_extern(depth), depth, &span) {
                     continue;
                 }
                 self.parse_extern_decl_at(None);
@@ -1157,12 +1127,7 @@ impl<'src> Parser<'src> {
             // `SynModuleDecl.HashDirective`. `#` reaches the filtered stream as a
             // plain raw `Token::Hash` (LexFilter opens no context for it).
             if let Ok(FilteredToken::Raw(Token::Hash)) = &res {
-                if !place.takes_definition(depth) {
-                    self.errors.push(ParseError {
-                        message: "unexpected token".to_string(),
-                        span,
-                    });
-                    self.bump_into(SyntaxKind::ERROR);
+                if !self.reads_definition(place.takes_definition(depth), depth, &span) {
                     continue;
                 }
                 self.parse_hash_directive();
@@ -1182,12 +1147,7 @@ impl<'src> Parser<'src> {
             // `[<` *not* followed by a `let`/`use` is flagged rather than
             // silently mis-parsed.
             if let Ok(FilteredToken::Raw(Token::LBrackLess)) = &res {
-                if !place.takes_definition(depth) {
-                    self.errors.push(ParseError {
-                        message: "unexpected token".to_string(),
-                        span,
-                    });
-                    self.bump_into(SyntaxKind::ERROR);
+                if !self.reads_definition(place.takes_definition(depth), depth, &span) {
                     continue;
                 }
                 // Keep leading trivia a sibling of the eventual `LET_DECL`.
@@ -1632,6 +1592,25 @@ impl<'src> Parser<'src> {
             seen_non_hash_decl = true;
         }
         (seen_decl, seen_non_hash_decl, header_parsed)
+    }
+
+    /// Whether to read the definition whose first token is at the cursor, at
+    /// `span`. Where none may begin (`allowed` is false) it is an error. FCS's
+    /// recovery keeps the definition after an expression all the same
+    /// (`x let y = 1`), and so do we. Inside a block left open (`depth > 0`) the
+    /// token is debris.
+    fn reads_definition(&mut self, allowed: bool, depth: i32, span: &Range<usize>) -> bool {
+        if allowed {
+            return true;
+        }
+        self.errors.push(ParseError {
+            message: "unexpected token".to_string(),
+            span: span.clone(),
+        });
+        if depth > 0 {
+            self.bump_into(SyntaxKind::ERROR);
+        }
+        depth <= 0
     }
 
     /// Report the expression beginning at `span` where a definition stands
