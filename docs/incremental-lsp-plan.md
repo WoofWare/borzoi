@@ -5428,18 +5428,31 @@ Oracle:
   swapped for others, by a rename or a link at the version, its id or the
   package folder, at every set of up to two points (three in a `deep_` twin
   the sweeps run) before, between and after its reads and between the next two
-  generations. Each is run with no assembly cache, with one filled from the
-  packages as they stand and with one filled from the others, every DLL of one
-  size and modification time, and the verdicts are the same in all three; and
-  what the build records of each DLL is the read of what stood at its path. The
-  env each later generation serves is held to a fresh server's; the cells where it is not are named in
-  `tests/manifests/package_swaps.txt` with their issue (#1800).
+  generations. Beside a swap, a version's extraction is finished in place, at one
+  of those points; or the same directory is reached by a way so long that the
+  kernel resolves all that is in it but the DLLs, by links at every such set of
+  points, and on macOS by length at one. Each is run with no assembly cache, with
+  one filled from the packages as they stand and with one filled from the others,
+  every DLL of one size and modification time, and what is served in each
+  generation, the build's own included, is the same in all three; and what the build records of each DLL is the read of what stood at
+  its path.
+  All that each later generation serves is held to a fresh server's: the DLLs of
+  the env, in order, by path and assembly; those that could not be read, in order
+  (not the error's text); whether it is marked incomplete, and its shortfall; and
+  the readers that recorded nothing, though no cell runs one.
+  `tests/manifests/package_swaps.txt` names each cell served wrongly, with what
+  was served and what a fresh server served, and counts the cells of each kind and
+  op. Which kinds and ops have such cells is a table (`MAY_BE_WRONG`): a wrong
+  answer of any other kind and op fails, and so does a pair put right until it is
+  taken out. Each known defect has a test of its own that names cells served
+  wrongly and controls served rightly: #1771 a package folder inside an SDK, #1798
+  one spelt with a `..` after a link, #1800 a framework package swapped, and #1951
+  a longer way to a package or to the dotnet root.
   The env a build returns is held to less: each DLL is the one that stood at
-  its path when it was read. Every cell of ordinary packages is served
-  rightly, those with a swap between a directory's opening and what is read of
-  it included; the cells pinned wrong are of a framework package, whose DLLs
-  the resolution lists. A swap while the resolution lists them is no point of
-  the grader's, and can leave a wrong list however the package is named (#1800).
+  its path when it was read. Every swap of ordinary packages is served rightly,
+  one between a directory's opening and what is read of it included. A swap while
+  the resolution lists a framework package's DLLs is no point of the grader's, and
+  can leave a wrong list however the package is named (#1800).
   Files, packages and versions made around a package,
   and its ancestors moved away and back, cost no trust; a file made in the
   version's directory costs that version's, and no other's. A pack's

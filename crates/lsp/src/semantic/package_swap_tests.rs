@@ -10,25 +10,45 @@
 //! what is swapped and how ([`Op`]), whether B has a commit marker, and how
 //! the DLLs are found ([`Kind`]). No watch event is delivered.
 //!
-//! In each later generation, the env served must be the one a fresh server
-//! gives ([`twin`]). The env the build itself returns is held to less: a read
-//! answers what stands on disk when it is made, so each of its DLLs must be
-//! the one that stood at its path at its read.
+//! In each later generation, all that is served must be what a fresh server
+//! serves ([`twin`]): the DLLs the env holds, in order, each by its path and the
+//! assembly it was; the DLLs that could not be read, in order; whether the env is
+//! marked incomplete, and its [`ReferenceShortfall`]; and the readers that recorded
+//! nothing, though no cell runs one ([`Contents`]). What the build itself serves is
+//! held to less: a read answers what stands on disk when it is made, so it must be
+//! what comes of the DLLs the build read, each as it stood at its path then.
 //!
 //! Each cell is run with no assembly cache; with one that a server which saw A
-//! alone has filled; and with one filled from B ([`Warm`]). What is served is the
-//! same in all three. Every DLL of the fixture has one size and one modification
-//! time, so only its device, inode and change time tell an entry's file from
-//! another. And whichever it is, a build records of each DLL the read of what
-//! stood at its path, stamp and digest, and gives the env of those files.
+//! alone has filled; and with one filled from B ([`Warm`]). What is served in each
+//! generation, the build's own included, is the same in all three ([`AllServed`]).
+//! Not every cell takes a package's DLL from its cache: how many are taken is held
+//! to a floor over all the cells of a swap together. Every DLL of the fixture has
+//! one size and one modification time, so only its device, inode and change time
+//! tell an entry's file from another. And whichever it is, a build records of each
+//! DLL it reads the read of what stood at its path, stamp and digest, and gives the
+//! env of those files.
 //!
-//! No env of ordinary packages is served wrongly. One of a framework package,
-//! whose DLLs the resolution lists, is in some cells: the resolution's own
-//! reads are trusted by one look at the commit marker, after them (#1800). Each
-//! such cell is named in a manifest.
+//! Beside a swap, a cell can finish the extraction of a version in place, or
+//! lead the same directory's path by a way so long that the kernel finds no DLL
+//! by it: none at all, so that one DLL there speaks for the rest. A package folder
+//! in a dotnet layout's own version is only ever in an SDK's, not in a pack's. A
+//! finish is made at one point only. So is a way too long by its length, which only
+//! macOS has: its cells share the names of those too long by links, and must be
+//! served alike in each generation, so the manifests are the ones Linux runs.
+//! These cells, and those of a framework package whose list of DLLs alone changes,
+//! are the ones [`vouching_cells`] names, and are crossed with no more than it says.
+//!
+//! The manifests hold each cell served wrongly, by its name, with what was served
+//! and what a fresh server served in each generation where the two differ; and how
+//! many names of cells there are of each kind and op, so a change in that is seen;
+//! those too long by length are not counted apart. Which kinds and ops have cells
+//! served wrongly is a table ([`MAY_BE_WRONG`]): a wrong answer of any other kind
+//! and op fails, whatever the manifests say. The defects are #1771, #1798, #1800
+//! and #1951, and each has a test of its own that names cells served wrongly, and
+//! controls served rightly.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -38,8 +58,8 @@ use borzoi_oracle_harness::manifest::{self, Manifest};
 use borzoi_sema::AssemblyEnv;
 use tempfile::TempDir;
 
-use super::SemanticState;
 use super::build_points::{self, BuildPoint};
+use super::{CachedAssemblyEnv, EnvReads, ReferenceShortfall, SemanticState};
 use crate::assembly_cache::AssemblyCache;
 use crate::sdk_discovery::SdkDiscoveryEnv;
 use crate::vfs::Nanos;
@@ -58,6 +78,9 @@ pub(super) enum Kind {
     /// build reads each of its DLLs twice. Both sides hold DLLs of the same
     /// names.
     Twice,
+    /// A framework package whose B holds A's DLLs, the very files by hard link,
+    /// and one more: nothing but the list of them tells the sides apart.
+    Listed,
 }
 
 /// What changes hands at a swap.
@@ -82,6 +105,46 @@ pub(super) enum Op {
     /// with the other's bytes. Their stamps are always racy (their
     /// modification time is ahead), so none speaks for a DLL's bytes.
     RewriteRacy,
+    /// No directory changes: A is a version whose extraction has yet to write
+    /// its last DLL and its commit marker, and a swap writes them, in place.
+    Finish(Place),
+    /// Both sides are one directory. A link above it leads there at first by a
+    /// short way, and then by so long a one that the kernel still resolves all
+    /// that is below it but the DLLs, and none of those.
+    Longer(Above),
+}
+
+/// Where the package folder is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Place {
+    /// Beside the dotnet root.
+    Beside,
+    /// Inside an SDK of the dotnet root's, whose contents are trusted with no
+    /// marker.
+    InSdk,
+    /// The dotnet root's `packs`, whose layout is a package folder's with a name
+    /// more.
+    InPacks,
+}
+
+/// What a longer way leads to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Above {
+    PackageFolder,
+    DotnetRoot,
+}
+
+/// What makes a way too long for a DLL's path ([`Op::Longer`]). Which there are
+/// is the kernel's, so it is no part of a cell's name: a cell is served alike,
+/// whatever the means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Means {
+    /// More links than the kernel follows in one path, with those the DLLs are
+    /// behind.
+    Links,
+    /// A link's target and what follows it longer together than a path may be:
+    /// macOS alone holds them to one limit.
+    Length,
 }
 
 const OPS: [Op; 8] = [
@@ -122,10 +185,11 @@ impl Op {
 }
 
 impl Kind {
+    /// How many of a package's DLLs a build reads. A pack's are read after them.
     fn reads(self) -> usize {
         match self {
             Kind::Packages | Kind::Twice => 4,
-            Kind::Framework => 2,
+            Kind::Framework | Kind::Listed => 2,
         }
     }
 
@@ -134,17 +198,27 @@ impl Kind {
     /// reads, which [`Point::Resolved`] is.
     fn versions(self, op: Op) -> usize {
         match self {
-            _ if op.has_dotdot() => 0,
+            // One in an SDK is not taken for a package's (#1771).
+            _ if op.has_dotdot() || op == Op::Finish(Place::InSdk) => 0,
             Kind::Packages => 2,
-            Kind::Framework => 0,
+            Kind::Framework | Kind::Listed => 0,
             Kind::Twice => 1,
         }
     }
 
+    /// The points a swap of `op` can be made at.
     fn points(self, op: Op) -> Vec<Point> {
+        let reads = self.reads()
+            + match (self, op) {
+                // The DLL that B lists alone.
+                (Kind::Listed, _) => 1,
+                // The pack's, which is what a longer way to it is to.
+                (_, Op::Longer(Above::DotnetRoot)) => 1,
+                _ => 0,
+            };
         let mut points = vec![Point::BeforeResolution, Point::Resolved];
         points.extend((0..self.versions(op)).map(Point::BeforeLook));
-        points.extend((0..self.reads()).map(Point::BeforeRead));
+        points.extend((0..reads).map(Point::BeforeRead));
         points.push(Point::ContentsRead);
         points.extend((0..self.versions(op)).map(Point::BeforeLookAgain));
         points.extend([Point::BeforeGeneration(2), Point::BeforeGeneration(3)]);
@@ -158,7 +232,30 @@ pub(super) struct Cell {
     op: Op,
     /// Whether B has a commit marker.
     b_committed: bool,
+    means: Means,
     swaps: Vec<Point>,
+}
+
+impl Cell {
+    fn kind_and_op(&self) -> String {
+        let kind = match self.kind {
+            Kind::Packages => "packages",
+            Kind::Framework => "framework",
+            Kind::Twice => "twice",
+            Kind::Listed => "listed",
+        };
+        format!("{kind} {}", self.op)
+    }
+
+    /// The points its build and its later generations reach.
+    fn points(&self) -> Vec<Point> {
+        let mut points = self.kind.points(self.op);
+        if self.kind == Kind::Listed && !self.swaps.contains(&Point::BeforeResolution) {
+            // A's list, which is one shorter.
+            points.retain(|point| *point != Point::BeforeRead(self.kind.reads()));
+        }
+        points
+    }
 }
 
 impl std::fmt::Display for Point {
@@ -188,19 +285,19 @@ impl std::fmt::Display for Op {
             Op::Relink(at) => write!(f, "relink-{}", level(at)),
             Op::DotDot => write!(f, "link-dotdot"),
             Op::RewriteRacy => write!(f, "rewrite-racy"),
+            Op::Finish(Place::Beside) => write!(f, "finish"),
+            Op::Finish(Place::InSdk) => write!(f, "finish-in-sdk"),
+            Op::Finish(Place::InPacks) => write!(f, "finish-in-packs"),
+            Op::Longer(Above::PackageFolder) => write!(f, "longer-to-folder"),
+            Op::Longer(Above::DotnetRoot) => write!(f, "longer-to-dotnet"),
         }
     }
 }
 
 impl std::fmt::Display for Cell {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let kind = match self.kind {
-            Kind::Packages => "packages",
-            Kind::Framework => "framework",
-            Kind::Twice => "twice",
-        };
         let marked = if self.b_committed { "marked" } else { "bare" };
-        write!(f, "{kind} {} b-{marked}", self.op)?;
+        write!(f, "{} b-{marked}", self.kind_and_op())?;
         for (i, point) in self.swaps.iter().enumerate() {
             write!(f, "{}{point}", if i == 0 { " " } else { "," })?;
         }
@@ -240,9 +337,56 @@ pub(super) fn cells(most: usize) -> Vec<Cell> {
                     kind,
                     op,
                     b_committed,
+                    means: Means::Links,
                     swaps: swaps.clone(),
                 }));
             }
+        }
+    }
+    cells.extend(vouching_cells(most));
+    cells
+}
+
+/// The cells of which directory vouches for a read: of a package folder where
+/// another layout is, of one whose list of DLLs alone changes, and of one
+/// reached by a longer way.
+fn vouching_cells(most: usize) -> Vec<Cell> {
+    let mut cells = Vec::new();
+    let mut add = |kind: Kind, op: Op, b_committed: bool, means: Means, most: usize| {
+        let schedules = schedules(&kind.points(op), most);
+        let of = |swaps| Cell {
+            kind,
+            op,
+            b_committed,
+            means,
+            swaps,
+        };
+        let made = |cell: &Cell| cell.swaps.iter().all(|swap| cell.points().contains(swap));
+        cells.extend(schedules.into_iter().map(of).filter(made));
+    };
+    for op in [Op::Relink(Level::Folder), Op::DotDot] {
+        for b_committed in [true, false] {
+            add(Kind::Listed, op, b_committed, Means::Links, most);
+        }
+    }
+    // An extraction is finished once.
+    for (kind, place) in [
+        (Kind::Packages, Place::Beside),
+        (Kind::Packages, Place::InSdk),
+        (Kind::Packages, Place::InPacks),
+        (Kind::Framework, Place::Beside),
+        (Kind::Framework, Place::InSdk),
+    ] {
+        add(kind, Op::Finish(place), true, Means::Links, most.min(1));
+    }
+    for (kind, above) in [
+        (Kind::Packages, Above::PackageFolder),
+        (Kind::Framework, Above::PackageFolder),
+        (Kind::Packages, Above::DotnetRoot),
+    ] {
+        add(kind, Op::Longer(above), true, Means::Links, most);
+        if cfg!(target_os = "macos") {
+            add(kind, Op::Longer(above), true, Means::Length, most.min(1));
         }
     }
     cells
@@ -324,7 +468,7 @@ fn lay_folder(folder: &Path, kind: Kind, side: char, committed: bool, template: 
             }
             &["bar", "foo"]
         }
-        Kind::Framework => {
+        Kind::Framework | Kind::Listed => {
             let names = if side == 'A' {
                 ["R0", "R1"]
             } else {
@@ -366,13 +510,15 @@ pub(super) struct Fixture {
     /// other side waits. For a link, the sides it leads to.
     live: PathBuf,
     sides: [PathBuf; 2],
+    /// What finishing a version writes, and where: [`Op::Finish`]'s.
+    unwritten: Vec<(PathBuf, Vec<u8>)>,
 }
 
 /// The package a swap below the folder is of: the last the build reads.
 fn target(kind: Kind) -> &'static str {
     match kind {
         Kind::Packages => "foo",
-        Kind::Framework | Kind::Twice => "microsoft.netcore.app.ref",
+        Kind::Framework | Kind::Twice | Kind::Listed => "microsoft.netcore.app.ref",
     }
 }
 
@@ -407,6 +553,20 @@ fn rewrite_racy(version: &Path, side: u8) {
     }
 }
 
+/// Everything below the directory at `at`.
+fn below(at: &Path) -> Vec<PathBuf> {
+    use crate::observed::host_fs::HostPath as _;
+    let mut paths = Vec::new();
+    for entry in crate::observed::host_fs::read_dir(at).unwrap() {
+        let path = entry.unwrap().path();
+        if path.host_is_dir() {
+            paths.extend(below(&path));
+        }
+        paths.push(path);
+    }
+    paths
+}
+
 fn link(to: &Path, at: &Path) {
     let new = at.with_extension("new-link");
     std::os::unix::fs::symlink(to, &new).unwrap();
@@ -415,9 +575,22 @@ fn link(to: &Path, at: &Path) {
 
 impl Fixture {
     pub(super) fn lay(root: &Path, cell: &Cell, template: &[u8]) -> Fixture {
-        let (a, b) = (root.join("a/nuget"), root.join("b/nuget"));
+        let a = match cell.op {
+            Op::Finish(Place::InSdk) => root.join("dotnet/sdk/9.0.100/packages"),
+            Op::Finish(Place::InPacks) => root.join("dotnet/packs"),
+            _ => root.join("a/nuget"),
+        };
+        let b = root.join("b/nuget");
         lay_folder(&a, cell.kind, 'A', true, template);
         lay_folder(&b, cell.kind, 'B', cell.b_committed, template);
+        if cell.kind == Kind::Listed {
+            let dlls = |side: &Path| side.join(format!("{}/1.0.0/ref/{TFM}", target(cell.kind)));
+            std::fs::remove_file(dlls(&b).join("R1.dll")).unwrap();
+            for name in ["R0.dll", "R1.dll"] {
+                std::fs::hard_link(dlls(&a).join(name), dlls(&b).join(name)).unwrap();
+            }
+        }
+        let mut unwritten = Vec::new();
         let below = |level: Level| match level {
             Level::Version => PathBuf::from(target(cell.kind)).join("1.0.0"),
             Level::Id => PathBuf::from(target(cell.kind)),
@@ -470,16 +643,109 @@ impl Fixture {
                     [root.join("a/sub"), root.join("b/sub")],
                 )
             }
+            Op::Finish(_) => {
+                let version = a.join(below(Level::Version));
+                let marker = version.join(".nupkg.metadata");
+                std::fs::remove_file(&marker).unwrap();
+                let last = match cell.kind {
+                    Kind::Packages => {
+                        let last = version.join(format!("lib/{TFM}/foo1.dll"));
+                        std::fs::remove_file(&last).unwrap();
+                        (last, assembly(template, "A11x"))
+                    }
+                    _ => {
+                        let last = version.join(format!("ref/{TFM}/R2.dll"));
+                        (last, assembly(template, "AR2x"))
+                    }
+                };
+                unwritten.extend([last, (marker, b"{}".to_vec())]);
+                (a.clone(), version, [PathBuf::new(), PathBuf::new()])
+            }
+            // The ways are laid once everything they lead to is.
+            Op::Longer(Above::PackageFolder) => {
+                let folder = root.join("folder");
+                (folder.clone(), folder, [a.clone(), PathBuf::new()])
+            }
+            Op::Longer(Above::DotnetRoot) => {
+                let installed = root.join("installed");
+                (a.clone(), root.join("dotnet"), [installed, PathBuf::new()])
+            }
         };
-        let fixture = Fixture {
+        let mut fixture = Fixture {
             root: root.to_path_buf(),
             folder,
             project: "App",
             live,
             sides,
+            unwritten,
         };
         fixture.lay_project(cell.kind, template);
+        if let Op::Longer(above) = cell.op {
+            fixture.lay_ways(above, cell.means);
+        }
         fixture
+    }
+
+    /// Lay the two ways of [`Op::Longer`], and put the short one in place.
+    fn lay_ways(&mut self, above: Above, means: Means) {
+        let real = self.sides[0].clone();
+        if above == Above::DotnetRoot {
+            std::fs::rename(&self.live, &real).unwrap();
+        }
+        let (dlls, others): (Vec<PathBuf>, Vec<PathBuf>) = below(&real)
+            .iter()
+            .map(|path| path.strip_prefix(&real).unwrap().to_path_buf())
+            .partition(|path| path.extension().is_some_and(|extension| extension == "dll"));
+        assert!(!dlls.is_empty());
+        if means == Means::Links {
+            let aside = self.root.join("behind-links");
+            std::fs::create_dir(&aside).unwrap();
+            for (i, dll) in dlls.iter().enumerate() {
+                let to = aside.join(i.to_string());
+                std::fs::rename(real.join(dll), &to).unwrap();
+                chain(&to, &real.join(dll), 5);
+            }
+        }
+        // The longest way by which the kernel resolves everything else there.
+        // Asked of the kernel: its limits are not the same everywhere.
+        let ways = self.root.join("ways");
+        std::fs::create_dir(&ways).unwrap();
+        let way = |length: usize| match means {
+            Means::Links => ways.join(length.to_string()),
+            Means::Length => PathBuf::from(format!("{}{}", real.display(), "/.".repeat(length))),
+        };
+        if means == Means::Links {
+            link(&real, &way(0));
+            for length in 1..64 {
+                link(&way(length - 1), &way(length));
+            }
+        }
+        let resolves = |length: usize| {
+            use crate::observed::host_fs::HostPath as _;
+            link(&way(length), &self.live);
+            others.iter().all(|path| self.live.join(path).host_exists())
+        };
+        let longest = match means {
+            Means::Links => (0..64).rev().find(|length| resolves(*length)),
+            Means::Length => (0..512)
+                .rev()
+                .find(|length| way(*length).as_os_str().len() < 1024 && resolves(*length)),
+        }
+        .expect("it is all there by the shortest way");
+        assert!(resolves(longest));
+        for dll in &dlls {
+            let dll = self.live.join(dll);
+            let error = crate::observed::host_fs::read(&dll)
+                .unwrap_err()
+                .raw_os_error();
+            let expected = match means {
+                Means::Links => libc::ELOOP,
+                Means::Length => libc::ENAMETOOLONG,
+            };
+            assert_eq!(error, Some(expected), "{}", dll.display());
+        }
+        self.sides = [real.clone(), way(longest)];
+        link(&real, &self.live);
     }
 
     fn app(&self) -> PathBuf {
@@ -564,6 +830,12 @@ impl Fixture {
         );
     }
 
+    /// `path` as the root has it.
+    fn below_root(&self, path: &Path) -> PathBuf {
+        let below = path.strip_prefix(&self.root);
+        below.expect("every DLL is the fixture's").to_path_buf()
+    }
+
     /// Put the other side at the package's path. `to_b`: which side that is.
     fn swap(&self, op: Op, to_b: bool) {
         let [a, b] = &self.sides;
@@ -573,7 +845,18 @@ impl Fixture {
                 std::fs::rename(&self.live, from).unwrap();
                 std::fs::rename(to, &self.live).unwrap();
             }
-            Op::Relink(_) | Op::DotDot => link(to, &self.live),
+            Op::Relink(_) | Op::DotDot | Op::Longer(_) => link(to, &self.live),
+            Op::Finish(_) => {
+                for (path, bytes) in &self.unwritten {
+                    if !to_b {
+                        std::fs::remove_file(path).unwrap();
+                    } else if path.extension().is_some_and(|extension| extension == "dll") {
+                        write_dll(path, bytes);
+                    } else {
+                        write(path, bytes);
+                    }
+                }
+            }
             Op::RewriteRacy => rewrite_racy(&self.live, if to_b { b'B' } else { b'A' }),
         }
     }
@@ -597,8 +880,124 @@ fn now() -> Nanos {
     Nanos::of(std::time::SystemTime::now())
 }
 
-/// What an env is compared by: the DLLs it kept, and the assembly each was.
-pub(super) type Contents = (Vec<PathBuf>, Vec<String>);
+/// All that a server serves in one generation: what its cache entry hands to
+/// those that ask for the env, the reads the env was built from aside, which are
+/// how it came to be and no answer.
+///
+/// Of the [`AssemblyEnv`] itself, the fields that are not here are determined by
+/// the ones that are: it is built of its DLLs' projections, in order, and of
+/// whether any is missing (`build_env`), and a projection is a function of the
+/// DLL's bytes (`project_dll`), which here the tag of its assembly names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Contents {
+    /// The DLLs the env holds, in order: each by its path below the fixture's
+    /// root, with the tag of the assembly it was.
+    dlls: Vec<(PathBuf, String)>,
+    /// The DLLs that could not be read, in order. Why each could not is left out:
+    /// it is the text of an error, for a line of the log, and rightly differs
+    /// between two [`Means`], and between two kernels.
+    unread: Vec<PathBuf>,
+    /// [`AssemblyEnv::identities_incomplete`].
+    incomplete: bool,
+    shortfall: Option<ReferenceShortfall>,
+    /// [`EnvReads::unrecorded`]: none in any cell, which runs no such reader.
+    unrecorded: Vec<&'static str>,
+}
+
+impl Contents {
+    fn of(server: &Server, env: &Arc<AssemblyEnv>, fixture: &Fixture) -> Contents {
+        let entry = server
+            .state
+            .assembly_envs
+            .values()
+            .find(|entry| Arc::ptr_eq(&entry.cached.env, env))
+            .expect("the env served is cached");
+        let CachedAssemblyEnv {
+            env,
+            shortfall,
+            dlls: paths,
+            unread_dlls,
+            reads,
+        } = &entry.cached;
+        let EnvReads {
+            reads: _,
+            unrecorded,
+        } = &**reads;
+        let mut dlls: Vec<(PathBuf, String)> = env
+            .all_handles()
+            .map(|handle| {
+                let name = &env.entity(handle).assembly.name;
+                let tag = name
+                    .strip_prefix("System.Diagnostics.FileVersion")
+                    .unwrap_or_else(|| panic!("{name} is none of the fixture's"));
+                let path = env.assembly_path(handle).expect("it was read from a DLL");
+                (fixture.below_root(path), tag.to_string())
+            })
+            .collect();
+        // An assembly's entities are together.
+        dlls.dedup();
+        assert!(
+            dlls.iter().map(|(path, _)| path).eq(&paths
+                .iter()
+                .map(|path| fixture.below_root(path))
+                .collect::<Vec<_>>()),
+            "the DLLs an env is said to hold are the ones it does: {dlls:?}, {paths:?}"
+        );
+        Contents {
+            dlls,
+            unread: unread_dlls
+                .iter()
+                .map(|(path, _why)| fixture.below_root(path))
+                .collect(),
+            incomplete: env.identities_incomplete(),
+            shortfall: *shortfall,
+            unrecorded: unrecorded.clone(),
+        }
+    }
+
+    /// The paths of the DLLs the env holds.
+    pub(super) fn paths(&self, fixture: &Fixture) -> Vec<PathBuf> {
+        let path = |(path, _): &(PathBuf, String)| fixture.root.join(path);
+        self.dlls.iter().map(path).collect()
+    }
+
+    /// Whether some DLL the env holds was the assembly of this tag.
+    pub(super) fn holds(&self, tag: &str) -> bool {
+        self.dlls.iter().any(|(_, held)| held == tag)
+    }
+}
+
+impl std::fmt::Display for Contents {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Contents {
+            dlls,
+            unread,
+            incomplete,
+            shortfall,
+            unrecorded,
+        } = self;
+        let mut words: Vec<String> = Vec::new();
+        for (path, tag) in dlls {
+            words.push(format!("{}={tag}", path.display()));
+        }
+        for path in unread {
+            words.push(format!("{}=unread", path.display()));
+        }
+        if words.is_empty() {
+            words.push("no DLL".to_string());
+        }
+        if *incomplete {
+            words.push("incomplete".to_string());
+        }
+        if let Some(shortfall) = shortfall {
+            words.push(format!("{shortfall:?}"));
+        }
+        if !unrecorded.is_empty() {
+            words.push(format!("unrecorded {unrecorded:?}"));
+        }
+        write!(f, "{}", words.join(" "))
+    }
+}
 
 /// What an assembly cache holds when a cell begins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -661,29 +1060,10 @@ impl Server {
         } else {
             build_points::with(hook, serve)
         };
-        let dlls = self
-            .state
-            .assembly_envs
-            .values()
-            .find(|entry| Arc::ptr_eq(&entry.cached.env, &env))
-            .expect("the env served is cached")
-            .cached
-            .dlls
-            .to_vec();
+        let contents = Contents::of(self, &env, fixture);
         let built = self.state.end_generation().envs_built;
         self.workspace.end_generation();
-        let mut tags: Vec<String> = env
-            .all_handles()
-            .map(|handle| {
-                let name = &env.entity(handle).assembly.name;
-                name.strip_prefix("System.Diagnostics.FileVersion")
-                    .unwrap_or_else(|| panic!("{name} is none of the fixture's"))
-                    .to_string()
-            })
-            .collect();
-        // An assembly's entities are together.
-        tags.dedup();
-        (env, (dlls, tags), built)
+        (env, contents, built)
     }
 
     /// The reads the one env cached was built from.
@@ -727,28 +1107,50 @@ pub(super) fn twin(fixture: &Fixture) -> Contents {
         .1
 }
 
-/// How a generation's env compares with its twin.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Verdict {
-    Right,
-    /// The DLLs are the twin's, and an assembly is not.
-    Contents,
-    /// The DLLs are not the twin's.
-    Dlls,
+/// What a server serves in a generation after the build's, beside what a fresh
+/// server, its [`twin`], serves in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Later {
+    served: Contents,
+    fresh: Contents,
+}
+
+/// The later generations.
+const LATER: [usize; 2] = [2, 3];
+
+/// Those of [`LATER`] in which a server served other than a fresh one.
+fn differing(later: &[Later; 2]) -> Vec<usize> {
+    let differs = |(_, later): &(usize, &Later)| later.served != later.fresh;
+    let generations = LATER.into_iter().zip(later).filter(differs);
+    generations.map(|(generation, _)| generation).collect()
+}
+
+/// What was served in each generation that differs, and what a fresh server
+/// served, as a manifest has it.
+fn spelt(later: &[Later; 2]) -> String {
+    let differing = differing(later);
+    let generations = LATER.into_iter().zip(later);
+    let lines: Vec<String> = generations
+        .filter(|(generation, _)| differing.contains(generation))
+        .map(|(generation, Later { served, fresh })| {
+            format!("generation-{generation} served {served}; fresh {fresh}")
+        })
+        .collect();
+    lines.join(" | ")
 }
 
 #[derive(Debug)]
 struct Outcome {
-    later: [Verdict; 2],
-    /// Whether each DLL of the env returned stood at its path at its read.
+    later: [Later; 2],
+    /// Whether the env returned is of what stood at each DLL's path at its read.
     returned_stood: bool,
     /// Whether what the build recorded is, of each DLL, a read of what stood
     /// there then.
     recorded_stood: bool,
     /// How many DLLs the assembly cache served, over the three generations.
     served: usize,
-    /// The DLLs of the env returned.
-    dlls: Vec<PathBuf>,
+    /// What the build served.
+    returned: Contents,
     /// What the env served in each generation trusts.
     trusted: Vec<Trusted>,
     /// Envs built over the three generations.
@@ -757,6 +1159,17 @@ struct Outcome {
     reached: Vec<Point>,
     /// Every point reached, in order.
     trace: Vec<Point>,
+}
+
+impl Outcome {
+    /// Assert that a fresh server's was served in each later generation.
+    fn assert_right(&self, context: &str) {
+        assert!(
+            differing(&self.later).is_empty(),
+            "{context}: {}",
+            spelt(&self.later)
+        );
+    }
 }
 
 /// A DLL as it stood at its path at one moment.
@@ -842,7 +1255,8 @@ fn run_server(
     };
     let hook = {
         let (at, stood) = (Rc::clone(&at), Rc::clone(&stood));
-        let (versions, reads) = (cell.kind.versions(cell.op), cell.kind.reads());
+        let versions = cell.kind.versions(cell.op);
+        let swappable = cell.points();
         let count_served = count_served.clone();
         let mut opened = 0;
         // The DLL being read.
@@ -850,7 +1264,7 @@ fn run_server(
         move |point: BuildPoint<'_>| match point {
             BuildPoint::Resolved => at(Point::Resolved),
             BuildPoint::BeforeRead(i, path) => {
-                if i < reads {
+                if swappable.contains(&Point::BeforeRead(i)) {
                     at(Point::BeforeRead(i));
                 }
                 stood.borrow_mut().push(Stood::now(path));
@@ -875,17 +1289,30 @@ fn run_server(
             }
         }
     };
-    let (_, (dlls, tags), mut built) =
+    let (_, returned, mut built) =
         server.generation(&fixture, || at(Point::BeforeResolution), hook, pooled);
     let (returned_stood, recorded_stood) = {
         let stood = stood.borrow();
-        let there = || {
-            stood
-                .iter()
-                .filter_map(|dll| Some((&dll.path, dll.tag.as_ref()?)))
+        let mut then = Contents {
+            dlls: Vec::new(),
+            unread: Vec::new(),
+            incomplete: false,
+            shortfall: None,
+            unrecorded: Vec::new(),
         };
+        for dll in stood.iter() {
+            let path = fixture.below_root(&dll.path);
+            match &dll.tag {
+                Some(tag) => then.dlls.push((path, tag.clone())),
+                None => {
+                    then.unread.push(path);
+                    then.incomplete = true;
+                    then.shortfall = Some(ReferenceShortfall::Unread);
+                }
+            }
+        }
         (
-            there().map(|(dll, _)| dll).eq(&dlls) && there().map(|(_, tag)| tag).eq(&tags),
+            returned == then,
             server.contents_reads()
                 == stood
                     .iter()
@@ -894,19 +1321,13 @@ fn run_server(
         )
     };
     let mut trusted = vec![server.trusted()];
-    let later = [2, 3].map(|generation| {
+    let later = LATER.map(|generation| {
         at(Point::BeforeGeneration(generation));
-        let twin = twin(&fixture);
+        let fresh = twin(&fixture);
         let (_, served, again) = server.generation(&fixture, || {}, count_served.clone(), pooled);
         built += again;
         trusted.push(server.trusted());
-        if served == twin {
-            Verdict::Right
-        } else if served.0 == twin.0 {
-            Verdict::Contents
-        } else {
-            Verdict::Dlls
-        }
+        Later { served, fresh }
     });
     let trace = reached.borrow().clone();
     assert!(
@@ -920,7 +1341,7 @@ fn run_server(
         returned_stood,
         recorded_stood,
         served: served.get(),
-        dlls,
+        returned,
         trusted,
         built,
         reached,
@@ -1011,27 +1432,140 @@ pub(super) fn temporary() -> (TempDir, PathBuf) {
     (tmp, root)
 }
 
-/// Run `cells` with each cache, and hold those served wrongly with none to the
-/// manifest `name`, and with one to those.
-fn assert_wrong_cells_are_pinned(cells: &[Cell], name: &str, test: &str) {
-    let wrong = wrong_cells(cells, Warm::Off);
-    for warm in [Warm::WithA, Warm::WithB] {
-        assert_eq!(wrong_cells(cells, warm), wrong, "{warm:?}");
+/// Everything one cell was served over its three generations: what any claim that
+/// two runs were served alike is of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AllServed {
+    /// By the build.
+    returned: Contents,
+    later: [Later; 2],
+}
+
+impl AllServed {
+    fn of(outcome: &Outcome) -> AllServed {
+        let Outcome {
+            later,
+            returned,
+            // Verdicts on the build, of `returned` and of the reads it recorded.
+            returned_stood: _,
+            recorded_stood: _,
+            // Where the DLLs came from, which is what differs with a cache.
+            served: _,
+            // What need not be asked again, which no one is handed: a wrong one
+            // shows in what a later generation serves.
+            trusted: _,
+            // What serving cost.
+            built: _,
+            // When the fixture was acted on.
+            reached: _,
+            trace: _,
+        } = outcome;
+        AllServed {
+            returned: returned.clone(),
+            later: later.clone(),
+        }
     }
+}
+
+/// What each cell was served, by the cell's name.
+type Served = BTreeMap<String, AllServed>;
+
+/// The cells that `warm`, with an assembly cache, was served otherwise than
+/// `cold`, with none, or is without.
+fn served_apart<'a>(cold: &'a Served, warm: &Served) -> Vec<&'a String> {
+    let apart = |cell: &&String| warm.get(*cell) != cold.get(*cell);
+    cold.keys().filter(apart).collect()
+}
+
+/// The kinds and ops with a cell served wrongly today. A cell of any other pair
+/// served wrongly fails, whatever the manifest says. So does a pair here with
+/// cells among those run and none of them served wrongly: a fix takes its pair
+/// out. Within a pair, the manifest's lines are the pin.
+const MAY_BE_WRONG: [(Kind, Op); 14] = [
+    (Kind::Framework, Op::Rename(Level::Version)),
+    (Kind::Framework, Op::Rename(Level::Id)),
+    (Kind::Framework, Op::Rename(Level::Folder)),
+    (Kind::Framework, Op::Relink(Level::Version)),
+    (Kind::Framework, Op::Relink(Level::Id)),
+    (Kind::Framework, Op::Relink(Level::Folder)),
+    (Kind::Framework, Op::DotDot),
+    (Kind::Listed, Op::Relink(Level::Folder)),
+    (Kind::Listed, Op::DotDot),
+    (Kind::Packages, Op::Finish(Place::InSdk)),
+    (Kind::Framework, Op::Finish(Place::InSdk)),
+    (Kind::Packages, Op::Longer(Above::PackageFolder)),
+    (Kind::Framework, Op::Longer(Above::PackageFolder)),
+    (Kind::Packages, Op::Longer(Above::DotnetRoot)),
+];
+
+/// Assert that `cells`, served so, are wrong only as [`MAY_BE_WRONG`] says.
+fn assert_wrong_as_known(cells: &[Cell], served: &Served) {
+    let mut wrong: BTreeMap<(Kind, Op), usize> = BTreeMap::new();
+    for cell in cells {
+        let later = &served[&cell.to_string()].later;
+        let pair = (cell.kind, cell.op);
+        let wrongs = wrong.entry(pair).or_default();
+        if !differing(later).is_empty() {
+            assert!(
+                MAY_BE_WRONG.contains(&pair),
+                "served wrongly for no known reason: {cell}: {}",
+                spelt(later)
+            );
+            *wrongs += 1;
+        }
+    }
+    for pair in MAY_BE_WRONG {
+        assert_ne!(
+            wrong.get(&pair),
+            Some(&0),
+            "no cell of {pair:?} is wrong: it goes from `MAY_BE_WRONG`"
+        );
+    }
+}
+
+/// Run `cells` with each cache, and hold those served wrongly with none, and how
+/// many cells there are of each kind and op, to the manifest `name`; and what is
+/// served with a cache to what is with none.
+fn assert_cells_are_pinned(cells: &[Cell], name: &str, test: &str) {
+    let cold = served(cells, Warm::Off);
+    // First, as a manifest regenerated takes whatever it is given.
+    assert_wrong_as_known(cells, &cold);
+    let mut names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for cell in cells {
+        names
+            .entry(cell.kind_and_op())
+            .or_default()
+            .insert(cell.to_string());
+    }
+    let counts = names
+        .iter()
+        .map(|(kind_and_op, cells)| (kind_and_op.clone(), format!("{} cells", cells.len())));
+    let wrong = cold
+        .iter()
+        .filter(|(_, served)| !differing(&served.later).is_empty())
+        .map(|(cell, served)| (cell.clone(), spelt(&served.later)));
     manifest::check(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/manifests")
             .join(name),
-        &Manifest::from_keyed(wrong).unwrap(),
+        &Manifest::from_keyed(counts.chain(wrong)).unwrap(),
         &format!(
             "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib \
              package_swap_tests::{test} -- --include-ignored"
         ),
     );
+    for warm in [Warm::WithA, Warm::WithB] {
+        let warmed = served(cells, warm);
+        let apart = served_apart(&cold, &warmed);
+        assert!(
+            apart.is_empty(),
+            "served otherwise with {warm:?}: {apart:?}"
+        );
+    }
 }
 
-/// Those of `cells` served wrongly by a server with this cache, and how.
-fn wrong_cells(cells: &[Cell], warm: Warm) -> Vec<(String, String)> {
+/// What a server with this cache serves of each of `cells`.
+fn served(cells: &[Cell], warm: Warm) -> Served {
     let (_tmp, root) = temporary();
     let fixtures = lay_all(&root, cells);
     warm_all(&fixtures, cells, warm);
@@ -1039,12 +1573,12 @@ fn wrong_cells(cells: &[Cell], warm: Warm) -> Vec<(String, String)> {
     for (cell, outcome) in cells.iter().zip(&outcomes) {
         assert_eq!(
             outcome.reached,
-            cell.kind.points(cell.op),
+            cell.points(),
             "points reached; {warm:?} {cell}"
         );
         assert!(
             outcome.returned_stood,
-            "the env returned holds a DLL that did not stand at its path at its read; \
+            "the env returned is not of what stood at each DLL's path at its read; \
              {warm:?} {cell}"
         );
         assert!(
@@ -1052,46 +1586,226 @@ fn wrong_cells(cells: &[Cell], warm: Warm) -> Vec<(String, String)> {
             "a build recorded other than a read of what stood at each path; {warm:?} {cell}"
         );
     }
-    // A package's DLL is served in most cells, its pack's aside.
-    let served: usize = outcomes.iter().map(|outcome| outcome.served).sum();
-    println!("{warm:?}: {} cells, {served} hits", cells.len());
+    // A package's DLL is served in most cells of a swap, its pack's aside.
+    let swapped = |cell: &Cell| !matches!(cell.op, Op::Finish(_) | Op::Longer(_));
+    let (mut served, mut packs, mut swaps) = (0, 0, 0);
+    for (cell, outcome) in cells
+        .iter()
+        .zip(&outcomes)
+        .filter(|(cell, _)| swapped(cell))
+    {
+        served += outcome.served;
+        packs += usize::from(cell.kind == Kind::Packages);
+        swaps += 1;
+    }
+    println!("{warm:?}: {} cells, {served} hits in {swaps}", cells.len());
     if warm == Warm::Off {
-        assert_eq!(served, 0);
+        assert!(outcomes.iter().all(|outcome| outcome.served == 0));
     } else {
-        let packs = cells.iter().filter(|cell| cell.kind == Kind::Packages);
-        let floor = 3 * packs.count() + cells.len();
+        let floor = 3 * packs + swaps;
         assert!(served > floor, "{warm:?}: {served} hits of {floor}");
     }
-    let wrong = cells.iter().zip(&outcomes).filter_map(|(cell, outcome)| {
-        let served = |verdict| match verdict {
-            Verdict::Right => "right",
-            Verdict::Contents => "wrong contents",
-            Verdict::Dlls => "wrong DLLs",
-        };
-        let issue = match (cell.kind, cell.op) {
-            (Kind::Framework, _) => "#1800",
-            (Kind::Packages | Kind::Twice, Op::DotDot) => "#1798",
-            (Kind::Packages | Kind::Twice, _) => "#1811",
-        };
-        let [second, third] = outcome.later;
-        (outcome.later != [Verdict::Right; 2]).then(|| {
-            (
-                cell.to_string(),
-                format!("{}, then {} ({issue})", served(second), served(third)),
-            )
-        })
-    });
-    wrong.collect()
+    let mut served = Served::new();
+    for (cell, outcome) in cells.iter().zip(&outcomes) {
+        let all = AllServed::of(outcome);
+        let other = served.insert(cell.to_string(), all.clone());
+        assert!(
+            other.as_ref().is_none_or(|other| *other == all),
+            "{cell} is served otherwise by another means than {:?}: {all:?}, {other:?}",
+            cell.means
+        );
+    }
+    served
 }
 
 /// Every cell of at most two swaps.
 #[test]
 fn an_env_served_later_is_the_one_a_fresh_server_gives() {
-    assert_wrong_cells_are_pinned(
-        &cells(2),
+    let cells = cells(2);
+    let run = |pair: &(Kind, Op)| cells.iter().any(|cell| (cell.kind, cell.op) == *pair);
+    assert!(MAY_BE_WRONG.iter().all(run), "a pair with no cell");
+    assert_cells_are_pinned(
+        &cells,
         "package_swaps.txt",
         "an_env_served_later_is_the_one_a_fresh_server_gives",
     );
+}
+
+/// Assert in which of its later generations each cell so named is served other
+/// than a fresh server serves.
+fn assert_differing(expected: &[(&str, &[usize])]) {
+    let named: Vec<(Cell, &[usize])> = expected
+        .iter()
+        .flat_map(|(name, differing)| cells_named(name).into_iter().map(|cell| (cell, *differing)))
+        .collect();
+    let cells: Vec<Cell> = named.iter().map(|(cell, _)| cell.clone()).collect();
+    let (_tmp, root) = temporary();
+    let fixtures = lay_all(&root, &cells);
+    on_threads(&named, |i, (cell, expected)| {
+        let later = run(&fixtures[i], cell, false).later;
+        assert_eq!(differing(&later), *expected, "{cell}: {}", spelt(&later));
+    });
+}
+
+/// The cells of this name: one for each means there is.
+fn cells_named(name: &str) -> Vec<Cell> {
+    let mut cells = cells(2);
+    cells.retain(|cell| cell.to_string() == name);
+    assert!(!cells.is_empty(), "no cell is named {name}");
+    cells
+}
+
+/// Served rightly.
+const RIGHT: &[usize] = &[];
+/// Served wrongly in both of the later generations.
+const WRONG: &[usize] = &LATER;
+
+/// #1771: an env outlives the finishing of a package it read, where the package
+/// folder is inside an SDK. Controls: the folder beside the dotnet root, and at
+/// its `packs`.
+#[test]
+fn a_package_finished_inside_an_sdk_is_not_seen() {
+    assert_differing(&[
+        ("packages finish-in-sdk b-marked generation-2", WRONG),
+        ("framework finish-in-sdk b-marked resolved", WRONG),
+        ("packages finish b-marked generation-2", RIGHT),
+        ("framework finish b-marked resolved", RIGHT),
+        ("packages finish-in-packs b-marked generation-2", RIGHT),
+    ]);
+}
+
+/// #1798: an env outlives a swap of a framework package whose folder is spelt with
+/// a `..` after a link. Controls: the same swaps with the folder spelt with none.
+#[test]
+fn a_framework_package_swapped_through_dotdot_is_not_seen() {
+    assert_differing(&[
+        ("listed link-dotdot b-marked generation-2", WRONG),
+        ("framework link-dotdot b-bare resolved", WRONG),
+        (
+            "listed link-dotdot b-bare before-resolution,resolved",
+            WRONG,
+        ),
+        ("listed relink-folder b-marked generation-2", RIGHT),
+        ("framework relink-folder b-bare resolved", RIGHT),
+    ]);
+}
+
+/// #1800: an env outlives a swap of a framework package made between finding its
+/// DLLs and the end of the build, where the side put there has a commit marker. In
+/// the last wrong one the env holds the DLLs a fresh server's does, and is marked
+/// incomplete for one that side lacks: it only withholds answers. Controls: a side
+/// with no marker, and packages the assets file names.
+#[test]
+fn a_framework_package_swapped_for_a_committed_one_is_not_seen() {
+    assert_differing(&[
+        ("framework rename-version b-marked resolved", WRONG),
+        ("listed relink-folder b-marked contents-read", WRONG),
+        (
+            "listed relink-folder b-marked before-resolution,resolved",
+            WRONG,
+        ),
+        ("framework rename-version b-bare resolved", RIGHT),
+        ("packages rename-version b-marked resolved", RIGHT),
+    ]);
+}
+
+/// #1951: an env outlives its DLLs' paths, which a longer way to the package folder
+/// or to the dotnet root puts out of the kernel's reach. Controls: the longer way
+/// taken before the build, and not at all.
+#[test]
+fn a_dll_out_of_reach_of_its_path_is_still_served() {
+    assert_differing(&[
+        ("packages longer-to-folder b-marked generation-2", WRONG),
+        ("packages longer-to-dotnet b-marked generation-2", WRONG),
+        (
+            "packages longer-to-folder b-marked before-resolution",
+            RIGHT,
+        ),
+        ("packages longer-to-dotnet b-marked", RIGHT),
+    ]);
+}
+
+/// What is pinned of a cell is all that is served, as it is.
+#[test]
+fn a_cell_served_wrongly_is_pinned_by_what_was_served() {
+    let name = "listed relink-folder b-marked before-resolution,resolved";
+    let cells = cells_named(name);
+    let served = served(&cells, Warm::Off);
+    let at = |name: &str| format!("folder/microsoft.netcore.app.ref/1.0.0/ref/{TFM}/{name}.dll");
+    let (r0, r1, r2) = (at("R0"), at("R1"), at("R2"));
+    let generation = |generation: usize| {
+        format!(
+            "generation-{generation} served {r0}=AR0x {r1}=AR1x {r2}=unread incomplete Unread; \
+             fresh {r0}=AR0x {r1}=AR1x"
+        )
+    };
+    let both = format!("{} | {}", generation(2), generation(3));
+    assert_eq!(spelt(&served[name].later), both);
+}
+
+/// Two that differ in any one thing served are not equal, and are spelt apart.
+/// And a cache that has another thing served is seen, in whichever generation it
+/// is, the build's own included, and though the env is wrong without it too.
+#[test]
+fn what_is_served_is_compared_whole() {
+    let served = |dlls: &[(&str, &str)], unread: &[&str]| Contents {
+        dlls: dlls
+            .iter()
+            .map(|(path, tag)| (PathBuf::from(path), tag.to_string()))
+            .collect(),
+        unread: unread.iter().map(PathBuf::from).collect(),
+        incomplete: false,
+        shortfall: None,
+        unrecorded: Vec::new(),
+    };
+    let one = served(&[("0.dll", "A000"), ("1.dll", "A001")], &[]);
+    let others = [
+        served(&[("0.dll", "A000"), ("1.dll", "B001")], &[]),
+        served(&[("0.dll", "A000"), ("2.dll", "A001")], &[]),
+        served(&[("0.dll", "A000")], &[]),
+        served(&[("1.dll", "A001"), ("0.dll", "A000")], &[]),
+        served(&[("0.dll", "A000"), ("1.dll", "A001")], &["2.dll"]),
+        Contents {
+            incomplete: true,
+            ..one.clone()
+        },
+        Contents {
+            shortfall: Some(ReferenceShortfall::Unread),
+            ..one.clone()
+        },
+        Contents {
+            shortfall: Some(ReferenceShortfall::NotBuilt),
+            ..one.clone()
+        },
+        Contents {
+            unrecorded: vec![super::UNRECORDED_RESTORE],
+            ..one.clone()
+        },
+    ];
+    let all: Vec<&Contents> = std::iter::once(&one).chain(&others).collect();
+    let fresh = served(&[("9.dll", "A009")], &[]);
+    // `contents` served in one generation, and `one` in the others.
+    let cell = |generation: usize, contents: &Contents| {
+        let [returned, second, third] =
+            [1, 2, 3].map(|at| if at == generation { contents } else { &one }.clone());
+        let later = [second, third].map(|served| Later {
+            served,
+            fresh: fresh.clone(),
+        });
+        let served = AllServed { returned, later };
+        Served::from([("a cell".to_string(), served)])
+    };
+    for (i, x) in all.iter().enumerate() {
+        for (j, y) in all.iter().enumerate() {
+            assert_eq!(x == y, i == j, "{x} and {y}");
+            assert_eq!(x.to_string() == y.to_string(), i == j, "{x} and {y}");
+            for generation in [1, 2, 3] {
+                let (cold, warm) = (cell(generation, x), cell(generation, y));
+                let apart = served_apart(&cold, &warm).len();
+                assert_eq!(apart, usize::from(i != j), "{generation}: {x} and {y}");
+            }
+        }
+    }
 }
 
 /// Every cell of three swaps.
@@ -1102,7 +1816,7 @@ fn deep_an_env_served_later_is_the_one_a_fresh_server_gives() {
         .into_iter()
         .filter(|cell| cell.swaps.len() == 3)
         .collect();
-    assert_wrong_cells_are_pinned(
+    assert_cells_are_pinned(
         &cells,
         "package_swaps_deep.txt",
         "deep_an_env_served_later_is_the_one_a_fresh_server_gives",
@@ -1137,6 +1851,7 @@ fn assert_a_swap_at_an_opening_serves_no_wrong_env(warm: Warm) {
                 kind: Kind::Packages,
                 op,
                 b_committed,
+                means: Means::Links,
                 swaps: Vec::new(),
             });
         }
@@ -1152,7 +1867,7 @@ fn assert_a_swap_at_an_opening_serves_no_wrong_env(warm: Warm) {
             assert!(outcome.returned_stood, "{warm:?} {cell}");
             assert!(outcome.recorded_stood, "{warm:?} {cell}");
             if cell.swaps.iter().any(opened) {
-                assert_eq!(outcome.later, [Verdict::Right; 2], "{warm:?} {cell}");
+                outcome.assert_right(&format!("{warm:?} {cell}"));
             }
             outcome.trace
         });
@@ -1235,7 +1950,9 @@ fn a_packs_contents_are_trusted_as_the_resolutions_reads_are() {
 /// what building on several does.
 #[test]
 fn an_undisturbed_env_is_built_once_and_trusts_its_packages() {
-    let cells = cells(0);
+    let mut cells = cells(0);
+    // One of a version yet to be finished, which is no package to trust.
+    cells.retain(|cell| !matches!(cell.op, Op::Finish(_)));
     let (_tmp, root) = temporary();
     let fixtures = lay_all(&root, &cells);
     on_threads(&cells, |i, cell| {
@@ -1243,9 +1960,9 @@ fn an_undisturbed_env_is_built_once_and_trusts_its_packages() {
         assert_eq!(alone.trusted, pooled.trusted, "{cell}");
         for outcome in [&alone, &pooled] {
             assert_eq!(outcome.built, 1, "{cell}");
-            assert_eq!(outcome.later, [Verdict::Right; 2], "{cell}");
+            outcome.assert_right(&cell.to_string());
         }
-        let mut dlls = alone.dlls.clone();
+        let mut dlls = alone.returned.paths(&fixtures[i]);
         dlls.retain(|dll| dll.starts_with(&fixtures[i].folder));
         assert_eq!(dlls.len(), cell.kind.reads(), "precondition; {cell}");
         for (generation, trusted) in alone.trusted.iter().enumerate() {
@@ -1275,6 +1992,7 @@ fn a_dll_spelt_through_dotdot_is_confirmed_by_its_contents() {
             kind: Kind::Packages,
             op: Op::DotDot,
             b_committed: true,
+            means: Means::Links,
             swaps: Vec::new(),
         };
         let (_tmp, root) = temporary();
@@ -1284,7 +2002,8 @@ fn a_dll_spelt_through_dotdot_is_confirmed_by_its_contents() {
         }
         std::thread::sleep(crate::vfs::RACY_WINDOW + std::time::Duration::from_millis(200));
         let mut server = Server::new(&fixture);
-        let (_, (mut dlls, _), _) = server.generation(&fixture, || {}, |_| {}, false);
+        let (_, contents, _) = server.generation(&fixture, || {}, |_| {}, false);
+        let mut dlls = contents.paths(&fixture);
         dlls.retain(|dll| dll.starts_with(&fixture.folder));
         assert_eq!(dlls.len(), cell.kind.reads(), "precondition; {by_name}");
         let entry = server.state.assembly_envs.values().next().unwrap();
@@ -1321,7 +2040,8 @@ fn a_dll_spelt_through_dotdot_is_confirmed_by_its_contents() {
             }
             let (_, served, _) = server.generation(&fixture, || {}, |_| {}, false);
             assert_eq!(served, twin(&fixture), "{by_name}");
-            assert!(dlls.iter().all(|dll| !served.0.contains(dll)));
+            let held = served.paths(&fixture);
+            assert!(dlls.iter().all(|dll| !held.contains(dll)));
         }
     }
 }
@@ -1378,12 +2098,14 @@ fn a_dll_is_confirmed_by_its_contents_where_its_versions_marker_is_out_of_reach(
         project: "App",
         live: folder.clone(),
         sides: [real.clone(), real.clone()],
+        unwritten: Vec::new(),
     };
     fixture.lay_project(Kind::Packages, &template());
     std::thread::sleep(crate::vfs::RACY_WINDOW + std::time::Duration::from_millis(200));
 
     let mut server = Server::new(&fixture);
-    let (_, (kept, _), _) = server.generation(&fixture, || {}, |_| {}, false);
+    let (_, contents, _) = server.generation(&fixture, || {}, |_| {}, false);
+    let kept = contents.paths(&fixture);
     assert!(dlls.iter().all(|dll| kept.contains(dll)), "precondition");
     let entry = server.state.assembly_envs.values().next().unwrap();
     for dll in &dlls {
@@ -1405,7 +2127,8 @@ fn a_dll_is_confirmed_by_its_contents_where_its_versions_marker_is_out_of_reach(
     assert!(dlls.iter().all(|dll| tag_at(dll).is_none()), "precondition");
     let (_, served, _) = server.generation(&fixture, || {}, |_| {}, false);
     assert_eq!(served, twin(&fixture));
-    assert!(dlls.iter().all(|dll| !served.0.contains(dll)));
+    let held = served.paths(&fixture);
+    assert!(dlls.iter().all(|dll| !held.contains(dll)));
 }
 
 /// What a version's directory gives way to between generations.
@@ -1430,6 +2153,7 @@ fn an_env_does_not_outlive_a_version_directory_taken_away() {
                         kind,
                         op,
                         b_committed: true,
+                        means: Means::Links,
                         swaps: swaps.clone(),
                     };
                     rows.push((cell, gone));
@@ -1456,12 +2180,8 @@ fn an_env_does_not_outlive_a_version_directory_taken_away() {
                 std::fs::rename(&aside, &fixture.live).unwrap();
             }
         });
-        assert_eq!(
-            outcome.reached,
-            cell.kind.points(cell.op),
-            "{cell} {gone:?}"
-        );
-        assert_eq!(outcome.later, [Verdict::Right; 2], "{cell} {gone:?}");
+        assert_eq!(outcome.reached, cell.points(), "{cell} {gone:?}");
+        outcome.assert_right(&format!("{cell} {gone:?}"));
     });
 }
 
@@ -1533,6 +2253,7 @@ fn on_each_churn(churns: &[Churn], assert: impl Fn(&Outcome, &Outcome, Point, &s
                     kind: Kind::Packages,
                     op,
                     b_committed: true,
+                    means: Means::Links,
                     swaps: vec![point],
                 };
                 rows.push((cell, churn, point));
@@ -1549,8 +2270,8 @@ fn on_each_churn(churns: &[Churn], assert: impl Fn(&Outcome, &Outcome, Point, &s
             churn.make(fixture);
         });
         let context = format!("{churn:?} at {point}, {}", cell.op);
-        assert_eq!(outcome.reached, cell.kind.points(cell.op), "{context}");
-        assert_eq!(outcome.later, [Verdict::Right; 2], "{context}");
+        assert_eq!(outcome.reached, cell.points(), "{context}");
+        outcome.assert_right(&context);
         assert(&outcome, &undisturbed, *point, &context);
     });
 }
