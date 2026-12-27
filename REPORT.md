@@ -2,6 +2,15 @@
 
 27 December 2026. Work in progress: numbers may still move. Spike: `claude/name-environment-spike` at `907d14ebd`, on `origin/main` 73ae41f0. This version answers question 1 and half of question 2, on the six projects of the whole-project gate. The cost, borzoi's own F# projects and the runs over compiled libraries are still to do.
 
+
+**Update, 21:00 UTC.** The full report is being written. What has changed since the first version:
+
+- **"0 wrong in the six projects" said less than it seemed.** Somebody who hadn't seen my reasoning found 21 kinds of wrong answer in programs of their own. Each was a rule of F# that I hadn't copied, or a gap in our reader that I hadn't marked. All 21 are copied or marked now. A second search is under way.
+- **borzoi's own F# projects** (26,825 uses): the replay is wrong on 0 and loses 0.28% of today's right answers. **`main` is wrong on 9**: `FSharpValue.GetUnionFields` and its like, where F# lets extension methods in scope join a type's own overloads.
+- **With the reader as it is, the replay fails the 0.5% line badly** (it loses 5,946 of `main`'s 24,719 right answers in the six). It holds only with six facts more from each library's signature data, which the spike reads in a function of its own.
+- **Cost:** a cold replay takes about half of the instructions of today's walk.
+- **`[<AutoOpen>]`:** `main` gives a wrong answer for it. See `autoopen/`.
+
 ## So far
 
 F# records 39,067 comparable uses in the six projects.
