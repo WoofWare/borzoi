@@ -54,8 +54,10 @@ impl<'a> Gen<'a> {
             scope.mark_incomplete(Incomplete::RigidTypeVariable);
         }
         self.out.discard_since(scope.emissions);
-        self.binders.withhold(f_def);
-        self.binders.withhold(scope.binding_params.iter().copied());
+        let why = Incomplete::RigidTypeVariable;
+        self.binders.withhold(f_def, why);
+        self.binders
+            .withhold(scope.binding_params.iter().copied(), why);
     }
 
     /// Finalise a function binding after its constraints are solved (Stage

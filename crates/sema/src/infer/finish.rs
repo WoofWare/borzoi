@@ -124,7 +124,7 @@ impl<'a> Gen<'a> {
         for (def, var) in binders.vars() {
             // A **parameter** is published below, from its annotation or
             // where its function's type is.
-            if binders.is_param(def) || binders.is_withheld(def) {
+            if binders.is_param(def) || binders.withheld(def).is_some() {
                 continue;
             }
             // A local binder is published only if no emission barrier discarded
@@ -162,7 +162,7 @@ impl<'a> Gen<'a> {
         // where hover would name it as its function does.
         let mut annotated_params = HashSet::default();
         for def in binders.params() {
-            if binders.is_withheld(def) {
+            if binders.withheld(def).is_some() {
                 continue;
             }
             if let Some(ann) = binders.param_annotation(def) {

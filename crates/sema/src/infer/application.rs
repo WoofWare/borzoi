@@ -90,7 +90,10 @@ impl<'a> Gen<'a> {
         // `TcUnionCaseOrExnCaseOrActivePatternResultItemThen`): when it fails,
         // the fields are never checked. A parenthesized case is an expression
         // applied as any other is.
-        let case = matches!(&head, SpineHead::Callee(c) if args.len() == 1 && self.names_case(c));
+        let case = match &head {
+            SpineHead::Callee(c) if args.len() == 1 => self.case_name(c),
+            _ => None,
+        };
         // What the head records — a lambda's node and its body's — FCS keeps
         // only where the head is applicable to every argument: it rejects an
         // application of a non-function whole, keeping nothing inside it. So
@@ -112,15 +115,15 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// Whether the callee `e` is a bare union case, by name or by qualified
-    /// path.
-    fn names_case(&self, e: &Expr) -> bool {
+    /// The range that names a union case in `e`, a bare case by name or by
+    /// qualified path.
+    pub(super) fn case_name(&self, e: &Expr) -> Option<TextRange> {
         let at = match e {
             Expr::Ident(ident) => ident.ident().map(|t| t.fcs_range()),
             Expr::LongIdent(li) => self.module_value_path(li),
             _ => None,
         };
-        at.is_some_and(|at| self.is_case_at(at))
+        at.filter(|&at| self.is_case_at(at))
     }
 
     /// Whether the application `inner`, in the function position of another,
@@ -149,8 +152,9 @@ impl<'a> Gen<'a> {
 
     /// Apply a synthesized function `tf` to `args` in FCS's order: split its
     /// type over every argument, relate the result to `expected`, then check
-    /// each argument against its domain — unless `tf` is a union `case`
-    /// whose result failed that relation, whose fields FCS then never checks.
+    /// each argument against its domain — unless `tf` is a union case, named
+    /// at `case`, whose result failed that relation: FCS then never checks its
+    /// fields.
     /// Returns the result variable, the proof that `expected` was related to
     /// it, and whether `tf` is shown to split over every argument: each split
     /// unified, where FCS's `UnifyFunctionType` succeeds too.
@@ -160,7 +164,7 @@ impl<'a> Gen<'a> {
         tf: TyVid,
         args: &[Expr],
         expected: Expected,
-        case: bool,
+        case: Option<TextRange>,
     ) -> (TyVid, Discharged, bool) {
         let tys = self.solver.tys;
         let mut f = tf;
@@ -193,12 +197,17 @@ impl<'a> Gen<'a> {
             f = r;
         }
         let (decision, discharged) = self.relate(scope, f, expected);
-        if decision == Some(Decision::Failed) && case {
+        if decision == Some(Decision::Failed) && case.is_some() {
             return (f, discharged, shaped);
         }
-        for (arg, d) in args.iter().zip(domains) {
-            let _ = self.infer_arg(scope, arg, d);
-        }
+        let inside = case.map_or(Inside::Checked, |at| {
+            self.inside_case(at, expected, decision)
+        });
+        self.walk_inside(scope, inside, |cx, scope| {
+            for (arg, d) in args.iter().zip(domains) {
+                let _ = cx.infer_arg(scope, arg, d);
+            }
+        });
         (f, discharged, shaped)
     }
 
@@ -206,7 +215,8 @@ impl<'a> Gen<'a> {
     /// ([`Expected::Known`]): the relation is taken where FCS takes it inside
     /// the argument ([`Self::infer_expr`]).
     pub(super) fn infer_arg(&mut self, scope: &mut Scope, arg: &Expr, d: TyVid) -> Option<TyVid> {
-        self.infer_expr(scope, arg, Expected::Known(d)).var()
+        self.infer_expr(scope, arg, Expected::Known(d, KnownAt::Argument))
+            .var()
     }
 
     /// The type variable of an infix operator's value, as [`Self::infer_callee`]

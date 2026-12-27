@@ -39,6 +39,7 @@ impl<'a> Gen<'a> {
         scope.poison.push(v);
         if !tys.is_named(self.facts.env.names(), ty, &OBJECT_PATH) {
             scope.bounded_flex.push(v);
+            self.solver.table.mark_var(v, VarMark::Bounded);
         }
         tys.var(v)
     }
@@ -56,13 +57,13 @@ impl<'a> Gen<'a> {
     /// Whether a use of the in-file binder `def` is left untyped, marking the
     /// binding incomplete for why: F# may reject the use for the binder's
     /// attributes ([`FileFacts::use_may_be_rejected`]), or the binder is a function
-    /// withheld for a rigid variable its body fixed ([`BinderEnv::is_withheld`]).
+    /// F# may have rejected whole ([`BinderEnv::withheld`]).
     pub(super) fn declines_use(&mut self, scope: &mut Scope, def: DefId) -> bool {
         if self.facts.use_may_be_rejected(def) {
             scope.mark_incomplete(Incomplete::RejectedUse);
             true
-        } else if self.binders.is_withheld(def) {
-            scope.mark_incomplete(Incomplete::RigidTypeVariable);
+        } else if let Some(why) = self.binders.withheld(def) {
+            scope.mark_incomplete(why);
             true
         } else {
             false

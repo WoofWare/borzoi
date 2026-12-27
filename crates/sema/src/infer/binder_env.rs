@@ -1,7 +1,7 @@
 //! [`BinderEnv`], in a module of its own so that its fields are reached only
 //! through its methods.
 
-use super::ModuleBinder;
+use super::{Incomplete, ModuleBinder};
 use crate::def::DefId;
 use crate::hash::{HashMap, HashSet};
 use crate::ty::{Ty, TyVid};
@@ -43,10 +43,12 @@ pub(super) struct BinderEnv {
     /// Each annotated parameter's annotation: what FCS knows of the parameter
     /// at every use in its body.
     param_annotations: HashMap<DefId, Ty>,
-    /// Functions withheld for a rigid variable the body fixed
-    /// ([`super::Incomplete::RigidTypeVariable`]): never published, and a use of one
-    /// is not typed.
-    withheld_defs: HashSet<DefId>,
+    /// Functions FCS may have rejected whole, each with why: for a rigid
+    /// variable the body fixed ([`Incomplete::RigidTypeVariable`]), or a
+    /// parameter's pattern ([`Incomplete::UndecidedPattern`]). One is
+    /// never published, nor is a parameter of one, and a use of one is not
+    /// typed.
+    withheld_defs: HashMap<DefId, Incomplete>,
     /// Every binder a module-level `let` binds ([`super::Gen::own_binders`]): the
     /// binders [`super::Gen::finish`] decides a [`super::ModuleValue`] for.
     module_binders: HashMap<DefId, ModuleBinder>,
@@ -63,7 +65,7 @@ impl BinderEnv {
             param_owner: HashMap::default(),
             param_defs: HashSet::default(),
             param_annotations: HashMap::default(),
-            withheld_defs: HashSet::default(),
+            withheld_defs: HashMap::default(),
             module_binders: HashMap::default(),
             walked_binders: HashSet::default(),
         }
@@ -134,14 +136,15 @@ impl BinderEnv {
         self.param_annotations.get(&def).copied()
     }
 
-    /// Withhold every binder of `defs`.
-    pub(super) fn withhold(&mut self, defs: impl IntoIterator<Item = DefId>) {
-        self.withheld_defs.extend(defs);
+    /// Withhold every binder of `defs`, for `why`.
+    pub(super) fn withhold(&mut self, defs: impl IntoIterator<Item = DefId>, why: Incomplete) {
+        self.withheld_defs
+            .extend(defs.into_iter().map(|def| (def, why)));
     }
 
-    /// Whether `def` is withheld.
-    pub(super) fn is_withheld(&self, def: DefId) -> bool {
-        self.withheld_defs.contains(&def)
+    /// Why `def` is withheld, if it is.
+    pub(super) fn withheld(&self, def: DefId) -> Option<Incomplete> {
+        self.withheld_defs.get(&def).copied()
     }
 
     /// Record that `def` is bound by a module-level `let`, as `binder`.

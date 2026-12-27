@@ -63,7 +63,14 @@ impl<'a> Gen<'a> {
             // the result and the other operand, which inference does not
             // model: an unknown one.
             let operand_expected = match builtin {
-                Builtin::Convert { .. } => Expected::Known(self.solver.table.fresh()),
+                Builtin::Convert { .. } => {
+                    let operand = self.solver.table.fresh();
+                    // In FCS it carries the conversion's member constraint,
+                    // which rejects a type without the member where the
+                    // operand meets it.
+                    self.solver.table.mark_var(operand, VarMark::Constrained);
+                    Expected::Known(operand, KnownAt::Argument)
+                }
                 _ => Expected::Unknown,
             };
             match self.infer_expr(scope, operand, operand_expected).var() {

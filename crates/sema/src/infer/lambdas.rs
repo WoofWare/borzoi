@@ -130,10 +130,11 @@ impl<'a> Gen<'a> {
         why: Incomplete,
     ) -> Inferred {
         let d = self.decline_expected(scope, why);
-        let body_expected = if expected.is_synth() {
-            Expected::Synth
-        } else {
-            Expected::Unknown
+        let body_expected = match expected {
+            Expected::Synth => Expected::Synth,
+            Expected::Fresh(_) => Expected::Fresh(self.solver.table.fresh()),
+            // Even a known function type's: [`KnownAt`].
+            Expected::Known(..) | Expected::Equal(_) | Expected::Unknown => Expected::Unknown,
         };
         let body_mark = self.out.mark();
         let _ = self.infer_expr(scope, body, body_expected).var();
