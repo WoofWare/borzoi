@@ -1,6 +1,6 @@
 # Report: `claude/broken-record-fields`, a record field cut short at its own `}` takes nothing past it
 
-Branch `claude/broken-record-fields`: one commit, **`acd12dd`**, on `main` at `1880a1e` (see rounds 2 to 4; it was `0b7cca5` on `9f8a24a`), on
+Branch `claude/broken-record-fields`: one commit, **`76a3220`**, on `main` at `1880a1e` (see rounds 2 to 5; it was `0b7cca5` on `9f8a24a`), on
 `origin/main` at `9f8a24a`. A new change, asked for by the coordinator
 after 1055's first review, to go under 1055.
 
@@ -532,3 +532,107 @@ Commands for this round:
 - `cargo test -p borzoi-cst --test all -- parser_diff_ all_case_groups`:
   3,272 passed, 3 ignored.
 - Both mutations, as above.
+
+## Round 5: the review of `a15fb66` (a real parser defect)
+
+The finding was real. In `let x = { A = { a =⏎              }; B = 1 }`
+the lex filter gives the inner field's `=` an empty block at the `}` (a
+`BlockBegin` and a `BlockEnd`), and the stop at the raw `}` returned with
+both unread. Our tree then had the inner record run to the end of the
+binding: `B` lost, five errors. `main` keeps both fields and reports one
+error.
+
+### The fix, and the first version of it, which was wrong
+
+**First version:** at both stops (after a name, after an `=`), read *every*
+virtual token at or before the `}`, on the argument that nothing outside
+the record could be there. **The new grid dimensions disproved that.**
+With the `}` on the next line, left of the record's column, the lex filter
+also ends the blocks around the record at that `}`. Reading their
+`BlockEnd`s broke the binding: `let x = { M.a =⏎      }⏎let z = 2` lost
+`let z`, which `main` keeps. 1,925 cells were worse than `main`.
+
+**The fix as committed** (`eat_virtuals_before_closer`) reads a
+`BlockBegin` at or before the `}`, and only the `BlockEnd`s that close
+blocks it read there. That is exactly the empty block the field opened.
+Any other virtual token is left for its owner. It reads them with
+`eat_zero_width_virtual`, as zero-width `ERROR`s that leave the raw stream
+(and the `}`) where they are. An earlier attempt with `bump_into` drained
+the swallowed `}` too ("unsupported token RBrace rewritten by LexFilter").
+
+On the review's case: 1 error, both fields kept. The stop after a *name*
+(`{ A = { a = 1⏎ c⏎ }; B = 1 }`) and a lone separator (`{ A = { a = 1;⏎ }; B = 1 }`)
+were checked by hand: both keep `B`, with 1 and 0 errors.
+
+### The grid
+
+**New dimensions**, as asked:
+- `CLOSERS`: the `}` on the last field's line, or on the next line at the
+  record's column, two left of it, or two right of it.
+- Values with each field on its own line (`@`), the last whole, cut after
+  `=`, or with no `=`.
+- `OUTERS`: the record alone, or as the first field's value of
+  `{ A = …; B = 1 }`.
+
+**Fields kept are compared** as well as declarations. `fields_lost` takes
+each FCS `SynExprRecordField`'s name start and checks that one of our
+`RECORD_FIELD`s starts its name there. A field FCS keeps and we don't is
+pinned as `loses field@<offset>`, and held to the base like a declaration.
+This is the invariant's check: the record's other fields, and those of the
+record around it, are all kept, unless `main` loses them too.
+
+**The base** was regenerated over the parser this sits on (`HEAD~1`,
+`1880a1e`).
+
+**Results:**
+- No cell differs from FCS.
+- No field is lost that `main` keeps.
+- 2,988 declarations `main` loses are kept.
+- 1,800 more #1493-shaped losses appeared in the new cells. Every one is
+  the shape `issue_1493_loss` writes (checked by script), and they are
+  added to the pinned file, now 1,992 lines.
+- The reach check holds on every cell.
+
+**Mutation:** with the block-reading taken out at both stops (`a15fb66`'s
+parser), the grid fails. With the stale check on, it fails as stale first,
+since some pinned lines stop diverging. With the stale check disabled for
+that one run, 2,688 cells lose a field `main` keeps, among them
+`{ A = seq { M.a =⏎ … }; B = 1 }`'s `B`.
+
+### The search again
+
+The search now breaks the line before a random `}` (indent 0 to 16) in half
+of all edits, and records the fields FCS keeps that we lose. Seed 1055,
+20,000 cases, `main` (`1880a1e`) against this branch:
+
+| class | cases |
+|---|---|
+| FCS accepts | 3,102 |
+| valid code newly rejected | 0 |
+| broken code newly accepted | 0 |
+| another tree in accepted code | 0 |
+| a field newly lost | 0 |
+| a declaration newly lost | **1** (#1493's class) |
+| a declaration or field newly kept | 137 |
+| our tree changed on broken input | 307 |
+
+The one loss: `module M⏎let a = 1⏎let x = { a = b; c =⏎             }⏎    let z = 2⏎⏎ let y = 3`.
+The branch keeps `z`, which `main` loses, and loses `y` at column 1, which
+`main` loses after a whole record too.
+
+### Commands (round 5)
+
+| command | result |
+|---|---|
+| example binary on the review's case and three neighbours | as above |
+| `tools/cst-grid-base.sh HEAD~1` | wrote the base |
+| the grid: first fix | 1,925 worse than `main` (offside `}`) |
+| the grid: second fix | 1,800 worse, all #1493-shaped; pinned; then ok |
+| the mutation | as above |
+| the search, both parsers | as above |
+| `cargo fmt --check`; workspace clippy; `cargo clippy -p borzoi-cst --lib`; `cargo doc` (both feature sets) | clean |
+| `cargo test -p borzoi-cst -p borzoi-print -p borzoi-sema` | cst lib 1369, all 4217 (73 ignored); print 55 + 5; sema lib 370, all 1925 (40 ignored) |
+| `bash tools/ci/corpus-sweeps.sh cst sema` | all 22 steps ok |
+
+**For the reviewer:** the grid's manifest and base are now about 19,000
+lines each, from the new dimensions.
