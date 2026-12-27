@@ -16,6 +16,7 @@ public class StartLogger : ILogger
     public void Initialize(IEventSource source)
     {
         output = new StreamWriter(Parameters ?? throw new ArgumentException("a file to write"));
+        Commands(source);
         source.ProjectStarted += (_, p) =>
         {
             var globals = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -33,4 +34,18 @@ public class StartLogger : ILogger
     }
 
     public void Shutdown() => output?.Flush();
+
+    private void Commands(IEventSource source)
+    {
+        source.MessageRaised += (_, m) =>
+        {
+            if (m is TaskCommandLineEventArgs c)
+                output!.WriteLine(JsonSerializer.Serialize(new
+                {
+                    task = c.TaskName,
+                    project = c.ProjectFile,
+                    commandLine = c.CommandLine,
+                }));
+        };
+    }
 }

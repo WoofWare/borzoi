@@ -39,7 +39,9 @@ def starts(path):
     if not os.path.exists(path):
         return None
     with open(path) as f:
-        return [json.loads(l) for l in f if l.strip()]
+        # Only project starts: the logger also records each compiler's
+        # command line (`task`), which has no parent.
+        return [e for e in (json.loads(l) for l in f if l.strip()) if "task" not in e]
 
 
 def pairs(events, entry):

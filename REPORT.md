@@ -1,3 +1,44 @@
+# #2279: the plan, version 3
+
+The plan is on `claude/csharp-references-plan-2279`, now `01b26ef` (one commit on `origin/main` `350c866`; version 2 was `adb7d61`). Step 1 is written: `claude/csharp-compiler-arguments-2279`, reported on `claude/cloud-report/2279-args`.
+
+## Your seven corrections
+
+1. **The claim says plain `dotnet build`.** Measured why it matters: a `Directory.Build.props` that adds `DEBUG_ONLY` under `'$(Configuration)' == 'Debug'` gives it under `-p:Configuration=Debug` and not in a plain build, though both end with `Configuration` = `Debug`. Step 1's test asserts the plain build's answer.
+2. **`BuildDependsOn` / `CoreBuildDependsOn` (plan section 2).** Measured, with an App whose `Directory.Build.targets` puts a steering target first in `BuildDependsOn`:
+   - the query: Lib with `{}`; the real build: `Configuration=Release`; `compare3.py` says `differ`;
+   - `-t:Build` with the query's properties: `Configuration=Release`, then MSB3030 and exit 1. It doesn't stop after the compiler step: `CoreBuild` goes on to `PrepareForRun` (copies into `bin`, where it failed) and `IncrementalClean` (deletes outputs). So the query can't be `Build`;
+   - so the plan declines where a document outside the SDK writes either list (matched by text). The SDK writes them only in the common targets and `Microsoft.NET.Sdk.targets` (SDK 8 and 10; the F# targets don't). It adds `_CheckForBuildWithNoBuild` before, which the query now runs too, and two file generators after. No package of the devshell's 69 names either list.
+3. **Stale restore, per member (section 3).** Measured: App → M → L restored; M then restored alone with an extra reference, and the reference removed. App's record still equals App's spec; M's own record differs from M's; M's assets still name the removed project, and its `project.nuget.cache` still says `success: true`. So the rule is both checks, for every project the query starts.
+4. **Leaking properties by text (section 7).** Matched case-insensitively over each imported document's whole text and over `ProjectReference` metadata, for `BuildProjectReferences`, `DisablePackageAssetsCache`, `SkipCompilerExecution`, `ProvideCommandLineArgs` and `NonExistentFile`; `foreign_definitions` is named as unusable for it. The rule's test is listed in step 3's rows: reads by `$(…)`, in a condition, in a package, in an import, `AdditionalProperties="BuildProjectReferences=false"`, and a control.
+5. **The pre-build command (section 8).** A query runs only when its answer is missing or stale; a failure is an answer with the same freshness, so it isn't retried until a file it named changes; one query at a time per entry; at most a fixed number per entry per hour, then unread with the reason.
+6. **The comparison's blind spots (section 1)**, each a row in step 3: resolved items; a reference listed twice (pairs are sets); a real `BuildProjectReferences=false`; a stale restore, checked before any restore (the script's restore repairs it); a reference from an imported file. That last one is fixed in `compare3.py`, which asks MSBuild's evaluation (`-getItem:ProjectReference`, per framework) whether there is a reference: the row **agrees**.
+7. **The 18 errors (section 2's table).** Now 81 entries: **71 agree, 6 declines, 4 with no reference, no differences, no errors**.
+   - The 6 are query failures (MSB4057): declines.
+   - The 4 are references whose condition is false in the build; `compare3.py` gives them a `no reference` verdict.
+   - The 8 grid cells failed in the real build for two reasons, both the SDK's: **NETSDK1140**, browser platform versions 2.0 and 3.0, where the SDK accepts only 1.0 (now 1.0); and **NETSDK1005**, every failing producer had several frameworks with one spelt `NET8.0`, which the referring build asks for as `net8.0`, and the assets lookup is case-sensitive (those 13 producers are left out; `NET8.0` alone stays). Reshaped (`probe/grid2.py`), **all 12 entries agree**: 37–54 producers each in the full rows, 34–48 of them started with globals of their own, browser, versioned browser, `net8.0-browser` and alias consumers among them.
+
+## Faults in my own scripts found on the way
+
+- `compare2.py` crashed on the compiler command-line records the logger now writes (they have no `parent`), giving blank lines; both scripts now skip them. The first reshaped-grid run was all blank because of it, and was discarded (`grid2-crashed` isn't kept).
+- `compare3.py`'s first evaluation read went through the helper that keeps only the last 2000 characters of output, so the JSON of an entry with 50 references didn't parse; it reads the evaluation untruncated now.
+- The shown-to-fail rows were rerun through `compare3.py` (`results/shown-to-fail3.txt`): plain agrees, the steering target differs under version 1's query and agrees under this one, the `BuildDependsOn` case differs, a broken App and a missing logger are errors.
+
+## Still open
+
+- The corpus census (package and own-file targets, now also `BuildDependsOn` writers) needs repositories outside this session's scope: `probe/targets_census.py`.
+- Whether the dgspec comparison alone catches a failed restore: not measured; the plan requires the success flag as well.
+- That a target hooked `BeforeTargets="CoreBuild"` runs after the compiler step is MSBuild's documented order, not measured; step 3 has the row.
+
+## Also in this branch
+
+- `probe/compare3.py` (the comparison now), `probe/grid2.py` (the reshaped grid); `compare2.py` kept, with the record fix.
+- `results/grid-reshaped.jsonl`, `results/compare3-rows.jsonl` (the no-reference and imported rows), `results/shown-to-fail3.txt`.
+
+---
+
+Version 2's report follows.
+
 # #2279: the plan, version 2
 
 - **Branch:** `claude/csharp-references-plan-2279`, one commit, `adb7d61`, on `fb13839`. It changes `docs/csharp-references-from-msbuild-plan.md` only.

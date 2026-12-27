@@ -1,0 +1,6 @@
+plain agree [] [['steer/Lib/Lib.csproj', {}]] [['steer/Lib/Lib.csproj', {}]]
+steer-v1-query differ [] [['steer/Lib/Lib.csproj', {}]] [['steer/Lib/Lib.csproj', {'Configuration': 'Release'}]]
+steer-build-order agree [] [['steer/Lib/Lib.csproj', {'Configuration': 'Release'}]] [['steer/Lib/Lib.csproj', {'Configuration': 'Release'}]]
+broken error ['build failed: Time Elapsed 00:00:03.04'] [['steer/Lib/Lib.csproj', {}]] [['steer/Lib/Lib.csproj', {}]]
+no-logger error ['query failed: Switch: StartLogger,/tmp/claude-0/s/966078398600/scratchpad/probe/../logger/out/logger', 'build failed: Switch: StartLogger,/tmp/claude-0/s/966078398600/scratchpad/probe/../logger/out/logger', "the query's logger wrote nothing", "the build's logger wrote nothing"] None None
+build-depends-on differ None [['dependson/Lib/Lib.csproj', {}]] [['dependson/Lib/Lib.csproj', {'Configuration': 'Release'}]]
