@@ -131,6 +131,7 @@ use crate::{
 };
 
 pub mod hover_type;
+pub mod whole_lists;
 
 pub use hover_type::{
     HoverType, HoverTypeCensus, SymbolClass, TypeVerdict, ValueLabel, Withheld, parse_canonical,
@@ -401,6 +402,8 @@ pub struct HandlerReport {
     /// Per probed source, how many of its gradable oracle records each copy
     /// asks everything of by a rule that reads only the oracle and the text.
     pub selected: BTreeMap<PathBuf, Selected>,
+    /// What came of each symbol's whole list ([`whole_lists`]).
+    pub whole_lists: whole_lists::WholeLists,
 }
 
 /// How many of one source's gradable oracle records each copy asks
@@ -2077,6 +2080,8 @@ mod tests {
             end: 5,
             is_from_definition: false,
             is_compiler_generated: false,
+            signature: UseDecl::Unlocated,
+            implementation: UseDecl::Unlocated,
             decl: UseDecl::Unlocated,
             symbol_kind: None,
             assembly: None,
@@ -2115,6 +2120,8 @@ mod tests {
             end: text.len(),
             is_from_definition: false,
             is_compiler_generated: false,
+            signature: UseDecl::Unlocated,
+            implementation: UseDecl::Unlocated,
             decl: UseDecl::Unlocated,
             symbol_kind: Some(kind.to_string()),
             assembly: Some("System.Runtime".to_string()),

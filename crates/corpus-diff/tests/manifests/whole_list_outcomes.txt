@@ -1,0 +1,167 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-corpus-diff --test project_resolution every_symbol_has_one_pinned_outcome -- --ignored
+fixtures/siblings/Alpha.fsproj A1.fs:1:8-9 "A" references whole list	not compared: its place holds records of module
+fixtures/siblings/Alpha.fsproj A1.fs:2:5-6 "x" references whole list	same
+fixtures/siblings/Alpha.fsproj B.fs:1:8-9 "B" references whole list	not compared: its place holds records of module
+fixtures/siblings/Alpha.fsproj B.fs:2:5-6 "y" references whole list	same
+fixtures/siblings/Zeta.fsproj A2.fs:1:8-9 "A" references whole list	not compared: its place holds records of module
+fixtures/siblings/Zeta.fsproj A2.fs:2:5-6 "x" references whole list	same
+fixtures/siblings/Zeta.fsproj B.fs:1:8-9 "B" references whole list	not compared: its place holds records of module
+fixtures/siblings/Zeta.fsproj B.fs:2:5-6 "y" references whole list	not compared: no declaration in a source the server answers as this project's
+kinds/Kinds.fsproj Kinds.fs:10:7-10 "One" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:11:7-10 "Two" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:12:11-18 "Problem" references whole list	differs
+kinds/Kinds.fsproj Kinds.fs:12:11-18 "Problem" references whole list missing kinds/Kinds.fsproj Kinds.fs:71:37-44	-
+kinds/Kinds.fsproj Kinds.fs:13:12-16 "seed" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:13:6-11 "Class" references whole list	not compared: its place holds records of constructor, type
+kinds/Kinds.fsproj Kinds.fs:14:9-15 "hidden" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:15:5-8 "``.ctor``" references whole list	not compared: its place holds records of constructor
+kinds/Kinds.fsproj Kinds.fs:16:16-20 "Auto" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:17:12-13 "_" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:17:14-20 "Method" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:17:21-22 "x" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:18:12-13 "_" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:18:14-22 "Property" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:19:19-25 "Static" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:1:8-13 "Kinds" references whole list	not compared: its place holds records of module
+kinds/Kinds.fsproj Kinds.fs:20:14-21 "Virtual" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:21:13-14 "_" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:21:15-22 "Virtual" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:23:16-17 "_" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:23:18-25 "Dispose" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:24:6-15 "Interface" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:25:14-16 "Do" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:27:6-11 "Point" references whole list	not compared: its place holds records of constructor, type
+kinds/Kinds.fsproj Kinds.fs:28:9-10 "X" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:29:17-39 "Invoke" references whole list	not compared: no character of its name to ask at
+kinds/Kinds.fsproj Kinds.fs:29:6-14 "Delegate" references whole list	differs
+kinds/Kinds.fsproj Kinds.fs:29:6-14 "Delegate" references whole list missing kinds/Kinds.fsproj Kinds.fs:67:13-21	-
+kinds/Kinds.fsproj Kinds.fs:31:12-13 "s" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:31:14-19 "Shout" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:32:11-12 "i" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:32:5-9 "doIt" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:33:5-10 "value" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:34:13-21 "variable" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:35:11-12 "p" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:35:5-9 "func" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:36:13-15 "G" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:36:18-19 "g" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:36:5-12 "generic" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:37:12-15 "Odd" references whole list	not compared: its place holds records of activepatterncase
+kinds/Kinds.fsproj Kinds.fs:37:18-19 "n" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:37:6-16 "(|Even|Odd|)" references whole list	not compared: its place holds records of activepatterncase, member
+kinds/Kinds.fsproj Kinds.fs:37:7-11 "Even" references whole list	not compared: its place holds records of activepatterncase
+kinds/Kinds.fsproj Kinds.fs:38:17-18 "n" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:38:6-15 "(|Small|_|)" references whole list	not compared: its place holds records of activepatterncase, member
+kinds/Kinds.fsproj Kinds.fs:38:7-12 "Small" references whole list	not compared: its place holds records of activepatterncase
+kinds/Kinds.fsproj Kinds.fs:39:11-12 "a" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:39:13-14 "b" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:39:6-9 "(+++)" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:3:6-7 "m" references whole list	differs
+kinds/Kinds.fsproj Kinds.fs:3:6-7 "m" references whole list missing kinds/Kinds.fsproj Kinds.fs:53:41-42	-
+kinds/Kinds.fsproj Kinds.fs:40:11-12 "a" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:40:13-14 "b" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:40:6-9 "(|>>)" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:41:5-12 "``a|b``" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:42:6-12 "Holder" references whole list	not compared: its place holds records of constructor, type
+kinds/Kinds.fsproj Kinds.fs:43:12-13 "_" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:43:14-16 "Do" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:43:17-18 "a" references whole list	not compared: its place holds records of member, none
+kinds/Kinds.fsproj Kinds.fs:45:17-23 "Single" references whole list	differs
+kinds/Kinds.fsproj Kinds.fs:45:17-23 "Single" references whole list missing kinds/Kinds.fsproj Kinds.fs:72:60-73	-
+kinds/Kinds.fsproj Kinds.fs:45:6-12 "Single" references whole list	differs
+kinds/Kinds.fsproj Kinds.fs:45:6-12 "Single" references whole list missing kinds/Kinds.fsproj Kinds.fs:72:60-66	-
+kinds/Kinds.fsproj Kinds.fs:46:14-27 "_arg1" references whole list	not compared: its place holds records of compiler-generated
+kinds/Kinds.fsproj Kinds.fs:46:5-13 "ofSingle" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:48:5-8 "Lit" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:49:8-14 "Nested" references whole list	not compared: its place holds records of module
+kinds/Kinds.fsproj Kinds.fs:4:6-12 "Abbrev" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:50:9-14 "inner" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:51:5-9 "uses" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:52:9-14 "local" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:53:9-10 "r" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:54:9-10 "a" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:55:9-10 "u" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:58:13-20 "payload" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:5:13-15 "T" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:5:21-26 "Field" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:5:6-12 "Record" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:63:13-14 "s" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:65:9-10 "c" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:67:26-27 "i" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:67:9-10 "d" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:68:53-54 "x" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:69:9-10 "w" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:6:6-11 "Union" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:71:48-49 "e" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:73:12-16 "zero" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:73:18-20 "Z" references whole list	differs
+kinds/Kinds.fsproj Kinds.fs:73:18-20 "Z" references whole list missing kinds/Kinds.fsproj Kinds.fs:73:26-28	-
+kinds/Kinds.fsproj Kinds.fs:73:18-20 "Z" references whole list missing kinds/Kinds.fsproj Kinds.fs:73:51-53	-
+kinds/Kinds.fsproj Kinds.fs:73:18-20 "Z" references whole list missing kinds/Kinds.fsproj Kinds.fs:73:87-89	-
+kinds/Kinds.fsproj Kinds.fs:73:45-49 "Zero" references whole list	not compared: its place holds records of none
+kinds/Kinds.fsproj Kinds.fs:73:81-85 "Zero" references whole list	not compared: its place holds records of none
+kinds/Kinds.fsproj Kinds.fs:7:7-12 "Case1" references whole list	not compared: its place holds records of member, unioncase
+kinds/Kinds.fsproj Kinds.fs:8:16-23 "payload" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Kinds.fs:8:7-12 "Case2" references whole list	same
+kinds/Kinds.fsproj Kinds.fs:9:6-10 "Enum" references whole list	same
+kinds/Kinds.fsproj Space.fs:1:11-16 "Space" references whole list	not compared: its place holds records of namespace
+kinds/Kinds.fsproj Space.fs:1:17-21 "Name" references whole list	not compared: its place holds records of namespace
+kinds/Kinds.fsproj Space.fs:2:18-19 "V" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Space.fs:2:6-13 "InSpace" references whole list	differs
+kinds/Kinds.fsproj Space.fs:2:6-13 "InSpace" references whole list missing kinds/Kinds.fsproj Space2.fs:2:25-32	-
+kinds/Kinds.fsproj Space2.fs:2:22-23 "W" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+kinds/Kinds.fsproj Space2.fs:2:6-17 "AlsoInSpace" references whole list	same
+linked/Linked.fsproj Use.fs:10:5-6 "v" references whole list	same
+linked/Linked.fsproj Use.fs:13:7-14 "payload" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+linked/Linked.fsproj Use.fs:1:8-11 "Use" references whole list	not compared: its place holds records of module
+linked/Linked.fsproj Use.fs:3:5-6 "b" references whole list	same
+linked/Linked.fsproj Use.fs:6:5-6 "m" references whole list	same
+linked/Linked.fsproj Use.fs:7:37-38 "_" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+linked/Linked.fsproj Use.fs:7:5-6 "s" references whole list	same
+linked/Linked.fsproj Use.fs:8:5-6 "u" references whole list	same
+linked/Linked.fsproj Use.fs:9:5-6 "r" references whole list	same
+linked/Linked.fsproj X.fs:10:12-13 "_" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+linked/Linked.fsproj X.fs:10:14-19 "Named" references whole list	not compared: a member, a constructor or a property, or a parameter of one, in a file with a signature
+linked/Linked.fsproj X.fs:10:20-28 "original" references whole list	not compared: its place holds records of member, none
+linked/Linked.fsproj X.fs:13:6-11 "Shape" references whole list	not compared: its place holds records of constructor, type
+linked/Linked.fsproj X.fs:14:14-18 "Area" references whole list	not compared: a member, a constructor or a property, or a parameter of one, in a file with a signature
+linked/Linked.fsproj X.fs:15:13-14 "_" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+linked/Linked.fsproj X.fs:15:15-19 "Area" references whole list	not compared: a member, a constructor or a property, or a parameter of one, in a file with a signature
+linked/Linked.fsproj X.fs:17:6-7 "U" references whole list	same
+linked/Linked.fsproj X.fs:18:7-8 "A" references whole list	differs
+linked/Linked.fsproj X.fs:18:7-8 "A" references whole list missing linked/Linked.fsproj Use.fs:12:3-6	-
+linked/Linked.fsproj X.fs:19:12-19 "payload" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+linked/Linked.fsproj X.fs:19:7-8 "B" references whole list	differs
+linked/Linked.fsproj X.fs:19:7-8 "B" references whole list missing linked/Linked.fsproj Use.fs:13:3-6	-
+linked/Linked.fsproj X.fs:19:7-8 "B" references whole list missing linked/Linked.fsproj Use.fs:8:9-12	-
+linked/Linked.fsproj X.fs:1:8-9 "X" references whole list	not compared: its place holds records of module
+linked/Linked.fsproj X.fs:21:14-15 "F" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+linked/Linked.fsproj X.fs:21:6-9 "Rec" references whole list	differs
+linked/Linked.fsproj X.fs:21:6-9 "Rec" references whole list missing linked/Linked.fsproj Use.fs:9:8-13	-
+linked/Linked.fsproj X.fs:23:5-6 "f" references whole list	differs
+linked/Linked.fsproj X.fs:23:5-6 "f" references whole list missing linked/Linked.fsproj Use.fs:10:9-12	-
+linked/Linked.fsproj X.fs:23:8-16 "original" references whole list	not compared: its place holds records of member, none
+linked/Linked.fsproj X.fs:24:5-6 "g" references whole list	differs
+linked/Linked.fsproj X.fs:24:5-6 "g" references whole list missing linked/Linked.fsproj Use.fs:10:17-20	-
+linked/Linked.fsproj X.fs:24:8-9 "x" references whole list	same
+linked/Linked.fsproj X.fs:25:12-13 "x" references whole list	not compared: its place holds records of member, none
+linked/Linked.fsproj X.fs:25:15-17 "T" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+linked/Linked.fsproj X.fs:25:5-10 "ident" references whole list	same
+linked/Linked.fsproj X.fs:3:6-9 "Box" references whole list	not compared: its place holds records of constructor, type
+linked/Linked.fsproj X.fs:4:17-18 "r" references whole list	same
+linked/Linked.fsproj X.fs:5:17-18 "p" references whole list	same
+linked/Linked.fsproj X.fs:6:12-13 "_" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+linked/Linked.fsproj X.fs:6:14-15 "R" references whole list	not compared: a member, a constructor or a property, or a parameter of one, in a file with a signature
+linked/Linked.fsproj X.fs:6:41-42 "v" references whole list	same
+linked/Linked.fsproj X.fs:7:12-13 "_" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+linked/Linked.fsproj X.fs:7:14-15 "P" references whole list	not compared: a member, a constructor or a property, or a parameter of one, in a file with a signature
+linked/Linked.fsproj X.fs:7:41-42 "v" references whole list	same
+linked/Linked.fsproj X.fs:8:12-13 "_" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+linked/Linked.fsproj X.fs:8:14-15 "M" references whole list	not compared: a member, a constructor or a property, or a parameter of one, in a file with a signature
+linked/Linked.fsproj X.fs:8:16-17 "x" references whole list	not compared: its place holds records of member, none
+linked/Linked.fsproj X.fs:9:12-13 "_" references whole list	declined: Find-references can't tell which symbol this is, so it doesn't know its uses. This doesn't mean it has none. ¶ The analyzer recorded no resolution for this identifier — a coverage gap rather than a definite error in your code. ¶ _The analyzer didn't resolve this project's references, so it declines any name a package, framework or project reference could declare: it found no `obj/project.assets.json` beside the project to read them from. If the project hasn't been restored, run `dotnet restore` on it._
+linked/Linked.fsproj X.fs:9:14-15 "M" references whole list	not compared: a member, a constructor or a property, or a parameter of one, in a file with a signature
+linked/Linked.fsproj X.fs:9:16-17 "s" references whole list	not compared: its place holds records of member, none
+linked/Linked.fsproj X.fsi:25:15-17 "T" references whole list	not compared: declared in a signature file only

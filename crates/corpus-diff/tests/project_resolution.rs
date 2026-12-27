@@ -457,6 +457,8 @@ fn a_sig_exposed_val_matches_an_oracle_declaring_it_in_the_fsi() {
                 end: use_end,
                 is_from_definition: false,
                 is_compiler_generated: false,
+                signature: UseDecl::Unlocated,
+                implementation: UseDecl::Unlocated,
                 symbol_kind: None,
                 decl: UseDecl::InProject(DeclSite {
                     file: sig_path,
@@ -503,6 +505,8 @@ fn a_compiler_generated_value_is_skipped_rather_than_compared() {
         end: 14,
         is_from_definition: false,
         is_compiler_generated: false,
+        signature: UseDecl::Unlocated,
+        implementation: UseDecl::Unlocated,
         symbol_kind: None,
         decl: UseDecl::Unlocated,
         assembly: None,
@@ -517,6 +521,8 @@ fn a_compiler_generated_value_is_skipped_rather_than_compared() {
         xml_doc_sig: None,
         value: None,
         is_compiler_generated: true,
+        signature: UseDecl::Unlocated,
+        implementation: UseDecl::Unlocated,
         symbol_kind: None,
         ..compared.clone()
     };
@@ -1003,6 +1009,8 @@ fn an_unoracled_or_pattern_alias_is_not_a_reverse_divergence() {
                     end: first + 2,
                     is_from_definition: true,
                     is_compiler_generated: false,
+                    signature: UseDecl::Unlocated,
+                    implementation: UseDecl::Unlocated,
                     symbol_kind: None,
                     decl: UseDecl::InProject(DeclSite {
                         file: file.clone(),
@@ -1024,6 +1032,8 @@ fn an_unoracled_or_pattern_alias_is_not_a_reverse_divergence() {
                     end: body + 2,
                     is_from_definition: false,
                     is_compiler_generated: false,
+                    signature: UseDecl::Unlocated,
+                    implementation: UseDecl::Unlocated,
                     symbol_kind: None,
                     decl: UseDecl::InProject(DeclSite {
                         file: file.clone(),
@@ -1105,6 +1115,8 @@ fn an_enclosing_synthetic_use_does_not_defeat_the_alias_exemption() {
                     end: pattern_end,
                     is_from_definition: false,
                     is_compiler_generated: false,
+                    signature: UseDecl::Unlocated,
+                    implementation: UseDecl::Unlocated,
                     symbol_kind: None,
                     decl: UseDecl::InProject(DeclSite {
                         file: file.clone(),
@@ -1126,6 +1138,8 @@ fn an_enclosing_synthetic_use_does_not_defeat_the_alias_exemption() {
                     end: first + 2,
                     is_from_definition: true,
                     is_compiler_generated: false,
+                    signature: UseDecl::Unlocated,
+                    implementation: UseDecl::Unlocated,
                     symbol_kind: None,
                     decl: UseDecl::InProject(DeclSite {
                         file: file.clone(),
@@ -1147,6 +1161,8 @@ fn an_enclosing_synthetic_use_does_not_defeat_the_alias_exemption() {
                     end: body + 2,
                     is_from_definition: false,
                     is_compiler_generated: false,
+                    signature: UseDecl::Unlocated,
+                    implementation: UseDecl::Unlocated,
                     symbol_kind: None,
                     decl: UseDecl::InProject(DeclSite {
                         file: file.clone(),
@@ -1196,6 +1212,8 @@ fn comparison_reports_skipped_oracle_categories() {
                     end: 1,
                     is_from_definition: true,
                     is_compiler_generated: false,
+                    signature: UseDecl::Unlocated,
+                    implementation: UseDecl::Unlocated,
                     symbol_kind: None,
                     decl: UseDecl::InProject(DeclSite {
                         file: file.clone(),
@@ -1217,6 +1235,8 @@ fn comparison_reports_skipped_oracle_categories() {
                     end: 4,
                     is_from_definition: false,
                     is_compiler_generated: false,
+                    signature: UseDecl::Unlocated,
+                    implementation: UseDecl::Unlocated,
                     symbol_kind: None,
                     decl: UseDecl::InProject(DeclSite {
                         file: file.clone(),
@@ -1238,6 +1258,8 @@ fn comparison_reports_skipped_oracle_categories() {
                     end: 7,
                     is_from_definition: false,
                     is_compiler_generated: false,
+                    signature: UseDecl::Unlocated,
+                    implementation: UseDecl::Unlocated,
                     symbol_kind: None,
                     decl: UseDecl::Unlocated,
                     assembly: Some("FSharp.Core".to_string()),
@@ -1255,6 +1277,8 @@ fn comparison_reports_skipped_oracle_categories() {
                     end: 9,
                     is_from_definition: false,
                     is_compiler_generated: false,
+                    signature: UseDecl::Unlocated,
+                    implementation: UseDecl::Unlocated,
                     symbol_kind: None,
                     decl: UseDecl::Unlocated,
                     assembly: None,
@@ -1311,6 +1335,8 @@ fn comparison_matches_assembly_oracle_declarations() {
                 end,
                 is_from_definition: false,
                 is_compiler_generated: false,
+                signature: UseDecl::Unlocated,
+                implementation: UseDecl::Unlocated,
                 symbol_kind: Some("member".to_string()),
                 decl: UseDecl::Unlocated,
                 assembly: Some("Synthetic.Assembly".to_string()),
@@ -1376,6 +1402,8 @@ let value = 1
                 end: use_end,
                 is_from_definition: false,
                 is_compiler_generated: false,
+                signature: UseDecl::Unlocated,
+                implementation: UseDecl::Unlocated,
                 symbol_kind: None,
                 decl: UseDecl::InProject(DeclSite {
                     file,
@@ -1426,6 +1454,8 @@ fn a_constructor_record_steps_aside_for_the_name_the_author_wrote() {
         end: use_end,
         is_from_definition: false,
         is_compiler_generated: false,
+        signature: UseDecl::Unlocated,
+        implementation: UseDecl::Unlocated,
         symbol_kind: None,
         decl: UseDecl::InProject(DeclSite {
             file: file.clone(),
@@ -1492,6 +1522,8 @@ fn an_ungradable_oracle_record_does_not_make_its_range_ambiguous() {
         end: use_end,
         is_from_definition: false,
         is_compiler_generated: false,
+        signature: UseDecl::Unlocated,
+        implementation: UseDecl::Unlocated,
         symbol_kind: None,
         decl: UseDecl::InProject(DeclSite {
             file: file.clone(),
@@ -1559,6 +1591,8 @@ fn string_length_use(span: (usize, usize)) -> ProjectUse {
         end: span.1,
         is_from_definition: false,
         is_compiler_generated: false,
+        signature: UseDecl::Unlocated,
+        implementation: UseDecl::Unlocated,
         symbol_kind: Some("member".to_string()),
         decl: UseDecl::Unlocated,
         assembly: Some("System.Runtime".to_string()),
@@ -1753,6 +1787,8 @@ fn comparison_reports_wrong_assembly_resolution() {
                 end,
                 is_from_definition: false,
                 is_compiler_generated: false,
+                signature: UseDecl::Unlocated,
+                implementation: UseDecl::Unlocated,
                 symbol_kind: Some("member".to_string()),
                 decl: UseDecl::Unlocated,
                 assembly: Some("Synthetic.Assembly".to_string()),
@@ -1786,6 +1822,8 @@ fn project_use(name: &str, at: (usize, usize), decl: DeclSite) -> ProjectUse {
         end: at.1,
         is_from_definition: false,
         is_compiler_generated: false,
+        signature: UseDecl::Unlocated,
+        implementation: UseDecl::Unlocated,
         symbol_kind: None,
         decl: UseDecl::InProject(decl),
         assembly: None,
@@ -2320,6 +2358,8 @@ fn comparison_reports_reverse_only_project_resolution() {
                     end: module_end,
                     is_from_definition: true,
                     is_compiler_generated: false,
+                    signature: UseDecl::Unlocated,
+                    implementation: UseDecl::Unlocated,
                     symbol_kind: None,
                     decl: UseDecl::InProject(DeclSite {
                         file: file.clone(),
@@ -2341,6 +2381,8 @@ fn comparison_reports_reverse_only_project_resolution() {
                     end: x_def_end,
                     is_from_definition: true,
                     is_compiler_generated: false,
+                    signature: UseDecl::Unlocated,
+                    implementation: UseDecl::Unlocated,
                     symbol_kind: None,
                     decl: UseDecl::InProject(DeclSite {
                         file: file.clone(),
@@ -2362,6 +2404,8 @@ fn comparison_reports_reverse_only_project_resolution() {
                     end: y_def_end,
                     is_from_definition: true,
                     is_compiler_generated: false,
+                    signature: UseDecl::Unlocated,
+                    implementation: UseDecl::Unlocated,
                     symbol_kind: None,
                     decl: UseDecl::InProject(DeclSite {
                         file: file.clone(),
@@ -4130,6 +4174,9 @@ fn generated_qualifier_cursors_agree_with_the_project_use_stream() {
 #[test]
 fn the_manifest_lists_every_inconsistent_handler_probe() {
     use borzoi_corpus_diff::AnswerSurface;
+    use borzoi_corpus_diff::handler_diff::whole_lists::{
+        How, NotCompared, Outcome as ListOutcome, Place, Symbol, WholeLists,
+    };
     use borzoi_corpus_diff::handler_diff::{
         Expectation, Handler, HandlerReport, Outcome, PerturbedError, PerturbedSkip, Probe,
         ProbeItem, Selected, Variant,
@@ -4212,6 +4259,50 @@ fn the_manifest_lists_every_inconsistent_handler_probe() {
             },
         )]
         .into(),
+        whole_lists: WholeLists {
+            symbols: vec![
+                Symbol {
+                    file: loaded.parses.paths()[0].clone(),
+                    range: text_range(lib, "foo"),
+                    name: "foo".to_string(),
+                    outcome: ListOutcome::Differs,
+                },
+                Symbol {
+                    file: loaded.parses.paths()[0].clone(),
+                    range: text_range(lib, "Shared"),
+                    name: "Shared".to_string(),
+                    outcome: ListOutcome::NotCompared(NotCompared::Unclear(
+                        ["module".to_string()].into(),
+                    )),
+                },
+                Symbol {
+                    file: b.clone(),
+                    range: text_range(using, "bar"),
+                    name: "bar".to_string(),
+                    outcome: ListOutcome::Declined(format!(
+                        "written at {}/B.fs:2\n\nso not known\nhere",
+                        root.display()
+                    )),
+                },
+                Symbol {
+                    file: b.clone(),
+                    range: text_range(using, "Other"),
+                    name: "Other".to_string(),
+                    outcome: ListOutcome::Same,
+                },
+            ],
+            places: vec![Place {
+                file: loaded.parses.paths()[0].clone(),
+                range: text_range(lib, "foo"),
+                name: "foo".to_string(),
+                at: (
+                    b.clone(),
+                    text_range(using, "foo").0,
+                    text_range(using, "foo").1,
+                ),
+                how: How::Missing,
+            }],
+        },
     };
     let projects = vec![ProjectRecord {
         project: loaded.project.clone(),
@@ -4251,7 +4342,289 @@ fn the_manifest_lists_every_inconsistent_handler_probe() {
         .iter()
         .collect::<Vec<_>>()
     );
+    let lists: Vec<&String> = manifest
+        .entries()
+        .iter()
+        .filter(|line| line.contains("whole list"))
+        .collect();
+    assert_eq!(
+        lists,
+        [
+            "Synthetic.fsproj A.fs:1:8-14 \"Shared\" references whole list\tnot compared: its \
+             place holds records of module",
+            "Synthetic.fsproj A.fs:2:5-8 \"foo\" references whole list\tdiffers",
+            "Synthetic.fsproj A.fs:2:5-8 \"foo\" references whole list missing \
+             Synthetic.fsproj B.fs:2:18-21\t-",
+            "Synthetic.fsproj B.fs:1:8-13 \"Other\" references whole list\tsame",
+            "Synthetic.fsproj B.fs:2:5-8 \"bar\" references whole list\tdeclined: written at \
+             B.fs:2 ¶ so not known here",
+        ]
+        .map(String::from)
+        .iter()
+        .collect::<Vec<_>>()
+    );
 }
+
+/// The whole-list check end to end, with the server, over two projects:
+/// one source with every kind of declaration F# has ([`KINDS`]) and a
+/// namespace in two more, and a signature with an implementation
+/// ([`LINKED_FSI`], [`LINKED_FS`], [`LINKED_USE`]: a property with only a
+/// setter in the signature, one with both, overloads, an abstract member
+/// with a default, a parameter the signature names otherwise, a union, a
+/// record, a function). What came of each symbol, each place a list
+/// differs, pinned in `tests/manifests/whole_list_outcomes.txt`; and each
+/// kind of outcome reached, read off the report's own types.
+#[test]
+#[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
+fn every_symbol_has_one_pinned_outcome() {
+    use borzoi_corpus_diff::handler_diff::whole_lists::{NotCompared, Outcome};
+    use borzoi_oracle_harness::manifest::{Manifest, check};
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let kinds = root.path().join("kinds");
+    write(
+        &kinds.join("Kinds.fsproj"),
+        "<Project>\n  <ItemGroup>\n    <Compile Include=\"Kinds.fs\" />\n    \
+         <Compile Include=\"Space.fs\" />\n    <Compile Include=\"Space2.fs\" />\n  \
+         </ItemGroup>\n</Project>\n",
+    );
+    write(&kinds.join("Kinds.fs"), KINDS);
+    write(&kinds.join("Space.fs"), KINDS_NAMESPACE);
+    write(&kinds.join("Space2.fs"), KINDS_NAMESPACE_AGAIN);
+    let linked = root.path().join("linked");
+    write(
+        &linked.join("Linked.fsproj"),
+        "<Project>\n  <ItemGroup>\n    <Compile Include=\"X.fsi\" />\n    \
+         <Compile Include=\"X.fs\" />\n    <Compile Include=\"Use.fs\" />\n  \
+         </ItemGroup>\n</Project>\n",
+    );
+    write(&linked.join("X.fsi"), LINKED_FSI);
+    write(&linked.join("X.fs"), LINKED_FS);
+    write(&linked.join("Use.fs"), LINKED_USE);
+    // And the handler fixtures' two sibling projects, which compile one
+    // `B.fs`: the server answers it as one of them only.
+    let siblings: Vec<PathBuf> = write_handler_fixtures(&root.path().join("fixtures"), "")
+        .into_iter()
+        .filter(|p| p.to_string_lossy().contains("siblings"))
+        .collect();
+    assert_eq!(siblings.len(), 2, "{siblings:?}");
+    let mut projects = vec![kinds.join("Kinds.fsproj"), linked.join("Linked.fsproj")];
+    projects.extend(siblings);
+    let run = run_handler_fixtures(projects);
+    // The other handlers' grading is theirs; the whole list's divergences
+    // are this test's.
+    let whole: Vec<&String> = run
+        .divergence_details
+        .iter()
+        .filter(|d| d.contains("references, whole list"))
+        .collect();
+    assert_eq!(whole, Vec::<&String>::new());
+    let mut outcomes: Vec<&Outcome> = Vec::new();
+    for record in &run.projects {
+        let ProjectVerdict::Comparable { handlers, .. } = &record.verdict else {
+            panic!("{} was not comparable", record.project.display());
+        };
+        outcomes.extend(handlers.whole_lists.symbols.iter().map(|s| &s.outcome));
+    }
+    let reached = |pred: &dyn Fn(&Outcome) -> bool| outcomes.iter().any(|o| pred(o));
+    assert!(reached(&|o| *o == Outcome::Same), "a list is the same");
+    assert!(
+        reached(&|o| matches!(o, Outcome::Differs | Outcome::Declined(_))),
+        "a list differs or is declined"
+    );
+    for (why, pred) in [
+        (
+            "unclear",
+            &(|o: &Outcome| matches!(o, Outcome::NotCompared(NotCompared::Unclear(_))))
+                as &dyn Fn(&Outcome) -> bool,
+        ),
+        ("signature", &|o: &Outcome| {
+            *o == Outcome::NotCompared(NotCompared::Signature)
+        }),
+        ("no implementation", &|o: &Outcome| {
+            *o == Outcome::NotCompared(NotCompared::NoImplementation)
+        }),
+        ("not served", &|o: &Outcome| {
+            *o == Outcome::NotCompared(NotCompared::NotServed)
+        }),
+        ("no probe", &|o: &Outcome| {
+            *o == Outcome::NotCompared(NotCompared::NoProbe)
+        }),
+    ] {
+        assert!(reached(pred), "a symbol not compared: {why}");
+    }
+    let manifest = project_corpus_manifest(&run.projects, root.path()).expect("renders");
+    let lines: Vec<String> = manifest
+        .entries()
+        .iter()
+        .filter(|line| line.contains(" references whole list"))
+        .cloned()
+        .collect();
+    check(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/manifests/whole_list_outcomes.txt"),
+        &Manifest::from_entries(lines).expect("one line a key"),
+        "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-corpus-diff --test project_resolution \
+         every_symbol_has_one_pinned_outcome -- --ignored",
+    );
+}
+
+/// One source with every kind of declaration F# has, each used once.
+const KINDS: &str = "module Kinds
+[<Measure>]
+type m
+type Abbrev = int
+type Record<'T> = { Field: 'T }
+type Union =
+    | Case1
+    | Case2 of payload: int
+type Enum =
+    | One = 1
+    | Two = 2
+exception Problem of string
+type Class(seed: int) =
+    let hidden = seed
+    new() = Class(0)
+    member val Auto = 0 with get, set
+    member _.Method(x: int) = x + hidden
+    member _.Property = seed
+    static member Static = 1
+    abstract Virtual: unit -> int
+    default _.Virtual() = 0
+    interface System.IDisposable with
+        member _.Dispose() = ()
+type Interface =
+    abstract Do: unit -> unit
+[<Struct>]
+type Point =
+    val X: int
+type Delegate = delegate of int -> int
+type System.String with
+    member s.Shout = s.ToUpper()
+let doIt (i: Interface) = i.Do ()
+let value = 1
+let mutable variable = 2
+let func (p: int) = p
+let generic<'G> (g: 'G) = g
+let (|Even|Odd|) n = if n % 2 = 0 then Even else Odd
+let (|Small|_|) n = if n < 10 then Some n else None
+let (+++) a b = a + b
+let (|>>) a b = a - b
+let ``a|b`` = 5
+type Holder() =
+    member _.Do(a: int) = a
+[<Struct>]
+type Single = | Single
+let ofSingle Single.Single = ()
+[<Literal>]
+let Lit = 3
+module Nested =
+    let inner = 4
+let uses () =
+    let local = value + variable + func 1 + generic 2 + Lit + Nested.inner + (1 +++ 2)
+    let r: Record<int<m>> = { Field = 1<m> }
+    let a: Abbrev = 0
+    let u = Case2 5
+    match u with
+    | Case1 -> ()
+    | Case2 payload -> ignore payload
+    match local with
+    | Even -> ()
+    | Odd -> ()
+    match local with
+    | Small s -> ignore s
+    | _ -> ()
+    let c = Class(1)
+    ignore (c.Method 1, c.Property, Class.Static, c.Auto, Enum.One, r.Field, \"a\".Shout, a)
+    let d = Delegate(fun i -> i)
+    ignore (d.Invoke 1, Point().X, u.IsCase1, (fun (x, _) -> x) (1, 2))
+    let w = new System.IO.BinaryWriter(System.IO.Stream.Null, System.Text.Encoding.UTF8, leaveOpen = true)
+    w.Dispose()
+    try raise (Problem \"x\") with :? Problem as e -> ignore e.Data0
+    ignore (1 |>> 2, ``a|b``, Holder().Do(a = 2), ofSingle Single.Single)
+let inline zero< ^Z when ^Z: (static member Zero: ^Z)> () = (^Z: (static member Zero: ^Z) ())
+";
+
+/// A second file of the kinds fixture, headed by a namespace.
+const KINDS_NAMESPACE: &str = "namespace Space.Name
+type InSpace = { V: int }
+";
+
+/// A third, headed by the same namespace.
+const KINDS_NAMESPACE_AGAIN: &str = "namespace Space.Name
+type AlsoInSpace = { W: InSpace }
+";
+
+/// A signature for [`LINKED_FS`].
+const LINKED_FSI: &str = r#"module X
+
+type Box =
+    new: unit -> Box
+    member R: int with set
+    member P: int with get, set
+    member M: x: int -> int
+    member M: s: string -> int
+    member Named: renamed: int -> int
+
+[<AbstractClass>]
+type Shape =
+    new: unit -> Shape
+    abstract Area: unit -> float
+    default Area: unit -> float
+
+type U =
+    | A
+    | B of payload: int
+
+type Rec = { F: int }
+
+val f: other: int -> int
+val g: int -> int
+val ident: x: 'T -> 'T
+"#;
+
+/// An implementation [`LINKED_FSI`] declares.
+const LINKED_FS: &str = r#"module X
+
+type Box() =
+    let mutable r = 0
+    let mutable p = 0
+    member _.R with get () = r and set (v: int) = r <- v
+    member _.P with get () = p and set (v: int) = p <- v
+    member _.M(x: int) = x
+    member _.M(s: string) = s.Length
+    member _.Named(original: int) = original
+
+[<AbstractClass>]
+type Shape() =
+    abstract Area: unit -> float
+    default _.Area() = 0.0
+
+type U =
+    | A
+    | B of payload: int
+
+type Rec = { F: int }
+
+let f (original: int) = original
+let g (x: int) = x
+let ident (x: 'T) = x
+"#;
+
+/// A later file that uses [`LINKED_FS`].
+const LINKED_USE: &str = r#"module Use
+
+let b = X.Box()
+b.R <- 1
+b.P <- b.P + 1
+let m = b.M 1 + b.M "s" + b.Named(renamed = 2)
+let s = { new X.Shape() with member _.Area() = 1.0 }
+let u = X.B 3
+let r: X.Rec = { F = 1 }
+let v = X.f 1 + X.g (r.F)
+match u with
+| X.A -> ()
+| X.B payload -> ignore payload
+"#;
 
 /// The handler fixtures, each file's text after `prefix`, written under `root`
 /// at the same relative paths whatever the prefix. Returns the projects in the

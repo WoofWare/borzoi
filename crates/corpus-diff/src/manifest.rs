@@ -294,6 +294,12 @@ pub fn project_corpus_manifest(
 ///   on the copy, when the perturbed run could not be made;
 /// - `<file> handlers` → `skipped owned-by-another-project` for a source the
 ///   server answers as another project's, which is not probed;
+/// - `<file>:<span> "<name>" references whole list` → `same`, `differs`,
+///   `declined: <message>` (its paragraphs joined by ` ¶ `) or `not compared:
+///   <why>`: what came of each symbol's whole list, by the declaration it is
+///   named by; and `<file>:<span> "<name>" references whole list
+///   missing|extra|not-a-use|twice <file>:<span>` → `-`, each place where a
+///   list differs ([`crate::handler_diff::whole_lists`]);
 /// - `<file>:<span> "<name>" hover-type <copy>` → `<class> <verdict> at
 ///   <probes>` — every record whose hover describes its symbol with a verdict
 ///   other than its class's expected one
@@ -389,6 +395,54 @@ fn handler_entries(
         items.push((
             format!("{record} hover-type {variant}"),
             format!("{class} {verdict} at {}", probes.join(",")),
+        ));
+    }
+    let whole = &handlers.whole_lists;
+    let at_place = |path: &Path| {
+        plain.get(path).ok_or_else(|| {
+            ManifestError::Entry(format!(
+                "a references list's place in {}, which is not a source of {}",
+                path.display(),
+                record.project.display()
+            ))
+        })
+    };
+    for symbol in &whole.symbols {
+        use crate::handler_diff::whole_lists::Outcome;
+        let file = file_key(root, &record.project, project, &symbol.file)?;
+        items.push((
+            format!(
+                "{file}:{} {:?} references whole list",
+                span(at_place(&symbol.file)?, symbol.range),
+                symbol.name
+            ),
+            match &symbol.outcome {
+                Outcome::Same => "same".to_string(),
+                Outcome::Differs => "differs".to_string(),
+                Outcome::Declined(message) => format!(
+                    "declined: {}",
+                    message
+                        .replace(&format!("{}/", root.display()), "")
+                        .replace("\n\n", " ¶ ")
+                        .replace('\n', " ")
+                ),
+                Outcome::NotCompared(why) => format!("not compared: {}", why.label()),
+            },
+        ));
+    }
+    for place in &whole.places {
+        let file = file_key(root, &record.project, project, &place.file)?;
+        let (at_path, start, end) = &place.at;
+        let at = file_key(root, &record.project, project, at_path)?;
+        items.push((
+            format!(
+                "{file}:{} {:?} references whole list {} {at}:{}",
+                span(at_place(&place.file)?, place.range),
+                place.name,
+                place.how.label(),
+                span(at_place(at_path)?, (*start, *end)),
+            ),
+            "-".to_string(),
         ));
     }
     for path in &handlers.owned_elsewhere {
