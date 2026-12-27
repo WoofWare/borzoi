@@ -72,12 +72,20 @@ pub enum Malformed {
     /// Outputs are these, or in these directories, which are one path on a system that does
     /// not tell a small letter from a capital.
     CaseAlone(String, String),
-    /// The output `file` is made from `path`, or by it, which is in the directory of the
-    /// generated files and is no output.
+    /// The output `file` is made from `path`, which is written as in the directory of the
+    /// generated files, and is no output.
     NoOutput {
         /// The output that is made.
         file: OutputPath,
-        /// What it is made from or by.
+        /// What it is made from.
+        path: SourcePath,
+    },
+    /// The generator of the output `file` is `path`, which is written as in the directory of
+    /// the generated files. Nothing there is a generator.
+    GeneratorInside {
+        /// The output that is made.
+        file: OutputPath,
+        /// What makes it.
         path: SourcePath,
     },
     /// Each of these outputs is made from the next, and the last from the first.
@@ -112,6 +120,13 @@ impl fmt::Display for Malformed {
                 f,
                 "the output {:?} needs {:?}, which is in the directory of the generated files \
                  and is not one of them",
+                file.as_str(),
+                path.as_str()
+            ),
+            Malformed::GeneratorInside { file, path } => write!(
+                f,
+                "the generator of {:?} is {:?}, which is in the directory of the generated \
+                 files; a generator is kept elsewhere",
                 file.as_str(),
                 path.as_str()
             ),
@@ -207,7 +222,10 @@ impl Manifest {
                 path: path.clone(),
             };
             if inside(&directory, &generator).is_some() {
-                return Err(no_output(&generator));
+                return Err(Malformed::GeneratorInside {
+                    file,
+                    path: generator,
+                });
             }
             let inputs = inputs.into_iter().map(|(name, input)| {
                 let input = match inside(&directory, &input) {

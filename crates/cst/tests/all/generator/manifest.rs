@@ -450,11 +450,18 @@ fn what_is_no_manifest_is_refused() {
         let source = Input::Source(SourcePath::new(input).unwrap());
         assert_eq!(manifest.outputs()[0].inputs["a"], source);
     }
-    let text = format!("{head}[[output]]\nfile = \"A.fs\"\ngenerator = \"Gen/g.wasm\"\n");
-    assert!(matches!(
-        refused(&text, &["Gen/g.wasm"]),
-        Malformed::NoOutput { .. }
-    ));
+    // Nothing there is a generator, whether or not it is an output.
+    for generator in ["Gen/g.wasm", "Gen/A.fs"] {
+        let text = format!("{head}[[output]]\nfile = \"A.fs\"\ngenerator = {generator:?}\n");
+        let error = refused(
+            &text,
+            &[&format!("the generator of \"A.fs\" is {generator:?}")],
+        );
+        assert!(
+            matches!(error, Malformed::GeneratorInside { .. }),
+            "{error:?}"
+        );
+    }
     let round = [
         ("A.fs", "Gen/B.fs"),
         ("B.fs", "Gen/C.fs"),
