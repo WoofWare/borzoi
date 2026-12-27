@@ -288,7 +288,7 @@ pub struct Check {
 
 /// What confirms a check of a whole-file read's stamp beside the stamp
 /// itself (see the module docs).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Basis {
     /// The bytes the read saw, once a watch event has put the stamp in
     /// doubt.
@@ -425,6 +425,11 @@ impl Check {
 
     pub fn read(&self) -> &Read {
         &self.shared.read
+    }
+
+    /// What confirms the check's stamp beside the stamp itself.
+    pub fn basis(&self) -> Basis {
+        self.basis
     }
 
     /// Whether `self` and `other` are one shared check.

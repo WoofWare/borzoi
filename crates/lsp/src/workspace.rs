@@ -2083,18 +2083,51 @@ impl Workspace {
     /// than matching the event's path to them, leaves the spelling the
     /// event used (another case, a symlink, a separator) out of it.
     pub fn confirm_env(&self, checks: &EnvChecks, after_event: bool) -> bool {
+        self.confirm_env_besides(checks, None, after_event)
+    }
+
+    /// [`Self::confirm_env`] of `checks`, straight after `confirmed` held
+    /// under it in the same generation, with nothing between: a whole-file
+    /// read's stamp that `confirmed` holds on the same basis is not asked
+    /// again. An env's resolution and its contents both hold the stamp of
+    /// each library DLL whose build the resolution judged, the one read that
+    /// both record (`project_judged` in `semantic`), and it is confirmed once
+    /// a generation: one `stat`, and within the racy window one read.
+    pub fn confirm_env_after(
+        &self,
+        checks: &EnvChecks,
+        confirmed: &EnvChecks,
+        after_event: bool,
+    ) -> bool {
+        self.confirm_env_besides(checks, Some(confirmed), after_event)
+    }
+
+    fn confirm_env_besides(
+        &self,
+        checks: &EnvChecks,
+        confirmed: Option<&EnvChecks>,
+        after_event: bool,
+    ) -> bool {
         if self.checker.generation().is_none() {
             return true;
         }
         if !self.owns(checks) {
             return false;
         }
+        let held: HashSet<(&Read, Basis)> = confirmed
+            .into_iter()
+            .flat_map(|confirmed| &confirmed.checks)
+            .filter(|check| matches!(check.read().observation, Observation::Stamp(_)))
+            .map(|check| (check.read(), check.basis()))
+            .collect();
         let before = self.checker.counts_so_far();
         let holds = checks
             .directories
             .iter()
             .all(|(path, stamp)| self.checker.stamp(path) == Some(*stamp))
-            && checks.checks.iter().all(|check| self.checker.holds(check))
+            && checks.checks.iter().all(|check| {
+                held.contains(&(check.read(), check.basis())) || self.checker.holds(check)
+            })
             && (!after_event || checks.exempt.iter().all(|check| self.checker.holds(check)));
         let spent = minus(self.checker.counts_so_far(), before);
         self.env_counts.set(self.env_counts.get() + spent);
@@ -3278,6 +3311,33 @@ fn evaluated_output_name(path: &Path, evaluated: &EvaluatedProject) -> Option<St
     }
 }
 
+/// The `Compile` items (with `CompileBefore` and `CompileAfter`) of
+/// `evaluated`, where it is sure of them: the list a referenced library's
+/// debug file is held to (`crate::built_from`). `None` where the item set may
+/// diverge from MSBuild's (`items_uncertain`), and where MSBuild rejects the
+/// project, whose items keep the walk's values.
+fn evaluated_compiled(evaluated: &EvaluatedProject) -> Option<Vec<PathBuf>> {
+    let parsed = &evaluated.parsed;
+    if parsed.items_uncertain || parsed.rejection.is_some() {
+        return None;
+    }
+    Some(
+        parsed
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.kind,
+                    borzoi_msbuild::ItemKind::Compile
+                        | borzoi_msbuild::ItemKind::CompileBefore
+                        | borzoi_msbuild::ItemKind::CompileAfter
+                )
+            })
+            .map(|item| item.include.clone())
+            .collect(),
+    )
+}
+
 /// The graph builder's filesystem-backed resolver, evaluating each project
 /// **fresh** (no caching — see [`Workspace::project_graph`]):
 /// [`NodeResult::NotFound`] if the file is absent, otherwise its
@@ -3383,6 +3443,7 @@ fn resolve_node_uncached(
             edges: outer_edges,
             tfm: NodeTfm::Unresolved,
             output_name: None,
+            compiled: None,
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3395,6 +3456,7 @@ fn resolve_node_uncached(
                 None => NodeTfm::NoneDeclared,
             },
             output_name: evaluated_output_name(path, outer),
+            compiled: evaluated_compiled(outer),
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3415,6 +3477,7 @@ fn resolve_node_uncached(
             edges: outer_edges,
             tfm: NodeTfm::Unresolved,
             output_name: None,
+            compiled: None,
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3426,6 +3489,7 @@ fn resolve_node_uncached(
             edges: outer_edges,
             tfm: NodeTfm::Known(body.clone()),
             output_name: evaluated_output_name(path, outer),
+            compiled: evaluated_compiled(outer),
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3453,6 +3517,7 @@ fn resolve_node_uncached(
             return NodeResult::Resolved {
                 edges: outer_edges,
                 output_name: evaluated_output_name(path, outer),
+                compiled: evaluated_compiled(outer),
                 tfm,
                 references_uncertain: outer_suppressed,
                 references_incomplete: outer_incomplete,
@@ -3472,6 +3537,7 @@ fn resolve_node_uncached(
                     edges: outer_edges,
                     tfm: NodeTfm::Known(current.clone()),
                     output_name: evaluated_output_name(path, outer),
+                    compiled: evaluated_compiled(outer),
                     references_uncertain: outer_suppressed,
                     references_incomplete: outer_incomplete,
                 };
@@ -3488,6 +3554,7 @@ fn resolve_node_uncached(
                     edges: edges_of(&inner, purpose, is_entry),
                     tfm: NodeTfm::Unresolved,
                     output_name: None,
+                    compiled: None,
                     references_uncertain: references_suppressed(&inner),
                     references_incomplete: references_incomplete(&inner, purpose, is_entry),
                 },
@@ -3497,6 +3564,7 @@ fn resolve_node_uncached(
                     // The name must come from the same (inner) evaluation as
                     // the edges: `<AssemblyName>` may itself be TFM-gated.
                     output_name: evaluated_output_name(path, &inner),
+                    compiled: evaluated_compiled(&inner),
                     // The inner evaluation is where these edges came from,
                     // so it is the one whose suppression applies.
                     references_uncertain: references_suppressed(&inner),
@@ -3583,6 +3651,7 @@ fn resolve_node_uncached(
                 edges: Vec::new(),
                 tfm: NodeTfm::Unresolved,
                 output_name: None,
+                compiled: None,
                 // A branch we could not evaluate takes the whole
                 // intersection with it, so the emptied list is a
                 // suppression like any other — not a project that
@@ -3619,6 +3688,7 @@ fn resolve_node_uncached(
         edges: surviving,
         tfm: NodeTfm::Unresolved,
         output_name: None,
+        compiled: None,
         references_uncertain: any_suppressed,
         // Only the compile closure reads completeness ([`references_incomplete`]).
         references_incomplete: purpose == GraphWalkPurpose::CompileClosure
@@ -6622,6 +6692,62 @@ mod tests {
             "a cache's check of a read before an event was not confirmed by its bytes: \
              held {cache_held}, at {cache_cost:?}"
         );
+    }
+
+    /// A library DLL's stamp that an env's resolution and its contents both
+    /// hold (the one read of it both record) is confirmed once a generation
+    /// when the resolution is confirmed after the contents
+    /// ([`Workspace::confirm_env_after`]): one `stat` once its stamp has
+    /// settled, and within the racy window one `stat` and one read of its
+    /// bytes. Each confirmed on its own, as two sets, asks twice.
+    #[test]
+    fn a_stamp_both_an_envs_sets_hold_is_confirmed_once() {
+        let now = || {
+            Nanos(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos() as i128,
+            )
+        };
+        let cost = |settled: bool, after: bool| {
+            let tmp = TempDir::new().unwrap();
+            let root = tmp.path().join("dotnet");
+            let built = tmp.path().join("Lib/bin/Debug/net10.0/Lib.dll");
+            let project = tmp.path().join("App/App.fsproj");
+            write_file(&built, "built");
+            if settled {
+                std::thread::sleep(
+                    msbuild_observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+                );
+            }
+            let observer = Unobserved::Harness.msbuild_observer();
+            msbuild_observed::read_stamped(&observer, &built).unwrap();
+            let (reads, _) = observer.finish();
+            let read = reads.reads()[0].clone();
+            assert_eq!(
+                read.observation.is_racy_stamp(),
+                !settled,
+                "precondition: the stamp is racy exactly when it has not settled"
+            );
+            let mut ws = Workspace::default();
+            let resolution = env_checks_of(&ws, &project, &root, std::slice::from_ref(&read));
+            let contents = env_checks_of(&ws, &project, &root, &[read]);
+            ws.begin_generation(now());
+            let held = ws.confirm_env(&contents, false)
+                && if after {
+                    ws.confirm_env_after(&resolution, &contents, false)
+                } else {
+                    ws.confirm_env(&resolution, false)
+                };
+            let cost = ws.end_generation().envs;
+            assert!(held, "nothing moved: {cost:?}");
+            (cost.stats, cost.opens)
+        };
+        assert_eq!(cost(true, true), (1, 0), "settled, confirmed once");
+        assert_eq!(cost(false, true), (1, 1), "racy, confirmed once");
+        assert_eq!(cost(true, false), (2, 0), "settled, each set on its own");
+        assert_eq!(cost(false, false), (2, 2), "racy, each set on its own");
     }
 
     /// The stamp of a DLL no installed version holds (a project reference's
