@@ -11,7 +11,7 @@ use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::lexer::{Token, lex};
 use borzoi_cst::parser::{FileKind, Parse, ParseOptions, parse_with_options};
 use borzoi_generator::{Input, Language, Output, Request};
-use borzoi_generator_author::syntax::{attributes, ident, long_ident, ty, unquoted};
+use borzoi_generator_author::syntax::{MAX_PARTS, attributes, ident, long_ident, ty, unquoted};
 use borzoi_generator_author::{Given, Stop, step};
 use borzoi_print::names::Ident;
 use borzoi_print::tree::{Expr, ImplFile, ModuleDecl, ModuleDecls, Type};
@@ -443,16 +443,19 @@ fn a_path_is_read_whole() {
     }
 }
 
-/// `int` in `n` pairs of parentheses, as an abbreviation's type: deeper than the parser
-/// goes, a wire may be of any depth.
-fn deep_type(n: usize) -> Vec<u8> {
+/// `_` inside `n` types, each a pair of parentheses, or `t -> t` if `is_function`, as an
+/// abbreviation's: a wire may be deeper than the parser goes, and have a node in two places.
+fn deep_type(n: usize, is_function: bool) -> Vec<u8> {
     let (_, schema): &(_, Schema) = facade();
     let mut nodes = Vec::new();
+    let place = |ty: usize, field: &str| {
+        let mut fields = schema.nodes[ty].1.iter();
+        fields.position(|f| f.name == field).expect("a field")
+    };
     let mut add = |ty: &str, field: Option<(&str, bool)>| {
         let ty = schema.types(ty)[0];
         let set = field.map(|(field, is_list)| {
-            let mut fields = schema.nodes[ty].1.iter();
-            let field = fields.position(|f| f.name == field).expect("a field");
+            let field = place(ty, field);
             let before = Value::Node(nodes.len() - 1);
             let value = if is_list {
                 Value::List(vec![before])
@@ -461,10 +464,21 @@ fn deep_type(n: usize) -> Vec<u8> {
             };
             (field, value)
         });
-        nodes.push(node(schema, ty, nodes.len(), set));
+        let mut made = node(schema, ty, nodes.len(), set.clone());
+        if let Some((_, value)) = set
+            && ty == schema.types("FunType")[0]
+        {
+            made.1[place(ty, "ret")] = value;
+        }
+        nodes.push(made);
     };
     add("AnonType", None);
-    (0..n).for_each(|_| add("ParenType", Some(("inner", false))));
+    let (ty, field) = if is_function {
+        ("FunType", "arg")
+    } else {
+        ("ParenType", "inner")
+    };
+    (0..n).for_each(|_| add(ty, Some((field, false))));
     add("TypeAbbrev", Some(("ty", false)));
     add("TypeDefn", Some(("repr", false)));
     add("TypeDefnsDecl", Some(("defns", true)));
@@ -473,11 +487,11 @@ fn deep_type(n: usize) -> Vec<u8> {
     File { nodes }.encoded(schema)
 }
 
-/// A type is read, or refused as too deep, on the stack that the host has.
+/// A type is read, or refused as too deep or too large, on the stack that the host has.
 #[test]
-fn a_type_of_any_depth_is_answered() {
-    let read = |levels: usize| {
-        let file = v11::File::read(&deep_type(levels - 1)).expect("a wire");
+fn a_type_of_any_size_is_answered() {
+    let read = |levels: usize, is_function| {
+        let file = v11::File::read(&deep_type(levels - 1, is_function)).expect("a wire");
         let mut found = Vec::new();
         defns(&mut decls(&file).into_iter(), &mut found);
         let Some(v11::TypeDefnRepr::Abbrev(abbrev)) = found[0].repr() else {
@@ -487,10 +501,17 @@ fn a_type_of_any_depth_is_answered() {
     };
     let on_its_stack = move || {
         let most = borzoi_print_wire::MAX_DEPTH;
-        assert_eq!(read(most), Ok(Type::Anon));
+        assert_eq!(read(most, false), Ok(Type::Anon));
         for deeper in [most + 1, 400 * most] {
-            let refusal = read(deeper).expect_err("too deep");
+            let refusal = read(deeper, false).expect_err("too deep");
             assert!(refusal.contains("nested deeper than"), "{refusal}");
+        }
+        // Functions of `n` levels are of `2^n - 1` parts.
+        let levels = MAX_PARTS.ilog2() as usize;
+        assert!(read(levels, true).is_ok());
+        for larger in [levels + 1, most] {
+            let refusal = read(larger, true).expect_err("too large");
+            assert!(refusal.contains("more than"), "{refusal}");
         }
     };
     std::thread::Builder::new()

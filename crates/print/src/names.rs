@@ -3,6 +3,8 @@
 //! The rules here are what makes the printer total: a name that cannot be
 //! written down is refused when it is made, not when it is printed.
 
+use borzoi_cst::lexer::{Token, lex};
+
 use crate::vec::Vec1;
 
 /// Words that are a keyword, or that F# reserves, so an identifier spelled with
@@ -184,26 +186,21 @@ impl Ident {
         Ok(Ident(text.to_owned()))
     }
 
-    /// The identifier that `token`, one token of F# source, is: text in double
-    /// backticks, or a word that is no keyword. `None` of any other token, so
-    /// of an operator's, and of `global`, `base`, `mod` or `new`, which where
-    /// they stand bare are not the names ``` ``global`` ```, … that
-    /// [`Ident::new`] takes their text for. Words that F#
-    /// reserves (`params`), or did once (`land`), are names to it, and are
-    /// refused bare with the keywords, as the printer quotes them.
+    /// The identifier that `token` is, if F#'s lexer reads it as one and no
+    /// more: a word, or text in double backticks. An operator is none, nor is
+    /// a keyword: `global`, `base`, `mod` or `new` is not, where it stands
+    /// bare, the name ``` ``global`` ```, … that [`Ident::new`] takes its text
+    /// for. Words that F# reserves (`params`), or did once (`land`), are names
+    /// to it, and are refused bare with the keywords, as the printer quotes
+    /// them.
     pub fn of_token(token: &str) -> Option<Self> {
-        let quoted = token.strip_prefix("``").and_then(|t| t.strip_suffix("``"));
-        if let Some(text) = quoted {
-            return Ident::new(text).ok();
-        }
-        let is_word = token.starts_with(|c: char| c.is_alphabetic() || c == '_')
-            && token
-                .chars()
-                .all(|c| !c.is_ascii() || c.is_ascii_alphanumeric() || matches!(c, '_' | '\''));
-        if !is_word || QUOTED_WORDS.contains(&token) {
-            return None;
-        }
-        Ident::new(token).ok()
+        let mut tokens = lex(token).map(|(token, _)| token);
+        let text = match (tokens.next()?.ok()?, tokens.next()) {
+            (Token::Ident(word), None) if !QUOTED_WORDS.contains(&word) => word,
+            (Token::QuotedIdent(quoted), None) => quoted.strip_prefix("``")?.strip_suffix("``")?,
+            _ => return None,
+        };
+        Ident::new(text).ok()
     }
 
     /// The identifier's text, unquoted.

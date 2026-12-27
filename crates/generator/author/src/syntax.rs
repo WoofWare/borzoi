@@ -5,6 +5,8 @@
 //! `*`, `kg m`, which F#'s syntax has as the generic type `kg list` is one. That is printed
 //! `m<kg>`, which F# refuses (FS0707).
 
+use std::cell::Cell;
+
 use borzoi_print::names::{Ident, LongIdent, TyparName};
 use borzoi_print::tree::{Args, ArrayRank, Attribute, ConstructorArgs, Type};
 use borzoi_print::vec::{Vec1, Vec2};
@@ -57,18 +59,26 @@ pub fn long_ident(path: v11::LongIdent<'_>) -> Result<LongIdent, String> {
 /// # Errors
 ///
 /// If it is of a kind that [`Type`] does not have, or is nested deeper than a file may be,
-/// [`MAX_DEPTH`].
+/// [`MAX_DEPTH`], or is of more parts than [`MAX_PARTS`].
 pub fn ty(ty: v11::Type<'_>) -> Result<Type, String> {
-    ty_within(ty, MAX_DEPTH)
+    ty_within(ty, MAX_DEPTH, &Cell::new(MAX_PARTS))
 }
 
-/// [`ty`], of a type of no more than `levels` levels, a pair of parentheses being one.
-fn ty_within<'t>(ty: v11::Type<'t>, levels: usize) -> Result<Type, String> {
+/// The most parts, each a type, that [`ty`] reads a type of. A wire may have one node in
+/// many places, which is a type for each, so its length is no bound on them. The host's
+/// wire of a file has a type's node in one place.
+pub const MAX_PARTS: usize = 1 << 16;
+
+/// [`ty`], of a type of no more than `levels` levels, a pair of parentheses being one, which
+/// takes a part from `parts` for each type in it.
+fn ty_within<'t>(ty: v11::Type<'t>, levels: usize, parts: &Cell<usize>) -> Result<Type, String> {
     use v11::Type as T;
+    let left = parts.get().checked_sub(1);
+    parts.set(left.ok_or_else(|| format!("a type of more than {MAX_PARTS} parts"))?);
     let inside = levels
         .checked_sub(1)
         .ok_or_else(|| format!("a type nested deeper than {MAX_DEPTH}"))?;
-    let read = |ty: T<'t>| ty_within(ty, inside);
+    let read = |ty: T<'t>| ty_within(ty, inside, parts);
     let part = |part: Option<T<'t>>| read(whole(part, "a type")?);
     let boxed = |inner| part(inner).map(Box::new);
     let unsupported = match ty {
