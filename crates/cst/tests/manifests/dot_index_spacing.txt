@@ -1,12 +1,6 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_dot_index_spacing::
-"let y = (f x).\n    [\n    yield 1\n    yield 2\n]\nlet z = 1\n" module[0]/Expr@37: only ours starts a unit here
-"let y = Array.\n    [\n    yield 1\n    yield 2\n]\nlet z = 1\n" module[0]/Expr@37: only ours starts a unit here
-"let y = a.b.\n    [\n    yield 1\n    yield 2\n]\nlet z = 1\n" module[0]/Expr@35: only ours starts a unit here
-"let y = f(x).\n    [\n    yield 1\n    yield 2\n]\nlet z = 1\n" module[0]/Expr@36: only ours starts a unit here
-"let y = xs.[0].\n    [\n    yield 1\n    yield 2\n]\nlet z = 1\n" module[0]/Expr@38: only ours starts a unit here
-"let y = xs.\n    [\n    yield 1\n    yield 2\n]\nlet z = 1\n" module[0]/Expr@34: only ours starts a unit here
 "module A =\n    try\n        let y = (f x)\n            . ( i )\n        h y\n    with _ -> ()\nmodule B =\n    let z = 1\n" module[0]/nested@0/Expr@69: only ours starts a unit here
 "module A =\n    try\n        let y = (f x)\n            . ()\n        h y\n    with _ -> ()\nmodule B =\n    let z = 1\n" module[0]/nested@0/Expr@66: only ours starts a unit here
 "module A =\n    try\n        let y = (f x)\n            . (i)\n        h y\n    with _ -> ()\nmodule B =\n    let z = 1\n" module[0]/nested@0/Expr@67: only ours starts a unit here

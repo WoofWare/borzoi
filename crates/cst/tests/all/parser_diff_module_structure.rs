@@ -4,8 +4,7 @@
 
 use crate::common::{
     assert_asts_match, assert_asts_match_allow_errors, assert_asts_match_fcs_accepts_ours_rejects,
-    assert_asts_match_fcs_rejects_ours_accepts, assert_asts_match_with_diagnostic,
-    assert_parse_verdicts_match,
+    assert_asts_match_with_diagnostic, assert_parse_verdicts_match,
 };
 
 // ---- Phase 8.1: `open` declarations ------------------------------------

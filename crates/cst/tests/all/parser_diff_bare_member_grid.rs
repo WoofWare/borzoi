@@ -147,6 +147,11 @@ fn known(cell: &Cell) -> Option<&'static str> {
     use std::cmp::Ordering::{Equal, Greater, Less};
     let order = cell.item_col.cmp(&cell.repr_col);
     match (cell.item, order) {
+        // The type ends before the `let`, and all that is wrong is the inline IL,
+        // which FCS allows in FSharp.Core alone (FS0042). We don't report that.
+        (Item::Let, Less | Greater) if !cell.trailer && cell.shape == Shape::InlineIl => {
+            Some("FS0042")
+        }
         // A class `let` indented deeper than (or on the line of) a union,
         // enum, abbreviation or object model, before a module-level
         // declaration, and one aligned with a lone case or an inline-IL

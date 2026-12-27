@@ -1497,13 +1497,25 @@ impl<'src> Parser<'src> {
                 place = ModulePlace::Separated;
                 continue;
             }
-            // Behind a definition or an expression with no separator, or inside an
-            // offside block this body did not open and no declaration owns (the
-            // remains of a construct a declaration parser abandoned part-way, such
-            // as a type whose member did not parse), an expression cannot begin a
-            // declaration; FCS never makes one of it either. It is debris, below.
-            if place == ModulePlace::Separated && depth <= 0 && self.peek_is_expr_start() {
+            // Inside an offside block this body did not open and no declaration owns
+            // (the remains of a construct a declaration parser abandoned part-way,
+            // such as a type whose member did not parse), an expression cannot
+            // begin a declaration. It is debris, below.
+            if depth <= 0 && self.peek_is_expr_start() {
+                // Nor can one behind a definition or an expression with no
+                // separator. FCS drops it, whole.
+                let dropped = (place != ModulePlace::Separated).then(|| self.builder.checkpoint());
+                if dropped.is_some() {
+                    self.errors.push(ParseError {
+                        message: "unexpected token".to_string(),
+                        span,
+                    });
+                }
                 self.parse_module_decl();
+                if let Some(cp) = dropped {
+                    self.builder.start_node_at(cp, SyntaxKind::ERROR);
+                    self.builder.finish_node();
+                }
                 place = ModulePlace::AfterExpression;
                 seen_decl = true;
                 seen_non_hash_decl = true;

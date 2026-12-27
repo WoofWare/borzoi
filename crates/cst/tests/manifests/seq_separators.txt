@@ -422,7 +422,7 @@
 "let y =\n    if c then k else ; ;; ;; i\nlet z = 1\n" divergent 0/0/2
 "let y =\n    if c then k else ; ;; i ;;\nlet z = 1\n" divergent 0/0/2 beyond-fcs:1
 "let y =\n    if c then k else ; ;; i ;\nlet z = 1\n" divergent 0/0/2 beyond-fcs:1
-"let y =\n    if c then k else ; ;; i then\nlet z = 1\n" divergent 0/0/2 beyond-fcs:1
+"let y =\n    if c then k else ; ;; i then\nlet z = 1\n" divergent 0/0/2
 "let y =\n    if c then k else ; ;; i\n                         \nlet z = 1\n" divergent 0/0/2
 "let y =\n    if c then k else ; ;; i\n                     \nlet z = 1\n" divergent 0/0/2
 "let y =\n    if c then k else ; ;; i\nlet z = 1\n" divergent 0/0/2
