@@ -4552,24 +4552,7 @@ fn plan_csharp_builds(
     let references = csproj_refs
         .iter()
         .map(|csproj| {
-            let base = base_tfms.get(csproj);
-            let build = match recovered
-                .get(csproj)
-                .or_else(|| base.filter(|_| base_is_exact))
-            {
-                Some(tfm) => Ok(CsharpBuild {
-                    tfm: tfm.clone(),
-                    // Best-effort: a partial restore (the ref's own
-                    // `project.assets.json` missing) makes this error; the
-                    // sidecar accepts an empty map and falls back to `tfm`.
-                    project_tfms: resolve_transitive_project_tfms(csproj, tfm, observer)
-                        .unwrap_or_default(),
-                }),
-                None if base.is_some() => {
-                    Err("which of its platforms the producer is built for is not known")
-                }
-                None => Err("no producer TFM known"),
-            };
+            let build = csharp_build(csproj, recovered, base_tfms, base_is_exact, observer);
             (csproj.clone(), build)
         })
         .collect();
@@ -4578,6 +4561,106 @@ fn plan_csharp_builds(
         workspace_root: workspace_root.to_path_buf(),
         references,
     })
+}
+
+/// Why a C# reference is unread when a project of its closure declares a
+/// build that is not plain ([`crate::project_assets::builds_are_plain`]).
+pub const CSHARP_CLOSURE_NOT_PLAIN: &str = "a project the C# reference's build reads declares a \
+     build with a platform or an alias of its own, and the analyzer chooses between builds \
+     only where each alias is the framework it targets";
+
+/// Why a C# reference is unread when its closure holds a project the entry's
+/// own build references as another build than the reference's build does.
+pub const CSHARP_CLOSURE_BUILT_TWICE: &str = "a project the C# reference's build reads is built \
+     twice, as the entry's build and the reference's build each choose a different build of \
+     it, and the sidecar emits one";
+
+/// The build of the C# project `csproj` the sidecar is asked for: the
+/// producer's TFM, taken from `recovered` ([`env_ref_tfms`], which holds the
+/// entry's own too), else from `base_tfms`, which the entry's assets record
+/// without a platform, only for an entry known to target no platform
+/// (`base_is_exact`); and the TFM of each project of its closure, as its own
+/// assets files record them ([`resolve_transitive_project_tfms`]).
+///
+/// Named only where every build of every project in that closure is plain
+/// ([`crate::project_assets::builds_are_plain`]): there an alias is its
+/// framework, so choosing builds by alias is choosing them as NuGet does
+/// (#2032). And only where no project of the closure is one the entry's own
+/// build references (its recorded framework, `base_tfms`) as another build
+/// than the closure's: MSBuild builds such a project twice, and the sidecar
+/// emits one. Every other reference is unread, with why.
+///
+/// Not claimed: a `<ProjectReference>` inside the closure carrying
+/// `SetTargetFramework` (or another of the `Set*` metadata) builds the build
+/// it names, which neither the assets files, which record NuGet's own
+/// choice, nor the evaluator, which stops at a C# project, can see
+/// (WoofWare/borzoi#2232; pinned by `producer_framework_msbuild_diff`). On
+/// the entry's own reference the graph walk drops such an edge.
+fn csharp_build(
+    csproj: &Path,
+    recovered: &BTreeMap<PathBuf, String>,
+    base_tfms: &BTreeMap<PathBuf, String>,
+    base_is_exact: bool,
+    observer: &Observer,
+) -> Result<CsharpBuild, &'static str> {
+    let base = base_tfms.get(csproj);
+    let Some(tfm) = recovered
+        .get(csproj)
+        .or_else(|| base.filter(|_| base_is_exact))
+    else {
+        return Err(if base.is_some() {
+            "which of its platforms the producer is built for is not known"
+        } else {
+            "no producer TFM known"
+        });
+    };
+    // Where the reference's own assets file does not read, nothing is known
+    // of its builds, and the closure below is empty: the sidecar refuses it,
+    // as it does without this check.
+    if crate::project_assets::builds_are_plain(csproj, observer) == Some(false) {
+        return Err(CSHARP_CLOSURE_NOT_PLAIN);
+    }
+    // Best-effort: a partial restore (the ref's own `project.assets.json`
+    // missing), or a `tfm` that is none of its builds, makes this error, and
+    // the sidecar refuses the empty map.
+    let project_tfms = resolve_transitive_project_tfms(csproj, tfm, observer).unwrap_or_default();
+    for (project, built_as) in &project_tfms {
+        if crate::project_assets::builds_are_plain(project, observer) != Some(true) {
+            return Err(CSHARP_CLOSURE_NOT_PLAIN);
+        }
+        if base_tfms
+            .get(&canonicalise(project, observer))
+            .is_some_and(|entry_takes| entry_takes != built_as)
+        {
+            return Err(CSHARP_CLOSURE_BUILT_TWICE);
+        }
+    }
+    Ok(CsharpBuild {
+        tfm: tfm.clone(),
+        project_tfms,
+    })
+}
+
+/// What the env build would ask the sidecar for, for the C# reference
+/// `csproj` of the entry project `entry` built as `entry_tfm`, given the
+/// frameworks the entry's assets record for its project references
+/// (`ResolvedAssemblies::project_ref_tfms`): the build and its closure's
+/// TFMs, or why it is unread (`csharp_build`). Paths canonical. For the
+/// differential that holds it to real builds.
+#[cfg(any(test, feature = "test-support"))]
+pub fn planned_csharp_build(
+    entry: &Path,
+    entry_tfm: &str,
+    csproj: &Path,
+    base_tfms: &BTreeMap<PathBuf, String>,
+    observer: &Observer,
+) -> Result<(String, BTreeMap<PathBuf, String>), &'static str> {
+    let recovered = env_ref_tfms(entry, Some(entry_tfm), observer);
+    let base_is_exact = recovered
+        .get(&canonicalise(entry, observer))
+        .is_some_and(|tfm| split_platform(tfm).1.is_none());
+    csharp_build(csproj, &recovered, base_tfms, base_is_exact, observer)
+        .map(|build| (build.tfm, build.project_tfms))
 }
 
 /// Locate the on-disk output DLLs for the **F#** project references in

@@ -1,0 +1,771 @@
+//! Which build of a referenced C# project the sidecar is asked for, held to
+//! MSBuild (#2032).
+//!
+//! For a `<ProjectReference>`, MSBuild asks NuGet for the build of the
+//! referenced project nearest the referencing build's framework
+//! (`GetReferenceNearestTargetFrameworkTask`), comparing the frameworks each
+//! build really targets, not the names (aliases) the projects give them. The
+//! plan for a C# reference ([`borzoi::semantic::planned_csharp_build`]) chooses
+//! builds by alias, so it names one only where every build of every project in
+//! the reference's closure is plain: its alias is its framework, with no
+//! platform. There a choice by alias is NuGet's choice by framework. Every
+//! other reference is unread.
+//!
+//! The grid crosses consumers and producers whose builds differ in framework,
+//! version, platform, platform version (defaulted and set), alias spelling (a
+//! custom alias, an upper-case one), and number (one, `<TargetFramework>`, to
+//! three). Each consumer is an F# project referencing every producer, and
+//! again one referencing only the plain producers (the recovery of the
+//! entry's references is all or nothing, so a non-plain producer can leave a
+//! plain one unrecovered). One real restore and one real
+//! `PrepareProjectReferences` give MSBuild's choice for each reference
+//! (`NearestTargetFramework`). Every cell is graded:
+//!
+//! - for a plain producer, the plan names MSBuild's build, or declines for a
+//!   reason it declines for without the plainness check (it loses nothing);
+//! - for any other producer, it names nothing;
+//! - where NuGet's restore finds no build compatible (`Unsupported`, which
+//!   MSBuild refuses to build), it names nothing.
+//!
+//! Every platform here is `browser`, whose builds restore with no package
+//! beyond the SDK's, so the grid runs offline.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use borzoi::observed::Unobserved;
+use borzoi::project_assets::{AssetsFile, resolve_assemblies_for_tfm};
+use borzoi::sdk_discovery::SdkDiscoveryEnv;
+use borzoi::semantic::{
+    CSHARP_CLOSURE_BUILT_TWICE, CSHARP_CLOSURE_NOT_PLAIN, planned_csharp_build,
+};
+use borzoi_spawn::BoundedCommand;
+
+const DOTNET_TIMEOUT: Duration = Duration::from_secs(900);
+
+/// One build a project declares: its alias, and the properties its
+/// `TargetFramework`-gated group sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Build {
+    alias: &'static str,
+    props: &'static str,
+}
+
+impl Build {
+    /// Its alias is its framework, which names no platform.
+    fn is_plain(self) -> bool {
+        self.props.is_empty()
+            && matches!(
+                self.alias,
+                "net8.0" | "net10.0" | "netstandard2.0" | "netstandard2.1"
+            )
+    }
+}
+
+const NET8: Build = Build {
+    alias: "net8.0",
+    props: "",
+};
+const NET10: Build = Build {
+    alias: "net10.0",
+    props: "",
+};
+const NETSTANDARD20: Build = Build {
+    alias: "netstandard2.0",
+    props: "",
+};
+const NETSTANDARD21: Build = Build {
+    alias: "netstandard2.1",
+    props: "",
+};
+/// `browser` at its default platform version, 1.0.
+const BROWSER: Build = Build {
+    alias: "net10.0-browser",
+    props: "",
+};
+/// The same alias, with the platform version set to 2.0.
+const BROWSER_2: Build = Build {
+    alias: "net10.0-browser",
+    props: "<TargetPlatformIdentifier>browser</TargetPlatformIdentifier>\
+            <TargetPlatformVersion>2.0</TargetPlatformVersion>",
+};
+const BROWSER_NET8: Build = Build {
+    alias: "net8.0-browser",
+    props: "",
+};
+/// An alias that names nothing: `.NETCoreApp` 10.0, set by property.
+const BANANA: Build = Build {
+    alias: "banana",
+    props: "<TargetFrameworkIdentifier>.NETCoreApp</TargetFrameworkIdentifier>\
+            <TargetFrameworkVersion>v10.0</TargetFrameworkVersion>",
+};
+/// `net8.0` spelt in upper case.
+const UPPER_NET8: Build = Build {
+    alias: "NET8.0",
+    props: "",
+};
+
+const PALETTE: [Build; 8] = [
+    NET8,
+    NET10,
+    NETSTANDARD20,
+    BROWSER,
+    BROWSER_2,
+    BROWSER_NET8,
+    BANANA,
+    UPPER_NET8,
+];
+
+/// The consumers: an F# project's one build each.
+const CONSUMERS: [Build; 6] = [
+    NET10,
+    NET8,
+    BROWSER,
+    Build {
+        alias: "net10.0-browser",
+        props: "<TargetPlatformIdentifier>browser</TargetPlatformIdentifier>\
+                <TargetPlatformVersion>3.0</TargetPlatformVersion>",
+    },
+    BROWSER_NET8,
+    Build {
+        alias: "app",
+        props: "<TargetFrameworkIdentifier>.NETCoreApp</TargetFrameworkIdentifier>\
+                <TargetFrameworkVersion>v10.0</TargetFrameworkVersion>\
+                <TargetPlatformIdentifier>browser</TargetPlatformIdentifier>\
+                <TargetPlatformVersion>2.0</TargetPlatformVersion>",
+    },
+];
+
+/// Which SDK a fixture restores with: the devshell's default (10), or 8,
+/// whose NuGet writes the assets file in its own shape (`project.frameworks`
+/// keyed by the framework, the alias in `targetAlias`, and `targets` keyed by
+/// a long name for some frameworks).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sdk {
+    Ten,
+    Eight,
+}
+
+impl Sdk {
+    /// The .NET install the fixture's `dotnet` and its reference packs are
+    /// from.
+    fn dotnet_root(self) -> PathBuf {
+        let var = match self {
+            Sdk::Ten => "DOTNET_ROOT",
+            Sdk::Eight => "BORZOI_DOTNET_ROOT_SDK8",
+        };
+        PathBuf::from(
+            std::env::var_os(var).unwrap_or_else(|| panic!("{var} (run under `nix develop`)")),
+        )
+    }
+}
+
+/// Every producer of one to `max` builds of `palette` whose aliases are
+/// distinct, as MSBuild compares them (without case).
+fn producers(palette: &[Build], max: usize) -> Vec<Vec<Build>> {
+    let mut out = Vec::new();
+    let n = palette.len();
+    for mask in 1u32..(1 << n) {
+        let builds: Vec<Build> = (0..n)
+            .filter(|i| mask & (1 << i) != 0)
+            .map(|i| palette[i])
+            .collect();
+        let aliases: BTreeSet<String> = builds
+            .iter()
+            .map(|b| b.alias.to_ascii_lowercase())
+            .collect();
+        if builds.len() <= max && aliases.len() == builds.len() {
+            out.push(builds);
+        }
+    }
+    out
+}
+
+/// A project file declaring `builds` (one as `<TargetFramework>`, several as
+/// `<TargetFrameworks>`), with `items`.
+fn project_file(builds: &[Build], items: &str) -> String {
+    let frameworks = match builds {
+        [one] => format!("<TargetFramework>{}</TargetFramework>", one.alias),
+        many => format!(
+            "<TargetFrameworks>{}</TargetFrameworks>",
+            many.iter().map(|b| b.alias).collect::<Vec<_>>().join(";")
+        ),
+    };
+    let gated: String = builds
+        .iter()
+        .filter(|b| !b.props.is_empty())
+        .map(|b| {
+            format!(
+                "  <PropertyGroup Condition=\"'$(TargetFramework)' == '{}'\">{}</PropertyGroup>\n",
+                b.alias, b.props
+            )
+        })
+        .collect();
+    format!(
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>{frameworks}</PropertyGroup>\n{gated}  <ItemGroup>\n{items}  </ItemGroup>\n</Project>\n"
+    )
+}
+
+/// `<ProjectReference>` items for `names`, each `<name>/<name>.csproj` beside
+/// the referencing project's directory.
+fn references(names: &[&str]) -> String {
+    names
+        .iter()
+        .map(|n| format!("    <ProjectReference Include=\"../{n}/{n}.csproj\" />\n"))
+        .collect()
+}
+
+/// A fixture root under the target directory, pinned to `sdk`.
+fn fixture_root(label: &str, sdk: Sdk) -> PathBuf {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock running")
+        .as_nanos();
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("tfm-{label}-{nonce}"));
+    std::fs::create_dir_all(&root).expect("mkdir fixture root");
+    if sdk == Sdk::Eight {
+        let version = crate::common::host_fs::read_dir(sdk.dotnet_root().join("sdk"))
+            .expect("the SDK 8 root's sdk directory")
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .find(|v| v.starts_with("8."))
+            .expect("an SDK 8 in BORZOI_DOTNET_ROOT_SDK8");
+        write(
+            &root.join("global.json"),
+            &format!("{{\"sdk\":{{\"version\":\"{version}\",\"rollForward\":\"disable\"}}}}"),
+        );
+    }
+    crate::common::host_fs::canonicalize(&root).expect("canonical fixture root")
+}
+
+fn write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(path, text).expect("write fixture file");
+}
+
+/// A `dotnet` of `sdk`'s install, in a stripped environment, as the other
+/// real-build differentials start one.
+fn dotnet_command(dir: &Path, sdk: Sdk) -> Command {
+    let root = sdk.dotnet_root();
+    let mut cmd = Command::new(root.join("dotnet"));
+    cmd.current_dir(dir);
+    cmd.env_clear();
+    for var in ["PATH", "HOME", "TMPDIR"] {
+        if let Ok(value) = std::env::var(var) {
+            cmd.env(var, value);
+        }
+    }
+    for (key, value) in std::env::vars() {
+        if key.starts_with("DOTNET_") || key.starts_with("NUGET_") {
+            cmd.env(key, value);
+        }
+    }
+    cmd.env("DOTNET_ROOT", &root);
+    cmd
+}
+
+/// `dotnet restore` of `project`, whose failure (an incompatible reference)
+/// still writes the assets file.
+fn restore(project: &Path, sdk: Sdk) {
+    let mut cmd = dotnet_command(project.parent().unwrap(), sdk);
+    cmd.args(["restore", "-nologo", "-v:q"]).arg(project);
+    BoundedCommand::new(cmd)
+        .timeout(DOTNET_TIMEOUT)
+        .run()
+        .expect("`dotnet restore` runs");
+}
+
+/// MSBuild's choice for each reference of the build `target_framework` of
+/// `project` (or its only build), by the file name of the referenced
+/// project: the alias of the build it builds.
+fn msbuild_choices(
+    project: &Path,
+    target_framework: Option<&str>,
+    sdk: Sdk,
+) -> BTreeMap<String, String> {
+    let dir = project.parent().unwrap();
+    let result = dir.join("borzoi-nearest.json");
+    let mut cmd = dotnet_command(dir, sdk);
+    cmd.args([
+        "msbuild",
+        "-nologo",
+        "-t:PrepareProjectReferences",
+        "-getItem:_MSBuildProjectReferenceExistent",
+    ])
+    .arg(format!("-getResultOutputFile:{}", result.display()))
+    .arg(project);
+    if let Some(tfm) = target_framework {
+        cmd.arg(format!("-p:TargetFramework={tfm}"));
+    }
+    BoundedCommand::new(cmd)
+        .timeout(DOTNET_TIMEOUT)
+        .run_ok(format_args!(
+            "`dotnet msbuild -t:PrepareProjectReferences` of {}",
+            project.display()
+        ));
+    let json: serde_json::Value = serde_json::from_str(
+        &crate::common::host_fs::read_to_string(&result).expect("the result file"),
+    )
+    .expect("MSBuild's JSON");
+    json["Items"]["_MSBuildProjectReferenceExistent"]
+        .as_array()
+        .expect("an item list")
+        .iter()
+        .map(|item| {
+            let identity = item["Identity"].as_str().expect("an identity");
+            let name = Path::new(identity)
+                .file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let set = item["SetTargetFramework"].as_str().unwrap_or("");
+            let chosen = item["NearestTargetFramework"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| set.strip_prefix("TargetFramework=").map(str::to_string))
+                .expect("MSBuild chose a build");
+            (name, chosen)
+        })
+        .collect()
+}
+
+/// The producers `project`'s restore found no compatible build of, by name.
+fn incompatible(project: &Path) -> BTreeSet<String> {
+    let assets: serde_json::Value = serde_json::from_str(
+        &crate::common::host_fs::read_to_string(
+            project.parent().unwrap().join("obj/project.assets.json"),
+        )
+        .expect("the assets file"),
+    )
+    .expect("assets JSON");
+    assets["targets"]
+        .as_object()
+        .expect("targets")
+        .values()
+        .flat_map(|target| target.as_object().expect("a target").iter())
+        .filter(|(_, entry)| {
+            entry["type"] == "project"
+                && entry["framework"]
+                    .as_str()
+                    .is_some_and(|f| f.starts_with("Unsupported"))
+        })
+        .map(|(name_version, _)| name_version.split('/').next().unwrap().to_string())
+        .collect()
+}
+
+/// What the plan asks the sidecar for, for the C# project `producer` that
+/// the F# project `app`, built as `consumer`, references: the build and its
+/// closure's builds, by file name, or why the reference is unread.
+fn plan(
+    app: &Path,
+    consumer: &str,
+    producer: &Path,
+    sdk: Sdk,
+) -> Result<(String, BTreeMap<String, String>), &'static str> {
+    let observer = Unobserved::Harness.msbuild_observer();
+    let recorded = resolve_assemblies_for_tfm(
+        &AssetsFile::under_obj(app.parent().unwrap()),
+        &sdk.dotnet_root(),
+        consumer,
+        &observer,
+    )
+    .map(|resolved| resolved.project_ref_tfms)
+    .unwrap_or_default();
+    let planned = planned_csharp_build(app, consumer, producer, &recorded, &observer)?;
+    // The sidecar refuses a closure that does not hold the reference itself
+    // (`MissingProjectTfm`), so such a plan serves nothing.
+    if !planned.1.contains_key(producer) {
+        return Err(REFUSED_BY_THE_SIDECAR);
+    }
+    Ok(planned).map(|(tfm, closure)| {
+        (
+            tfm,
+            closure
+                .into_iter()
+                .map(|(path, tfm)| {
+                    (
+                        path.file_stem().unwrap().to_string_lossy().into_owned(),
+                        tfm,
+                    )
+                })
+                .collect(),
+        )
+    })
+}
+
+/// Why a plan serves nothing though it names a build: its closure lacks the
+/// reference, which the sidecar refuses.
+const REFUSED_BY_THE_SIDECAR: &str = "the closure does not hold the reference";
+
+/// The grid's tally.
+#[derive(Debug, Default)]
+struct Tally {
+    /// Cells MSBuild builds.
+    graded: usize,
+    /// Plain cells the plan names, each MSBuild's build.
+    named: usize,
+    /// Plain cells the plan declines for a reason of its own before the
+    /// plainness check.
+    declined_as_before: usize,
+    /// Cells of a producer that is not plain, all unread.
+    not_plain: usize,
+    /// References NuGet finds no build of, all unread.
+    incompatible: usize,
+}
+
+/// Build the grid of `producers` under each of `consumers` with `sdk`, and
+/// hold each cell to MSBuild, returning the tally; each cell's line is
+/// printed (`[tfm-cell]`) for a census.
+fn run_grid(label: &str, sdk: Sdk, consumers: &[Build], producers: &[Vec<Build>]) -> Tally {
+    let root = fixture_root(label, sdk);
+    let names: Vec<String> = (0..producers.len()).map(|i| format!("P{i:03}")).collect();
+    for (builds, name) in producers.iter().zip(&names) {
+        write(
+            &root.join(name).join(format!("{name}.csproj")),
+            &project_file(builds, ""),
+        );
+    }
+    let plain: BTreeSet<&String> = names
+        .iter()
+        .zip(producers)
+        .filter(|(_, builds)| builds.iter().all(|b| b.is_plain()))
+        .map(|(name, _)| name)
+        .collect();
+    let mut tally = Tally::default();
+    let mut failures = Vec::new();
+    for (c, consumer) in consumers.iter().enumerate() {
+        for only_plain in [false, true] {
+            let app_name = format!("App{c}{}", if only_plain { "p" } else { "" });
+            let app = root.join(&app_name).join(format!("{app_name}.fsproj"));
+            write(
+                &app.parent().unwrap().join("App.fs"),
+                &format!("module {app_name}\nlet x = 1\n"),
+            );
+            let chosen: Vec<&str> = names
+                .iter()
+                .filter(|n| !only_plain || plain.contains(n))
+                .map(String::as_str)
+                .collect();
+            let items = |names: &[&str]| -> String {
+                format!("    <Compile Include=\"App.fs\" />\n{}", references(names))
+            };
+            write(&app, &project_file(&[*consumer], &items(&chosen)));
+            restore(&app, sdk);
+            let refused = incompatible(&app);
+            for name in &refused {
+                tally.incompatible += 1;
+                let producer = root.join(name).join(format!("{name}.csproj"));
+                if let Ok((tfm, _)) = plan(&app, consumer.alias, &producer, sdk) {
+                    failures.push(format!(
+                        "{app_name} ({}) -> {name}: NuGet finds no compatible build, and we name {tfm}",
+                        consumer.alias
+                    ));
+                }
+            }
+            let compatible: Vec<&str> = chosen
+                .iter()
+                .copied()
+                .filter(|n| !refused.contains(*n))
+                .collect();
+            write(&app, &project_file(&[*consumer], &items(&compatible)));
+            restore(&app, sdk);
+            let theirs = msbuild_choices(&app, None, sdk);
+            for name in compatible {
+                let builds = &producers[names.iter().position(|n| n == name).unwrap()];
+                let truth = theirs.get(name).expect("MSBuild names every reference");
+                let producer = root.join(name).join(format!("{name}.csproj"));
+                let ours = plan(&app, consumer.alias, &producer, sdk);
+                tally.graded += 1;
+                eprintln!(
+                    "[tfm-cell]\t{sdk:?}\t{app_name}\t{}{}\t{}\t{truth}\t{}",
+                    consumer.alias,
+                    if consumer.props.is_empty() { "" } else { "*" },
+                    builds
+                        .iter()
+                        .map(|b| format!(
+                            "{}{}",
+                            b.alias,
+                            if b.props.is_empty() { "" } else { "*" }
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(";"),
+                    match &ours {
+                        Ok((tfm, _)) => tfm.as_str(),
+                        Err(why) => why,
+                    }
+                );
+                let case = format!("{app_name} ({}) -> {name} {builds:?}", consumer.alias);
+                match (plain.contains(&name.to_string()), ours) {
+                    (true, Ok((tfm, _))) if &tfm == truth => tally.named += 1,
+                    (true, Ok((tfm, _))) => {
+                        failures.push(format!("{case}: we name {tfm}, MSBuild builds {truth}"))
+                    }
+                    (true, Err(why))
+                        if why == CSHARP_CLOSURE_NOT_PLAIN || why == CSHARP_CLOSURE_BUILT_TWICE =>
+                    {
+                        failures.push(format!("{case}: a plain closure lost: {why}"))
+                    }
+                    (true, Err(_)) => tally.declined_as_before += 1,
+                    (false, Ok((tfm, _))) => failures.push(format!(
+                        "{case}: not plain, and we name {tfm} (MSBuild builds {truth})"
+                    )),
+                    (false, Err(_)) => tally.not_plain += 1,
+                }
+            }
+        }
+    }
+    eprintln!("producer framework grid ({label}): {tally:?}");
+    assert!(
+        failures.is_empty(),
+        "{} cells wrong:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    assert!(
+        tally.named > 0,
+        "no cell is named, so the grid grades nothing"
+    );
+    tally
+}
+
+/// The grid over producers of one and two builds, with SDK 10, in the
+/// ordinary suite.
+#[test]
+fn a_plain_closure_is_built_as_msbuild_builds_it_and_no_other_is() {
+    run_grid("pairs", Sdk::Ten, &CONSUMERS, &producers(&PALETTE, 2));
+}
+
+/// The whole grid, producers of up to three builds. Ignored: it restores a
+/// few hundred projects.
+#[test]
+#[ignore = "restores the whole grid; run with --ignored"]
+fn a_plain_closure_is_built_as_msbuild_builds_it_over_the_whole_grid() {
+    run_grid("whole", Sdk::Ten, &CONSUMERS, &producers(&PALETTE, 3));
+}
+
+/// SDK 8's NuGet writes the assets file in its own shape: `project.frameworks`
+/// keyed by the framework with the alias in `targetAlias`, and `targets` keyed
+/// by a long name for `netstandard2.1` (`.NETStandard,Version=v2.1`). Plain
+/// closures are named as before on it, and a browser build is not.
+#[test]
+fn sdk_8_s_assets_files_read_alike() {
+    run_grid(
+        "sdk8",
+        Sdk::Eight,
+        &[NET8, BROWSER_NET8],
+        &producers(&[NET8, NETSTANDARD20, NETSTANDARD21, BROWSER_NET8], 2),
+    );
+}
+
+/// A C# reference reached through a linked folder: `ws/Mid` links to
+/// `vault/Mid`, whose restore records its reference to `../Deep/Deep.csproj`,
+/// which MSBuild resolves beside `vault/Mid`'s real directory. A decoy
+/// `ws/Deep`, where `ws/Mid/../Deep` would lead read by its text, declares a
+/// browser build. The plan names Mid's and Deep's builds as MSBuild does,
+/// reading Deep's assets from `vault`.
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_reads_its_references_beside_its_real_directory() {
+    let root = fixture_root("linked", Sdk::Ten);
+    write(
+        &root.join("vault/Deep/Deep.csproj"),
+        &project_file(&[NET8, NET10], ""),
+    );
+    write(
+        &root.join("vault/Mid/Mid.csproj"),
+        &project_file(&[NET8, NET10], &references(&["Deep"])),
+    );
+    write(
+        &root.join("ws/Deep/Deep.csproj"),
+        &project_file(&[BROWSER_NET8], ""),
+    );
+    std::os::unix::fs::symlink(root.join("vault/Mid"), root.join("ws/Mid")).expect("link");
+    let app = root.join("ws/App/App.fsproj");
+    write(
+        &app.parent().unwrap().join("App.fs"),
+        "module App\nlet x = 1\n",
+    );
+    write(
+        &app,
+        &project_file(
+            &[NET10],
+            &format!(
+                "    <Compile Include=\"App.fs\" />\n{}",
+                references(&["Mid"])
+            ),
+        ),
+    );
+    restore(&app, Sdk::Ten);
+    // Restored through the link, Mid's own restore drops its relative
+    // reference (`restore.rs`'s "Only from a real directory"); restored by its
+    // real path, it records Deep beside `vault/Mid`.
+    restore(&root.join("vault/Mid/Mid.csproj"), Sdk::Ten);
+    let app_takes = msbuild_choices(&app, None, Sdk::Ten);
+    let mid_takes = msbuild_choices(
+        &root.join("vault/Mid/Mid.csproj"),
+        Some("net10.0"),
+        Sdk::Ten,
+    );
+    // The plan is handed each C# reference by its real path, as the graph
+    // walk canonicalises it.
+    let mid = crate::common::host_fs::canonicalize(root.join("ws/Mid/Mid.csproj")).unwrap();
+    assert_eq!(mid, root.join("vault/Mid/Mid.csproj"));
+    let (tfm, closure) = plan(&app, "net10.0", &mid, Sdk::Ten).expect("a plain closure is named");
+    assert_eq!(Some(&tfm), app_takes.get("Mid"));
+    assert_eq!(closure.get("Deep"), mid_takes.get("Deep"));
+    assert_eq!(closure.get("Deep").map(String::as_str), Some("net10.0"));
+}
+
+/// Two builds of one project chosen in the plain domain: App (`net10.0`)
+/// references X (`net8.0`), which references Deep (`net8.0;net10.0`). X's
+/// build takes Deep's `net8.0`, and App's build takes Deep's `net10.0`
+/// through the transitive reference the SDK adds, so MSBuild builds Deep
+/// twice and compiles App against the `net10.0` one. X's plan, whose closure
+/// holds Deep's `net8.0`, is refused. Where Deep has only `net8.0`, both
+/// take it, and X is named.
+#[test]
+fn a_project_the_entry_builds_otherwise_is_not_served() {
+    for deep_builds in [&[NET8, NET10][..], &[NET8][..]] {
+        let root = fixture_root("twice", Sdk::Ten);
+        write(
+            &root.join("Deep/Deep.csproj"),
+            &project_file(deep_builds, ""),
+        );
+        write(
+            &root.join("X/X.csproj"),
+            &project_file(&[NET8], &references(&["Deep"])),
+        );
+        let app = root.join("App/App.fsproj");
+        write(
+            &app.parent().unwrap().join("App.fs"),
+            "module App\nlet x = 1\n",
+        );
+        write(
+            &app,
+            &project_file(
+                &[NET10],
+                &format!("    <Compile Include=\"App.fs\" />\n{}", references(&["X"])),
+            ),
+        );
+        restore(&app, Sdk::Ten);
+        let app_takes = msbuild_choices(&app, None, Sdk::Ten);
+        let x_takes = msbuild_choices(&root.join("X/X.csproj"), None, Sdk::Ten);
+        let builds_of_deep: BTreeSet<&String> = [app_takes.get("Deep"), x_takes.get("Deep")]
+            .into_iter()
+            .map(|chosen| chosen.expect("each build references Deep"))
+            .collect();
+        let ours = plan(&app, "net10.0", &root.join("X/X.csproj"), Sdk::Ten);
+        match builds_of_deep.iter().collect::<Vec<_>>().as_slice() {
+            [one] => assert_eq!(
+                ours.map(|(_, closure)| closure.get("Deep").cloned()),
+                Ok(Some((**one).clone())),
+                "every build takes Deep's {one}"
+            ),
+            several => assert_eq!(
+                ours.map(|(tfm, _)| tfm),
+                Err(CSHARP_CLOSURE_BUILT_TWICE),
+                "MSBuild builds Deep as each of {several:?}"
+            ),
+        }
+    }
+}
+
+/// A reference carrying `SetTargetFramework` builds the build it names, which
+/// a restore does not record: NuGet's own choice is in the assets file. On
+/// the entry's own reference, the graph the env is folded from never follows
+/// such a reference, and no build of it is named for it.
+#[test]
+fn set_target_framework_on_the_entry_s_reference_is_never_folded() {
+    let root = fixture_root("set-target-framework", Sdk::Ten);
+    write(
+        &root.join("Lib/Lib.csproj"),
+        &project_file(&[NET8, NET10], ""),
+    );
+    let app = root.join("App/App.fsproj");
+    write(
+        &app.parent().unwrap().join("App.fs"),
+        "module App\nlet x = 1\n",
+    );
+    write(
+        &app,
+        &project_file(
+            &[NET10],
+            "    <Compile Include=\"App.fs\" />\n    \
+             <ProjectReference Include=\"../Lib/Lib.csproj\" SetTargetFramework=\"TargetFramework=net8.0\" />\n",
+        ),
+    );
+    restore(&app, Sdk::Ten);
+    assert_eq!(
+        msbuild_choices(&app, None, Sdk::Ten)
+            .get("Lib")
+            .map(String::as_str),
+        Some("net8.0"),
+        "precondition: the build takes the build the metadata names"
+    );
+    let workspace = crate::common::workspace(SdkDiscoveryEnv {
+        dotnet_root: Some(Sdk::Ten.dotnet_root()),
+        ..SdkDiscoveryEnv::from_process_env()
+    });
+    let graph = workspace.project_graph_with_producer_tfms(
+        &app,
+        &BTreeMap::new(),
+        &workspace.reads_begin(),
+    );
+    assert!(
+        !graph
+            .nodes
+            .iter()
+            .any(|n| n.path.ends_with("Lib/Lib.csproj")),
+        "the reference is not followed: {:?}",
+        graph.nodes.iter().map(|n| &n.path).collect::<Vec<_>>()
+    );
+}
+
+/// The same metadata on a reference *inside* a C# project's closure is seen
+/// by neither the assets files nor the evaluator, which stops at a C#
+/// project: Mid's `net10.0` build references Deep with
+/// `SetTargetFramework="TargetFramework=net8.0"`, MSBuild builds Deep's
+/// `net8.0`, and the plan names the `net10.0` the restore recorded. A known
+/// gap (WoofWare/borzoi#2232), pinned so that a fix flips it.
+#[test]
+fn set_target_framework_inside_a_csharp_closure_is_a_pinned_gap() {
+    let root = fixture_root("nested-set-target-framework", Sdk::Ten);
+    write(
+        &root.join("Deep/Deep.csproj"),
+        &project_file(&[NET8, NET10], ""),
+    );
+    write(
+        &root.join("Mid/Mid.csproj"),
+        &project_file(
+            &[NET10],
+            "    <ProjectReference Include=\"../Deep/Deep.csproj\" SetTargetFramework=\"TargetFramework=net8.0\" />\n",
+        ),
+    );
+    let app = root.join("App/App.fsproj");
+    write(
+        &app.parent().unwrap().join("App.fs"),
+        "module App\nlet x = 1\n",
+    );
+    write(
+        &app,
+        &project_file(
+            &[NET10],
+            &format!(
+                "    <Compile Include=\"App.fs\" />\n{}",
+                references(&["Mid"])
+            ),
+        ),
+    );
+    restore(&app, Sdk::Ten);
+    let mid_takes = msbuild_choices(&root.join("Mid/Mid.csproj"), None, Sdk::Ten);
+    assert_eq!(mid_takes.get("Deep").map(String::as_str), Some("net8.0"));
+    let (_, closure) = plan(&app, "net10.0", &root.join("Mid/Mid.csproj"), Sdk::Ten)
+        .expect("the plan names a build");
+    assert_eq!(
+        closure.get("Deep").map(String::as_str),
+        Some("net10.0"),
+        "#2232: the plan names the build the restore recorded, not the one MSBuild builds"
+    );
+}
