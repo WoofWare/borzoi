@@ -1,0 +1,563 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib stale_build_tests::a_build_written_while_a_request_runs_is_answered_by_the_next
+Cold/DebugFileThenDll/racy/event/point-0	at judged-dll served string; fresh string
+Cold/DebugFileThenDll/racy/event/point-1	at judged-debugfile served no-lib NotBuilt; fresh string
+Cold/DebugFileThenDll/racy/event/point-2	at judged-time served no-lib NotBuilt; fresh string
+Cold/DebugFileThenDll/racy/event/point-3	at judged-source served string; fresh string
+Cold/DebugFileThenDll/racy/event/point-4	at resolved served string; fresh string
+Cold/DebugFileThenDll/racy/event/point-5	at before-read-System.Runtime.dll served string; fresh string
+Cold/DebugFileThenDll/racy/event/point-6	at before-read-Lib.dll served int; fresh string
+Cold/DebugFileThenDll/racy/event/point-7	at contents-read served int; fresh string
+Cold/DebugFileThenDll/racy/no-event/point-0	at judged-dll served string; fresh string
+Cold/DebugFileThenDll/racy/no-event/point-1	at judged-debugfile served no-lib NotBuilt; fresh string
+Cold/DebugFileThenDll/racy/no-event/point-2	at judged-time served no-lib NotBuilt; fresh string
+Cold/DebugFileThenDll/racy/no-event/point-3	at judged-source served string; fresh string
+Cold/DebugFileThenDll/racy/no-event/point-4	at resolved served string; fresh string
+Cold/DebugFileThenDll/racy/no-event/point-5	at before-read-System.Runtime.dll served string; fresh string
+Cold/DebugFileThenDll/racy/no-event/point-6	at before-read-Lib.dll served int; fresh string
+Cold/DebugFileThenDll/racy/no-event/point-7	at contents-read served int; fresh string
+Cold/DebugFileThenDll/settled/event/point-0	at judged-dll served string; fresh string
+Cold/DebugFileThenDll/settled/event/point-1	at judged-debugfile served no-lib NotBuilt; fresh string
+Cold/DebugFileThenDll/settled/event/point-2	at judged-time served no-lib NotBuilt; fresh string
+Cold/DebugFileThenDll/settled/event/point-3	at judged-source served string; fresh string
+Cold/DebugFileThenDll/settled/event/point-4	at resolved served string; fresh string
+Cold/DebugFileThenDll/settled/event/point-5	at before-read-System.Runtime.dll served string; fresh string
+Cold/DebugFileThenDll/settled/event/point-6	at before-read-Lib.dll served int; fresh string
+Cold/DebugFileThenDll/settled/event/point-7	at contents-read served int; fresh string
+Cold/DebugFileThenDll/settled/no-event/point-0	at judged-dll served string; fresh string
+Cold/DebugFileThenDll/settled/no-event/point-1	at judged-debugfile served no-lib NotBuilt; fresh string
+Cold/DebugFileThenDll/settled/no-event/point-2	at judged-time served no-lib NotBuilt; fresh string
+Cold/DebugFileThenDll/settled/no-event/point-3	at judged-source served string; fresh string
+Cold/DebugFileThenDll/settled/no-event/point-4	at resolved served string; fresh string
+Cold/DebugFileThenDll/settled/no-event/point-5	at before-read-System.Runtime.dll served string; fresh string
+Cold/DebugFileThenDll/settled/no-event/point-6	at before-read-Lib.dll served int; fresh string
+Cold/DebugFileThenDll/settled/no-event/point-7	at contents-read served int; fresh string
+Cold/DllRetimedAfter/racy/event/point-0	at judged-dll served int; fresh int
+Cold/DllRetimedAfter/racy/event/point-1	at judged-debugfile served int; fresh int
+Cold/DllRetimedAfter/racy/event/point-2	at judged-time served int; fresh int
+Cold/DllRetimedAfter/racy/event/point-3	at judged-source served int; fresh int
+Cold/DllRetimedAfter/racy/event/point-4	at resolved served int; fresh int
+Cold/DllRetimedAfter/racy/event/point-5	at before-read-System.Runtime.dll served int; fresh int
+Cold/DllRetimedAfter/racy/event/point-6	at before-read-Lib.dll served int; fresh int
+Cold/DllRetimedAfter/racy/event/point-7	at contents-read served int; fresh int
+Cold/DllRetimedAfter/racy/no-event/point-0	at judged-dll served int; fresh int
+Cold/DllRetimedAfter/racy/no-event/point-1	at judged-debugfile served int; fresh int
+Cold/DllRetimedAfter/racy/no-event/point-2	at judged-time served int; fresh int
+Cold/DllRetimedAfter/racy/no-event/point-3	at judged-source served int; fresh int
+Cold/DllRetimedAfter/racy/no-event/point-4	at resolved served int; fresh int
+Cold/DllRetimedAfter/racy/no-event/point-5	at before-read-System.Runtime.dll served int; fresh int
+Cold/DllRetimedAfter/racy/no-event/point-6	at before-read-Lib.dll served int; fresh int
+Cold/DllRetimedAfter/racy/no-event/point-7	at contents-read served int; fresh int
+Cold/DllRetimedAfter/settled/event/point-0	at judged-dll served int; fresh int
+Cold/DllRetimedAfter/settled/event/point-1	at judged-debugfile served int; fresh int
+Cold/DllRetimedAfter/settled/event/point-2	at judged-time served int; fresh int
+Cold/DllRetimedAfter/settled/event/point-3	at judged-source served int; fresh int
+Cold/DllRetimedAfter/settled/event/point-4	at resolved served int; fresh int
+Cold/DllRetimedAfter/settled/event/point-5	at before-read-System.Runtime.dll served int; fresh int
+Cold/DllRetimedAfter/settled/event/point-6	at before-read-Lib.dll served int; fresh int
+Cold/DllRetimedAfter/settled/event/point-7	at contents-read served int; fresh int
+Cold/DllRetimedAfter/settled/no-event/point-0	at judged-dll served int; fresh int
+Cold/DllRetimedAfter/settled/no-event/point-1	at judged-debugfile served int; fresh int
+Cold/DllRetimedAfter/settled/no-event/point-2	at judged-time served int; fresh int
+Cold/DllRetimedAfter/settled/no-event/point-3	at judged-source served int; fresh int
+Cold/DllRetimedAfter/settled/no-event/point-4	at resolved served int; fresh int
+Cold/DllRetimedAfter/settled/no-event/point-5	at before-read-System.Runtime.dll served int; fresh int
+Cold/DllRetimedAfter/settled/no-event/point-6	at before-read-Lib.dll served int; fresh int
+Cold/DllRetimedAfter/settled/no-event/point-7	at contents-read served int; fresh int
+Cold/DllRetimedBefore/racy/event/point-0	at judged-dll served int; fresh int
+Cold/DllRetimedBefore/racy/event/point-1	at judged-debugfile served int; fresh int
+Cold/DllRetimedBefore/racy/event/point-2	at judged-time served int; fresh int
+Cold/DllRetimedBefore/racy/event/point-3	at judged-source served int; fresh int
+Cold/DllRetimedBefore/racy/event/point-4	at resolved served int; fresh int
+Cold/DllRetimedBefore/racy/event/point-5	at before-read-System.Runtime.dll served int; fresh int
+Cold/DllRetimedBefore/racy/event/point-6	at before-read-Lib.dll served int; fresh int
+Cold/DllRetimedBefore/racy/event/point-7	at contents-read served int; fresh int
+Cold/DllRetimedBefore/racy/no-event/point-0	at judged-dll served int; fresh int
+Cold/DllRetimedBefore/racy/no-event/point-1	at judged-debugfile served int; fresh int
+Cold/DllRetimedBefore/racy/no-event/point-2	at judged-time served int; fresh int
+Cold/DllRetimedBefore/racy/no-event/point-3	at judged-source served int; fresh int
+Cold/DllRetimedBefore/racy/no-event/point-4	at resolved served int; fresh int
+Cold/DllRetimedBefore/racy/no-event/point-5	at before-read-System.Runtime.dll served int; fresh int
+Cold/DllRetimedBefore/racy/no-event/point-6	at before-read-Lib.dll served int; fresh int
+Cold/DllRetimedBefore/racy/no-event/point-7	at contents-read served int; fresh int
+Cold/DllRetimedBefore/settled/event/point-0	at judged-dll served int; fresh int
+Cold/DllRetimedBefore/settled/event/point-1	at judged-debugfile served int; fresh int
+Cold/DllRetimedBefore/settled/event/point-2	at judged-time served int; fresh int
+Cold/DllRetimedBefore/settled/event/point-3	at judged-source served int; fresh int
+Cold/DllRetimedBefore/settled/event/point-4	at resolved served int; fresh int
+Cold/DllRetimedBefore/settled/event/point-5	at before-read-System.Runtime.dll served int; fresh int
+Cold/DllRetimedBefore/settled/event/point-6	at before-read-Lib.dll served int; fresh int
+Cold/DllRetimedBefore/settled/event/point-7	at contents-read served int; fresh int
+Cold/DllRetimedBefore/settled/no-event/point-0	at judged-dll served int; fresh int
+Cold/DllRetimedBefore/settled/no-event/point-1	at judged-debugfile served int; fresh int
+Cold/DllRetimedBefore/settled/no-event/point-2	at judged-time served int; fresh int
+Cold/DllRetimedBefore/settled/no-event/point-3	at judged-source served int; fresh int
+Cold/DllRetimedBefore/settled/no-event/point-4	at resolved served int; fresh int
+Cold/DllRetimedBefore/settled/no-event/point-5	at before-read-System.Runtime.dll served int; fresh int
+Cold/DllRetimedBefore/settled/no-event/point-6	at before-read-Lib.dll served int; fresh int
+Cold/DllRetimedBefore/settled/no-event/point-7	at contents-read served int; fresh int
+Cold/DllThenDebugFile/racy/event/point-0	at judged-dll served string; fresh string
+Cold/DllThenDebugFile/racy/event/point-1	at judged-debugfile served string; fresh string
+Cold/DllThenDebugFile/racy/event/point-2	at judged-time served no-lib NotBuilt; fresh string
+Cold/DllThenDebugFile/racy/event/point-3	at judged-source served string; fresh string
+Cold/DllThenDebugFile/racy/event/point-4	at resolved served string; fresh string
+Cold/DllThenDebugFile/racy/event/point-5	at before-read-System.Runtime.dll served string; fresh string
+Cold/DllThenDebugFile/racy/event/point-6	at before-read-Lib.dll served string; fresh string
+Cold/DllThenDebugFile/racy/event/point-7	at contents-read served int; fresh string
+Cold/DllThenDebugFile/racy/no-event/point-0	at judged-dll served string; fresh string
+Cold/DllThenDebugFile/racy/no-event/point-1	at judged-debugfile served string; fresh string
+Cold/DllThenDebugFile/racy/no-event/point-2	at judged-time served no-lib NotBuilt; fresh string
+Cold/DllThenDebugFile/racy/no-event/point-3	at judged-source served string; fresh string
+Cold/DllThenDebugFile/racy/no-event/point-4	at resolved served string; fresh string
+Cold/DllThenDebugFile/racy/no-event/point-5	at before-read-System.Runtime.dll served string; fresh string
+Cold/DllThenDebugFile/racy/no-event/point-6	at before-read-Lib.dll served string; fresh string
+Cold/DllThenDebugFile/racy/no-event/point-7	at contents-read served int; fresh string
+Cold/DllThenDebugFile/settled/event/point-0	at judged-dll served string; fresh string
+Cold/DllThenDebugFile/settled/event/point-1	at judged-debugfile served string; fresh string
+Cold/DllThenDebugFile/settled/event/point-2	at judged-time served no-lib NotBuilt; fresh string
+Cold/DllThenDebugFile/settled/event/point-3	at judged-source served string; fresh string
+Cold/DllThenDebugFile/settled/event/point-4	at resolved served string; fresh string
+Cold/DllThenDebugFile/settled/event/point-5	at before-read-System.Runtime.dll served string; fresh string
+Cold/DllThenDebugFile/settled/event/point-6	at before-read-Lib.dll served string; fresh string
+Cold/DllThenDebugFile/settled/event/point-7	at contents-read served int; fresh string
+Cold/DllThenDebugFile/settled/no-event/point-0	at judged-dll served string; fresh string
+Cold/DllThenDebugFile/settled/no-event/point-1	at judged-debugfile served string; fresh string
+Cold/DllThenDebugFile/settled/no-event/point-2	at judged-time served no-lib NotBuilt; fresh string
+Cold/DllThenDebugFile/settled/no-event/point-3	at judged-source served string; fresh string
+Cold/DllThenDebugFile/settled/no-event/point-4	at resolved served string; fresh string
+Cold/DllThenDebugFile/settled/no-event/point-5	at before-read-System.Runtime.dll served string; fresh string
+Cold/DllThenDebugFile/settled/no-event/point-6	at before-read-Lib.dll served string; fresh string
+Cold/DllThenDebugFile/settled/no-event/point-7	at contents-read served int; fresh string
+Cold/OlderBuildPutBack/racy/event/point-0	at judged-dll served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/racy/event/point-1	at judged-debugfile served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/racy/event/point-2	at judged-time served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/racy/event/point-3	at judged-source served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/racy/event/point-4	at resolved served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/racy/event/point-5	at before-read-System.Runtime.dll served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/racy/event/point-6	at before-read-Lib.dll served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/racy/event/point-7	at contents-read served string; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/racy/no-event/point-0	at judged-dll served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/racy/no-event/point-1	at judged-debugfile served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/racy/no-event/point-2	at judged-time served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/racy/no-event/point-3	at judged-source served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/racy/no-event/point-4	at resolved served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/racy/no-event/point-5	at before-read-System.Runtime.dll served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/racy/no-event/point-6	at before-read-Lib.dll served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/racy/no-event/point-7	at contents-read served string; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/settled/event/point-0	at judged-dll served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/settled/event/point-1	at judged-debugfile served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/settled/event/point-2	at judged-time served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/settled/event/point-3	at judged-source served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/settled/event/point-4	at resolved served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/settled/event/point-5	at before-read-System.Runtime.dll served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/settled/event/point-6	at before-read-Lib.dll served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/settled/event/point-7	at contents-read served string; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/settled/no-event/point-0	at judged-dll served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/settled/no-event/point-1	at judged-debugfile served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/settled/no-event/point-2	at judged-time served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/settled/no-event/point-3	at judged-source served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/settled/no-event/point-4	at resolved served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/settled/no-event/point-5	at before-read-System.Runtime.dll served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/settled/no-event/point-6	at before-read-Lib.dll served int; fresh no-lib NotBuilt
+Cold/OlderBuildPutBack/settled/no-event/point-7	at contents-read served string; fresh no-lib NotBuilt
+Cold/SourceSaved/racy/event/point-0	at judged-dll served no-lib NotBuilt; fresh no-lib NotBuilt
+Cold/SourceSaved/racy/event/point-1	at judged-debugfile served no-lib NotBuilt; fresh no-lib NotBuilt
+Cold/SourceSaved/racy/event/point-2	at judged-time served no-lib NotBuilt; fresh no-lib NotBuilt
+Cold/SourceSaved/racy/event/point-3	at judged-source served int; fresh no-lib NotBuilt
+Cold/SourceSaved/racy/event/point-4	at resolved served int; fresh no-lib NotBuilt
+Cold/SourceSaved/racy/event/point-5	at before-read-System.Runtime.dll served int; fresh no-lib NotBuilt
+Cold/SourceSaved/racy/event/point-6	at before-read-Lib.dll served int; fresh no-lib NotBuilt
+Cold/SourceSaved/racy/event/point-7	at contents-read served int; fresh no-lib NotBuilt
+Cold/SourceSaved/racy/no-event/point-0	at judged-dll served no-lib NotBuilt; fresh no-lib NotBuilt
+Cold/SourceSaved/racy/no-event/point-1	at judged-debugfile served no-lib NotBuilt; fresh no-lib NotBuilt
+Cold/SourceSaved/racy/no-event/point-2	at judged-time served no-lib NotBuilt; fresh no-lib NotBuilt
+Cold/SourceSaved/racy/no-event/point-3	at judged-source served int; fresh no-lib NotBuilt
+Cold/SourceSaved/racy/no-event/point-4	at resolved served int; fresh no-lib NotBuilt
+Cold/SourceSaved/racy/no-event/point-5	at before-read-System.Runtime.dll served int; fresh no-lib NotBuilt
+Cold/SourceSaved/racy/no-event/point-6	at before-read-Lib.dll served int; fresh no-lib NotBuilt
+Cold/SourceSaved/racy/no-event/point-7	at contents-read served int; fresh no-lib NotBuilt
+Cold/SourceSaved/settled/event/point-0	at judged-dll served no-lib NotBuilt; fresh no-lib NotBuilt
+Cold/SourceSaved/settled/event/point-1	at judged-debugfile served no-lib NotBuilt; fresh no-lib NotBuilt
+Cold/SourceSaved/settled/event/point-2	at judged-time served no-lib NotBuilt; fresh no-lib NotBuilt
+Cold/SourceSaved/settled/event/point-3	at judged-source served int; fresh no-lib NotBuilt
+Cold/SourceSaved/settled/event/point-4	at resolved served int; fresh no-lib NotBuilt
+Cold/SourceSaved/settled/event/point-5	at before-read-System.Runtime.dll served int; fresh no-lib NotBuilt
+Cold/SourceSaved/settled/event/point-6	at before-read-Lib.dll served int; fresh no-lib NotBuilt
+Cold/SourceSaved/settled/event/point-7	at contents-read served int; fresh no-lib NotBuilt
+Cold/SourceSaved/settled/no-event/point-0	at judged-dll served no-lib NotBuilt; fresh no-lib NotBuilt
+Cold/SourceSaved/settled/no-event/point-1	at judged-debugfile served no-lib NotBuilt; fresh no-lib NotBuilt
+Cold/SourceSaved/settled/no-event/point-2	at judged-time served no-lib NotBuilt; fresh no-lib NotBuilt
+Cold/SourceSaved/settled/no-event/point-3	at judged-source served int; fresh no-lib NotBuilt
+Cold/SourceSaved/settled/no-event/point-4	at resolved served int; fresh no-lib NotBuilt
+Cold/SourceSaved/settled/no-event/point-5	at before-read-System.Runtime.dll served int; fresh no-lib NotBuilt
+Cold/SourceSaved/settled/no-event/point-6	at before-read-Lib.dll served int; fresh no-lib NotBuilt
+Cold/SourceSaved/settled/no-event/point-7	at contents-read served int; fresh no-lib NotBuilt
+Cold/WholeBuild/racy/event/point-0	at judged-dll served string; fresh string
+Cold/WholeBuild/racy/event/point-1	at judged-debugfile served string; fresh string
+Cold/WholeBuild/racy/event/point-2	at judged-time served no-lib NotBuilt; fresh string
+Cold/WholeBuild/racy/event/point-3	at judged-source served string; fresh string
+Cold/WholeBuild/racy/event/point-4	at resolved served string; fresh string
+Cold/WholeBuild/racy/event/point-5	at before-read-System.Runtime.dll served string; fresh string
+Cold/WholeBuild/racy/event/point-6	at before-read-Lib.dll served string; fresh string
+Cold/WholeBuild/racy/event/point-7	at contents-read served int; fresh string
+Cold/WholeBuild/racy/no-event/point-0	at judged-dll served string; fresh string
+Cold/WholeBuild/racy/no-event/point-1	at judged-debugfile served string; fresh string
+Cold/WholeBuild/racy/no-event/point-2	at judged-time served no-lib NotBuilt; fresh string
+Cold/WholeBuild/racy/no-event/point-3	at judged-source served string; fresh string
+Cold/WholeBuild/racy/no-event/point-4	at resolved served string; fresh string
+Cold/WholeBuild/racy/no-event/point-5	at before-read-System.Runtime.dll served string; fresh string
+Cold/WholeBuild/racy/no-event/point-6	at before-read-Lib.dll served string; fresh string
+Cold/WholeBuild/racy/no-event/point-7	at contents-read served int; fresh string
+Cold/WholeBuild/settled/event/point-0	at judged-dll served string; fresh string
+Cold/WholeBuild/settled/event/point-1	at judged-debugfile served string; fresh string
+Cold/WholeBuild/settled/event/point-2	at judged-time served no-lib NotBuilt; fresh string
+Cold/WholeBuild/settled/event/point-3	at judged-source served string; fresh string
+Cold/WholeBuild/settled/event/point-4	at resolved served string; fresh string
+Cold/WholeBuild/settled/event/point-5	at before-read-System.Runtime.dll served string; fresh string
+Cold/WholeBuild/settled/event/point-6	at before-read-Lib.dll served string; fresh string
+Cold/WholeBuild/settled/event/point-7	at contents-read served int; fresh string
+Cold/WholeBuild/settled/no-event/point-0	at judged-dll served string; fresh string
+Cold/WholeBuild/settled/no-event/point-1	at judged-debugfile served string; fresh string
+Cold/WholeBuild/settled/no-event/point-2	at judged-time served no-lib NotBuilt; fresh string
+Cold/WholeBuild/settled/no-event/point-3	at judged-source served string; fresh string
+Cold/WholeBuild/settled/no-event/point-4	at resolved served string; fresh string
+Cold/WholeBuild/settled/no-event/point-5	at before-read-System.Runtime.dll served string; fresh string
+Cold/WholeBuild/settled/no-event/point-6	at before-read-Lib.dll served string; fresh string
+Cold/WholeBuild/settled/no-event/point-7	at contents-read served int; fresh string
+LeftOut/DebugFileThenDll/racy/event/point-0	at contents-confirmed served string; fresh string
+LeftOut/DebugFileThenDll/racy/no-event/point-0	at contents-confirmed served string; fresh string
+LeftOut/DebugFileThenDll/settled/event/point-0	at contents-confirmed served string; fresh string
+LeftOut/DebugFileThenDll/settled/no-event/point-0	at contents-confirmed served string; fresh string
+LeftOut/DllRetimedAfter/racy/event/point-0	at contents-confirmed served int; fresh int
+LeftOut/DllRetimedAfter/racy/no-event/point-0	at contents-confirmed served int; fresh int
+LeftOut/DllRetimedAfter/settled/event/point-0	at contents-confirmed served int; fresh int
+LeftOut/DllRetimedAfter/settled/no-event/point-0	at contents-confirmed served int; fresh int
+LeftOut/DllRetimedBefore/racy/event/point-0	at contents-confirmed served no-lib NotBuilt; fresh no-lib NotBuilt
+LeftOut/DllRetimedBefore/racy/no-event/point-0	at contents-confirmed served no-lib NotBuilt; fresh no-lib NotBuilt
+LeftOut/DllRetimedBefore/settled/event/point-0	at contents-confirmed served no-lib NotBuilt; fresh no-lib NotBuilt
+LeftOut/DllRetimedBefore/settled/no-event/point-0	at contents-confirmed served no-lib NotBuilt; fresh no-lib NotBuilt
+LeftOut/DllThenDebugFile/racy/event/point-0	at contents-confirmed served string; fresh string
+LeftOut/DllThenDebugFile/racy/no-event/point-0	at contents-confirmed served string; fresh string
+LeftOut/DllThenDebugFile/settled/event/point-0	at contents-confirmed served string; fresh string
+LeftOut/DllThenDebugFile/settled/no-event/point-0	at contents-confirmed served string; fresh string
+LeftOut/OlderBuildPutBack/racy/event/point-0	at contents-confirmed served int; fresh int
+LeftOut/OlderBuildPutBack/racy/no-event/point-0	at contents-confirmed served int; fresh int
+LeftOut/OlderBuildPutBack/settled/event/point-0	at contents-confirmed served int; fresh int
+LeftOut/OlderBuildPutBack/settled/no-event/point-0	at contents-confirmed served int; fresh int
+LeftOut/SourceSaved/racy/event/point-0	at contents-confirmed served int; fresh int
+LeftOut/SourceSaved/racy/no-event/point-0	at contents-confirmed served int; fresh int
+LeftOut/SourceSaved/settled/event/point-0	at contents-confirmed served int; fresh int
+LeftOut/SourceSaved/settled/no-event/point-0	at contents-confirmed served int; fresh int
+LeftOut/WholeBuild/racy/event/point-0	at contents-confirmed served string; fresh string
+LeftOut/WholeBuild/racy/no-event/point-0	at contents-confirmed served string; fresh string
+LeftOut/WholeBuild/settled/event/point-0	at contents-confirmed served string; fresh string
+LeftOut/WholeBuild/settled/no-event/point-0	at contents-confirmed served string; fresh string
+SavedEdit/DebugFileThenDll/racy/event/point-0	at contents-confirmed served string; fresh string
+SavedEdit/DebugFileThenDll/racy/event/point-1	at judged-dll served string; fresh string
+SavedEdit/DebugFileThenDll/racy/event/point-2	at judged-debugfile served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/racy/event/point-3	at judged-time served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/racy/event/point-4	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/racy/event/point-5	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/racy/event/point-6	at resolved-again served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/racy/event/point-7	at resolved served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/racy/event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/racy/event/point-9	at contents-read served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/racy/no-event/point-0	at contents-confirmed served string; fresh string
+SavedEdit/DebugFileThenDll/racy/no-event/point-1	at judged-dll served string; fresh string
+SavedEdit/DebugFileThenDll/racy/no-event/point-2	at judged-debugfile served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/racy/no-event/point-3	at judged-time served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/racy/no-event/point-4	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/racy/no-event/point-5	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/racy/no-event/point-6	at resolved-again served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/racy/no-event/point-7	at resolved served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/racy/no-event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/racy/no-event/point-9	at contents-read served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/settled/event/point-0	at contents-confirmed served string; fresh string
+SavedEdit/DebugFileThenDll/settled/event/point-1	at judged-dll served string; fresh string
+SavedEdit/DebugFileThenDll/settled/event/point-2	at judged-debugfile served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/settled/event/point-3	at judged-time served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/settled/event/point-4	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/settled/event/point-5	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/settled/event/point-6	at resolved-again served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/settled/event/point-7	at resolved served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/settled/event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/settled/event/point-9	at contents-read served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/settled/no-event/point-0	at contents-confirmed served string; fresh string
+SavedEdit/DebugFileThenDll/settled/no-event/point-1	at judged-dll served string; fresh string
+SavedEdit/DebugFileThenDll/settled/no-event/point-2	at judged-debugfile served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/settled/no-event/point-3	at judged-time served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/settled/no-event/point-4	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/settled/no-event/point-5	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/settled/no-event/point-6	at resolved-again served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/settled/no-event/point-7	at resolved served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/settled/no-event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh string
+SavedEdit/DebugFileThenDll/settled/no-event/point-9	at contents-read served no-lib NotBuilt; fresh string
+SavedEdit/DllRetimedAfter/racy/event/point-0	at contents-confirmed served int; fresh int
+SavedEdit/DllRetimedAfter/racy/event/point-1	at judged-dll served int; fresh int
+SavedEdit/DllRetimedAfter/racy/event/point-2	at judged-debugfile served int; fresh int
+SavedEdit/DllRetimedAfter/racy/event/point-3	at judged-time served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/racy/event/point-4	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/racy/event/point-5	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/racy/event/point-6	at resolved-again served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/racy/event/point-7	at resolved served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/racy/event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/racy/event/point-9	at contents-read served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/racy/no-event/point-0	at contents-confirmed served int; fresh int
+SavedEdit/DllRetimedAfter/racy/no-event/point-1	at judged-dll served int; fresh int
+SavedEdit/DllRetimedAfter/racy/no-event/point-2	at judged-debugfile served int; fresh int
+SavedEdit/DllRetimedAfter/racy/no-event/point-3	at judged-time served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/racy/no-event/point-4	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/racy/no-event/point-5	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/racy/no-event/point-6	at resolved-again served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/racy/no-event/point-7	at resolved served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/racy/no-event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/racy/no-event/point-9	at contents-read served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/settled/event/point-0	at contents-confirmed served int; fresh int
+SavedEdit/DllRetimedAfter/settled/event/point-1	at judged-dll served int; fresh int
+SavedEdit/DllRetimedAfter/settled/event/point-2	at judged-debugfile served int; fresh int
+SavedEdit/DllRetimedAfter/settled/event/point-3	at judged-time served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/settled/event/point-4	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/settled/event/point-5	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/settled/event/point-6	at resolved-again served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/settled/event/point-7	at resolved served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/settled/event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/settled/event/point-9	at contents-read served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/settled/no-event/point-0	at contents-confirmed served int; fresh int
+SavedEdit/DllRetimedAfter/settled/no-event/point-1	at judged-dll served int; fresh int
+SavedEdit/DllRetimedAfter/settled/no-event/point-2	at judged-debugfile served int; fresh int
+SavedEdit/DllRetimedAfter/settled/no-event/point-3	at judged-time served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/settled/no-event/point-4	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/settled/no-event/point-5	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/settled/no-event/point-6	at resolved-again served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/settled/no-event/point-7	at resolved served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/settled/no-event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedAfter/settled/no-event/point-9	at contents-read served no-lib NotBuilt; fresh int
+SavedEdit/DllRetimedBefore/racy/event/point-0	at contents-confirmed served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/event/point-1	at judged-dll served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/event/point-2	at judged-debugfile served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/event/point-3	at judged-time served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/event/point-4	at judged-source served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/event/point-5	at judged-source served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/event/point-6	at resolved-again served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/event/point-7	at resolved served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/event/point-9	at contents-read served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/no-event/point-0	at contents-confirmed served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/no-event/point-1	at judged-dll served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/no-event/point-2	at judged-debugfile served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/no-event/point-3	at judged-time served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/no-event/point-4	at judged-source served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/no-event/point-5	at judged-source served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/no-event/point-6	at resolved-again served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/no-event/point-7	at resolved served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/no-event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/racy/no-event/point-9	at contents-read served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/event/point-0	at contents-confirmed served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/event/point-1	at judged-dll served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/event/point-2	at judged-debugfile served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/event/point-3	at judged-time served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/event/point-4	at judged-source served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/event/point-5	at judged-source served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/event/point-6	at resolved-again served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/event/point-7	at resolved served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/event/point-9	at contents-read served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/no-event/point-0	at contents-confirmed served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/no-event/point-1	at judged-dll served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/no-event/point-2	at judged-debugfile served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/no-event/point-3	at judged-time served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/no-event/point-4	at judged-source served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/no-event/point-5	at judged-source served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/no-event/point-6	at resolved-again served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/no-event/point-7	at resolved served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/no-event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllRetimedBefore/settled/no-event/point-9	at contents-read served no-lib NotBuilt; fresh no-lib NotBuilt
+SavedEdit/DllThenDebugFile/racy/event/point-0	at contents-confirmed served string; fresh string
+SavedEdit/DllThenDebugFile/racy/event/point-1	at judged-dll served string; fresh string
+SavedEdit/DllThenDebugFile/racy/event/point-2	at judged-debugfile served string; fresh string
+SavedEdit/DllThenDebugFile/racy/event/point-3	at judged-time served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/racy/event/point-4	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/racy/event/point-5	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/racy/event/point-6	at resolved-again served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/racy/event/point-7	at resolved served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/racy/event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/racy/event/point-9	at contents-read served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/racy/no-event/point-0	at contents-confirmed served string; fresh string
+SavedEdit/DllThenDebugFile/racy/no-event/point-1	at judged-dll served string; fresh string
+SavedEdit/DllThenDebugFile/racy/no-event/point-2	at judged-debugfile served string; fresh string
+SavedEdit/DllThenDebugFile/racy/no-event/point-3	at judged-time served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/racy/no-event/point-4	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/racy/no-event/point-5	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/racy/no-event/point-6	at resolved-again served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/racy/no-event/point-7	at resolved served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/racy/no-event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/racy/no-event/point-9	at contents-read served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/settled/event/point-0	at contents-confirmed served string; fresh string
+SavedEdit/DllThenDebugFile/settled/event/point-1	at judged-dll served string; fresh string
+SavedEdit/DllThenDebugFile/settled/event/point-2	at judged-debugfile served string; fresh string
+SavedEdit/DllThenDebugFile/settled/event/point-3	at judged-time served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/settled/event/point-4	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/settled/event/point-5	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/settled/event/point-6	at resolved-again served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/settled/event/point-7	at resolved served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/settled/event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/settled/event/point-9	at contents-read served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/settled/no-event/point-0	at contents-confirmed served string; fresh string
+SavedEdit/DllThenDebugFile/settled/no-event/point-1	at judged-dll served string; fresh string
+SavedEdit/DllThenDebugFile/settled/no-event/point-2	at judged-debugfile served string; fresh string
+SavedEdit/DllThenDebugFile/settled/no-event/point-3	at judged-time served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/settled/no-event/point-4	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/settled/no-event/point-5	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/settled/no-event/point-6	at resolved-again served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/settled/no-event/point-7	at resolved served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/settled/no-event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh string
+SavedEdit/DllThenDebugFile/settled/no-event/point-9	at contents-read served no-lib NotBuilt; fresh string
+SavedEdit/OlderBuildPutBack/racy/event/point-0	at contents-confirmed served int; fresh int
+SavedEdit/OlderBuildPutBack/racy/event/point-1	at judged-dll served int; fresh int
+SavedEdit/OlderBuildPutBack/racy/event/point-2	at judged-debugfile served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/racy/event/point-3	at judged-time served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/racy/event/point-4	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/racy/event/point-5	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/racy/event/point-6	at resolved-again served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/racy/event/point-7	at resolved served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/racy/event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/racy/event/point-9	at contents-read served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/racy/no-event/point-0	at contents-confirmed served int; fresh int
+SavedEdit/OlderBuildPutBack/racy/no-event/point-1	at judged-dll served int; fresh int
+SavedEdit/OlderBuildPutBack/racy/no-event/point-2	at judged-debugfile served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/racy/no-event/point-3	at judged-time served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/racy/no-event/point-4	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/racy/no-event/point-5	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/racy/no-event/point-6	at resolved-again served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/racy/no-event/point-7	at resolved served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/racy/no-event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/racy/no-event/point-9	at contents-read served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/settled/event/point-0	at contents-confirmed served int; fresh int
+SavedEdit/OlderBuildPutBack/settled/event/point-1	at judged-dll served int; fresh int
+SavedEdit/OlderBuildPutBack/settled/event/point-2	at judged-debugfile served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/settled/event/point-3	at judged-time served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/settled/event/point-4	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/settled/event/point-5	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/settled/event/point-6	at resolved-again served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/settled/event/point-7	at resolved served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/settled/event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/settled/event/point-9	at contents-read served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/settled/no-event/point-0	at contents-confirmed served int; fresh int
+SavedEdit/OlderBuildPutBack/settled/no-event/point-1	at judged-dll served int; fresh int
+SavedEdit/OlderBuildPutBack/settled/no-event/point-2	at judged-debugfile served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/settled/no-event/point-3	at judged-time served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/settled/no-event/point-4	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/settled/no-event/point-5	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/settled/no-event/point-6	at resolved-again served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/settled/no-event/point-7	at resolved served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/settled/no-event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh int
+SavedEdit/OlderBuildPutBack/settled/no-event/point-9	at contents-read served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/racy/event/point-0	at contents-confirmed served int; fresh int
+SavedEdit/SourceSaved/racy/event/point-1	at judged-dll served int; fresh int
+SavedEdit/SourceSaved/racy/event/point-2	at judged-debugfile served int; fresh int
+SavedEdit/SourceSaved/racy/event/point-3	at judged-time served int; fresh int
+SavedEdit/SourceSaved/racy/event/point-4	at judged-source served int; fresh int
+SavedEdit/SourceSaved/racy/event/point-5	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/racy/event/point-6	at resolved-again served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/racy/event/point-7	at resolved served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/racy/event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/racy/event/point-9	at contents-read served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/racy/no-event/point-0	at contents-confirmed served int; fresh int
+SavedEdit/SourceSaved/racy/no-event/point-1	at judged-dll served int; fresh int
+SavedEdit/SourceSaved/racy/no-event/point-2	at judged-debugfile served int; fresh int
+SavedEdit/SourceSaved/racy/no-event/point-3	at judged-time served int; fresh int
+SavedEdit/SourceSaved/racy/no-event/point-4	at judged-source served int; fresh int
+SavedEdit/SourceSaved/racy/no-event/point-5	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/racy/no-event/point-6	at resolved-again served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/racy/no-event/point-7	at resolved served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/racy/no-event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/racy/no-event/point-9	at contents-read served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/settled/event/point-0	at contents-confirmed served int; fresh int
+SavedEdit/SourceSaved/settled/event/point-1	at judged-dll served int; fresh int
+SavedEdit/SourceSaved/settled/event/point-2	at judged-debugfile served int; fresh int
+SavedEdit/SourceSaved/settled/event/point-3	at judged-time served int; fresh int
+SavedEdit/SourceSaved/settled/event/point-4	at judged-source served int; fresh int
+SavedEdit/SourceSaved/settled/event/point-5	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/settled/event/point-6	at resolved-again served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/settled/event/point-7	at resolved served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/settled/event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/settled/event/point-9	at contents-read served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/settled/no-event/point-0	at contents-confirmed served int; fresh int
+SavedEdit/SourceSaved/settled/no-event/point-1	at judged-dll served int; fresh int
+SavedEdit/SourceSaved/settled/no-event/point-2	at judged-debugfile served int; fresh int
+SavedEdit/SourceSaved/settled/no-event/point-3	at judged-time served int; fresh int
+SavedEdit/SourceSaved/settled/no-event/point-4	at judged-source served int; fresh int
+SavedEdit/SourceSaved/settled/no-event/point-5	at judged-source served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/settled/no-event/point-6	at resolved-again served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/settled/no-event/point-7	at resolved served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/settled/no-event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh int
+SavedEdit/SourceSaved/settled/no-event/point-9	at contents-read served no-lib NotBuilt; fresh int
+SavedEdit/WholeBuild/racy/event/point-0	at contents-confirmed served string; fresh string
+SavedEdit/WholeBuild/racy/event/point-1	at judged-dll served string; fresh string
+SavedEdit/WholeBuild/racy/event/point-2	at judged-debugfile served string; fresh string
+SavedEdit/WholeBuild/racy/event/point-3	at judged-time served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/racy/event/point-4	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/racy/event/point-5	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/racy/event/point-6	at resolved-again served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/racy/event/point-7	at resolved served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/racy/event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/racy/event/point-9	at contents-read served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/racy/no-event/point-0	at contents-confirmed served string; fresh string
+SavedEdit/WholeBuild/racy/no-event/point-1	at judged-dll served string; fresh string
+SavedEdit/WholeBuild/racy/no-event/point-2	at judged-debugfile served string; fresh string
+SavedEdit/WholeBuild/racy/no-event/point-3	at judged-time served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/racy/no-event/point-4	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/racy/no-event/point-5	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/racy/no-event/point-6	at resolved-again served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/racy/no-event/point-7	at resolved served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/racy/no-event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/racy/no-event/point-9	at contents-read served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/settled/event/point-0	at contents-confirmed served string; fresh string
+SavedEdit/WholeBuild/settled/event/point-1	at judged-dll served string; fresh string
+SavedEdit/WholeBuild/settled/event/point-2	at judged-debugfile served string; fresh string
+SavedEdit/WholeBuild/settled/event/point-3	at judged-time served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/settled/event/point-4	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/settled/event/point-5	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/settled/event/point-6	at resolved-again served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/settled/event/point-7	at resolved served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/settled/event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/settled/event/point-9	at contents-read served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/settled/no-event/point-0	at contents-confirmed served string; fresh string
+SavedEdit/WholeBuild/settled/no-event/point-1	at judged-dll served string; fresh string
+SavedEdit/WholeBuild/settled/no-event/point-2	at judged-debugfile served string; fresh string
+SavedEdit/WholeBuild/settled/no-event/point-3	at judged-time served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/settled/no-event/point-4	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/settled/no-event/point-5	at judged-source served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/settled/no-event/point-6	at resolved-again served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/settled/no-event/point-7	at resolved served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/settled/no-event/point-8	at before-read-System.Runtime.dll served no-lib NotBuilt; fresh string
+SavedEdit/WholeBuild/settled/no-event/point-9	at contents-read served no-lib NotBuilt; fresh string
+Served/DebugFileThenDll/racy/event/point-0	at contents-confirmed served string; fresh string
+Served/DebugFileThenDll/racy/no-event/point-0	at contents-confirmed served string; fresh string
+Served/DebugFileThenDll/settled/event/point-0	at contents-confirmed served string; fresh string
+Served/DebugFileThenDll/settled/no-event/point-0	at contents-confirmed served string; fresh string
+Served/DllRetimedAfter/racy/event/point-0	at contents-confirmed served int; fresh int
+Served/DllRetimedAfter/racy/no-event/point-0	at contents-confirmed served int; fresh int
+Served/DllRetimedAfter/settled/event/point-0	at contents-confirmed served int; fresh int
+Served/DllRetimedAfter/settled/no-event/point-0	at contents-confirmed served int; fresh int
+Served/DllRetimedBefore/racy/event/point-0	at contents-confirmed served int; fresh int
+Served/DllRetimedBefore/racy/no-event/point-0	at contents-confirmed served int; fresh int
+Served/DllRetimedBefore/settled/event/point-0	at contents-confirmed served int; fresh int
+Served/DllRetimedBefore/settled/no-event/point-0	at contents-confirmed served int; fresh int
+Served/DllThenDebugFile/racy/event/point-0	at contents-confirmed served string; fresh string
+Served/DllThenDebugFile/racy/no-event/point-0	at contents-confirmed served string; fresh string
+Served/DllThenDebugFile/settled/event/point-0	at contents-confirmed served string; fresh string
+Served/DllThenDebugFile/settled/no-event/point-0	at contents-confirmed served string; fresh string
+Served/OlderBuildPutBack/racy/event/point-0	at contents-confirmed served no-lib NotBuilt; fresh no-lib NotBuilt
+Served/OlderBuildPutBack/racy/no-event/point-0	at contents-confirmed served no-lib NotBuilt; fresh no-lib NotBuilt
+Served/OlderBuildPutBack/settled/event/point-0	at contents-confirmed served no-lib NotBuilt; fresh no-lib NotBuilt
+Served/OlderBuildPutBack/settled/no-event/point-0	at contents-confirmed served no-lib NotBuilt; fresh no-lib NotBuilt
+Served/SourceSaved/racy/event/point-0	at contents-confirmed served no-lib NotBuilt; fresh no-lib NotBuilt
+Served/SourceSaved/racy/no-event/point-0	at contents-confirmed served no-lib NotBuilt; fresh no-lib NotBuilt
+Served/SourceSaved/settled/event/point-0	at contents-confirmed served no-lib NotBuilt; fresh no-lib NotBuilt
+Served/SourceSaved/settled/no-event/point-0	at contents-confirmed served no-lib NotBuilt; fresh no-lib NotBuilt
+Served/WholeBuild/racy/event/point-0	at contents-confirmed served string; fresh string
+Served/WholeBuild/racy/no-event/point-0	at contents-confirmed served string; fresh string
+Served/WholeBuild/settled/event/point-0	at contents-confirmed served string; fresh string
+Served/WholeBuild/settled/no-event/point-0	at contents-confirmed served string; fresh string
