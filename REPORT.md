@@ -1,6 +1,6 @@
 # Report: `claude/broken-record-fields`, a record field cut short at its own `}` takes nothing past it
 
-Branch `claude/broken-record-fields`: one commit, **`b9a5147`**, on
+Branch `claude/broken-record-fields`: one commit, **`0b7cca5`** (`b9a5147` with the search below added to its message), on
 `origin/main` at `9f8a24a`. A new change, asked for by the coordinator
 after 1055's first review, to go under 1055.
 
@@ -129,3 +129,264 @@ All under `nix develop --command`; tests under
   expression parser, not `parse_record_field`, so they stay as on `main`.
 
 The trailer is `Co-Authored-By: Claude Opus 5.5`.
+
+## The random search (asked for while the review runs)
+
+**Seed 1055, 20,000 cases.**
+
+**Sources:** 180 of this branch's grid's records (`a` and `M.a`, in
+`seq {`, `{` and `{ r with`, five values, three followers, three
+surroundings), plus 1,500 windows of the F# corpus (`BORZOI_CORPUS`) around
+a line holding a record (`{` with ` = ` or ` with `). Each window runs from
+the `let` before it to the next column-0 line, at most 12 lines, between
+`let before = 1` and `let after = 2`.
+
+**Edits:** one to three per case, each one of:
+- a token inserted from a small pool (`{ } = ; with a b ( ) let x + . 1`,
+  a line break, a line break and indent);
+- a token deleted, swapped with the next, or repeated;
+- the token's line shifted a column or two either way;
+- the text cut short after the token.
+
+Tokens at or next to `{`, `}`, `=`, `;` or `with` get weight 4, others 1.
+
+**Compared:** FCS (`fcs-dump`), `main` (`9f8a24a`) and this branch, through
+the same ignored test run over each parser (the code is below; it was not
+committed). For each case it records FCS's verdict, our verdict, a hash of
+our tree, whether both accept with FCS's tree, and the declarations FCS
+keeps that we lose. A Python script compared the two runs case by case.
+
+| class | cases |
+|---|---|
+| FCS accepts | 1,739 of 20,000 |
+| valid code newly rejected | **0** |
+| broken code newly accepted | **0** |
+| another tree in accepted code | **0** |
+| a declaration FCS and `main` keep, newly lost | **4** |
+| a declaration `main` lost, newly kept | 156 |
+| our tree changed on broken input | 421 |
+
+**The 4 losses are one class.** The branch now keeps the indented `let z`
+after the broken record, which `main` lost. The next line, a `let y` at an
+odd indent (column 1 or 2), is then lost instead. Smallest:
+
+```
+module M
+let a 1 =
+let x = { a = b; c = }
+    let z = 2
+  let y  3
+```
+
+(`main` loses `z` here, the branch loses `y`.) **In the plainest
+spelling**, with a whole record, `main` loses that same `y` too:
+`module M⏎let a = 1⏎let x = { a = b }⏎    let z = 2⏎ let y = 3`.
+`main` and the branch both keep `a`, `x` and `z` and lose `y`; FCS keeps all
+four. So the branch reaches a gap `main` already has after a whole record.
+The other three cases:
+- `let x = seq { a = b; c }⏎    let z = 2⏎ let y = 3`
+- `let x = { r with M.a = b; c } + y⏎    let z = 2⏎  let y = 3`
+- `let x = seq { a = b; x c } + y⏎    let z = 2⏎ let y ==  3`
+
+Since then the user has ruled (coordinator, `claude/recovery-main-is-no-reference`)
+that a parser change may lose what `main` keeps on broken input. These are
+reported, not blocked. The counts and the smallest source are in the
+commit message.
+
+### The search's code (`crates/cst/tests/all/zz_record_edit_search.rs`, not committed)
+
+```rust
+//! A seeded random search (not committed): record-holding sources under one
+//! to three small edits, each case's FCS verdict, our verdict, our tree's
+//! hash, whether both accept with FCS's tree, and the declarations FCS keeps
+//! that we lose, written to `$ZZ_SEARCH_OUT` for comparison between parsers.
+
+use crate::common::recovery::{fcs_units, our_units};
+use crate::common::{corpus_root, fcs_ast_batch, fcs_parse_had_errors, par_map};
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+const POOL: &[&str] = &[
+    "{", "}", "=", ";", "with", "a", "b", "(", ")", "let", "x", "+", "\n", "\n    ", ".", "1",
+];
+const HOT: &[&str] = &["{", "}", "=", ";", "with"];
+
+/// The significant tokens of `src`: byte spans.
+fn tokens(src: &str) -> Vec<std::ops::Range<usize>> {
+    borzoi_cst::lexer::lex(src)
+        .filter(|(_, s)| !src[s.clone()].trim().is_empty())
+        .map(|(_, s)| s)
+        .collect()
+}
+
+/// One random edit of `src`, weighted toward the hot tokens.
+fn edit(src: &str, rng: &mut Rng) -> String {
+    let toks = tokens(src);
+    if toks.is_empty() {
+        return format!("{src}{}", POOL[rng.below(POOL.len())]);
+    }
+    let weights: Vec<usize> = (0..toks.len())
+        .map(|i| {
+            let hot = |j: usize| toks.get(j).is_some_and(|t| HOT.contains(&&src[t.clone()]));
+            if hot(i) || (i > 0 && hot(i - 1)) || hot(i + 1) { 4 } else { 1 }
+        })
+        .collect();
+    let total: usize = weights.iter().sum();
+    let mut pick = rng.below(total);
+    let mut i = 0;
+    while pick >= weights[i] {
+        pick -= weights[i];
+        i += 1;
+    }
+    let t = toks[i].clone();
+    match rng.below(6) {
+        0 => format!("{}{} {}", &src[..t.start], POOL[rng.below(POOL.len())], &src[t.start..]),
+        1 => format!("{}{}", &src[..t.start], &src[t.end..]),
+        2 if i + 1 < toks.len() => {
+            let u = toks[i + 1].clone();
+            format!(
+                "{}{}{}{}{}",
+                &src[..t.start],
+                &src[u.clone()],
+                &src[t.end..u.start],
+                &src[t.clone()],
+                &src[u.end..]
+            )
+        }
+        3 => format!("{}{} {}", &src[..t.end], &src[t.clone()], &src[t.end..]),
+        4 => {
+            // Shift the token's line by one or two columns, either way.
+            let line_start = src[..t.start].rfind('\n').map_or(0, |p| p + 1);
+            let n = 1 + rng.below(2);
+            if rng.below(2) == 0 {
+                format!("{}{}{}", &src[..line_start], " ".repeat(n), &src[line_start..])
+            } else {
+                let indent = src[line_start..].len() - src[line_start..].trim_start_matches(' ').len();
+                let cut = n.min(indent);
+                format!("{}{}", &src[..line_start], &src[line_start + cut..])
+            }
+        }
+        _ => format!("{}\n", &src[..t.end]),
+    }
+}
+
+/// Windows of corpus files around a line holding a record: from the column-0
+/// line before it to the next column-0 line after it, at most 12 lines.
+fn corpus_seeds(limit: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let files = crate::common::collect_fsharp_corpus_files(&corpus_root()).expect("corpus");
+    for path in files {
+        let Ok(text) = crate::common::read_corpus_source(&path) else {
+            continue;
+        };
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, l) in lines.iter().enumerate() {
+            let record = l.contains('{') && (l.contains(" with ") || l.contains(" = ")) && !l.contains("{|");
+            if !record {
+                continue;
+            }
+            let start = (0..=i).rev().find(|&k| lines[k].starts_with("let ")).unwrap_or(i);
+            let end = (i + 1..lines.len().min(start + 12))
+                .find(|&k| !lines[k].starts_with(' ') && !lines[k].is_empty())
+                .unwrap_or(lines.len().min(start + 12));
+            if !lines[start].starts_with("let ") {
+                continue;
+            }
+            let window = lines[start..end].join("\n");
+            out.push(format!("module M\nlet before = 1\n{window}\nlet after = 2\n"));
+            if out.len() >= limit {
+                return out;
+            }
+        }
+    }
+    out
+}
+
+fn grid_seeds() -> Vec<String> {
+    let mut out = Vec::new();
+    for head in ["a", "M.a"] {
+        for opener in ["seq {", "{", "{ r with"] {
+            for value in ["b", "b; c = d", "b; c =", "b; c", "\n        b"] {
+                for after in ["", " y", " + y"] {
+                    for follow in ["let z = 2\n", "    let z = 2\nlet y = 3\n", ";\nlet z = 2\n"] {
+                        out.push(format!(
+                            "module M\nlet a = 1\nlet x = {opener} {head} = {value} }}{after}\n{follow}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+#[ignore = "a one-off search"]
+fn record_edit_search() {
+    let seed: u64 = std::env::var("ZZ_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1055);
+    let cases_n: usize = std::env::var("ZZ_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(20000);
+    let out_path = std::env::var("ZZ_SEARCH_OUT").expect("ZZ_SEARCH_OUT");
+    let mut seeds = grid_seeds();
+    seeds.extend(corpus_seeds(1500));
+    let mut rng = Rng(seed);
+    let cases: Vec<String> = (0..cases_n)
+        .map(|_| {
+            let mut s = seeds[rng.below(seeds.len())].clone();
+            for _ in 0..1 + rng.below(3) {
+                s = edit(&s, &mut rng);
+            }
+            s
+        })
+        .collect();
+    let rows = par_map(cases.len(), |i| {
+        let src = &cases[i];
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("tmp");
+        std::io::Write::write_all(&mut tmp, src.as_bytes()).expect("write");
+        let json = fcs_ast_batch(tmp.path());
+        let fcs_accepts = !fcs_parse_had_errors(&json);
+        let parse = borzoi_cst::parser::parse(src);
+        let we_accept = parse.errors.is_empty();
+        let exact = fcs_accepts
+            && we_accept
+            && std::panic::catch_unwind(|| {
+                crate::common::normalised_ast::normalise_parse(&parse)
+                    == crate::common::normalised_ast::normalise_fcs_dump(&json)
+            })
+            .unwrap_or(false);
+        let ours = our_units(&parse);
+        let lost: Vec<String> = std::panic::catch_unwind(|| fcs_units(&json, src))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|u| !u.key.scope.is_empty())
+            .filter(|u| !ours.iter().any(|o| o.key == u.key))
+            .map(|u| u.key.to_string())
+            .collect();
+        let tree = format!("{:#?}", parse.root)
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+        format!(
+            "{i}\t{fcs_accepts}\t{we_accept}\t{tree:016x}\t{exact}\t{}\t{:?}",
+            lost.join(","),
+            src
+        )
+    });
+    std::fs::write(&out_path, rows.join("\n") + "\n").expect("write out");
+}
+```
+
+Run with `ZZ_SEED=1055 ZZ_CASES=20000 ZZ_SEARCH_OUT=<file> cargo test -p
+borzoi-cst --test all -- zz_record_edit_search:: --ignored`, once on each
+parser (the file and a `mod zz_record_edit_search;` line added to
+`tests/all/main.rs`).
