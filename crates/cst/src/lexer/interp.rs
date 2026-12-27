@@ -351,6 +351,8 @@ impl<'a> Iterator for InterpDriver<'a> {
             return Some((Ok(Token::Whitespace), 0..end));
         }
         let (tok, rel_span) = self.inner.next()?;
+        #[cfg(test)]
+        super::work::add(rel_span.len());
         let abs: Range<usize> = (rel_span.start + self.base)..(rel_span.end + self.base);
 
         // A numeric literal: Logos's `Int` marks where it starts, and the

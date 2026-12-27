@@ -1368,6 +1368,54 @@ fn trailing_underscore_int_is_error() {
     assert_lossless("1_\n", &parse);
 }
 
+/// A non-ASCII `\Nd` digit (`٣`, U+0663) is a digit of every decimal
+/// literal, and .NET's parsers read ASCII digits only, so FCS reports one
+/// value error over the literal for every kind but the big-number literal,
+/// whose value FCS's lexer never reads (#1346).
+#[test]
+fn non_ascii_decimal_digit_literals() {
+    for literal in [
+        "\u{663}",
+        "1\u{663}",
+        "\u{663}y",
+        "\u{663}uy",
+        "\u{663}s",
+        "\u{663}l",
+        "\u{663}u",
+        "\u{663}L",
+        "\u{663}UL",
+        "\u{663}n",
+        "\u{663}un",
+        "\u{663}.0",
+        "1.\u{663}",
+        "1e\u{663}",
+        "\u{663}f",
+        "1.\u{663}f",
+        "\u{663}m",
+        "1.\u{663}m",
+    ] {
+        let source = format!("let x = {literal}\n");
+        let parse = parse(&source);
+        let at = 8..8 + literal.len();
+        assert!(
+            matches!(parse.errors.as_slice(), [e] if e.span == at),
+            "{literal:?}: errors {:?}",
+            parse.errors,
+        );
+        assert_lossless(&source, &parse);
+    }
+    for literal in ["\u{663}I", "\u{663}_\u{663}N", "1\u{663}G"] {
+        let source = format!("let x = {literal}\n");
+        let parse = parse(&source);
+        assert!(
+            parse.errors.is_empty(),
+            "{literal:?}: errors {:?}",
+            parse.errors
+        );
+        assert_lossless(&source, &parse);
+    }
+}
+
 /// Well-formed digit separators (`1_000`) are still accepted.
 #[test]
 fn underscore_between_digits_is_accepted() {
