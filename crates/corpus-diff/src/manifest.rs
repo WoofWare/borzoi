@@ -294,6 +294,10 @@ pub fn project_corpus_manifest(
 ///   on the copy, when the perturbed run could not be made;
 /// - `<file> handlers` → `skipped owned-by-another-project` for a source the
 ///   server answers as another project's, which is not probed;
+/// - `<file>:<span> "<name>" name premise` → `written <text> for the
+///   declaration at <file>:<span>` — every use FCS reports of a value, a
+///   parameter or a pattern's local that is not written as the
+///   declaration's name ([`crate::name_premise`]);
 /// - `<file>:<span> "<name>" hover-type <copy>` → `<class> <verdict> at
 ///   <probes>` — every record whose hover describes its symbol with a verdict
 ///   other than its class's expected one
@@ -389,6 +393,37 @@ fn handler_entries(
         items.push((
             format!("{record} hover-type {variant}"),
             format!("{class} {verdict} at {}", probes.join(",")),
+        ));
+    }
+    for exception in &handlers.premise_exceptions {
+        let file = file_key(root, &record.project, project, &exception.file)?;
+        let (declared_in, start, end) = &exception.declaration;
+        let declared_at = plain.get(declared_in.as_path()).ok_or_else(|| {
+            ManifestError::Entry(format!(
+                "a declaration in {}, which is not a source of {}",
+                declared_in.display(),
+                record.project.display()
+            ))
+        })?;
+        let used_at = plain.get(exception.file.as_path()).ok_or_else(|| {
+            ManifestError::Entry(format!(
+                "a use in {}, which is not a source of {}",
+                exception.file.display(),
+                record.project.display()
+            ))
+        })?;
+        items.push((
+            format!(
+                "{file}:{} {:?} name premise",
+                span(used_at, exception.range),
+                exception.name
+            ),
+            format!(
+                "written {:?} for the declaration at {}:{}",
+                exception.written,
+                file_key(root, &record.project, project, declared_in)?,
+                span(declared_at, (*start, *end))
+            ),
         ));
     }
     for path in &handlers.owned_elsewhere {
