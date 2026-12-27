@@ -1,14 +1,3 @@
-Traceback (most recent call last):
-  File "SCRATCH/probe/compare3.py", line 155, in <module>
-    main()
-    ~~~~^^
-  File "SCRATCH/probe/compare3.py", line 135, in main
-    (qc, qo), (bc, bo) = pairs(q, entry), pairs(b, entry)
-                                          ~~~~~^^^^^^^^^^
-  File "SCRATCH/probe/compare3.py", line 55, in pairs
-    if e["parent"] not in entry_ids or os.path.realpath(e["project"]) == real:
-       ~^^^^^^^^^^
-KeyError: 'parent'
 {"label": "cross/restore-only-alone-one", "restore": 0, "query_rc": 0, "query_s": 1.0, "build_rc": 0, "build_s": 1.8, "query": [], "build": [], "query_other": 0, "build_other": 0, "verdict": "no reference"}
 {"label": "cross/restore-only-alone-two", "restore": 0, "query_rc": 0, "query_s": 0.96, "build_rc": 0, "build_s": 1.85, "query": [], "build": [], "query_other": 0, "build_other": 0, "verdict": "no reference"}
 {"label": "cross/net8-only-alone-one", "restore": 0, "query_rc": 0, "query_s": 0.86, "build_rc": 0, "build_s": 1.66, "query": [], "build": [], "query_other": 0, "build_other": 0, "verdict": "no reference"}
