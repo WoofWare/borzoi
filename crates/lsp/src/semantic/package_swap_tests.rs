@@ -1921,6 +1921,7 @@ fn a_packs_contents_are_trusted_as_the_resolutions_reads_are() {
             dlls.iter().map(PathBuf::as_path),
             super::DllCache::Unused,
             &packages,
+            &std::collections::HashMap::new(),
             &observer,
         );
         let reads = observer.finish().0;
