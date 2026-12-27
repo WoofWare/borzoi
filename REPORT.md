@@ -1,6 +1,6 @@
 # Report: `claude/broken-record-fields`, a record field cut short at its own `}` takes nothing past it
 
-Branch `claude/broken-record-fields`: one commit, **`0b7cca5`** (`b9a5147` with the search below added to its message), on
+Branch `claude/broken-record-fields`: one commit, **`f206b13`**, on `main` at `1880a1e` (see rounds 2 and 3; it was `0b7cca5` on `9f8a24a`), on
 `origin/main` at `9f8a24a`. A new change, asked for by the coordinator
 after 1055's first review, to go under 1055.
 
@@ -390,3 +390,97 @@ Run with `ZZ_SEED=1055 ZZ_CASES=20000 ZZ_SEARCH_OUT=<file> cargo test -p
 borzoi-cst --test all -- zz_record_edit_search:: --ignored`, once on each
 parser (the file and a `mod zz_record_edit_search;` line added to
 `tests/all/main.rs`).
+
+## Round 2: the review of `165c30a` (the coordinator's copy, on `6b956d2`)
+
+**Base.** Started from `165c30a`, keeping its credit lines, and
+cherry-picked it onto `origin/claude/recovery-main-is-no-reference`
+(`0052a41`, the doc change that lets a parser change lose what `main` keeps
+in broken code if it brings us closer to FCS). There were no conflicts.
+Pushed to `claude/broken-record-fields` (lease over `0b7cca5`).
+
+**The review's two shapes**, on `main` (`6b956d2`) with a broken record and
+with a complete one, and against FCS:
+
+| source | FCS keeps | `main`, broken | `main`, `{ a = b }` | branch, broken |
+|---|---|---|---|---|
+| `let x = { a = b; c }⏎    let z = 2⏎    let w = 3⏎let q = 4` | x z w q | x w q | x z q | x z q |
+| `let x = { a = b; c = }⏎  ; let z = 2⏎let y = 3` | x z y | x z y | x y | x y |
+
+In each, the branch loses what `main` loses after a complete record: the
+class WoofWare/borzoi#1493 names. The commit message names #1493 for it.
+
+**Both shapes are in the grid** as two more followers
+(`ISSUE_1493_FOLLOWERS`). A loss in a cell with either follower that `main`
+doesn't have goes in the grid's accepted list, by name. I regenerated the
+base over `main` (`6b956d2`).
+
+| | `main` (base) | branch |
+|---|---|---|
+| differs from FCS | 0 | 0 |
+| lines pinned | 1,680 | 1,584 |
+| losses kept that `main` loses | | 288 |
+| losses new over `main` | | 192 |
+
+All 192 new losses are in cells with the #1493 followers (96 each). There
+are no others.
+
+**The search, rerun on this base.** `main` at `6b956d2` against this
+branch, seed 1055, 20,000 cases. The counts are unchanged from the run on
+`9f8a24a`:
+- 1,739 cases FCS accepts: 0 newly rejected, 0 with another tree;
+- 0 broken cases newly accepted;
+- 156 newly keep a declaration;
+- **4 newly lose one**, all #1493's class (the smallest is above);
+- 421 trees change on broken input.
+
+On these numbers the branch is closer to FCS overall (156 kept against 4
+lost, with nothing else moving). The counts and the smallest source are in
+the commit message.
+
+### Commands (round 2)
+
+| command | result |
+|---|---|
+| example binary over `main` (`6b956d2`) on the four probe sources; `fcs-dump ast` on the same | the table above |
+| `tools/cst-grid-base.sh` | wrote the base (other grids' base files reverted) |
+| `cargo test -p borzoi-cst --test all -- parser_diff_record_field_grid:: parser_diff_brace_field_equals_grid::` | ok (manifest regenerated) |
+| the search, on this branch and on `main` at `6b956d2` | as above |
+| `cargo fmt --check`, workspace clippy, `cargo clippy -p borzoi-cst --lib`, `cargo doc` (both feature sets) | clean |
+| `cargo test -p borzoi-cst -p borzoi-print -p borzoi-sema` | cst lib 1367, all 4205 (73 ignored); print 55 + 5; sema lib 370, all 1925 (40 ignored); a first run was cut off by a container restart and rerun |
+| `bash tools/ci/corpus-sweeps.sh cst sema` | all 22 steps ok |
+
+## Round 3: the review of `901e5e7` (the coordinator's copy, on `1880a1e`)
+
+All three findings were in the grid, and all were real. The branch is now
+**`f206b13`**: `901e5e7` amended, credit lines kept, force-pushed with a
+lease.
+
+1. **P2: the accepted list was made from whatever failed.** It is now
+   written by hand (`issue_1493_loss`). For a cell ending in the two-`let`s
+   follower it accepts only the loss of `let w`, and for one ending in the
+   `;` follower only the loss of `let z`, each at its exact offset, as
+   #1493's. **Mutation:** the name guard also swallows the rest of the file.
+   The grid then fails, listing among others the loss of `let q = 4` in 24
+   two-`let`s cells, which the list doesn't excuse.
+2. **P2: the grid didn't check what the change is for.** New:
+   `fields_past_their_closer`. For each `RECORD_EXPR` whose `{` has a
+   matching `}` among the lexer's braces, no `RECORD_FIELD` may end past
+   that `}`. It's a hard assertion after the base check, so a run over
+   `main` still writes its base. **Mutation:** both stops disabled, in-place
+   errors kept. Before this change the grid passed; now it fails with "324
+   record fields read past their record's `}`".
+3. **P3: each cell asked FCS and parsed twice.** `grade` now takes one FCS
+   answer and one parse and calls `assert_verdicts_match_on`, as
+   `parser_diff_brace_field_equals_grid::grade` does.
+
+The cells are unchanged, so the base and manifest are too. Commands for this
+round:
+- `cargo fmt --check`: clean.
+- Workspace clippy: clean.
+- `cargo test -p borzoi-cst --test all -- parser_diff_record_field_grid:: parser_diff_brace_field_equals_grid:: all_case_groups`:
+  3 passed.
+- Both mutations, as above.
+
+I didn't rerun the full suites or sweeps this round. The round changes only
+the grid's own file, and the parser is `901e5e7`'s.
