@@ -5,6 +5,7 @@ members = [
     "crates/corpus-diff",
     "crates/cst",
     "crates/generator",
+    "crates/generator/author",
     "crates/generator/fixture",
     "crates/lsp",
     "crates/msbuild",
@@ -33,6 +34,7 @@ borzoi-assembly = { path = "crates/assembly" }
 borzoi-astgen = { path = "tools/astgen" }
 borzoi-cst = { path = "crates/cst" }
 borzoi-generator = { path = "crates/generator" }
+borzoi-generator-author = { path = "crates/generator/author" }
 borzoi-generator-fixture = { path = "crates/generator/fixture" }
 borzoi-msbuild = { path = "crates/msbuild" }
 borzoi-nuget = { path = "crates/nuget" }

@@ -120,28 +120,4 @@ pub fn file_of<'a>(parts: impl IntoIterator<Item = &'a [u8]>, nested: usize) -> 
     ImplFile::AnonModule(ModuleDecls::new(decls).expect("expressions"))
 }
 
-/// What the host calls, as `docs/generator-protocol.md` has it.
-#[cfg(target_arch = "wasm32")]
-mod exports {
-    /// Somewhere to put `len` bytes, which [`step`] takes back.
-    #[unsafe(no_mangle)]
-    extern "C" fn allocate(len: usize) -> *mut u8 {
-        let place: Box<[u8]> = vec![0; len].into_boxed_slice();
-        Box::into_raw(place).cast()
-    }
-
-    /// The output for the input of `len` bytes at `at`: where it is, in the high half,
-    /// and how long, in the low.
-    ///
-    /// # Safety
-    ///
-    /// `at` is what [`allocate`] gave for `len`, once.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn step(at: *mut u8, len: usize) -> u64 {
-        let input = std::ptr::slice_from_raw_parts_mut(at, len);
-        // SAFETY: the box that `allocate` made, by this function's contract.
-        let input = unsafe { Box::from_raw(input) };
-        let output = Box::leak(super::step(&input).into_boxed_slice());
-        ((output.as_ptr() as u64) << 32) | output.len() as u64
-    }
-}
+borzoi_generator_author::export!();

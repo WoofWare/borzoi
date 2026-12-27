@@ -63,6 +63,14 @@ wasmi. `Module::step` is a function that `run` takes.
 wasmi was chosen over wasmtime by measurement (WoofWare/borzoi#1758): a generator runs
 some milliseconds, which is less than compiling it takes.
 
+## What a generator is written with
+
+`author/` (`borzoi-generator-author`) is the library: a generator is a function from what
+it is `Given` to an `ImplFile`, which asks for an input as if it were there, and `step` and
+`export!` make that what a host calls. It depends on no host. It reads nothing of a syntax
+tree: a reader of any type or name in any tree has every place F# writes one to answer for,
+so a generator reads those that it copies itself.
+
 ## Changing the format
 
 A new kind of request needs a line in the grammar, a variant in `src/lib.rs`, its two
@@ -77,7 +85,8 @@ reads the grammar out of the document and encodes, decodes and draws from it wit
 type of this crate. `run.rs` holds the loop to a small closed language of generators,
 whose answer it computes with no loop. `fixture/` is that language, one generator that
 does what its parameters say, and `module.rs` builds it as a module and holds that to the
-native one, call by call. The devshell's toolchain has the target.
+native one, call by call. The devshell's toolchain has the target. `author.rs` is what a
+function written with `author/` does as a generator.
 
 ```sh
 nix develop -c cargo test -p borzoi-cst --test all generator::

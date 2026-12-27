@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 borzoi-generator.workspace = true
+borzoi-generator-author.workspace = true
 borzoi-print.workspace = true
 borzoi-print-wire.workspace = true
 
