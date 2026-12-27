@@ -1,3 +1,109 @@
+# Report: 2e round 4, the narrower claim (#2)
+
+**Branch:** `claude/fsyacc-units-2e`, one commit `1824f163` on `main` at `fb138396`. It starts from
+`312dc7a6`, the parent of `refs/reviews/claude/fsyacc-units-2e/3`, which was already on today's
+`main`, and keeps both credit lines. Every check below passed on `1824f163`. Round 3 follows below.
+
+## The claim
+
+Over the 724 rejected corpus files compared, F#'s tables, run by the engine, give the same
+module-level declarations as FCS's tree, by kind and enclosing module, in all but **N = 3**. In
+**M = 3** more, only a start differs. Not claimed: abbreviations, and where a declaration ends.
+
+**The share:** 6 of 724, **0.83%** (both kinds count), under 1%, as you read it.
+
+## The six, by F#'s source (your reading, which the pins match)
+
+| File | Pin | Why |
+|---|---|---|
+| `E_InvalidAbbrevName02` | `extra(NestedModule@105, nested@105/Expr@125)` | an action raises, FCS drops the declaration |
+| `E_IndexedPropertySetter01` | `extra(Expr@532)` | an action raises |
+| `E_AsModuleName.fsx` | `extra(Module@0)` | lost after the parser (ParseAndCheckInputs.fs:139) |
+| `E_orderingOfAccessibilityKeyword_let01` | `starts-later(Let@104→114, @151→161, @198→208)` | pars.fsy:1319 |
+| `E_orderingOfAccessibilityKeyword_type01` | `starts-later(Types@102→110)` | pars.fsy:1332 |
+| `match01.fs` | `starts-later(Expr@217→223)` | pars.fsy:4298 |
+
+**The grids:** none of the 14,330 cells differs in a declaration. **106** differ only in a start:
+all unclosed-`begin` cells, where FCS starts at the body (you expected about 110). They're pinned
+in the exact `fsyacc_units.txt`, with no 1% assertion.
+
+## Deleted
+
+- **From `units.rs`:** `Path`, `path`, `qualified`, `is_star`, `is_abbreviation`, the old `rhs`,
+  and the `ModuleAbbrev` branches.
+- **From the tests:** `module_abbreviations_are_fcs_s`, the `begin` rule, and the grids' 1%
+  assertion.
+
+## Changed
+
+**`RULES`, a table with no fallback.** It has 48 rows, one per production of the 13
+nonterminals, each `(lhs, rhs, Makes)`. A reduction of the family with no row panics.
+- `doBinding` makes `Attributes` of its free attributes, if it has any, at the binding's range
+  (`mkDefnBindings`'s `attrsm`, ParseHelpers.fs:957–979), then a `Let`.
+- `namedModuleDefnBlock: path` makes the path's `Expr`.
+- No cell reaches either.
+
+A child's symbol for the table comes from the reduction, the terminal's name, or `error`.
+
+**No units when the run ends in `Threw`.**
+
+**The enumeration test,** `every_production_of_the_module_family_has_a_row`:
+- `fsyacc_tables`'s reader now keeps each action's text;
+- the test holds `RULES` to pars.fsy's productions of the 13 nonterminals, set for set, with no
+  duplicates;
+- it pins all 48 actions in `fsyacc_units_actions.txt`, with a `.gitattributes` row.
+
+**Comparison:**
+- **Abbreviations:** F#'s `ModuleAbbrev` becomes a `NestedModule` plus an `Expr` at its path's
+  first name. That position comes from FCS's own record, through a new
+  `recovery::fcs_abbreviation_paths`.
+  - A first try took "the first token after `=`", and was wrong for `module M =⏎    #⏎    A.B`.
+- **Starts:** exact matches first. Then, parents first (FCS's scopes renamed by matched nested
+  modules), the rest are paired by kind and scope, where FCS's start is inside ours and after its
+  start. Each pair is listed as `starts-later(ours→FCS's)`, and counted.
+- **Corpus:** the 1% assertion counts differing and starts-only files together.
+
+## Your examples
+
+All are in `recovered_declarations_are_fcs_s`, each with its expected pin.
+
+**These agree:**
+- round 3's three: `module M =⏎    #⏎    A.B`, ``module M = `` `` (two backticks), `A.( *; )`;
+- `A.global.B`, `base.X`.
+
+**Your three starts:**
+
+| Source | Result |
+|---|---|
+| `private module N = A.B` | `starts-later(module[0]/NestedModule@0→8)`, as you said |
+| `match 3` | `starts-later(module[0]/Expr@0→6)`, as you said |
+| `[<A>]⏎let x = 1` | **agrees**, not a pair |
+
+For `[<A>]⏎let x = 1`, FCS's `Let` starts at the attributes too: the binding's range takes them
+in. Our `moduleDefn` starts there as well, so nothing differs. I pinned it as agreeing.
+
+**Also pinned:** the two unclosed-`begin` cases give `Expr@0→12` and `Expr@0→19`.
+
+## Docs
+
+`docs/parser-recovery-oracle.md` no longer mentions `verdict`. It says what `engine` and `units`
+are graded on, and what `units` doesn't claim.
+
+## Commands (all in `nix develop`; tests under `setpriv --bounding-set=-dac_override,-dac_read_search`)
+
+```
+cargo fmt --check                                                     ok
+cargo clippy --workspace --all-targets --all-features -- -D warnings  ok
+cargo clippy -p borzoi-cst --lib -- -D warnings                       ok
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi-cst   ok
+the same, featureless                                                 ok
+cargo test -p borzoi-cst --all-features (1371 unit, 4266 integration) ok
+bash tools/ci/corpus-sweeps.sh cst                                    ok
+tools/cst-grid-base.sh fb138396 (own target directory)                ok (14 bases written, reverted)
+```
+
+---
+
 # Report: 2e round 3 (#2)
 
 **Branch:** `claude/fsyacc-units-2e`, one commit `17c64831` on `origin/main` at `7fc3ba09` (the
