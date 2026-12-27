@@ -2630,6 +2630,47 @@ fn a_real_projects_reference_rewritten_in_place_is_read() {
     );
 }
 
+/// The premise of find-references' empty list is checked: no use FCS
+/// reports of a value is written otherwise than as its name, and a union
+/// case's tester use, `u.IsLimit`, is found as one that is, once the check is
+/// widened to union cases (which the rule never searches by name).
+#[test]
+#[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
+fn the_name_premise_finds_a_use_not_written_as_its_name() {
+    use borzoi_corpus_diff::name_premise::{exceptions, exceptions_of};
+    use borzoi_sema::DefKind;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("Premise.fsproj");
+    write(
+        &project,
+        "<Project>\n  <ItemGroup>\n    <Compile Include=\"A.fs\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    write(
+        &tmp.path().join("A.fs"),
+        "module A\ntype U =\n    | Limit\n    | Other\nlet u = Other\nlet t = u.IsLimit\n\
+         let v = 1\nlet w = v + ``v``\n",
+    );
+    let loaded = load_lsp_project(&project).expect("project should load");
+    let json = UsesProjectOracle::default()
+        .uses_project(&loaded)
+        .expect("fcs-dump uses-project-batch");
+    let sources: Vec<_> = loaded
+        .parses
+        .paths()
+        .iter()
+        .cloned()
+        .zip(loaded.parses.texts().iter().cloned())
+        .collect();
+    let fcs = parse_project_uses(&json, &sources).expect("parse FCS uses");
+    assert_eq!(exceptions(&loaded, &fcs), Vec::new());
+    let widened = exceptions_of(&loaded, &fcs, |kind| {
+        borzoi_corpus_diff::name_premise::allowed(kind) || kind == DefKind::UnionCase
+    });
+    let written: Vec<&str> = widened.iter().map(|e| e.written.as_str()).collect();
+    assert_eq!(written, ["IsLimit"], "{widened:#?}");
+}
+
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn tiny_project_matches_fcs() {
@@ -4212,6 +4253,7 @@ fn the_manifest_lists_every_inconsistent_handler_probe() {
             },
         )]
         .into(),
+        premise_exceptions: Vec::new(),
     };
     let projects = vec![ProjectRecord {
         project: loaded.project.clone(),

@@ -23,6 +23,7 @@
 
 mod callbacks;
 pub(crate) mod ident;
+pub use ident::{is_ident_char, is_ident_start_char, name_mentions};
 pub mod interp;
 mod kind;
 mod numeric;

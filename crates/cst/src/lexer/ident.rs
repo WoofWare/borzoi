@@ -45,6 +45,57 @@ pub(crate) fn leading_ident(text: &str) -> Option<&str> {
     }
 }
 
+/// Whether `c` goes on an identifier: `lex.fsl`'s `ident_char`.
+pub fn is_ident_char(c: char) -> bool {
+    let mut buffer = [0; 4];
+    let text = c.encode_utf8(&mut buffer);
+    ident_char_run(text) == text.len()
+}
+
+/// Whether `c` starts an identifier: `lex.fsl`'s `ident_start_char`.
+pub fn is_ident_start_char(c: char) -> bool {
+    let mut buffer = [0; 4];
+    let text = c.encode_utf8(&mut buffer);
+    leading_ident(text) == Some(&*text)
+}
+
+/// Where `name`, an identifier's own text, may be mentioned in `text`: the
+/// byte offset of every occurrence but those certainly inside a longer
+/// identifier, by `lex.fsl`'s classes. So it errs only towards a mention.
+/// An occurrence is inside a longer identifier only where
+/// - the character after it goes on an identifier ([`is_ident_char`]);
+/// - or the run of identifier characters that ends at it starts with a
+///   character that starts an identifier ([`is_ident_start_char`]), holds no
+///   `'`, and does not come right after a `"` or a `'`: a literal's suffix
+///   (`"x"B`), a character literal (`'x'`) or a primed name (`x'`) may end
+///   right where the name begins.
+///
+/// A backtick is no identifier character, so ``` ``name`` ``` is a mention;
+/// nor is a character above U+FFFF, two UTF-16 units to F#, which no
+/// identifier takes.
+pub fn name_mentions<'t>(text: &'t str, name: &'t str) -> impl Iterator<Item = usize> + 't {
+    text.match_indices(name)
+        .map(|(at, _)| at)
+        .filter(move |&at| {
+            let inside_on_the_right = text[at + name.len()..]
+                .chars()
+                .next()
+                .is_some_and(is_ident_char);
+            let before = &text[..at];
+            let run_start = before
+                .char_indices()
+                .rev()
+                .take_while(|&(_, c)| is_ident_char(c))
+                .last()
+                .map_or(at, |(i, _)| i);
+            let run = &before[run_start..];
+            let inside_on_the_left = run.chars().next().is_some_and(is_ident_start_char)
+                && !run.contains('\'')
+                && !before[..run_start].ends_with(['"', '\'']);
+            !inside_on_the_right && !inside_on_the_left
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use logos::Logos;
@@ -56,6 +107,44 @@ mod tests {
     fn lexed_ident(text: &str) -> Option<&str> {
         let mut lexer = Token::lexer(text);
         matches!(lexer.next(), Some(Ok(Token::Ident(_)))).then(|| lexer.slice())
+    }
+
+    /// An occurrence is not a mention only where it is certainly inside a
+    /// longer identifier.
+    #[test]
+    fn a_name_is_mentioned_unless_certainly_inside_a_longer_identifier() {
+        let mentions = |text: &str| super::name_mentions(text, "limit").collect::<Vec<_>>();
+        for (text, expected) in [
+            ("limit", vec![0]),
+            ("A.limit", vec![2]),
+            ("``limit``", vec![2]),
+            ("(* limit *)", vec![3]),
+            ("\"limit\"", vec![1]),
+            ("limit limit", vec![0, 6]),
+            // Inside a longer identifier.
+            ("limits", vec![]),
+            ("limit'", vec![]),
+            ("'limit'", vec![]),
+            ("_limit", vec![]),
+            ("xlimit", vec![]),
+            ("limit1", vec![]),
+            ("élimit", vec![]),
+            ("limitя", vec![]),
+            ("limit\u{301}", vec![]),
+            // A literal, a primed name or a digit may end where it begins.
+            ("'x'limit", vec![3]),
+            ("\"x\"Blimit", vec![4]),
+            ("'x'Blimit", vec![4]),
+            ("x'limit", vec![2]),
+            ("1limit", vec![1]),
+            ("\u{301}limit", vec![2]),
+            // No identifier goes on with these.
+            ("limit²", vec![0]),
+            ("limit😀", vec![0]),
+            ("😀limit", vec![4]),
+        ] {
+            assert_eq!(mentions(text), expected, "{text:?}");
+        }
     }
 
     fn every_scalar() -> impl Iterator<Item = char> {

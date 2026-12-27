@@ -44,6 +44,7 @@ mod lexfilter_depth;
 mod lexfilter_diff;
 mod line_index;
 mod line_table_reference;
+mod name_mention_grid;
 mod nullness_gate;
 mod oracle_legacy_shapes;
 mod oracle_pool;
