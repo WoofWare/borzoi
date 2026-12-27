@@ -50,11 +50,9 @@ pub enum Error {
     /// This part of the way to an output is there, and is no directory: a file, or a link,
     /// which may lead out of the project.
     NoDirectory(PathBuf),
-    /// This is a directory, and is to be an output.
-    IsDirectory(PathBuf),
-    /// This file is in the directory of the outputs, and is none.
+    /// This is in the directory of the outputs, and is none, nor a directory that one is in.
     Unexpected(PathBuf),
-    /// This file could not be written. Those before it, in order, were.
+    /// This file could not be written.
     Write(PathBuf, io::Error),
 }
 
@@ -76,15 +74,10 @@ impl fmt::Display for Error {
                 "{} is on the way to a generated file, and is no directory",
                 path.display()
             ),
-            Error::IsDirectory(path) => write!(
-                f,
-                "{} is a directory, and a file of its name is generated",
-                path.display()
-            ),
             Error::Unexpected(path) => write!(
                 f,
-                "{} is in the directory of the generated files, and is not one of them; delete \
-                 it if it was, or move it",
+                "{} is in the directory of the generated files, and is not one of them, nor a \
+                 directory of any; delete it if it was, or move it",
                 path.display()
             ),
             Error::Write(path, error) => write!(f, "cannot write {}: {error}", path.display()),
@@ -147,28 +140,29 @@ impl Outdated {
             all.map(Error::Failure).collect::<Vec<_>>()
         })?;
 
-        // A directory of an output's name: no file can take its place.
-        let taken = made.keys().map(|file| directory.join(file.as_str()));
-        let taken: Vec<_> = taken
-            .filter(|path| path.is_dir())
-            .map(Error::IsDirectory)
-            .collect();
-        if !taken.is_empty() {
-            return Err(taken);
+        // Each output, and each directory on the way to one.
+        let mut expected = BTreeSet::new();
+        for file in made.keys() {
+            let ends = file.as_str().match_indices('/').map(|(end, _)| end);
+            expected.extend(ends.map(|end| (file.as_str()[..end].to_owned(), Kind::Directory)));
+            expected.insert((file.as_str().to_owned(), Kind::File));
         }
-        let expected: BTreeSet<&str> = made.keys().map(OutputPath::as_str).collect();
-        let unexpected = present
-            .iter()
-            .filter(|file| !expected.contains(file.as_str()));
-        let unexpected: Vec<_> = unexpected
-            .map(|file| Error::Unexpected(directory.join(file)))
+        // What is in a directory that is told is not told too.
+        let is_told = |path: &str| {
+            let above = path.rsplit_once('/').map(|(above, _)| above.to_owned());
+            above.is_some_and(|above| !expected.contains(&(above, Kind::Directory)))
+        };
+        let unexpected: Vec<_> = present
+            .difference(&expected)
+            .filter(|(path, _)| !is_told(path))
+            .map(|(path, _)| Error::Unexpected(directory.join(path)))
             .collect();
         if !unexpected.is_empty() {
             return Err(unexpected);
         }
         let mut outputs = Vec::new();
         for (file, text) in made {
-            let change = if present.contains(file.as_str()) {
+            let change = if present.contains(&(file.as_str().to_owned(), Kind::File)) {
                 let path = directory.join(file.as_str());
                 let now = read(&path).map_err(|error| vec![Error::Read(path, error)])?;
                 (now != text.as_bytes()).then_some(Change::Differs)
@@ -177,6 +171,9 @@ impl Outdated {
             };
             outputs.extend(change.map(|change| (file, change, text)));
         }
+        // What is written is what was looked at, wherever the program is by then.
+        let directory =
+            std::path::absolute(&directory).map_err(|error| vec![Error::Read(directory, error)])?;
         Ok(Outdated {
             directory,
             outputs,
@@ -188,25 +185,43 @@ impl Outdated {
     pub fn differences(&self) -> Vec<Difference> {
         let outputs = self.outputs.iter();
         let differences = outputs.map(|(file, change, _)| Difference {
-            path: format!("{}/{file}", self.written),
+            path: self.shown(file),
             change: *change,
         });
         differences.collect()
     }
 
-    /// Writes every output that differs, each whole or not at all.
-    ///
-    /// # Errors
-    ///
-    /// The first that could not be written. Those before it were, and running again writes
-    /// the rest.
-    pub fn write(&self) -> Result<(), Error> {
+    /// Writes every output that differs, each whole or not at all, up to the first that cannot
+    /// be written. Running again writes the rest.
+    pub fn write(&self) -> Written {
+        let mut written = Written {
+            files: Vec::new(),
+            error: None,
+        };
         for (file, _, text) in &self.outputs {
             let path = self.directory.join(file.as_str());
-            replace(&path, text).map_err(|error| Error::Write(path, error))?;
+            if let Err(error) = replace(&path, text) {
+                written.error = Some(Error::Write(path, error));
+                break;
+            }
+            written.files.push(self.shown(file));
         }
-        Ok(())
+        written
     }
+
+    /// Where `file` is, relative to the manifest.
+    fn shown(&self, file: &OutputPath) -> String {
+        format!("{}/{file}", self.written)
+    }
+}
+
+/// What was written.
+#[derive(Debug)]
+pub struct Written {
+    /// Each file, relative to the manifest, in order.
+    pub files: Vec<String>,
+    /// Why no more was, if that is not all.
+    pub error: Option<Error>,
 }
 
 /// Which directory is at `path`, however that is spelt: a system may take several names for
@@ -240,11 +255,18 @@ fn real_directories(root: &Path, directory: &OutputPath) -> Result<(), Error> {
     Ok(())
 }
 
-/// Every file in `directory` and in those in it, by its path from there with `/` between its
-/// parts, but for any whose name starts with `.`. Whatever is no directory is a file, a link
-/// among them. There is none if there is no directory.
-fn present(directory: &Path) -> Result<BTreeSet<String>, Error> {
-    let mut files = BTreeSet::new();
+/// What something on disk is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    File,
+    Directory,
+}
+
+/// Everything in `directory` and in the directories in it, by its path from there with `/`
+/// between its parts and by its own spelling, but for any whose name starts with `.`. There
+/// is nothing if there is no directory.
+fn present(directory: &Path) -> Result<BTreeSet<(String, Kind)>, Error> {
+    let mut present = BTreeSet::new();
     let mut left = vec![(directory.to_owned(), String::new())];
     while let Some((directory, prefix)) = left.pop() {
         let cannot = |error| Error::Read(directory.clone(), error);
@@ -265,15 +287,16 @@ fn present(directory: &Path) -> Result<BTreeSet<String>, Error> {
             let kind = entry.file_type().map_err(cannot)?;
             if kind.is_dir() {
                 left.push((entry.path(), format!("{path}/")));
+                present.insert((path, Kind::Directory));
             } else if kind.is_file() {
-                files.insert(path);
+                present.insert((path, Kind::File));
             } else {
                 // An output is written in its place, and not through it.
                 return Err(Error::Unexpected(entry.path()));
             }
         }
     }
-    Ok(files)
+    Ok(present)
 }
 
 /// Makes `text` what the file at `path` holds, whole or not at all: it is written beside it,

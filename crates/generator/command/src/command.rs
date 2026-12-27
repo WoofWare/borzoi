@@ -4,14 +4,14 @@ use std::ffi::OsString;
 use std::fmt::{self, Write as _};
 use std::path::PathBuf;
 
-use crate::project::{Change, Outdated};
+use crate::project::{Change, Difference, Outdated};
 
 /// How the command is used.
 pub const USAGE: &str = "\
-Usage: borzoi-generate [--check] MANIFEST...
+Usage: borzoi-generate [--check] MANIFEST
 
-Writes the files that each project's manifest says are generated, where they are not on disk
-as they are to be. The manifest of Foo.fsproj is Foo.fsproj.borzoi.toml.
+Writes the files that a project's manifest says are generated, where they are not on disk as
+they are to be. The manifest of Foo.fsproj is Foo.fsproj.borzoi.toml.
 
   --check   Write nothing, and fail if a file is missing, differs or should not be there
   --help    Say this
@@ -31,8 +31,8 @@ pub enum Arguments {
 pub struct Run {
     /// Whether nothing is written, and what would be is an error.
     pub check: bool,
-    /// The manifests. There is one at least.
-    pub manifests: Vec<PathBuf>,
+    /// The manifest.
+    pub manifest: PathBuf,
 }
 
 /// Why arguments are not the command's.
@@ -40,6 +40,8 @@ pub struct Run {
 pub enum BadArguments {
     /// None is a manifest.
     NoManifest,
+    /// This is one too: a run is of one project.
+    AnotherManifest(PathBuf),
     /// This starts with `-`, and is no option.
     NoOption(OsString),
 }
@@ -48,6 +50,13 @@ impl fmt::Display for BadArguments {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             BadArguments::NoManifest => write!(f, "no manifest is given"),
+            BadArguments::AnotherManifest(path) => {
+                write!(
+                    f,
+                    "one manifest is taken at a time, and {} is another",
+                    path.display()
+                )
+            }
             BadArguments::NoOption(option) => {
                 write!(f, "there is no option {}", option.to_string_lossy())
             }
@@ -58,11 +67,11 @@ impl fmt::Display for BadArguments {
 impl std::error::Error for BadArguments {}
 
 impl Arguments {
-    /// What `arguments`, without the program's name, say. After `--`, every one is a manifest.
+    /// What `arguments`, without the program's name, say. After `--`, none is an option.
     ///
     /// # Errors
     ///
-    /// If one is no option, or none is a manifest.
+    /// If one is no option, or not one is a manifest.
     pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Arguments, BadArguments> {
         let mut check = false;
         let mut manifests = Vec::new();
@@ -80,10 +89,12 @@ impl Arguments {
                 manifests.push(PathBuf::from(argument));
             }
         }
-        if manifests.is_empty() {
-            return Err(BadArguments::NoManifest);
+        let mut manifests = manifests.into_iter();
+        let manifest = manifests.next().ok_or(BadArguments::NoManifest)?;
+        match manifests.next() {
+            Some(another) => Err(BadArguments::AnotherManifest(another)),
+            None => Ok(Arguments::Run(Run { check, manifest })),
         }
-        Ok(Arguments::Run(Run { check, manifests }))
     }
 }
 
@@ -92,39 +103,38 @@ impl Arguments {
 pub struct Done {
     /// What it wrote: a line for each file.
     pub said: String,
-    /// What went wrong: each a line or more, that start with the manifest it is about.
+    /// What went wrong: each a line or more, that start with the manifest.
     pub errors: String,
 }
 
-/// Does what `run` says, of each manifest in turn, whatever becomes of the others.
+/// Does what `run` says.
 pub fn execute(run: &Run) -> Done {
     let mut done = Done::default();
-    for manifest in &run.manifests {
-        let mut error = |what: &dyn fmt::Display| {
-            writeln!(done.errors, "{}: error: {what}", manifest.display()).expect("a string");
-        };
-        let outdated = match Outdated::of(manifest) {
-            Ok(outdated) => outdated,
-            Err(errors) => {
-                errors.iter().for_each(|what| error(what));
-                continue;
-            }
-        };
-        if run.check {
-            for difference in outdated.differences() {
-                let path = difference.path;
-                error(&match difference.change {
-                    Change::Missing => format!("{path} is not generated yet"),
-                    Change::Differs => format!("{path} is out of date"),
-                });
-            }
-        } else if let Err(what) = outdated.write() {
-            error(&what);
-        } else {
-            for difference in outdated.differences() {
-                writeln!(done.said, "wrote {}", difference.path).expect("a string");
+    let mut error = |what: &dyn fmt::Display| {
+        writeln!(done.errors, "{}: error: {what}", run.manifest.display()).expect("a string");
+    };
+    let outdated = match Outdated::of(&run.manifest) {
+        Ok(outdated) => outdated,
+        Err(errors) => {
+            errors.iter().for_each(|what| error(what));
+            return done;
+        }
+    };
+    if run.check {
+        for Difference { path, change } in outdated.differences() {
+            match change {
+                Change::Missing => error(&format_args!("{path} is not generated yet")),
+                Change::Differs => error(&format_args!("{path} is out of date")),
             }
         }
+        return done;
+    }
+    let written = outdated.write();
+    if let Some(what) = written.error {
+        error(&what);
+    }
+    for file in written.files {
+        writeln!(done.said, "wrote {file}").expect("a string");
     }
     done
 }

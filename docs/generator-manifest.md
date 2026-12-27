@@ -77,15 +77,18 @@ others, is refused.
 
 ## The command
 
-`borzoi-generate MANIFEST...` generates every output of each manifest, and writes those that
-are not on disk as they are to be. `borzoi-generate --check MANIFEST...` writes nothing, and
-fails naming each output that is missing or differs.
+`borzoi-generate MANIFEST` generates every output of the manifest, and writes those that are
+not on disk as they are to be. `borzoi-generate --check MANIFEST` writes nothing, and fails
+naming each output that is missing or differs.
 
-- **Everything is generated before anything is written.** If an output cannot be, none of
-  that manifest's is written, and every reason that can be told is.
-- **A file in `directory` that is no output is an error**, with `--check` and without, and is
+- **Everything is generated before anything is written.** If an output cannot be, none is
+  written, and every reason that can be told is. A disk that fails half way leaves some
+  written, which are said, and running again writes the rest.
+- **What is in `directory` and is no output is an error**, with `--check` and without, and is
   not removed. An output that is renamed leaves its old file, which the project may still
-  compile. A link there is such a file.
+  compile. A link is an error, and so is a directory that no output is in.
+- **A directory is one manifest's.** Two that name one directory each find the other's
+  outputs there, or write over them.
 - **What is as it is to be is not touched**, so a build after it has nothing to redo. What is
   written is written whole: another file beside it takes its name.
 - **An output is UTF-8** with no byte-order mark, and its lines end in a line feed. A

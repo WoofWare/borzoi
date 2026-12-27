@@ -15,4 +15,4 @@ pub use command::{Arguments, BadArguments, Done, Run, USAGE, execute};
 pub use generate::{Contents, Failure, Why, generate};
 pub use manifest::{Input, Malformed, Manifest, Output};
 pub use path::{BadPath, OutputPath, SourcePath};
-pub use project::{Change, Difference, Error, Outdated};
+pub use project::{Change, Difference, Error, Outdated, Written};

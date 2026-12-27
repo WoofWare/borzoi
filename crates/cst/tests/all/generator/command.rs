@@ -8,7 +8,7 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use borzoi_generate::{Arguments, BadArguments, Done, Run, execute};
+use borzoi_generate::{Arguments, BadArguments, Done, Error, Outdated, Run, execute};
 use proptest::prelude::*;
 use tempfile::TempDir;
 
@@ -43,8 +43,8 @@ impl OnDisk {
     }
 
     fn run(&self, check: bool) -> Done {
-        let manifests = vec![self.path("P.fsproj.borzoi.toml")];
-        execute(&Run { check, manifests })
+        let manifest = self.path("P.fsproj.borzoi.toml");
+        execute(&Run { check, manifest })
     }
 
     /// The errors of a run that has some, each without the manifest that starts it, and
@@ -192,14 +192,11 @@ fn a_file_that_is_no_output_is_an_error() {
     for check in [true, false] {
         let errors = on_disk.refused(check);
         assert_eq!(errors.len(), 2, "{errors:?}");
-        assert!(
-            errors[0].contains("Gen/Old.fs is in the directory"),
-            "{errors:?}"
-        );
-        assert!(
-            errors[1].contains("Gen/sub/a.txt is in the directory"),
-            "{errors:?}"
-        );
+        // The directory is told, and not what is in it.
+        for (error, path) in errors.iter().zip(["Gen/Old.fs", "Gen/sub"]) {
+            let start = format!("{} is in the", on_disk.path(path).display());
+            assert!(error.starts_with(&start), "{errors:?}");
+        }
     }
 }
 
@@ -221,18 +218,76 @@ fn a_link_leads_no_output_away() {
     );
 }
 
-/// A directory where an output is to be is an error before anything is written, though
-/// nothing is in it.
+/// A directory that no output is in is an error before anything is written, though nothing is
+/// in it: one of an output's own name, and one that is on the way to an output but for the
+/// case of a letter, which macOS would write to.
 #[test]
-fn a_directory_where_an_output_is_to_be_is_an_error() {
-    let outputs = [output("A.fs", &[]), output("B.fs", &[])].concat();
-    let on_disk = OnDisk::new(&format!("version = 1\ndirectory = \"Gen\"\n{outputs}"));
-    fs::create_dir_all(on_disk.path("Gen/B.fs")).unwrap();
-    for check in [true, false] {
-        let errors = on_disk.refused(check);
-        assert_eq!(errors.len(), 1, "{errors:?}");
-        assert!(errors[0].contains("Gen/B.fs is a directory"), "{errors:?}");
+fn a_directory_that_no_output_is_in_is_an_error() {
+    let outputs = [output("A.fs", &[]), output("sub/B.fs", &[])].concat();
+    let manifest = format!("version = 1\ndirectory = \"Gen\"\n{outputs}");
+    for directory in ["Gen/A.fs", "Gen/Sub", "Gen/sub/deep"] {
+        let on_disk = OnDisk::new(&manifest);
+        fs::create_dir_all(on_disk.path(directory)).unwrap();
+        for check in [true, false] {
+            let errors = on_disk.refused(check);
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert!(
+                errors[0].contains(&format!("{directory} is in the directory")),
+                "{errors:?}"
+            );
+        }
     }
+}
+
+/// What is written before something cannot be is said, and running again writes the rest.
+#[test]
+fn what_is_written_before_an_error_is_said() {
+    let outputs = ["A.fs", "sub/B.fs", "z.fs"]
+        .map(|file| output(file, &[]))
+        .concat();
+    let on_disk = OnDisk::new(&format!("version = 1\ndirectory = \"Gen\"\n{outputs}"));
+    let sub = on_disk.path("Gen/sub");
+    fs::create_dir_all(&sub).unwrap();
+    let allow = |mode| fs::set_permissions(&sub, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o555);
+    if fs::write(sub.join(".probe"), "").is_ok() {
+        // Who runs the tests may write anywhere, as in some containers.
+        return;
+    }
+    let done = on_disk.run(false);
+    allow(0o755);
+    assert_eq!(done.said, "wrote Gen/A.fs\n");
+    assert!(
+        done.errors.contains("cannot write ") && done.errors.contains("Gen/sub/B.fs"),
+        "{done:?}"
+    );
+    assert_eq!(
+        on_disk.run(false).said,
+        "wrote Gen/sub/B.fs\nwrote Gen/z.fs\n"
+    );
+}
+
+/// The plan writes where it looked: its paths do not depend on where the program is.
+#[test]
+fn a_plan_is_of_whole_paths() {
+    let on_disk = OnDisk::new(&one_output());
+    // As far as the root, and back down.
+    let here = std::env::current_dir().unwrap();
+    let up = "../".repeat(here.components().count());
+    let manifest = on_disk.path("P.fsproj.borzoi.toml");
+    let relative = PathBuf::from(format!(
+        "{up}{}",
+        manifest.display().to_string().trim_start_matches('/')
+    ));
+    assert!(relative.is_relative());
+    let outdated = Outdated::of(&relative).unwrap();
+    // A place that is not absolute would be told as it was given.
+    fs::remove_dir_all(on_disk.path("")).unwrap();
+    fs::write(on_disk.path("").to_str().unwrap().trim_end_matches('/'), "").unwrap();
+    let Some(Error::Write(path, _)) = outdated.write().error else {
+        panic!("a file is in the way");
+    };
+    assert!(path.is_absolute(), "{path:?}");
 }
 
 /// A refusal, of any output, leaves every file as it was, and says all that is wrong.
@@ -372,38 +427,24 @@ fn two_that_run_at_once_both_succeed() {
     assert_eq!(fs::read_dir(on_disk.path("Gen")).unwrap().count(), 20);
 }
 
-/// Each manifest is done, whatever becomes of the others, and one named by its name alone is
-/// beside the working directory's files.
-#[test]
-fn each_manifest_is_done() {
-    let [bad, good] = [OnDisk::new("version = 2"), OnDisk::new(&one_output())];
-    let manifests = [&bad, &good]
-        .map(|p| p.path("P.fsproj.borzoi.toml"))
-        .to_vec();
-    let done = execute(&Run {
-        check: false,
-        manifests,
-    });
-    assert_eq!(done.said, "wrote Gen/A.fs\n");
-    assert_eq!(done.errors.lines().count(), 1, "{}", done.errors);
-}
-
 #[test]
 fn arguments_are_read() {
     let parse = |arguments: &[&str]| Arguments::parse(arguments.iter().map(Into::into));
-    let run = |check, manifests: &[&str]| {
-        let manifests = manifests.iter().map(PathBuf::from).collect();
-        Ok(Arguments::Run(Run { check, manifests }))
+    let run = |check, manifest: &str| {
+        let manifest = PathBuf::from(manifest);
+        Ok(Arguments::Run(Run { check, manifest }))
     };
-    assert_eq!(parse(&["a"]), run(false, &["a"]));
-    assert_eq!(parse(&["a", "--check", "b"]), run(true, &["a", "b"]));
-    assert_eq!(
-        parse(&["--", "--check", "-b"]),
-        run(false, &["--check", "-b"])
-    );
+    assert_eq!(parse(&["a"]), run(false, "a"));
+    assert_eq!(parse(&["a", "--check"]), run(true, "a"));
+    assert_eq!(parse(&["--check", "a"]), run(true, "a"));
+    assert_eq!(parse(&["--", "--check"]), run(false, "--check"));
     assert_eq!(parse(&["--help", "--no"]), Ok(Arguments::Help));
     assert_eq!(parse(&[]), Err(BadArguments::NoManifest));
     assert_eq!(parse(&["--check"]), Err(BadArguments::NoManifest));
+    assert_eq!(
+        parse(&["a", "b"]),
+        Err(BadArguments::AnotherManifest("b".into()))
+    );
     assert_eq!(
         parse(&["--chekc", "a"]),
         Err(BadArguments::NoOption("--chekc".into()))
