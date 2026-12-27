@@ -826,6 +826,7 @@ impl<'src> Parser<'src> {
                         message: "unterminated array type: expected `]`".to_string(),
                         span,
                     });
+                    self.unclosed_array_suffix = true;
                 }
                 self.builder.finish_node();
             } else if next.as_ref().is_some_and(raw_starts_postfix_app_head)

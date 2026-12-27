@@ -1514,6 +1514,14 @@ struct Parser<'src> {
     /// on a parse [`parse_inner`] redoes because its tree came out taller than
     /// [`MAX_TREE_HEIGHT`].
     tree_height_stop: usize,
+    /// Set when an array type suffix's `]` never came
+    /// ([`Parser::parse_app_type`]); a type abbreviation clears it before its
+    /// type and reads it after.
+    unclosed_array_suffix: bool,
+    /// Set when a type abbreviation ended at an unclosed array suffix before
+    /// a declaration FCS recovers on the next line; the module loop takes
+    /// that declaration without a separator, and clears this.
+    type_ended_at_unclosed_suffix: bool,
 }
 
 /// Maximum nesting depth of the recursive-descent productions (expression /

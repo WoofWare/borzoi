@@ -154,6 +154,29 @@ impl<'src> Parser<'src> {
         self.builder.finish_node(); // TYPE_DEFNS
     }
 
+    /// Whether the next token starts a later line and opens a declaration
+    /// that FCS's recovery keeps after a type whose array suffix never
+    /// closed: a `let`, an `open`, an `exception` or an attribute.
+    fn next_starts_line_with_recovered_decl(&self) -> bool {
+        let Some((tok, span)) = self.peek() else {
+            return false;
+        };
+        let line_start = self.source[..span.start]
+            .rfind(['\n', '\r'])
+            .map_or(0, |nl| nl + 1);
+        line_start > 0
+            && self.source[line_start..span.start]
+                .chars()
+                .all(char::is_whitespace)
+            && matches!(
+                tok,
+                Ok(FilteredToken::Virtual(Virtual::Let)
+                    | FilteredToken::Raw(
+                        Token::Let | Token::Open | Token::Exception | Token::LBrackLess
+                    ))
+            )
+    }
+
     /// Parse one type definition's `SynComponentInfo` header (name + optional
     /// type parameters) and its `= <repr>` body, after the leading keyword
     /// (`TYPE_TOK` / `AND_TOK`) has been claimed. Shared by the head and
@@ -1564,9 +1587,20 @@ impl<'src> Parser<'src> {
             // other non-type body produces the clean "expected type" error below
             // (never a panic); `parse_type` self-guards and self-drains.
             let start = self.filtered.pos();
+            self.unclosed_array_suffix = false;
             self.builder.start_node(SyntaxKind::TYPE_ABBREV);
             self.parse_type();
             self.builder.finish_node();
+            // An array suffix whose `]` never came leaves the lex filter's
+            // bracket context open, so no block end separates the type from
+            // the next line. FCS's recovery ends the definition all the same
+            // before a `let`, `open`, `exception` or attribute that starts a
+            // later line, and the declaration there is the module's
+            // (`type A = b[⏎let z = 1`): no member of this type, and needing
+            // no separator before it.
+            let unclosed_before_sibling = std::mem::take(&mut self.unclosed_array_suffix)
+                && self.next_starts_line_with_recovered_decl();
+            self.type_ended_at_unclosed_suffix |= unclosed_before_sibling;
             // A lone identifier, quoted or not, could still be a bar-less
             // union's first case, so only it declines a member behind the
             // separator.
@@ -1578,7 +1612,8 @@ impl<'src> Parser<'src> {
                         _
                     ))
                 );
-            admits_bare_members = !lone_ident;
+            admits_bare_members = !lone_ident && !unclosed_before_sibling;
+            admits_direct_members = !unclosed_before_sibling;
         } else {
             let span = self
                 .peek()
