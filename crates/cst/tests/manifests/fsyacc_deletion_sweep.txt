@@ -1,0 +1,105 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all recovery_sweep:: -- --ignored
+(cases)	cases=15403
+buildtools/fslex/fslexdriver.fs@1734 token	declined: a #line directive
+buildtools/fslex/fslexdriver.fs@3610 token	declined: a #line directive
+buildtools/fslex/fslexdriver.fs@6929 token	declined: a #line directive
+buildtools/fslex/fslexdriver.fs@7342 token	declined: a #line directive
+buildtools/fslex/fslexlex.fs@116309 token	declined: a #line directive
+buildtools/fslex/fslexlex.fs@188478 token	declined: a #line directive
+buildtools/fslex/fslexlex.fs@44966 token	declined: a #line directive
+buildtools/fslex/fslexlex.fs@57717 token	declined: a #line directive
+buildtools/fsyacc/fsyaccpars.fs@1060 token	declined: a #line directive
+buildtools/fsyacc/fsyaccpars.fs@17934 token	declined: a #line directive
+buildtools/fsyacc/fsyaccpars.fs@2516 token	declined: a #line directive
+buildtools/fsyacc/fsyaccpars.fs@4120 token	declined: a #line directive
+buildtools/fsyacc/fsyaccpars.fs@5089 token	declined: a #line directive
+docs/release-notes/FSharp.Compiler.Service.fsx@172 token	declined: a #line directive
+docs/release-notes/FSharp.Compiler.Service.fsx@182 token	declined: a #line directive
+docs/release-notes/FSharp.Compiler.Service.fsx@229 token	declined: a #line directive
+docs/release-notes/FSharp.Compiler.Service.fsx@777 token	declined: a #line directive
+docs/release-notes/FSharp.Compiler.Service.fsx@809 token	declined: a #line directive
+docs/release-notes/FSharp.Compiler.Service.fsx@820 token	declined: a #line directive
+src/Compiler/Checking/ConstraintSolver.fs@103246 token	declined: a #line directive
+src/Compiler/Checking/ConstraintSolver.fs@182566 token	declined: a #line directive
+src/Compiler/Checking/ConstraintSolver.fs@67749 token	declined: a #line directive
+src/Compiler/Checking/OverloadResolutionRules.fs@16151 token	declined: a #line directive
+src/Compiler/Checking/OverloadResolutionRules.fs@19232 token	declined: a #line directive
+src/Compiler/Checking/OverloadResolutionRules.fs@22368 token	declined: a #line directive
+src/Compiler/Checking/TypeHierarchy.fs@2141 token	declined: a #line directive
+src/Compiler/TypedTree/CompilerGeneratedNameMapState.fs@780 token	differs places fsharp[] engine[15:28-15:29] fsharp-also(FS0613)
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs@101806 token	declined: a #line directive
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs@29643 token	declined: a #line directive
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs@3684 token	declined: a #line directive
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs@88839 token	declined: a #line directive
+src/Compiler/TypedTree/TypedTreeOps.Transforms.fs@107661 token	declined: a #line directive
+src/Compiler/TypedTree/TypedTreeOps.Transforms.fs@110379 token	declined: a #line directive
+src/Compiler/TypedTree/TypedTreePickle.fs@113770 token	declined: a #line directive
+src/Compiler/TypedTree/TypedTreePickle.fs@2584 token	declined: a #line directive
+src/Compiler/TypedTree/TypedTreePickle.fs@59714 token	declined: a #line directive
+src/FSharp.Core/collections.fs@1488 token	differs places fsharp[44:29-44:30 53:52-53:53 53:63-53:69] engine[44:29-44:30 53:52-53:53 53:63-53:69 53:97-53:98 59:4-59:7 66:0-66:0] fsharp-also(FS0613,FS3565,FS3567)
+src/FSharp.Core/tasks.fs@12351 token	declined: a #line directive
+src/FSharp.Core/tasks.fs@27519 token	declined: a #line directive
+src/FSharp.Core/tasks.fs@33197 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Line.fs@3201 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Line.fs@5967 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/CompilerDirectives/NonStringArgs.fs@12136 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/CompilerDirectives/NonStringArgs.fs@13611 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/CompilerDirectives/NonStringArgs.fs@14987 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/determinism/PathMap1/pathmap.fs@1167 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/determinism/PathMap1/pathmap.fs@1186 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/determinism/PathMap1/pathmap.fs@273 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/determinism/PathMap1/pathmap.fs@276 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/determinism/PathMap1/pathmap.fs@541 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/AutoPropsWithModifierBeforeGetSet.fs@4448 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/AutoPropsWithModifierBeforeGetSet.fs@5837 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/AnonymousRecords.fs@10954 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/AnonymousRecords.fs@17394 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/AnonymousRecords.fs@2360 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/AnonymousRecords.fs@7731 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/FSharpChecker/FindReferences.fs@10197 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/FSharpChecker/FindReferences.fs@16689 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/FSharpChecker/FindReferences.fs@23850 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/FSharpChecker/FindReferences.fs@31235 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/FSharpChecker/FindReferences.fs@39086 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/FSharpChecker/FindReferences.fs@4702 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/FSharpChecker/FindReferences.fs@70 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/Interop/DIMSlotCoverageTests.fs@9407 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/Language/RecordSpreadsTests.fs@109998 token	declined: a #line directive
+tests/FSharp.Compiler.ComponentTests/Language/RecordSpreadsTests.fs@54602 token	declined: a #line directive
+tests/FSharp.Compiler.Service.Tests/Completion/CompletionTests.IndexingSlicing.fs@1266 token	declined: a #line directive
+tests/FSharp.Compiler.Service.Tests/Completion/CompletionTests.IndexingSlicing.fs@331 token	declined: a #line directive
+tests/FSharp.Compiler.Service.Tests/Completion/CompletionTests.IndexingSlicing.fs@4032 token	declined: a #line directive
+tests/FSharp.Compiler.Service.Tests/Completion/CompletionTests.IndexingSlicing.fs@4355 token	declined: a #line directive
+tests/FSharp.Compiler.Service.Tests/ErrorList/ScriptDiagnosticsTests.fs@10783 token	declined: a #line directive
+tests/FSharp.Compiler.Service.Tests/ErrorList/ScriptDiagnosticsTests.fs@14287 token	declined: a #line directive
+tests/FSharp.Compiler.Service.Tests/ErrorList/ScriptDiagnosticsTests.fs@2810 token	declined: a #line directive
+tests/FSharp.Compiler.Service.Tests/ErrorList/ScriptDiagnosticsTests.fs@5780 token	declined: a #line directive
+tests/FSharp.Compiler.Service.Tests/ErrorList/ScriptDiagnosticsTests.fs@615 token	declined: a #line directive
+tests/FSharp.Compiler.Service.Tests/ErrorList/ScriptDiagnosticsTests.fs@9815 token	declined: a #line directive
+tests/fsharp/Compiler/CodeGen/EmittedIL/StaticMember.fs@14709 token	declined: a #line directive
+tests/fsharp/Compiler/CodeGen/EmittedIL/StaticMember.fs@655 token	declined: a #line directive
+tests/fsharp/Compiler/CodeGen/EmittedIL/StaticMember.fs@869 token	declined: a #line directive
+tests/fsharp/Compiler/Conformance/DataExpressions/ComputationExpressions.fs@17536 token	declined: a #line directive
+tests/fsharp/Compiler/Conformance/DataExpressions/ComputationExpressions.fs@18968 token	declined: a #line directive
+tests/fsharp/Compiler/Conformance/DataExpressions/ComputationExpressions.fs@310 token	declined: a #line directive
+tests/fsharp/core/printing/test.fsx@1055 token	declined: a #line directive
+tests/fsharp/core/printing/test.fsx@11111 token	declined: a #line directive
+tests/fsharp/core/printing/test.fsx@16925 token	declined: a #line directive
+tests/fsharp/core/printing/test.fsx@25364 token	declined: a #line directive
+tests/fsharp/core/printing/test.fsx@2673 token	declined: a #line directive
+tests/fsharp/core/printing/test.fsx@30509 token	declined: a #line directive
+tests/service/data/SyntaxTree/Expression/SynExprObjExprContainsTheRangeOfWithKeyword.fs@40 token	differs places fsharp[3:25-3:52] engine[3:25-3:52 6:36-6:37] fsharp-also(FS0058,FS0554,FS0583)
+tests/service/data/SyntaxTree/SynType/Typed LetBang 02.fs@27 token	differs places fsharp[] engine[5:4-5:10] fsharp-also(FS0604,FS0609)
+tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 06.fs@27 token	differs places fsharp[6:4-6:10] engine[5:4-5:8 6:4-6:10] fsharp-also(FS0604,FS0609)
+tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 13.fs@27 token	differs places fsharp[6:4-6:10] engine[5:4-5:8 6:4-6:10] fsharp-also(FS0604,FS0609)
+vsintegration/src/FSharp.Editor/Common/CancellableTasks.fs@19947 token	declined: a #line directive
+vsintegration/src/FSharp.Editor/Common/CancellableTasks.fs@21797 token	declined: a #line directive
+vsintegration/src/FSharp.Editor/Common/CancellableTasks.fs@48638 token	declined: a #line directive
+vsintegration/src/FSharp.Editor/Common/CancellableTasks.fs@49392 token	declined: a #line directive
+vsintegration/src/FSharp.Editor/Common/CancellableTasks.fs@50085 token	declined: a #line directive
+vsintegration/tests/MockTypeProviders/DummyProviderForLanguageServiceTesting/ProvidedTypes.fs@167332 token	declined: a #line directive
+vsintegration/tests/MockTypeProviders/DummyProviderForLanguageServiceTesting/ProvidedTypes.fs@270089 token	declined: a #line directive
+vsintegration/tests/MockTypeProviders/DummyProviderForLanguageServiceTesting/ProvidedTypes.fs@347256 token	declined: a #line directive
+vsintegration/tests/MockTypeProviders/DummyProviderForLanguageServiceTesting/ProvidedTypes.fs@95409 token	declined: a #line directive
