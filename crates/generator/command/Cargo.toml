@@ -5,6 +5,9 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
+borzoi-cst.workspace = true
+borzoi-generator = { workspace = true, features = ["host"] }
+borzoi-print-wire.workspace = true
 serde.workspace = true
 toml.workspace = true
 

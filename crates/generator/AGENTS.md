@@ -85,7 +85,8 @@ generator for a plugin is another crate beside it.
 ## What a project generates
 
 `command/` (`borzoi-generate`) is what runs the generators of a project. So far it reads the
-project's `Manifest`, whose format is `docs/generator-manifest.md`.
+project's `Manifest`, whose format is `docs/generator-manifest.md`, and gives the text of
+every output (`generate`), writing nothing.
 
 - **A `Manifest` is one that can be run.** Its outputs are in an order in which each comes
   after those that it is made from, and an input that is generated is an `Input::Output`,
@@ -95,6 +96,11 @@ project's `Manifest`, whose format is `docs/generator-manifest.md`.
   elsewhere: that is for whoever opens the files to see, and to refuse. It says nothing of
   which spellings a system takes for one, but for the outputs' own, which are of ASCII and
   differ by more than case. No claim is made of Windows.
+- **An output is a function of the manifest and of what is in the files it names.**
+  `generate` is given those, as `Contents`, and has no way to another. An input that is an
+  output is what was just generated for it.
+- **Each failure is told, once**: by the output, the generator, the input's file and the line,
+  and not for an output that only lacks another.
 - **It reads text and opens nothing.**
 
 ## Changing the format
@@ -119,7 +125,8 @@ WoofWare.Myriad's own test, at the pinned commit; to a reference that writes the
 text for drawn files; and to F#'s checker, which takes what is generated beside its source.
 
 `manifest.rs` writes out drawn manifests and reads them back, and holds paths to the standard
-library's reading of every short text.
+library's reading of every short text. `generate.rs` holds every output of drawn projects,
+whose generator is the fixture as a module, to a recursion that knows no order.
 
 ```sh
 nix develop -c cargo test -p borzoi-cst --test all generator::
