@@ -7,9 +7,17 @@
 //! parsing; every case here also requires the declaration after it to survive.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 
-use crate::common::assert_asts_match_allow_errors;
-use crate::common::recovery::{Relation, layout_grid, our_units, recovered_verdict};
+use borzoi_cst::parser::parse;
+use tempfile::NamedTempFile;
+
+use crate::common::corpus_manifest::regenerate;
+use crate::common::recovery::{
+    Compared, Relation, Unit, check_sources_no_worse_than_on_main, fcs_units, layout_grid,
+    our_units, recovered_verdict,
+};
+use crate::common::{assert_asts_match_allow_errors, fcs_ast_batch, par_map};
 
 /// `foo.` — a one-segment receiver. FCS keeps it as `Ident`, not a one-segment
 /// `LongIdent`.
@@ -1391,4 +1399,133 @@ fn recover_rhs_error_grid_loses_no_declaration() {
         ),
     );
     crate::common::corpus_manifest::check_no_worse_than_base("rhs_error_grid", &keys, &[]);
+}
+
+/// The kind of the declaration that starts at byte `start`, by FCS and by us.
+fn kinds_at(source: &str, start: usize) -> (Option<String>, Option<String>) {
+    let kind = |units: Vec<Unit>| {
+        units
+            .into_iter()
+            .find(|u| u.key.start == start && !u.key.scope.is_empty())
+            .map(|u| u.key.kind)
+    };
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    (
+        kind(fcs_units(&fcs_ast_batch(tmp.path()), source)),
+        kind(our_units(&parse(source))),
+    )
+}
+
+/// Stray closers at the edge of a `let`'s module, one or more of them, on one line or
+/// on several, and maybe one before them on the `let`'s own line, end the `let`, with
+/// or without a right-hand side. So what follows the last one on its line is not the
+/// `let`'s body: both keep the `let` as a declaration.
+#[test]
+fn recover_a_let_that_a_stray_closer_ended_is_a_declaration() {
+    let mut cases = Vec::new();
+    for (module, column) in [("", 0), ("module M =\n", 4)] {
+        for head in ["let w =", "let w = 1", "let f x =\n     x", "use d = 1"] {
+            for on_its_line in ["", ")", "))", "}"] {
+                for closers in [")", "}", "))", ")}", "})", ")\n)", "}\n)", ")\n}\n)"] {
+                    for after in ["", "let y = 2", " let", "let y = 2 in y", "x"] {
+                        let edge = " ".repeat(column);
+                        let closers = closers.replace('\n', &format!("\n{edge}"));
+                        cases.push((
+                            format!(
+                                "{module}{edge}{head}{on_its_line}\n{edge}{closers}{after}\n{edge}let z = 3\n"
+                            ),
+                            module.len() + column,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    let failures: Vec<String> = par_map(cases.len(), |i| {
+        let (source, start) = &cases[i];
+        let (fcs, ours) = kinds_at(source, *start);
+        (fcs.as_deref() != Some("Let") || ours != fcs)
+            .then(|| format!("{source:?}: FCS {fcs:?}, ours {ours:?}"))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {}:\n{}",
+        failures.len(),
+        cases.len(),
+        failures.join("\n")
+    );
+}
+
+/// A bracket that a closer of another kind follows, each kind by each, empty and not:
+/// in each place an expression may stand, with the closer and what comes after it on
+/// the bracket's line or on lines of their own. What we lose of FCS's declarations is
+/// pinned in `mismatched_closer_grid.txt`, and must be lost by the parser on `main`
+/// too, but for the classes in `mismatched_closer_grid.accepted.txt`.
+#[test]
+fn recover_mismatched_closer_grid() {
+    let openers = ["(", "[", "[|", "{", "{|", "<@", "<@@", "begin ", "struct ("];
+    let closers = [")", "]", "|]", "}", "|}", "@>", "@@>", " end"];
+    // What the bracket stands in, and the column of the line that it is on.
+    let hosts = [
+        ("", 0),
+        ("f ", 0),
+        ("do ", 0),
+        ("let x = ", 0),
+        ("let x = f a ", 0),
+        ("type T() =\n    member _.M = ", 4),
+        ("module M =\n    f ", 4),
+        ("module M =\n    let x = ", 4),
+    ];
+    // What stands before the closer and before what follows it, as a column past the
+    // host's, or `None` on the line before's end.
+    let stands = [
+        (None, None),
+        (Some(4), None),
+        (Some(4), Some(4)),
+        (Some(4), Some(8)),
+    ];
+    let mut cases = BTreeMap::new();
+    for (host, column) in hosts {
+        for (opener, closer) in openers.iter().flat_map(|o| closers.map(|c| (o, c))) {
+            for inner in ["", "a"] {
+                for (closer_at, after_at) in stands {
+                    for after in ["let y = 2", "let y =\n", "x"] {
+                        let line = |at: Option<usize>, otherwise: &str| {
+                            at.map_or(otherwise.to_string(), |by| {
+                                format!("\n{}", " ".repeat(column + by))
+                            })
+                        };
+                        // The body of `y` on a line of its own, right of the `let`.
+                        let body = if after.ends_with('\n') {
+                            format!("{}a", " ".repeat(column + after_at.unwrap_or(4) + 4))
+                        } else {
+                            String::new()
+                        };
+                        let source = format!(
+                            "{host}{opener}{inner}{}{closer}{}{after}{body}\nlet z = 3\n",
+                            line(closer_at, ""),
+                            line(after_at, " "),
+                        );
+                        // Two cells may be one text: `[` and `|]`, and `[|` and `]`.
+                        cases.insert(source.trim_end().replace('\n', "⏎"), source);
+                    }
+                }
+            }
+        }
+    }
+    let cases: Vec<(String, String)> = cases.into_iter().collect();
+    let accepted = crate::common::corpus_manifest::read_accepted("mismatched_closer_grid");
+    let accepted: Vec<&str> = accepted.iter().map(String::as_str).collect();
+    check_sources_no_worse_than_on_main(
+        "mismatched_closer_grid",
+        Compared::Everything,
+        &regenerate("parser_diff_recovery::recover_mismatched_closer_grid"),
+        &cases,
+        &accepted,
+        None,
+    );
 }

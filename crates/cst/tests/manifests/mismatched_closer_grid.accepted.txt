@@ -1,0 +1,463 @@
+# Written by hand; no environment variable rewrites it.
+# Losses `mismatched_closer_grid` is knowingly worse on than its base, under
+# docs/parser-recovery-oracle.md, "What recovery must match". The lex filter gives
+# both parsers FCS's tokens in all of them.
+#
+# WoofWare/borzoi#2273: after a bracket that a closer of another kind follows, a
+# `let` with its body on the next line. FCS reads that and the `let` that the bracket
+# is in as one expression, and we have two declarations. With the body on the same
+# line FCS has two as well, and `main` had one expression.
+let x = ( end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = (@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = (@@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = (] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = (|] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = (|} let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = (⏎     end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = (⏎    @@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = <@ end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = <@@ end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = <@@] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = <@@⏎     end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = <@] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = <@⏎     end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = <@⏎    @@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [ end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [@@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [| end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [|@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [|@@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [|] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [||} let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [|⏎     end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [|⏎    @@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [⏎     end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [⏎    @@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a ( end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a (@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a (@@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a (] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a (|] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a (|} let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a (⏎     end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a (⏎    @@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a <@ end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a <@@ end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a <@@] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a <@@⏎     end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a <@] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a <@⏎     end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a <@⏎    @@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a [ end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a [@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a [@@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a [| end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a [|@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a [|@@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a [|] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a [||} let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a [|⏎     end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a [|⏎    @@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a [⏎     end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a [⏎    @@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a { end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a {@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a {@@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a {] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a {| end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a {|) let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a {|@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a {|@@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a {|] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a {||] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a {|} let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a {|⏎     end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a {|⏎    @@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a {⏎     end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = f a {⏎    @@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = { end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {@@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {| end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {|) let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {|@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {|@@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {|] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {||] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {|} let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {|⏎     end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {|⏎    @@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {⏎     end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {⏎    @@> let y =⏎        a⏎let z = 3 | loses Expr@0
+module M =⏎    let x = ( end let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = (@> let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = (@@> let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = (] let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = (|] let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = (|} let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = (⏎         end let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = (⏎        @@> let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = <@ end let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = <@@ end let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = <@@] let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = <@@⏎         end let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = <@] let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = <@⏎         end let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = <@⏎        @@> let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = [ end let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = [@> let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = [@@> let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = [| end let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = [|@> let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = [|@@> let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = [|] let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = [||} let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = [|⏎         end let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = [|⏎        @@> let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = [⏎         end let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = [⏎        @@> let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = { end let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = {@> let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = {@@> let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = {] let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = {| end let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = {|) let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = {|@> let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = {|@@> let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = {|] let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = {||] let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = {|} let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = {|⏎         end let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = {|⏎        @@> let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = {⏎         end let y =⏎            a⏎let z = 3 | loses Expr@15
+module M =⏎    let x = {⏎        @@> let y =⏎            a⏎let z = 3 | loses Expr@15
+#
+# WoofWare/borzoi#1493: such a bracket in an expression of a nested module. The `let`
+# after it reaches the parser raw, and the module ends with no separator before the
+# next declaration, which our declaration loop refuses. `main` loses it as well after
+# a bracket that nothing closes, `f (a let y = 2`.
+module M =⏎    f ( end let y = 2⏎let z = 3 | loses Let@33
+module M =⏎    f (@> let y = 2⏎let z = 3 | loses Let@31
+module M =⏎    f (@> let y =⏎            a⏎let z = 3 | loses Let@43
+module M =⏎    f (@@> let y = 2⏎let z = 3 | loses Let@32
+module M =⏎    f (@@> let y =⏎            a⏎let z = 3 | loses Let@44
+module M =⏎    f (] let y = 2⏎let z = 3 | loses Let@30
+module M =⏎    f (] let y =⏎            a⏎let z = 3 | loses Let@42
+module M =⏎    f (|] let y = 2⏎let z = 3 | loses Let@31
+module M =⏎    f (|] let y =⏎            a⏎let z = 3 | loses Let@43
+module M =⏎    f (|} let y = 2⏎let z = 3 | loses Let@31
+module M =⏎    f (|} let y =⏎            a⏎let z = 3 | loses Let@43
+module M =⏎    f (⏎         end let y = 2⏎let z = 3 | loses Let@42
+module M =⏎    f (⏎         end⏎            let y = 2⏎let z = 3 | loses Let@54
+module M =⏎    f (⏎         end⏎            let y =⏎                a⏎let z = 3 | loses Let@70
+module M =⏎    f (⏎        @> let y = 2⏎let z = 3 | loses Let@40
+module M =⏎    f (⏎        @> let y =⏎            a⏎let z = 3 | loses Let@52
+module M =⏎    f (⏎        @>⏎            let y = 2⏎let z = 3 | loses Let@52
+module M =⏎    f (⏎        @>⏎            let y =⏎                a⏎let z = 3 | loses Let@68
+module M =⏎    f (⏎        @@> let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f (⏎        @@>⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f (⏎        @@>⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f (⏎        ] let y = 2⏎let z = 3 | loses Let@39
+module M =⏎    f (⏎        ] let y =⏎            a⏎let z = 3 | loses Let@51
+module M =⏎    f (⏎        ]⏎            let y = 2⏎let z = 3 | loses Let@51
+module M =⏎    f (⏎        ]⏎            let y =⏎                a⏎let z = 3 | loses Let@67
+module M =⏎    f (⏎        |] let y = 2⏎let z = 3 | loses Let@40
+module M =⏎    f (⏎        |] let y =⏎            a⏎let z = 3 | loses Let@52
+module M =⏎    f (⏎        |]⏎            let y = 2⏎let z = 3 | loses Let@52
+module M =⏎    f (⏎        |]⏎            let y =⏎                a⏎let z = 3 | loses Let@68
+module M =⏎    f (⏎        |} let y = 2⏎let z = 3 | loses Let@40
+module M =⏎    f (⏎        |} let y =⏎            a⏎let z = 3 | loses Let@52
+module M =⏎    f (⏎        |}⏎            let y = 2⏎let z = 3 | loses Let@52
+module M =⏎    f (⏎        |}⏎            let y =⏎                a⏎let z = 3 | loses Let@68
+module M =⏎    f <@ end let y = 2⏎let z = 3 | loses Let@34
+module M =⏎    f <@@ end let y = 2⏎let z = 3 | loses Let@35
+module M =⏎    f <@@] let y = 2⏎let z = 3 | loses Let@32
+module M =⏎    f <@@] let y =⏎            a⏎let z = 3 | loses Let@44
+module M =⏎    f <@@a⏎         end let y = 2⏎let z = 3 | loses Let@45
+module M =⏎    f <@@a⏎         end⏎            let y = 2⏎let z = 3 | loses Let@57
+module M =⏎    f <@@a⏎         end⏎            let y =⏎                a⏎let z = 3 | loses Let@73
+module M =⏎    f <@@⏎         end let y = 2⏎let z = 3 | loses Let@44
+module M =⏎    f <@@⏎         end⏎            let y = 2⏎let z = 3 | loses Let@56
+module M =⏎    f <@@⏎         end⏎            let y =⏎                a⏎let z = 3 | loses Let@72
+module M =⏎    f <@@⏎        @> let y = 2⏎let z = 3 | loses Let@42
+module M =⏎    f <@@⏎        @> let y =⏎            a⏎let z = 3 | loses Let@54
+module M =⏎    f <@@⏎        @>⏎            let y = 2⏎let z = 3 | loses Let@54
+module M =⏎    f <@@⏎        @>⏎            let y =⏎                a⏎let z = 3 | loses Let@70
+module M =⏎    f <@@⏎        ] let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f <@@⏎        ] let y =⏎            a⏎let z = 3 | loses Let@53
+module M =⏎    f <@@⏎        ]⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f <@@⏎        ]⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f <@@⏎        |] let y = 2⏎let z = 3 | loses Let@42
+module M =⏎    f <@@⏎        |] let y =⏎            a⏎let z = 3 | loses Let@54
+module M =⏎    f <@@⏎        |]⏎            let y = 2⏎let z = 3 | loses Let@54
+module M =⏎    f <@@⏎        |]⏎            let y =⏎                a⏎let z = 3 | loses Let@70
+module M =⏎    f <@@⏎        |} let y = 2⏎let z = 3 | loses Let@42
+module M =⏎    f <@@⏎        |} let y =⏎            a⏎let z = 3 | loses Let@54
+module M =⏎    f <@@⏎        |}⏎            let y = 2⏎let z = 3 | loses Let@54
+module M =⏎    f <@@⏎        |}⏎            let y =⏎                a⏎let z = 3 | loses Let@70
+module M =⏎    f <@] let y = 2⏎let z = 3 | loses Let@31
+module M =⏎    f <@] let y =⏎            a⏎let z = 3 | loses Let@43
+module M =⏎    f <@a⏎        ) let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f <@a⏎        ) let y =⏎            a⏎let z = 3 | loses Let@53
+module M =⏎    f <@a⏎        )⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f <@a⏎        )⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f <@a⏎        @@> let y = 2⏎let z = 3 | loses Let@43
+module M =⏎    f <@a⏎        @@>⏎            let y = 2⏎let z = 3 | loses Let@55
+module M =⏎    f <@a⏎        @@>⏎            let y =⏎                a⏎let z = 3 | loses Let@71
+module M =⏎    f <@a⏎        ] let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f <@a⏎        ] let y =⏎            a⏎let z = 3 | loses Let@53
+module M =⏎    f <@a⏎        ]⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f <@a⏎        ]⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f <@a⏎        |] let y = 2⏎let z = 3 | loses Let@42
+module M =⏎    f <@a⏎        |] let y =⏎            a⏎let z = 3 | loses Let@54
+module M =⏎    f <@a⏎        |]⏎            let y = 2⏎let z = 3 | loses Let@54
+module M =⏎    f <@a⏎        |]⏎            let y =⏎                a⏎let z = 3 | loses Let@70
+module M =⏎    f <@a⏎        |} let y = 2⏎let z = 3 | loses Let@42
+module M =⏎    f <@a⏎        |} let y =⏎            a⏎let z = 3 | loses Let@54
+module M =⏎    f <@a⏎        |}⏎            let y = 2⏎let z = 3 | loses Let@54
+module M =⏎    f <@a⏎        |}⏎            let y =⏎                a⏎let z = 3 | loses Let@70
+module M =⏎    f <@a⏎        } let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f <@a⏎        } let y =⏎            a⏎let z = 3 | loses Let@53
+module M =⏎    f <@a⏎        }⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f <@a⏎        }⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f <@⏎         end let y = 2⏎let z = 3 | loses Let@43
+module M =⏎    f <@⏎         end⏎            let y = 2⏎let z = 3 | loses Let@55
+module M =⏎    f <@⏎         end⏎            let y =⏎                a⏎let z = 3 | loses Let@71
+module M =⏎    f <@⏎        @@> let y = 2⏎let z = 3 | loses Let@42
+module M =⏎    f <@⏎        @@>⏎            let y = 2⏎let z = 3 | loses Let@54
+module M =⏎    f <@⏎        @@>⏎            let y =⏎                a⏎let z = 3 | loses Let@70
+module M =⏎    f <@⏎        ] let y = 2⏎let z = 3 | loses Let@40
+module M =⏎    f <@⏎        ] let y =⏎            a⏎let z = 3 | loses Let@52
+module M =⏎    f <@⏎        ]⏎            let y = 2⏎let z = 3 | loses Let@52
+module M =⏎    f <@⏎        ]⏎            let y =⏎                a⏎let z = 3 | loses Let@68
+module M =⏎    f <@⏎        |] let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f <@⏎        |] let y =⏎            a⏎let z = 3 | loses Let@53
+module M =⏎    f <@⏎        |]⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f <@⏎        |]⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f <@⏎        |} let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f <@⏎        |} let y =⏎            a⏎let z = 3 | loses Let@53
+module M =⏎    f <@⏎        |}⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f <@⏎        |}⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f [ end let y = 2⏎let z = 3 | loses Let@33
+module M =⏎    f [@> let y = 2⏎let z = 3 | loses Let@31
+module M =⏎    f [@> let y =⏎            a⏎let z = 3 | loses Let@43
+module M =⏎    f [@@> let y = 2⏎let z = 3 | loses Let@32
+module M =⏎    f [@@> let y =⏎            a⏎let z = 3 | loses Let@44
+module M =⏎    f [| end let y = 2⏎let z = 3 | loses Let@34
+module M =⏎    f [|@> let y = 2⏎let z = 3 | loses Let@32
+module M =⏎    f [|@> let y =⏎            a⏎let z = 3 | loses Let@44
+module M =⏎    f [|@@> let y = 2⏎let z = 3 | loses Let@33
+module M =⏎    f [|] let y = 2⏎let z = 3 | loses Let@31
+module M =⏎    f [|] let y =⏎            a⏎let z = 3 | loses Let@43
+module M =⏎    f [|a⏎        ) let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f [|a⏎        ) let y =⏎            a⏎let z = 3 | loses Let@53
+module M =⏎    f [|a⏎        )⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f [|a⏎        )⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f [|a⏎        @> let y = 2⏎let z = 3 | loses Let@42
+module M =⏎    f [|a⏎        @> let y =⏎            a⏎let z = 3 | loses Let@54
+module M =⏎    f [|a⏎        @>⏎            let y = 2⏎let z = 3 | loses Let@54
+module M =⏎    f [|a⏎        @>⏎            let y =⏎                a⏎let z = 3 | loses Let@70
+module M =⏎    f [|a⏎        @@> let y = 2⏎let z = 3 | loses Let@43
+module M =⏎    f [|a⏎        @@>⏎            let y = 2⏎let z = 3 | loses Let@55
+module M =⏎    f [|a⏎        @@>⏎            let y =⏎                a⏎let z = 3 | loses Let@71
+module M =⏎    f [|a⏎        ] let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f [|a⏎        ] let y =⏎            a⏎let z = 3 | loses Let@53
+module M =⏎    f [|a⏎        ]⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f [|a⏎        ]⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f [|a⏎        |} let y = 2⏎let z = 3 | loses Let@42
+module M =⏎    f [|a⏎        |} let y =⏎            a⏎let z = 3 | loses Let@54
+module M =⏎    f [|a⏎        |}⏎            let y = 2⏎let z = 3 | loses Let@54
+module M =⏎    f [|a⏎        |}⏎            let y =⏎                a⏎let z = 3 | loses Let@70
+module M =⏎    f [|a⏎        } let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f [|a⏎        } let y =⏎            a⏎let z = 3 | loses Let@53
+module M =⏎    f [|a⏎        }⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f [|a⏎        }⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f [||} let y = 2⏎let z = 3 | loses Let@32
+module M =⏎    f [||} let y =⏎            a⏎let z = 3 | loses Let@44
+module M =⏎    f [|⏎         end let y = 2⏎let z = 3 | loses Let@43
+module M =⏎    f [|⏎         end⏎            let y = 2⏎let z = 3 | loses Let@55
+module M =⏎    f [|⏎         end⏎            let y =⏎                a⏎let z = 3 | loses Let@71
+module M =⏎    f [|⏎        @> let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f [|⏎        @> let y =⏎            a⏎let z = 3 | loses Let@53
+module M =⏎    f [|⏎        @>⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f [|⏎        @>⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f [|⏎        @@> let y = 2⏎let z = 3 | loses Let@42
+module M =⏎    f [|⏎        @@>⏎            let y = 2⏎let z = 3 | loses Let@54
+module M =⏎    f [|⏎        @@>⏎            let y =⏎                a⏎let z = 3 | loses Let@70
+module M =⏎    f [|⏎        ] let y = 2⏎let z = 3 | loses Let@40
+module M =⏎    f [|⏎        ] let y =⏎            a⏎let z = 3 | loses Let@52
+module M =⏎    f [|⏎        ]⏎            let y = 2⏎let z = 3 | loses Let@52
+module M =⏎    f [|⏎        ]⏎            let y =⏎                a⏎let z = 3 | loses Let@68
+module M =⏎    f [|⏎        |} let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f [|⏎        |} let y =⏎            a⏎let z = 3 | loses Let@53
+module M =⏎    f [|⏎        |}⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f [|⏎        |}⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f [⏎         end let y = 2⏎let z = 3 | loses Let@42
+module M =⏎    f [⏎         end⏎            let y = 2⏎let z = 3 | loses Let@54
+module M =⏎    f [⏎         end⏎            let y =⏎                a⏎let z = 3 | loses Let@70
+module M =⏎    f [⏎        @> let y = 2⏎let z = 3 | loses Let@40
+module M =⏎    f [⏎        @> let y =⏎            a⏎let z = 3 | loses Let@52
+module M =⏎    f [⏎        @>⏎            let y = 2⏎let z = 3 | loses Let@52
+module M =⏎    f [⏎        @>⏎            let y =⏎                a⏎let z = 3 | loses Let@68
+module M =⏎    f [⏎        @@> let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f [⏎        @@>⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f [⏎        @@>⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f [⏎        |] let y = 2⏎let z = 3 | loses Let@40
+module M =⏎    f [⏎        |] let y =⏎            a⏎let z = 3 | loses Let@52
+module M =⏎    f [⏎        |]⏎            let y = 2⏎let z = 3 | loses Let@52
+module M =⏎    f [⏎        |]⏎            let y =⏎                a⏎let z = 3 | loses Let@68
+module M =⏎    f [⏎        |} let y = 2⏎let z = 3 | loses Let@40
+module M =⏎    f [⏎        |} let y =⏎            a⏎let z = 3 | loses Let@52
+module M =⏎    f [⏎        |}⏎            let y = 2⏎let z = 3 | loses Let@52
+module M =⏎    f [⏎        |}⏎            let y =⏎                a⏎let z = 3 | loses Let@68
+module M =⏎    f struct ( end let y = 2⏎let z = 3 | loses Let@40
+module M =⏎    f struct (@> let y = 2⏎let z = 3 | loses Let@38
+module M =⏎    f struct (@@> let y = 2⏎let z = 3 | loses Let@39
+module M =⏎    f struct (] let y = 2⏎let z = 3 | loses Let@37
+module M =⏎    f struct (|] let y = 2⏎let z = 3 | loses Let@38
+module M =⏎    f struct (|} let y = 2⏎let z = 3 | loses Let@38
+module M =⏎    f struct (⏎         end let y = 2⏎let z = 3 | loses Let@49
+module M =⏎    f struct (⏎         end⏎            let y = 2⏎let z = 3 | loses Let@61
+module M =⏎    f struct (⏎         end⏎            let y =⏎                a⏎let z = 3 | loses Let@77
+module M =⏎    f struct (⏎        @> let y = 2⏎let z = 3 | loses Let@47
+module M =⏎    f struct (⏎        @> let y =⏎            a⏎let z = 3 | loses Let@59
+module M =⏎    f struct (⏎        @>⏎            let y = 2⏎let z = 3 | loses Let@59
+module M =⏎    f struct (⏎        @>⏎            let y =⏎                a⏎let z = 3 | loses Let@75
+module M =⏎    f struct (⏎        @@> let y = 2⏎let z = 3 | loses Let@48
+module M =⏎    f struct (⏎        @@>⏎            let y = 2⏎let z = 3 | loses Let@60
+module M =⏎    f struct (⏎        @@>⏎            let y =⏎                a⏎let z = 3 | loses Let@76
+module M =⏎    f struct (⏎        ] let y = 2⏎let z = 3 | loses Let@46
+module M =⏎    f struct (⏎        ] let y =⏎            a⏎let z = 3 | loses Let@58
+module M =⏎    f struct (⏎        ]⏎            let y = 2⏎let z = 3 | loses Let@58
+module M =⏎    f struct (⏎        ]⏎            let y =⏎                a⏎let z = 3 | loses Let@74
+module M =⏎    f struct (⏎        |] let y = 2⏎let z = 3 | loses Let@47
+module M =⏎    f struct (⏎        |] let y =⏎            a⏎let z = 3 | loses Let@59
+module M =⏎    f struct (⏎        |]⏎            let y = 2⏎let z = 3 | loses Let@59
+module M =⏎    f struct (⏎        |]⏎            let y =⏎                a⏎let z = 3 | loses Let@75
+module M =⏎    f struct (⏎        |} let y = 2⏎let z = 3 | loses Let@47
+module M =⏎    f struct (⏎        |} let y =⏎            a⏎let z = 3 | loses Let@59
+module M =⏎    f struct (⏎        |}⏎            let y = 2⏎let z = 3 | loses Let@59
+module M =⏎    f struct (⏎        |}⏎            let y =⏎                a⏎let z = 3 | loses Let@75
+module M =⏎    f { end let y = 2⏎let z = 3 | loses Let@33
+module M =⏎    f {@> let y = 2⏎let z = 3 | loses Let@31
+module M =⏎    f {@> let y =⏎            a⏎let z = 3 | loses Let@43
+module M =⏎    f {@@> let y = 2⏎let z = 3 | loses Let@32
+module M =⏎    f {@@> let y =⏎            a⏎let z = 3 | loses Let@44
+module M =⏎    f {] let y = 2⏎let z = 3 | loses Let@30
+module M =⏎    f {] let y =⏎            a⏎let z = 3 | loses Let@42
+module M =⏎    f {| end let y = 2⏎let z = 3 | loses Let@34
+module M =⏎    f {|) let y = 2⏎let z = 3 | loses Let@31
+module M =⏎    f {|) let y =⏎            a⏎let z = 3 | loses Let@43
+module M =⏎    f {|@> let y = 2⏎let z = 3 | loses Let@32
+module M =⏎    f {|@> let y =⏎            a⏎let z = 3 | loses Let@44
+module M =⏎    f {|@@> let y = 2⏎let z = 3 | loses Let@33
+module M =⏎    f {|] let y = 2⏎let z = 3 | loses Let@31
+module M =⏎    f {|] let y =⏎            a⏎let z = 3 | loses Let@43
+module M =⏎    f {|a⏎        @> let y = 2⏎let z = 3 | loses Let@42
+module M =⏎    f {|a⏎        @> let y =⏎            a⏎let z = 3 | loses Let@54
+module M =⏎    f {|a⏎        @>⏎            let y = 2⏎let z = 3 | loses Let@54
+module M =⏎    f {|a⏎        @>⏎            let y =⏎                a⏎let z = 3 | loses Let@70
+module M =⏎    f {|a⏎        @@> let y = 2⏎let z = 3 | loses Let@43
+module M =⏎    f {|a⏎        @@>⏎            let y = 2⏎let z = 3 | loses Let@55
+module M =⏎    f {|a⏎        @@>⏎            let y =⏎                a⏎let z = 3 | loses Let@71
+module M =⏎    f {|a⏎        ] let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f {|a⏎        ] let y =⏎            a⏎let z = 3 | loses Let@53
+module M =⏎    f {|a⏎        ]⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f {|a⏎        ]⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f {|a⏎        |] let y = 2⏎let z = 3 | loses Let@42
+module M =⏎    f {|a⏎        |] let y =⏎            a⏎let z = 3 | loses Let@54
+module M =⏎    f {|a⏎        |]⏎            let y = 2⏎let z = 3 | loses Let@54
+module M =⏎    f {|a⏎        |]⏎            let y =⏎                a⏎let z = 3 | loses Let@70
+module M =⏎    f {|a⏎        } let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f {|a⏎        } let y =⏎            a⏎let z = 3 | loses Let@53
+module M =⏎    f {|a⏎        }⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f {|a⏎        }⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f {||] let y = 2⏎let z = 3 | loses Let@32
+module M =⏎    f {||] let y =⏎            a⏎let z = 3 | loses Let@44
+module M =⏎    f {|} let y = 2⏎let z = 3 | loses Let@31
+module M =⏎    f {|} let y =⏎            a⏎let z = 3 | loses Let@43
+module M =⏎    f {|⏎         end let y = 2⏎let z = 3 | loses Let@43
+module M =⏎    f {|⏎         end⏎            let y = 2⏎let z = 3 | loses Let@55
+module M =⏎    f {|⏎         end⏎            let y =⏎                a⏎let z = 3 | loses Let@71
+module M =⏎    f {|⏎        ) let y = 2⏎let z = 3 | loses Let@40
+module M =⏎    f {|⏎        ) let y =⏎            a⏎let z = 3 | loses Let@52
+module M =⏎    f {|⏎        )⏎            let y = 2⏎let z = 3 | loses Let@52
+module M =⏎    f {|⏎        )⏎            let y =⏎                a⏎let z = 3 | loses Let@68
+module M =⏎    f {|⏎        @> let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f {|⏎        @> let y =⏎            a⏎let z = 3 | loses Let@53
+module M =⏎    f {|⏎        @>⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f {|⏎        @>⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f {|⏎        @@> let y = 2⏎let z = 3 | loses Let@42
+module M =⏎    f {|⏎        @@>⏎            let y = 2⏎let z = 3 | loses Let@54
+module M =⏎    f {|⏎        @@>⏎            let y =⏎                a⏎let z = 3 | loses Let@70
+module M =⏎    f {|⏎        ] let y = 2⏎let z = 3 | loses Let@40
+module M =⏎    f {|⏎        ] let y =⏎            a⏎let z = 3 | loses Let@52
+module M =⏎    f {|⏎        ]⏎            let y = 2⏎let z = 3 | loses Let@52
+module M =⏎    f {|⏎        ]⏎            let y =⏎                a⏎let z = 3 | loses Let@68
+module M =⏎    f {|⏎        |] let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f {|⏎        |] let y =⏎            a⏎let z = 3 | loses Let@53
+module M =⏎    f {|⏎        |]⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f {|⏎        |]⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f {|⏎        } let y = 2⏎let z = 3 | loses Let@40
+module M =⏎    f {|⏎        } let y =⏎            a⏎let z = 3 | loses Let@52
+module M =⏎    f {|⏎        }⏎            let y = 2⏎let z = 3 | loses Let@52
+module M =⏎    f {|⏎        }⏎            let y =⏎                a⏎let z = 3 | loses Let@68
+module M =⏎    f {⏎         end let y = 2⏎let z = 3 | loses Let@42
+module M =⏎    f {⏎         end⏎            let y = 2⏎let z = 3 | loses Let@54
+module M =⏎    f {⏎         end⏎            let y =⏎                a⏎let z = 3 | loses Let@70
+module M =⏎    f {⏎        @> let y = 2⏎let z = 3 | loses Let@40
+module M =⏎    f {⏎        @> let y =⏎            a⏎let z = 3 | loses Let@52
+module M =⏎    f {⏎        @>⏎            let y = 2⏎let z = 3 | loses Let@52
+module M =⏎    f {⏎        @>⏎            let y =⏎                a⏎let z = 3 | loses Let@68
+module M =⏎    f {⏎        @@> let y = 2⏎let z = 3 | loses Let@41
+module M =⏎    f {⏎        @@>⏎            let y = 2⏎let z = 3 | loses Let@53
+module M =⏎    f {⏎        @@>⏎            let y =⏎                a⏎let z = 3 | loses Let@69
+module M =⏎    f {⏎        ] let y = 2⏎let z = 3 | loses Let@39
+module M =⏎    f {⏎        ] let y =⏎            a⏎let z = 3 | loses Let@51
+module M =⏎    f {⏎        ]⏎            let y = 2⏎let z = 3 | loses Let@51
+module M =⏎    f {⏎        ]⏎            let y =⏎                a⏎let z = 3 | loses Let@67
+module M =⏎    f {⏎        |] let y = 2⏎let z = 3 | loses Let@40
+module M =⏎    f {⏎        |] let y =⏎            a⏎let z = 3 | loses Let@52
+module M =⏎    f {⏎        |]⏎            let y = 2⏎let z = 3 | loses Let@52
+module M =⏎    f {⏎        |]⏎            let y =⏎                a⏎let z = 3 | loses Let@68
+module M =⏎    f {⏎        |} let y = 2⏎let z = 3 | loses Let@40
+module M =⏎    f {⏎        |} let y =⏎            a⏎let z = 3 | loses Let@52
+module M =⏎    f {⏎        |}⏎            let y = 2⏎let z = 3 | loses Let@52
+module M =⏎    f {⏎        |}⏎            let y =⏎                a⏎let z = 3 | loses Let@68
+#
+# WoofWare/borzoi#2275: a `)` or `}` and a `let`, each on a line of its own, after a
+# bracket of another kind. The bracket's contents end at the separator before the
+# `let`, and the end of that `let` is taken for the end of the one that the bracket is
+# in, which becomes an expression. `main` does that after a stray `|` in a list.
+let x = [|⏎    )⏎    let y = 2⏎let z = 3 | loses Let@0
+let x = [|⏎    )⏎    let y =⏎        a⏎let z = 3 | loses Let@0
+let x = [|⏎    }⏎    let y = 2⏎let z = 3 | loses Let@0
+let x = [|⏎    }⏎    let y =⏎        a⏎let z = 3 | loses Let@0
+let x = [⏎    )⏎    let y = 2⏎let z = 3 | loses Let@0
+let x = [⏎    )⏎    let y =⏎        a⏎let z = 3 | loses Let@0
+let x = [⏎    }⏎    let y = 2⏎let z = 3 | loses Let@0
+let x = [⏎    }⏎    let y =⏎        a⏎let z = 3 | loses Let@0
+let x = f a [|⏎    )⏎    let y = 2⏎let z = 3 | loses Let@0
+let x = f a [|⏎    )⏎    let y =⏎        a⏎let z = 3 | loses Let@0
+let x = f a [|⏎    }⏎    let y = 2⏎let z = 3 | loses Let@0
+let x = f a [|⏎    }⏎    let y =⏎        a⏎let z = 3 | loses Let@0
+let x = f a [⏎    )⏎    let y = 2⏎let z = 3 | loses Let@0
+let x = f a [⏎    )⏎    let y =⏎        a⏎let z = 3 | loses Let@0
+let x = f a [⏎    }⏎    let y = 2⏎let z = 3 | loses Let@0
+let x = f a [⏎    }⏎    let y =⏎        a⏎let z = 3 | loses Let@0
+let x = f a {⏎    )⏎    let y = 2⏎let z = 3 | loses Let@0
+let x = f a {⏎    )⏎    let y =⏎        a⏎let z = 3 | loses Let@0
+let x = {⏎    )⏎    let y = 2⏎let z = 3 | loses Let@0
+let x = {⏎    )⏎    let y =⏎        a⏎let z = 3 | loses Let@0
+module M =⏎    let x = [|⏎        )⏎        let y = 2⏎let z = 3 | loses Let@15
+module M =⏎    let x = [|⏎        )⏎        let y =⏎            a⏎let z = 3 | loses Let@15
+module M =⏎    let x = [|⏎        }⏎        let y = 2⏎let z = 3 | loses Let@15
+module M =⏎    let x = [|⏎        }⏎        let y =⏎            a⏎let z = 3 | loses Let@15
+module M =⏎    let x = [⏎        )⏎        let y = 2⏎let z = 3 | loses Let@15
+module M =⏎    let x = [⏎        )⏎        let y =⏎            a⏎let z = 3 | loses Let@15
+module M =⏎    let x = [⏎        }⏎        let y = 2⏎let z = 3 | loses Let@15
+module M =⏎    let x = [⏎        }⏎        let y =⏎            a⏎let z = 3 | loses Let@15
+module M =⏎    let x = {⏎        )⏎        let y = 2⏎let z = 3 | loses Let@15
+module M =⏎    let x = {⏎        )⏎        let y =⏎            a⏎let z = 3 | loses Let@15
