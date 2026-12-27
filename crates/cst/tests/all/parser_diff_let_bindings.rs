@@ -8,6 +8,7 @@ use borzoi_cst::parser::parse;
 use tempfile::NamedTempFile;
 
 use crate::common::normalised_ast::{self, NormalisedDecl, NormalisedPat, NormalisedRoot};
+use crate::common::recovery::{Unit, fcs_units, our_units};
 use crate::common::{
     assert_asts_match, assert_asts_match_allow_errors, assert_asts_match_projecting, fcs_ast_batch,
     fcs_parse_had_errors, par_map,
@@ -2432,4 +2433,255 @@ fn quoted_heads(chars: &[char]) -> Vec<(char, NormalisedDecl, NormalisedDecl)> {
         .zip(fcs.into_iter().zip(ours))
         .map(|(&c, (fcs, ours))| (c, fcs, ours))
         .collect()
+}
+
+/// What may follow a module-level `let` with no separator between the two: an
+/// expression is that `let`'s body, and a `let` is the next definition. The lex
+/// filter puts no separator before a line left of the block's column.
+///
+/// Each source that FCS accepts must have its tree, but for three followers, each
+/// with a reason of its own: a `let!`, which we do not take outside a block; a `use`,
+/// which FCS's non-light definitions record as a `let`; and an attributed `let`
+/// before a real `end`, which needs the declaration loop's work of #2124. So does any
+/// definition with no separator before it in a module that `=` opens or at the file's
+/// top level, and those places have expressions alone here.
+#[test]
+fn what_follows_a_let_with_no_separator() {
+    let expressions = [
+        "y",
+        "1",
+        "\"s\"",
+        "null",
+        "(y)",
+        "()",
+        "[y]",
+        "{ A = 1 }",
+        "_.A",
+        "- 1",
+        "+ 1",
+        "!y",
+        "if a then b",
+        "match a with _ -> b",
+        "fun a -> b",
+        "function _ -> b",
+        "try a with _ -> b",
+        "while a do b",
+        "for i in a do b",
+        "do ()",
+        "do! y",
+        "yield y",
+        "begin y end",
+        "lazy y",
+        "assert y",
+        "new T()",
+        "<@ y @>",
+        "..3",
+        "let! y = 2 in y",
+    ];
+    let definitions = [
+        "let y = 2",
+        "let rec y = 2",
+        "let private y = 2",
+        "let f a = a",
+        "use y = 2",
+        "[<A>] let y = 2",
+        "open System",
+        "exception E",
+    ];
+    let known = [
+        ("let! y = 2 in y", Reading::Rejected),
+        ("use y = 2", Reading::OtherTree),
+        ("[<A>] let y = 2", Reading::Rejected),
+    ];
+    // What stands before the `let`, the column of the follower's line, what closes, and
+    // whether definitions may follow.
+    let places = [
+        ("module M = begin\n  ", " ", "end\n", true),
+        ("module M = begin\n  ", " ", "end\nlet z = 3\n", true),
+        (
+            "module A =\n  module M = begin\n     ",
+            "    ",
+            "  end\n",
+            true,
+        ),
+        (
+            "namespace N\nmodule M = begin\n  let w = 1\n  ",
+            " ",
+            "end\n",
+            true,
+        ),
+        ("module M =\n    ", "  ", "", false),
+        ("  ", "", "", false),
+        ("  let w = 1\n  ", "", "", false),
+    ];
+    let mut cases = Vec::new();
+    for (before, edge, close, may_define) in places {
+        let next = expressions
+            .iter()
+            .chain(definitions.iter().filter(|_| may_define));
+        for next in next {
+            for first in [
+                "let x = 1",
+                "let x =\n        1",
+                "let f a = a",
+                "use x = 1",
+                "[<A>] let x = 1",
+            ] {
+                // The declaration loop takes no `open` here either (#2124).
+                if first.starts_with("[<") && *next == "open System" {
+                    continue;
+                }
+                cases.push((*next, format!("{before}{first}\n{edge}{next}\n{close}")));
+            }
+        }
+    }
+    let readings = par_map(cases.len(), |i| reading_of_valid(&cases[i].1));
+    let accepted = readings.iter().flatten().count();
+    let mut failures = Vec::new();
+    let mut seen = [false; 3];
+    for ((next, source), reading) in cases.iter().zip(readings) {
+        let Some(reading) = reading.filter(|r| *r != Reading::Same) else {
+            continue;
+        };
+        match known.iter().position(|k| *k == (*next, reading)) {
+            Some(i) => seen[i] = true,
+            None => failures.push(format!("{reading:?}: {source:?}")),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of the {accepted} that FCS accepts:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    assert_eq!(
+        seen, [true; 3],
+        "take what we read as FCS does out of `known`"
+    );
+    assert!(accepted > cases.len() / 4, "FCS accepts only {accepted}");
+}
+
+/// How we read a source that FCS accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// With FCS's tree.
+    Same,
+    Rejected,
+    OtherTree,
+}
+
+/// Our reading of `source`, or `None` if FCS rejects it. A panic in either parser or
+/// normaliser is the caller's.
+fn reading_of_valid(source: &str) -> Option<Reading> {
+    let json = fcs_dump(source);
+    if fcs_parse_had_errors(&json) {
+        return None;
+    }
+    let ours = parse(source);
+    Some(if !ours.errors.is_empty() {
+        Reading::Rejected
+    } else if normalised_ast::normalise_parse(&ours) == normalised_ast::normalise_fcs_dump(&json) {
+        Reading::Same
+    } else {
+        Reading::OtherTree
+    })
+}
+
+/// A `let` right after another's end, with no separator between, is a definition: the
+/// grammar has no room for an expression there. So no `in` ends it, with a body after
+/// the `in` or without, and FCS and we both reject the file at the `in`.
+#[test]
+fn no_in_ends_a_let_after_an_unseparated_one() {
+    let mut cases = Vec::new();
+    for (before, edge, close) in [
+        ("module M = begin\n  ", " ", "end\n"),
+        ("module M = begin\n  ", " ", "end\nlet z = 3\n"),
+        ("module A =\n  module M = begin\n     ", "    ", "  end\n"),
+        ("  ", "", ""),
+        ("  ", "", "let z = 3\n"),
+    ] {
+        for first in ["let x = 1", "let f a =\n        a"] {
+            for next in [
+                "let y = 2",
+                "let rec y = 2",
+                "use y = 2",
+                "let y =\n          2",
+            ] {
+                for before_in in [" ", &format!("\n{edge}"), &format!("\n{edge}    ")] {
+                    for body in ["", " y", " do ()", " let w = 1", &format!("\n{edge}y")] {
+                        let head = format!("{before}{first}\n{edge}{next}{before_in}");
+                        cases.push((head.len(), format!("{head}in{body}\n{close}")));
+                    }
+                }
+            }
+        }
+    }
+    let failures: Vec<String> = par_map(cases.len(), |i| {
+        let (at_in, source) = &cases[i];
+        let fcs_rejects = fcs_parse_had_errors(&fcs_dump(source));
+        let ours = parse(source);
+        let at_ours: Vec<usize> = ours.errors.iter().map(|e| e.span.start).collect();
+        (!fcs_rejects || at_ours.first() != Some(at_in)).then(|| {
+            format!(
+                "{source:?}: FCS rejects: {fcs_rejects}, `in` at {at_in}, our errors at {at_ours:?}"
+            )
+        })
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {}:\n{}",
+        failures.len(),
+        cases.len(),
+        failures.join("\n")
+    );
+}
+
+/// An attribute list on a line of its own belongs to the `let` under it, whatever
+/// comes after that `let`: one that has a body floats the list off, and the next
+/// definition is no body.
+#[test]
+fn attributes_stay_on_a_let_before_an_unseparated_one() {
+    for first in ["open X", "let w = 1", "type T = int"] {
+        let open = format!("module A =\n    {first};; ");
+        let column = " ".repeat(open.len() - open.rfind('\n').map_or(0, |i| i + 1));
+        assert_asts_match(&format!("{open}[<A>]\n{column}let y = 2\nlet z = 3\n"));
+    }
+}
+
+/// A broken `let` that ends right before a raw `let` is a declaration still, and what
+/// follows is not its body.
+#[test]
+fn a_definition_is_no_body_of_a_broken_let() {
+    for next in ["let y = 2", "let f a =\n            a", "use y = 2"] {
+        for bracket in [
+            "[\n    |}",
+            "(\n    |]",
+            "{\n    ]",
+            "[\n    |",
+            "(",
+            "[ 1;",
+        ] {
+            for column in ["    ", "  "] {
+                let source = format!("let x = {bracket}\n{column}{next}\nlet z = 3\n");
+                let kept = |units: Vec<Unit>| {
+                    units
+                        .iter()
+                        .any(|u| u.key.start == 0 && u.key.kind == "Let")
+                };
+                if kept(fcs_units(&fcs_dump(&source), &source)) {
+                    assert!(kept(our_units(&parse(&source))), "{source:?}");
+                }
+            }
+        }
+    }
+}
+
+/// FCS's dump of `source` as an implementation file.
+fn fcs_dump(source: &str) -> String {
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    fcs_ast_batch(tmp.path())
 }

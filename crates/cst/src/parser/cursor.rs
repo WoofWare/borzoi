@@ -235,7 +235,7 @@ impl<'src> Parser<'src> {
     /// The first significant raw token at or after index `from` whose span
     /// starts at or after byte `skip_before`, with its span. Trivia is skipped;
     /// a lexer error ends the scan with `None`, as does the end of the stream.
-    fn significant_raw_from(
+    pub(super) fn significant_raw_from(
         &self,
         from: usize,
         skip_before: usize,

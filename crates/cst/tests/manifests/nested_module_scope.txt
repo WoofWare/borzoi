@@ -1767,6 +1767,9 @@
 [<A>] type T = ; | double begin +indented | `let y`: FCS in O, ours in M
 [<A>] type T = ; | double begin +type | `let y`: FCS in O, ours in M
 [<A>] type T = ; | double begin | `let y`: FCS in O, ours in M
+[<A>] type T = ;; | double +indented +type | `let x`: FCS in M, ours in nowhere
+[<A>] type T = ;; | double +indented +type | `let y`: FCS in M, ours in nowhere
+[<A>] type T = ;; | double +indented +type | `let z`: FCS in M, ours in nowhere
 [<A>] type T = ;; | double +indented +type | `type V`: FCS in M, ours in nowhere
 [<A>] type T = ;; | double +type | `let x`: FCS in M, ours in nowhere
 [<A>] type T = ;; | double begin +indented +type | `type V`: FCS in M, ours in nowhere
@@ -2709,6 +2712,9 @@
 [<A>]⏎let w = :> | double begin +indented | `let y`: FCS in O, ours in M
 [<A>]⏎let w = ; | double begin +indented +type | `let y`: FCS in O, ours in M
 [<A>]⏎let w = ; | double begin +indented | `let y`: FCS in O, ours in M
+[<A>]⏎let w = ;; | double +indented +type | `let x`: FCS in M, ours in nowhere
+[<A>]⏎let w = ;; | double +indented +type | `let y`: FCS in M, ours in nowhere
+[<A>]⏎let w = ;; | double +indented +type | `let z`: FCS in M, ours in nowhere
 [<A>]⏎let w = ;; | double +indented +type | `type V`: FCS in M, ours in nowhere
 [<A>]⏎let w = ;; | double +type | `let x`: FCS in M, ours in nowhere
 [<A>]⏎let w = ;; | single +indented +type | `type V`: FCS in M, ours in nowhere
@@ -2853,11 +2859,9 @@
 [<A>]⏎let w = as | double begin +indented | `let y`: FCS in O, ours in M
 [<A>]⏎let w = begin | double +indented +type | `type V`: FCS in A, ours in nowhere
 [<A>]⏎let w = begin | double begin +indented +type | `type V`: FCS in A, ours in nowhere
-[<A>]⏎let w = begin | double begin +indented | `let y`: FCS in A, ours in nowhere
 [<A>]⏎let w = begin | double begin +indented | `let z`: FCS in A, ours in nowhere
 [<A>]⏎let w = begin | double begin +type | `let y`: FCS in A, ours in nowhere
 [<A>]⏎let w = begin | double begin +type | `let z`: FCS in O, ours in nowhere
-[<A>]⏎let w = begin | double begin | `let y`: FCS in A, ours in nowhere
 [<A>]⏎let w = begin | double begin | `let z`: FCS in A, ours in nowhere
 [<A>]⏎let w = begin | single +indented +type | `type V`: FCS in A, ours in nowhere
 [<A>]⏎let w = begin | single begin +indented +type | `type V`: FCS in A, ours in nowhere
@@ -3371,6 +3375,9 @@
 [<A>]⏎type T = ; | double begin +indented | `let y`: FCS in O, ours in M
 [<A>]⏎type T = ; | double begin +type | `let y`: FCS in O, ours in M
 [<A>]⏎type T = ; | double begin | `let y`: FCS in O, ours in M
+[<A>]⏎type T = ;; | double +indented +type | `let x`: FCS in M, ours in nowhere
+[<A>]⏎type T = ;; | double +indented +type | `let y`: FCS in M, ours in nowhere
+[<A>]⏎type T = ;; | double +indented +type | `let z`: FCS in M, ours in nowhere
 [<A>]⏎type T = ;; | double +indented +type | `type V`: FCS in M, ours in nowhere
 [<A>]⏎type T = ;; | double +type | `let x`: FCS in M, ours in nowhere
 [<A>]⏎type T = ;; | double begin +indented +type | `type V`: FCS in M, ours in nowhere
@@ -3448,7 +3455,6 @@
 [<A>]⏎type T = Foo | single begin +indented +type | `let x`: FCS in A, ours in M
 [<A>]⏎type T = Foo | single begin +indented +type | `type V`: FCS in A, ours in M
 [<A>]⏎type T = Foo | single begin +indented | `let x`: FCS in A, ours in M
-[<A>]⏎type T = [ | double +type | `let x`: FCS in O, ours in nowhere
 [<A>]⏎type T = [ | double +type | `let y`: FCS in M, ours in nowhere
 [<A>]⏎type T = [ | double +type | `type V`: FCS in O, ours in nowhere
 [<A>]⏎type T = [ | double begin +indented +type | `let y`: FCS in O, ours in M
@@ -3477,7 +3483,6 @@
 [<A>]⏎type T = [<A> | single begin +indented +type | `let x`: FCS in A, ours in M
 [<A>]⏎type T = [<A> | single begin +indented +type | `type V`: FCS in A, ours in M
 [<A>]⏎type T = [<A> | single begin +type | `let x`: FCS in A, ours in M
-[<A>]⏎type T = [| | double +type | `let x`: FCS in O, ours in nowhere
 [<A>]⏎type T = [| | double +type | `let y`: FCS in M, ours in nowhere
 [<A>]⏎type T = [| | double +type | `type V`: FCS in O, ours in nowhere
 [<A>]⏎type T = [| | double begin +indented +type | `let y`: FCS in O, ours in M
@@ -3586,7 +3591,6 @@
 [<A>]⏎type T = as | double begin +indented | `let y`: FCS in O, ours in M
 [<A>]⏎type T = as | double begin +type | `let y`: FCS in O, ours in M
 [<A>]⏎type T = as | double begin | `let y`: FCS in O, ours in M
-[<A>]⏎type T = begin | double +type | `let x`: FCS in O, ours in nowhere
 [<A>]⏎type T = begin | double +type | `let y`: FCS in M, ours in nowhere
 [<A>]⏎type T = begin | double +type | `type V`: FCS in O, ours in nowhere
 [<A>]⏎type T = begin | double begin +indented +type | `let y`: FCS in O, ours in nowhere
@@ -4331,6 +4335,9 @@ let rec v = 1⏎and w = :> | double begin +indented +type | `let y`: FCS in O, o
 let rec v = 1⏎and w = :> | double begin +indented | `let y`: FCS in O, ours in M
 let rec v = 1⏎and w = ; | double begin +indented +type | `let y`: FCS in O, ours in M
 let rec v = 1⏎and w = ; | double begin +indented | `let y`: FCS in O, ours in M
+let rec v = 1⏎and w = ;; | double +indented +type | `let x`: FCS in M, ours in nowhere
+let rec v = 1⏎and w = ;; | double +indented +type | `let y`: FCS in M, ours in nowhere
+let rec v = 1⏎and w = ;; | double +indented +type | `let z`: FCS in M, ours in nowhere
 let rec v = 1⏎and w = ;; | double +indented +type | `type V`: FCS in M, ours in nowhere
 let rec v = 1⏎and w = ;; | double +type | `let x`: FCS in M, ours in nowhere
 let rec v = 1⏎and w = ;; | single +indented +type | `type V`: FCS in M, ours in nowhere
@@ -4447,11 +4454,9 @@ let rec v = 1⏎and w = as | double begin +indented +type | `let y`: FCS in O, o
 let rec v = 1⏎and w = as | double begin +indented | `let y`: FCS in O, ours in M
 let rec v = 1⏎and w = begin | double +indented +type | `type V`: FCS in A, ours in nowhere
 let rec v = 1⏎and w = begin | double begin +indented +type | `type V`: FCS in A, ours in nowhere
-let rec v = 1⏎and w = begin | double begin +indented | `let y`: FCS in A, ours in nowhere
 let rec v = 1⏎and w = begin | double begin +indented | `let z`: FCS in A, ours in nowhere
 let rec v = 1⏎and w = begin | double begin +type | `let y`: FCS in A, ours in nowhere
 let rec v = 1⏎and w = begin | double begin +type | `let z`: FCS in O, ours in nowhere
-let rec v = 1⏎and w = begin | double begin | `let y`: FCS in A, ours in nowhere
 let rec v = 1⏎and w = begin | double begin | `let z`: FCS in A, ours in nowhere
 let rec v = 1⏎and w = begin | single +indented +type | `type V`: FCS in A, ours in nowhere
 let rec v = 1⏎and w = begin | single begin +indented +type | `type V`: FCS in A, ours in nowhere
@@ -4720,6 +4725,9 @@ let w = :> | double begin +indented +type | `let y`: FCS in O, ours in M
 let w = :> | double begin +indented | `let y`: FCS in O, ours in M
 let w = ; | double begin +indented +type | `let y`: FCS in O, ours in M
 let w = ; | double begin +indented | `let y`: FCS in O, ours in M
+let w = ;; | double +indented +type | `let x`: FCS in M, ours in nowhere
+let w = ;; | double +indented +type | `let y`: FCS in M, ours in nowhere
+let w = ;; | double +indented +type | `let z`: FCS in M, ours in nowhere
 let w = ;; | double +indented +type | `type V`: FCS in M, ours in nowhere
 let w = ;; | double +type | `let x`: FCS in M, ours in nowhere
 let w = ;; | single +indented +type | `type V`: FCS in M, ours in nowhere
@@ -4834,6 +4842,9 @@ let w = [<A>] :> | double begin +indented +type | `let y`: FCS in O, ours in M
 let w = [<A>] :> | double begin +indented | `let y`: FCS in O, ours in M
 let w = [<A>] ; | double begin +indented +type | `let y`: FCS in O, ours in M
 let w = [<A>] ; | double begin +indented | `let y`: FCS in O, ours in M
+let w = [<A>] ;; | double +indented +type | `let x`: FCS in M, ours in nowhere
+let w = [<A>] ;; | double +indented +type | `let y`: FCS in M, ours in nowhere
+let w = [<A>] ;; | double +indented +type | `let z`: FCS in M, ours in nowhere
 let w = [<A>] ;; | double +indented +type | `type V`: FCS in M, ours in nowhere
 let w = [<A>] ;; | double +type | `let x`: FCS in M, ours in nowhere
 let w = [<A>] ;; | single +indented +type | `type V`: FCS in M, ours in nowhere
@@ -5126,11 +5137,9 @@ let w = as | double begin +indented +type | `let y`: FCS in O, ours in M
 let w = as | double begin +indented | `let y`: FCS in O, ours in M
 let w = begin | double +indented +type | `type V`: FCS in A, ours in nowhere
 let w = begin | double begin +indented +type | `type V`: FCS in A, ours in nowhere
-let w = begin | double begin +indented | `let y`: FCS in A, ours in nowhere
 let w = begin | double begin +indented | `let z`: FCS in A, ours in nowhere
 let w = begin | double begin +type | `let y`: FCS in A, ours in nowhere
 let w = begin | double begin +type | `let z`: FCS in O, ours in nowhere
-let w = begin | double begin | `let y`: FCS in A, ours in nowhere
 let w = begin | double begin | `let z`: FCS in A, ours in nowhere
 let w = begin | single +indented +type | `type V`: FCS in A, ours in nowhere
 let w = begin | single begin +indented +type | `type V`: FCS in A, ours in nowhere
@@ -6757,6 +6766,9 @@ type T = ; | double begin +indented +type | `let y`: FCS in O, ours in M
 type T = ; | double begin +indented | `let y`: FCS in O, ours in M
 type T = ; | double begin +type | `let y`: FCS in O, ours in M
 type T = ; | double begin | `let y`: FCS in O, ours in M
+type T = ;; | double +indented +type | `let x`: FCS in M, ours in nowhere
+type T = ;; | double +indented +type | `let y`: FCS in M, ours in nowhere
+type T = ;; | double +indented +type | `let z`: FCS in M, ours in nowhere
 type T = ;; | double +indented +type | `type V`: FCS in M, ours in nowhere
 type T = ;; | double +type | `let x`: FCS in M, ours in nowhere
 type T = ;; | double begin +indented +type | `type V`: FCS in M, ours in nowhere
@@ -6834,7 +6846,6 @@ type T = Foo | single +indented | `let x`: FCS in A, ours in M
 type T = Foo | single begin +indented +type | `let x`: FCS in A, ours in M
 type T = Foo | single begin +indented +type | `type V`: FCS in A, ours in M
 type T = Foo | single begin +indented | `let x`: FCS in A, ours in M
-type T = [ | double +type | `let x`: FCS in O, ours in nowhere
 type T = [ | double +type | `let y`: FCS in M, ours in nowhere
 type T = [ | double +type | `type V`: FCS in O, ours in nowhere
 type T = [ | double begin +indented +type | `let y`: FCS in O, ours in M
@@ -7294,7 +7305,6 @@ type T = [<A>] Foo | single begin +type | `let x`: FCS in A, ours in M
 type T = [<A>] Foo | single begin +type | `type V`: FCS in A, ours in M
 type T = [<A>] Foo | single begin | `let x`: FCS in A, ours in M
 type T = [<A>] Foo | single | `let x`: FCS in A, ours in M
-type T = [<A>] [ | double +type | `let x`: FCS in O, ours in nowhere
 type T = [<A>] [ | double +type | `let y`: FCS in M, ours in nowhere
 type T = [<A>] [ | double +type | `type V`: FCS in O, ours in nowhere
 type T = [<A>] [ | double begin +indented +type | `let y`: FCS in O, ours in M
@@ -7323,7 +7333,6 @@ type T = [<A>] [<A> | single +type | `let x`: FCS in A, ours in M
 type T = [<A>] [<A> | single begin +indented +type | `let x`: FCS in A, ours in M
 type T = [<A>] [<A> | single begin +indented +type | `type V`: FCS in A, ours in M
 type T = [<A>] [<A> | single begin +type | `let x`: FCS in A, ours in M
-type T = [<A>] [| | double +type | `let x`: FCS in O, ours in nowhere
 type T = [<A>] [| | double +type | `let y`: FCS in M, ours in nowhere
 type T = [<A>] [| | double +type | `type V`: FCS in O, ours in nowhere
 type T = [<A>] [| | double begin +indented +type | `let y`: FCS in O, ours in M
@@ -7448,7 +7457,6 @@ type T = [<A>] as | double begin +indented +type | `let y`: FCS in O, ours in M
 type T = [<A>] as | double begin +indented | `let y`: FCS in O, ours in M
 type T = [<A>] as | double begin +type | `let y`: FCS in O, ours in M
 type T = [<A>] as | double begin | `let y`: FCS in O, ours in M
-type T = [<A>] begin | double +type | `let x`: FCS in O, ours in nowhere
 type T = [<A>] begin | double +type | `let y`: FCS in M, ours in nowhere
 type T = [<A>] begin | double +type | `type V`: FCS in O, ours in nowhere
 type T = [<A>] begin | double begin +indented +type | `let y`: FCS in O, ours in nowhere
@@ -8185,7 +8193,6 @@ type T = [<A>] } | double | `let x`: FCS in O, ours in A
 type T = [<A>] } | double | `let y`: FCS in M, ours in O
 type T = [<A>] } | single +type | `type V`: FCS in M, ours in nowhere
 type T = [<A>] } | single | `let x`: FCS in M, ours in A
-type T = [| | double +type | `let x`: FCS in O, ours in nowhere
 type T = [| | double +type | `let y`: FCS in M, ours in nowhere
 type T = [| | double +type | `type V`: FCS in O, ours in nowhere
 type T = [| | double begin +indented +type | `let y`: FCS in O, ours in M
@@ -8294,7 +8301,6 @@ type T = as | double begin +indented +type | `let y`: FCS in O, ours in M
 type T = as | double begin +indented | `let y`: FCS in O, ours in M
 type T = as | double begin +type | `let y`: FCS in O, ours in M
 type T = as | double begin | `let y`: FCS in O, ours in M
-type T = begin | double +type | `let x`: FCS in O, ours in nowhere
 type T = begin | double +type | `let y`: FCS in M, ours in nowhere
 type T = begin | double +type | `type V`: FCS in O, ours in nowhere
 type T = begin | double begin +indented +type | `let y`: FCS in O, ours in nowhere

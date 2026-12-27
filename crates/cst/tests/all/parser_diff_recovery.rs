@@ -1097,7 +1097,31 @@ fn recover_nested_module_scope_after_a_broken_declaration_matches_fcs() {
             "{UPDATE_ENV}=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_recovery::recover_nested_module_scope"
         ),
     );
-    crate::common::corpus_manifest::check_no_worse_than_base("nested_module_scope", &keys, &[]);
+    // After a `;;`, a `let` right of the block's column and then a `type`: the `type`'s
+    // name is taken for the `let`'s body, on `main` too. With that, `main` took the
+    // three `let`s after it as well, and we lose them, as our declaration loop takes
+    // no `let` with no separator before it (#2124).
+    let after_a_type: Vec<String> = [
+        "[<A>] type T = ;;",
+        "[<A>]⏎let w = ;;",
+        "[<A>]⏎type T = ;;",
+        "let rec v = 1⏎and w = ;;",
+        "let w = ;;",
+        "let w = [<A>] ;;",
+        "type T = ;;",
+    ]
+    .iter()
+    .flat_map(|broken| {
+        ["x", "y", "z"]
+            .map(|name| format!("{broken} | double +indented +type | `let {name}`: FCS in M"))
+    })
+    .collect();
+    let accepted: Vec<&str> = after_a_type.iter().map(String::as_str).collect();
+    crate::common::corpus_manifest::check_no_worse_than_base(
+        "nested_module_scope",
+        &keys,
+        &accepted,
+    );
     assert!(
         line_endings.is_empty(),
         "{} scope-grid cells parse differently with CRLF line endings:\n{}",
