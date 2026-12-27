@@ -2,7 +2,29 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for review.** Branch `claude/raw-let-is-no-body-2275`, one commit, `2fff79d00`, on `main` at `fb138396d`.
+**Ready for its second review.** Branch `claude/raw-let-is-no-body-2275`, one commit, `af4c8f70e`, on `main` at `350c866e0`.
+
+## Since its first review
+
+**1. The `in` (P2).** Right after another `let`, with no separator, the grammar has room for a definition and none for an expression. So no `in` can end that second
+`let`, and we now report the error at the `in`, as F# does. The rule covers more than the reviewer's example, as `main` breaks it too: it accepts
+`  let x = 1⏎let y = 2 in y`, and ` use y = 1 in`. In the table of 7,722 sources below, 16 more wrong accepts of `main` go. A new test,
+`no_in_ends_a_let_after_an_unseparated_one`, holds 600 sources to F#'s verdict and to an error at the `in`.
+
+One form of it stays, on `main` as well: with an attribute, `let x = 1⏎ [<A>] let x = 1 in y` in a `begin` block is still accepted.
+
+**2. The test (P2).** `what_follows_a_let_with_no_separator` compares the verdict and the trees itself. Each of its three known exceptions is pinned to
+its exact outcome, and a panic or a failing oracle fails the test.
+
+**3. The 74 new wrong accepts, traced.**
+
+- **`main` rejected none of them for F#'s reason.** Its one error in each was the false "expected expression after `let` binding", never at the place
+  of F#'s first error.
+- Two were the `in`, and are fixed.
+- **For each of the other 72, `main` accepts a smaller file already, and F# gives it the same first error.** For 70 a script found it, by dropping up to three lines.
+  I reduced the last two one by one.
+
+The new search found 78 more, in new files, and the same holds for all of them: 76 by the script and two by hand. The families are in the section on the search.
 
 ## What it fixes, in valid code first
 
@@ -47,42 +69,44 @@ declarations gives it one, and has this rule already.
 | | sources |
 |---|---|
 | valid code fixed (90 were rejected, 80 had another tree) | 170 |
-| wrong accepts gone | 4 |
-| broken code that keeps more | 453 |
+| wrong accepts gone | 20 |
+| better in any way, those included | 627 |
 | worse, of any kind | **0** |
 
 ## The random search
 
-One hour, `main` against this branch, on the code as it is pushed (before the rebase, which moved nothing in the parser's `src` but the FsYacc engine):
+One hour with the corrected code, on new seeds:
 
 | input | sources | differ | worse | better |
 |---|---|---|---|---|
-| edited files | 27,000,000 | 104,837 | 1,408 | 88,587 |
-| composed programs | 8,100,000 | 5,495 | 529 | 3,093 |
+| edited files | 27,000,000 | 109,873 | 1,446 | 88,815 |
+| composed programs | 7,800,000 | 5,319 | 505 | 2,998 |
 
-**No valid source that `main` reads right is read wrong.** The worst that happens to valid code: 49 go from another tree to rejected, which the rule
-allows. The smallest is `let x = 1 in⏎ [<Literal>]⏎ let L = 1⏎ let L = 1`.
+**No valid source that `main` reads right is read wrong.** The worst that happens to valid code: 56 go from another tree to rejected, which the rule
+allows. The smallest that I have is `let x = 1 in⏎ [<Literal>]⏎ let L = 1⏎ let L = 1`.
 
 **Wrong accepts shrink in edited files, and grow a little in composed ones.** Over fresh samples:
 
-| input | sources | wrong accepts gone | new |
+| input | sources | gone | new |
 |---|---|---|---|
-| edited files | 3,000,000 | 32 | 4 |
-| composed programs | 1,200,000 | 0 | 3 |
+| edited files | 3,000,000 | 35 | 4 |
+| composed programs | 1,800,000 | 1 | 3 |
 
-The hour found 74 new ones. I reduced four families by hand. In each, `main` already accepts the invalid part by itself, and rejected the file only because it took
-the last `let` for a body:
+**The hour's 78 new ones, by family.** In each, `main` accepts the bad part by itself, and rejected the file only because it took the last `let` for a body:
 
-| `main` accepts already, F# doesn't | F#'s error | issue |
-|---|---|---|
-| `  [<A>] let k = 1⏎  let x = 1` | 58 | #2118 |
-| `module A =⏎    ;;⏎    let x = 1` | 10 at the `;;` | none that I found |
-| ` do ()⏎  ; let y = 1` | 10 at the `;` | none that I found |
-| ` let v = g y!f` | 1141 | none that I found |
+| `main` accepts already, F# doesn't | finds | F#'s first error | issue |
+|---|---|---|---|
+| `module A =⏎    ;;⏎    let x = 1` | 25 | 10 at the `;;` | none that I found |
+| `  [<A>] let k = 1⏎  let x = 1` | 17 | 58 | #2118 |
+| `module M⏎   let x = 1⏎let z = 3`, and the same with `module A = begin …` last: something left of the body of a file's own module | 12 | 10 at the `let` or `module` | none that I found |
+| `type T =⏎   member _.P with get () = v new() = "s"`: members with nothing between them, in types and object expressions | about 10 | 10 at the second member | none that I found |
+| ` let v = g y!f` | 4 | 1141 | none that I found |
+| `     while c do i⏎               ;` | 3 | 10 at the `;` | none that I found |
+| `let f x = async {⏎    let! 1 = x⏎     return 1 }` | 1 | 10 at the `return` | none that I found |
+| ` do ()⏎  ; let y = 1` (from the first hour) | 0 | 10 at the `;` | none that I found |
+| others, one or two of each | about 6 | | |
 
-A few of the 74 are in none of these, `module A = begin⏎    let x = 1⏎ let x = 1 in⏎end` among them. I didn't trace those.
-
-**The 1,725 finds that lose a declaration** (distinct sources; F# rejects most, and we reject all of them before and after):
+**The finds that lose a declaration.** This hour has 1,709. I classified the 1,725 of the hour before the correction, which differs in the `in` alone (distinct sources; F# rejects most, and we reject all of them before and after):
 
 | class | finds | smallest example | issue |
 |---|---|---|---|
@@ -110,21 +134,26 @@ A few of the 74 are in none of these, `module A = begin⏎    let x = 1⏎ let x
 
 ## Tests
 
+- `no_in_ends_a_let_after_an_unseparated_one`: see above.
 - `what_follows_a_let_with_no_separator`: 832 valid sources held to F#'s tree; `main` gets 160 of them wrong. Three followers are listed as known: a `let!`, which we don't take
   outside a block; a `use`, which F#'s non-light grammar records as a `let`; and an attributed `let` before a real `end` (#2124).
 - `a_definition_is_no_body_of_a_broken_let`: #2275's own form, `let x = [⏎    |}⏎    let y = 2`, and its neighbours.
 - `attributes_stay_on_a_let_before_an_unseparated_one`: the second place.
 
-**With `main`'s parser under the branch's tests,** all three fail, and so do the six pinned grids that I ran.
+**With `main`'s parser under the branch's tests,** all four fail (160 of 832 sources, and 540 of 600 in the new one). So did the six pinned grids that I ran before the correction.
 
 ## Checks
 
-All on the pushed commit:
+All on the pushed commit's code:
 
 - `cargo fmt --check`; clippy over the workspace, and for `borzoi-cst`'s library alone; the docs of `borzoi-cst`
-- `borzoi-cst`: 1,371 unit tests and all 4,266 integration tests
-- every `cst` sweep in `tools/ci/corpus-sweeps.sh`, and no manifest moves
+- `borzoi-cst`: 1,371 unit tests and all 4,267 integration tests
+- the sweeps `recovery`, `parser-corpus`, `parser-corpus-diff`, `print-roundtrip`, `version-dependence`, `decl-sequence-streams` and `layout-perturbation`
+
+The correction moves no manifest line.
 
 ## What I didn't check
 
+- The other `cst` sweeps on the corrected code. All of them passed before the correction.
+- `main` at `b9a466131`, whose lexer change (#2286) came in since.
 - The whole-project gate (`project-corpus-gate.sh`), `borzoi-corpus-diff`, `borzoi-sema`, `borzoi`, and anything on macOS.
