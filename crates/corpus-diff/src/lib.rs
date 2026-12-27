@@ -3101,7 +3101,7 @@ fn compare_project_handlers(
         .iter()
         .map(|path| handler_diff::sample_key(&loaded.project, path))
         .collect();
-    let report = handler_diff::compare_handlers(
+    let mut report = handler_diff::compare_handlers(
         loaded.parses.paths(),
         loaded.parses.texts(),
         &owned,
@@ -3111,6 +3111,16 @@ fn compare_project_handlers(
         comparison,
         &perturbed,
         &start_server,
+    );
+    handler_diff::whole_lists::check(
+        loaded.parses.paths(),
+        loaded.parses.texts(),
+        loaded.parses.files(),
+        &owned,
+        fcs,
+        &start_server,
+        &mut report.divergences,
+        &mut report.whole_lists,
     );
     // Progress, not part of the report: the time is not a fact about the
     // project.
