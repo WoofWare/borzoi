@@ -68,7 +68,7 @@ Result =
   | refuse why:string
 
 Request =
-  | syntax-tree path:string language:Language
+  | syntax-tree input:string language:Language
 
 Language =
   | 4.6
@@ -91,8 +91,9 @@ No two of an `Input`'s `answers` are of one request.
   [`print-wire.md`](print-wire.md).
 - `refuse` is the generator's own refusal, and `why` is for a person to read.
 - `syntax-tree` asks for the syntax tree of a declared F# file, read as F# of
-  `language`. `path` is the file's as the project declares it, to the letter: `a.fs`
-  and `./a.fs` are two paths. The answer is a `File` of
+  `language`. `input` is the generator's own name for the file, such as `source`, and
+  is compared to the letter. Which file has that name is the project's to say, and a
+  generator does not see its path. The answer is a `File` of
   [`syntax-wire.md`](syntax-wire.md), of the facade of `language`. Which facade that
   is the wire says, by its digest; which language it is of only the request does,
   since a facade may be several's.

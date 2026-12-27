@@ -28,9 +28,9 @@ use proptest::prelude::*;
 use super::message_of;
 use super::schema::{DOCUMENT, Value, decode};
 
-fn tree_of(path: &str, language: Language) -> Request {
-    let path = path.to_owned();
-    Request::SyntaxTree { path, language }
+fn tree_of(input: &str, language: Language) -> Request {
+    let input = input.to_owned();
+    Request::SyntaxTree { input, language }
 }
 
 /// The files the tests declare, and `n` more that are alike.
@@ -56,7 +56,7 @@ pub fn declared(n: usize) -> Declared {
             ("open.fs", "let x = (1\n", FileKind::Impl),
             ("endif.fs", "let x = 1\n#endif\n", FileKind::Impl),
         ]
-        .map(|(path, text, kind)| (path.to_owned(), file(text, kind))),
+        .map(|(input, text, kind)| (input.to_owned(), file(text, kind))),
     );
     files.extend((0..n).map(|i| (format!("{i}.fs"), file("let x = 1\n", FileKind::Impl))));
     Declared {
@@ -90,8 +90,8 @@ fn native(input: &[u8]) -> Result<Vec<u8>, Stopped> {
 /// no answer and whether that is because it is not declared.
 pub fn expected(plan: &Plan, declared: &Declared) -> Result<File, (Request, bool)> {
     let answer = |ask: &Request| {
-        let Request::SyntaxTree { path, language } = ask;
-        let file = declared.files.get(path).ok_or((ask.clone(), true))?;
+        let Request::SyntaxTree { input, language } = ask;
+        let file = declared.files.get(input).ok_or((ask.clone(), true))?;
         let options = ParseOptions {
             file_kind: file.kind,
             symbols: &HashSet::from(["SYMBOL".to_owned()]),
@@ -146,7 +146,10 @@ pub fn plan() -> impl Strategy<Value = Plan> {
     let rest = prop::collection::vec(any::<u8>(), 0..4);
     (asks, rounds, any::<bool>(), 0..4_usize, rest).prop_map(
         |(asks, rounds, again, nested, rest)| Plan {
-            asks: asks.into_iter().map(|(path, l)| tree_of(path, l)).collect(),
+            asks: asks
+                .into_iter()
+                .map(|(input, l)| tree_of(input, l))
+                .collect(),
             rounds,
             again,
             nested,
@@ -170,11 +173,11 @@ proptest! {
         let step = |input: &[u8]| native(&relisted(input, by));
         match (run(step, plan.parameters(), &declared), expected(&plan, &declared)) {
             (Ok(file), Ok(wanted)) => prop_assert_eq!(file, wanted),
-            (Err(Refusal::Undeclared(path)), Err((Request::SyntaxTree { path: wanted, .. }, true))) => {
-                prop_assert_eq!(path, wanted);
+            (Err(Refusal::Undeclared(input)), Err((Request::SyntaxTree { input: wanted, .. }, true))) => {
+                prop_assert_eq!(input, wanted);
             }
-            (Err(Refusal::Unparsed { path, language, errors }), Err((wanted, false))) => {
-                prop_assert_eq!(tree_of(&path, language), wanted);
+            (Err(Refusal::Unparsed { input, language, errors }), Err((wanted, false))) => {
+                prop_assert_eq!(tree_of(&input, language), wanted);
                 prop_assert!(errors.parser.len() + errors.preprocessor.len() > 0);
             }
             (got, wanted) => prop_assert!(false, "{got:?}, and not {wanted:?}"),
@@ -326,8 +329,8 @@ proptest! {
                     prop_assert_eq!(given.as_ref(), Ok(&file), "{:?} of:\n{}", values, text);
                 }
             }
-            Err(Refusal::Unassigned { path, symbols }) => {
-                prop_assert_eq!(path, "a.fs");
+            Err(Refusal::Unassigned { input, symbols }) => {
+                prop_assert_eq!(input, "a.fs");
                 prop_assert!(!symbols.is_empty());
                 prop_assert_eq!(symbols, unassigned, "{}", text);
             }
@@ -368,11 +371,11 @@ fn a_symbol_with_no_value_is_refused_by_name() {
     let says = |text: &str| ask(text, &[("a", true)]).0.to_string();
     assert_eq!(
         says(&only_if("A")),
-        "\"a.fs\" asks whether A is defined, and the project does not say"
+        "the input \"a.fs\" asks whether A is defined, and the project does not say"
     );
     assert_eq!(
         says("#if B || A\n#endif\n"),
-        "\"a.fs\" asks whether A, B are defined, and the project does not say"
+        "the input \"a.fs\" asks whether A, B are defined, and the project does not say"
     );
 }
 
@@ -510,20 +513,20 @@ fn a_tree_the_constructors_refuse_is_refused_naming_the_node() {
 #[test]
 fn a_refusal_says_why() {
     let says = |output: Output| refused(|_, _| output.clone(), &declared(0)).0.to_string();
-    let asks = |path, language| says(Output::Need(tree_of(path, language), Vec::new()));
+    let asks = |input, language| says(Output::Need(tree_of(input, language), Vec::new()));
     assert_eq!(
         says(Output::Refuse("no record".to_owned())),
         "the generator refuses: no record"
     );
     let undeclared = asks("./a.fs", Language::V9_0);
     assert!(undeclared.contains("\"./a.fs\""), "{undeclared}");
-    for (path, language, name) in [
+    for (input, language, name) in [
         ("null.fs", Language::V8_0, "8.0"),
         ("open.fs", Language::V11_0, "11.0"),
         ("endif.fs", Language::V9_0, "9.0"),
     ] {
-        let said = asks(path, language);
-        let start = format!("{path:?} is not F# {name}: ");
+        let said = asks(input, language);
+        let start = format!("the input {input:?} is not F# {name}: ");
         assert!(
             said.starts_with(&start) && said.contains(", at byte "),
             "{said}"

@@ -52,21 +52,21 @@ impl Given {
         &self.input.parameters
     }
 
-    /// The syntax tree of the F# file that the project declares as `path`, read as F#
+    /// The syntax tree of the F# file that the project declares as `input`, read as F#
     /// 11.0, the latest version.
     ///
     /// # Errors
     ///
     /// [`Stop::Ask`], if the host has not given it.
-    pub fn syntax_tree(&self, path: &str) -> Result<v11::File, Stop> {
+    pub fn syntax_tree(&self, input: &str) -> Result<v11::File, Stop> {
         let request = Request::SyntaxTree {
-            path: path.to_owned(),
+            input: input.to_owned(),
             language: Language::V11_0,
         };
         match self.input.answers.get(&request) {
             None => Err(Stop::Ask(request)),
             Some(answer) => v11::File::read(answer)
-                .map_err(|error| Stop::Refuse(format!("the syntax tree of {path:?}: {error}"))),
+                .map_err(|error| Stop::Refuse(format!("the syntax tree of {input:?}: {error}"))),
         }
     }
 }

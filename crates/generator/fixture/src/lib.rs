@@ -34,7 +34,7 @@ impl Plan {
     ///
     /// # Panics
     ///
-    /// If a path has a line break.
+    /// If an input's name has a line break.
     pub fn parameters(&self) -> Vec<u8> {
         let numbers: Vec<_> = self.rounds.iter().map(usize::to_string).collect();
         let rounds = format!("{}\n{}\n", numbers.join(" "), self.again);
@@ -45,12 +45,12 @@ impl Plan {
     ///
     /// # Panics
     ///
-    /// If a path has a line break.
+    /// If an input's name has a line break.
     pub fn subject(&self) -> Vec<u8> {
         let mut text = format!("{}\n", self.nested);
-        for Request::SyntaxTree { path, language } in &self.asks {
-            assert!(!path.contains('\n'), "{path:?} has a line break");
-            text.push_str(&format!("{} {path}\n", language.name()));
+        for Request::SyntaxTree { input, language } in &self.asks {
+            assert!(!input.contains('\n'), "{input:?} has a line break");
+            text.push_str(&format!("{} {input}\n", language.name()));
         }
         text.push('\n');
         [text.as_bytes(), &self.rest].concat()
@@ -64,10 +64,10 @@ impl Plan {
         let again = lines.next()?.parse().ok()?;
         let nested = lines.next()?.parse().ok()?;
         let ask = |line: &str| {
-            let (name, path) = line.split_once(' ')?;
+            let (name, input) = line.split_once(' ')?;
             let language = Language::ALL.into_iter().find(|l| l.name() == name)?;
-            let path = path.to_owned();
-            Some(Request::SyntaxTree { path, language })
+            let input = input.to_owned();
+            Some(Request::SyntaxTree { input, language })
         };
         Some(Plan {
             asks: lines.map(ask).collect::<Option<_>>()?,

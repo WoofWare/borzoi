@@ -45,7 +45,7 @@ pub use wire::{Malformed, ReadError};
 /// The schema this crate reads and writes: a digest of the format in
 /// `docs/generator-protocol.md`, which the tests compute, so that a changed format is
 /// another schema.
-pub const SCHEMA: u64 = 0xfa87_f570_e723_70ab;
+pub const SCHEMA: u64 = 0xf827_fd7f_5852_bf94;
 
 /// A version of F# whose syntax tree a generator may ask for: each that has a
 /// published facade (`docs/ast-versioning-plan.md`).
@@ -99,8 +99,8 @@ pub enum Request {
     /// The syntax tree of an F# file. The answer is a wire of `borzoi-syntax-wire`,
     /// of the facade of `language`.
     SyntaxTree {
-        /// The file's path, as the project declares it.
-        path: String,
+        /// The generator's name for the file. The project says which file it is.
+        input: String,
         /// The version of F# to read the file as.
         language: Language,
     },

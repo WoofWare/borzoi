@@ -25,7 +25,7 @@
 //!         { A = input.A |> Option.defaultWith R.DefaultA ; B = input.B }
 //! ```
 //!
-//! Its parameters are the path of the file, as the project declares it.
+//! It has one input, `source`, and no parameters.
 //!
 //! # What it reads
 //!
@@ -81,6 +81,9 @@ use borzoi_syntax_wire::v11;
 
 use read::{attributes, long_ident, name_of_token, ty, unquoted};
 
+/// The file whose records are copied.
+const INPUT: &str = "source";
+
 /// The type generated in each record's module.
 const COPY: &str = "Short";
 
@@ -99,11 +102,14 @@ pub fn step(input: &[u8]) -> Vec<u8> {
 }
 
 fn generate(given: &Given) -> Result<ImplFile<V>, Stop> {
-    let path = std::str::from_utf8(given.parameters())
-        .map_err(|_| "the parameters are the path of an F# file, and are not UTF-8".to_owned())?;
-    let file = given.syntax_tree(path)?;
+    if !given.parameters().is_empty() {
+        return Err("it takes no parameters, and was given some"
+            .to_owned()
+            .into());
+    }
+    let file = given.syntax_tree(INPUT)?;
     let v11::ParsedInput::ImplFile(file) = file.root() else {
-        return Err(format!("{path:?} is a signature file").into());
+        return Err(format!("the input {INPUT:?} is a signature file").into());
     };
     let mut found = Vec::new();
     for section in file.modules() {
@@ -123,7 +129,7 @@ fn generate(given: &Given) -> Result<ImplFile<V>, Stop> {
     });
     let sections = sections.collect::<Result<_, _>>()?;
     let sections = Vec1::from_vec(sections)
-        .ok_or_else(|| format!("no type in {path:?} is marked RemoveOptions"))?;
+        .ok_or_else(|| format!("no type in the input {INPUT:?} is marked RemoveOptions"))?;
     let sections = Sections::new(sections).map_err(|why| format!("the file: {why:?}"))?;
     Ok(ImplFile::Namespaces(sections))
 }

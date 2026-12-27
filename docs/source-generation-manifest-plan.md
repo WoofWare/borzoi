@@ -26,8 +26,9 @@ item of the project names.
   reaches no file, clock or network. Memory, instructions and rounds are bounded.
 - **The host answers requests from declared files only.** `run` in
   `crates/generator/src/host.rs` takes the module, its parameters (bytes it does not
-  read), the declared files by path, and what each conditional compilation symbol is. A
-  request for a file that is not declared ends the run, naming it.
+  read), the declared files by the names that the generator has for them, and what each
+  conditional compilation symbol is. A request for a file that is not declared ends the
+  run, naming it.
 - **There is one kind of request:** the syntax tree of an F# file, at a language version
   that the generator chooses. Planned kinds are a file's bytes (#1762) and typed
   information about the project (#1763).
@@ -43,8 +44,8 @@ item of the project names.
     let shorten ((input) : (RecordType)) = (({ A = ((input.A) |> (Option.defaultWith (RecordType.DefaultA))); B = (input.B); C = (input.C) }) : (Short))
   ```
 
-- **One generator exists**, `RemoveOptions` (`crates/generator/remove-options`). Its
-  parameters are the path of its one input.
+- **One generator exists**, `RemoveOptions` (`crates/generator/remove-options`). It has one
+  input, which it calls `source`, and no parameters.
 - **The message formats are not promised yet.** A module and a host that disagree about
   a format refuse each other.
 - **borzoi's language server evaluates a project without running its targets.** So it does
@@ -102,10 +103,8 @@ source = "RecordFile.fs"
 Paths are relative to the manifest and use `/`. An unknown key is refused, and so is an
 output named twice. An output's path does not leave `directory`.
 
-**An input has a name of the generator's.** `RemoveOptions` asks for `source`, and which
-file that is stands in one place. Today it is told the path as its parameters, and asks for
-that. The protocol already takes any text as the name, so this changes `RemoveOptions` and
-the document's words, and no bytes.
+**An input has a name of the generator's** (this much is built). `RemoveOptions` asks for
+`source`, and which file that is stands in one place. A generator never sees a path.
 
 **A symbol that is not in the manifest is refused, not undefined.** The preprocessor
 reports every symbol that it asked about (`Preprocessed::queried_symbols`), so the host

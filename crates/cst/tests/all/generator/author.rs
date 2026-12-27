@@ -16,8 +16,8 @@ use borzoi_syntax_wire::v11;
 /// given is returned, and what cannot be read is a refusal that names it.
 #[test]
 fn an_input_is_asked_for_until_it_is_given() {
-    let request = |path: &str| Request::SyntaxTree {
-        path: path.to_owned(),
+    let request = |input: &str| Request::SyntaxTree {
+        input: input.to_owned(),
         language: Language::V11_0,
     };
     let generate = |given: &Given| {
@@ -36,7 +36,7 @@ fn an_input_is_asked_for_until_it_is_given() {
         let input = Input {
             parameters: b"p".to_vec(),
             answers: answers
-                .map(|(path, answer)| (request(path), answer.to_vec()))
+                .map(|(input, answer)| (request(input), answer.to_vec()))
                 .collect::<BTreeMap<_, _>>(),
         };
         Output::read(&step(&input.write(), generate)).expect("an output")
