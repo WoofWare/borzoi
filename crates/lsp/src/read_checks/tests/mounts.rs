@@ -1301,9 +1301,10 @@ fn confined(cases: Vec<Case>) -> Vec<Case> {
     cases.into_iter().filter(Case::is_confined).collect()
 }
 
-/// [`sampled`], of the cases an env must hear of.
+/// [`sampled`], of the cases an env must hear of, which ask what envs and
+/// evaluations trust.
 fn sampled_heard(quiet: &[Quiet]) -> Vec<Case> {
-    let mut cases = sampled(quiet, SAMPLES, SEED);
+    let mut cases = sampled(quiet, Held::Envs, SAMPLES, SEED);
     cases.retain(Case::swaps_are_heard_of);
     cases
 }
@@ -1572,6 +1573,35 @@ fn evaluations_ask_what_they_share_once() {
     drop(checker.event(&Mounts::default()));
     assert_ne!(confirmed(&mut checker, &disk, &mut first, true), nothing);
     assert_eq!(confirmed(&mut checker, &disk, &mut second, true), nothing);
+}
+
+/// What a trusted DLL's next confirmation after an event opens, once a cache has
+/// answered a read of it. On a known mount nothing, though the first the checker
+/// heard of the mount was after an event. On one that is not, the DLL, though
+/// the cache answered since that event: it looked at no bytes.
+#[test]
+fn a_cached_answer_costs_a_known_mount_nothing_and_dates_no_dll() {
+    for (quiet, opens) in [(Quiet::Neither, 0), (Quiet::Root, 1)] {
+        let disk = Rc::new(RefCell::new(trees(&[quiet])[0].model()));
+        // Until no stamp is racy.
+        disk.borrow_mut().clock += 10 * SECOND;
+        let mut checker = ReadChecks::with_disk(Rc::clone(&disk));
+        let read = Read {
+            path: p("/a/x").to_path_buf(),
+            observation: answer(&disk.borrow(), (Asked::Dll, "/a/x")),
+        };
+        let served = |checker: &ReadChecks<Disk>| {
+            checker.check_served(&read, checker.epoch(), Basis::Installed)
+        };
+        drop(checker.event(&Mounts::default()));
+        let first = served(&checker);
+        drop(checker.event(&Mounts::default()));
+        let _second = served(&checker);
+        disk.borrow_mut().clock += 10 * SECOND;
+        checker.begin_generation(Nanos(disk.borrow().clock));
+        assert!(checker.holds(&first), "{quiet:?}");
+        assert_eq!(checker.end_generation().opens, opens, "{quiet:?}");
+    }
 }
 
 /// On known mounts an evaluation that has been asked once is trusted through
@@ -2182,9 +2212,9 @@ fn draw_change(model: &Model, tree: Tree, below: &mut impl FnMut(usize) -> usize
 
 /// `n` cases of up to three changes among up to nine steps, on trees with one
 /// of `quiet`: batches split anywhere, calls of their looks that fail,
-/// and generations between that ask some of the reads, whose own looks may
-/// go wrong.
-fn sampled(quiet: &[Quiet], n: usize, seed: u64) -> Vec<Case> {
+/// and generations between that ask some of the reads `held` has, whose own looks
+/// may go wrong.
+fn sampled(quiet: &[Quiet], held: Held, n: usize, seed: u64) -> Vec<Case> {
     let mut below = numbers(seed);
     let trees = trees(quiet);
     let mut cases = Vec::new();
@@ -2215,9 +2245,7 @@ fn sampled(quiet: &[Quiet], n: usize, seed: u64) -> Vec<Case> {
                     steps.push(Step::Handle { events, fails });
                 }
                 _ => {
-                    let asked = queries(tree, Held::Confirmed)
-                        .into_iter()
-                        .filter(|_| below(2) == 0);
+                    let asked = queries(tree, held).into_iter().filter(|_| below(2) == 0);
                     let asked = asked.collect();
                     let is_dir = matches!(
                         model.borrow().entries.get(p(tree.watched())),
@@ -2244,11 +2272,19 @@ fn sampled(quiet: &[Quiet], n: usize, seed: u64) -> Vec<Case> {
 
 /// [`events_leave_nothing_stale_on_a_quiet_mount`], over every two changes,
 /// with every event of each, and over longer runs, sampled.
+///
+/// Every answer here is read from the disk when it is recorded. The model has no
+/// assembly cache, so this cannot see one that a cache served dating a DLL:
+/// `semantic::silent_change_tests::a_cache_hit_for_one_project_vouches_for_no_other_s_env`
+/// does.
 #[test]
 #[ignore = "a hundred thousand cases; run by tools/ci/corpus-sweeps.sh"]
 fn deep_events_leave_nothing_stale_on_a_quiet_mount() {
     assert_events_suffice(&enumerate_two(ONE_QUIET), Held::Confirmed);
-    assert_events_suffice(&sampled(ONE_QUIET, SAMPLES, SEED), Held::Confirmed);
+    assert_events_suffice(
+        &sampled(ONE_QUIET, Held::Confirmed, SAMPLES, SEED),
+        Held::Confirmed,
+    );
     for cases in [enumerate_two(SOME_QUIET), sampled_heard(SOME_QUIET)] {
         assert_events_suffice(&cases, Held::Envs);
         let cases = confined(cases);
@@ -2263,7 +2299,7 @@ fn deep_events_leave_nothing_stale_on_a_quiet_mount() {
 fn deep_stamps_that_show_every_change_need_no_event() {
     let known = &[Quiet::Neither];
     assert_stamps_suffice(&enumerate_two(known));
-    assert_stamps_suffice(&sampled(known, SAMPLES, SEED));
+    assert_stamps_suffice(&sampled(known, Held::Confirmed, SAMPLES, SEED));
 }
 
 /// The model's changes, held to the host's file system. The same changes, made

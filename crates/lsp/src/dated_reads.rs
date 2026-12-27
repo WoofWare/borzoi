@@ -35,7 +35,8 @@
 //!
 //! A DLL served from the assembly cache is in the set as the read it stands
 //! for, whose bytes were read before the set's date: a check of it by contents
-//! is made as of no event at all (`Workspace::contents_checks`).
+//! is made as of no event at all, and one that trusts it dates nothing another
+//! holder rests on (`Workspace::contents_checks`).
 //!
 //! That the date is right for the reads in the set also rests on these
 //! callers, which nothing here checks:

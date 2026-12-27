@@ -80,7 +80,8 @@ pub struct PackageDirs {
     dlls: HashMap<OsString, (usize, PathBuf)>,
 }
 
-/// What an env build read through handles on package versions' directories.
+/// What an env build read through handles on package versions' directories, and
+/// what the assembly cache served it.
 #[derive(Debug, Default)]
 pub struct ReadThrough {
     /// The DLLs some read of was made so, or served from the assembly cache in
@@ -90,7 +91,8 @@ pub struct ReadThrough {
     /// name one twice (a framework package the assets file names as a package
     /// too), and one read of it say nothing of the other.
     by_path: HashSet<OsString>,
-    /// Those of `dlls` that the assembly cache served.
+    /// Those of `dlls`, and of the reference packs' DLLs, that the assembly cache
+    /// served: no byte of one was looked at.
     served: HashSet<OsString>,
     /// What that cost beyond the opens of the DLLs read whole, which their
     /// observer counts.
@@ -106,6 +108,11 @@ impl ReadThrough {
     /// Whether the assembly cache served `dll` in the place of some read of it.
     pub(super) fn served(&self, dll: &Path) -> bool {
         self.served.contains(dll.as_os_str())
+    }
+
+    /// The assembly cache served `dll`.
+    pub fn record_served(&mut self, dll: &Path) {
+        self.served.insert(dll.as_os_str().to_owned());
     }
 
     /// Another thread's reads, or another part of the list's, as this one's.
@@ -247,11 +254,16 @@ impl OpenedDll<'_, '_> {
     pub fn record_cached_read(self, digest: u128) {
         self.file.record_cached_read(digest);
         self.through.dlls.insert(self.dll.as_os_str().to_owned());
-        self.through.served.insert(self.dll.as_os_str().to_owned());
+        self.through.record_served(self.dll);
     }
 }
 
 impl PackageReader<'_> {
+    /// What the build has read, to note in it what else served a DLL.
+    pub fn through(&mut self) -> &mut ReadThrough {
+        &mut self.through
+    }
+
     /// `dll` opened relative to a handle on its version's directory, to be
     /// recorded in `observer` as a read of its path, if that directory is the
     /// one seen before the reads and `dll` leads to the file opened. `None`

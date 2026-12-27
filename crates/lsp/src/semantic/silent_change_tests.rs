@@ -8,10 +8,13 @@
 //! known or not ([`hold_every_mount`]). The rules themselves are held over two
 //! mounts by `read_checks::tests::mounts`; here, that each holder is under them.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
+use super::build_points::BuildPoint;
 use super::package_cache_tests::{dll, lay, notify, version};
 use super::package_swap_tests::{Server, assembly, on_threads, settle, template, temporary, twin};
 use borzoi_msbuild::ParsedProject;
@@ -104,6 +107,43 @@ fn an_env_reads_a_dll_changed_behind_its_stamp() {
     .flatten()
     .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// An env is not vouched for by what the assembly cache serves another
+/// project's: a hit opens no DLL, so after it the first project's env still asks
+/// the DLL's bytes for the event before it. A pack's DLL and a package's, on a
+/// mount that is not known.
+#[test]
+fn a_cache_hit_for_one_project_vouches_for_no_other_s_env() {
+    for name in ["Fwk.dll", "foo0.dll"] {
+        let (_tmp, root) = temporary();
+        let first = lay(&root);
+        let second = first.with_another_project();
+        settle();
+        let _class = hold_every_mount(false);
+        let mut server = Server::cached(&first);
+        let before = server.generation(&first, || {}, |_| {}, false).1;
+        notify(&mut server, naming(Path::new("/elsewhere/A.fs")));
+        let served = Rc::new(RefCell::new(false));
+        let hook = {
+            let (served, name) = (Rc::clone(&served), name.to_string());
+            move |point: BuildPoint<'_>| {
+                if let BuildPoint::Served(dll) = point {
+                    *served.borrow_mut() |= dll.ends_with(&name);
+                }
+            }
+        };
+        server.generation(&second, || {}, hook, false);
+        assert!(*served.borrow(), "precondition: the cache serves {name}");
+        // The change is one from before the event: with its stamp held, nothing
+        // the server has done would have shown it. The cache looks at the stamp
+        // there is, which no test can hold, so it is made only now.
+        let _silent = hold_tree_still(&first.root);
+        std::fs::write(dll(&first, name), assembly(&template(), "NEWx")).unwrap();
+        let after = server.generation(&first, || {}, |_| {}, false).1;
+        assert!(!before.holds("NEWx"), "precondition");
+        assert_eq!(after, twin(&first), "{name}");
+    }
 }
 
 /// A tree of an SDK and two projects that use it.

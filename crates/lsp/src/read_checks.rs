@@ -451,7 +451,9 @@ impl Check {
 
     /// For a whole-file read's stamp, that the recorded stamp stands for
     /// the bytes the read saw as of `epoch`, `checker`'s count, unless
-    /// `checker` knows a later stamp on the check's basis.
+    /// `checker` knows a later stamp on the check's basis. Two things alone date
+    /// a stamp so: a look at the bytes, and a look at the stamp while every event
+    /// has found its mount known.
     fn stand(&self, epoch: Epoch, checker: u64) {
         let known = (checker, self.basis);
         if let Observation::Stamp(Ok(recorded)) = &self.shared.read.observation
@@ -745,6 +747,15 @@ impl<D: Probe> ReadChecks<D> {
             self.rests_on(recorded.stamp.dev, &read.path);
         }
         check
+    }
+
+    /// [`Self::check`], of a read that a cache answered, which looked at no
+    /// bytes: it is no evidence for a stamp that has a date, and leaves it. A
+    /// stamp with none has nobody else resting on it, and is dated as the
+    /// answer was served (#2132).
+    pub fn check_served(&self, read: &Read, epoch: Epoch, basis: Basis) -> Check {
+        let dated = self.shared_check(read).standing((self.id, basis)).is_some();
+        self.check(read, if dated { Epoch::FIRST } else { epoch }, basis)
     }
 
     /// Something held rests on the device `dev`, found at `at`: every event from

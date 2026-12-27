@@ -5748,8 +5748,16 @@ costs what the distinct reads cost, however many projects share an SDK.
 A value made while another directory stood in for one trusts what it saw until an
 event, as before: that is a change no event follows.
 
-**Not covered here:** the on-disk assembly cache (#2132), and hostfxr's SDK pick,
-which a resident server answers from the library it loaded (#2259).
+**What dates a DLL.** Only a look at its bytes, or at its stamp on a known mount,
+says that the stamp stands for them. The assembly cache looks at no bytes, so a
+DLL it serves one project's env leaves the date that every env holding the DLL
+shares (`ReadChecks::check_served`; Codex found it moved).
+
+A read's mounts are those it was found through when it was last asked.
+
+**Not covered here:** what the on-disk assembly cache serves (#2132). An
+evaluation does not ask its trusted reads again when the path to their version
+comes to lead elsewhere, on any mount (#2289).
 
 **Cost.** On known mounts the first event after an evaluation asks what it trusts,
 which an env already did, and looks once at each file for a link and a device: 194
@@ -5791,6 +5799,8 @@ Oracle:
   project's evaluation and shown diagnostics, over an SDK or a DLL changed with
   its stamps held (`held_still::hold_tree_still`), each against a server that
   starts then; and that a known mount's are asked once, whoever shares them.
+- `semantic::silent_change_tests::a_cache_hit_for_one_project_vouches_for_no_other_s_env`,
+  and `a_cached_answer_costs_a_known_mount_nothing_and_dates_no_dll` in the model.
 - `read_checks::content_tests`' property, over a volume that is known and one that
   is not, where an installed file's bytes change behind its stamp as any other's.
 

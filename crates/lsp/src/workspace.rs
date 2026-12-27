@@ -2007,7 +2007,8 @@ impl Workspace {
     /// were read before now, by this server or by one before it, so its check by
     /// contents is made as of [`Epoch::FIRST`]. It takes no other holder of the
     /// same read to have been confirmed since an event, and is itself confirmed
-    /// by the DLL's bytes once there has been one.
+    /// by the DLL's bytes once there has been one. Nor does the check of a trusted
+    /// one speak for another holder's ([`ReadChecks::check_served`]).
     #[allow(clippy::too_many_arguments)]
     pub fn contents_checks(
         &self,
@@ -2047,13 +2048,15 @@ impl Workspace {
                 }
                 stands.is_some()
             });
-        partition.exempt = exempt;
         partition.confirmed.extend(demoted);
+        let served = |read: &&Read| {
+            matches!(read.observation, Observation::Stamp(_)) && through.served(&read.path)
+        };
         let (cached, confirmed): (Vec<&Read>, Vec<&Read>) =
-            partition.confirmed.into_iter().partition(|read| {
-                matches!(read.observation, Observation::Stamp(_)) && through.served(&read.path)
-            });
+            partition.confirmed.into_iter().partition(served);
         partition.confirmed = confirmed;
+        let (trusted, exempt): (Vec<&Read>, Vec<&Read>) = exempt.into_iter().partition(served);
+        partition.exempt = exempt;
         // Its directory's stamp says that it is one.
         partition
             .versions
@@ -2063,6 +2066,12 @@ impl Workspace {
             cached
                 .into_iter()
                 .map(|read| self.checker.check(read, Epoch::FIRST, Basis::Content)),
+        );
+        let began = reads.began().epoch_in(&self.checker);
+        checks.exempt.extend(
+            trusted
+                .into_iter()
+                .map(|read| self.checker.check_served(read, began, Basis::Installed)),
         );
         checks.directories = directories
             .into_iter()

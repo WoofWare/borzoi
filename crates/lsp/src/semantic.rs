@@ -5341,7 +5341,7 @@ fn referenced_type_defs(
             Err(None) => {}
         }
     }
-    enumerate_dll_type_defs_cached(cache, path, observer)
+    enumerate_dll_type_defs_cached(cache, path, observer, packages.through())
 }
 
 /// One referenced DLL's projection by its path: through `cache` for an
@@ -5351,6 +5351,7 @@ fn enumerate_dll_type_defs_cached(
     cache: DllCache<'_>,
     path: &Path,
     observer: &Observer,
+    through: &mut ReadThrough,
 ) -> Result<ReferencedAssemblyProjection, SkipCause> {
     // The stamp is taken before the cache is asked, so a write after it moves
     // the stamp a hit records. A miss reads the DLL, and records its own stamp
@@ -5368,6 +5369,7 @@ fn enumerate_dll_type_defs_cached(
     match cache.serve(path, &stamp, || enumerate_dll_type_defs(path, observer))? {
         Served::Cached { value, digest } => {
             stat.record_cached_read(digest);
+            through.record_served(path);
             Ok(value)
         }
         Served::Computed(value) => Ok(value),
@@ -11315,10 +11317,17 @@ mod tests {
             through(&all),
             &dll,
             &Unobserved::Harness.msbuild_observer(),
+            &mut ReadThrough::default(),
         )
         .unwrap();
         let observer = Unobserved::Harness.msbuild_observer();
-        let warm = enumerate_dll_type_defs_cached(through(&all), &dll, &observer).unwrap();
+        let warm = enumerate_dll_type_defs_cached(
+            through(&all),
+            &dll,
+            &observer,
+            &mut ReadThrough::default(),
+        )
+        .unwrap();
         assert_eq!(names(&warm), names(&cold));
         assert_eq!(
             observer.finish().1.opens,
@@ -11367,6 +11376,7 @@ mod tests {
             through(&all),
             &dll,
             &Unobserved::Harness.msbuild_observer(),
+            &mut ReadThrough::default(),
         )
         .unwrap();
         assert_eq!(
@@ -11376,7 +11386,13 @@ mod tests {
         );
 
         let observer = Unobserved::Harness.msbuild_observer();
-        let served = enumerate_dll_type_defs_cached(through(&none), &dll, &observer).unwrap();
+        let served = enumerate_dll_type_defs_cached(
+            through(&none),
+            &dll,
+            &observer,
+            &mut ReadThrough::default(),
+        )
+        .unwrap();
         assert_eq!(
             names(&served),
             names(&fresh),
@@ -11426,7 +11442,13 @@ mod tests {
         let used = dlls.each_ref().map(|dll| {
             let opens = [0, 1].map(|_| {
                 let observer = Unobserved::Harness.msbuild_observer();
-                enumerate_dll_type_defs_cached(through, dll, &observer).unwrap();
+                enumerate_dll_type_defs_cached(
+                    through,
+                    dll,
+                    &observer,
+                    &mut ReadThrough::default(),
+                )
+                .unwrap();
                 observer.finish().1.opens
             });
             let entries = crate::observed::host_fs::read_dir(tmp.path().join("cache"));
@@ -11479,7 +11501,8 @@ mod tests {
         };
         let observer = Unobserved::Harness.msbuild_observer();
         assert!(
-            enumerate_dll_type_defs_cached(through, &dll, &observer).is_err(),
+            enumerate_dll_type_defs_cached(through, &dll, &observer, &mut ReadThrough::default())
+                .is_err(),
             "the DLL is no assembly, and the entry is of one"
         );
         assert_eq!(observer.finish().1.opens, 1);
@@ -11528,7 +11551,13 @@ mod tests {
                 installed: &installed,
                 doubted: &DoubtedDlls::default(),
             };
-            let projection = enumerate_dll_type_defs_cached(through, dll, &observer).unwrap();
+            let projection = enumerate_dll_type_defs_cached(
+                through,
+                dll,
+                &observer,
+                &mut ReadThrough::default(),
+            )
+            .unwrap();
             let projection = format!("{:?}", projection.entities);
             let letters =
                 ['I', 'J'].map(|letter| projection.contains(&format!("\"{letter}Disposable\"")));
