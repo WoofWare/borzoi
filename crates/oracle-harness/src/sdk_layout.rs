@@ -71,7 +71,7 @@ pub fn copy_dotnet_root(real: &Path, fake: &Path) {
     // where to load other files. A symlink here would send the build
     // back to the original installation.
     std::fs::create_dir_all(fake.join("sdk")).unwrap();
-    std::fs::copy(real.join("dotnet"), fake.join("dotnet")).unwrap();
+    crate::executable::copy(&real.join("dotnet"), &fake.join("dotnet")).unwrap();
     link_install(real, fake);
     for version in std::fs::read_dir(real.join("sdk")).unwrap() {
         let version = version.unwrap().path();
@@ -341,7 +341,7 @@ pub fn lay_out_placement(
 ) -> PathBuf {
     let physical_root = case_dir.join("root");
     link_install(real, &physical_root);
-    std::fs::copy(real.join("dotnet"), physical_root.join("dotnet")).unwrap();
+    crate::executable::copy(&real.join("dotnet"), &physical_root.join("dotnet")).unwrap();
     let sdk = match placement.sdk {
         SdkDir::Own => {
             let sdk = physical_root.join("sdk");

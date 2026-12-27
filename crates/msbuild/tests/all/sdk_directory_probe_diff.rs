@@ -1068,7 +1068,7 @@ fn each_pin_is_modelled_exactly_where_it_says() {
 fn bare_dotnet_root(real: &Path, fake: &Path) {
     use std::os::unix::fs::symlink;
     std::fs::create_dir_all(fake.join("sdk")).unwrap();
-    std::fs::copy(real.join("dotnet"), fake.join("dotnet")).unwrap();
+    borzoi_oracle_harness::executable::copy(&real.join("dotnet"), &fake.join("dotnet")).unwrap();
     for entry in host_fs::read_dir(real).unwrap() {
         let entry = entry.unwrap();
         let name = entry.file_name();
@@ -1861,7 +1861,7 @@ fn grade_every_sdk(grade: impl Fn(&str, &Path, &Path) -> Vec<String> + Sync) -> 
 fn root_that_runs_on(real: &Path, dir: &Path) {
     use std::os::unix::fs::symlink;
     std::fs::create_dir_all(dir.join("sdk")).unwrap();
-    std::fs::copy(real.join("dotnet"), dir.join("dotnet")).unwrap();
+    borzoi_oracle_harness::executable::copy(&real.join("dotnet"), &dir.join("dotnet")).unwrap();
     for part in ["host", "shared"] {
         symlink(real.join(part), dir.join(part)).unwrap();
     }

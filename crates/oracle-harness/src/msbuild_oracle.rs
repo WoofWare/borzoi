@@ -1004,10 +1004,7 @@ mod tests {
         let host = |script: &str| {
             let root = tempfile::TempDir::new().unwrap();
             let host = root.path().join("dotnet");
-            std::fs::write(&host, format!("#!/bin/sh\n{script}\n")).unwrap();
-            #[cfg(unix)]
-            std::fs::set_permissions(&host, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-                .unwrap();
+            crate::executable::write(&host, format!("#!/bin/sh\n{script}\n")).unwrap();
             root
         };
         let under = |root: &tempfile::TempDir, home: &str| {

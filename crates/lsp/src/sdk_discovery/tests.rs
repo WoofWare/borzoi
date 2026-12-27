@@ -288,8 +288,6 @@ fn a_launcher_is_named_by_the_install_it_runs_from() {
 /// printed would come away with a usable install root.
 #[cfg(unix)]
 fn sentinel_shim(dir: &Path, sentinel: &Path, reported_root: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-
     fs::create_dir_all(dir).unwrap();
     let shim = dir.join(super::DOTNET_BIN);
     let script = format!(
@@ -300,8 +298,7 @@ fn sentinel_shim(dir: &Path, sentinel: &Path, reported_root: &Path) {
         sentinel = sentinel.display(),
         root = reported_root.display(),
     );
-    fs::write(&shim, script).unwrap();
-    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+    borzoi_oracle_harness::executable::write(&shim, script).unwrap();
 }
 
 /// One `sdk.paths` entry as the discovery table below spells it.
