@@ -660,7 +660,9 @@ impl<'src> Parser<'src> {
         // Arguments (`hashDirectiveArg*`): string / int literals and source
         // identifiers, on the directive's own line. Stops at the line-ending layout
         // virtual (`ODECLEND` / `OBLOCKSEP`) or any non-argument token.
-        loop {
+        // A `type` or `module` there is swallowed, and the identifier the filtered
+        // stream has next is its name (`#I "a" type T = int`).
+        while !self.at_swallowed_keyword() {
             match self.peek() {
                 Some((
                     Ok(FilteredToken::Raw(

@@ -2314,13 +2314,21 @@ impl<'src> Parser<'src> {
         // disambiguation is post-parse, `pars.fsy:1427`). With `outer_cp` the
         // attribute lists already sit between that checkpoint and here, so reuse
         // it (the trivia between `>]` and `module` is then drained *inside* the
-        // node, after the attrs). Claim the swallowed `module` directly from the
-        // raw stream (it never reached the filtered stream, so `bump_into` would
-        // mark it ERROR).
+        // node, after the attrs). Claim the `module` directly from the raw stream
+        // (where it is swallowed, `bump_into` would mark it ERROR).
         self.drain_raw_up_to(module_span.start);
         let cp = outer_cp.unwrap_or_else(|| self.builder.checkpoint());
         self.emit_text(SyntaxKind::MODULE_TOK, module_span.clone());
         self.raw_pos += 1;
+        // The lex filter swallows a `module` only while it has a context open. A
+        // line left of the file's first declaration has none (`  let x = 1⏎module
+        // N = M`), and the keyword is in the filtered stream too.
+        if matches!(
+            self.peek(),
+            Some((Ok(FilteredToken::Raw(Token::Module)), _))
+        ) {
+            self.filtered.advance();
+        }
 
         // After-keyword attributes (phase 10.7k): `module [<A>] M = …` — FCS's
         // `moduleKeyword opt_attributes …`. They sit between `MODULE_TOK` and the

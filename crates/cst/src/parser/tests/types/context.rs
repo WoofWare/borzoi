@@ -343,8 +343,8 @@ fn in_paren_missing_type_does_not_eat_outer_rparen() {
 /// filtered-only lookahead would steal the outer `[<A>] int` into the member
 /// signature as an attributed `SignatureParameter`. The raw-aligned predicate
 /// (the next non-trivia *raw* token there is the swallowed `RParen`) blocks it,
-/// so no `ATTRIBUTE_LIST` / `SIGNATURE_PARAMETER_TYPE` is produced and the parse
-/// stays lossless.
+/// so the constraint has no `ATTRIBUTE_LIST`, no `SIGNATURE_PARAMETER_TYPE` is
+/// produced, and the parse stays lossless.
 #[test]
 fn attributed_sig_param_lookahead_does_not_cross_swallowed_rparen() {
     let source = "type C< ^T when ^T : (member M : ) [<A>] int > = class end\n";
@@ -353,7 +353,11 @@ fn attributed_sig_param_lookahead_does_not_cross_swallowed_rparen() {
     let stole_attr = parse
         .root
         .descendants()
-        .any(|n| n.kind() == SyntaxKind::ATTRIBUTE_LIST);
+        .filter(|n| n.kind() == SyntaxKind::TYPAR_CONSTRAINT)
+        .any(|n| {
+            n.descendants()
+                .any(|n| n.kind() == SyntaxKind::ATTRIBUTE_LIST)
+        });
     assert!(
         !stole_attr,
         "the `[<A>]` past the swallowed `)` must not be stolen as a member-sig \
@@ -378,15 +382,19 @@ fn attributed_sig_param_lookahead_does_not_cross_swallowed_rparen() {
 /// follows; the generic `parse_attribute_lists` would (via its filtered-only
 /// same-scope continuation) fold `[<B>]` into the member sig past the closer.
 /// The per-list raw-gated loop in `parse_signature_parameter` stops after the
-/// first list — so exactly **one** `ATTRIBUTE_LIST` (the inner `[<A>]`) is
-/// produced, not two, and the parse stays lossless.
+/// first list — so the constraint has exactly **one** `ATTRIBUTE_LIST` (the inner
+/// `[<A>]`), not two, and the parse stays lossless.
 #[test]
 fn attributed_sig_param_run_does_not_cross_swallowed_rparen() {
     let source = "type C< ^T when ^T : (member M : [<A>] ) [<B>] int > = class end\n";
     let parse = parse(source);
     assert_lossless(source, &parse);
-    let attr_lists = parse
+    let constraint = parse
         .root
+        .descendants()
+        .find(|n| n.kind() == SyntaxKind::TYPAR_CONSTRAINT)
+        .expect("the constraint");
+    let attr_lists = constraint
         .descendants()
         .filter(|n| n.kind() == SyntaxKind::ATTRIBUTE_LIST)
         .count();

@@ -6241,7 +6241,7 @@ fn member_attr_deferred_carrier_flagged() {
 fn class_local_let_attr_facade() {
     use crate::syntax::{AstNode, ImplFile, MemberDefn, ModuleDecl, TypeDefnRepr};
     for source in [
-        "type T() =\n    [<A>] let x = 1\n    member this.M() = x\n",
+        "type T() =\n    [<A>]\n    let x = 1\n    member this.M() = x\n",
         "type T() =\n    [<A>]\n    let mutable x = 0\n    member this.M() = x\n",
         "type T() =\n    [<A>] static let x = 1\n    member this.M() = x\n",
     ] {

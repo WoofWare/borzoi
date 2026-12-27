@@ -140,6 +140,7 @@ mod parser_diff_types;
 mod parser_diff_unclosed_begin_grid;
 mod parser_diff_underscore_pat;
 mod parser_diff_unfinished;
+mod parser_diff_unseparated_decls_grid;
 mod parser_diff_when_constraints;
 mod parser_ifdef;
 mod parser_panic_sweep;
