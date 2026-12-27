@@ -1,7 +1,7 @@
 # #2277 / #2279, part 1: borzoi stops offering to read C# project references
 
-- **Branch:** `claude/withdraw-csharp-option-2277`, one commit, `af298a2`, on `origin/main` `440c578`.
-- **Status:** done, gated, pushed. Ready for Codex.
+- **Branch:** `claude/withdraw-csharp-option-2277`, one commit, `3568d02d`, on `origin/main` `fb13839`.
+- **Status:** round 2, after Codex's first review (`refs/reviews/claude/withdraw-csharp-option-2277/1`). Gated and pushed.
 
 ## What changed
 
@@ -28,15 +28,27 @@
 
 **Run before the fix**, with the option handling moved but still switching the option on, it failed: the edge was unread for "the sidecar produced no metadata assembly", meaning the stub was started as the helper. After the fix it passes.
 
-**Not tested:** the warning in the log. The crate's `test_trace` captures spans, not log events, so the test can't see it.
+## Round 2: the review's one finding
 
-## Gate (on `af298a2`, all under `nix develop`)
+**P2, `server.rs:269`.** The default build installs no tracing subscriber, so the `tracing::warn!` that said the option is ignored went nowhere without the `otel` feature. I said in round 1 that the warning wasn't tested, and a test would have found this.
+
+- **Fix:** `crate::log_warn!`, which writes to stderr in the default build and forwards to tracing with `otel`.
+- **Test, against the real server:** the new case group `withdrawn_csharp_option` (`crates/lsp/tests/all/withdrawn_csharp_option.rs`). It starts `CARGO_BIN_EXE_borzoi` through `borzoi_spawn::BoundedCommand`, with the four messages framed on stdin: `initialize` (with the options), `initialized`, `shutdown`, `exit`. It reads stderr.
+  - `a_host_that_sets_the_option_is_told_it_is_ignored`: with `{"enableCSharpProjectReferences": true}`, stderr holds "`enableCSharpProjectReferences` initialization option is ignored" and "#2279".
+  - `a_host_that_does_not_set_it_is_told_nothing_of_it`: with `{}` and with the option `false`, stderr doesn't hold it.
+  - **Seen failing first:** with `tracing::warn!`, the first test failed. stderr held only `borzoi: starting on stdio` and `borzoi: shut down cleanly`. With `log_warn!` both pass.
+
+I started from `0c8bcef` (signed) and kept its credit lines; the change is amended in place.
+
+## Gate (on `4486ed1`, on `440c578`, all under `nix develop`)
 
 - `cargo fmt --check`: passed.
 - `cargo clippy --workspace --all-targets --all-features -- -D warnings`: passed.
 - `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi`: passed.
-- `cargo test -p borzoi`: lib 1233 passed; `tests/all` 787 passed.
+- `cargo test -p borzoi`: lib 1233 passed; `tests/all` 789 passed, the two new `withdrawn_csharp_option` tests among them.
 - `bash tools/ci/corpus-sweeps.sh lsp`: passed.
 - Not run: the whole-project gate (`tools/ci/project-corpus-gate.sh`). The change moves no answer for F# references, and C# references were already off by default.
 
-`origin/main` was `440c578` at the push.
+Then `origin/main` moved twice:
+- **#2276** (`generator`): I rebased without conflict and reran workspace clippy and `cargo test -p borzoi` (lib 1233, `tests/all` 789); both passed, as `c477e30`.
+- **#2272**: it touches only `AGENTS.md`, `crates/print/AGENTS.md`, `tools/ci/corpus-sweeps*.sh` and a CI workflow, no Rust. I rebased onto it without running anything again, as `3568d02d`.
