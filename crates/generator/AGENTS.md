@@ -54,7 +54,8 @@ wasmi. `Module::step` is a function that `run` takes.
   translated when it is loaded: translated as it is called, a function would take its fuel
   from the first call of it, and a call would depend on the ones before. The tests hold
   a call to the least fuel that it finishes with, by `Module::step_within`, which the
-  `test-support` feature adds.
+  `test-support` feature adds. Why a call was stopped is a function of its input too, so
+  none of the interpreter's own text is in a `Stopped`: some of it numbers the calls.
 - **The same on every machine.** A host has 64 bits, or it does not compile: in fewer the
   interpreter refuses a large memory before `MAX_MEMORY` is looked at. The interpreter is built with wasmi's `deterministic`
   feature, which gives every NaN one value, and its stack is its own, not the thread's.

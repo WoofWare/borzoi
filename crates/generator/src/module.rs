@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use wasmi::errors::{LimiterError, MemoryError, TableError};
+use wasmi::errors::{ErrorKind, InstantiationError, LimiterError, MemoryError, TableError};
 use wasmi::{
     CompilationMode, Config, Engine, Error, ExternType, FuncType, Instance, ResourceLimiter, Store,
     TrapCode, TypedFunc, ValType,
@@ -74,8 +74,9 @@ pub enum Stopped {
     Memory,
     /// It was not finished after [`MAX_FUEL`].
     Fuel,
-    /// It trapped, for this reason.
-    Trap(String),
+    /// It trapped, for this reason: one of a fixed list, as what the interpreter says
+    /// may name things by a number that is another each time.
+    Trap(&'static str),
     /// What `allocate` or `step`, this one, gave is not in its memory.
     Outside {
         /// The function's name.
@@ -109,7 +110,7 @@ impl fmt::Display for Stopped {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Stopped::Memory => write!(f, "it needs more memory than {MAX_MEMORY} bytes"),
-            Stopped::Fuel => write!(f, "it is not finished after {MAX_FUEL} units of fuel"),
+            Stopped::Fuel => f.write_str("it has used all the fuel that a call is given"),
             Stopped::Trap(why) => write!(f, "it trapped: {why}"),
             Stopped::Outside { function, at, len } => write!(
                 f,
@@ -195,10 +196,11 @@ impl Module {
             .map_err(|failure| match failure {
                 Failure::Stopped(why) => why,
                 Failure::Error(_) if store.data().refused => Stopped::Memory,
-                Failure::Error(error) if error.as_trap_code() == Some(TrapCode::OutOfFuel) => {
-                    Stopped::Fuel
-                }
-                Failure::Error(error) => Stopped::Trap(error.to_string()),
+                Failure::Error(error) => match trap(error.kind()) {
+                    Some(TrapCode::OutOfFuel) => Stopped::Fuel,
+                    Some(trap) => Stopped::Trap(trap.trap_message()),
+                    None => Stopped::Trap("the interpreter could not run it"),
+                },
             })
     }
 
@@ -220,6 +222,17 @@ impl Module {
         let from = at as usize;
         let output = memory.data(&*store).get(from..from + len as usize);
         Ok(output.ok_or_else(|| outside(STEP, at, len))?.to_vec())
+    }
+}
+
+/// The trap that `error` is. An element segment that is not in its table is one in the
+/// specification.
+fn trap(error: &ErrorKind) -> Option<TrapCode> {
+    match error {
+        ErrorKind::Instantiation(InstantiationError::ElementSegmentDoesNotFit { .. }) => {
+            Some(TrapCode::TableOutOfBounds)
+        }
+        error => error.as_trap_code(),
     }
 }
 

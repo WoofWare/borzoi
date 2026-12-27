@@ -214,18 +214,30 @@ fn bytes_that_are_no_module_are_refused() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(512))]
+    #![proptest_config(ProptestConfig::with_cases(4096))]
 
-    /// Any bytes near a module's are answered, whatever they are.
+    /// Any bytes near a module's are answered, whatever they are, and a call is answered
+    /// the same each time.
     #[test]
     fn a_disturbed_module_is_answered(at in any::<prop::sample::Index>(), byte in any::<u8>()) {
-        let body = "local.get 0 local.get 1 i32.load8_u i32.add i64.extend_i32_u";
+        let body = "local.get 0 local.get 1 i32.load8_u i32.add
+            i32.const 1 call_indirect (type $t) i64.extend_i32_u";
         let step = format!(r#"(func (export "step") (param i32 i32) (result i64) {body})"#);
-        let mut bytes = wat::parse_str(module_of(&[MEMORY, ALLOCATE, &step])).unwrap();
+        let fields = "(type $t (func (param i32) (result i32))) (table 3 4 funcref)
+            (global $g (mut i32) (i32.const 1)) (elem (i32.const 1) func 0 0)
+            (data (i32.const 65530) \"abcdef\") (start $start)
+            (func $start global.get $g ref.null func i32.const 1 table.grow 0
+              i32.add memory.size memory.grow i32.div_u global.set $g)";
+        let module = module_of(&[MEMORY, ALLOCATE, &step, fields]);
+        let mut bytes = wat::parse_str(module).unwrap();
+        prop_assert!(Module::load(&bytes).unwrap().step(b"input").is_ok());
         let at = at.index(bytes.len());
         bytes[at] = byte;
         if let Ok(module) = Module::load(&bytes) {
-            let _ = module.step(b"input");
+            let given = || module.step_within(1_000_000, b"input");
+            prop_assert_eq!(given(), given());
+            // Whatever stops it has a name.
+            prop_assert_ne!(given(), Err(Stopped::Trap("the interpreter could not run it")));
         }
     }
 }
@@ -343,15 +355,19 @@ fn a_call_is_stopped_for_its_fuel_exactly_where_it_has_too_little() {
 fn a_module_that_traps_is_stopped_with_the_trap() {
     let recursive = r#"(func $f (param i64) (result i64) local.get 0 call $f i64.const 1 i64.add)"#;
     let outside = r#"(data (i32.const 65536) "x")"#;
+    let elements = "(table 1 funcref) (elem (i32.const 1) func 0)";
     for (fields, body, why) in [
         ("", "unreachable", "unreachable"),
         ("", "i64.const 1 i64.const 0 i64.div_u", "zero"),
         ("", "i32.const -1 i64.load", "out of bounds"),
         (recursive, "i64.const 0 call $f", "stack"),
         // Before `step` is called at all.
-        (outside, "i64.const 0", "out of bounds"),
+        (outside, "i64.const 0", "out of bounds memory"),
+        (elements, "i64.const 0", "out of bounds table"),
     ] {
-        let given = stepping(&format!("{MEMORY} {fields}"), body).step(b"");
+        let module = stepping(&format!("{MEMORY} {fields}"), body);
+        let given = module.step(b"");
+        assert_eq!(given, module.step(b""));
         let Err(Stopped::Trap(trap)) = given else {
             panic!("{fields} {body}: {given:?}");
         };
