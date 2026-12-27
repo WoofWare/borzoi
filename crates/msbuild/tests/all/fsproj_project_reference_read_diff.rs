@@ -1261,7 +1261,7 @@ fn a_metadatum_gate_the_walk_cannot_decide_leaves_the_metadatum_unknown() {
         "PrivateAssets",
         "OutputItemType",
     ];
-    const BY_PRESENCE: [&str; 9] = [
+    const BY_PRESENCE: [&str; 10] = [
         "BuildReference",
         "Targets",
         "SetConfiguration",
@@ -1269,6 +1269,7 @@ fn a_metadatum_gate_the_walk_cannot_decide_leaves_the_metadatum_unknown() {
         "SetTargetFramework",
         "AdditionalProperties",
         "UndefineProperties",
+        "Properties",
         "GlobalPropertiesToRemove",
         "SkipGetTargetFrameworkProperties",
     ];

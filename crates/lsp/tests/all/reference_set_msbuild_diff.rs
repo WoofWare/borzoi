@@ -877,6 +877,97 @@ fn fsharp_output_item_type_matches_msbuild() {
     );
 }
 
+/// `Properties` on a `<ProjectReference>` to an F# project replaces the global
+/// properties MSBuild hands the reference (`SetConfiguration`, `SetPlatform`,
+/// `SetTargetFramework` and those it inherits): `Configuration=Release` makes
+/// the build compile against a single-framework Lib's Release build, and
+/// `TargetFramework=net8.0` against a multi-framework Lib's `net8.0` one
+/// (probed, SDK 10.0.401). Lib's Debug `net10.0`
+/// output is on disk too, built on its own as a user's build of it leaves it,
+/// and is the one the walk would locate for an ordinary edge. We follow no
+/// edge for Lib and mark the entry incomplete: our set is MSBuild's less Lib.
+#[test]
+fn fsharp_reference_properties_metadata_matches_msbuild() {
+    for (label, properties, multi, theirs_lib) in [
+        (
+            "config",
+            "Configuration=Release",
+            false,
+            "Lib/bin/Release/net10.0/Lib.dll",
+        ),
+        (
+            "tfm",
+            "TargetFramework=net8.0",
+            true,
+            "Lib/bin/Debug/net8.0/Lib.dll",
+        ),
+    ] {
+        let root = fixture_root(&format!("fs-properties-{label}"));
+        let lib = write_fsproj(&root, "Lib", &[]);
+        if multi {
+            std::fs::write(
+                &lib,
+                crate::common::host_fs::read_to_string(&lib)
+                    .expect("read Lib.fsproj")
+                    .replace(
+                        "<TargetFramework>net10.0</TargetFramework>",
+                        "<TargetFrameworks>net8.0;net10.0</TargetFrameworks>",
+                    ),
+            )
+            .expect("write Lib.fsproj");
+        }
+        build_entry(&lib);
+        let dir = root.join("App");
+        std::fs::create_dir_all(&dir).expect("mkdir App");
+        std::fs::write(
+            dir.join("App.fsproj"),
+            format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n\
+                 \x20 <PropertyGroup>\n\
+                 \x20   <TargetFramework>net10.0</TargetFramework>\n\
+                 \x20 </PropertyGroup>\n\
+                 \x20 <ItemGroup>\n\
+                 \x20   <Compile Include=\"App.fs\" />\n\
+                 \x20   <ProjectReference Include=\"../Lib/Lib.fsproj\" Properties=\"{properties}\" />\n\
+                 \x20 </ItemGroup>\n\
+                 </Project>\n"
+            ),
+        )
+        .expect("write App.fsproj");
+        std::fs::write(dir.join("App.fs"), "module App\n\nlet marker = 1\n").expect("write App.fs");
+        let app = dir.join("App.fsproj");
+        let (theirs, ours) = both_references(&app);
+        let their_lib: Vec<&Reference> = theirs
+            .iter()
+            .filter(|r| r.to_string().starts_with("Lib,"))
+            .collect();
+        assert!(
+            their_lib.len() == 1 && their_lib[0].to_string().contains(theirs_lib),
+            "{label}: MSBuild compiles against {theirs_lib}: {their_lib:#?}"
+        );
+        let missing = only_in(&theirs, &ours);
+        let extra = only_in(&ours, &theirs);
+        assert!(
+            extra.is_empty(),
+            "{label}: ours-only (we fabricate): {extra:#?}"
+        );
+        assert!(
+            missing.len() == 1 && missing[0].starts_with("Lib,"),
+            "{label}: msbuild-only should be Lib alone: {missing:#?}"
+        );
+        let workspace = server_workspace();
+        let graph = workspace.project_graph_with_producer_tfms(
+            &app,
+            &std::collections::BTreeMap::new(),
+            &workspace.reads_begin(),
+        );
+        assert!(
+            graph.nodes[0].references_incomplete,
+            "{label}: the entry's env leaves Lib out, so it is marked incomplete"
+        );
+    }
+}
+
 /// A project file that is a symlink is built as it is spelt: MSBuild's
 /// `$(MSBuildProjectDirectory)` is the link's directory, so `ws/R/R.fsproj`,
 /// a link to `vault/Q/Q.fsproj`, compiles the sources beside the link and
