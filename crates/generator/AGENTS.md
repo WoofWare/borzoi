@@ -55,7 +55,8 @@ wasmi. `Module::step` is a function that `run` takes.
   from the first call of it, and a call would depend on the ones before. The tests hold
   a call to the least fuel that it finishes with, by `Module::step_within`, which the
   `test-support` feature adds.
-- **The same on every machine.** The interpreter is built with wasmi's `deterministic`
+- **The same on every machine.** A host has 64 bits, or it does not compile: in fewer the
+  interpreter refuses a large memory before `MAX_MEMORY` is looked at. The interpreter is built with wasmi's `deterministic`
   feature, which gives every NaN one value, and its stack is its own, not the thread's.
 
 wasmi was chosen over wasmtime by measurement (WoofWare/borzoi#1758): a generator runs

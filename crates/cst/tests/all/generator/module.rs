@@ -279,7 +279,8 @@ fn a_module_that_needs_too_much_memory_is_stopped() {
 #[test]
 fn a_module_that_never_finishes_is_stopped() {
     assert!(DOCUMENT.contains(&format!("{MAX_FUEL} units")));
-    let given = stepping(MEMORY, "(loop br 0) unreachable").step(b"");
+    // Not to `MAX_FUEL`, which is some seconds.
+    let given = stepping(MEMORY, "(loop br 0) unreachable").step_within(MAX_FUEL / 1000, b"");
     assert_eq!(given, Err(Stopped::Fuel));
 }
 

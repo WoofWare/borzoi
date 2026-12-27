@@ -1,7 +1,8 @@
 //! The generators the host is tested with, as one: a small closed language of them
 //! ([`Plan`]), and a generator ([`step`]) that does what the plan in its parameters
 //! says. Each asks for the syntax trees of some files in some order, and gives a file
-//! made from its parameters and the answers.
+//! made from what it asks for and the answers, which is one file however it cuts its
+//! requests into rounds.
 //!
 //! The tests call [`step`] natively, and run it as the WebAssembly module that this
 //! crate is also built as, which is how the two are held to each other.
@@ -22,20 +23,31 @@ pub struct Plan {
     pub again: bool,
     /// How many expressions its file nests around each it is made of.
     pub nested: usize,
-    /// Any bytes: more of the parameters, which its file is made from as well.
+    /// Any bytes, which its file is made from as well.
     pub rest: Vec<u8>,
 }
 
 impl Plan {
     /// The parameters that tell [`step`] to be this generator: lines of text to an
-    /// empty one, and then `rest`.
+    /// empty one, and then `rest`. The first two say how it cuts its requests into
+    /// rounds, and the others are its [`Plan::subject`].
     ///
     /// # Panics
     ///
     /// If a path has a line break.
     pub fn parameters(&self) -> Vec<u8> {
         let numbers: Vec<_> = self.rounds.iter().map(usize::to_string).collect();
-        let mut text = format!("{}\n{}\n{}\n", numbers.join(" "), self.again, self.nested);
+        let rounds = format!("{}\n{}\n", numbers.join(" "), self.again);
+        [rounds.into_bytes(), self.subject()].concat()
+    }
+
+    /// What its file is made from beside the answers: all of it but `rounds` and `again`.
+    ///
+    /// # Panics
+    ///
+    /// If a path has a line break.
+    pub fn subject(&self) -> Vec<u8> {
+        let mut text = format!("{}\n", self.nested);
         for Request::SyntaxTree { path, language } in &self.asks {
             assert!(!path.contains('\n'), "{path:?} has a line break");
             text.push_str(&format!("{} {path}\n", language.name()));
@@ -88,7 +100,8 @@ pub fn step(input: &[u8]) -> Vec<u8> {
         }
     }
     let answers = plan.asks.iter().map(|ask| input.answers[ask].as_slice());
-    let parts = [input.parameters.as_slice()].into_iter().chain(answers);
+    let subject = plan.subject();
+    let parts = [subject.as_slice()].into_iter().chain(answers);
     let file = file_of(parts, plan.nested);
     Output::Done(borzoi_print_wire::write(&file).expect("not too deep")).write()
 }

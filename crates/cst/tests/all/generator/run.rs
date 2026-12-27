@@ -1,6 +1,6 @@
 //! Running a generator (`borzoi_generator::run`), over the small closed language of
 //! generators of `borzoi-generator-fixture` ([`Plan`]): each asks for the syntax trees of
-//! some files in some order, and gives a file made from its parameters and the answers.
+//! some files in some order, and gives a file made from what it asks for and the answers.
 //!
 //! What a run must give is computed from the declared files with no generator and no
 //! loop ([`expected`]), so it is one value however the generator cuts its requests
@@ -100,8 +100,8 @@ pub fn expected(plan: &Plan, declared: &Declared) -> Result<File, (Request, bool
         borzoi_syntax_wire::write(&parse).map_err(|_| (ask.clone(), false))
     };
     let answers: Vec<Vec<u8>> = plan.asks.iter().map(answer).collect::<Result<_, _>>()?;
-    let parameters = plan.parameters();
-    let parts = once_and(&parameters, &answers);
+    let subject = plan.subject();
+    let parts = once_and(&subject, &answers);
     Ok(File::V9_0(file_of(parts, plan.nested)))
 }
 
@@ -213,12 +213,11 @@ proptest! {
         for (input, output) in &calls {
             prop_assert_eq!(&step(input), output);
         }
-        // Given every answer at once, whatever it is told of the rounds, it is done.
         if answer.is_ok() {
             let mut input = read.last().unwrap().0.clone();
             let at_once = Plan { rounds: vec![plan.asks.len().max(1)], ..plan };
             input.parameters = at_once.parameters();
-            prop_assert!(matches!(Output::read(&step(&input.write())), Ok(Output::Done(_))));
+            prop_assert_eq!(&step(&input.write()), &calls.last().unwrap().1);
         }
     }
 

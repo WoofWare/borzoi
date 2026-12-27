@@ -12,6 +12,11 @@ use wasmi::{
     TrapCode, TypedFunc, ValType,
 };
 
+// A memory may ask to be 4 GiB. Where a `usize` does not hold that, the interpreter tells
+// the module that it has no more, and does not ask the limiter, which would end the call.
+#[cfg(not(target_pointer_width = "64"))]
+compile_error!("a host runs generators the same on every machine, and has to be of 64 bits");
+
 /// The most memory that one call of a generator may have, in bytes: its linear memory,
 /// and its tables at [`TABLE_ELEMENT_BYTES`] an element.
 pub const MAX_MEMORY: usize = 256 << 20;
@@ -212,9 +217,8 @@ impl Module {
             .map_err(|_| outside(ALLOCATE, at, len))?;
         let output = step.call(&mut *store, (at, len))?;
         let (at, len) = ((output >> 32) as u32, output as u32);
-        // Not `at..at + len`, which is more than a 32-bit host's `usize` may hold.
-        let output = memory.data(&*store).get(at as usize..);
-        let output = output.and_then(|rest| rest.get(..len as usize));
+        let from = at as usize;
+        let output = memory.data(&*store).get(from..from + len as usize);
         Ok(output.ok_or_else(|| outside(STEP, at, len))?.to_vec())
     }
 }
