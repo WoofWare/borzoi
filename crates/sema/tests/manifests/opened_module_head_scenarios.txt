@@ -1,0 +1,10 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all opened_module_head_grid::the_scenarios
+child-namespace	fcs=T ours=deferred:assembly_module_head_contends@pre_walk
+enum-case	fcs=M ModHead.Opened.HEn.Red ours=deferred:assembly_module_head_contends@pre_walk
+global-block-open	fcs=M ModHead.Opened.HGlob.Leaf ours=deferred:assembly_module_head_contends@pre_walk
+no-module	fcs=T ours=commit Some(Site(55))
+pattern-case	fcs=T ours=deferred:assembly_module_head_contends@whole_walk
+rec-open-below	fcs=M ModHead.Opened.HRec.Leaf (error) ours=deferred:assembly_module_head_contends@pre_walk
+root-auto-open	fcs=M RootAuto.Acme.Leaf ours=deferred:opaque_value_head@pre_walk

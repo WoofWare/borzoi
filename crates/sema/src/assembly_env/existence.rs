@@ -79,6 +79,25 @@ pub struct ExistenceSet {
     synthetic: bool,
     /// Some assembly's declarations are unknown.
     unknowable: bool,
+    /// Each F# assembly whose pickle was read (or each synthetic one): the
+    /// modules it declares, and the names it signs
+    /// ([`Self::a_module_may_take_the_path`]).
+    module_owners: Vec<ModuleOwner>,
+    /// Some assembly's modules are unknown: its index could not be read, or
+    /// its pickle could not. Unlike [`Self::unknowable`], an assembly-level
+    /// auto-open naming nothing visible does not set it.
+    modules_unknowable: bool,
+}
+
+/// One assembly's modules, for [`ExistenceSet::a_module_may_take_the_path`].
+#[derive(Debug, Clone, Default)]
+struct ModuleOwner {
+    /// The canonical name of every module it declares, at any depth and
+    /// accessibility.
+    modules: HashSet<String>,
+    /// Every name it signs: its pickle's string table, or a synthetic
+    /// assembly's entity, member and case names.
+    strings: Vec<String>,
 }
 
 /// Where one possible extension is declared.
@@ -91,6 +110,39 @@ struct ExtensionSite {
     /// `Some(true)` for an instance extension, `Some(false)` for a static
     /// one, `None` when either.
     instance: Option<bool>,
+}
+
+impl ModuleOwner {
+    /// A synthetic assembly's `entity`, and everything under it.
+    fn add_entity(&mut self, entity: &Entity) {
+        if entity.kind == EntityKind::Module {
+            self.modules.insert(canonical(&entity.name));
+            if let Some(source) = &entity.source_name {
+                self.modules.insert(canonical(source));
+            }
+        }
+        self.strings.push(entity.name.clone());
+        self.strings.extend(entity.source_name.clone());
+        for member in &entity.members {
+            self.strings.push(match member {
+                borzoi_assembly::Member::Method(m) => {
+                    m.source_name.clone().unwrap_or_else(|| m.name.clone())
+                }
+                borzoi_assembly::Member::Field(f) => f.name.clone(),
+                borzoi_assembly::Member::Property(p) => p.name.clone(),
+                borzoi_assembly::Member::Event(e) => e.name.clone(),
+            });
+            if let borzoi_assembly::Member::Method(m) = member {
+                self.strings.push(m.name.clone());
+            }
+        }
+        if let borzoi_assembly::UnionCases::Known(cases) = &entity.union_cases {
+            self.strings.extend(cases.iter().map(|c| c.name.clone()));
+        }
+        for nested in &entity.nested_types {
+            self.add_entity(nested);
+        }
+    }
 }
 
 /// The accessor spellings an F# property or event compiles to.
@@ -114,13 +166,19 @@ impl ExistenceSet {
     pub(crate) fn add(&mut self, input: &ExistenceInput, roots: &[Entity]) {
         match input {
             ExistenceInput::Read(index) => self.add_index(index),
-            ExistenceInput::Unread => self.unknowable = true,
+            ExistenceInput::Unread => {
+                self.unknowable = true;
+                self.modules_unknowable = true;
+            }
             ExistenceInput::Synthetic => {
                 self.synthetic = true;
+                let mut owner = ModuleOwner::default();
                 for root in roots {
                     let namespace = canonical_path(&root.namespace);
                     self.add_entity(&namespace, &namespace, root);
+                    owner.add_entity(root);
                 }
+                self.module_owners.push(owner);
             }
         }
     }
@@ -141,6 +199,32 @@ impl ExistenceSet {
     /// Every assembly-level auto-open path ([`Self::add_auto_open_base`]).
     pub(crate) fn auto_open_bases(&self) -> &[Vec<String>] {
         &self.auto_open_bases
+    }
+
+    /// Whether a referenced F# assembly may hold a **module** that takes the
+    /// dotted path `path` from a file's own type of its head (#1996).
+    ///
+    /// FCS searches every module and namespace in scope before any type at an
+    /// expression's written head (`ResolveExprLongIdentPrim`: `moduleSearch`,
+    /// then `tyconSearch`), and which modules are in scope at a point has more
+    /// ways in than the resolver models (#2223). So this asks no scope at all:
+    /// for every segment but the last, whether some assembly declares a module
+    /// of that name (its `Module` suffix aside), anywhere and at any
+    /// accessibility, and signs the next segment's name: the name stands in
+    /// that assembly's pickle string table, as a part of an entry (an active
+    /// pattern is one entry, `|Even|Odd|`, and a compiled name has
+    /// prefixes). An assembly whose modules are unknown may hold any.
+    pub(crate) fn a_module_may_take_the_path(&self, path: &[&str]) -> bool {
+        if self.modules_unknowable {
+            return true;
+        }
+        path.windows(2).any(|pair| {
+            let module = canonical(pair[0]);
+            let next = pair[1];
+            self.module_owners.iter().any(|owner| {
+                owner.modules.contains(&module) && owner.strings.iter().any(|s| s.contains(next))
+            })
+        })
     }
 
     fn add_path(&mut self, path: Vec<String>, child: Option<Child>) {
@@ -189,8 +273,21 @@ impl ExistenceSet {
         }
         match &index.pickle {
             PickleLayer::NotFSharp => {}
-            PickleLayer::Unreadable(_) => self.unknowable = true,
+            PickleLayer::Unreadable(_) => {
+                self.unknowable = true;
+                self.modules_unknowable = true;
+            }
             PickleLayer::Read(rows) => {
+                self.module_owners.push(ModuleOwner {
+                    modules: rows
+                        .iter()
+                        .filter(|row| row.kind == PickledEntityKind::Module)
+                        .flat_map(|row| {
+                            [canonical(&row.logical_name), canonical(&row.compiled_name)]
+                        })
+                        .collect(),
+                    strings: index.pickle_strings.clone(),
+                });
                 for row in rows {
                     let namespace = canonical_path(&row.namespace);
                     if row.kind == PickledEntityKind::Namespace {
@@ -447,6 +544,7 @@ mod tests {
                 nested,
             ]),
             extensions: Vec::new(),
+            pickle_strings: Vec::new(),
         };
         let mut set = ExistenceSet::default();
         set.add(&ExistenceInput::Read(index), &[]);

@@ -60,6 +60,11 @@ pub struct ExistenceIndex {
     /// that is not [`PickleLayer::Read`] contributes none, and is itself the
     /// unknown.
     pub extensions: Vec<ExtensionRow>,
+    /// The host pickle's string table, where F# writes the name of every
+    /// value, member, entity and case it signs (empty unless the pickle is
+    /// [`PickleLayer::Read`]). Not a row of the index: no oracle holds it,
+    /// and a reader asks it only whether a name may stand in it.
+    pub pickle_strings: Vec<String>,
 }
 
 /// Which layer of the index a row comes from.

@@ -8757,6 +8757,7 @@ pub(crate) mod from_views_tests {
                 il: Vec::new(),
                 pickle: borzoi_assembly::PickleLayer::Unreadable("a synthetic view".to_string()),
                 extensions: Vec::new(),
+                pickle_strings: Vec::new(),
             })
         }
         fn identity(&self) -> &AssemblyIdentity {
@@ -8840,6 +8841,7 @@ pub(crate) mod from_views_tests {
                 il: Vec::new(),
                 pickle: borzoi_assembly::PickleLayer::Unreadable("a synthetic view".to_string()),
                 extensions: Vec::new(),
+                pickle_strings: Vec::new(),
             })
         }
         fn identity(&self) -> &AssemblyIdentity {
@@ -10203,6 +10205,7 @@ pub(crate) mod from_views_tests {
             il: Vec::new(),
             pickle: borzoi_assembly::PickleLayer::NotFSharp,
             extensions: Vec::new(),
+            pickle_strings: Vec::new(),
         });
         input.manifest_identity = None;
         input.auto_opens = vec!["N.M".to_string()];
@@ -12484,6 +12487,34 @@ mod extension_view_guard {
             assert!(
                 !certify.contains(&format!("{bad}(")),
                 "the open certification reads `{bad}`"
+            );
+        }
+    }
+
+    /// The module-head question (#1996) is the existence set's alone: the
+    /// resolver's side hands it the written path and reads nothing else of
+    /// the env, so no view of what is in scope can enter the answer
+    /// (`ExistenceSet::a_module_may_take_the_path`, which the test below
+    /// keeps from naming the env).
+    #[test]
+    fn the_module_head_question_reads_only_the_existence_set() {
+        let resolver = include_str!("resolve/assembly.rs");
+        let start = resolver
+            .find("fn assembly_module_may_own_head")
+            .expect("the question");
+        let body = &resolver[start..];
+        let body: String = body[..body.find("\n    }\n").expect("its end")]
+            .split_whitespace()
+            .collect();
+        let uses: Vec<&str> = body
+            .match_indices("self.")
+            .map(|(i, _)| &body[i..])
+            .collect();
+        assert!(!uses.is_empty(), "the question reads nothing: {body}");
+        for used in uses {
+            assert!(
+                used.starts_with("self.assemblies.existence()."),
+                "the question reads more than the existence set: {used}"
             );
         }
     }
