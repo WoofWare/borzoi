@@ -244,6 +244,38 @@ pub struct State {
 }
 
 impl State {
+    /// Take the host's `initializationOptions`. Each option opts into work
+    /// that runs the workspace's MSBuild targets, so each is off unless the
+    /// host sets it `true`.
+    ///
+    /// `enableOnDemandRestore`: on-demand `dotnet restore` for a project with
+    /// no assets file executes the project's MSBuild targets (arbitrary code);
+    /// without it, an un-restored project degrades to single-file editing.
+    ///
+    /// `enableCSharpProjectReferences` switches nothing on: borzoi does not
+    /// read C# project references yet (WoofWare/borzoi#2279), as the builds of
+    /// them it would read are not yet the builds MSBuild chooses. A host that
+    /// sets it is told so in the log; each C# reference is unread, and the
+    /// project's assembly env is marked incomplete.
+    pub fn apply_initialization_options(&mut self, options: Option<&serde_json::Value>) {
+        let flag = |name: &str| {
+            options
+                .and_then(|opts| opts.get(name))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        };
+        self.semantic
+            .set_on_demand_restore_enabled(flag("enableOnDemandRestore"));
+        if flag("enableCSharpProjectReferences") {
+            crate::log_warn!(
+                "the `enableCSharpProjectReferences` initialization option is ignored: borzoi \
+                 does not read C# project references yet, as it cannot yet be sure to read the \
+                 builds of them MSBuild chooses (WoofWare/borzoi#2279); each one is reported \
+                 as unread"
+            );
+        }
+    }
+
     pub fn new() -> Self {
         let workspace = Workspace::new();
         let evaluations_reported = workspace.projects_generation();

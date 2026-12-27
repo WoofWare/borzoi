@@ -76,35 +76,7 @@ fn serve() -> Result<(), Box<dyn Error + Send + Sync>> {
         workspace_roots_from_init(init_params.workspace_folders.as_deref(), root_uri)
     };
     state.set_workspace_roots(roots);
-    // Workspace-trust opt-in: on-demand `dotnet restore` for an assets-absent
-    // project executes the project's MSBuild targets (arbitrary code), so it is
-    // off unless the host sets `enableOnDemandRestore: true`. Without it, an
-    // un-restored project degrades to single-file editing.
-    let enable_on_demand_restore = init_params
-        .initialization_options
-        .as_ref()
-        .and_then(|opts| opts.get("enableOnDemandRestore"))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
-    state
-        .semantic
-        .set_on_demand_restore_enabled(enable_on_demand_restore);
-    // Workspace-trust opt-in, separate from restore: reading a C#
-    // `<ProjectReference>` through the C# sidecar runs a design-time build of
-    // the referenced project, which executes its MSBuild targets and loads its
-    // analyzers and source generators, so only a host that trusts the
-    // workspace should set `enableCSharpProjectReferences: true`. Without it,
-    // each C# reference is unread and the project's assembly env is marked
-    // incomplete.
-    let enable_csharp_project_references = init_params
-        .initialization_options
-        .as_ref()
-        .and_then(|opts| opts.get("enableCSharpProjectReferences"))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
-    state
-        .semantic
-        .set_csharp_project_references_enabled(enable_csharp_project_references);
+    state.apply_initialization_options(init_params.initialization_options.as_ref());
     state.set_client_capabilities(client_capabilities);
 
     // The loop reads the connection through a thread of its own
