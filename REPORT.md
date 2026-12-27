@@ -1,8 +1,55 @@
 # Report for 2081c: nothing is published from inside a form FCS may not check
 
-Commit: `4cbaff6269dab1a5bfb189b575d0ac10b1643e99` on `claude/undecided-forms-2081c`, one commit on `main` at `b017ce04`.
-It is `7215bb35` with round 2's three findings fixed, by shrinking it. Fixes part of #2081.
+Commit: `8165cb9511161e07cf27a2668b6fbf2fb541dadd` on `claude/undecided-forms-2081c`, one commit on `main` at `c914fea7`.
+It is `ba43558e` with round 3's three findings fixed. Fixes part of #2081.
 **It stands on `main` alone and goes first.** 2081b goes on top, then 2084a.
+
+## Round 3
+
+**1. The declined function: fixed, by giving it no type at all.** I reproduced it. Where FCS may
+drop a function for a parameter's pattern, the function is now withheld, as `main` withholds
+one whose declared type variables may not hold: it is not published, and a use of it is not
+typed and has its arguments not walked. You asked for what `main` does to the function first,
+and for this if that needed more. It does: with `: int` on a function that FCS drops,
+`main` gives its later uses `int`, where FCS has `obj`. This change was silent there, and doing
+as `main` does would bring that back.
+
+**It costs nothing on the corpus.** The dump is the same to the line, 80 lost with each file
+alone and 30 by directory. It does cost valid programs: a use of a function with a parameter
+such as `[ (y: int) ]`, which is legal, has nothing published in its arguments.
+
+The other places where this change stops before `main` does, and what `main` recorded after
+them that something later reads:
+
+| Place | What `main` goes on to record | Does something later read it |
+|---|---|---|
+| `unannotated_binding`, a function | its type, its declared variables, that it is withheld | its uses did. Now withheld |
+| `annotated_function_binding` | the same, with its annotated result | the same |
+| the same two | its parameters' types | nothing: only its body names them. `main` publishes an annotated one, and this does not, as before round 3 |
+| `infer_let_in`, a `let` whose pattern FCS may drop it for | its locals | nothing: only its own body names them |
+| the same | that outer variables its body touches may be fixed there | nothing. It is read by decisions and equalities, and once the prefix has ended (it ends here) no decision is taken, and an equality binds only variables it has just made |
+| the same | its own type | what is around it, which is given none and is related to nothing |
+| `apply`, a case whose relation fails | nothing new: `main` stops there too | |
+
+`walk_inside` does not stop: it walks as `main` does and records no answer. A muted local is
+still noted as one, so it stays unpublished.
+
+**Why the sets missed it.** None used a declined function afterwards. Every set now has, after
+each function, a call of it with an overloaded method in an argument, and a function that pairs
+it with its own parameter; and after each `let` of a name on one line, a use of that name and of
+the function's first plain parameter. There is one new set, of 11,088 programs, for this
+shape: type variables declared or not, the parameter's pattern, the annotation and the use.
+
+**2. The second walk: fixed.** `inside` no longer asks. Where a case meets a type known not to be
+its union, its own relation is what says: it fails and the fields are not walked, or it is not
+taken and they are walked muted. With 320 elements and 320 arms of `One 1`, that is 323,786
+lookups, and 329,564 for `one 1`. The scaling test has four more pairs, in which every type is
+known and the prefix goes on to the end, one of them with arms whose type fits.
+
+**3. The count: fixed.** It takes only answers in the generated programs.
+
+The tests have a new grid, `used`, for finding 1. Without the withholding, 34 programs of its
+ordinary part fail.
 
 ## Round 2: the newly known types are gone
 
@@ -42,8 +89,9 @@ are places where `main` passes one. A new one needs a new variant, beside a comm
 the two issues and the places left out on purpose. The compiler checks that a place is named.
 It does not check that the list is right.
 
-**The property, measured.** Over 77 sets, 1,435,163 answers on `main`, there is no answer that this publishes and `main`
-does not. The "nothing on `main`, now right" of round 1, 4 and 2, all came from the types that
+**The property, measured.** The figures here are round 2's, and round 3 showed what those sets
+lacked. The new ones are under "Against `main`". Over 77 sets, 1,435,163 answers on `main`, there
+was no answer that this published and `main` did not. The "nothing on `main`, now right" of round 1, 4 and 2, all came from the types that
 are gone. I also ran the sets with the fresh types switched off at their source: that too has
 none, and loses more. So `Fresh` only keeps answers that `main` has.
 
@@ -157,18 +205,19 @@ one is not typed. The exception is a declared variable, as above.
 
 **Nothing goes to wrong, from right or from nothing, in any set, in rejected programs too.**
 
-| | 35 sets with nested cases | 42 others |
+| | 35 sets with nested cases | 44 others |
 |---|---|---|
-| Answers on `main` | 413,228 | 1,021,935 |
+| Answers on `main` | 1,362,150 | 3,856,001 |
 | Right, now wrong | 0 | 0 |
 | Nothing, now wrong | 0 | 0 |
 | Nothing, now right | 0 | 0 |
-| Wrong, now nothing | 2142 binders, 1647 types, 9718 members, 10970 receivers | 3515 binders, 2964 types, 11484 members, 14078 receivers |
-| Right, now nothing | 7640 binders, 4921 types, 6913 members, 7432 receivers | 13843 binders, 13250 types, 11352 members, 12521 receivers |
+| Wrong, now nothing | 4433 binders, 3853 types, 9274 members, 10361 receivers | 9578 binders, 8436 types, 12542 members, 13791 receivers |
+| Right, now nothing | 18143 binders, 14675 types, 6555 members, 7271 receivers | 45057 binders, 38905 types, 13092 members, 15646 receivers |
 
-The others are the sets without nested cases, the grid of 2084a, and a few programs from the
-reviews. `main` here is `9f8a24ae`; nothing in sema changed between it and `b017ce04`. Overloads are told apart
-on both sides. In the nested sets FCS accepts 2527 of the functions that lose an answer. The
+Every set has the later uses described above. The others are the sets without nested cases, the
+grid of 2084a, a few programs from the reviews, and the new set for round 3. `main` here is
+`9f8a24ae`; nothing in sema changed between it and `c914fea7`. Overloads are told apart
+on both sides. In the nested sets FCS accepts 5418 of the functions that lose an answer. The
 sets were made to hold these forms, so they lose far more than real code does.
 
 ## What the corpus loses
@@ -269,12 +318,13 @@ anywhere inside a conversion's operand, which I didn't try. It is not in this ch
 | Forms by place | 11760 | 3920 |
 | Lambdas by parameters | 3960 | 1044 |
 | Patterns that guard | 840 | 420 |
+| A function used after it is declined | 13656 | 569 |
 | What encloses a form | 4428 | 371 |
 
 The ordinary suite runs a part in which any two settings that meet still do (`covering`, in
 `oracle-harness`), and the `infer-corpus-diff` sweep the whole. Both use the same
 expectations. In two of the grids some settings are kept together as one, because a mutation
-there needs three to meet. The ordinary part takes 21 s
+there needs three to meet. The ordinary part takes 20 s
 on four cores, with my other work paused, under the 30 s you asked for.
 
 `infer_class_lookups` counts how often the unification table is asked, for a source and one
@@ -287,9 +337,9 @@ On the tests of the ordinary suite. The numbers are failures in each test that c
 
 | Mutation | Result |
 |---|---|
-| Every form taken as checked (`main`) | caught by 2 tests, 10 and 2870 |
-| Receivers recorded while muted | caught by 2 tests, 1 and 1516 |
-| Member resolutions recorded while muted | caught by 2 tests, 1 and 1516 |
+| Every form taken as checked (`main`) | caught by 2 tests, 10 and 2784 |
+| Receivers recorded while muted | caught by 2 tests, 1 and 1526 |
+| Member resolutions recorded while muted | caught by 2 tests, 1 and 1526 |
 | Local binders recorded while muted | caught by 1 test, 1 |
 | Nodes recorded while muted | caught by 1 test, 5 |
 | The prefix not ended | caught by 1 test, 10 |
@@ -297,7 +347,7 @@ On the tests of the ordinary suite. The numbers are failures in each test that c
 | Tuples not named | caught by 2 tests, 4 and 152 |
 | An `if` without `else` not named | caught by 1 test, 82 |
 | `while` not named | caught by 1 test, 118 |
-| Cases not named | caught by 2 tests, 3 and 626 |
+| Cases not named | caught by 2 tests, 3 and 540 |
 | Exceptions not named | caught by 1 test, 154 |
 | An exception fits a known type | caught by 1 test, 60 |
 | A constraint on a variable not asked, of a case, an exception or `unit` | caught by 1 test, 12 |
@@ -311,12 +361,12 @@ On the tests of the ordinary suite. The numbers are failures in each test that c
 | A tuple fits any known type | caught by 1 test, 56 |
 | A case fits any union | caught by 1 test, 6 |
 | A case fits only a free type | caught by 1 test, 3 |
-| A failed case against another type walked | caught by 2 tests, 10 and 2870 |
+| A failed case against another type walked | caught by 2 tests, 10 and 2784 |
 | A lambda's parameters not compared with its domain | caught by 1 test, 402 |
 | An annotation fits any type | caught by 1 test, 148 |
 | A structured pattern not compared after the prefix ends | caught by 1 test, 58 |
 | A conversion's operand not marked | caught by 1 test, 60 |
-| A lambda's patterns not asked | caught by 1 test |
+| A lambda's patterns not asked | caught by 1 test, 114 |
 | A `let`'s patterns not asked | caught by 1 test, 128 |
 | A function's patterns not asked | caught by 1 test, 102 |
 | A type test passed | caught by 1 test, 54 |
@@ -332,18 +382,20 @@ On the tests of the ordinary suite. The numbers are failures in each test that c
 | A new type split into unknown elements | caught by 1 test, 20 |
 | The elements of a tuple related at its end not known to be new | caught by 1 test, 1 |
 | An overloaded call's argument not known to be new | caught by 1 test, 11 |
-| A statement's type not known to be new | caught by 1 test, 161 |
+| A statement's type not known to be new | caught by 2 tests, 1 and 161 |
 | A new type split into an unknown result | caught by 1 test, 9 |
 | The body behind a tuple parameter, met with a new type, unknown | caught by 1 test, 1 |
 | An `else` met as if nothing had fixed its type | caught by 2 tests, 6 and 304 |
 | A later clause met as if nothing had fixed its type | caught by 1 test, 40 |
 | An annotated pattern's type passed on (round 2) | caught by 1 test, 2 |
 | The `match`'s type passed on after an untyped clause (round 2) | caught by 1 test, 2 |
+| A function whose parameters may be rejected not withheld (round 3) | caught by 1 test, 34 |
+| A case whose relation is not taken: its fields as if checked (round 3) | caught by 1 test, 5 |
+| The whole expected type asked about for a case (round 3) | caught by 1 test |
 
-All 52 are caught. Three survived at first: the elements of a tuple related at its end, the
-body behind a tuple parameter, and the `match`'s type passed on after an untyped clause. Each
-now has a program of its own in `the_programs_found_apart_from_the_grids_agree`. The first is
-the one I once called uncatchable.
+All 55 are caught. The case whose relation is not taken survived at first, and now has two
+programs in `FOUND`: the expected type is known not to be the case's union, and part of it is
+open. The other 54 ran before those two programs were added.
 
 ## Manifests
 
@@ -352,8 +404,9 @@ gains an answer. They are the losses above, and reasons for ending early.
 
 ## Commands
 
-Those marked (1) ran on `aaab6b79`, which differs from the pushed commit in the programs above
-and nothing else. The others are on the pushed commit.
+Those marked (1) ran on `b65a99f9`, which differs from the pushed commit in those two programs
+and nothing else. The others are on `8b430955`, which has the pushed commit's files and another
+message.
 
 | Command | Result |
 |---|---|
@@ -361,25 +414,23 @@ and nothing else. The others are on the pushed commit.
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | clean |
 | `cargo clippy -p borzoi-sema --lib -- -D warnings` | clean (1) |
 | `cargo doc` with `-D warnings`: `borzoi-sema` with all features and with none, and `borzoi-oracle-harness` | clean (1) |
-| `cargo test -p borzoi-sema --test all -- infer_inside` | 3 passed |
 | `cargo test -p borzoi-sema --lib` | 370 passed (1) |
 | `cargo test -p borzoi-oracle-harness` | passed (1) |
 | `cargo test -p borzoi-sema --test all -- infer_ named_argument resolve_named all_case_groups` | 441 passed (1) |
-| `corpus-sweeps.sh sema`, 7 of its 8 steps, the whole grids among them | passed (1) |
-| `corpus-sweeps.sh infer-extension-damage`, the eighth | passed. A first run, on `aaab6b79`, was killed for lack of memory: I had 2081b's tests running beside it |
-| `cargo test -p borzoi` | 1206 unit and 787 integration tests passed, and the 4 in its other targets |
+| `corpus-sweeps.sh sema`, 8 steps, the whole grids and the damage sweep among them | all passed |
+| `cargo test -p borzoi` | 1222 unit and 787 integration tests passed, and the 4 in its other targets |
 | `corpus-sweeps.sh lsp` | all 5 steps passed |
 
 ## Not checked
 
 - The groups of `--test all` not named above.
-- The newest `main`. Five commits landed during these checks, none in sema, one in the parser
-  (`3f5371a5`). This merges with them without a conflict.
+- The newest `main`. One commit landed during these checks, in the parser (`edcfcac1`). This
+  merges with it without a conflict.
 - `project-corpus-gate.sh`. I ran no `codex` review, as the brief asks.
 
 ## Still wrong, on `main` too
 
-- **A function applied to too many arguments**, which I found after pushing this. With
+- **A function applied to too many arguments** (#2248). With
   `take (x: int * int) = 1`:
 
       let f (c: bool) = take (if c then ("s", 1, "s") else (A ("s".Length), 1, "s")) 1
