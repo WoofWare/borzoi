@@ -71,6 +71,13 @@ it is `Given` to an `ImplFile`, which asks for an input as if it were there, and
 tree: a reader of any type or name in any tree has every place F# writes one to answer for,
 so a generator reads those that it copies itself.
 
+`remove-options/` (`borzoi-remove-options`) is the first generator, and does what
+WoofWare.Myriad's `RemoveOptions` plugin does. **It gives the plugin's file or none.** Its
+crate documentation lists what it refuses, by the type's name and the reason: what the
+syntax alone shows that the plugin gives no good file for, and what `borzoi-print` has no
+tree of. What a name in the file is, it cannot see, and F# reports one that needs an `open`,
+as it does of the plugin's. Another generator for a plugin is another crate beside it.
+
 ## Changing the format
 
 A new kind of request needs a line in the grammar, a variant in `src/lib.rs`, its two
@@ -88,8 +95,12 @@ does what its parameters say, and `module.rs` builds it as a module and holds th
 native one, call by call. The devshell's toolchain has the target. `author.rs` is what a
 function written with `author/` does as a generator.
 
+`remove_options.rs` holds that generator to the file that the plugin wrote for
+WoofWare.Myriad's own test, at the pinned commit; to a reference that writes the plugin's
+text for drawn files; and to F#'s checker, which takes what is generated beside its source.
+
 ```sh
 nix develop -c cargo test -p borzoi-cst --test all generator::
 nix develop -c cargo clippy -p borzoi-generator -- -D warnings  # as a generator builds it
-nix develop -c cargo clippy -p borzoi-generator-fixture --target wasm32-unknown-unknown -- -D warnings
+nix develop -c cargo clippy -p borzoi-generator-fixture -p borzoi-remove-options --target wasm32-unknown-unknown -- -D warnings
 ```

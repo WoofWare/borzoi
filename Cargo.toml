@@ -7,6 +7,7 @@ members = [
     "crates/generator",
     "crates/generator/author",
     "crates/generator/fixture",
+    "crates/generator/remove-options",
     "crates/lsp",
     "crates/msbuild",
     "crates/nuget",
@@ -41,6 +42,7 @@ borzoi-nuget = { path = "crates/nuget" }
 borzoi-oracle-harness = { path = "crates/oracle-harness" }
 borzoi-print = { path = "crates/print" }
 borzoi-print-wire = { path = "crates/print-wire" }
+borzoi-remove-options = { path = "crates/generator/remove-options" }
 borzoi-sema = { path = "crates/sema" }
 borzoi-spawn = { path = "crates/spawn" }
 borzoi-stats = { path = "tools/stats" }

@@ -31,7 +31,7 @@
 
 mod binds_once;
 mod check;
-mod check_level;
+pub mod check_level;
 mod check_refusal;
 mod compiled_name;
 mod compiled_name_wildcard;
@@ -46,7 +46,7 @@ mod generate;
 mod head;
 mod index;
 mod interfaces;
-mod lower;
+pub mod lower;
 mod members;
 mod names;
 mod objects;
