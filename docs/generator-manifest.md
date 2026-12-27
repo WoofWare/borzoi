@@ -91,8 +91,7 @@ fails naming each output that is missing or differs.
 - **An output is UTF-8** with no byte-order mark, and its lines end in a line feed. A
   repository that commits outputs, and has Git change the ends of lines, says `eol=lf` of
   `directory` in `.gitattributes`.
-- An input that leads into `directory` by a link, or by leaving the project and coming back,
-  is refused.
+- An input or a generator that leads into `directory` is refused, however its path is spelt.
 
 It ends with 0 if all is done, 1 if anything is an error, and 2 if it is not told what to do.
 What it writes is said on standard output, and errors on standard error.

@@ -50,6 +50,8 @@ pub enum Error {
     /// This part of the way to an output is there, and is no directory: a file, or a link,
     /// which may lead out of the project.
     NoDirectory(PathBuf),
+    /// This is a directory, and is to be an output.
+    IsDirectory(PathBuf),
     /// This file is in the directory of the outputs, and is none.
     Unexpected(PathBuf),
     /// This file could not be written. Those before it, in order, were.
@@ -72,6 +74,11 @@ impl fmt::Display for Error {
             Error::NoDirectory(path) => write!(
                 f,
                 "{} is on the way to a generated file, and is no directory",
+                path.display()
+            ),
+            Error::IsDirectory(path) => write!(
+                f,
+                "{} is a directory, and a file of its name is generated",
                 path.display()
             ),
             Error::Unexpected(path) => write!(
@@ -140,6 +147,15 @@ impl Outdated {
             all.map(Error::Failure).collect::<Vec<_>>()
         })?;
 
+        // A directory of an output's name: no file can take its place.
+        let taken = made.keys().map(|file| directory.join(file.as_str()));
+        let taken: Vec<_> = taken
+            .filter(|path| path.is_dir())
+            .map(Error::IsDirectory)
+            .collect();
+        if !taken.is_empty() {
+            return Err(taken);
+        }
         let expected: BTreeSet<&str> = made.keys().map(OutputPath::as_str).collect();
         let unexpected = present
             .iter()

@@ -221,6 +221,20 @@ fn a_link_leads_no_output_away() {
     );
 }
 
+/// A directory where an output is to be is an error before anything is written, though
+/// nothing is in it.
+#[test]
+fn a_directory_where_an_output_is_to_be_is_an_error() {
+    let outputs = [output("A.fs", &[]), output("B.fs", &[])].concat();
+    let on_disk = OnDisk::new(&format!("version = 1\ndirectory = \"Gen\"\n{outputs}"));
+    fs::create_dir_all(on_disk.path("Gen/B.fs")).unwrap();
+    for check in [true, false] {
+        let errors = on_disk.refused(check);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("Gen/B.fs is a directory"), "{errors:?}");
+    }
+}
+
 /// A refusal, of any output, leaves every file as it was, and says all that is wrong.
 #[test]
 fn a_refusal_writes_nothing() {
