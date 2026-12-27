@@ -2,16 +2,51 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its last review.** Branch `claude/swallowed-closer-2124g`, one commit, `3b106b5cb`, on the test branch's reviewed head
-`1f35a1a77` (#2268), which lands first. No file is accepted, rejected or given another tree than on
-`main`.
+**Ready for its third review.** Branch `claude/swallowed-closer-2124g`, one commit, `432c01831`, on the test branch's reviewed head
+`1f35a1a77` (#2268), which lands first. No file is accepted, rejected or given another tree than on `main`.
 
-**Since its first review:** the row in `boundaries.tsv` for `lexfilter_diff/swallowed_tokens.rs`. Nothing else in its diff has
-changed, but for the spelling of the modules in the two `random_edits_recovery` lines that go. They are the same two, 2428 and 8968.
+## Since its second review
 
-**No line of `operator_field_grid` goes.** I merged #2260 (`eed03b61f`) into this branch in a scratch worktree and
-regenerated that grid and the four others about fields, glued lists and stray closers: nothing moves. So this branch needs nothing from #2260, and the two can
-land in either order.
+**1. Several stray closers: fixed.** The parser now asks whether the token that ends the `let` is itself a hidden closer
+(`swallowed_closer_starts_at`). It asked about the first closer that was still waiting. The change to `expr_atom.rs` is
+smaller for it: one line in the condition, and nothing else in that function differs from `main`.
+`recover_a_let_that_a_stray_closer_ended_is_a_declaration` now has 1,280 sources: none, one or two closers on the `let`'s own line, then one,
+two or three on one line or on several, then five things that may follow.
+
+**2. Mismatched closers: one class, recorded.** A new grid, `recover_mismatched_closer_grid`, puts nine kinds of opener before eight kinds of
+closer, empty and not, with five things after them. Against `main`, **86 lost `let`s come back and 58 expressions become `let`s**, all in one
+form:
+
+```fsharp
+let x = (] let y =
+    a
+let z = 3
+```
+
+F# reads `x` and `y` as one expression here. We have two declarations. With `y`'s body on its own line F# has two as well, and there `main`
+has one expression: those are the 86. The tokens are F#'s in both, and no condition that I can see tells the two apart. The 58 are in
+`mismatched_closer_grid.accepted.txt`.
+
+**What to file:** "In broken code, after an empty bracket that a closer of another kind follows, a `let` with its body on the next line: F# has one
+expression, we have two declarations." The accepted file cites #2124 until it has a number.
+
+**The aimed search,** 13 minutes. Three edits in four put in a closer that closes nothing or the wrong thing, or an empty pair that
+doesn't match:
+
+| input | sources | differ | worse | better |
+|---|---|---|---|---|
+| edited files | 4,000,000 | 35,749 | 400 | 4,499 |
+| composed programs, some of them edited | 900,000 | 1,800 | 25 | 211 |
+
+I shrank a sample of the 425. Of 67 results:
+
+- **45 are #1493,** which more files now reach: after a `let` on a closer's line, the next declaration has no separator before
+  it, and our declaration loop refuses it. The smallest is `module A =⏎ }let x=⏎    let`. The change to module declarations is for
+  this.
+- **14 are the class above.**
+- 8 are neither, and I didn't trace them. The smallest is `let a=end let=⏎*`.
+
+33 of the 425 are #2263.
 
 ## What it does
 
@@ -27,8 +62,7 @@ T() =
 We put no separator before the `T`, and F# does.
 
 **It also changes the parser, in one condition.** With the stream right, the search found the declaration loop taking
-what follows a stray closer for the body of the `let` before it (`let w =⏎)let y = 2`). The `let` ended before that
-closer, so it no longer does. Without that condition the edits had 53 worse and 45 better in two million.
+what follows a stray closer for the body of the `let` before it (`let w =⏎)let y = 2`). The closer ended that `let`, so it no longer does. Without that condition the edits had 53 worse and 45 better in two million.
 
 **What it's for.** Mostly groundwork, for deciding broken files with F#'s own parser tables, which read these tokens. It
 also comes before 2124e, which without it breaks two valid attribute lists that `main` reads. By itself it keeps a few
@@ -46,7 +80,8 @@ let y = 1
 
 75 minutes, with both kinds of input, against `main`. It compares verdicts, trees, the declarations kept, and also what is inside
 them, by kind and place. Edits start from 60,000 real sources that F# accepts; the composed programs are nested
-declarations, members and expressions, a good third of them valid. It ran on `main` at `62ba4c1f5`, before #2247.
+declarations, members and expressions, a good third of them valid. It ran on `main` at `62ba4c1f5`, before #2247 and
+before the condition was put right.
 
 | input | sources | differ | worse | better |
 |---|---|---|---|---|
@@ -54,12 +89,12 @@ declarations, members and expressions, a good third of them valid. It ran on `ma
 | composed programs | 4,200,000 | 221 | 4 | 72 |
 
 **The 191 worse ones are all files that F# rejects.** Nearly all have a closer that closes nothing, or an unfinished
-`type`, and then a second break. By class, for the issues that the new rule asks for:
+`type`, and then a second break. By class:
 
 | class | how many | smallest example | on `main` |
 |---|---|---|---|
-| a `namespace` after the broken line | 75 | `[⏎)⏎namespace` loses the `[` | `x⏎)⏎namespace P` throws away the `x` |
-| a declaration after a stray closer in a block, or what is inside one | 114 | `type T() =⏎    x.⏎    }⏎    let x = 1` loses the last `let` | `type T() =⏎    x⏎    let x = 1` loses it: an expression ends the type's body |
+| #2263: a `namespace` after the broken line | 75 | `[⏎)⏎namespace` loses the `[` | `x⏎)⏎namespace P` throws away the `x` |
+| #2264: a declaration after a stray closer in a block, or what is inside one | 114 | `type T() =⏎    x.⏎    }⏎    let x = 1` loses the last `let` | `type T() =⏎    x⏎    let x = 1` loses it: an expression ends the type's body |
 | the panic of #2231 | 2 | a line with only a backtick | the same panic |
 
 In 55 of all 191, `main` loses the very same declaration once the lines above it are gone. In the second class I looked at the
@@ -81,6 +116,9 @@ broken files: no verdict, tree or declaration is worse. In the filter's stream, 
 
 - **Two leave `random_edits_recovery`** (2428 and 8968), each a `let` that had become an expression.
 
+- **`operator_field_grid`, from #2260:** nothing moves in it. I tried that with the condition as it was before the second
+  review, in a scratch merge.
+
 None of the three new sets has anything worse than `main`, with a loss in valid code counted too.
 
 ## Tests
@@ -89,20 +127,14 @@ None of the three new sets has anything worse than `main`, with a loss in valid 
 
 ## Checks
 
-The parser code is the same in all of these. What came between is the test branch's last rounds, and changes of `main` that
-don't touch the parser.
+All on this commit's code:
 
-On the final commit:
+- `cargo fmt --check`; clippy over the workspace, and for `borzoi-cst`'s library alone; the docs of `borzoi-cst`
+- `borzoi-cst`: 1,369 unit tests and all 4,246 integration tests
+- the sweeps `recovery` (with the three new sets), `parser-corpus`, `parser-corpus-diff`, `decl-sequence-streams` and `layout-perturbation`
+- `borzoi-oracle-harness` (290 tests)
 
-- `cargo fmt --check`, and clippy over `borzoi-cst` with all targets and features
-- the three new sets, and `borzoi-oracle-harness` (290 tests), which checks the new row
-
-On `main` at `edcfcac12`:
-
-- clippy over the workspace, and for `borzoi-cst`'s library alone; the docs of `borzoi-cst`
-- `borzoi-cst`: 1,369 unit tests, and 4,241 integration tests. `record_field_grid` failed at first, with the 680 lines
-  above, and passes with the manifest regenerated, as do the other grids and the streams (306 tests, run again)
-- the sweeps `parser-corpus`, `parser-corpus-diff`, `decl-sequence-streams` and `layout-perturbation`
+Without the parser's condition, `recover_a_let_that_a_stray_closer_ended_is_a_declaration` fails.
 
 On `main` at `73edd2cdc`, on 26 December:
 
