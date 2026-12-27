@@ -1,5 +1,65 @@
-Traceback (most recent call last):
-  File "/tmp/claude-0/s/074621333930/scratchpad/facts/analyse.py", line 7, in <module>
-    for line in open('corpus.tsv'):
-                ~~~~^^^^^^^^^^^^^^
-FileNotFoundError: [Errno 2] No such file or directory: 'corpus.tsv'
+records 47844
+
+Q1a sig-file declarations: linked / not linked, by F# symbol class
+  Entity                       linked=   60 no link=    0  e.g. []
+  Field                        linked=   12 no link=    0  e.g. []
+  GenericParameter             linked=    0 no link=  260  e.g. ['G-Research/TypeEquality/TypeEquality/Teq.fsi:91-93 a', 'G-Research/TypeEquality/TypeEquality/Teq.fsi:95-97 b', 'G-Research/TypeEquality/TypeEquality/Teq.fsi:681-683 a']
+  Mfv                          linked=  178 no link=    0  e.g. []
+  Mfv+abstract                 linked=   58 no link=    0  e.g. []
+  Mfv+get+abstract             linked=    8 no link=    0  e.g. []
+  Parameter                    linked=    0 no link=  100  e.g. ['Smaug123/WoofWare.Incremental/WoofWare.Incremental/StepFunction.fsi:752-754 at', 'Smaug123/WoofWare.Incremental/WoofWare.Incremental/StepFunction.fsi:1287-1291 init', 'Smaug123/WoofWare.Incremental/WoofWare.Incremental/StepFunction.fsi:1300-1305 steps']
+  UnionCase                    linked=   54 no link=    0  e.g. []
+  ctor                         linked=    1 no link=    0  e.g. []
+
+Q1b pairs: F# 425 ours 337 both 337
+ ours, not F#: 0 Counter()
+ F#, not ours: 88 [('Mfv', 54), ('Entity', 33), ('ctor', 1)]
+    G-Research/TypeEquality/TypeEquality/Teq.fsi:10-22 -> G-Research/TypeEquality/TypeEquality/Teq.fs:10-22 {'Entity'}
+    G-Research/TypeEquality/TypeEquality/Teq.fsi:363-366 -> G-Research/TypeEquality/TypeEquality/Teq.fs:404-407 {'Entity'}
+    G-Research/TypeEquality/TypeEquality/Teq.fsi:2688-2692 -> G-Research/TypeEquality/TypeEquality/Teq.fs:3042-3046 {'Entity'}
+    Smaug123/WoofWare.Incremental/WoofWare.Incremental/AdjustHeightsHeap.fsi:150-167 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/AdjustHeightsHeap.fs:1474-1491 {'Entity'}
+    Smaug123/WoofWare.Incremental/WoofWare.Incremental/AdjustHeightsHeap.fsi:187-203 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/AdjustHeightsHeap.fs:2532-2548 {'Mfv'}
+    Smaug123/WoofWare.Incremental/WoofWare.Incremental/AdjustHeightsHeap.fsi:3094-3099 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/AdjustHeightsHeap.fs:6064-6069 {'Mfv'}
+    Smaug123/WoofWare.Incremental/WoofWare.Incremental/AdjustHeightsHeap.fsi:3113-3119 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/AdjustHeightsHeap.fs:6090-6096 {'Mfv'}
+    Smaug123/WoofWare.Incremental/WoofWare.Incremental/ArrayFold.fsi:245-254 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/ArrayFold.fs:75-84 {'Entity'}
+    Smaug123/WoofWare.Incremental/WoofWare.Incremental/Bind.fsi:1352-1356 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/Bind.fs:141-145 {'Entity'}
+    Smaug123/WoofWare.Incremental/WoofWare.Incremental/Bind.fsi:1516-1517 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/Bind.fs:423-424 {'Mfv'}
+    Smaug123/WoofWare.Incremental/WoofWare.Incremental/Cutoff.fsi:643-649 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/Cutoff.fs:465-471 {'Entity'}
+    Smaug123/WoofWare.Incremental/WoofWare.Incremental/Cutoff.fsi:1851-1854 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/Cutoff.fs:796-799 {'Mfv'}
+
+Q2 graded 8198 stay 8188
+ graded by outcome Counter({'Agrees': 6337, 'Refused': 1524, 'Differs': 337})
+ stay by outcome Counter({'Agrees': 6329, 'Refused': 1524, 'Differs': 335})
+ places 2507 -> 2478  sig places 507 -> 505
+ graded by class Counter({'value': 5822, 'type parameter': 1085, 'field': 538, 'union case': 505, 'type': 248})
+ stay by class Counter({'value': 5822, 'type parameter': 1085, 'field': 538, 'union case': 503, 'type': 240})
+ dropped, by kinds at the site: [('ctor+type', 8), ('member+unioncase', 2)]
+
+LinkedTrieBuilder: constructor ungraded:its kind, constructor ['Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/LinkedTrie.fs:2370-2387'] [('type', False, 'Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/LinkedTrie.fs:2370-2387'), ('member', True, 'Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/LinkedTrie.fs:2370-2387'), ('member', True, 'Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/PackedTrieBuilder.fs:243-260')]
+
+LinkedTrieBuilder: type Agrees ['Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/LinkedTrie.fs:2370-2387'] [('type', False, 'Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/LinkedTrie.fs:2370-2387'), ('member', True, 'Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/LinkedTrie.fs:2370-2387'), ('member', True, 'Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/PackedTrieBuilder.fs:243-260')]
+
+--- F#-only pairs, by what our groups say of each side
+54 other kind:ungraded:its kind, other kind  ||  value:Agrees ['Smaug123/WoofWare.Incremental/WoofWare.Incremental/Cutoff.fsi:1851-1854 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/Cutoff.fs:796-799', 'Smaug123/WoofWare.Incremental/WoofWare.Incremental/UnorderedArrayFold.fsi:563-571 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/UnorderedArrayFold.fs:770-778']
+32 module:ungraded:its kind, module  ||  module:ungraded:its kind, module ['Smaug123/WoofWare.Incremental/WoofWare.Incremental/InternalObserver.fsi:677-698 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/InternalObserver.fs:3655-3676', 'Smaug123/WoofWare.Incremental/WoofWare.Incremental/NodeToDot.fsi:66-75 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/NodeToDot.fs:114-123']
+1 namespace:ungraded:its kind, namespace  ||  no group ['G-Research/TypeEquality/TypeEquality/Teq.fsi:10-22 -> G-Research/TypeEquality/TypeEquality/Teq.fs:10-22']
+1 constructor:ungraded:its kind, constructor  ||  constructor:ungraded:its kind, constructor/type:Differs ['Smaug123/WoofWare.Incremental/WoofWare.Incremental/IncrementalBuilder.fsi:474-477 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/IncrementalBuilder.fs:48-66']
+
+--- union-case testers (IsX) and what they point at
+  Smaug123/WoofWare.Incremental/WoofWare.Incremental/State.fs:51233-51268 IsDisallowed -> [('value', 'ungraded:made by F# with no declaration (value)'), ('union case', 'Agrees')]
+  Smaug123/WoofWare.Incremental/WoofWare.Incremental/State.fs:76364-76384 IsTop -> [('value', 'ungraded:made by F# with no declaration (value)'), ('union case', 'Agrees')]
+
+--- parameters F# links, renamed or not
+ same name 54 renamed 0 []
+
+--- graded symbols the stricter rule drops
+  type Agrees Smaug123/WoofWare.Expect/WoofWare.Expect/Builder.fs:1162-1175 pe ExpectBuil ['ctor', 'type'] places 0
+  type Differs Smaug123/WoofWare.Incremental/WoofWare.Incremental/Type.fs:118-122 Type ['ctor', 'type'] places 27
+  type Agrees Smaug123/WoofWare.Incremental/WoofWare.Incremental/Gc.fs:83-98 FinalizerAction ['ctor', 'type'] places 0
+  union case Agrees Smaug123/WoofWare.Incremental/WoofWare.Incremental/Types.fs:4529-4539 Disallowed ['member', 'unioncase'] places 0
+  union case Agrees Smaug123/WoofWare.Incremental/WoofWare.Incremental/Types.fs:15521-15524 Top ['member', 'unioncase'] places 0
+  type Agrees Smaug123/WoofWare.Incremental/WoofWare.Incremental/Incremental.fs:7588-7603 IncrementalImpl ['ctor', 'type'] places 0
+  type Differs Smaug123/WoofWare.Incremental/WoofWare.Incremental/IncrementalBuilder.fs:48-66 IncrementalBuilder ['ctor', 'type'] places 2
+  type Agrees Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/LinkedTrie.fs:2370-2387 LinkedTrieBuilder ['ctor', 'type'] places 0
+  type Agrees Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/PackedTrieBuilder.fs:198-215 PackedTrieBuilder ['ctor', 'type'] places 0
+  type Agrees Smaug123/WoofWare.WeakHashTable/WoofWare.WeakHashTable/WeakHashTable.fs:5847-5861 CleanupTracker ['ctor', 'type'] places 0

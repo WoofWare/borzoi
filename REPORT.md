@@ -108,7 +108,7 @@ The 10 it drops:
 
 ## What I did not check
 
-- **Ranges in the analysis are bytes.** I sliced names from the files as bytes; one mis-sliced name, an early slip, is fixed in `analyse.out`.
+- **Ranges in the analysis are bytes.** The script slices names from the files as bytes.
 - **The 46 signature parameters with no implementation-side link** are not broken down.
 - **Records from the perturbed copies** (temporary files) are left out by path.
 - **No renamed parameter in the corpus,** so the probe is the only evidence that F# links renamed parameters.
