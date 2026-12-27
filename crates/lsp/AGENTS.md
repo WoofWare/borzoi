@@ -5,10 +5,13 @@ Paths that start `docs/`, `tools/`, `crates/` or `nix/` are from the repository 
 The package id is `borzoi`, *not* `borzoi-lsp`: use `cargo test -p borzoi`.
 
 The LSP server (binary + library):
-diagnostics, project-assets resolution, the C# sidecar (run only for a host
-that sets the `enableCSharpProjectReferences` initialization option, as
-on-demand restore needs `enableOnDemandRestore`: both execute the workspace's
-MSBuild targets). One native call needs no opt-in: `sdk_host` asks the
+diagnostics, project-assets resolution, and the C# sidecar, which the server
+runs for no host yet: the `enableCSharpProjectReferences` initialization option
+is ignored, and every C# reference is unread, until the sidecar reads the
+builds MSBuild chooses (#2279); only tests and library embeddings switch it on
+(`SemanticState::set_csharp_project_references_enabled`). On-demand restore
+runs only for a host that sets `enableOnDemandRestore`, as it executes the
+workspace's MSBuild targets. One native call needs no opt-in: `sdk_host` asks the
 install root SDK discovery found which SDK its own `libhostfxr` resolves,
 loading that library in a helper child (or in a resident one,
 `__hostfxr-serve`, which `sdk_host::ResidentHostfxr` keeps one of, asking a

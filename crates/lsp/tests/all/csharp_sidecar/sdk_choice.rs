@@ -53,8 +53,8 @@
 //! ran from, which is not where MSBuild was loaded from inside them. A
 //! `PATH` `dotnet` that is not `R`'s starts no process under the sidecar
 //! (row 3); a launcher linked to another install starts every process from
-//! that install (row 4). This is behind the `enableCSharpProjectReferences`
-//! opt-in, and nothing here changes it (#1853).
+//! that install (row 4). This is behind the switch for C# references, which
+//! the server offers no host yet (#2279), and nothing here changes it (#1853).
 
 use std::collections::BTreeSet;
 
