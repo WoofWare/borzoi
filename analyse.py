@@ -1,4 +1,7 @@
 import collections, sys
+def text(path):
+    b=open(path,'rb').read()
+    return b[3:] if b.startswith(b'\xef\xbb\xbf') else b
 ROOT='/tmp/claude-0/s/074621333930/scratchpad/corpus/project-corpus/'
 def site(s):
     if s=='-' or s.startswith('outside:'): return None
@@ -78,7 +81,7 @@ for g in gone:
 print(' dropped, by kinds at the site:',why.most_common(15))
 # 2225
 for g in groups:
-    if any(s[0].endswith('LinkedTrie.fs') and 'LinkedTrieBuilder' in open(s[0],'rb').read()[s[1]:s[2]].decode() for s in g['sites']): print('\nLinkedTrieBuilder:',g['cls'],g['status'],[short(s) for s in g['sites']], [ (r['kind'],r['ctor'],short(r['at'])) for s in g['sites'] for r in by_decl.get(s,[])][:8])
+    if any(s[0].endswith('LinkedTrie.fs') and 'LinkedTrieBuilder' in text(s[0])[s[1]:s[2]].decode() for s in g['sites']): print('\nLinkedTrieBuilder:',g['cls'],g['status'],[short(s) for s in g['sites']], [ (r['kind'],r['ctor'],short(r['at'])) for s in g['sites'] for r in by_decl.get(s,[])][:8])
 print('\n--- F#-only pairs, by what our groups say of each side')
 site_group={}
 for g in groups:
@@ -101,7 +104,7 @@ print('\n--- parameters F# links, renamed or not')
 ren=0; same=0; rex=[]
 for r in recs:
     if r['cls']=='Mfv' and r['at']==r['decl'] and not fsi(r['at']) and r['sig'] and fsi(r['sig']) and r['sig']!=r['at']:
-        sname=open(r['sig'][0],'rb').read()[r['sig'][1]:r['sig'][2]].decode()
+        sname=text(r['sig'][0])[r['sig'][1]:r['sig'][2]].decode()
         if any(g['cls']=='other kind' for g in site_group.get(r['sig'],[])):
             if sname==r['name']: same+=1
             else: ren+=1; rex.append(f"{short(r['sig'])} {sname} -> {short(r['at'])} {r['name']}")
@@ -109,4 +112,4 @@ print(' same name',same,'renamed',ren, rex[:5])
 print('\n--- graded symbols the stricter rule drops')
 for g in gone:
     s=g['sites'][0]
-    print(' ',g['cls'],g['status'],short(s),open(s[0],'rb').read()[s[1]:s[2]].decode(), sorted({('ctor' if r['ctor'] else r['kind']) for x in g['sites'] for r in by_decl.get(x,[])}), 'places',g['places'])
+    print(' ',g['cls'],g['status'],short(s),text(s[0])[s[1]:s[2]].decode(), sorted({('ctor' if r['ctor'] else r['kind']) for x in g['sites'] for r in by_decl.get(x,[])}), 'places',g['places'])

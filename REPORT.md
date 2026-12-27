@@ -108,7 +108,7 @@ The 10 it drops:
 
 ## What I did not check
 
-- **Ranges in the analysis are bytes.** The script slices names from the files as bytes.
+- **Ranges in the analysis are bytes** into each file without its byte-order mark, as corpus-diff reads it. The script slices names that way.
 - **The 46 signature parameters with no implementation-side link** are not broken down.
 - **Records from the perturbed copies** (temporary files) are left out by path.
 - **No renamed parameter in the corpus,** so the probe is the only evidence that F# links renamed parameters.

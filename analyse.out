@@ -40,10 +40,10 @@ LinkedTrieBuilder: constructor ungraded:its kind, constructor ['Smaug123/WoofWar
 LinkedTrieBuilder: type Agrees ['Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/LinkedTrie.fs:2370-2387'] [('type', False, 'Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/LinkedTrie.fs:2370-2387'), ('member', True, 'Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/LinkedTrie.fs:2370-2387'), ('member', True, 'Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/PackedTrieBuilder.fs:243-260')]
 
 --- F#-only pairs, by what our groups say of each side
-54 other kind:ungraded:its kind, other kind  ||  value:Agrees ['Smaug123/WoofWare.Incremental/WoofWare.Incremental/Cutoff.fsi:1851-1854 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/Cutoff.fs:796-799', 'Smaug123/WoofWare.Incremental/WoofWare.Incremental/UnorderedArrayFold.fsi:563-571 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/UnorderedArrayFold.fs:770-778']
-32 module:ungraded:its kind, module  ||  module:ungraded:its kind, module ['Smaug123/WoofWare.Incremental/WoofWare.Incremental/InternalObserver.fsi:677-698 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/InternalObserver.fs:3655-3676', 'Smaug123/WoofWare.Incremental/WoofWare.Incremental/NodeToDot.fsi:66-75 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/NodeToDot.fs:114-123']
-1 namespace:ungraded:its kind, namespace  ||  no group ['G-Research/TypeEquality/TypeEquality/Teq.fsi:10-22 -> G-Research/TypeEquality/TypeEquality/Teq.fs:10-22']
+54 other kind:ungraded:its kind, other kind  ||  value:Agrees ['Smaug123/WoofWare.Incremental/WoofWare.Incremental/UnorderedArrayFold.fsi:521-545 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/UnorderedArrayFold.fs:729-753', 'Smaug123/WoofWare.Incremental/WoofWare.Incremental/Kind.fsi:1032-1033 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/Kind.fs:7442-7443']
+32 module:ungraded:its kind, module  ||  module:ungraded:its kind, module ['Smaug123/WoofWare.Incremental/WoofWare.Incremental/InternalObserver.fsi:677-698 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/InternalObserver.fs:3655-3676', 'Smaug123/WoofWare.Incremental/WoofWare.Incremental/Cutoff.fsi:643-649 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/Cutoff.fs:465-471']
 1 constructor:ungraded:its kind, constructor  ||  constructor:ungraded:its kind, constructor/type:Differs ['Smaug123/WoofWare.Incremental/WoofWare.Incremental/IncrementalBuilder.fsi:474-477 -> Smaug123/WoofWare.Incremental/WoofWare.Incremental/IncrementalBuilder.fs:48-66']
+1 namespace:ungraded:its kind, namespace  ||  no group ['G-Research/TypeEquality/TypeEquality/Teq.fsi:10-22 -> G-Research/TypeEquality/TypeEquality/Teq.fs:10-22']
 
 --- union-case testers (IsX) and what they point at
   Smaug123/WoofWare.Incremental/WoofWare.Incremental/State.fs:51233-51268 IsDisallowed -> [('value', 'ungraded:made by F# with no declaration (value)'), ('union case', 'Agrees')]
@@ -53,7 +53,7 @@ LinkedTrieBuilder: type Agrees ['Smaug123/WoofWare.LiangHyphenation/WoofWare.Lia
  same name 54 renamed 0 []
 
 --- graded symbols the stricter rule drops
-  type Agrees Smaug123/WoofWare.Expect/WoofWare.Expect/Builder.fs:1162-1175 pe ExpectBuil ['ctor', 'type'] places 0
+  type Agrees Smaug123/WoofWare.Expect/WoofWare.Expect/Builder.fs:1162-1175 ExpectBuilder ['ctor', 'type'] places 0
   type Differs Smaug123/WoofWare.Incremental/WoofWare.Incremental/Type.fs:118-122 Type ['ctor', 'type'] places 27
   type Agrees Smaug123/WoofWare.Incremental/WoofWare.Incremental/Gc.fs:83-98 FinalizerAction ['ctor', 'type'] places 0
   union case Agrees Smaug123/WoofWare.Incremental/WoofWare.Incremental/Types.fs:4529-4539 Disallowed ['member', 'unioncase'] places 0
