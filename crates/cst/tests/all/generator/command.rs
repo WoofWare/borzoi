@@ -3,7 +3,9 @@
 //! are there or not, right or wrong, before it is run.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -168,46 +170,52 @@ fn one_output() -> String {
     )
 }
 
-/// A file in the directory that is no output is an error, and stays; and nothing is written
-/// beside it. One whose name starts with `.` is not looked at.
+/// What is in the directory and is no output is an error, and stays, and nothing is written
+/// beside it. A check says what else is wrong as well. What has a name that starts with `.` is
+/// not looked at, whatever the rest of the name is.
 #[test]
-fn a_file_that_is_no_output_is_an_error() {
+fn what_is_no_output_is_an_error() {
     let on_disk = OnDisk::new(&one_output());
     on_disk.put("Gen/.gitattributes", b"* eol=lf\n");
     on_disk.put("Gen/.hidden/B.fs", b"");
+    let not_utf8 = on_disk.path("Gen").join(OsStr::from_bytes(b".\xff"));
+    // Not every system makes a file of such a name.
+    let _ = fs::write(not_utf8, "");
     assert_eq!(on_disk.run(false).said, "wrote Gen/A.fs\n");
-    on_disk.put("Gen/Old.fs", b"module Old\n");
+    // An output that was renamed: its old file is there, and the new is not.
+    fs::rename(on_disk.path("Gen/A.fs"), on_disk.path("Gen/Old.fs")).unwrap();
     on_disk.put("Gen/sub/a.txt", b"");
     symlink(on_disk.path("one.fs"), on_disk.path("Gen/Link.fs")).unwrap();
-    for check in [true, false] {
-        let errors = on_disk.refused(check).join("\n");
-        // A link is told alone, before the directory is all read.
-        assert!(
-            errors.contains("Gen/Link.fs is in the directory"),
-            "{errors}"
-        );
-    }
-    fs::remove_file(on_disk.path("Gen/Link.fs")).unwrap();
-    fs::remove_file(on_disk.path("Gen/A.fs")).unwrap();
-    for check in [true, false] {
-        let errors = on_disk.refused(check);
-        assert_eq!(errors.len(), 2, "{errors:?}");
-        // The directory is told, and not what is in it.
-        for (error, path) in errors.iter().zip(["Gen/Old.fs", "Gen/sub"]) {
-            let start = format!("{} is in the", on_disk.path(path).display());
+    // The directory is told, and not what is in it.
+    let paths = ["Gen/Link.fs", "Gen/Old.fs", "Gen/sub"];
+    let is_told = |errors: &[String]| {
+        for (error, path) in errors.iter().zip(paths) {
+            let start = format!("{} is in the directory", on_disk.path(path).display());
             assert!(error.starts_with(&start), "{errors:?}");
         }
-    }
+    };
+    let errors = on_disk.refused(false);
+    assert_eq!(errors.len(), 3, "{errors:?}");
+    is_told(&errors);
+    let errors = on_disk.refused(true);
+    assert_eq!(errors.len(), 4, "{errors:?}");
+    is_told(&errors);
+    assert_eq!(errors[3], "Gen/A.fs is not generated yet");
 }
 
-/// An output that is a link is not written through it, nor is a directory that is one.
+/// A link is not written through: not one in an output's place, nor one in its directory's.
 #[test]
 fn a_link_leads_no_output_away() {
     let on_disk = OnDisk::new(&one_output());
     on_disk.put("../elsewhere/A.fs", b"");
     fs::create_dir(on_disk.path("Gen")).unwrap();
     symlink(on_disk.path("../elsewhere/A.fs"), on_disk.path("Gen/A.fs")).unwrap();
-    on_disk.refused(false);
+    let errors = on_disk.refused(false);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("Gen/A.fs is to be a generated file"),
+        "{errors:?}"
+    );
 
     fs::remove_dir_all(on_disk.path("Gen")).unwrap();
     symlink(on_disk.path("../elsewhere"), on_disk.path("Gen")).unwrap();
@@ -218,6 +226,31 @@ fn a_link_leads_no_output_away() {
     );
 }
 
+/// The directory itself, by another spelling that the system takes for it, is an error: the
+/// project would not have the file on a system that does not.
+#[test]
+fn the_directory_is_there_by_its_own_spelling() {
+    for directory in ["Gen", "a/Gen"] {
+        let outputs = output("A.fs", &[]);
+        let on_disk = OnDisk::new(&format!(
+            "version = 1\ndirectory = {directory:?}\n{outputs}"
+        ));
+        fs::create_dir_all(on_disk.path(&directory.to_ascii_uppercase())).unwrap();
+        if on_disk.path(directory).exists() {
+            for check in [true, false] {
+                let errors = on_disk.refused(check);
+                assert_eq!(errors.len(), 1, "{errors:?}");
+                assert!(
+                    errors[0].contains("is spelt otherwise on disk"),
+                    "{errors:?}"
+                );
+            }
+        } else {
+            assert_eq!(on_disk.run(false).errors, "");
+        }
+    }
+}
+
 /// A directory that no output is in is an error before anything is written, though nothing is
 /// in it: one of an output's own name, and one that is on the way to an output but for the
 /// case of a letter, which macOS would write to.
@@ -225,14 +258,17 @@ fn a_link_leads_no_output_away() {
 fn a_directory_that_no_output_is_in_is_an_error() {
     let outputs = [output("A.fs", &[]), output("sub/B.fs", &[])].concat();
     let manifest = format!("version = 1\ndirectory = \"Gen\"\n{outputs}");
-    for directory in ["Gen/A.fs", "Gen/Sub", "Gen/sub/deep"] {
+    for (directory, says) in [
+        ("Gen/A.fs", "is to be a generated file"),
+        ("Gen/Sub", "is in the directory"),
+        ("Gen/sub/deep", "is in the directory"),
+    ] {
         let on_disk = OnDisk::new(&manifest);
         fs::create_dir_all(on_disk.path(directory)).unwrap();
         for check in [true, false] {
             let errors = on_disk.refused(check);
-            assert_eq!(errors.len(), 1, "{errors:?}");
             assert!(
-                errors[0].contains(&format!("{directory} is in the directory")),
+                errors[0].contains(&format!("{directory} {says}")),
                 "{errors:?}"
             );
         }

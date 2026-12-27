@@ -4,7 +4,7 @@
 //! What is to be done is decided first, from all that was read ([`Change`]), and only then is
 //! anything written.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
@@ -50,6 +50,11 @@ pub enum Error {
     /// This part of the way to an output is there, and is no directory: a file, or a link,
     /// which may lead out of the project.
     NoDirectory(PathBuf),
+    /// This directory, on the way to an output, is there by another spelling, which the system
+    /// takes for this one. Others may not.
+    OtherSpelling(PathBuf),
+    /// This is to be an output, and is a directory or a link.
+    NoFile(PathBuf),
     /// This is in the directory of the outputs, and is none, nor a directory that one is in.
     Unexpected(PathBuf),
     /// This file could not be written.
@@ -74,6 +79,16 @@ impl fmt::Display for Error {
                 "{} is on the way to a generated file, and is no directory",
                 path.display()
             ),
+            Error::OtherSpelling(path) => write!(
+                f,
+                "{} is spelt otherwise on disk; rename one of them",
+                path.display()
+            ),
+            Error::NoFile(path) => write!(
+                f,
+                "{} is to be a generated file, and is a directory or a link",
+                path.display()
+            ),
             Error::Unexpected(path) => write!(
                 f,
                 "{} is in the directory of the generated files, and is not one of them, nor a \
@@ -92,6 +107,8 @@ impl std::error::Error for Error {}
 pub struct Outdated {
     /// Where every output is, on disk.
     directory: PathBuf,
+    /// What is in the way: anything there that is not as an output or its directory is.
+    unexpected: Vec<Error>,
     /// The outputs that are not there as they are to be, with how they differ, in order.
     outputs: Vec<(OutputPath, Change, String)>,
     /// The directory, as the manifest has it.
@@ -114,7 +131,7 @@ impl Outdated {
         let root = root.unwrap_or(Path::new("."));
         let directory = root.join(manifest.directory().as_str());
         real_directories(root, manifest.directory()).map_err(|error| vec![error])?;
-        let present = present(&directory).map_err(|error| vec![error])?;
+        let mut present = present(&directory).map_err(|error| vec![error])?;
 
         // None if there is no directory, and then nothing is in it.
         let outputs = identity(&directory);
@@ -140,48 +157,60 @@ impl Outdated {
             all.map(Error::Failure).collect::<Vec<_>>()
         })?;
 
-        // Each output, and each directory on the way to one.
-        let mut expected = BTreeSet::new();
+        // Each directory on the way to an output.
+        let mut on_the_way = BTreeSet::new();
         for file in made.keys() {
             let ends = file.as_str().match_indices('/').map(|(end, _)| end);
-            expected.extend(ends.map(|end| (file.as_str()[..end].to_owned(), Kind::Directory)));
-            expected.insert((file.as_str().to_owned(), Kind::File));
+            on_the_way.extend(ends.map(|end| &file.as_str()[..end]));
         }
-        // What is in a directory that is told is not told too.
-        let is_told = |path: &str| {
-            let above = path.rsplit_once('/').map(|(above, _)| above.to_owned());
-            above.is_some_and(|above| !expected.contains(&(above, Kind::Directory)))
-        };
-        let unexpected: Vec<_> = present
-            .difference(&expected)
-            .filter(|(path, _)| !is_told(path))
-            .map(|(path, _)| Error::Unexpected(directory.join(path)))
-            .collect();
-        if !unexpected.is_empty() {
-            return Err(unexpected);
-        }
+        let mut unexpected = Vec::new();
         let mut outputs = Vec::new();
-        for (file, text) in made {
-            let change = if present.contains(&(file.as_str().to_owned(), Kind::File)) {
-                let path = directory.join(file.as_str());
-                let now = read(&path).map_err(|error| vec![Error::Read(path, error)])?;
-                (now != text.as_bytes()).then_some(Change::Differs)
-            } else {
-                Some(Change::Missing)
+        for (file, text) in &made {
+            let path = directory.join(file.as_str());
+            let change = match present.files.remove(file.as_str()) {
+                None => Change::Missing,
+                Some(Kind::File) => {
+                    let now = read(&path).map_err(|error| vec![Error::Read(path, error)])?;
+                    if now == text.as_bytes() {
+                        continue;
+                    }
+                    Change::Differs
+                }
+                Some(Kind::Directory | Kind::Other) => {
+                    unexpected.push(Error::NoFile(path));
+                    continue;
+                }
             };
-            outputs.extend(change.map(|change| (file, change, text)));
+            outputs.push((file.clone(), change, text.clone()));
         }
+        // What is left is no output. What is in a directory that is told is not told too.
+        let is_right = |path: &str, kind| kind == Kind::Directory && on_the_way.contains(path);
+        let is_told = |path: &str| {
+            let above = path.rsplit_once('/').map(|(above, _)| above);
+            above.is_some_and(|above| !on_the_way.contains(above))
+        };
+        let left = present.files.iter();
+        let left = left.filter(|(path, kind)| !is_right(path, **kind) && !is_told(path));
+        unexpected.extend(left.map(|(path, _)| Error::Unexpected(directory.join(path))));
+        unexpected.extend(present.unreadable.into_iter().map(Error::Unexpected));
         // What is written is what was looked at, wherever the program is by then.
         let directory =
             std::path::absolute(&directory).map_err(|error| vec![Error::Read(directory, error)])?;
         Ok(Outdated {
             directory,
+            unexpected,
             outputs,
             written: manifest.directory().clone(),
         })
     }
 
-    /// How what is on disk differs from the outputs, in the order of their paths.
+    /// What is in the way of the outputs, and is to be moved by hand.
+    pub fn unexpected(&self) -> &[Error] {
+        &self.unexpected
+    }
+
+    /// How what is on disk differs from the outputs, in the order of their paths, but for
+    /// those that something is in the way of.
     pub fn differences(&self) -> Vec<Difference> {
         let outputs = self.outputs.iter();
         let differences = outputs.map(|(file, change, _)| Difference {
@@ -193,7 +222,12 @@ impl Outdated {
 
     /// Writes every output that differs, each whole or not at all, up to the first that cannot
     /// be written. Running again writes the rest.
+    ///
+    /// # Panics
+    ///
+    /// If anything is [`unexpected`](Self::unexpected): then nothing is to be written.
     pub fn write(&self) -> Written {
+        assert!(self.unexpected.is_empty(), "{:?}", self.unexpected);
         let mut written = Written {
             files: Vec::new(),
             error: None,
@@ -239,11 +273,12 @@ fn read(path: &Path) -> io::Result<Vec<u8>> {
     fs::read(path)
 }
 
-/// Refuses a `directory` that is reached from `root` through a link, or is no directory, as
-/// far as it is there.
+/// Refuses a `directory` that is reached from `root` through a link, or is no directory, or is
+/// there by another spelling, as far as it is there.
 fn real_directories(root: &Path, directory: &OutputPath) -> Result<(), Error> {
     let mut path = root.to_owned();
     for part in directory.as_str().split('/') {
+        let above = path.clone();
         path.push(part);
         match fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_dir() => {}
@@ -251,22 +286,42 @@ fn real_directories(root: &Path, directory: &OutputPath) -> Result<(), Error> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(Error::Read(path, error)),
         }
+        let mut is_there = false;
+        let cannot = |error| Error::Read(above.clone(), error);
+        for entry in fs::read_dir(&above).map_err(cannot)? {
+            is_there |= entry.map_err(cannot)?.file_name() == part;
+        }
+        if !is_there {
+            return Err(Error::OtherSpelling(path));
+        }
     }
     Ok(())
 }
 
 /// What something on disk is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     File,
     Directory,
+    /// A link, whatever it leads to, or a pipe or the like.
+    Other,
 }
 
-/// Everything in `directory` and in the directories in it, by its path from there with `/`
-/// between its parts and by its own spelling, but for any whose name starts with `.`. There
-/// is nothing if there is no directory.
-fn present(directory: &Path) -> Result<BTreeSet<(String, Kind)>, Error> {
-    let mut present = BTreeSet::new();
+/// What is in a directory, and in the directories in it.
+struct Present {
+    /// Each by its path from the directory, with `/` between its parts, by its own spelling.
+    files: BTreeMap<String, Kind>,
+    /// Those whose names are not UTF-8.
+    unreadable: Vec<PathBuf>,
+}
+
+/// What is in `directory`, but for any whose name starts with `.`. There is nothing if there
+/// is no directory.
+fn present(directory: &Path) -> Result<Present, Error> {
+    let mut present = Present {
+        files: BTreeMap::new(),
+        unreadable: Vec::new(),
+    };
     let mut left = vec![(directory.to_owned(), String::new())];
     while let Some((directory, prefix)) = left.pop() {
         let cannot = |error| Error::Read(directory.clone(), error);
@@ -277,23 +332,24 @@ fn present(directory: &Path) -> Result<BTreeSet<(String, Kind)>, Error> {
         for entry in entries {
             let entry = entry.map_err(cannot)?;
             let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                return Err(Error::Unexpected(entry.path()));
-            };
-            if name.starts_with('.') {
+            if name.as_encoded_bytes().starts_with(b".") {
                 continue;
             }
+            let Some(name) = name.to_str() else {
+                present.unreadable.push(entry.path());
+                continue;
+            };
             let path = format!("{prefix}{name}");
             let kind = entry.file_type().map_err(cannot)?;
-            if kind.is_dir() {
+            let kind = if kind.is_dir() {
                 left.push((entry.path(), format!("{path}/")));
-                present.insert((path, Kind::Directory));
+                Kind::Directory
             } else if kind.is_file() {
-                present.insert((path, Kind::File));
+                Kind::File
             } else {
-                // An output is written in its place, and not through it.
-                return Err(Error::Unexpected(entry.path()));
-            }
+                Kind::Other
+            };
+            present.files.insert(path, kind);
         }
     }
     Ok(present)

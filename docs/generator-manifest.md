@@ -86,7 +86,10 @@ naming each output that is missing or differs.
   written, which are said, and running again writes the rest.
 - **What is in `directory` and is no output is an error**, with `--check` and without, and is
   not removed. An output that is renamed leaves its old file, which the project may still
-  compile. A link is an error, and so is a directory that no output is in.
+  compile. A link is an error, and so is a directory that no output is in. A check says which
+  outputs are missing or differ as well.
+- **`directory` is spelt on disk as in the manifest.** Another spelling, which macOS takes for
+  it and Linux does not, is an error.
 - **A directory is one manifest's.** Two that name one directory each find the other's
   outputs there, or write over them.
 - **What is as it is to be is not touched**, so a build after it has nothing to redo. What is

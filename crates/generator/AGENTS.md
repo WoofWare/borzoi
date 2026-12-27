@@ -107,6 +107,8 @@ gives the text of every output (`generate`), and brings the disk to them (`Outda
 - **An output stays in its directory, and nothing in it is an input.** The manifest refuses
   what the text of a path shows, and `Outdated::of` what the disk does: a link on the way to
   an output, or an input with the directory above its real path, whatever it is called.
+- **What is there is there by its own spelling.** On macOS a directory `gen` is found as
+  `Gen`, and a file written to it would be missing on Linux, so it is an error on both.
 
 ## Changing the format
 

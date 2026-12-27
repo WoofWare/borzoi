@@ -120,6 +120,7 @@ pub fn execute(run: &Run) -> Done {
             return done;
         }
     };
+    outdated.unexpected().iter().for_each(|what| error(what));
     if run.check {
         for Difference { path, change } in outdated.differences() {
             match change {
@@ -127,6 +128,9 @@ pub fn execute(run: &Run) -> Done {
                 Change::Differs => error(&format_args!("{path} is out of date")),
             }
         }
+        return done;
+    }
+    if !outdated.unexpected().is_empty() {
         return done;
     }
     let written = outdated.write();
