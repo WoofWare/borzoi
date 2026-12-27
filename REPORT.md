@@ -2,9 +2,9 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for review.** Branch `claude/swallowed-closer-2124g`, one commit, `45c7fe0bc`, on the test branch `claude/composed-sources-2124` (`14e547173`). Both are on `main`
-at `6b956d272`, and the test branch lands first. No file is accepted, rejected or given
-another tree than on `main`.
+**Ready for review.** Branch `claude/swallowed-closer-2124g`, one commit, `58b24c92f`, on the test branch `claude/composed-sources-2124`
+(`7b56dbf0b`), which lands first. Both are on `main` at `d609041da`. No file is accepted, rejected or given another tree than on
+`main`.
 
 ## What it does
 
@@ -37,26 +37,26 @@ let y = 1
 
 ## The random search
 
-Two hours, with both kinds of input, against `main`. Edits start from 60,000 real sources that F# accepts; the
-composed programs are nested declarations, members and expressions, a good third of them valid.
+75 minutes, with both kinds of input, against `main`. It compares verdicts, trees, the declarations kept, and also what is inside
+them, by kind and place. Edits start from 60,000 real sources that F# accepts; the composed programs are nested
+declarations, members and expressions, a good third of them valid. It ran on `main` at `62ba4c1f5`, before #2247.
 
 | input | sources | differ | worse | better |
 |---|---|---|---|---|
-| edited files | 11,000,000 | 19,242 | 152 | 1,254 |
-| composed programs | 3,000,000 | 146 | 2 | 28 |
+| edited files | 14,000,000 | 24,584 | 187 | 1,537 |
+| composed programs | 4,200,000 | 221 | 4 | 72 |
 
-**The 154 worse ones** are all files that F# rejects, and no verdict got worse but one. Nearly all have a closer that closes
-nothing, or an unfinished `type`, and then a second break.
+**The 191 worse ones are all files that F# rejects.** Nearly all have a closer that closes nothing, or an unfinished
+`type`, and then a second break. By class, for the issues that the new rule asks for:
 
-- **84 have a `namespace` after that.** `main` has this fault already: in `x⏎)⏎namespace P` it throws away the `x`, which
-  F# keeps. More broken files now reach that code, `[|⏎type⏎namespace P` among them.
-- **24 more are shown to be faults of `main`:** it loses the same declaration once the lines above it are gone, or once a
-  half-typed member is made whole.
-- **46 I didn't trace to one cause.** An example is `module A =⏎  )⏎    type V = |⏎    let a, b = 1, 2⏎    let y = 1`, which loses `y`.
-- **The one verdict is a panic, and `main` has it too.** Both panic, in a build with debug assertions, on
-  `type T with⏎ [<⏎(a backtick)⏎let`: "Virtual::Let must be backed by a raw Token::Let" (`expr_atom.rs`). With a stray `}` before it
-  `main` happens to miss it. It needs an issue of its own.
+| class | how many | smallest example | on `main` |
+|---|---|---|---|
+| a `namespace` after the broken line | 75 | `[⏎)⏎namespace` loses the `[` | `x⏎)⏎namespace P` throws away the `x` |
+| a declaration after a stray closer in a block, or what is inside one | 114 | `type T() =⏎    x.⏎    }⏎    let x = 1` loses the last `let` | `type T() =⏎    x⏎    let x = 1` loses it: an expression ends the type's body |
+| the panic of #2231 | 2 | a line with only a backtick | the same panic |
 
+In 55 of all 191, `main` loses the very same declaration once the lines above it are gone. In the second class I looked at the
+smallest ones alone. One of those I haven't seen `main` do: `[<A>]⏎}⏎   module` loses the attribute.
 
 ## Over the fixed sets
 
@@ -65,12 +65,16 @@ broken files: no verdict, tree or declaration is worse. In the filter's stream, 
 
 ## Moved manifest lines
 
-**Nine lines leave `module_recover_grid`, an improvement:** a `let` indented under a definition, after a stray `)`, is in
-that definition's module, as in F#. It was taken into the definition's expression.
+691 lines go and none come. Every one is an improvement, from the condition in the parser.
 
-The three lines in `random_edits_recovery` say "is not compared", each for a `{` with a stray `)` straight after it, as
-in the source above. **An improvement:** the declaration after it is kept in the right place. What the comparison can't
-read is the empty braces that are left.
+- **680 leave `record_field_grid`, which came with #2247.** In `let x = { A = { r with global.a = }`, the closer left over after the
+  broken field made the `let` an expression. It is a declaration now, as in F#.
+- **Nine leave `module_recover_grid`:** a `let` indented under a definition, after a stray `)`, is in that definition's
+  module. It was taken into the definition's expression.
+
+- **Two leave `random_edits_recovery`** (2428 and 8968), each a `let` that had become an expression.
+
+None of the three new sets has anything worse than `main`, with a loss in valid code counted too.
 
 ## Tests
 
@@ -78,13 +82,22 @@ read is the empty braces that are left.
 
 ## Checks
 
-All on the new `main`, on this branch:
+The parser code is the same in all of these. What came between is the test branch's last two rounds, and two changes of
+`main` that don't touch the parser.
 
-- `cargo fmt --check`; clippy over the workspace, and for `borzoi-cst`'s library alone; the docs of `borzoi-cst`
-- `borzoi-cst`: 1,367 unit tests and all 4,207 integration tests
-- the sweeps `recovery`, `parser-corpus`, `parser-corpus-diff`, `decl-sequence-streams` and `layout-perturbation`
+On the final commit:
 
-Before the rebase, on `main` at `73edd2cdc`:
+- `cargo fmt --check`, and clippy over `borzoi-cst` with all targets and features
+- the sweep `recovery`, with the three new sets
+
+On `main` at `edcfcac12`:
+
+- clippy over the workspace, and for `borzoi-cst`'s library alone; the docs of `borzoi-cst`
+- `borzoi-cst`: 1,369 unit tests, and 4,241 integration tests. `record_field_grid` failed at first, with the 680 lines
+  above, and passes with the manifest regenerated, as do the other grids and the streams (306 tests, run again)
+- the sweeps `parser-corpus`, `parser-corpus-diff`, `decl-sequence-streams` and `layout-perturbation`
+
+On `main` at `73edd2cdc`, on 26 December:
 
 - on this branch: the other eight `cst` sweeps, `borzoi-oracle-harness` (285 tests) and `borzoi-print` (60)
 - on the five filter branches together, and not on each: `borzoi-sema` (2,295 tests), its eight sweeps, and `borzoi`
