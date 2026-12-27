@@ -555,3 +555,51 @@ fn is_script_path(path: &Path) -> bool {
         .and_then(|s| s.to_str())
         .is_some_and(|s| s.eq_ignore_ascii_case("fsx"))
 }
+
+/// FsYacc's engine over the terminals FCS's lex filter returns for every
+/// implementation file, UTF-8 or not, graded against FCS's verdict
+/// (`crate::fsyacc_engine::grade`): the engine rejects no file FCS accepts,
+/// and each file FCS rejects that it does not is pinned in
+/// `tests/manifests/fsyacc_corpus.txt` with the actions it reduced that make
+/// no claim and FCS's errors, after the count of files graded.
+#[cfg(feature = "fsyacc-engine")]
+#[test]
+#[ignore = "full-corpus FsYacc engine (us + FCS); run with --ignored under nix develop"]
+fn fsyacc_engine_over_the_corpus() {
+    use crate::fsyacc_engine::{Graded, grade};
+    let root = corpus_root();
+    let mut files = collect_fsharp_corpus_files(&root)
+        .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
+    sort_by_corpus_key(&root, &mut files);
+    files.retain(|p| !is_signature_path(p));
+    let graded: Vec<(String, Graded)> = par_map(files.len(), |i| {
+        let path = &files[i];
+        (
+            corpus_relative(&root, path),
+            grade(path, &fcs_ast_batch(path)),
+        )
+    });
+    // Every file is graded, so the ones not listed are those that agree.
+    let mut pinned = vec![corpus_count_item(files.len())];
+    let mut false_rejections = Vec::new();
+    for (key, g) in graded {
+        match g {
+            Graded::Agree => {}
+            Graded::NoFcsVerdict => pinned.push((key, "no-fcs-verdict".to_string())),
+            Graded::Unrejected(why) => pinned.push((key, why)),
+            Graded::FalseRejection(why) => false_rejections.push(format!("{key}: {why}")),
+        }
+    }
+    let actual = Manifest::from_keyed(pinned).expect("one entry per file");
+    check_manifest(
+        "fsyacc_corpus",
+        &actual,
+        &regenerate_ignored("parser_corpus_diff"),
+    );
+    assert!(
+        false_rejections.is_empty(),
+        "the engine rejects {} files FCS accepts:\n{}",
+        false_rejections.len(),
+        false_rejections.join("\n")
+    );
+}
