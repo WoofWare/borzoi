@@ -1,10 +1,14 @@
 //! Where a test acts inside an env build ([`with`]): between resolving the
 //! references and reading the DLLs, before each DLL's read, and between the
-//! reads and the checks made of them. While a test acts, the build reads its
+//! reads and the checks made of them; and around it, after a cached env's
+//! DLLs are confirmed, after each read that judging a library's build makes,
+//! and after a cached env's references are resolved again. While a test acts, the build reads its
 //! DLLs on the calling thread, in order.
 
 use std::cell::RefCell;
 use std::path::Path;
+
+pub(crate) use crate::built_from::Judging;
 
 /// A point of an env build.
 #[derive(Clone, Copy, Debug)]
@@ -25,6 +29,16 @@ pub(crate) enum BuildPoint<'a> {
     Served(&'a Path),
     /// Every DLL is read, and no check of what was read is made.
     ContentsRead,
+    /// A cached env's DLLs have just been confirmed for the generation
+    /// (`SemanticState::confirmed_env`), and what resolving its references
+    /// read is not confirmed yet.
+    ContentsConfirmed,
+    /// Judging a referenced library's build (`crate::built_from`) has just
+    /// made this read.
+    Judged(Judging),
+    /// A cached env's references are resolved again, and whether it is kept
+    /// is not decided yet (`SemanticState::keep_if_resolved_alike`).
+    ResolvedAgain,
 }
 
 type Hook = Box<dyn FnMut(BuildPoint<'_>)>;

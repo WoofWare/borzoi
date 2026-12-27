@@ -66,6 +66,8 @@ mod package_cache_tests;
 mod package_swap_tests;
 #[cfg(all(test, unix))]
 mod project_id_tests;
+#[cfg(all(test, unix))]
+mod stale_build_tests;
 pub use file_folds::{FileInference, FileResolution, LocatedFile};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -678,6 +680,8 @@ pub struct SemanticState {
     envs_built: u64,
     /// What [`SemanticCounts::env_contents_opens`] counts.
     env_contents_opens: u64,
+    /// What [`SemanticCounts::env_resolution_opens`] counts.
+    env_resolution_opens: u64,
     /// Cached envs kept in the open generation by resolving their
     /// references again to the inputs they were built from
     /// ([`Self::keep_if_resolved_alike`]).
@@ -713,10 +717,16 @@ pub struct SemanticCounts {
     /// be stamped: that open is counted with what confirming envs cost
     /// ([`Workspace::count_read_through`]).
     pub env_contents_opens: u64,
+    /// Files opened to read them by the resolutions of
+    /// [`Self::env_resolutions`]: what resolving a project's references read,
+    /// a library's build that judging it read among them
+    /// ([`crate::built_from::changed_source`]).
+    pub env_resolution_opens: u64,
     /// Cached assembly envs kept by resolving their references again to the
     /// inputs they were built from.
     pub envs_resolved_again: u64,
-    /// Resolutions of a project's references, for an env built or kept.
+    /// Resolutions of a project's references: for an env built or kept, or
+    /// asked for by themselves ([`SemanticState::reference_dlls_for_project`]).
     pub env_resolutions: u64,
     /// Compile-order folds computed, cold or incremental.
     pub folds: u64,
@@ -805,6 +815,7 @@ impl SemanticState {
         self.parses.begin_generation();
         self.envs_built = 0;
         self.env_contents_opens = 0;
+        self.env_resolution_opens = 0;
         self.envs_resolved_again = 0;
         self.env_resolutions = 0;
         self.folds = 0;
@@ -817,6 +828,7 @@ impl SemanticState {
             parses: self.parses.end_generation(),
             envs_built: std::mem::take(&mut self.envs_built),
             env_contents_opens: std::mem::take(&mut self.env_contents_opens),
+            env_resolution_opens: std::mem::take(&mut self.env_resolution_opens),
             envs_resolved_again: std::mem::take(&mut self.envs_resolved_again),
             env_resolutions: std::mem::take(&mut self.env_resolutions),
             folds: std::mem::take(&mut self.folds),
@@ -1134,14 +1146,16 @@ impl SemanticState {
         target_framework: &ServedTfm,
         workspace: &Workspace,
     ) -> Vec<PathBuf> {
-        self.reference_set_for_project(
+        let observer = workspace.reads_begin();
+        let set = self.reference_set_for_project(
             project,
             dotnet_root,
             target_framework,
             workspace,
-            &workspace.reads_begin(),
-        )
-        .dlls
+            &observer,
+        );
+        self.env_resolution_opens += observer.finish().1.opens;
+        set.dlls
     }
 
     /// [`Self::reference_dlls_for_project`]'s whole resolution: the DLLs and
@@ -1233,8 +1247,10 @@ impl SemanticState {
             workspace,
             &observer,
         );
+        let (reads, counts) = observer.finish();
+        self.env_resolution_opens += counts.opens;
         let reads = EnvReads {
-            reads: observer.finish().0.into_reads(),
+            reads: reads.into_reads(),
             unrecorded: set.unrecorded,
         };
         (set.dlls, reads)
@@ -1273,6 +1289,19 @@ impl SemanticState {
             &Watch::unwatched(),
         ));
         (cached.dlls.to_vec(), retryable)
+    }
+
+    /// The reference DLLs the resolution behind `env` handed it, in fold
+    /// order, including any the env then could not read and dropped; `None`
+    /// for an env this state holds no cache entry for. For tests that tell a
+    /// reference served from one lost: [`Self::env_reference_dlls_for_project`]
+    /// lists only the DLLs the env kept.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn env_input_dlls(&self, env: &Arc<AssemblyEnv>) -> Option<Vec<PathBuf>> {
+        self.assembly_envs
+            .values()
+            .find(|entry| Arc::ptr_eq(&entry.cached.env, env))
+            .map(|entry| entry.inputs.dlls().to_vec())
     }
 
     /// Why the identity set of the env this state serves for `project` is
@@ -1436,6 +1465,9 @@ impl SemanticState {
             &resolving,
         );
         let (resolution_reads, counts) = resolving.finish();
+        // Counted where the resolution ends, before any checkpoint, so a
+        // request superseded after it still reports what it opened.
+        self.env_resolution_opens += counts.opens;
         let resolution_reads = with_root_reads(resolution_reads, root_reads);
         if matches!(lookup, EnvLookup::ResolutionMoved)
             && let Some(kept) = self.keep_if_resolved_alike(
@@ -1598,8 +1630,13 @@ impl SemanticState {
     /// become those of `reads`, its unrecorded readers those `refs` names
     /// (which decide what drops it besides its checks:
     /// [`Self::invalidate_assembly_state`]), and it is confirmed for the
-    /// generation. Otherwise the entry is dropped, with every fold against
-    /// its env, and `None` returned.
+    /// generation. It is kept only while what building it read (its DLLs'
+    /// stamps) still holds once the resolution is done, so a build written
+    /// between the env's confirmation and the resolution's read of it, which
+    /// the resolution then judged, is never served as the build before.
+    /// Otherwise the entry is dropped, with every fold against its env (and,
+    /// where a DLL moved, its DLLs are doubted as [`Self::confirmed_env`]
+    /// doubts them), and `None` returned.
     #[allow(clippy::too_many_arguments)]
     fn keep_if_resolved_alike(
         &mut self,
@@ -1613,12 +1650,28 @@ impl SemanticState {
         let _span =
             tracing::info_span!(ENV_RESOLVED_AGAIN_SPAN, project = %key.0.as_path().display())
                 .entered();
+        #[cfg(test)]
+        build_points::at(build_points::BuildPoint::ResolvedAgain);
         let entry = self.assembly_envs.get_mut(key)?;
         if refs.retryable || EnvInputs::of(refs) != entry.inputs {
             let env = Arc::clone(&entry.cached.env);
             tracing::info!(
                 project = %key.0.as_path().display(),
                 "an assembly env's references resolve differently; building it again"
+            );
+            self.drop_env(&env);
+            return None;
+        }
+        // The env's DLLs, confirmed again now that the resolution is done: a
+        // build written after they were last confirmed, and judged by the
+        // resolution, is no reason to keep the projection of the one before.
+        if !workspace.confirm_env(&entry.contents, false) {
+            entry.doubt_confirmed(&mut self.doubted);
+            let env = Arc::clone(&entry.cached.env);
+            tracing::info!(
+                project = %key.0.as_path().display(),
+                "a DLL an assembly env holds moved while its references were resolved again; \
+                 building it again"
             );
             self.drop_env(&env);
             return None;
@@ -1679,6 +1732,8 @@ impl SemanticState {
             self.drop_env(&env);
             return EnvLookup::Absent;
         }
+        #[cfg(test)]
+        build_points::at(build_points::BuildPoint::ContentsConfirmed);
         if !workspace.confirm_env(&entry.resolution, event_since) {
             return EnvLookup::ResolutionMoved;
         }
@@ -1754,6 +1809,7 @@ impl SemanticState {
                             &resolving,
                         );
                         let (reads, counts) = resolving.finish();
+                        self.env_resolution_opens += counts.opens;
                         let reads = with_root_reads(reads, root_reads);
                         let kept = self.keep_if_resolved_alike(
                             &key,
@@ -3466,19 +3522,23 @@ fn build_assembly_env(
 /// What the standard-error lines last said about one env's references
 /// ([`report_reference_shortfall`]): the references graded
 /// [`ReferenceOutcome::Unread`], with why, those graded
-/// [`ReferenceOutcome::NotBuilt`], and the reference DLLs whose identity the
-/// env could not read, with why, each in resolution order.
+/// [`ReferenceOutcome::NotBuilt`] for want of a build, those graded so because
+/// a source changed since the build found ([`OutOfDate`]), and the reference
+/// DLLs whose identity the env could not read, with why, each in resolution
+/// order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct ReportedShortfall {
     unread: Vec<(PathBuf, &'static str)>,
     not_built: Vec<PathBuf>,
+    out_of_date: Vec<OutOfDate>,
     unread_dlls: Vec<(PathBuf, String)>,
 }
 
 /// Name on standard error, in every build (`log_warn!`), what leaves the env
 /// of `project` incomplete, and return it: the references `refs` resolved as
-/// unread or unbuilt, and `unread_dlls`, the DLLs of the env built from `refs`
-/// whose identity could not be read. Each of the three lists is written only
+/// unread, unbuilt or built before a source changed, and `unread_dlls`, the
+/// DLLs of the env built from `refs` whose identity could not be read. Each of
+/// the four lists is written only
 /// where it is not empty and `reported` (what the lines last said of the same
 /// env) did not already say exactly that list, so an unchanged one is named
 /// once, not on every request, edit or rebuild, and one that comes back after
@@ -3513,7 +3573,8 @@ fn report_reference_shortfall(
             .unread()
             .map(|(path, why)| (path.to_path_buf(), why))
             .collect(),
-        not_built: refs.not_built().map(Path::to_path_buf).collect(),
+        not_built: refs.no_build_found().map(Path::to_path_buf).collect(),
+        out_of_date: refs.builds.out_of_date.clone(),
         unread_dlls: unread_dlls.to_vec(),
     };
     let before = reported.cloned().unwrap_or_default();
@@ -3544,6 +3605,26 @@ fn report_reference_shortfall(
             references = format_args!("{:?}", now.not_built),
         );
     }
+    // A library built before one of its sources was saved with other bytes is
+    // left out as an unbuilt one is ([`crate::built_from`]), and named with the
+    // build that was found and the first source that changed, so the user is
+    // told to build it again rather than that it has no build.
+    if !now.out_of_date.is_empty() && now.out_of_date != before.out_of_date {
+        crate::log_warn!(
+            "project references were built before a source of theirs was saved with other bytes; \
+             the env's identity set is incomplete until they are built again",
+            project = project,
+            target_framework = target_framework,
+            dotnet_root = dotnet_root,
+            references = format_args!(
+                "{:?}",
+                now.out_of_date
+                    .iter()
+                    .map(|stale| (&stale.project, &stale.build, &stale.changed))
+                    .collect::<Vec<_>>()
+            ),
+        );
+    }
     if !now.unread_dlls.is_empty() && now.unread_dlls != before.unread_dlls {
         crate::log_warn!(
             "referenced assemblies whose identity and types could not be read; \
@@ -3567,7 +3648,8 @@ pub enum ReferenceShortfall {
     /// reference that was located has built output.
     Unread,
     /// Nothing went unread, and some declared project reference has no built
-    /// output where it is looked for (`ReferenceOutcome::NotBuilt`).
+    /// output where it is looked for, or none built since its sources were
+    /// last saved (`ReferenceOutcome::NotBuilt`).
     NotBuilt,
     /// Some reference could not be read, and some declared project reference
     /// has no built output.
@@ -3735,7 +3817,10 @@ enum ReferenceOutcome {
     Resolved(Vec<PathBuf>),
     /// We looked where this project's output should be and found nothing —
     /// usually because nobody has built it. See [`OutputLocation::Absent`] for
-    /// what "should be" can miss.
+    /// what "should be" can miss. Also an output found there whose project
+    /// has a source saved with other contents since that output was built
+    /// ([`crate::built_from::changed_source`]): its types may no longer be
+    /// the project's, and a build clears it just the same.
     ///
     /// Its types are unknown, exactly as an unread DLL's are, so this marks
     /// the env incomplete and every assembly reading defers: a sibling project
@@ -3798,6 +3883,30 @@ struct ReferenceSet {
     package_folders: Vec<PathBuf>,
     /// Why the resolution declined, where it did ([`Self::declined`]).
     declined: Option<ReferencesDeclined>,
+    /// What judging the F# references' builds found ([`JudgedBuilds`]).
+    builds: JudgedBuilds,
+}
+
+/// What judging each referenced F# library's build
+/// ([`crate::built_from::changed_source`]) found: the libraries left out
+/// because a source changed since their build, in resolution order.
+#[derive(Default)]
+struct JudgedBuilds {
+    out_of_date: Vec<OutOfDate>,
+}
+
+/// A referenced F# library whose build was found and left out, because one of
+/// the sources it was built from was saved with other bytes since
+/// ([`crate::built_from::changed_source`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OutOfDate {
+    /// The library's project file, as its edge names it
+    /// ([`ReferenceEdge::project`]).
+    project: PathBuf,
+    /// The DLL that was found.
+    build: PathBuf,
+    /// The first of its sources, in compile order, that changed.
+    changed: PathBuf,
 }
 
 impl ReferenceSet {
@@ -3819,6 +3928,7 @@ impl ReferenceSet {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: Some(why),
+            builds: JudgedBuilds::default(),
         }
     }
 
@@ -3853,6 +3963,19 @@ impl ReferenceSet {
         self.edges.iter().filter_map(|e| match e.outcome {
             ReferenceOutcome::NotBuilt => Some(e.project.as_path()),
             ReferenceOutcome::Resolved(_) | ReferenceOutcome::Unread { .. } => None,
+        })
+    }
+
+    /// The projects of [`Self::not_built`] that have no build where it was
+    /// looked for: those not out of date ([`JudgedBuilds::out_of_date`]),
+    /// whose build was found and is named apart.
+    fn no_build_found(&self) -> impl Iterator<Item = &Path> {
+        self.not_built().filter(|project| {
+            !self
+                .builds
+                .out_of_date
+                .iter()
+                .any(|stale| stale.project == *project)
         })
     }
 }
@@ -3934,6 +4057,10 @@ struct FsharpRefTarget {
     located_at: PathBuf,
     tfm: NodeTfm,
     output_name: Option<String>,
+    /// The node's `Compile` list, from the same evaluation as `output_name`
+    /// ([`crate::project_graph::ProjectNode::compiled`]): what a built
+    /// output's debug file is held to ([`crate::built_from`]).
+    compiled: Option<Vec<PathBuf>>,
 }
 
 /// Project [`graph`](Workspace::project_graph) nodes → [`GraphRefTargets`],
@@ -3973,6 +4100,7 @@ fn graph_ref_targets(graph: &ProjectGraph, entry: &Path, observer: &Observer) ->
                         located_at: canonicalise_directory(&node.path, observer),
                         tfm: node.tfm.clone(),
                         output_name: node.output_name.clone(),
+                        compiled: node.compiled.clone(),
                     });
                 }
             }
@@ -4146,7 +4274,7 @@ fn resolve_reference_dlls(
     // sibling F# project's types. A reference whose output isn't built is
     // silently skipped (D5: under-resolve, never wrong) — the same graceful
     // degradation the un-restored and unparseable-DLL paths already use.
-    let fsharp_edges = fsharp_project_ref_edges(
+    let (fsharp_edges, builds) = fsharp_project_ref_edges_judged(
         &ref_targets.fsharp,
         &resolved.project_ref_assembly_names,
         observer,
@@ -4236,6 +4364,7 @@ fn resolve_reference_dlls(
         unrecorded,
         package_folders: resolved.package_folders,
         declined: None,
+        builds,
     };
     ReferenceSet {
         retryable: set.retryable || set.has_transient_failure(),
@@ -4611,24 +4740,40 @@ fn plan_csharp_builds(
 /// One [`ReferenceEdge`] per input target, in input order — see
 /// [`ReferenceOutcome`] for why an edge that contributes nothing still gets an
 /// entry, and which grade each refusal earns.
+///
+/// With the edges, what judging the references' builds read and found
+/// ([`JudgedBuilds`]).
+fn fsharp_project_ref_edges_judged(
+    project_refs: &[FsharpRefTarget],
+    assembly_names: &BTreeMap<PathBuf, String>,
+    observer: &Observer,
+) -> (Vec<ReferenceEdge>, JudgedBuilds) {
+    let mut builds = JudgedBuilds::default();
+    let edges = project_refs
+        .iter()
+        .map(|t| ReferenceEdge {
+            project: t.spelt.clone(),
+            outcome: fsharp_project_ref_outcome(t, assembly_names, observer, &mut builds),
+        })
+        .collect();
+    (edges, builds)
+}
+
+/// [`fsharp_project_ref_edges_judged`]'s edges alone.
+#[cfg(test)]
 fn fsharp_project_ref_edges(
     project_refs: &[FsharpRefTarget],
     assembly_names: &BTreeMap<PathBuf, String>,
     observer: &Observer,
 ) -> Vec<ReferenceEdge> {
-    project_refs
-        .iter()
-        .map(|t| ReferenceEdge {
-            project: t.spelt.clone(),
-            outcome: fsharp_project_ref_outcome(t, assembly_names, observer),
-        })
-        .collect()
+    fsharp_project_ref_edges_judged(project_refs, assembly_names, observer).0
 }
 
 fn fsharp_project_ref_outcome(
     t: &FsharpRefTarget,
     assembly_names: &BTreeMap<PathBuf, String>,
     observer: &Observer,
+    builds: &mut JudgedBuilds,
 ) -> ReferenceOutcome {
     // `graph_ref_targets` only files `ProjectKind::FSharp` nodes here, so this
     // is belt-and-braces — but a builder change that broke it must not silently
@@ -4676,8 +4821,25 @@ fn fsharp_project_ref_outcome(
     // in: the project simply has not been built. That is the one grade which
     // does *not* mark the env incomplete, so it must be a proven absence —
     // anything the locator could not decide grades as unread instead.
+    //
+    // A build one of whose listed sources was saved with other bytes since
+    // it was made is graded as no build: it may not say what the sources do
+    // now ([`crate::built_from`]). What deciding that reads joins the
+    // resolution's reads, so saving a source resolves again.
     match located {
-        OutputLocation::Found(dll) => ReferenceOutcome::Resolved(vec![dll]),
+        OutputLocation::Found(dll) => {
+            match crate::built_from::changed_source(observer, &dll, t.compiled.as_deref()) {
+                Some(changed) => {
+                    builds.out_of_date.push(OutOfDate {
+                        project: t.spelt.clone(),
+                        build: dll,
+                        changed,
+                    });
+                    ReferenceOutcome::NotBuilt
+                }
+                None => ReferenceOutcome::Resolved(vec![dll]),
+            }
+        }
         OutputLocation::Absent => ReferenceOutcome::NotBuilt,
         OutputLocation::Undecidable { why, transient } => {
             ReferenceOutcome::Unread { why, transient }
@@ -4802,9 +4964,10 @@ fn locate_fsharp_output_dll(
 
 /// Where a referenced F# project's built output is, or why we cannot say.
 ///
-/// [`Self::Absent`] is the only outcome that grades as
-/// [`ReferenceOutcome::NotBuilt`]. It means **the standard layout held no
-/// matching output** — not that no output exists. A project whose `OutDir` /
+/// [`Self::Absent`] grades as [`ReferenceOutcome::NotBuilt`], and so does a
+/// [`Self::Found`] output one of whose project's sources has changed since it
+/// was built ([`crate::built_from::changed_source`]). `Absent` means **the
+/// standard layout held no matching output** — not that no output exists. A project whose `OutDir` /
 /// `OutputPath` / `AppendTargetFrameworkToOutputPath` puts its assembly
 /// elsewhere is built and still lands here, because deciding otherwise needs
 /// that project's evaluated output path, which the graph node does not carry.
@@ -7686,6 +7849,7 @@ mod tests {
             references: Vec::new(),
             tfm: crate::project_graph::NodeTfm::NotEvaluated,
             output_name: None,
+            compiled: None,
             references_uncertain: false,
             references_incomplete: false,
         }
@@ -7721,6 +7885,7 @@ mod tests {
                 located_at: PathBuf::from("/p/LibA/LibA.fsproj"),
                 tfm: crate::project_graph::NodeTfm::NotEvaluated,
                 output_name: None,
+                compiled: None,
             }]
         );
         assert_eq!(targets.csharp, vec![PathBuf::from("/p/CsLib/CsLib.csproj")]);
@@ -7753,6 +7918,7 @@ mod tests {
                 located_at: crate::observed::host_fs::canonicalize(&dep).unwrap(),
                 tfm: crate::project_graph::NodeTfm::NotEvaluated,
                 output_name: None,
+                compiled: None,
             }]
         );
         assert!(targets.csharp.is_empty());
@@ -7835,24 +8001,38 @@ mod tests {
     /// read, so nothing is left behind.
     fn minilibfs_dll_bytes() -> Vec<u8> {
         static BYTES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        BYTES.get_or_init(|| build_minilibfs(&[])).clone()
+    }
+
+    /// [`minilibfs_dll_bytes`], built with a portable debug file beside it,
+    /// so that the DLL's CodeView entry names one and carries its id. The
+    /// debug file itself is left behind with the build.
+    #[cfg(not(feature = "otel"))]
+    fn minilibfs_with_debug_file_dll_bytes() -> Vec<u8> {
+        static BYTES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
         BYTES
-            .get_or_init(|| {
-                let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../assembly/tests/fixtures/assembly/MiniLibFs");
-                let workspace = TempDir::new().expect("create MiniLibFs build temp dir");
-                let project = workspace.path().join("MiniLibFs");
-                copy_tree_no_build_dirs(&source, &project);
-                let mut build = std::process::Command::new("dotnet");
-                build
-                    .args(["build", "-c", "Release", "--nologo"])
-                    .arg(&project);
-                let status = crate::spawn::status_serialised(&mut build)
-                    .expect("spawn dotnet build for MiniLibFs fixture");
-                assert!(status.success(), "dotnet build MiniLibFs fixture failed");
-                let dll = project.join("bin/Release/net10.0/MiniLibFs.dll");
-                crate::observed::host_fs::read(&dll).expect("read MiniLibFs.dll fixture")
-            })
+            .get_or_init(|| build_minilibfs(&["-p:DebugType=portable", "-p:DebugSymbols=true"]))
             .clone()
+    }
+
+    /// Build a copy of the `MiniLibFs` fixture with `dotnet build`, passing
+    /// `properties` too, and return its DLL's bytes.
+    fn build_minilibfs(properties: &[&str]) -> Vec<u8> {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../assembly/tests/fixtures/assembly/MiniLibFs");
+        let workspace = TempDir::new().expect("create MiniLibFs build temp dir");
+        let project = workspace.path().join("MiniLibFs");
+        copy_tree_no_build_dirs(&source, &project);
+        let mut build = std::process::Command::new("dotnet");
+        build
+            .args(["build", "-c", "Release", "--nologo"])
+            .args(properties)
+            .arg(&project);
+        let status = crate::spawn::status_serialised(&mut build)
+            .expect("spawn dotnet build for MiniLibFs fixture");
+        assert!(status.success(), "dotnet build MiniLibFs fixture failed");
+        let dll = project.join("bin/Release/net10.0/MiniLibFs.dll");
+        crate::observed::host_fs::read(&dll).expect("read MiniLibFs.dll fixture")
     }
 
     /// Two spellings of one project file, through a link to the file or to
@@ -8147,6 +8327,7 @@ mod tests {
             path,
             tfm,
             output_name,
+            compiled: None,
         }
     }
 
@@ -8287,6 +8468,7 @@ mod tests {
             located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: Some("Renamed".to_string()),
+            compiled: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &BTreeMap::new());
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8317,6 +8499,7 @@ mod tests {
             located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: None,
+            compiled: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &BTreeMap::new());
         assert!(dlls.is_empty(), "{dlls:?}");
@@ -8348,6 +8531,7 @@ mod tests {
             located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: Some("FsFileName".to_string()),
+            compiled: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &names);
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8375,6 +8559,7 @@ mod tests {
             located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: None,
+            compiled: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &names);
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8435,6 +8620,7 @@ mod tests {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: None,
+            builds: JudgedBuilds::default(),
         };
         assert_eq!(set.unread().count(), 1);
         assert!(
@@ -8457,6 +8643,7 @@ mod tests {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: None,
+            builds: JudgedBuilds::default(),
         };
         assert_eq!(set.unread().count(), 1);
         assert!(!set.has_transient_failure());
@@ -8555,6 +8742,7 @@ mod tests {
                 located_at: unbuilt,
                 tfm: NodeTfm::Known("net10.0".into()),
                 output_name: None,
+                compiled: None,
             },
             ref_target(stray, NodeTfm::Known("net10.0".into())),
         ];
@@ -8572,6 +8760,127 @@ mod tests {
         for (edge, target) in edges.iter().zip(&refs) {
             assert_eq!(edge.project, target.spelt, "outcomes stay in edge order");
         }
+    }
+
+    /// Two references graded [`ReferenceOutcome::NotBuilt`] for two causes:
+    /// one has no build where it was looked for, and one's build was found
+    /// but a source it records has been saved with other bytes since. The
+    /// warning that a project has no build names only the first
+    /// ([`ReferenceSet::no_build_found`]): the second is in the report's list
+    /// of builds out of date ([`ReportedShortfall::out_of_date`]), with the
+    /// build that was found and the source that changed.
+    #[test]
+    fn a_library_left_out_for_a_changed_source_is_not_reported_as_unbuilt() {
+        use borzoi_assembly::test_support::debug_file::{
+            WrittenDocument, pe_naming_pdb, portable_pdb, sha256_of,
+        };
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let unbuilt = root.join("Unbuilt").join("Unbuilt.fsproj");
+        write(&unbuilt, "<Project />");
+        // Two built libraries, each recording its one source as built.
+        let built = |name: &str, edited: bool| {
+            let dir = root.join(name);
+            let source = dir.join("Lib.fs");
+            write(&source, "module Lib\n");
+            let out = dir.join("bin").join("Debug").join("net10.0");
+            let pdb = out.join(format!("{name}.pdb"));
+            let id = [3; 20];
+            write(&pdb, "");
+            fs::write(
+                &pdb,
+                portable_pdb(
+                    id,
+                    &[WrittenDocument {
+                        name: source.display().to_string(),
+                        checksum: Some(sha256_of(b"module Lib\n")),
+                    }],
+                ),
+            )
+            .unwrap();
+            let proj = built_fsproj(
+                &dir,
+                name,
+                "Debug",
+                "net10.0",
+                &pe_naming_pdb(&pdb.display().to_string(), id),
+            );
+            let dll = out.join(format!("{name}.dll"));
+            let at =
+                |secs| std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+            let set = |path: &Path, when| {
+                crate::observed::host_fs::open_with(fs::File::options().write(true), path)
+                    .and_then(|file| file.set_modified(when))
+                    .unwrap();
+            };
+            set(&dll, at(1_700_000_000));
+            if edited {
+                fs::write(&source, "module Lib\nlet x = 1\n").unwrap();
+                set(&source, at(1_700_000_060));
+            } else {
+                set(&source, at(1_699_999_940));
+            }
+            let mut target = ref_target(proj, NodeTfm::Known("net10.0".into()));
+            target.compiled = Some(vec![source]);
+            (target, dll)
+        };
+        let (stale, stale_dll) = built("Stale", true);
+        let stale_project = stale.path.clone();
+        let (served, served_dll) = built("Served", false);
+        let targets = [
+            ref_target(unbuilt.clone(), NodeTfm::Known("net10.0".into())),
+            stale,
+            served,
+        ];
+        let (edges, builds) = fsharp_project_ref_edges_judged(
+            &targets,
+            &BTreeMap::new(),
+            &Unobserved::Harness.msbuild_observer(),
+        );
+        assert_eq!(
+            edges.iter().map(|e| e.outcome.clone()).collect::<Vec<_>>(),
+            vec![
+                ReferenceOutcome::NotBuilt,
+                ReferenceOutcome::NotBuilt,
+                ReferenceOutcome::Resolved(vec![served_dll.clone()]),
+            ]
+        );
+        let set = ReferenceSet {
+            dlls: Vec::new(),
+            edges,
+            retryable: false,
+            unrecorded: Vec::new(),
+            package_folders: Vec::new(),
+            declined: None,
+            builds,
+        };
+        assert_eq!(
+            set.not_built().collect::<Vec<_>>(),
+            vec![unbuilt.as_path(), stale_project.as_path()]
+        );
+        assert_eq!(
+            set.no_build_found().collect::<Vec<_>>(),
+            vec![unbuilt.as_path()]
+        );
+        assert_eq!(
+            set.builds.out_of_date,
+            vec![OutOfDate {
+                project: stale_project.clone(),
+                build: stale_dll,
+                changed: stale_project.with_file_name("Lib.fs"),
+            }]
+        );
+        let key = (
+            ProjectId::new(Path::new("App.fsproj")),
+            None,
+            ServedTfm::NoneDeclared,
+        );
+        let reported = report_reference_shortfall(&key, &set, &[], None);
+        assert_eq!(
+            (reported.not_built, reported.out_of_date.len()),
+            (vec![unbuilt.clone()], 1),
+            "each is in one list of the report"
+        );
     }
 
     /// The grades themselves: an unbuilt reference and an unreadable one each
@@ -8620,6 +8929,7 @@ mod tests {
                     located_at: unbuilt,
                     tfm: NodeTfm::Known("net10.0".into()),
                     output_name: None,
+                    compiled: None,
                 }],
                 &BTreeMap::new()
             ),
@@ -8689,6 +8999,7 @@ mod tests {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: None,
+            builds: JudgedBuilds::default(),
         };
         assert_eq!(
             set.unread().collect::<Vec<_>>(),
@@ -8725,6 +9036,7 @@ mod tests {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: None,
+            builds: JudgedBuilds::default(),
         };
 
         let unbuilt = set(vec![edge("A.fsproj", ReferenceOutcome::NotBuilt)]);
@@ -8896,6 +9208,7 @@ mod tests {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: None,
+            builds: JudgedBuilds::default(),
         });
         let (env, shortfall, _, _, _) = build_env(
             &reached_nothing,
@@ -10430,7 +10743,8 @@ mod tests {
     /// one generation that serves the project's env (`fold` false) or a fold
     /// of its file (`fold` true), whose cached fold confirms its env through
     /// [`SemanticState::env_still_served`]. Every rewrite of a file changes
-    /// its length, so its stamp moves however coarse the file system's clock.
+    /// its length or is given a time of its own, so its stamp moves however
+    /// coarse the file system's clock.
     #[cfg(not(feature = "otel"))]
     fn unread_reference_session(root: &Path, fold: bool) {
         let project = root.join("App.fsproj");
@@ -10448,7 +10762,12 @@ mod tests {
         write(&root.join("App.fs"), "module App\nlet x = 1\n");
         write(&root.join("A/A.csproj"), "<Project />");
         write(&root.join("Bee/Bee.csproj"), "<Project />");
-        write(&root.join("MiniLibFs/MiniLibFs.fsproj"), "<Project />");
+        write(
+            &root.join("MiniLibFs/MiniLibFs.fsproj"),
+            "<Project><ItemGroup><Compile Include=\"Lib.fs\" /></ItemGroup></Project>",
+        );
+        let library_source = root.join("MiniLibFs/Lib.fs");
+        write(&library_source, "module Lib\n");
         let corrupt = built_fsproj(
             &root.join("Corrupt"),
             "Corrupt",
@@ -10541,7 +10860,7 @@ mod tests {
         write(&project, &refs("A/A.csproj", "<!-- unrelated -->"));
         step("swapped back", &mut ws, &mut sema);
         let library_dll = root.join("MiniLibFs/bin/Release/net10.0/MiniLibFs.dll");
-        let library_bytes = minilibfs_dll_bytes();
+        let library_bytes = minilibfs_with_debug_file_dll_bytes();
         write(&library_dll, "");
         std::fs::write(&library_dll, &library_bytes).unwrap();
         let rebuilt = |counts: &SemanticCounts, what: &str| {
@@ -10568,6 +10887,63 @@ mod tests {
         );
         std::fs::write(&corrupt_dll, b"MZ, broken once more").unwrap();
         rebuilt(&step("broken again", &mut ws, &mut sema), "a broken output");
+
+        // The library's build records its source as it was built: a sidecar
+        // debug file beside the DLL, with the DLL's own id, naming `Lib.fs`
+        // with the checksum of `bytes`. Each time is set, so that which file
+        // is newer does not rest on the file system's clock.
+        use borzoi_assembly::test_support::debug_file::{WrittenDocument, portable_pdb, sha256_of};
+        let id = borzoi_assembly::pdb::codeview_pdb_reference(&library_bytes)
+            .unwrap()
+            .expect("the library's DLL names a debug file")
+            .id;
+        let record = |bytes: &[u8]| {
+            std::fs::write(
+                library_dll.with_extension("pdb"),
+                portable_pdb(
+                    id,
+                    &[WrittenDocument {
+                        name: library_source.display().to_string(),
+                        checksum: Some(sha256_of(bytes)),
+                    }],
+                ),
+            )
+            .unwrap();
+        };
+        let when = |secs| std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        let set = |path: &Path, secs| {
+            crate::observed::host_fs::open_with(std::fs::File::options().write(true), path)
+                .and_then(|file| file.set_modified(when(secs)))
+                .unwrap();
+        };
+        record(b"module Lib\n");
+        set(&library_source, 1_700_000_000);
+        set(&library_dll, 1_700_000_060);
+        step("library's build recorded", &mut ws, &mut sema);
+        std::fs::write(&library_source, "module Lib\nlet x = 1\n").unwrap();
+        set(&library_source, 1_700_000_120);
+        rebuilt(
+            &step("library source edited", &mut ws, &mut sema),
+            "a source edited since the library's build",
+        );
+        std::fs::write(&library_source, "module Lib\nlet x = 1\n").unwrap();
+        set(&library_source, 1_700_000_180);
+        step("library source saved unchanged", &mut ws, &mut sema);
+        write(&project, &refs("A/A.csproj", "<!-- unrelated again -->"));
+        let unrelated = step("unrelated edit while out of date", &mut ws, &mut sema);
+        assert_eq!(
+            unrelated.envs_built + unrelated.envs_resolved_again,
+            1,
+            "precondition: the unrelated edit resolves the references again"
+        );
+        record(b"module Lib\nlet x = 1\n");
+        padded.extend_from_slice(&[0; 512]);
+        std::fs::write(&library_dll, &padded).unwrap();
+        set(&library_dll, 1_700_000_240);
+        rebuilt(
+            &step("library built again", &mut ws, &mut sema),
+            "the library built again",
+        );
     }
 
     /// Child entry for [`a_default_build_names_each_unread_reference_on_standard_error`]
@@ -10591,6 +10967,7 @@ mod tests {
                     unrecorded: Vec::new(),
                     package_folders: Vec::new(),
                     declined: None,
+                    builds: JudgedBuilds::default(),
                 };
                 let consumer = Path::new("Consumer.fsproj");
                 let key = consumer_key(consumer);
@@ -10621,6 +10998,7 @@ mod tests {
                     unrecorded: Vec::new(),
                     package_folders: Vec::new(),
                     declined: None,
+                    builds: JudgedBuilds::default(),
                 };
                 let reported = report_reference_shortfall(
                     &consumer_key(Path::new("Consumer.fsproj")),
@@ -10711,10 +11089,13 @@ mod tests {
     /// C# reference replaced by another the env cannot tell apart (the
     /// sidecar is off, so both are unread and the env is kept) is named, the
     /// first one again when it returns, and a corrupt DLL mended and broken
-    /// again is named again. Nothing is named again on a steady request, on
-    /// an edit that leaves the references as they were, once the unbuilt
-    /// library is built, or when it is rebuilt beside the unchanged corrupt
-    /// DLL.
+    /// again is named again, and so is the library once a source of its is
+    /// saved with other bytes than its build recorded. Nothing is named again
+    /// on a steady request, on an edit that leaves the references as they
+    /// were, once the unbuilt library is built, when it is rebuilt beside the
+    /// unchanged corrupt DLL, when its changed source is saved again
+    /// unchanged, on an unrelated edit while it is out of date, or once it is
+    /// built again.
     ///
     /// Run twice: a request for the env (`session`), and a fold whose cached
     /// env is confirmed on the fold's own path (`fold-session`).
@@ -10761,6 +11142,11 @@ mod tests {
                 ("library rebuilt", 0),
                 ("corrupt mended", 0),
                 ("broken again", 1),
+                ("library's build recorded", 0),
+                ("library source edited", 1),
+                ("library source saved unchanged", 0),
+                ("unrelated edit while out of date", 0),
+                ("library built again", 0),
             ],
             "{mode}: the lines each step wrote:\n{stderr}"
         );
@@ -10787,6 +11173,16 @@ mod tests {
             "{mode}:\n{stderr}"
         );
         assert!(corrupt(lines("broken again")[0]), "{mode}:\n{stderr}");
+        let out_of_date = |line: &str| {
+            line.contains("were built before a source of theirs was saved")
+                && line.contains("MiniLibFs.fsproj")
+                && line.contains("MiniLibFs.dll")
+                && line.contains("Lib.fs")
+        };
+        assert!(
+            out_of_date(lines("library source edited")[0]),
+            "{mode}:\n{stderr}"
+        );
     }
 
     // ---- resolved_project_for ----

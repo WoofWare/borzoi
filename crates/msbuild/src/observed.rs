@@ -824,14 +824,26 @@ pub fn racy_content_now(path: &Path, digest: u128) -> (bool, Result<FileStamp, F
     (same, stamp)
 }
 
+/// The window [`racy`] judges by, the one place it is read:
+/// [`STAMP_RACY_WINDOW`], unless a test has chosen another for its own
+/// thread (`test_support::with_racy_window`, with the `test-support`
+/// feature).
+fn racy_window() -> std::time::Duration {
+    #[cfg(feature = "test-support")]
+    if let Some(window) = crate::test_support::chosen_racy_window() {
+        return window;
+    }
+    STAMP_RACY_WINDOW
+}
+
 /// Whether a file last changed at `mtime_ns` and `ctime_ns` is racy now:
-/// either time within [`STAMP_RACY_WINDOW`] of the wall clock, or after it,
-/// or no change time at all.
+/// either time within the racy window ([`racy_window`]) of the wall clock,
+/// or after it, or no change time at all.
 fn racy(mtime_ns: i128, ctime_ns: Option<i128>) -> bool {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos() as i128);
-    let window = STAMP_RACY_WINDOW.as_nanos() as i128;
+    let window = i128::try_from(racy_window().as_nanos()).unwrap_or(i128::MAX);
     match ctime_ns {
         Some(ctime) => now - mtime_ns < window || now - ctime < window,
         None => true,

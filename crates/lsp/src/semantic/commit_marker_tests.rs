@@ -30,7 +30,7 @@ use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
 use tempfile::TempDir;
 
-use super::{DllCache, ProjectId, ReferenceSet, SemanticState, build_env_through};
+use super::{DllCache, JudgedBuilds, ProjectId, ReferenceSet, SemanticState, build_env_through};
 use crate::assembly_cache::{AssemblyCache, DoubtedDlls};
 use crate::vfs::Nanos;
 use crate::workspace::{ReadThrough, Workspace};
@@ -446,6 +446,7 @@ fn a_builds_reads_are_counted_once_whether_or_not_its_env_is_kept() {
             unrecorded: Vec::new(),
             package_folders: vec![nuget.clone()],
             declined: None,
+            builds: JudgedBuilds::default(),
         };
         let (reads, counts) = ws.reads_begin().finish();
         let (env, again) = state.build_and_cache(key, None, &refs, reads, counts, &ws);
