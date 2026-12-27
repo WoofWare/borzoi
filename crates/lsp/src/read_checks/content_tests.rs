@@ -111,6 +111,11 @@ struct Fs {
     /// The volume reports no identity, and no change time: every stamp is
     /// `(0, 0)` and racy, as `std`'s is off Unix.
     no_identity: bool,
+    /// Whether the volume is one whose stamps show every change to a file, as
+    /// far as an event finds ([`Disk::mount_is_known`]). Where it is, installed
+    /// contents are held to D3's axiom ([`Self::shipped_broken`]); where not,
+    /// they change behind their stamps as any file does.
+    known: bool,
     /// Subtrees removed, to be put back ([`Op::Restore`]).
     stash: Vec<Vec<(Vec<u8>, Name)>>,
     /// The files a stealthy change was made to that no watch event has
@@ -192,6 +197,7 @@ impl Fs {
             clock: 100 * SECOND,
             granularity,
             no_identity,
+            known: true,
             stash: Vec::new(),
             pending: BTreeSet::new(),
             installed_paths: BTreeSet::new(),
@@ -476,7 +482,7 @@ impl Fs {
     fn apply(&mut self, op: &Op) {
         let before = self.clone();
         self.apply_one(op);
-        if self.shipped_broken() {
+        if self.known && self.shipped_broken() {
             *self = before;
         } else {
             self.ship();
@@ -660,6 +666,10 @@ impl Disk for Rc<RefCell<Fs>> {
         let serial = fs.resolve(bytes_of(path)).map_err(io::Error::from)?;
         fs.opens += 1;
         Ok((stamp, fs.inodes[&serial].bytes.clone()))
+    }
+
+    fn mount_is_known(&self, _path: &Path, _dev: u64) -> bool {
+        self.borrow().known
     }
 }
 
@@ -866,6 +876,9 @@ struct Holder {
     /// How many delivered events had named the file read, at the read.
     named_at_read: u64,
     confirmed_events: [Option<u64>; 2],
+    /// An event reached the checker between the read, as the check dates it, and
+    /// the check.
+    event_between: bool,
 }
 
 /// What the model says about a generation as it begins, for the cost
@@ -928,6 +941,9 @@ struct Reached {
     /// A confirmation of installed contents the per-check cost property
     /// applies to, after an event.
     installed_cost_after_event: u64,
+    /// [`Self::stealth_caught`], of a check of installed contents, on a mount
+    /// that is not known.
+    installed_stealth_caught: u64,
 }
 
 /// Run `steps`, grading every check each generation confirms by the three
@@ -939,10 +955,12 @@ struct Reached {
 fn run(
     granularity: i128,
     no_identity: bool,
+    known: bool,
     steps: &[Step],
     reached: &mut Reached,
 ) -> Result<(), TestCaseError> {
     let fs = Rc::new(RefCell::new(Fs::new(granularity, no_identity)));
+    fs.borrow_mut().known = known;
     let mut checkers = [
         ReadChecks::with_disk(Rc::clone(&fs)),
         ReadChecks::with_disk(Rc::clone(&fs)),
@@ -1053,6 +1071,7 @@ fn run(
                     read_events,
                     named_at_read,
                     confirmed_events: [None, None],
+                    event_between: hints(&checkers[0]) > epoch,
                 });
             }
             Step::Generation(by) => {
@@ -1143,7 +1162,17 @@ fn run(
                             "costly: an identity opened a file; {}",
                             context()
                         ),
-                        Kind::Bytes(Basis::Installed) if holder.settled_read && !racy_now => {
+                        // On a known mount, to the checker that handed it out:
+                        // another knows nothing of it until it has read the
+                        // file, and nor does this one where an event came
+                        // between the read and the check.
+                        Kind::Bytes(Basis::Installed)
+                            if holder.settled_read
+                                && !racy_now
+                                && known
+                                && *by == 0
+                                && !holder.event_between =>
+                        {
                             prop_assert!(
                                 opens == 0,
                                 "costly: installed contents, settled, opened a file; {}",
@@ -1203,6 +1232,13 @@ fn run(
                         let file_unnamed = read_serial.is_some_and(|serial| {
                             model.named.get(&serial).copied().unwrap_or(0) == holder.named_at_read
                         });
+                        if caught
+                            && spelling_unnamed
+                            && file_unnamed
+                            && holder.kind == Kind::Bytes(Basis::Installed)
+                        {
+                            reached.installed_stealth_caught += 1;
+                        }
                         if caught && spelling_unnamed && file_unnamed {
                             reached.stealth_caught += 1;
                             if holder.stealth_between {
@@ -1297,9 +1333,10 @@ proptest! {
     fn a_stamp_check_is_sound_exact_and_cheap(
         granularity in granularity(),
         no_identity in prop::bool::weighted(0.15),
+        known in any::<bool>(),
         steps in prop::collection::vec(step(), 1..40),
     ) {
-        run(granularity, no_identity, &steps, &mut Reached::default())?;
+        run(granularity, no_identity, known, &steps, &mut Reached::default())?;
     }
 }
 
@@ -1314,7 +1351,7 @@ proptest! {
 fn the_generator_reaches_every_dimension() {
     let mut runner = proptest::test_runner::TestRunner::deterministic();
     let mut reached = Reached::default();
-    for _ in 0..8192 {
+    for case in 0..16_384 {
         let granularity = granularity().new_tree(&mut runner).unwrap().current();
         let no_identity = prop::bool::weighted(0.15)
             .new_tree(&mut runner)
@@ -1324,7 +1361,14 @@ fn the_generator_reaches_every_dimension() {
             .new_tree(&mut runner)
             .unwrap()
             .current();
-        run(granularity, no_identity, &steps, &mut reached).unwrap();
+        run(
+            granularity,
+            no_identity,
+            case % 2 == 0,
+            &steps,
+            &mut reached,
+        )
+        .unwrap();
     }
     let floors = [
         reached.stealth_caught,
@@ -1343,6 +1387,7 @@ fn the_generator_reaches_every_dimension() {
         reached.held_no_identity,
         reached.quiet_generations,
         reached.installed_cost_after_event,
+        reached.installed_stealth_caught,
     ];
     assert!(floors.iter().all(|&count| count >= 10), "{reached:#?}");
 }
@@ -1858,7 +1903,7 @@ fn a_file_made_again_at_an_installed_path_is_shipped_contents() {
         Step::Change(Op::Announced(0, b'z', 0)),
         Step::Generation(0),
     ];
-    run(1, false, &steps, &mut Reached::default()).unwrap();
+    run(1, false, true, &steps, &mut Reached::default()).unwrap();
     let (fs, _) = settled();
     fs.borrow_mut().installed_paths.insert(b"/w/a".to_vec());
     fs.borrow_mut().ship();
@@ -1906,7 +1951,7 @@ fn a_file_moved_away_from_an_installed_path_and_back_is_shipped_contents() {
         Step::Change(Op::Rename(5, 3)),
         Step::Generation(0),
     ];
-    run(1, false, &steps, &mut Reached::default()).unwrap();
+    run(1, false, true, &steps, &mut Reached::default()).unwrap();
     // The same ops, step by step, on the model `run` drives.
     let fs = Rc::new(RefCell::new(Fs::new(1, false)));
     fs.borrow_mut().apply(&Op::Advance(2100));

@@ -120,7 +120,8 @@
 //! the path. The stamp of
 //! installed contents ([`Basis::Installed`]) is trusted to stand for its
 //! bytes, by D3's axiom (`Evaluation::checks_and_exempt` in the workspace),
-//! so no event puts it in doubt. A racy stamp is in doubt always. A read
+//! so only an event that does not find the file's mount known puts it in doubt
+//! (below). A racy stamp is in doubt always. A read
 //! recorded as the file's identity alone ([`Observation::Identity`]) holds
 //! while a `stat` finds that identity.
 //!
@@ -132,6 +133,16 @@
 //! each such read is asked again. A mount is asked about at each event, by the
 //! first path a witness found on it, and its class is kept no longer: its device
 //! number can name another mount by the next.
+//!
+//! **A trusted read** is one that its holder does not confirm in every
+//! generation, being of installed contents (D3's axiom). The axiom is of a mount
+//! whose stamps can be trusted, so here too an event doubts what rests on any
+//! other ([`ReadChecks::still_trusted`]). What a trusted read rests on, every
+//! step of the walk to it and the file it is of, is not recorded with it, and is
+//! learnt when it is first asked for such a holder
+//! ([`ReadChecks::confirm_trusted`]). Until then it rests on mounts not known
+//! of, so the first event after it was read doubts it, wherever it is. It is
+//! asked once for every holder that shares it.
 //!
 //! **Within a generation** an entry is `lstat`ed once, so a check holds as of
 //! the moment its entries were looked at in that generation, as a
@@ -163,7 +174,7 @@
 //! it was taken for; and it names its checker, so no other checker's
 //! entries can confirm it.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::hash::{Hash as _, Hasher as _};
@@ -303,8 +314,9 @@ pub enum Basis {
     /// The bytes the read saw, once a watch event has put the stamp in
     /// doubt.
     Content,
-    /// Nothing: the read is of installed contents, which D3's axiom trusts
-    /// never to change in place.
+    /// The bytes the read saw, once a watch event has not found the file's
+    /// mount known: the read is of installed contents, which D3's axiom trusts
+    /// never to change in place where a stamp would show it.
     Installed,
 }
 
@@ -334,11 +346,9 @@ pub struct Event {
 
 /// A stamp of a file known to stand for the bytes a whole-file read saw,
 /// for a check on one [`Basis`], so that what one basis's confirmation
-/// reads costs the other nothing. On [`Basis::Content`] it is known to one
-/// checker ([`ReadChecks::id`]), as of that checker's count of watch events:
+/// reads costs the other nothing. It is known to one checker
+/// ([`ReadChecks::id`]), as of that checker's count of watch events:
 /// another checker's count says nothing of the events this one has seen.
-/// On [`Basis::Installed`] no event puts it in doubt, so it is every
-/// checker's, and its `epoch` is unread.
 #[derive(Clone, Copy, Debug)]
 struct Standing {
     stamp: FileStamp,
@@ -346,22 +356,21 @@ struct Standing {
     known: Knower,
 }
 
-/// Who knows a [`Standing`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Knower {
-    /// The checker of this id, on [`Basis::Content`].
-    Content(u64),
-    /// Every checker, on [`Basis::Installed`].
-    Installed,
-}
+/// Who knows a [`Standing`]: a checker, by its id, on a basis.
+type Knower = (u64, Basis);
 
-impl Knower {
-    fn of(checker: u64, basis: Basis) -> Knower {
-        match basis {
-            Basis::Content => Knower::Content(checker),
-            Basis::Installed => Knower::Installed,
-        }
-    }
+/// When a trusted read was last asked, and where it was found, to one checker.
+#[derive(Clone, Debug)]
+struct Placed {
+    /// The checker that asked it ([`ReadChecks::id`]).
+    checker: u64,
+    /// How many watch events had reached it by then.
+    epoch: Epoch,
+    /// The devices of every step to the answer, and of the file it is of; or
+    /// `None` where they have not been told, or could not be.
+    devices: Option<Vec<u64>>,
+    /// The file a text is of.
+    file: Option<EntryId>,
 }
 
 /// What a checker knows about one distinct read.
@@ -375,6 +384,10 @@ struct Shared {
     /// and basis that knows one: an entry per checker that has confirmed
     /// the check, which at run time is the workspace's one.
     standing: RefCell<Vec<Standing>>,
+    /// Where the read was last found, if something trusts it
+    /// ([`ReadChecks::confirm_trusted`]): an entry per checker that has asked
+    /// it for that.
+    placed: RefCell<Vec<Placed>>,
 }
 
 impl Shared {
@@ -383,6 +396,7 @@ impl Shared {
             read,
             witness: RefCell::new(None),
             standing: RefCell::new(Vec::new()),
+            placed: RefCell::new(Vec::new()),
         }
     }
 
@@ -393,6 +407,15 @@ impl Shared {
             .iter()
             .find(|standing| standing.known == knower)
             .copied()
+    }
+
+    /// Where the checker of id `checker` last found the read, if it has asked
+    /// it for a holder that trusts it.
+    fn placed_by(&self, checker: u64) -> Option<Ref<'_, Placed>> {
+        Ref::filter_map(self.placed.borrow(), |placed| {
+            placed.iter().find(|placed| placed.checker == checker)
+        })
+        .ok()
     }
 
     /// Know `standing`, in place of what its knower knew.
@@ -418,12 +441,12 @@ impl Check {
     /// the bytes the read saw as of `epoch`, `checker`'s count, unless
     /// `checker` knows a later stamp on the check's basis.
     fn stand(&self, epoch: Epoch, checker: u64) {
-        let known = Knower::of(checker, self.basis);
+        let known = (checker, self.basis);
         if let Observation::Stamp(Ok(recorded)) = &self.shared.read.observation
             && self
                 .shared
                 .standing(known)
-                .is_none_or(|standing| known == Knower::Content(checker) && standing.epoch < epoch)
+                .is_none_or(|standing| standing.epoch < epoch)
         {
             self.shared.stand(Standing {
                 stamp: recorded.stamp,
@@ -557,16 +580,15 @@ struct Entry {
     hinted_entries: u64,
 }
 
-/// A device that witnesses hold something of.
-#[derive(Clone, Copy, Debug, Default)]
+/// A device that something held rests on, whose mount every event since
+/// [`Self::from`] has found known.
+#[derive(Clone, Debug)]
 struct Device {
-    /// The first path a witness found on it since an event last doubted it, as
-    /// its index in [`ReadChecks::entries`]: what an event asks about its
-    /// mount by. `None` when no witness taken since holds anything of it.
-    at: Option<usize>,
-    /// The [`ReadChecks::hints`] count of the last watch event that found its
-    /// mount not known, 0 if none has.
-    doubted: u64,
+    /// The first path found on it: what an event asks about its mount by.
+    at: PathBuf,
+    /// The [`ReadChecks::hints`] count when that was: every later event has
+    /// asked about it.
+    from: u64,
 }
 
 /// Why an `lstat` found no entry.
@@ -598,11 +620,16 @@ pub struct ReadChecks<D: Probe = HostDisk> {
     /// equality ignores a trailing separator, which makes an `lstat` follow
     /// a final symlink.
     entry_ids: RefCell<HashMap<OsString, usize>>,
-    /// The devices witnesses hold something of.
+    /// The devices that witnesses, trusted reads and installed files' stamps
+    /// rest on. One whose mount an event finds not known goes, until something
+    /// is found on it again.
     devices: RefCell<BTreeMap<u64, Device>>,
-    /// The latest [`Device::doubted`] of any: while every mount is known, all
-    /// that confirming a witness asks of its devices.
+    /// The [`Self::hints`] count of the last event that found some mount not
+    /// known, 0 if none has: while none has, all that confirming a witness asks
+    /// of its devices.
     last_doubt: Cell<u64>,
+    /// [`Self::devices_to_directory`]'s answers, and the generation they are of.
+    directories: RefCell<(u64, DirectoryDevices)>,
     /// The queries asked this generation beyond `files`' reads.
     counts: Cell<ReadCounts>,
     /// How many queries [`Self::ask`] has asked, ever.
@@ -626,6 +653,10 @@ pub struct ReadChecks<D: Probe = HostDisk> {
     hostfxr_answers: RefCell<Option<(u64, HostfxrAnswers)>>,
 }
 
+/// The devices of the walk to each directory, or `None` where they cannot be
+/// told.
+type DirectoryDevices = HashMap<PathBuf, Option<Vec<u64>>>;
+
 /// Hostfxr's answers, by the library, `exe_dir` and `working_dir` it was
 /// handed, byte for byte: its answer depends on their spellings.
 type HostfxrAnswers = HashMap<(HostfxrPath, HostfxrPath, HostfxrPath), Option<HostfxrResolved>>;
@@ -645,6 +676,7 @@ impl<D: Probe> ReadChecks<D> {
             entry_ids: RefCell::new(HashMap::new()),
             devices: RefCell::new(BTreeMap::new()),
             last_doubt: Cell::new(0),
+            directories: RefCell::new((0, HashMap::new())),
             counts: Cell::new(ReadCounts::default()),
             asked: Cell::new(0),
             hints: Cell::new(0),
@@ -691,7 +723,36 @@ impl<D: Probe> ReadChecks<D> {
             basis,
         };
         check.stand(epoch, self.id);
+        if basis == Basis::Installed
+            && let Observation::Stamp(Ok(recorded)) = &read.observation
+        {
+            self.rests_on(recorded.stamp.dev, &read.path);
+        }
         check
+    }
+
+    /// Something held rests on the device `dev`, found at `at`: every event from
+    /// now on asks about its mount.
+    fn rests_on(&self, dev: u64, at: &Path) {
+        self.devices
+            .borrow_mut()
+            .entry(dev)
+            .or_insert_with(|| Device {
+                at: at.to_path_buf(),
+                from: self.hints.get(),
+            });
+    }
+
+    /// Whether every event since the checker's [`Self::hints`] stood at `epoch`
+    /// has found the mount of `dev` known. One that did not ask, `dev` being
+    /// unheard of then, has not.
+    fn known_since(&self, dev: u64, epoch: u64) -> bool {
+        epoch >= self.hints.get()
+            || self
+                .devices
+                .borrow()
+                .get(&dev)
+                .is_some_and(|device| device.from <= epoch)
     }
 
     /// What this checker holds for `read`, shared with every held check of
@@ -814,20 +875,15 @@ impl<D: Probe> ReadChecks<D> {
     pub fn event(&self, mounts: &Mounts) -> Event {
         let count = self.hints.get() + 1;
         self.hints.set(count);
-        let entries = self.entries.borrow();
-        for (&dev, device) in self.devices.borrow_mut().iter_mut() {
-            if let Some(at) = device.at
-                && !mounts.is_known(self.files.disk(), &entries[at].path, dev, || {
-                    self.count_stat();
-                })
-            {
-                *device = Device {
-                    at: None,
-                    doubted: count,
-                };
+        self.devices.borrow_mut().retain(|&dev, device| {
+            let known = mounts.is_known(self.files.disk(), &device.at, dev, || {
+                self.count_stat();
+            });
+            if !known {
                 self.last_doubt.set(count);
             }
-        }
+            known
+        });
         self.files.event(mounts);
         Event {
             checker: self.id,
@@ -887,6 +943,201 @@ impl<D: Probe> ReadChecks<D> {
                 entry.hinted_entries = event.count;
             }
         }
+    }
+
+    /// Whether `check`'s read has been asked since the last event, for any
+    /// holder that trusts it: no holder need ask it again for that event.
+    pub fn asked_since_event(&self, check: &Check) -> bool {
+        let placed = check.shared.placed_by(self.id);
+        placed.is_some_and(|placed| placed.epoch >= self.epoch())
+    }
+
+    /// Whether `check`'s read, which its holder trusts rather than confirms,
+    /// is still to be trusted, its answer having been as good as asked when the
+    /// checker's count of events was `since`: every event after that, or after
+    /// it was last asked for any holder, found the mounts it rests on known.
+    /// Where those have not been told ([`Self::confirm_trusted`]), any event
+    /// doubts it.
+    pub fn still_trusted(&self, check: &Check, since: Epoch) -> bool {
+        self.epoch() <= since
+            || self.asked_since_event(check)
+            || check.shared.placed_by(self.id).is_some_and(|placed| {
+                let since = since.max(placed.epoch);
+                let devices = placed.devices.as_ref();
+                devices.is_some_and(|devices| self.all_known_since(devices, since))
+            })
+    }
+
+    /// Whether `check`'s read, which its holder trusts, gets the answer recorded
+    /// after an event: asked, if it has not been since, for any holder.
+    pub fn holds_after_event(&self, check: &Check) -> bool {
+        if self.asked_since_event(check) {
+            return true;
+        }
+        if !self.holds(check) {
+            return false;
+        }
+        let mut placed = check.shared.placed.borrow_mut();
+        match placed.iter_mut().find(|placed| placed.checker == self.id) {
+            Some(placed) => {
+                // It may have been found by another way than it was.
+                let told = placed.devices.take();
+                placed.devices = told.filter(|devices| self.all_known_since(devices, placed.epoch));
+                placed.epoch = self.epoch();
+            }
+            None => placed.push(Placed {
+                checker: self.id,
+                epoch: self.epoch(),
+                devices: None,
+                file: None,
+            }),
+        }
+        true
+    }
+
+    /// Whether every event after `since` has found the mount of each of
+    /// `devices` known.
+    pub fn all_known_since<'a>(
+        &self,
+        devices: impl IntoIterator<Item = &'a u64>,
+        since: Epoch,
+    ) -> bool {
+        devices
+            .into_iter()
+            .all(|&dev| self.known_since(dev, since.0))
+    }
+
+    /// [`Self::holds`], in a generation, for a holder that trusts the read from
+    /// now on: it learns the devices the read rests on, those of every step to
+    /// its answer and of the file it is of, and each event asks about them.
+    ///
+    /// The steps are those of the walk to it now. While all are on known
+    /// mounts, what the read rests on is what D3's axiom says an installer
+    /// never changes in place, so the walk is not made again unless the read is
+    /// of another file.
+    pub fn confirm_trusted(&self, check: &Check) -> bool {
+        if !self.holds(check) {
+            return false;
+        }
+        let read = &check.shared.read;
+        let file = match &read.observation {
+            Observation::Text(_) => self.files.file_at(&read.path),
+            _ => None,
+        };
+        let witness = check.shared.witness.borrow();
+        let devices = match &*witness {
+            Some(witness) if witness.checker == self.id => Some(self.devices_of(&witness.items)),
+            _ => {
+                let as_before = check.shared.placed_by(self.id).is_some_and(|placed| {
+                    let devices = placed.devices.as_ref();
+                    let known = |devices: &Vec<u64>| self.all_known_since(devices, placed.epoch);
+                    placed.file == file && devices.is_some_and(known)
+                });
+                if as_before {
+                    for placed in check.shared.placed.borrow_mut().iter_mut() {
+                        if placed.checker == self.id {
+                            placed.epoch = self.epoch();
+                        }
+                    }
+                    return true;
+                }
+                self.devices_to(read)
+            }
+        };
+        let mut placed = check.shared.placed.borrow_mut();
+        placed.retain(|placed| placed.checker != self.id);
+        assert!(
+            devices.as_ref().is_none_or(|devices| !devices.is_empty()),
+            "every walk begins at the root: {read:?}"
+        );
+        placed.push(Placed {
+            checker: self.id,
+            epoch: self.epoch(),
+            devices,
+            file,
+        });
+        true
+    }
+
+    /// The devices `items` hold something of, each of which something now rests
+    /// on.
+    fn devices_of(&self, items: &[Item]) -> Vec<u64> {
+        let entries = self.entries.borrow();
+        let mut devices = Vec::new();
+        for item in items {
+            self.add_device(&mut devices, item.seen.dev(), &entries[item.id].path);
+        }
+        devices
+    }
+
+    /// Add `dev`, found at `at`, to `devices`, on each of which something now
+    /// rests.
+    fn add_device(&self, devices: &mut Vec<u64>, dev: u64, at: &Path) {
+        if !devices.contains(&dev) {
+            self.rests_on(dev, at);
+            devices.push(dev);
+        }
+    }
+
+    /// The devices of every step of the walk to what `read` is of, and of that;
+    /// `None` where the walk cannot be told, as for a witness. The files of a
+    /// directory share the walk to it, and each is looked at once, for a link,
+    /// whose own walk goes on.
+    fn devices_to(&self, read: &Read) -> Option<Vec<u64>> {
+        let generation = self.files.generation()?;
+        let path = &read.path;
+        let whole = || {
+            let follow_last = !matches!(read.observation, Observation::LinkKind(_));
+            let steps = self.resolution(path, follow_last, false, generation)?;
+            let mut devices = self.devices_of(&steps);
+            self.count_stat();
+            if let Ok(stamp) = self.files.disk().stat(path) {
+                self.add_device(&mut devices, stamp.dev, path);
+            }
+            Some(devices)
+        };
+        let spelt_as_components = lexically_normalize(path).as_os_str() == path.as_os_str();
+        let Some(directory) = path.parent().filter(|_| spelt_as_components) else {
+            return whole();
+        };
+        let Some(mut devices) = self.devices_to_directory(directory, generation) else {
+            return whole();
+        };
+        self.count_stat();
+        match self.files.disk().lstat(path) {
+            Ok(entry) if entry.kind == Kind::Link => whole(),
+            Ok(entry) => {
+                self.add_device(&mut devices, entry.stamp.dev, path);
+                Some(devices)
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Some(devices),
+            Err(_) => None,
+        }
+    }
+
+    /// The devices of every step of the walk to the directory `path` leads to,
+    /// and of that, told once in `generation`; `None` where it leads to none, or
+    /// the walk cannot be told.
+    fn devices_to_directory(&self, path: &Path, generation: u64) -> Option<Vec<u64>> {
+        let mut told = self.directories.borrow_mut();
+        if told.0 != generation {
+            *told = (generation, HashMap::new());
+        }
+        if let Some(devices) = told.1.get(path) {
+            return devices.clone();
+        }
+        let steps = self.resolution(path, true, true, generation);
+        let devices = steps.and_then(|steps| {
+            let mut devices = self.devices_of(&steps);
+            if steps.is_empty() {
+                // The root is reached with no name looked up in it.
+                let root = self.lstat(self.entry_id(path), generation).ok()?;
+                self.add_device(&mut devices, root.stamp.dev, path);
+            }
+            Some(devices)
+        });
+        told.1.insert(path.to_path_buf(), devices.clone());
+        devices
     }
 
     /// Whether `check`'s read gets the answer recorded, now. Outside a
@@ -991,8 +1242,9 @@ impl<D: Probe> ReadChecks<D> {
     /// bytes of which hash to `digest`, is still where its path leads, with
     /// those bytes (see the module docs): a `stat` finds its device and
     /// inode, and the stamp standing for its bytes, unless that stamp is in
-    /// doubt (none this checker knows on the check's basis, racy, or, on
-    /// [`Basis::Content`], with a watch event since it was known); a stamp
+    /// doubt (none this checker knows on the check's basis; racy; with a watch
+    /// event since it was known, on [`Basis::Content`]; or with one since that
+    /// found its mount not known, on [`Basis::Installed`]); a stamp
     /// in doubt is confirmed by reading the file (git's
     /// rule for a racy index entry), whose stamp before the read then stands
     /// for the bytes as of now. A stamp not in doubt that has moved fails,
@@ -1001,7 +1253,8 @@ impl<D: Probe> ReadChecks<D> {
         let path = &check.shared.read.path;
         // A stamp this checker knows nothing of (a check another handed
         // out) is in doubt.
-        let standing = check.shared.standing(Knower::of(self.id, check.basis));
+        let known = (self.id, check.basis);
+        let standing = check.shared.standing(known);
         self.count_stat();
         let Ok(now) = self.files.disk().file_stamp(path) else {
             return false;
@@ -1013,7 +1266,7 @@ impl<D: Probe> ReadChecks<D> {
             !standing.stamp.racy
                 && match check.basis {
                     Basis::Content => self.epoch() <= standing.epoch,
-                    Basis::Installed => true,
+                    Basis::Installed => self.known_since(recorded.dev, standing.epoch.0),
                 }
         });
         if let Some(standing) = settled {
@@ -1027,8 +1280,11 @@ impl<D: Probe> ReadChecks<D> {
                 check.shared.stand(Standing {
                     stamp: before,
                     epoch: self.epoch(),
-                    known: Knower::of(self.id, check.basis),
+                    known,
                 });
+                if check.basis == Basis::Installed {
+                    self.rests_on(recorded.dev, path);
+                }
                 true
             }
             _ => false,
@@ -1076,11 +1332,7 @@ impl<D: Probe> ReadChecks<D> {
     /// The witness of `items`, taken in `generation`, at `taken`. An event asks
     /// about the mount of each device they hold something of from now on.
     fn witness(&self, items: Vec<Item>, generation: u64, taken: Nanos) -> Witness {
-        let mut devices = self.devices.borrow_mut();
-        for item in &items {
-            let device = devices.entry(item.seen.dev()).or_default();
-            device.at.get_or_insert(item.id);
-        }
+        self.devices_of(&items);
         Witness {
             checker: self.id,
             wide: items.iter().any(|item| item.wide),
@@ -1134,10 +1386,9 @@ impl<D: Probe> ReadChecks<D> {
         if self.last_doubt.get() <= epoch {
             return false;
         }
-        let devices = self.devices.borrow();
         items
             .iter()
-            .any(|item| devices[&item.seen.dev()].doubted > epoch)
+            .any(|item| !self.known_since(item.seen.dev(), epoch))
     }
 
     /// Whether a watch event has named, since the checker's

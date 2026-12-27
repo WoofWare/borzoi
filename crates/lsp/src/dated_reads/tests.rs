@@ -222,7 +222,8 @@ fn two_absences(checker: &ReadChecks<HostDisk>, dir: &std::path::Path) -> DatedR
     observer.finish().0
 }
 
-/// An exempt read is confirmed after an event, and only then.
+/// An exempt read is asked after an event, structural or not, since what it
+/// rests on is not known until it has been; and only then.
 #[test]
 fn an_exempt_read_is_confirmed_after_an_event() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -231,9 +232,13 @@ fn an_exempt_read_is_confirmed_after_an_event() {
     let began = reads.began();
     let mut checked = checked(reads, &checker, 1);
     std::fs::write(tmp.path().join("a"), "").unwrap();
+    assert!(checked.confirm(&checker, false), "trusted until an event");
     drop(checker.event(&Mounts::default()));
-    assert!(!checked.confirm(&checker, true));
-    assert_eq!(checked.reads().began(), began, "a set that moved is as old");
+    for structural in [false, true] {
+        assert!(!checked.confirm(&checker, structural), "{structural}");
+        assert_eq!(checked.reads().began(), began, "a set that moved is as old");
+    }
+    std::fs::remove_file(tmp.path().join("a")).unwrap();
     assert!(checked.confirm(&checker, false));
     assert_eq!(checked.reads().began(), ReadsBegan::now(&checker));
 }

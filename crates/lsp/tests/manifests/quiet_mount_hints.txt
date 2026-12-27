@@ -6,3 +6,13 @@
 (cases) after a look that went wrong	1088
 (cases) an event's look failing	231
 (cases) one change	1214
+(envs' cases) a name away at the look	40
+(envs' cases) a name gone by the look	2184
+(envs' cases) after a look that went wrong	1632
+(envs' cases) an event's look failing	462
+(envs' cases) one change	1821
+(evaluations' cases) a name away at the look	40
+(evaluations' cases) a name gone by the look	2078
+(evaluations' cases) after a look that went wrong	1088
+(evaluations' cases) an event's look failing	462
+(evaluations' cases) one change	1214

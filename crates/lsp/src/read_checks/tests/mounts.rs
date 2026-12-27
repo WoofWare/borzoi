@@ -36,6 +36,7 @@ use std::fmt;
 use borzoi_oracle_harness::manifest::{self, Manifest};
 
 use super::*;
+use crate::dated_reads::{CheckedReads, DatedReads, ReadsBegan};
 
 /// A path of the model.
 type At = &'static str;
@@ -51,6 +52,7 @@ enum Quiet {
     Root,
     /// The one at `/c`.
     Mount,
+    Both,
     Neither,
 }
 
@@ -154,6 +156,7 @@ impl Tree {
         match self.quiet {
             Quiet::Root => drop(model.quiet.insert(1)),
             Quiet::Mount => drop(model.quiet.insert(MOUNT)),
+            Quiet::Both => model.quiet.extend([1, MOUNT]),
             Quiet::Neither => {}
         }
         model
@@ -515,6 +518,8 @@ enum Asked {
     LinkKind,
     Canonical,
     Listing,
+    /// A DLL's bytes, by the stamp of a whole-file read.
+    Dll,
 }
 
 impl Asked {
@@ -526,17 +531,54 @@ impl Asked {
             Asked::LinkKind => "link kind",
             Asked::Canonical => "canonical path",
             Asked::Listing => "listing",
+            Asked::Dll => "dll",
         }
     }
 }
 
 type Query = (Asked, At);
 
-fn queries(tree: Tree) -> Vec<Query> {
+/// Whose answers a [`Caches`] holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+    /// The server's sources, and reads confirmed in every generation.
+    Confirmed,
+    /// Evaluations, each trusting the one read it made (D3's axiom), told of
+    /// no structural event.
+    Evaluations,
+    /// Envs, each trusting the one read it made.
+    Envs,
+    /// An evaluation and an env for each read, which they share.
+    Together,
+}
+
+/// Whether an event came before the case. The first after a trusted read was
+/// made asks it, wherever it is; a later one, by the mounts it was then found
+/// on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Heard {
+    Nothing,
+    Before,
+}
+
+/// What trusts a read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Trusts {
+    Evaluation,
+    Env,
+}
+
+fn queries(tree: Tree, held: Held) -> Vec<Query> {
     use Asked::*;
-    let every = [Source, Text, Kind, LinkKind, Canonical, Listing];
+    let every: &[Asked] = match held {
+        Held::Confirmed => &[Source, Text, Kind, LinkKind, Canonical, Listing],
+        Held::Evaluations | Held::Envs | Held::Together => {
+            &[Text, Kind, LinkKind, Canonical, Listing, Dll]
+        }
+    };
     every
-        .into_iter()
+        .iter()
+        .copied()
         .flat_map(|asked| tree.paths().iter().map(move |at| (asked, *at)))
         .chain([(Listing, "/")])
         .collect()
@@ -549,8 +591,24 @@ fn answer(model: &Model, (asked, at): Query) -> Observation {
         Asked::LinkKind => Observation::LinkKind(Ok(EntryKind::File)),
         Asked::Canonical => Observation::Canonical(Ok(PathBuf::new())),
         Asked::Listing => Observation::Listing(Ok(Vec::new())),
+        Asked::Dll => {
+            let bytes = model.bytes(p(at));
+            let read = bytes.map(|bytes| ReadStamp {
+                stamp: model.file_stamp(p(at)).unwrap(),
+                read: StampedRead::Bytes(bytes_digest(&bytes)),
+            });
+            return Observation::Stamp(read.map_err(|err| Failure::of(&err)));
+        }
     };
     model.answer(Path::new(at), &query)
+}
+
+/// Whether two answers say the same of the disk: of a DLL, its bytes.
+fn same(a: &Observation, b: &Observation) -> bool {
+    match (a, b) {
+        (Observation::Stamp(Ok(a)), Observation::Stamp(Ok(b))) => a.read == b.read,
+        _ => a == b,
+    }
 }
 
 /// How a generation's look at the watched directory goes wrong.
@@ -595,20 +653,98 @@ enum Server {
 
 type Disk = Rc<RefCell<Model>>;
 
+/// What trusts its one read: an evaluation, or an env, as
+/// [`crate::workspace::Workspace::confirm_env`] confirms it.
+enum Trusting {
+    Evaluation(CheckedReads),
+    Env(Check),
+}
+
 /// A server's caches.
 struct Caches {
+    held: Held,
     checker: ReadChecks<Disk>,
     sources: Vfs<Disk>,
     checks: BTreeMap<Query, Check>,
+    /// Each evaluation or env, and the count of events at its last
+    /// confirmation.
+    trusting: BTreeMap<(Query, Trusts), (Trusting, Epoch)>,
 }
 
 impl Caches {
     fn new(disk: &Disk) -> Caches {
+        Caches::holding(disk, Held::Confirmed)
+    }
+
+    fn holding(disk: &Disk, held: Held) -> Caches {
         Caches {
+            held,
             checker: ReadChecks::with_disk(Rc::clone(disk)),
             sources: Vfs::with_disk(Rc::clone(disk)),
             checks: BTreeMap::new(),
+            trusting: BTreeMap::new(),
         }
+    }
+
+    /// Whether what trusts its read of `query` is served stale: it is
+    /// confirmed as the workspace confirms it, and made again if it does not
+    /// hold. An evaluation and an env that share the read are asked for in turn,
+    /// either first.
+    fn trusted_is_stale(&mut self, disk: &Disk, query: Query) -> bool {
+        let mut stale = false;
+        let holders: &[Trusts] = match (self.held, self.checker.generation().unwrap() % 2) {
+            (Held::Confirmed, _) => unreachable!("nothing is trusted"),
+            (Held::Evaluations, _) => &[Trusts::Evaluation],
+            (Held::Envs, _) => &[Trusts::Env],
+            (Held::Together, 0) => &[Trusts::Evaluation, Trusts::Env],
+            (Held::Together, _) => &[Trusts::Env, Trusts::Evaluation],
+        };
+        for &holder in holders {
+            stale |= self.holder_is_stale(disk, query, holder);
+        }
+        stale
+    }
+
+    fn holder_is_stale(&mut self, disk: &Disk, query: Query, holder: Trusts) -> bool {
+        let fresh = answer(&disk.borrow(), query);
+        if let Some((trusting, at)) = self.trusting.get_mut(&(query, holder)) {
+            let checker = &self.checker;
+            let (holds, recorded) = match trusting {
+                Trusting::Evaluation(reads) => {
+                    let holds = reads.confirm(checker, false);
+                    (holds, reads.reads().reads().reads()[0].observation.clone())
+                }
+                Trusting::Env(check) => {
+                    let holds = checker.epoch() <= *at || checker.holds_after_event(check);
+                    (holds, check.read().observation.clone())
+                }
+            };
+            if holds {
+                *at = checker.epoch();
+                return !same(&recorded, &fresh);
+            }
+        }
+        self.trusting.remove(&(query, holder));
+        // Only a fact is trusted.
+        if a_fact(&fresh) {
+            let read = Read {
+                path: p(query.1).to_path_buf(),
+                observation: fresh,
+            };
+            let began = ReadsBegan::now(&self.checker);
+            let check = self.checker.check(&read, began.epoch(), Basis::Installed);
+            let trusting = match holder {
+                Trusts::Env => Trusting::Env(check),
+                Trusts::Evaluation => {
+                    let reads = DatedReads::stated([read].into_iter().collect(), began);
+                    let checks = (Vec::new(), vec![check]);
+                    Trusting::Evaluation(CheckedReads::new(reads, &self.checker, checks))
+                }
+            };
+            self.trusting
+                .insert((query, holder), (trusting, began.epoch()));
+        }
+        false
     }
 
     /// Ask `queries` in a generation of their own, each of the cache if it
@@ -640,7 +776,9 @@ impl Caches {
         let mut stale = BTreeSet::new();
         for &(asked, at) in queries {
             let path = p(at);
-            let right = if asked == Asked::Source {
+            let right = if self.held != Held::Confirmed {
+                !self.trusted_is_stale(disk, (asked, at))
+            } else if asked == Asked::Source {
                 let text = self.sources.disk_text(path);
                 text.as_deref() == disk.borrow().text(path).ok().as_deref()
             } else {
@@ -699,14 +837,22 @@ impl Case {
     /// What `server` answers stale once the case is over. Where every mount's
     /// stamps show every change, it answers nothing stale before that either,
     /// or this panics.
-    fn stale(&self, server: Server) -> BTreeSet<Query> {
+    fn stale(&self, server: Server, held: Held, heard: Heard) -> BTreeSet<Query> {
         let disk = Rc::new(RefCell::new(self.tree.model()));
-        let queries = queries(self.tree);
+        let queries = queries(self.tree, held);
         // Every stamp is old by the next generation.
         let pass = || disk.borrow_mut().clock += 10 * SECOND;
-        let mut caches = Caches::new(&disk);
+        let mut caches = Caches::holding(&disk, held);
         // Until every witness has narrowed.
         for _ in 0..3 {
+            pass();
+            assert_eq!(caches.ask(&disk, &queries), BTreeSet::new(), "{self}");
+            if heard == Heard::Before {
+                pass();
+                caches.hint(&disk, &[None], None);
+            }
+        }
+        if heard == Heard::Before {
             pass();
             assert_eq!(caches.ask(&disk, &queries), BTreeSet::new(), "{self}");
         }
@@ -760,6 +906,44 @@ impl Case {
             told(&mut caches, &waiting, None);
         }
         caches.ask(&disk, &queries)
+    }
+
+    /// Whether every change is to entries of quiet mounts alone. An installed
+    /// version is trusted never to change in place on a mount that shows
+    /// changes (D3's axiom), so what an evaluation trusts there is asked again
+    /// only after a structural event.
+    fn is_confined(&self) -> bool {
+        let on_root = matches!(self.tree.quiet, Quiet::Root | Quiet::Both);
+        self.steps.iter().all(|step| match step {
+            Step::Generation(_, Some(Wrong::Another)) => on_root,
+            Step::Change(change, _) => change.at().into_iter().all(|at| match self.tree.quiet {
+                Quiet::Root => self.tree.mount(at) != MOUNT,
+                Quiet::Mount => self.tree.mount(at) == MOUNT,
+                Quiet::Both => true,
+                Quiet::Neither => false,
+            }),
+            Step::Handle { .. } | Step::Generation(..) => true,
+        })
+    }
+
+    /// Whether an event is handled after every generation that found another
+    /// directory in the place of one: an env or an evaluation made of it trusts
+    /// what it found until an event.
+    fn swaps_are_heard_of(&self) -> bool {
+        let mut heard = self.steps.iter().rev();
+        let mut waiting = 0;
+        for step in self.steps.iter() {
+            match step {
+                Step::Change(..) => waiting += 1,
+                Step::Handle { events, .. } => waiting -= events,
+                Step::Generation(..) => {}
+            }
+        }
+        waiting > 0
+            || heard
+                .by_ref()
+                .take_while(|step| !matches!(step, Step::Handle { .. }))
+                .all(|step| !matches!(step, Step::Generation(_, Some(Wrong::Another))))
     }
 
     /// Whether the steps can be taken: each change can be made when it is, its
@@ -989,7 +1173,7 @@ fn is_silent(tree: Tree, change: Change) -> bool {
     let on_quiet = match tree.quiet {
         Quiet::Root => tree.mount(change.at()[0]) != MOUNT,
         Quiet::Mount => tree.mount(change.at()[0]) == MOUNT,
-        Quiet::Neither => true,
+        Quiet::Both | Quiet::Neither => true,
     };
     on_quiet && matches!(change, Change::Write(_) | Change::Replace(..))
 }
@@ -1083,27 +1267,66 @@ fn enumerated(quiet: &[Quiet]) -> [(&'static str, Vec<Case>); 5] {
     ]
 }
 
-/// No answer of `cases` is stale once their events are handled.
-fn assert_events_suffice(cases: &[Case]) {
+/// The trees whose evaluations and envs are graded: with both mounts quiet,
+/// every change is one an evaluation must hear of.
+const SOME_QUIET: &[Quiet] = &[Quiet::Root, Quiet::Mount, Quiet::Both];
+
+/// No answer that `held` holds is stale once the events of `cases` are
+/// handled.
+fn assert_events_suffice(cases: &[Case], held: Held) {
+    let heard: &[Heard] = match held {
+        Held::Confirmed => &[Heard::Nothing],
+        // An env asks after every event alike.
+        Held::Envs => &[Heard::Before],
+        Held::Evaluations | Held::Together => &[Heard::Nothing, Heard::Before],
+    };
     on_threads(cases, |case| {
-        let stale = case.stale(Server::Hints);
-        assert!(stale.is_empty(), "stale: {}, after {case}", spelt(&stale));
+        for &heard in heard {
+            let stale = case.stale(Server::Hints, held, heard);
+            assert!(
+                stale.is_empty(),
+                "{held:?}, heard {heard:?}: stale: {}, after {case}",
+                spelt(&stale)
+            );
+        }
     });
 }
 
-/// An event leaves nothing stale on a mount whose stamps never show a change;
-/// and how many cases that is held over.
+/// The cases of `cases` that an evaluation must hear of.
+fn confined(cases: Vec<Case>) -> Vec<Case> {
+    cases.into_iter().filter(Case::is_confined).collect()
+}
+
+/// [`sampled`], of the cases an env must hear of.
+fn sampled_heard(quiet: &[Quiet]) -> Vec<Case> {
+    let mut cases = sampled(quiet, SAMPLES, SEED);
+    cases.retain(Case::swaps_are_heard_of);
+    cases
+}
+
+/// An event leaves nothing stale on a mount whose stamps never show a change:
+/// no source, no confirmed read, and nothing an evaluation or an env trusts.
+/// And how many cases that is held over.
 #[test]
 fn events_leave_nothing_stale_on_a_quiet_mount() {
     let mut counts: Vec<(String, String)> = Vec::new();
-    let mut written = BTreeSet::new();
+    let mut grade = |label: &str, enumerator: &str, cases: &[Case], held: Held| {
+        counts.push((format!("({label}) {enumerator}"), cases.len().to_string()));
+        let written: BTreeSet<String> = cases.iter().map(Case::to_string).collect();
+        assert_eq!(written.len(), cases.len(), "two cases are written alike");
+        assert_events_suffice(cases, held);
+    };
     for (enumerator, cases) in enumerated(ONE_QUIET) {
-        counts.push((format!("(cases) {enumerator}"), cases.len().to_string()));
-        for case in &cases {
-            let case = case.to_string();
-            assert!(written.insert(case.clone()), "two cases are written {case}");
-        }
-        assert_events_suffice(&cases);
+        grade("cases", enumerator, &cases, Held::Confirmed);
+    }
+    for (enumerator, cases) in enumerated(SOME_QUIET) {
+        grade("envs' cases", enumerator, &cases, Held::Envs);
+        grade(
+            "evaluations' cases",
+            enumerator,
+            &confined(cases),
+            Held::Evaluations,
+        );
     }
     manifest::check(
         &p(env!("CARGO_MANIFEST_DIR")).join("tests/manifests/quiet_mount_hints.txt"),
@@ -1119,7 +1342,7 @@ fn assert_stamps_suffice(cases: &[Case]) {
     on_threads(cases, |case| {
         assert_eq!(case.tree.quiet, Quiet::Neither);
         for server in [Server::Hints, Server::Ignores] {
-            let stale = case.stale(server);
+            let stale = case.stale(server, Held::Confirmed, Heard::Nothing);
             assert_eq!(stale, BTreeSet::new(), "{server:?}: {case}");
         }
     });
@@ -1141,7 +1364,7 @@ fn stamps_that_show_every_change_need_no_event() {
 fn an_event_on_known_mounts_costs_a_look_at_each() {
     for tree in trees(&[Quiet::Neither]) {
         let disk = Rc::new(RefCell::new(tree.model()));
-        let queries = queries(tree);
+        let queries = queries(tree, Held::Confirmed);
         let mut told = Caches::new(&disk);
         let mut untold = Caches::new(&disk);
         for _ in 0..3 {
@@ -1242,6 +1465,247 @@ fn a_deleted_mount_point_costs_its_device_one_event() {
     assert_eq!([asks(&left), asks(&left), asks(&left)], [1, 0, 0]);
 }
 
+/// Once a trusted read has been asked after an event, for an evaluation or for
+/// an env, no other holder asks it for that event, in that generation or a later
+/// one.
+#[test]
+fn a_trusted_read_is_asked_once_for_all_that_share_it() {
+    for tree in trees(&[Quiet::Neither, Quiet::Both]) {
+        for [first, second] in [
+            [Held::Evaluations, Held::Envs],
+            [Held::Envs, Held::Evaluations],
+        ] {
+            let disk = Rc::new(RefCell::new(tree.model()));
+            let mut caches = Caches::holding(&disk, Held::Together);
+            let queries: Vec<Query> = queries(tree, Held::Together)
+                .into_iter()
+                .filter(|&query| a_fact(&answer(&disk.borrow(), query)))
+                .collect();
+            caches.ask(&disk, &queries);
+            for event in 0..3 {
+                disk.borrow_mut().clock += 10 * SECOND;
+                caches.hint(&disk, &[None], None);
+                let mut costs = |held: Held| {
+                    disk.borrow_mut().clock += 10 * SECOND;
+                    caches.held = held;
+                    caches.costs(&disk, |caches| drop(caches.answers(&disk, &queries)))
+                };
+                // On known mounts an evaluation asks at the first event alone,
+                // and an env at each, as neither would on the other's account.
+                let nothing = ReadCounts::default();
+                let known = tree.quiet == Quiet::Neither;
+                let asks = |held: Held| held == Held::Envs || !known || event == 0;
+                let context = format!("{first:?} first, event {event}: {tree:?}");
+                assert_eq!(costs(first) != nothing, asks(first), "{context}");
+                assert_eq!(costs(second) != nothing, !asks(first), "{context}");
+                assert_eq!([costs(first), costs(second)], [nothing; 2], "{context}");
+            }
+        }
+    }
+}
+
+/// An evaluation of the text at `/a/x`, on a checker over `disk`, and a way to
+/// confirm it after an event, structural or not, in a generation of its own.
+struct Evaluated {
+    checker: ReadChecks<Disk>,
+    reads: CheckedReads,
+}
+
+impl Evaluated {
+    fn of(disk: &Disk) -> Evaluated {
+        let checker = ReadChecks::with_disk(Rc::clone(disk));
+        let read = Read {
+            path: p("/a/x").to_path_buf(),
+            observation: answer(&disk.borrow(), (Asked::Text, "/a/x")),
+        };
+        let began = ReadsBegan::now(&checker);
+        let check = checker.check(&read, began.epoch(), Basis::Installed);
+        let reads = DatedReads::stated([read].into_iter().collect(), began);
+        let reads = CheckedReads::new(reads, &checker, (Vec::new(), vec![check]));
+        Evaluated { checker, reads }
+    }
+
+    fn holds_after(&mut self, disk: &Disk, structural: bool) -> bool {
+        drop(self.checker.event(&Mounts::default()));
+        disk.borrow_mut().clock += 10 * SECOND;
+        self.checker.begin_generation(Nanos(disk.borrow().clock));
+        let holds = self.reads.confirm(&self.checker, structural);
+        self.checker.end_generation();
+        holds
+    }
+}
+
+/// On known mounts an evaluation that has been asked once is trusted through
+/// every event but a structural one, which asks it all again.
+#[test]
+fn a_structural_event_asks_what_is_trusted_on_known_mounts() {
+    let disk = Rc::new(RefCell::new(trees(&[Quiet::Neither])[0].model()));
+    let mut evaluated = Evaluated::of(&disk);
+    assert!(evaluated.holds_after(&disk, false));
+    // Installed contents changed in place, which D3's axiom says none does.
+    disk.borrow_mut().change(Change::Write("/a/x"));
+    assert!(evaluated.holds_after(&disk, false), "trusted");
+    assert!(!evaluated.holds_after(&disk, true), "asked");
+}
+
+/// A trusted text that a structural event finds to be another file of the same
+/// bytes rests from then on where that is: here, through a link, on a mount that
+/// is not known.
+#[test]
+fn a_trusted_text_that_moved_rests_on_the_mount_it_moved_to() {
+    let disk = Rc::new(RefCell::new(trees(&[Quiet::Mount])[0].model()));
+    let mut evaluated = Evaluated::of(&disk);
+    assert!(evaluated.holds_after(&disk, false));
+    {
+        let mut model = disk.borrow_mut();
+        let bytes = model.bytes(p("/a/x")).unwrap();
+        model.write(p("/c/x"), &bytes);
+        model.remove(p("/a/x"));
+        assert!(model.create(p("/a/x"), Node::Link(PathBuf::from("/c/x"))));
+    }
+    assert!(evaluated.holds_after(&disk, true), "the same text");
+    disk.borrow_mut().change(Change::Write("/c/x"));
+    assert!(!evaluated.holds_after(&disk, false), "it changed");
+}
+
+/// An env's ask after an event that did not find a mount known tells an
+/// evaluation that shares the read nothing of where it is found now, though the
+/// mount it was found on is known again: the text at `/a/x` comes to lie on a
+/// third.
+#[test]
+fn an_env_s_ask_does_not_place_what_was_doubted() {
+    const THIRD: u64 = 3;
+    let disk = Rc::new(RefCell::new(trees(&[Quiet::Neither])[0].model()));
+    let link = |model: &mut Model, at: &str, to: &str| {
+        model.remove(p(at));
+        assert!(model.create(p(at), Node::Link(PathBuf::from(to))));
+    };
+    {
+        let mut model = disk.borrow_mut();
+        assert!(model.create(p("/n"), Node::Dir));
+        model.entries.get_mut(p("/n")).unwrap().dev = THIRD;
+        let bytes = model.bytes(p("/c/x")).unwrap();
+        assert!(model.create(p("/n/x"), Node::File(bytes)));
+        model.entries.get_mut(p("/n/x")).unwrap().dev = THIRD;
+        link(&mut model, "/a/x", "/c/x");
+        model.clock += 10 * SECOND;
+    }
+    let mut evaluated = Evaluated::of(&disk);
+    assert!(evaluated.holds_after(&disk, false));
+    // The second mount is not known, and leads to the third, which is not either.
+    link(&mut disk.borrow_mut(), "/c/x", "/n/x");
+    disk.borrow_mut().quiet.extend([MOUNT, THIRD]);
+    drop(evaluated.checker.event(&Mounts::default()));
+    disk.borrow_mut().clock += 10 * SECOND;
+    evaluated
+        .checker
+        .begin_generation(Nanos(disk.borrow().clock));
+    let read = &evaluated.reads.reads().reads().reads()[0];
+    let epoch = evaluated.checker.epoch();
+    let env = evaluated.checker.check(read, epoch, Basis::Installed);
+    assert!(evaluated.checker.holds_after_event(&env), "the same text");
+    // The second is known again, by the next event, and something rests on it.
+    disk.borrow_mut().quiet.remove(&MOUNT);
+    evaluated.checker.rests_on(MOUNT, p("/c"));
+    evaluated.checker.end_generation();
+    disk.borrow_mut().change(Change::Write("/n/x"));
+    assert!(!evaluated.holds_after(&disk, false), "it changed");
+}
+
+/// [`a_deleted_directory_costs_its_device_one_event`], of what an env and an
+/// evaluation trust: a text, and a DLL, by the files opened to read them again.
+#[test]
+fn a_deleted_directory_costs_what_is_trusted_one_event() {
+    for held in [Held::Envs, Held::Evaluations] {
+        for asked in [Asked::Text, Asked::Dll] {
+            let tree = trees(&[Quiet::Neither])[0];
+            let disk = Rc::new(RefCell::new(tree.model()));
+            let mut caches = Caches::holding(&disk, held);
+            // Each step to a file is a directory of its own, so that the device
+            // is asked about by one that goes.
+            for at in ["/a", "/c"] {
+                disk.borrow_mut().entries.get_mut(p(at)).unwrap().dev = 7;
+            }
+            for at in ["/a/x", "/c/x"] {
+                disk.borrow_mut().entries.get_mut(p(at)).unwrap().dev = 7;
+            }
+            // What asking the reads again cost, before an event.
+            let mut costs = |queries: &[Query]| {
+                disk.borrow_mut().clock += 10 * SECOND;
+                let asked = caches.costs(&disk, |caches| {
+                    assert_eq!(caches.answers(&disk, queries), BTreeSet::new());
+                });
+                caches.hint(&disk, &[None], None);
+                asked
+            };
+            let left = [(asked, "/c/x")];
+            let all = [(asked, "/a/x"), left[0]];
+            costs(&all);
+            costs(&all);
+            let settled = costs(&left);
+            disk.borrow_mut().change(Change::Remove("/a"));
+            // The event after this read finds `/a` gone.
+            assert_eq!(costs(&left), settled, "{held:?}, {asked:?}");
+            let doubted = costs(&left);
+            let after = [costs(&left), costs(&left)];
+            assert_ne!(doubted, settled, "{held:?}, {asked:?}: asked again");
+            assert_eq!(after, [settled, settled], "{held:?}, {asked:?}: once");
+        }
+    }
+}
+
+/// What is trusted of the root's own entries rests on the root's mount, though
+/// no name is looked up on the way there: a file that comes to be there is
+/// heard of.
+#[test]
+fn what_is_trusted_of_the_root_rests_on_its_mount() {
+    for held in [Held::Envs, Held::Evaluations] {
+        for asked in [Asked::Text, Asked::Dll, Asked::Kind, Asked::Listing] {
+            let disk = Rc::new(RefCell::new(trees(&[Quiet::Root])[0].model()));
+            let mut caches = Caches::holding(&disk, held);
+            let at = if asked == Asked::Listing { "/" } else { "/h" };
+            for _ in 0..3 {
+                disk.borrow_mut().clock += 10 * SECOND;
+                caches.ask(&disk, &[(asked, at)]);
+                caches.hint(&disk, &[None], None);
+            }
+            disk.borrow_mut().clock += 10 * SECOND;
+            caches.ask(&disk, &[(asked, at)]);
+            disk.borrow_mut().change(Change::Create("/h"));
+            caches.hint(&disk, &[None], None);
+            let stale = caches.ask(&disk, &[(asked, at)]);
+            assert!(stale.is_empty(), "{held:?}: stale: {}", spelt(&stale));
+        }
+    }
+}
+
+/// A trusted text or DLL rests on the mount of its own file too, which one file
+/// mounted over another has apart from its directory's.
+#[test]
+fn what_is_trusted_rests_on_its_own_file() {
+    for held in [Held::Envs, Held::Evaluations] {
+        for asked in [Asked::Text, Asked::Dll] {
+            let tree = trees(&[Quiet::Mount])[0];
+            let mut model = tree.model();
+            model.entries.get_mut(p("/a/x")).unwrap().dev = MOUNT;
+            let disk = Rc::new(RefCell::new(model));
+            let mut caches = Caches::holding(&disk, held);
+            let queries = [(asked, "/a/x")];
+            for _ in 0..3 {
+                disk.borrow_mut().clock += 10 * SECOND;
+                caches.ask(&disk, &queries);
+                caches.hint(&disk, &[None], None);
+            }
+            disk.borrow_mut().clock += 10 * SECOND;
+            caches.ask(&disk, &queries);
+            disk.borrow_mut().change(Change::Write("/a/x"));
+            caches.hint(&disk, &[None], None);
+            let stale = caches.ask(&disk, &queries);
+            assert!(stale.is_empty(), "{held:?}: stale: {}", spelt(&stale));
+        }
+    }
+}
+
 /// A mount's class is not kept past the event that asked it: a mount whose
 /// stamps show nothing can take the place, and the device number, of one that
 /// an event found known.
@@ -1249,7 +1713,7 @@ fn a_deleted_mount_point_costs_its_device_one_event() {
 fn a_mount_is_asked_about_at_every_event() {
     for tree in trees(&[Quiet::Neither]) {
         let disk = Rc::new(RefCell::new(tree.model()));
-        let queries = queries(tree);
+        let queries = queries(tree, Held::Confirmed);
         let mut caches = Caches::new(&disk);
         let generations = |caches: &mut Caches| {
             for _ in 0..3 {
@@ -1287,7 +1751,7 @@ fn an_event_doubts_what_its_own_generation_confirmed() {
         for change in changes {
             let disk = Rc::new(RefCell::new(tree.model()));
             disk.borrow_mut().quiet.extend([1, MOUNT]);
-            let queries = queries(tree);
+            let queries = queries(tree, Held::Confirmed);
             let mut caches = Caches::new(&disk);
             for _ in 0..3 {
                 disk.borrow_mut().clock += 10 * SECOND;
@@ -1361,7 +1825,7 @@ fn assert_rows(issue: &str, rows: Vec<Row>) {
         };
         let case = Case { tree, steps };
         assert!(case.can_run(), "{issue}, {row}: {case}");
-        let ignoring = case.stale(Server::Ignores);
+        let ignoring = case.stale(Server::Ignores, Held::Confirmed, Heard::Nothing);
         let missed: Vec<&Query> = reads
             .iter()
             .filter(|read| !ignoring.contains(read))
@@ -1370,8 +1834,19 @@ fn assert_rows(issue: &str, rows: Vec<Row>) {
             missed.is_empty(),
             "{issue}, {row}: right without events: {missed:?}"
         );
-        let stale = case.stale(Server::Hints);
-        assert!(stale.is_empty(), "{issue}, {row}: stale: {}", spelt(&stale));
+        for held in [
+            Held::Confirmed,
+            Held::Evaluations,
+            Held::Envs,
+            Held::Together,
+        ] {
+            let stale = case.stale(Server::Hints, held, Heard::Before);
+            assert!(
+                stale.is_empty(),
+                "{issue}, {row}, {held:?}: stale: {}",
+                spelt(&stale)
+            );
+        }
     }
 }
 
@@ -1555,7 +2030,9 @@ fn sampled(quiet: &[Quiet], n: usize, seed: u64) -> Vec<Case> {
                     steps.push(Step::Handle { events, fails });
                 }
                 _ => {
-                    let asked = queries(tree).into_iter().filter(|_| below(2) == 0);
+                    let asked = queries(tree, Held::Confirmed)
+                        .into_iter()
+                        .filter(|_| below(2) == 0);
                     let asked = asked.collect();
                     let is_dir = matches!(
                         model.borrow().entries.get(p(tree.watched())),
@@ -1585,8 +2062,14 @@ fn sampled(quiet: &[Quiet], n: usize, seed: u64) -> Vec<Case> {
 #[test]
 #[ignore = "a hundred thousand cases; run by tools/ci/corpus-sweeps.sh"]
 fn deep_events_leave_nothing_stale_on_a_quiet_mount() {
-    assert_events_suffice(&enumerate_two(ONE_QUIET));
-    assert_events_suffice(&sampled(ONE_QUIET, SAMPLES, SEED));
+    assert_events_suffice(&enumerate_two(ONE_QUIET), Held::Confirmed);
+    assert_events_suffice(&sampled(ONE_QUIET, SAMPLES, SEED), Held::Confirmed);
+    for cases in [enumerate_two(SOME_QUIET), sampled_heard(SOME_QUIET)] {
+        assert_events_suffice(&cases, Held::Envs);
+        let cases = confined(cases);
+        assert_events_suffice(&cases, Held::Evaluations);
+        assert_events_suffice(&cases, Held::Together);
+    }
 }
 
 /// [`stamps_that_show_every_change_need_no_event`], over the sweep's cases.
