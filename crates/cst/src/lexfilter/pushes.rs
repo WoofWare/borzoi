@@ -288,7 +288,7 @@ impl<'a> Filter<'a> {
                 },
             );
             self.swallow(SwallowedKind::Module, &tt);
-            return Step::Restart;
+            return Step::Swallow;
         }
 
         // TYPE → push CtxtTypeDefns and swallow the token.
@@ -316,7 +316,7 @@ impl<'a> Filter<'a> {
                 },
             );
             self.swallow(SwallowedKind::Type, &tt);
-            return Step::Restart;
+            return Step::Swallow;
         }
         Step::Pass(tt)
     }
