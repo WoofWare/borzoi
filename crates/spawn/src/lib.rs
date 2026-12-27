@@ -105,6 +105,21 @@ pub fn output_bounded(cmd: Command, timeout: Duration) -> io::Result<Output> {
         .map_err(io::Error::from)
 }
 
+/// Kill every process in the group `group` leads, if there is one
+/// ([`BoundedCommand::kill_tree`]). A group with no member left is no error.
+fn kill_group(group: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(group) = group.and_then(|id| libc::pid_t::try_from(id).ok()) {
+        // SAFETY: `killpg` only sends a signal. The group is the one we made
+        // the child lead, which no other group can take while it has members.
+        unsafe {
+            libc::killpg(group, libc::SIGKILL);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = group;
+}
+
 /// Why [`BoundedCommand::run`] couldn't return the command's output.
 /// A command that exits with a non-zero status can still return [`Output`].
 #[derive(Debug)]
@@ -191,6 +206,9 @@ pub struct BoundedCommand {
     stderr: Stderr,
     /// Read the environment only if the caller didn't set a timeout.
     timeout: Option<Duration>,
+    /// Whether the child runs in a process group of its own, which we kill
+    /// whole ([`Self::kill_tree`]).
+    kill_tree: bool,
 }
 
 impl BoundedCommand {
@@ -203,6 +221,7 @@ impl BoundedCommand {
             stdin: Vec::new(),
             stderr: Stderr::Capture,
             timeout: None,
+            kill_tree: false,
         }
     }
 
@@ -243,6 +262,17 @@ impl BoundedCommand {
         self
     }
 
+    /// Runs the child in a process group of its own, and kills that whole
+    /// group: when time runs out, and as soon as the child itself exits, so
+    /// that nothing it started outlives it or keeps its pipes open. Use this
+    /// for a child that starts others, such as MSBuild and its worker nodes.
+    /// A descendant that leaves the group on purpose (`setsid`) escapes it.
+    /// On platforms other than Unix this does nothing.
+    pub fn kill_tree(mut self) -> Self {
+        self.kill_tree = true;
+        self
+    }
+
     /// Starts the child and returns its exit status and captured output.
     ///
     /// Check [`Output::status`] even when `run` returns `Ok`. For example, if
@@ -270,9 +300,17 @@ impl BoundedCommand {
                 Stderr::Capture => Stdio::piped(),
                 Stderr::Inherit => Stdio::inherit(),
             });
+        #[cfg(unix)]
+        if self.kill_tree {
+            use std::os::unix::process::CommandExt as _;
+            self.cmd.process_group(0);
+        }
         // Killing by process ID relies on the parent leaving this child's
         // exit status for us to collect (#1462).
         let mut child = spawn_serialised(&mut self.cmd).map_err(ChildFailure::Spawn)?;
+        // The child leads its group, whose ID is the child's: the group
+        // outlives the child while any member is left.
+        let group = self.kill_tree.then(|| child.id());
 
         // A child may fill its stdout buffer and stop reading stdin. If we
         // were still writing stdin on the same thread, we'd both be stuck.
@@ -308,6 +346,7 @@ impl BoundedCommand {
                     event = match child.try_wait() {
                         Ok(Some(exited)) => {
                             status = Some(exited);
+                            kill_group(group);
                             RunEvent::Exited
                         }
                         Ok(None) => RunEvent::Running,
@@ -329,13 +368,18 @@ impl BoundedCommand {
                     event = record_pipe_result(writer.recv_timeout(wait).ok(), &mut unwritten);
                 }
                 RunStep::KillWedged(after) => {
-                    // The child may still be running. We own only this
-                    // process, so any descendants can keep running.
+                    // The child may still be running. Unless it runs in a
+                    // group of its own, we own only this process, so any
+                    // descendants can keep running.
+                    kill_group(group);
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(ChildFailure::Wedged { after });
                 }
-                RunStep::Wedged(after) => return Err(ChildFailure::Wedged { after }),
+                RunStep::Wedged(after) => {
+                    kill_group(group);
+                    return Err(ChildFailure::Wedged { after });
+                }
                 RunStep::Done => break,
             }
         }

@@ -159,6 +159,71 @@ fn run_times_out_if_a_descendant_keeps_an_output_pipe_open() {
     }
 }
 
+/// With [`BoundedCommand::kill_tree`], what the child started dies with it:
+/// the backgrounded `sleep` that holds stdout open is killed as soon as the
+/// shell exits, so the output is collected without waiting for the time
+/// limit. Without it, the same script waits out the limit (the test above).
+#[test]
+fn kill_tree_kills_what_the_child_left_behind() {
+    // The `sleep` outlasts the limit, so only killing it can end the run
+    // before the limit does.
+    for script in [
+        "sleep 600 2>/dev/null & exit 0",
+        "sleep 600 >/dev/null & exit 0",
+    ] {
+        let out = BoundedCommand::new(sh(script))
+            .timeout(Duration::from_secs(60))
+            .kill_tree()
+            .run()
+            .unwrap_or_else(|e| panic!("{script}: the pipe was left open: {e:?}"));
+        assert!(out.status.success(), "{script}");
+    }
+}
+
+/// With [`BoundedCommand::kill_tree`], a time-out kills the child and what it
+/// started: the shell's backgrounded `sleep` is dead (gone, or a zombie no
+/// one has reaped) once `run` returns. Without it, that `sleep` keeps
+/// running.
+#[cfg(target_os = "linux")]
+#[test]
+fn kill_tree_kills_the_whole_tree_on_a_time_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let pidfile = dir.path().join("pid");
+    let err = BoundedCommand::new(sh(&format!(
+        "sleep 120 >/dev/null 2>&1 & echo $! > '{}'; sleep 120",
+        pidfile.display()
+    )))
+    .timeout(Duration::from_secs(2))
+    .kill_tree()
+    .run()
+    .expect_err("the shell outlives the limit");
+    assert!(
+        matches!(err, ChildFailure::Wedged { .. }),
+        "expected a time-out, got {err:?}"
+    );
+    #[allow(clippy::disallowed_methods)] // a test's own file
+    let pid = std::fs::read_to_string(&pidfile).expect("the shell wrote its job's ID");
+    let stat = format!("/proc/{}/stat", pid.trim());
+    // A signal is delivered soon after `killpg`, not at once: wait for it,
+    // within a bound that only a run that failed to kill would reach.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        #[allow(clippy::disallowed_methods)] // the kernel's view of the process
+        let state = std::fs::read_to_string(&stat)
+            .ok()
+            .and_then(|s| s.rsplit_once(") ").map(|(_, rest)| rest.chars().next()))
+            .flatten();
+        if matches!(state, None | Some('Z' | 'X')) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the backgrounded sleep still runs"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn run_reports_a_write_error_even_if_the_child_exits_successfully() {
     // Reads one line of many, then exits 0 — so the rest of the input hits a

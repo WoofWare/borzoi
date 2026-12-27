@@ -408,6 +408,12 @@ pub enum Unobserved {
     /// (`crate::read_checks::ReadChecks`), so what hostfxr read to answer
     /// is seen through the answer.
     SdkHost,
+    /// Asking MSBuild for a C# project's compiler step
+    /// (`crate::csharp_compiler::ask`): the log MSBuild writes into the
+    /// caller's scratch directory, and whether the compiler that log names is
+    /// there. No stage routes it: nothing in the server asks yet, and what
+    /// MSBuild itself reads to answer is not observed at all.
+    CSharpCompiler,
     /// No part of the server: a test, an example, another crate's
     /// differential, or an oracle the library holds for one
     /// (`crate::restore::restore_graph`). It answers once and keeps nothing
