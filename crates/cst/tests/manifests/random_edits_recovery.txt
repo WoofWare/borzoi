@@ -1216,7 +1216,6 @@
 2421 | loses Attributes@34, we have nothing: `[<A`
 2425 | loses Expr@17, we have nothing: `->`
 2426 | loses Expr@6, we have nothing: `(`
-2428 | loses Let@0, we have Expr in anonymous: `let g () =`
 2429 | FCS rejects, we accept
 243 | FCS accepts, we reject
 243 | loses Exception@68, we have nothing: `exception E of int with`
@@ -3903,7 +3902,6 @@
 8958 | loses module@0, we have nothing: `module`
 8958 | moves Exception@7 from module@0, we have Exception in anonymous: `exception F of int with`
 8963 | FCS rejects, we accept
-8968 | loses Let@1, we have Expr in anonymous: `let f a = a + 1`
 8977 | moves Expr@60 from anonymous, we have Expr in anonymous/nested@0: `[|`
 8982 | loses Expr@19, we have nothing: `->`
 8988 | loses Let@98, we have nothing: `let z = 3`
