@@ -1,0 +1,31 @@
+## 2206 a module that holds a generic type without the next name
+   expr Parser.State.Length | model ('case', ('P.fs', 3)) | F# [('case', 'Parser', ('P.fs', 3))] ok
+   expr Parser.State.Empty | model ('member', ('L.fs', 3)) | F# [('member', 'Empty', ('L.fs', 4))] ok
+   expr Parser.State | model ('ctor', ('L.fs', 3)) | F# [('ctor', 'State', ('L.fs', 3))] ok
+## 2108 a namespace implied by a longer header
+   expr DateTime.UtcNow.Year.Foo | model ('member', ('D.fs', 2)) | F# [('member', 'Foo', ('D.fs', 3))] ok
+   expr DateTime.UtcNow | model ('member', ('S.fs', 2)) | F# [('member', 'UtcNow', ('S.fs', 3))] ok
+## 1355 the root's path against the enclosing namespace's
+   expr G.Demo.Calc.Zero | model ('val', ('A.fs', 3)) | F# [('val', 'Zero', ('A.fs', 3))] ok
+   expr global.G.Demo.Calc.Zero | model ('val', ('B.fs', 3)) | F# [('val', 'Zero', ('B.fs', 3))] ok
+## 1336 a module beside a type of its name
+   expr Lib.A.B.v | model ('val', ('L.fs', 5)) | F# [('val', 'v', ('L.fs', 5))] ok
+   expr Lib.A.B | model ('ctor', ('L.fs', 3)) | F# [('ctor', 'B', ('L.fs', 3))] ok
+   type Lib.A.B | model ('type', ('L.fs', 3)) | F# [('type', 'B', ('L.fs', 3))] ok
+## 473 and 1339 a case by its module
+   pat Lib.W | model ('case', ('L.fs', 2)) | F# [('case', 'W', ('L.fs', 2))] ok
+   expr Lib.W | model ('case', ('L.fs', 2)) | F# [('case', 'W', ('L.fs', 2))] ok
+   expr Lib.M.UC | model ('case', ('L.fs', 4)) | F# [('case', 'UC', ('L.fs', 4))] ok
+   pat Lib.M.UC | model ('case', ('L.fs', 4)) | F# [('case', 'UC', ('L.fs', 4))] ok
+## 1358 a single name after global
+   type global.Rooty | model ('type', ('L.fs', 2)) | F# [('type', 'Rooty', ('L.fs', 2))] ok
+   expr global.Rooty | model ('ctor', ('O.fs', 2)) | F# [('ctor', 'Rooty', ('O.fs', 2))] ok
+   type Rooty | model ('type', ('O.fs', 2)) | F# [('type', 'Rooty', ('O.fs', 2))] ok
+## 1425 a namespace that lacks the next name
+   expr Demo.Zero | model ('member', ('P.fs', 2)) | F# [('member', 'Zero', ('P.fs', 3))] ok
+   expr Demo.Other | model ('ctor', ('L.fs', 2)) | F# [('ctor', 'Other', ('L.fs', 2))] ok
+## 2191 a capital bound by a pattern, in an AutoOpen module
+   expr Random | model ('val', ('C.fs', 4)) | F# [('val', 'Random', ('C.fs', 4))] ok
+## 2235 an active pattern in the module, then a constructor
+   expr Uri | model ('ctor', ('S.fs', 2)) | F# [('ctor', 'Uri', ('S.fs', 2))] ok
+disagreements 0

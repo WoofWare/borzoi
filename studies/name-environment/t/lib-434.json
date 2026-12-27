@@ -1,0 +1,55 @@
+{
+ "libs": [
+  [
+   [
+    "l0f0.fs",
+    "namespace global\nexception private Z\ntype Y = X = 0 | Z = 1 | Y = 2\nnamespace rec N\nopen N\ntype Z () =\n    static member Z = 1\n    static member Y = 1\n    static member X = 1\nexception X\n"
+   ],
+   [
+    "l0f1.fs",
+    "namespace M\ntype Z = | X\n"
+   ],
+   [
+    "l0f2.fs",
+    "module F2\n[<AutoOpen>]\nmodule private X =\n    module Y =\n        begin end\n    let Z = 1\n    let (|X|Y|) (q : int) = if q = 0 then X else Y\nlet X = 1\nmodule Z =\n    type Z = { X : int; Y : int; Z : int }\ntype X<'a, 'b> () =\n    static member Z = 1\n    static member Y = 1\n"
+   ],
+   [
+    "autos",
+    []
+   ]
+  ],
+  [
+   [
+    "l1f0.fs",
+    "module Y\n[<AutoOpen>]\nmodule Y =\n    let private Y = {| X = 1; Z = 1 |}\n    module Y =\n        let (|Y|Z|) (q : int) = if q = 0 then Y else Z\n    type Y () =\n        static member Z = 1\n        static member X = 1\n    and Z<'a> () =\n        static member Y = 1\n        static member Z = 1\n[<RequireQualifiedAccess>]\ntype X = | Z | X\nand Z<'a> = { X : int; Y : int }\ntype X<'a, 'b> () =\n    static member X = 1\n    static member Z = 1\n    static member Y = 1\nmodule Z =\n    exception Z\n    [<AutoOpen>]\n    module X =\n        [<AutoOpen>]\n        type Y () =\n            static member X = 1\n            static member Z = 1\n            static member Y = 1\n        and private Z<'a> () =\n            static member Y = 1\ntype Y<'a> () = class end\n"
+   ],
+   [
+    "l1f1.fs",
+    "namespace N.X\ntype Y = { Z : int }\nmodule Y =\n    exception Y\ntype Z () = class end\n"
+   ],
+   [
+    "autos",
+    [
+     [
+      "Y",
+      "Z"
+     ]
+    ]
+   ]
+  ]
+ ],
+ "files": [
+  [
+   "f0.fs",
+   "namespace X\nmodule Probe3 =\n    let p1 q = match q with | Z -> 0 | _ -> 1\n    let p2 () = Z.Y\nmodule Probe6 =\n    let p4 q = match q with | global.N.Z -> 0 | _ -> 1\n    let p5 q = match q with | N.X.Y.Z -> 0 | _ -> 1\nnamespace M.N\nexception Z\nmodule Probe10 =\n    let p7 () = N.Z\n    let p8 () = M.X.Y\n    let p9 () = X.Z\n"
+  ],
+  [
+   "f1.fs",
+   "namespace M.N\nmodule Probe13 =\n    let p11 () = N.X.Y.Z\n    let p12 () = X.X\nmodule X =\n    let (|Z|) (q : int) = if q = 0 then Z else Z\n    let Z = 1\n    let p14 () = global.Y.Z\n    let p15 () = Y.Z\n    let p16 () = Y.Z.Z.Y\n    let p17 () = X.X.Y\n    let p18 q = match q with | X -> 0 | _ -> 1\nmodule Probe23 =\n    let p19 q = match q with | Y.X -> 0 | _ -> 1\n    let p20 () = Y\n    let p21 () = X\n    let p22 () = X.Y\nnamespace M\ntype Z = Y\nmodule Probe29 =\n    let p24 () = Z\n    let p25 () = N.X\n    let p26 q = match q with | X -> 0 | _ -> 1\n    let p27 q = match q with | Y.Y -> 0 | _ -> 1\n    let p28 () = X\n"
+  ],
+  [
+   "f2.fs",
+   "namespace M\nmodule Probe35 =\n    let p30 () = Z.X\n    let p31 () = M.X\n    let p32 q = match q with | X -> 0 | _ -> 1\n    let p33 () = X\n    let p34 () = M.Y\nmodule Probe40 =\n    let p36 q = match q with | X.Z -> 0 | _ -> 1\n    let p37 (q : X.Z.Z) = ()\n    let p38 (q : N.Y.X) = ()\n    let p39 (q : X.X<int>) = ()\nnamespace N\nmodule Probe46 =\n    let p41 () = Y.Z\n    let p42 (q : Z) = ()\n    let p43 () = Z\n    let p44 () = Z\n    let p45 (q : Z.Y.Y<int>) = ()\nopen M\ntype X = int list\nopen N.Y\nexception Y\nmodule Probe50 =\n    let p47 (q : X) = ()\n    let p48 () = Y.X\n    let p49 (q : Z) = ()\n"
+  ]
+ ]
+}

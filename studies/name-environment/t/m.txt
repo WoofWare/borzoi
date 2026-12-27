@@ -1,0 +1,12 @@
+// FILE: f0.fs
+namespace N
+type Y () = class end
+namespace N
+module Y =
+    let v = 1
+// FILE: f2.fs
+module P
+open N
+let a = Y.v
+let b = Y ()
+let c = N.Y.v

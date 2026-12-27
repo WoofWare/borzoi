@@ -1,0 +1,9 @@
+    22387 hidden 0.1: declined
+   129424 hidden 0.1: same
+    40468 hidden 0.1: same and an answer
+    51189 hidden 0.3: declined
+   100622 hidden 0.3: same
+    31727 hidden 0.3: same and an answer
+   151811 log = tables
+     4000 projects
+11.2s

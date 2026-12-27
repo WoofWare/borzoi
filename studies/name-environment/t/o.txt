@@ -1,0 +1,6 @@
+// FILE: a.fs
+module P
+let a = List.length []
+module Q =
+    open System
+    let b = List.length []

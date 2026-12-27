@@ -1,0 +1,69 @@
+## 2195 module abbreviation, then an open with a module of the name
+   expr List.map               model: val map@Ns.fs:3                          F#: val map@Ns.fs:3   agree
+   expr List.other             model: val other@Lib.fs:3                       F#: val other@Lib.fs:3   agree
+## 2145 a value, then a module of its name, in a module
+   expr A.X.Red                model: val X@A.fs:2                             F#: val X@A.fs:2   agree
+## 2145 an enum beside a module of its name
+   expr A.Level.High           model: member High@A.fs:2                       F#: field High@A.fs:2   agree
+   pat  A.Level.High           model: member High@A.fs:2                       F#: field High@A.fs:2   agree
+## 2146 the last opened module lacks the name
+   expr Config.port            model: val port@First.fs:3                      F#: val port@First.fs:3   agree
+   expr Config.host            model: val host@Second.fs:3                     F#: val host@Second.fs:3   agree
+## 2147 rec: exception, then a case
+   expr Failed                 model: exn Failed@P.fs:2                        F#: exnty Failed@P.fs:2   agree
+   pat  Failed                 model: exn Failed@P.fs:2                        F#: exnty Failed@P.fs:2   agree
+## 2147 rec: a value, then a class with a static
+   expr X.Red                  model: val X@P.fs:2                             F#: val X@P.fs:2   agree
+   expr X                      model: val X@P.fs:2                             F#: val X@P.fs:2   agree
+## 2142 a module in an AutoOpen module of an opened namespace
+   expr Config.port            model: val port@A.fs:5                          F#: val port@A.fs:5   agree
+## 2112 a module declared after the open
+   expr Config.port            model: val port@P.fs:4                          F#: val port@P.fs:4   agree
+## 1845 a module declared before the open
+   expr Helpers.go             model: val go@Ns.fs:3                           F#: val go@Ns.fs:3   agree
+## 2144 a namespace over two files, the later with `type W = X`
+   expr X                      model: case X@B.fs:2                            F#: case X@B.fs:2   agree
+   pat  X                      model: case X@B.fs:2                            F#: case X@B.fs:2   agree
+## 2144 second row, in a pattern
+   pat  X                      model: case X@A.fs:5                            F#: case X@A.fs:5   agree
+   expr X                      model: val X@A.fs:4                             F#: val X@A.fs:4   agree
+## 2143 a record X behind an abbreviation, a value X before
+   expr X.Red                  model: val X@P.fs:3                             F#: val X@P.fs:3   agree
+## 1415 a type of a namespace's name
+   expr Proj.Leaf              model: ctor Leaf@E.fs:2                         F#: ctor Leaf@E.fs:2   agree
+## 1846 a class, then an exception of its name, by a path
+   F# rejects a declaration: [('E.fs', 3, 37, "Duplicate definition of type, exception or module 'X'")]
+## 1846 the other way round
+   F# rejects a declaration: [('E.fs', 3, 37, "Duplicate definition of type, exception or module 'X'")]
+## 472 an RQA case in a later fragment
+   expr N.GridC                model: case GridC@B.fs:3                        F#: case GridC@B.fs:3   agree
+   pat  N.GridC                model: case GridC@B.fs:3                        F#: case GridC@B.fs:3   agree
+## 1953 a type and a module of a name, each with the case
+   expr N.A.Red                model: case Red@A.fs:2                          F#: case Red@A.fs:2   agree
+   pat  N.A.Red                model: case Red@A.fs:2                          F#: case Red@A.fs:2   agree
+   expr N.A.Green              model: case Green@A.fs:4                        F#: case Green@A.fs:4   agree
+## 2196 a case that shares its name with a namespace
+   expr Mid.Hd.More            model: ctor More@B.fs:2                         F#: ctor More@B.fs:2   agree
+   type Mid.Hd.More            model: type More@B.fs:2                         F#: type More@B.fs:2   agree
+## 2216 a type and a generic one in a later scope
+   expr Comparer.Default       model: member Default@A.fs:2                    F#: member Default@A.fs:3   agree
+   expr Comparer               model: ctor Comparer@A.fs:2                     F#: ctor Comparer@A.fs:2   agree
+   type Comparer               model: type Comparer@A.fs:2                     F#: type Comparer@A.fs:2   agree
+   type Comparer               model: type Comparer@B.fs:2                     F#: type Comparer@B.fs:2   agree
+## 2216 a static class beside a generic one that can be made
+   expr Nul                    model: ctor Nul@A.fs:3                          F#: ctor Nul@A.fs:3   agree
+   expr A.Nul                  model: ctor Nul@A.fs:3                          F#: ctor Nul@A.fs:3   agree
+## 2153 an auto-opened value and the file's own module
+   expr A.B                    model: val A@L.fs:4                             F#: val A@L.fs:4   agree
+## 2223 row 1: a namespace inside an AutoOpen module
+   expr String.length          model: val length@A.fs:5                        F#: val length@A.fs:5   agree
+## 2223 row 4: rec, a later module
+   expr String.length          model: val length@P.fs:4                        F#: val length@P.fs:4   agree
+## 1939 a project module and a type of its name behind it
+   type Map                    model: type Map@A.fs:2                          F#: type Map@A.fs:2   agree
+   expr Map.mine               model: val mine@B.fs:3                          F#: val mine@B.fs:3   agree
+## 2101 a class in the file's own namespace, a value open everywhere
+   expr Hd                     model: ctor Hd@A.fs:2                           F#: ctor Hd@A.fs:2   agree
+## 1996 a type declared after an open that brings a module
+   expr DirectOps.directValue  model: val directValue@L.fs:3                   F#: val directValue@L.fs:3   agree
+disagreements: 0

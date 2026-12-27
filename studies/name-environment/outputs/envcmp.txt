@@ -1,0 +1,11 @@
+   1449 Fields equal
+   1449 Modules equal
+   1449 Pattern equal
+   1449 RootModules equal
+   1449 Types equal
+   1449 TypesByArity equal
+   1449 Unqualified equal
+  15255 entries
+   2898 environments
+     67 rejected
+52.3s

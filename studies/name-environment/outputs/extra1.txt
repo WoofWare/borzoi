@@ -1,0 +1,16 @@
+## 2196 one file, merged
+   expr Mid.Hd.More | model case | F# [(('A.fs', 2), 'case', 'Hd')] ok
+   type Mid.Hd.More | model type | F# [(('A.fs', 4), 'type', 'More')] ok
+   pat Mid.Hd | model case | F# [(('A.fs', 2), 'case', 'Hd')] ok
+## two root files, one opening the other's name by a global block
+   expr X.Y | model val | F# [(('A.fs', 3), 'val', 'Y')] ok
+   expr X.Y | model val | F# [(('A.fs', 3), 'val', 'Y')] ok
+## opens of a global block reach the next block of the file
+   expr X.Y | model val | F# [(('A.fs', 3), 'val', 'Y')] ok
+   expr Z | model ctor | F# [(('B.fs', 3), 'ctor', 'Z')] ok
+   expr X.Y | model None | F# [] ok-none
+## a type between a value and another type of the name
+   expr X | model ctor | F# [(('P.fs', 4), 'ctor', 'X')] ok
+## a value hides older types of its name for good
+   expr X | model ctor | F# [(('P.fs', 2), 'ctor', 'X')] ok
+   type X | model type | F# [(('P.fs', 2), 'type', 'X')] ok

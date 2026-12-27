@@ -1,0 +1,12 @@
+// FILE: A.fs
+namespace N
+type X() =
+    static member Y = "s"
+module X =
+    let Y = 1
+// FILE: B.fs
+module P
+open N
+type X = | Y | Z
+let a () = X.Y
+let b () = X()

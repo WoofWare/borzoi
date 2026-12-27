@@ -1,0 +1,10 @@
+// FILE: f0.fs
+namespace N
+type Y () = class end
+namespace N
+module Y =
+    let p16 (q : Y<int, int>) = ()
+// FILE: f2.fs
+namespace global
+open N
+open Y

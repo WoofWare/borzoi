@@ -1,0 +1,9 @@
+[package]
+name = "nrreplay"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+borzoi-cst = { workspace = true, features = ["unstable-union"] }
+borzoi-assembly.workspace = true
+borzoi-sema.workspace = true
+serde_json.workspace = true

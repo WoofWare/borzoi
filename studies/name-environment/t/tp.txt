@@ -1,0 +1,10 @@
+// FILE: a.fs
+module P
+type W = X
+let a = X
+module Q =
+    type X = { F : int }
+    type V = X
+    let b = X
+let c = nameof List
+let d = nameof X

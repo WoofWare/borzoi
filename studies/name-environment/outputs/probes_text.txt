@@ -1,0 +1,87 @@
+## 60 a module abbreviation of an earlier file
+   error B.fs 3 FS0039 The value, namespace, type or module 'L' is not defined.
+   error B.fs 4 FS0039 The value, constructor, namespace or type 'L' is not defined.
+## 2156 an active pattern with a function for a body
+   P.fs:2 `string` -> type Microsoft.FSharp.Core.string @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types-prelude.fsi:44
+   P.fs:2 `string` -> type Microsoft.FSharp.Core.string @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types-prelude.fsi:44
+   P.fs:2 `s` -> val s @P.fs:2
+   P.fs:2 `p` -> val p @P.fs:2
+   P.fs:2 `s.StartsWith` -> member System.String.StartsWith @:0
+   P.fs:2 `Some` -> case Microsoft.FSharp.Core.Option<_>.Some @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types.fsi:2479
+   P.fs:2 `None` -> case Microsoft.FSharp.Core.Option<_>.None @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types.fsi:2472
+   P.fs:3 `string` -> type Microsoft.FSharp.Core.string @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types-prelude.fsi:44
+   P.fs:4 `z` -> val z @P.fs:3
+   P.fs:5 `Prefix` -> ap Prefix @P.fs:2
+   P.fs:5 `wanted` -> val wanted @P.fs:3
+   P.fs:5 `wanted` -> val wanted @P.fs:3
+   P.fs:5 `wanted.Length` -> member System.String.Length @:0
+## 1847 a module-level pattern that takes its name as an argument
+   P.fs:2 `int` -> type Microsoft.FSharp.Core.int @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types-prelude.fsi:134
+   P.fs:2 `int` -> type Microsoft.FSharp.Core.int @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types-prelude.fsi:134
+   P.fs:2 `=` -> val Microsoft.FSharp.Core.Operators.(=) @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types.fsi:3045
+   P.fs:2 `x` -> val x @P.fs:2
+   P.fs:2 `d` -> val d @P.fs:2
+   P.fs:2 `Some` -> case Microsoft.FSharp.Core.Option<_>.Some @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types.fsi:2479
+   P.fs:2 `None` -> case Microsoft.FSharp.Core.Option<_>.None @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types.fsi:2472
+   P.fs:4 `Near` -> ap Near @P.fs:2
+   P.fs:4 `x` -> val x @P.fs:3
+   P.fs:5 `x` -> val x @P.fs:3
+## 2155 the argument of a nameof pattern
+   P.fs:2 `int` -> type Microsoft.FSharp.Core.int @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types-prelude.fsi:134
+   P.fs:2 `string` -> type Microsoft.FSharp.Core.string @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types-prelude.fsi:44
+   P.fs:3 `key` -> val key @P.fs:2
+   P.fs:4 `width` -> val width @P.fs:2
+   P.fs:4 `nameof` -> val Microsoft.FSharp.Core.Operators.nameof @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types.fsi:4029
+   P.fs:4 `width` -> val width @P.fs:2
+## 2171 two functions of one compiled name
+   Use.fs:4 `addInts` -> val Lost.Sums.addInts @lib.fs:4
+## 2104 a private case of a library
+   P.fs:4 `Hd` -> case B.Token.Hd @lib.fs:4
+   error P.fs 4 FS1093 The union cases or fields of the type 'Token' are not accessible from this code location
+## 2097 a unit of measure over a case
+   error P.fs 4 FS1133 No constructors are available for the type 'Hd'
+## 2103 an exception as a type
+   P.fs:3 `string` -> type Microsoft.FSharp.Core.string @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types-prelude.fsi:44
+   P.fs:4 `obj` -> type Microsoft.FSharp.Core.obj @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types-prelude.fsi:18
+   P.fs:4 `x` -> val x @P.fs:4
+   P.fs:4 `TimeoutException` -> exnty TimeoutException @P.fs:3
+   P.fs:5 `TimeoutException` -> exnty TimeoutException @P.fs:3
+## 2119 a project type called AutoOpenAttribute
+   P.fs:3 `List` -> val List @H.fs:4
+   P.fs:3 `List.length` -> field length @H.fs:4
+## 2114 an overload of a base class
+   P.fs:3 `H` -> type H @L.fs:4
+   P.fs:3 `H.Tail` -> member Tail @L.fs:3
+   P.fs:4 `H` -> type H @L.fs:4
+   P.fs:4 `H.Tail` -> member Tail @L.fs:6
+## 2198 a property through its accessor
+   P.fs:4 `Accessed` -> type A.Accessed @lib.fs:2
+   P.fs:4 `Accessed.get_Prop` -> member A.Accessed.Prop @lib.fs:3
+## 2197 a renamed property
+   P.fs:4 `Widget` -> type A.Widget @lib.fs:2
+   P.fs:4 `Widget.Prop` -> member A.Widget.Prop @lib.fs:4
+   P.fs:5 `Widget` -> type B.Widget @lib.fs:6
+   P.fs:5 `Widget.Alias` -> member B.Widget.Alias @lib.fs:8
+## 2224 an abbreviation refused by Obsolete
+   error P.fs 3 FS0101 This construct is deprecated. x
+   error P.fs 4 FS0101 This construct is deprecated. x
+## 1403 an exception abbreviation of a value
+   error P.fs 3 FS0921 Not an exception
+   error P.fs 4 FS0039 The value or constructor 'E' is not defined.
+## 2216 the framework's two Comparers
+   P.fs:4 `Comparer` -> type System.Collections.Comparer @startup:1
+   P.fs:4 `Comparer.Default` -> field System.Collections.Comparer.Default @:0
+   P.fs:5 `System.Nullable` -> ctor System.Nullable @:0
+## 2212 open FSharp.Collections
+   P.fs:4 `List` -> type Microsoft.FSharp.Collections.List @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types.fsi:2658
+   P.fs:4 `int` -> type Microsoft.FSharp.Core.int @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types-prelude.fsi:134
+   P.fs:4 `x` -> val x @P.fs:4
+   P.fs:5 `List` -> mod List @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\list.fsi:16
+   P.fs:5 `List.map` -> val Microsoft.FSharp.Collections.List.map @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\list.fsi:1388
+## 2205 a library that adds to Microsoft.FSharp.Collections
+   error P.fs 2 FS0039 The value, namespace, type or module 'LazyList' is not defined.
+## 1957-like: a value named like a type, applied across a private module
+   P.fs:2 `AutoOpen` -> type Microsoft.FSharp.Core.AutoOpenAttribute @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types.fsi:926
+   P.fs:2 `AutoOpen` -> ctor Microsoft.FSharp.Core.AutoOpenAttribute @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types.fsi:931
+   P.fs:2 `utoOpen` -> ctor Microsoft.FSharp.Core.``.ctor`` @D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types.fsi:931
+   P.fs:6 `X` -> ctor X @P.fs:5
