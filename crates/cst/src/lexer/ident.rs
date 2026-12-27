@@ -17,7 +17,9 @@ enum IdentChars {
 }
 
 /// `lex.fsl`'s `ident`, `ident_start_char ident_char*`, keywords included. A
-/// unit test holds it to [`super::Token::Ident`] over every scalar value.
+/// unit test holds it to [`super::Token::Ident`] over every scalar value,
+/// less the one `!` or `#` that token takes glued to its end (`lex.fsl`'s
+/// `ident '!'` and `ident '#'` rules, which `pplex.fsl` does not have).
 #[derive(Logos)]
 enum IdentLexeme {
     #[regex(
@@ -63,13 +65,14 @@ mod tests {
     }
 
     /// [`ident_char_run`]'s class is [`Token::Ident`]'s continuation class:
-    /// over every scalar value `c`, `x{c}` lexes as one identifier exactly
-    /// when `c` is an identifier character.
+    /// over every scalar value `c`, `x{c}x` lexes as one identifier exactly
+    /// when `c` is an identifier character. (The `x` after it keeps a glued
+    /// `!` or `#`, which ends an identifier, out of the class.)
     #[test]
     fn ident_char_class_is_the_identifier_continuation_class() {
         let mut differ = Vec::new();
         for c in every_scalar() {
-            let text = format!("x{c}");
+            let text = format!("x{c}x");
             let continues = lexed_ident(&text) == Some(&text);
             let s = c.to_string();
             if continues != (ident_char_run(&s) == s.len()) {
@@ -79,15 +82,17 @@ mod tests {
         assert!(differ.is_empty(), "the classes differ at {differ:?}");
     }
 
-    /// [`leading_ident`] is the lexer's identifier: over every scalar value
-    /// `c`, at the start of a word and after its first letter. The words end
+    /// [`leading_ident`] is the lexer's identifier without the `!` or `#` it
+    /// may take glued to its end: over every scalar value `c`, at the start of
+    /// a word and after its first letter. The words end
     /// in letters no keyword has there.
     #[test]
     fn leading_ident_is_the_lexers_identifier() {
         let mut differ = Vec::new();
         for c in every_scalar() {
             for text in [format!("{c}qz"), format!("q{c}z")] {
-                if leading_ident(&text) != lexed_ident(&text) {
+                let lexed = lexed_ident(&text).map(|t| t.strip_suffix(['!', '#']).unwrap_or(t));
+                if leading_ident(&text) != lexed {
                     differ.push(text);
                 }
             }

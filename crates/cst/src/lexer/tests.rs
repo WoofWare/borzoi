@@ -29,6 +29,25 @@ fn bang_forms() {
     assert_eq!(toks("yield!"), vec![Token::YieldBang]);
 }
 
+/// One glued `!` or `#` is part of the identifier (`lex.fsl`'s `ident '!'`
+/// and `ident '#'`), a keyword's spelling included; the fixed `!` tokens win.
+#[test]
+fn a_glued_suffix_is_part_of_the_identifier() {
+    assert_eq!(toks("a!"), vec![Token::Ident("a!")]);
+    assert_eq!(toks("foo#"), vec![Token::Ident("foo#")]);
+    assert_eq!(toks("if!"), vec![Token::Ident("if!")]);
+    assert_eq!(toks("use!"), vec![Token::UseBang]);
+    assert_eq!(
+        toks("a!=b"),
+        vec![Token::Ident("a!"), Token::Equals, Token::Ident("b")]
+    );
+    assert_eq!(toks("a!!"), vec![Token::Ident("a!"), Token::Op("!")]);
+    assert_eq!(
+        toks("a !"),
+        vec![Token::Ident("a"), Token::Whitespace, Token::Op("!")]
+    );
+}
+
 #[test]
 fn keyword_strings() {
     assert_eq!(
