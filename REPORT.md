@@ -1,9 +1,10 @@
 # Report: #2032, restarted with plain closures only
 
-- **Commit:** `4614e61` on `claude/plain-framework-producers-2032`, one commit on `origin/main` `edcfcac`. Round 4, on the design review's rule. Earlier rounds:
+- **Commit:** `0349879` on `claude/plain-framework-producers-2032`, one commit on `origin/main` `a127902`. Round 5. Earlier rounds:
   - round 1: `458cd0e`, reviewed as `b03561f`;
   - round 2: `0a26f85`, reviewed as `5847e02`;
-  - round 3: `79d1300`, reviewed as `5729aaf`.
+  - round 3: `79d1300`, reviewed as `5729aaf`;
+  - round 4: `4614e61`, reviewed as `fc4083b`.
 - **Restart:** this restarts `claude/producer-framework-is-the-builds-2032` (round 1 reviewed as `9d7eb8f`; the branch is kept at `d258d42`, with its `Build` type and one-walk design). That branch took one round. This is round 1 of the restart.
 - **Report branch:** `claude/cloud-report/2032`. The earlier report is in this branch's history.
 
@@ -366,3 +367,130 @@ That's over the 200 you set for the restart, mostly in the four-rule loop and it
   - failed: `tests/all`, 796 passed and 1 failed. That was `host_launcher`, whose hand-written restore files had no `projectPath` and no restore for its C# project, so the plan declined (`FOREIGN_RESTORE`) and no sidecar started. I gave the fixture both, and `host_launcher::` passed.
 - `origin/main` moved to `edcfcac` (#2247, `cst`). I amended and rebased with no conflict to `4614e61`, and reran fmt, workspace clippy and `cargo test -p borzoi`: all passed, lib 1223 and `tests/all` 797.
 - The docs and the sweeps weren't rerun after the rebase or the fixture fix; neither touched what they read.
+
+## Round 5: the fourth review's three findings, and a hunt before putting it up
+
+I started from `fc4083b` (signed, on `edcfcac`) and kept its credit lines. The change is amended in place to `0349879`, still one commit, on `a127902`.
+
+### 1. A compile asset withheld from the entry (P1)
+
+`recorded_project_frameworks` now returns a `RecordedProject { tfm, compiles }` for each project. `compiles` holds where the `compile` asset is one output, that is, `enumerate`'s `assembly_name` is `Some`. It doesn't hold for a `_._` placeholder, for no asset, or for several stems. That last kind counts as unclear, and is declined.
+
+Rule 4 now requires `compiles` both of the entry's record of each closure project and of every project each member's restore records.
+
+`a_project_whose_compile_asset_the_entry_is_not_given_is_declined` (real build): App → B → C, with `PrivateAssets="compile"` on B's reference.
+- App's restore records C with only `_._`.
+- The plan without the guards names B with `{B, C}`.
+- The plan declines it, `BUILT_TWICE`; the reason now says "built once and compiled against".
+
+Mutation: without the `compiles` checks, the test fails, naming `{B, C}`.
+
+### 2. The entry's own target (P2): a narrower rule than the one you gave
+
+As you wrote it, each of the entry's builds must have its alias equal to its framework. I measured that, as `builds_are_plain` and as alias == framework alone, and both drop 34 of the grid's 60 named cells. All 34 come from single-build entries:
+- `net10.0-browser`, recorded as `net10.0-browser1.0` and `net10.0-browser3.0`;
+- `net8.0-browser`, recorded as `net8.0-browser1.0`;
+- `app`, recorded as `net10.0-browser2.0`.
+
+A single-build entry's restore file holds one target, so a lookup of its build finds that build's own target or nothing.
+
+What I built is `project_assets::builds_read_their_own_targets`: the entry has one build, or every build's alias is its framework, a platform and its version included. Its reason is `CSHARP_ENTRY_TARGET_UNTOLD`. This keeps all 60 cells, and still declines the swap.
+
+Going back to your wording is a one-line change: drop the `len() == 1` arm.
+
+`an_entry_whose_alias_is_another_build_s_framework_is_declined` (real build, SDK 8): App `net8.0;netstandard2.1`, with the two builds' frameworks swapped.
+- The plan without the guards names a build of P other than MSBuild's choice for App's `net8.0`.
+- The plan declines it.
+
+Mutation: without the check, the test fails, the plan naming `net8.0`.
+
+### 3. `RestoreSources` (P2)
+
+`dotnet_command` keeps `RestoreSources` beside `PATH`, `HOME` and `TMPDIR`. The devshell sets it to its local feed (`.../borzoi-nuget-deps/share/nuget/source`).
+
+### The hunt
+
+I had a fresh agent hunt in its own worktree, on `85b9686` (findings 1 to 3 fixed). It had the claim, the code, the differential's helpers and the five review records, and not my reasoning. It used real `dotnet build`s (`ReferencePath`, and compiling `let x = <type>`), the plan, and in four cases the LSP's own env with the sidecar running. Its table, unedited except for formatting:
+
+| case | fixture | what MSBuild builds / references for the entry | what the plan returns | verdict |
+|---|---|---|---|---|
+| **W1** `SetTargetFramework` on the entry's own edge to a closure member | App→X, App→Deep `SetTargetFramework="TargetFramework=net8.0"`; X(net10)→Deep(net8;net10) | App compiles {Deep@net8.0, X@net10.0} | graph [X]; **named** {Deep@net10.0, X@net10.0}; the env has `DeepTen`, lacks `DeepEight` | **WRONG** |
+| **W2** `SkipGetTargetFrameworkProperties` on the entry's own edge to a closure member | as W1 | App compiles {X} only | **named** {Deep@net10.0, X@net10.0} | **WRONG** |
+| **W3** `SetConfiguration` on the entry's own edge to a closure member | App→X, App→Deep `SetConfiguration="Configuration=Release"` | `DeepRelease` compiles, `DeepDebug` doesn't | **named** {Deep@net10.0, X}; the env has `DeepDebug` | **WRONG** |
+| **W4** a reference only App's restore makes, to a closure member | App→Deep under `'$(ExcludeRestorePackageImports)'=='true'` | App compiles {X} | **named** {Deep@net10.0, X} | **WRONG** (contrived condition) |
+| `ExcludeAssets=compile`, entry→X | | {X} | graph []; declined `BUILT_TWICE` | sound |
+| `IncludeAssets=runtime`, entry→X | | {X} | graph []; declined | sound |
+| `ExcludeAssets=compile`, member | X→Deep | {X} | declined `BUILT_TWICE` | sound (declines) |
+| `IncludeAssets=runtime`, member | X→Deep | {X} | declined `BUILT_TWICE` | sound (declines) |
+| `ExcludeAssets=compile` on the entry's edge to a closure member | App→X, App→Deep | {Deep@net10, X} | named {Deep@net10, X} | sound |
+| `ReferenceOutputAssembly=false`, entry→X | | nothing | graph []; declined | sound |
+| ROA=false + `OutputItemType=Reference`, entry→X | | {X} | graph []; declined | sound (under-resolves) |
+| ROA=false, member | X→Deep | {X} | named {X} | sound |
+| ROA=false + `OutputItemType=Reference`, member | | {X} | named {X} | sound |
+| ROA=false + `OutputItemType=Analyzer` on the entry's edge to a closure member | | {Deep@net10, X} (the SDK adds Deep back as transitive) | named {Deep@net10, X} | sound |
+| `Private=false` | App→X and X→Deep | {Deep@net10, X} | named {Deep@net10, X} | sound |
+| `SkipGetTargetFrameworkProperties`, entry→X | | {Deep, X} | graph [] (edge dropped) | sound in the real path |
+| `SkipGetTargetFrameworkProperties`, member | X→Deep(net10) | {Deep@net10, X} | named {Deep@net10, X} | sound in effect |
+| `DisableTransitiveProjectReferences` in the entry | App→X→Deep | {X} | graph [] (dropped) | sound in the real path, through the graph |
+| `DisableTransitiveProjectReferences` in a member | X→Y→Deep | App: {Deep, X, Y} | named {Deep, X, Y} | sound (sidecar not run) |
+| conditional reference by TFM, member | X(net8;net10)→Deep only under net8.0 | {X} | named {X} | sound |
+| conditional reference by an ordinary property, entry | | {Deep, X} | named {Deep, X} | sound |
+| conditional reference, restore only, member | | the build fails (NETSDK1004) | named {Other, X} | out of scope: no completed build |
+| a shared `AssemblyName` | X and Y both `Common` | `Y/.../Common.dll` | X declined; Y named {Y} | sound |
+| a shared `AssemblyName` inside a closure | Deep and Y `Common` | X.dll and `Y/.../Common.dll` | X declined `BUILT_TWICE`; Y named {Y} | sound |
+| a member restored for fewer TFMs than it now declares | Deep restored as net8.0, then edited | X takes Deep net10.0 | named {Deep@net8.0, X} | out of scope: an edit since the last restore |
+| the same, restore seeing fewer TFMs with no edit | Deep's TFMs depend on `ExcludeRestorePackageImports` | `PrepareProjectReferences` takes Deep net10.0, then the build fails NETSDK1005 | named {Deep@net8.0, X} | out of scope: the build fails |
+
+The agent's own caveats:
+- In the sound rows, the sidecar was run only for W1 to W4. The others compare the plan with App's real `ReferencePath`.
+- It didn't probe the same pattern through an F# intermediate (App → Fs.fsproj → Deep with `Set*`, beside App → X → Deep).
+
+**What I did about W1 to W4.** I declined all four. In each, the entry references a closure member itself, by an edge the graph walk doesn't keep as one of its C# references.
+- The restore records that project as the entry's own direct reference, at NuGet's choice, so the SDK adds no transitive reference to it.
+- The entry then compiles against what that edge gives, and rule 4 compared the closure with the restore, not with the edge.
+- The plan without the guards names the same four, so `main` has them too.
+
+The check: `project_assets::restored_project_references` reads the entry's `project.restore.frameworks.*.projectReferences`. A closure project the entry's restore lists as its own must be one of the C# targets the graph keeps (`kept`). If not, the reference is declined with `CSHARP_ENTRY_EDGE_UNFOLLOWED`, and a missing list declines too.
+
+`planned_csharp_build` takes `kept`, the entry's other C# references the graph keeps. The chain tests pass App's references, each a plain edge.
+
+**Held to real builds.** `a_closure_project_the_entry_references_by_an_unkept_edge_is_declined`: four rows, one per W, each checked against what a real `dotnet build` of App compiles against (`ReferencePath` under the fixture).
+
+| Row | App's build compiles against |
+|---|---|
+| `SetTargetFramework` | `Deep/bin/Debug/net8.0/Deep.dll` |
+| `SkipGetTargetFrameworkProperties` | no Deep |
+| `SetConfiguration` | `Deep/bin/Release/net10.0/Deep.dll` |
+| restore-only | no Deep |
+
+In each row, the plan without the guards names `{Deep@net10.0, X@net10.0}`, and the plan declines it.
+
+**In the generator.** One App edge in six is now one the graph doesn't keep. The stand-in MSBuild knows App's build of that project only as "another build, or none". The property asserts that such edges occur, and that `CSHARP_ENTRY_EDGE_UNFOLLOWED` declines something.
+
+**Mutation:** without the check, the property fails ("P0's plan builds P3 as net8.0, which the entry's build reads as another, or not at all"), and so does the real-build test (`set-tfm`: the plan names `{Deep, X}`).
+
+I didn't probe the F# intermediate case the agent left open (App → Fs → Deep with `Set*`). It's in what the claim covers, so it remains a place a fifth review could find something.
+
+### Commands, round 5
+
+- `cargo test -p borzoi --lib`, after the compile-asset change: the fixtures failed, having no `compile` asset; they now have `bin/placeholder/<Name>.dll`. After the direct-references check, the fixtures gained `restore.frameworks.*.projectReferences`, and `host_launcher`'s App lists its Lib.
+- `producer_framework_msbuild_diff::`:
+  - with your strict entry rule: the grid failed, 34 cells moved (26 named);
+  - with the one-build rule: 13 passed (172 s);
+  - whole grid 454 / 60 / 20 / 374 / 56, SDK 8 31 / 12 / 12 / 7 / 1, both unchanged.
+- The three mutations above.
+- The full gate on `bfa4ddc` (on `edcfcac`), all passing:
+  - `cargo fmt --check`; workspace clippy; `borzoi` docs with `-D warnings`; `hostile::`;
+  - `cargo test -p borzoi`: lib 1223, `tests/all` 800;
+  - the `lsp` sweeps;
+  - the grids unchanged.
+- `origin/main` then moved twice, both `lsp` changes: #2258 (`d609041`), then #2261 (`a127902`). I rebased with no conflict each time, and reran fmt, workspace clippy and `cargo test -p borzoi`, all passing:
+  - on `30ef497`: lib 1229, `tests/all` 800;
+  - on `0349879`: lib 1231, `tests/all` 800.
+
+  The docs, `hostile::` and the sweeps weren't rerun after the rebases.
+- `origin/main` hadn't moved by the push.
+
+### For the next review
+
+This is the change's fifth round, after its one restart. If the review finds a real defect, by your rule it goes to the user.
