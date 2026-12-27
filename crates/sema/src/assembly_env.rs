@@ -35,7 +35,8 @@ mod il_types;
 mod type_index;
 
 pub use existence::ExistenceInput;
-use existence::ExistenceSet;
+pub(crate) use existence::StaticExtensionScope;
+use existence::{ExistenceSet, ExtensionOwner};
 
 pub use il_types::IlTypeDefinition;
 use type_index::TypeIndex;
@@ -178,7 +179,7 @@ pub(crate) const CORE_ATTRIBUTE_NAMES: &[&str] = &[
 #[derive(Clone, Copy)]
 pub(crate) struct ExtensionView<'a>(&'a AssemblyEnv);
 
-impl ExtensionView<'_> {
+impl<'a> ExtensionView<'a> {
     /// Whether an extension of `name` (`is_static`: for a type-qualified
     /// call) may be in scope through the env's auto-opens or one of
     /// `in_scope_namespaces` ([`AssemblyEnv::extension_named_in_scope`]), or
@@ -218,6 +219,67 @@ impl ExtensionView<'_> {
     /// anywhere ([`ExistenceSet::extension_named_anywhere`]).
     pub(crate) fn extension_named_anywhere(self, name: &str, is_static: bool) -> bool {
         self.0.existence.extension_named_anywhere(name, is_static)
+    }
+
+    /// A [`StaticExtensionScope`] holding the env's own containers: its
+    /// implicit opens and its assembly-level auto-opens. The walk adds the
+    /// namespaces and `open`s it has in scope.
+    pub(crate) fn static_extension_scope(self) -> StaticExtensionScope {
+        let existence = &self.0.existence;
+        let mut scope = StaticExtensionScope::default();
+        for path in self
+            .0
+            .effective_implicit_open_namespace_paths()
+            .iter()
+            .chain(existence.auto_open_bases())
+        {
+            scope.absorb(existence, path);
+        }
+        scope
+    }
+
+    /// Add `path`, a namespace or `open` in scope at the walk, to `scope`.
+    pub(crate) fn absorb_in_scope(self, scope: &mut StaticExtensionScope, path: &[String]) {
+        scope.absorb_in_scope(&self.0.existence, path);
+    }
+
+    /// Whether a static extension of `name` that is not a member of `owner`
+    /// itself may be in scope: [`Self::extension_named_in_scope`] over
+    /// `scope`'s containers, for a type-qualified call `owner.name`, where an
+    /// extension declared inside `owner` (a C#-style container's own static)
+    /// is one of `owner`'s own members, which its own lookup counts.
+    pub(crate) fn static_extension_beside_in(
+        self,
+        scope: &StaticExtensionScope,
+        name: &str,
+        owner: EntityHandle,
+    ) -> bool {
+        let existence = &self.0.existence;
+        existence.static_extension_beside_in(scope, name, self.extension_owner(owner))
+            || (existence.extensions_from_entities()
+                && self
+                    .0
+                    .extension_named_in_scope(scope.in_scope(), name, true))
+    }
+
+    /// [`Self::extension_named_anywhere`] for a static of `name` that is not
+    /// a member of `owner` itself.
+    pub(crate) fn static_extension_beside_anywhere(self, name: &str, owner: EntityHandle) -> bool {
+        self.0
+            .existence
+            .extension_named_anywhere_beside(name, true, self.extension_owner(owner))
+    }
+
+    /// `owner` as the existence index can recognise it: its assembly and
+    /// the `MethodDef` tokens declared on it. `None` for an entity with no
+    /// assembly id, whose own members then count as extensions too.
+    fn extension_owner(self, owner: EntityHandle) -> Option<ExtensionOwner<'a>> {
+        let env = self.0;
+        env.assembly_provenance(owner)
+            .map(|assembly| ExtensionOwner {
+                assembly,
+                method_tokens: &env.entity(owner).method_def_tokens,
+            })
     }
 }
 
@@ -1632,7 +1694,7 @@ impl AssemblyEnv {
     /// reference-order rules; this slice does not model multi-assembly shadowing).
     pub fn from_entities(roots: Vec<Entity>) -> Self {
         let mut env = AssemblyEnv::default();
-        env.existence.add(&ExistenceInput::Synthetic, &roots);
+        env.existence.add(&ExistenceInput::Synthetic, &roots, None);
         env.index_roots(
             roots
                 .into_iter()
@@ -1787,7 +1849,7 @@ impl AssemblyEnv {
             // *unnameable* such assembly (rootless, no supplied identity) makes the
             // identity set incomplete — it could be any name — so uniqueness must
             // decline (see [`Self::assembly_identities_incomplete`]).
-            env.existence.add(&existence, &roots);
+            env.existence.add(&existence, &roots, Some(id));
             let identity = manifest_identity.or_else(|| roots.first().map(|r| r.assembly.clone()));
             if identity.is_none() {
                 env.assembly_identities_incomplete = true;
@@ -2063,8 +2125,13 @@ impl AssemblyEnv {
         let mut unreadable_namespaces: Vec<Vec<String>> = Vec::new();
         for view in views {
             let (roots, skips) = view.enumerate_type_defs_with_skips()?;
+            let id = AssemblyId(
+                u32::try_from(env.assemblies.len()).expect("more than u32::MAX assemblies"),
+            );
             match view.existence_index() {
-                Ok(index) => env.existence.add(&ExistenceInput::Read(index), &[]),
+                Ok(index) => env
+                    .existence
+                    .add(&ExistenceInput::Read(index), &[], Some(id)),
                 Err(_) => env.existence.mark_unknowable(),
             }
             let visibility = if skips.fsharp_abbreviations_unknowable {
@@ -2082,9 +2149,6 @@ impl AssemblyEnv {
             // for the OV-6 gate (mirrors the LSP's separate construction path).
             dropped_namespaces.extend(skips.dropped_types.iter().map(|d| d.enclosing_namespace()));
             unreadable_namespaces.extend(skips.unreadable_attribute_namespaces.iter().cloned());
-            let id = AssemblyId(
-                u32::try_from(env.assemblies.len()).expect("more than u32::MAX assemblies"),
-            );
             env.assemblies.push(None);
             env.assembly_doc_id_dialects
                 .insert(id, view.doc_id_dialect()?);
@@ -12456,7 +12520,7 @@ mod extension_view_guard {
         let source = include_str!("assembly_env.rs");
         let view_impl = {
             let start = source
-                .find("impl ExtensionView<'_> {")
+                .find("impl<'a> ExtensionView<'a> {")
                 .expect("the view's methods");
             let end = start + source[start..].find("\n}\n").expect("the impl's end");
             &source[start..end]

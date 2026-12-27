@@ -1134,6 +1134,22 @@ pub(super) struct Resolver<'a> {
     /// What the walk publishes, moved into the [`ResolvedFile`](super::ResolvedFile)
     /// in one piece ([`Output`]).
     pub(super) out: Output,
+    /// The containers a type-qualified call may draw a static extension
+    /// from, kept as the walk adds namespaces and `open`s
+    /// ([`StaticScopeCache`]).
+    pub(super) static_extension_scope: std::cell::RefCell<StaticScopeCache>,
+}
+
+/// A [`StaticExtensionScope`](crate::assembly_env::StaticExtensionScope),
+/// and how much of [`Output::namespace_paths`] and
+/// [`Output::open_extension_namespaces`] it holds, both lists growing only at
+/// their ends: a lookup adds what they gained since the last one, and so a
+/// file builds its scope once whatever the number of calls.
+#[derive(Default)]
+pub(super) struct StaticScopeCache {
+    pub(super) scope: Option<crate::assembly_env::StaticExtensionScope>,
+    pub(super) namespaces: usize,
+    pub(super) opens: usize,
 }
 
 /// What the binders interned so far in **one** pattern walk resolved to, so an

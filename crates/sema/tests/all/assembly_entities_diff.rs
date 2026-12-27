@@ -512,6 +512,7 @@ fn an_extension_namespace_is_compared_segment_by_segment() {
             enclosing: strings(&["M"]),
             names: strings(&["f"]),
             instance: Some(false),
+            method_tokens: Vec::new(),
         }],
     };
     let fcs = [crate::common::assembly_entities::FcsExtensionMember {

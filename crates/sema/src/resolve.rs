@@ -99,6 +99,8 @@ mod path_set;
 mod prescan;
 mod rooting;
 mod state;
+#[cfg(test)]
+mod static_scope_cost;
 #[cfg(feature = "surface-reference")]
 mod surface_reference;
 mod surfaces;
@@ -203,10 +205,11 @@ fn walk_file(
     // scaffolding is `#[cfg]`'d out (and `tracing`-free) in the default build.
     #[cfg(feature = "otel")]
     let _phase = tracing::info_span!("resolver_new").entered();
-    let prescan = fold_phase!(
+    let mut prescan = fold_phase!(
         PRESCAN_SPAN,
         prescan::Prescan::of(file, preceding, assemblies)
     );
+    prescan.own_extensions = extension_names::OwnExtensions::of_file(file.syntax(), recovery);
     let mut r = Resolver::new(preceding, assemblies, &prescan, recovery, walk);
     #[cfg(feature = "otel")]
     drop(_phase);
@@ -1583,7 +1586,7 @@ impl FoldOutput for ResolvedFile {
             SourceFile::Sig(sig) => signature_slot(sig, pf, state.preceding(), assemblies),
             SourceFile::Impl(file) => {
                 let mut rf = resolve_file(file, state.preceding(), assemblies, &pf.recovery);
-                state.stamp(&mut rf);
+                state.stamp(&mut rf, assemblies);
                 rf
             }
         }
@@ -1779,8 +1782,13 @@ impl FoldState {
     /// Record on `rf` the extension-member names of the files before it,
     /// which its own requests read
     /// ([`ResolvedFile::preceding_extension_names`]).
-    fn stamp(&self, rf: &mut ResolvedFile) {
+    ///
+    /// A static of a referenced type the file committed is withdrawn where
+    /// an earlier file may declare an extension of its name
+    /// ([`ResolvedFile::withdraw_statics_preceding_extensions`]).
+    fn stamp(&self, rf: &mut ResolvedFile, assemblies: &AssemblyEnv) {
         rf.preceding_extension_names = self.ext.clone();
+        rf.withdraw_statics_preceding_extensions(assemblies, &self.ext);
     }
 
     /// Advance past the file at `slot`, whose surface is `surface` (already
@@ -2357,6 +2365,7 @@ impl<'a> Resolver<'a> {
             index: indexes::Indexes::default(),
             labels: labels::LabelTable::default(),
             out: output::Output::default(),
+            static_extension_scope: std::cell::RefCell::default(),
         }
     }
 

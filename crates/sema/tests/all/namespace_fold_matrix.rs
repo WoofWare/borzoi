@@ -599,6 +599,46 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
          namespace type stales EVERY earlier opened entry, including an unrelated \
          module-half value the later open does not even collide with",
     ),
+    (
+        "class-dotted / unique type static, expression",
+        "the matrix env includes the autoopen fixture, whose extension index cannot be read, so \
+         its extension surface is unknowable: an extension of any name may be in scope beside a \
+         type's own static and join FCS's lookup of it, so the static path declines (#2114). \
+         Availability, not correctness: the same cell resolves in an env whose extension \
+         index is readable",
+    ),
+    (
+        "class-dotted / type head live across a later cross-kind open, expression",
+        "the matrix env includes the autoopen fixture, whose extension index cannot be read, so \
+         its extension surface is unknowable: an extension of any name may be in scope beside a \
+         type's own static and join FCS's lookup of it, so the static path declines (#2114). \
+         Availability, not correctness: the same cell resolves in an env whose extension \
+         index is readable",
+    ),
+    (
+        "evict-dotted / member unique to the earlier type, expression",
+        "the matrix env includes the autoopen fixture, whose extension index cannot be read, so \
+         its extension surface is unknowable: an extension of any name may be in scope beside a \
+         type's own static and join FCS's lookup of it, so the static path declines (#2114). \
+         Availability, not correctness: the same cell resolves in an env whose extension \
+         index is readable",
+    ),
+    (
+        "evict-dotted / member unique to the later type, expression",
+        "the matrix env includes the autoopen fixture, whose extension index cannot be read, so \
+         its extension surface is unknowable: an extension of any name may be in scope beside a \
+         type's own static and join FCS's lookup of it, so the static path declines (#2114). \
+         Availability, not correctness: the same cell resolves in an env whose extension \
+         index is readable",
+    ),
+    (
+        "evict-dotted / member on both types, expression",
+        "the matrix env includes the autoopen fixture, whose extension index cannot be read, so \
+         its extension surface is unknowable: an extension of any name may be in scope beside a \
+         type's own static and join FCS's lookup of it, so the static path declines (#2114). \
+         Availability, not correctness: the same cell resolves in an env whose extension \
+         index is readable",
+    ),
 ];
 
 #[test]

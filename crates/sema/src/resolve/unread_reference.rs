@@ -40,7 +40,7 @@ use crate::test_support::missing::{Gap, lacking};
 use crate::test_support::unread_reference_rows::{Probe, ProbeKind, Program, programs};
 
 /// A public static method of `X`, returning `int`, with `params` parameters.
-fn static_method(name: &str) -> Member {
+pub(super) fn static_method(name: &str) -> Member {
     Member::Method(Box::new(MethodLike {
         val_facts: borzoi_assembly::ValFacts::NotFSharp,
         definition_range: None,

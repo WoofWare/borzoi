@@ -87,6 +87,15 @@ pub struct ExtensionRow {
     /// one, `None` for a C#-style one (a static method a call reaches as an
     /// instance one) and for every `TypeDef` row.
     pub instance: Option<bool>,
+    /// Which `TypeDef` declares the member, by handle rather than by any
+    /// name, since a module and a type can share a path once suffixes and
+    /// arities are dropped. In the `TypeDef` layer, the `MethodDef` token of
+    /// each marked method the row names. In the pickle layer, for a member of
+    /// its apparent parent (not an optional extension), every `MethodDef`
+    /// token of the `TypeDef` that parent compiles to, found by its full
+    /// metadata name in the same image; empty for an optional extension, and
+    /// where no row of that name is found.
+    pub method_tokens: Vec<u32>,
 }
 
 /// The pickle layer of an [`ExistenceIndex`].
@@ -200,15 +209,15 @@ pub(crate) fn il_extension_rows(image: &Image, rows: &[IlTypeRow]) -> Vec<Extens
     for (td, row) in image.type_defs.iter().zip(rows) {
         let mut enclosing = row.enclosing.clone();
         enclosing.push(row.name.clone());
-        let mut names: Vec<String> = Vec::new();
+        let mut names: Vec<(String, u32)> = Vec::new();
         for method in &td.methods {
             if marked_extension(image, &method.attributes) {
-                names.push(method.name.clone());
+                names.push((method.name.clone(), method.token));
             }
         }
         let accessor = |id: &Option<crate::reader::MethodId>| {
             id.and_then(|crate::reader::MethodId(i)| td.methods.get(i as usize))
-                .map(|m| m.name.clone())
+                .map(|m| (m.name.clone(), m.token))
         };
         for property in &td.properties {
             if marked_extension(image, &property.attributes) {
@@ -230,17 +239,51 @@ pub(crate) fn il_extension_rows(image: &Image, rows: &[IlTypeRow]) -> Vec<Extens
                 );
             }
         }
-        for name in names {
+        for (name, token) in names {
             out.push(ExtensionRow {
                 layer: IndexLayer::TypeDef,
                 namespace: row.namespace.clone(),
                 enclosing: enclosing.clone(),
                 names: vec![name],
                 instance: None,
+                method_tokens: vec![token],
             });
         }
     }
     out
+}
+
+/// The pickle layer's extension rows with [`ExtensionRow::method_tokens`]
+/// filled in: for a row whose val compiles into a `TypeDef`, every
+/// `MethodDef` token of the one row of `image` with that full metadata name
+/// (unique in an image). A name no row carries, or more than one does,
+/// leaves the tokens empty, and the member then counts as no type's own.
+pub(crate) fn link_to_type_defs(
+    image: &Image,
+    rows: &[IlTypeRow],
+    pickled: Vec<PickledExtension>,
+) -> Vec<ExtensionRow> {
+    let mut by_path: HashMap<MetadataPath, Vec<usize>> = HashMap::new();
+    for (i, row) in rows.iter().enumerate() {
+        let mut chain = row.enclosing.clone();
+        chain.push(row.name.clone());
+        by_path
+            .entry((row.namespace.clone(), chain))
+            .or_default()
+            .push(i);
+    }
+    pickled
+        .into_iter()
+        .map(|(mut row, compiled_into)| {
+            if let Some(path) = compiled_into
+                && let Some([i]) = by_path.get(&path).map(Vec::as_slice)
+                && let Some(td) = image.type_defs.get(*i)
+            {
+                row.method_tokens = td.methods.iter().map(|m| m.token).collect();
+            }
+            row
+        })
+        .collect()
 }
 
 /// The `TypeDef` layer of `image`, or a refusal when a row's `NestedClass`
@@ -326,7 +369,28 @@ struct Frame {
     is_root: bool,
     namespace: Vec<String>,
     enclosing: Vec<String>,
+    /// `enclosing`, by each entity's compiled name: the metadata names of
+    /// the `TypeDef`s they compile to.
+    compiled: Vec<String>,
     depth: usize,
+}
+
+/// The full metadata name of a `TypeDef`: its namespace, and its enclosing
+/// rows' names with its own, outermost first.
+pub type MetadataPath = (Vec<String>, Vec<String>);
+
+/// A pickle-layer [`ExtensionRow`], with the `TypeDef` its val compiles into
+/// when it is a member of its apparent parent rather than an optional
+/// extension: [`ExtensionRow::method_tokens`] is filled from that row.
+pub type PickledExtension = (ExtensionRow, Option<MetadataPath>);
+
+/// The compiled name of a pickled entity: the name of the `TypeDef` it
+/// compiles to.
+fn compiled_name_of(entity: &PickledEntity) -> String {
+    entity
+        .compiled_name
+        .clone()
+        .unwrap_or_else(|| entity.logical_name.clone())
 }
 
 /// FCS's `ValFlags` bit for an extension member.
@@ -338,7 +402,7 @@ const VAL_IS_EXTENSION_MEMBER: i64 = 0b1_0000_0000;
 /// op), in the currency [`Ecma335Assembly::existence_index`](crate::Ecma335Assembly::existence_index) reads a DLL in.
 pub fn pickled_rows(
     pickled: &PickledCcu,
-) -> Result<(Vec<PickledEntityRow>, Vec<ExtensionRow>), String> {
+) -> Result<(Vec<PickledEntityRow>, Vec<PickledExtension>), String> {
     // An unlinked tycon slot is an attribute's class (the decoder refuses one
     // any other reference names), whose path this scan cannot give. Rather
     // than tell which rows' facts would need that path, the whole layer
@@ -359,11 +423,14 @@ pub fn pickled_rows(
     // (entity, namespace, enclosing) of each entity, depth first, the root
     // excluded.
     let mut order: Vec<(&PickledEntity, Vec<String>, Vec<String>)> = Vec::new();
+    // Each non-namespace entity's metadata path, by its full logical path.
+    let mut metadata: HashMap<Vec<String>, MetadataPath> = HashMap::new();
     let mut stack: Vec<Frame> = vec![Frame {
         stamp: pickled.root_entity,
         is_root: true,
         namespace: Vec::new(),
         enclosing: Vec::new(),
+        compiled: Vec::new(),
         depth: 0,
     }];
     while let Some(Frame {
@@ -371,6 +438,7 @@ pub fn pickled_rows(
         is_root,
         namespace,
         enclosing,
+        compiled,
         depth,
     }) = stack.pop()
     {
@@ -391,22 +459,25 @@ pub fn pickled_rows(
             .tycons
             .get(stamp)
             .map_err(|error| error.to_string())?;
-        let (child_namespace, child_enclosing) = if is_root {
-            (namespace.clone(), enclosing.clone())
+        let (child_namespace, child_enclosing, child_compiled) = if is_root {
+            (namespace.clone(), enclosing.clone(), compiled.clone())
         } else {
             let mut full = namespace.clone();
             full.extend(enclosing.iter().cloned());
             full.push(entity.logical_name.clone());
-            paths[stamp as usize] = Some(full);
+            paths[stamp as usize] = Some(full.clone());
             order.push((entity, namespace.clone(), enclosing.clone()));
             if kind_of(entity) == PickledEntityKind::Namespace {
                 let mut ns = namespace.clone();
                 ns.push(entity.logical_name.clone());
-                (ns, enclosing.clone())
+                (ns, enclosing.clone(), compiled.clone())
             } else {
                 let mut chain = enclosing.clone();
                 chain.push(entity.logical_name.clone());
-                (namespace.clone(), chain)
+                let mut compiled_chain = compiled.clone();
+                compiled_chain.push(compiled_name_of(entity));
+                metadata.insert(full, (namespace.clone(), compiled_chain.clone()));
+                (namespace.clone(), chain, compiled_chain)
             }
         };
         for &child in entity.module_type.entities.iter().rev() {
@@ -415,6 +486,7 @@ pub fn pickled_rows(
                 is_root: false,
                 namespace: child_namespace.clone(),
                 enclosing: child_enclosing.clone(),
+                compiled: child_compiled.clone(),
                 depth: depth + 1,
             });
         }
@@ -527,15 +599,19 @@ pub fn pickled_rows(
             // An optional extension is declared by the module holding it; any
             // other member by the type it belongs to (its apparent parent),
             // though its val sits in the enclosing module's list.
-            let parent = v
+            let parent_path = v
                 .member_info
                 .as_ref()
                 .filter(|_| !optional)
-                .and_then(|m| path_of(&m.apparent_parent))
-                .and_then(|path| declaring.get(&path).cloned());
+                .and_then(|m| path_of(&m.apparent_parent));
+            let parent = parent_path
+                .as_ref()
+                .and_then(|path| declaring.get(path).cloned());
+            // The `TypeDef` a member of its apparent parent compiles into.
+            let compiled_into = parent_path.and_then(|path| metadata.get(&path).cloned());
             let (namespace, enclosing) =
                 parent.unwrap_or_else(|| (namespace.clone(), enclosing.clone()));
-            extensions.push(ExtensionRow {
+            let row = ExtensionRow {
                 layer: IndexLayer::Pickle,
                 namespace,
                 enclosing,
@@ -548,7 +624,9 @@ pub fn pickled_rows(
                 } else {
                     None
                 },
-            });
+                method_tokens: Vec::new(),
+            };
+            extensions.push((row, compiled_into));
         }
     }
     let entities = order

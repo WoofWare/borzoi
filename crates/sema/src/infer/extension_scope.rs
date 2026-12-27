@@ -339,6 +339,7 @@ mod tests {
                 enclosing: segments(self.enclosing),
                 names,
                 instance: self.instance,
+                method_tokens: Vec::new(),
             }
         }
 

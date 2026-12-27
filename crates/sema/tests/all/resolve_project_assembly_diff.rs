@@ -25,7 +25,9 @@ use borzoi_assembly::{Ecma335Assembly, Member};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
-use borzoi_sema::{AssemblyEnv, Resolution, resolve_project};
+use borzoi_sema::{AssemblyEnv, Resolution};
+
+use crate::common::resolve_clean_project;
 
 /// The fixture's assembly simple name (its `<AssemblyName>`).
 const FIXTURE_ASM: &str = "SemaAssemblyEnvFixture";
@@ -111,7 +113,7 @@ fn assert_matches_fcs(project: &Project) {
     let view = Ecma335Assembly::parse(&bytes).expect("parse fixture dll");
     let env = AssemblyEnv::from_views(std::slice::from_ref(&view)).expect("build AssemblyEnv");
     let asts: Vec<ImplFile> = written.iter().map(|(_, src)| impl_file(src)).collect();
-    let proj = resolve_project(&asts, &env);
+    let proj = resolve_clean_project(&asts, &env);
 
     let mut agreed = 0usize;
     for (i, (path, _src)) in written.iter().enumerate() {
@@ -350,7 +352,7 @@ fn assert_project_type_complete(
     let view = Ecma335Assembly::parse(&bytes).expect("parse fixture dll");
     let env = AssemblyEnv::from_views(std::slice::from_ref(&view)).expect("build AssemblyEnv");
     let asts: Vec<ImplFile> = written.iter().map(|(_, src)| impl_file(src)).collect();
-    let proj = resolve_project(&asts, &env);
+    let proj = resolve_clean_project(&asts, &env);
 
     let src = files[file_idx].1;
     let start = src
@@ -447,7 +449,7 @@ fn project_namespace_open_does_not_leak_a_root_assembly_type() {
         "namespace Other\n\nmodule M =\n    open Ns\n    let f (x: Sub.RootOnly) = x\n",
     ];
     let asts: Vec<ImplFile> = files.iter().map(|s| impl_file(s)).collect();
-    let proj = resolve_project(&asts, &env);
+    let proj = resolve_clean_project(&asts, &env);
 
     let src = files[1];
     let s = src
@@ -486,7 +488,7 @@ fn project_module_open_does_not_leak_a_root_assembly_type() {
         "module M\nopen P\nopen Calc\nlet f (x : Sub.Thing) = x\n",
     ];
     let asts: Vec<ImplFile> = files.iter().map(|s| impl_file(s)).collect();
-    let proj = resolve_project(&asts, &env);
+    let proj = resolve_clean_project(&asts, &env);
 
     let src = files[2];
     let s = src
@@ -525,7 +527,7 @@ fn assert_merge_sound(label: &str, files: &[(&'static str, &'static str)]) {
     let view = Ecma335Assembly::parse(&bytes).expect("parse fixture dll");
     let env = AssemblyEnv::from_views(std::slice::from_ref(&view)).expect("build AssemblyEnv");
     let asts: Vec<ImplFile> = written.iter().map(|(_, s)| impl_file(s)).collect();
-    let proj = resolve_project(&asts, &env);
+    let proj = resolve_clean_project(&asts, &env);
 
     for (i, (path, _)) in written.iter().enumerate() {
         let fu = fcs_files

@@ -230,6 +230,12 @@ pub fn decode(
     borzoi_assembly::unpickle_signature(&primary, b.as_deref())
         .map_err(|e| e.to_string())
         .and_then(|ccu| borzoi_assembly::existence::pickled_rows(&ccu))
+        .map(|(entities, extensions)| {
+            (
+                entities,
+                extensions.into_iter().map(|(row, _)| row).collect(),
+            )
+        })
 }
 
 fn sorted(mut rows: Rows) -> Rows {
@@ -339,11 +345,16 @@ fn d1(
         (PickleLayer::Read(rows), Ok((entities, extensions))) => {
             let dll_rows = sorted(Rows {
                 entities: rows.clone(),
+                // A row's tokens come from the image, which the in-memory
+                // signature has none of: the pickle's own rows are compared.
                 extensions: index
                     .extensions
                     .iter()
                     .filter(|r| r.layer == IndexLayer::Pickle)
-                    .cloned()
+                    .map(|r| ExtensionRow {
+                        method_tokens: Vec::new(),
+                        ..r.clone()
+                    })
                     .collect(),
                 auto_opens: Vec::new(),
             });
