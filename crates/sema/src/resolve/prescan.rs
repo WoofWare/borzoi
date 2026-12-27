@@ -10,8 +10,9 @@ use std::collections::BTreeSet;
 use crate::hash::{HashMap, HashSet};
 
 use borzoi_cst::syntax::{
-    AstNode, AttributeList, ExceptionDefnDecl, ExternDecl, ImplFile, JoinInExpr, ModuleDecl,
-    NestedModuleDecl, SyntaxKind, SyntaxNode, TextRange, TypeDefn, TypeDefnRepr, UnionCase,
+    AstNode, AttributeList, ExceptionDefnDecl, ExternDecl, ImplFile, JoinInExpr, ModuleAbbrevDecl,
+    ModuleDecl, NestedModuleDecl, SyntaxKind, SyntaxNode, TextRange, TypeDefn, TypeDefnRepr,
+    UnionCase,
 };
 
 use super::contributors;
@@ -62,7 +63,8 @@ pub(super) struct Prescan {
     /// satisfy must defer, because the tiered walk indexes neither
     /// later-in-file types (not yet walked) nor abbreviation targets.
     /// Over-approximate (an augmentation target counts too) — sound, since a
-    /// spurious match only defers.
+    /// spurious match only defers. A name that spells out a number of type
+    /// parameters is here without it too.
     pub(super) own_type_simple_names: HashSet<String>,
     /// Every nested project **module definition**'s simple name declared
     /// *anywhere in this file*, pre-scanned beside
@@ -77,6 +79,9 @@ pub(super) struct Prescan {
     /// remaining direction (a module in an unrelated container counts too) —
     /// sound, since a spurious match only defers.
     pub(super) own_module_simple_names: HashSet<String>,
+    /// Every name a module abbreviation (`module X = A.B`) declares anywhere in
+    /// this file, which is where one is in scope.
+    pub(super) own_module_abbreviations: HashSet<String>,
     /// Every **value binder** simple name introduced anywhere in the file —
     /// pre-scanned file-globally (like [`Self::own_type_simple_names`]) from the
     /// resolution-independent [`binders`](crate::binders) walk over every pattern,
@@ -160,6 +165,7 @@ impl Prescan {
             dropped_decls: dropped_in_namespace(file),
             own_type_simple_names: HashSet::default(),
             own_module_simple_names: HashSet::default(),
+            own_module_abbreviations: HashSet::default(),
             own_binder_simple_names: HashSet::default(),
             own_generic_type_simple_names: HashSet::default(),
             own_type_decl_counts: HashMap::default(),
@@ -189,6 +195,10 @@ impl Prescan {
             }
             if let Some(name) = defn.long_id().and_then(|li| li.idents().last()) {
                 p.own_type_simple_names.insert(id_text(&name).to_string());
+                // FCS reports the type ``List`1``, and finds it by `List`.
+                if let Some((bare, _)) = id_text(&name).split_once('`') {
+                    p.own_type_simple_names.insert(bare.to_string());
+                }
                 if !is_type_augmentation(&defn) {
                     let arity = defn.typar_decls().map_or(0, |t| t.typars().count());
                     let scoped = arity > 0
@@ -291,6 +301,12 @@ impl Prescan {
             // hangs off.
             if let Some(name) = nm.long_id().and_then(|li| li.idents().last()) {
                 p.own_module_simple_names.insert(id_text(&name).to_string());
+            }
+        }
+        for abbreviation in file.syntax().descendants_of::<ModuleAbbrevDecl>() {
+            if let Some(name) = abbreviation.ident().and_then(|li| li.idents().next()) {
+                p.own_module_abbreviations
+                    .insert(id_text(&name).to_string());
             }
         }
         // The type/exception names declared **directly inside an `[<AutoOpen>]`

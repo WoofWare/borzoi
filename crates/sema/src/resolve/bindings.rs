@@ -195,10 +195,6 @@ impl<'a> Resolver<'a> {
                 // model cannot say, so the walk would commit an open's earlier
                 // binding of the name in its place. FCS binds it whenever the
                 // head resolves, so it is committed as before.
-                let kind = match &pat_name {
-                    PatternName::Binder(def) => Some(def.kind),
-                    PatternName::Alias { .. } => None,
-                };
                 let exported = match &pat_name {
                     PatternName::Binder(def) => {
                         matches!(def.kind, DefKind::Value { .. }) && !def.provisional
@@ -212,7 +208,12 @@ impl<'a> Resolver<'a> {
                     .flatten()
                 {
                     if let Some(mask) = mask {
-                        if matches!(kind, Some(DefKind::Value { .. })) {
+                        if let PatternName::Binder(def) = &pat_name
+                            && matches!(def.kind, DefKind::Value { .. })
+                        {
+                            let name = self.assemblies.names().text(def.name());
+                            let taken = &mut self.out.contributions.pattern_values;
+                            taken.insert(name.to_string());
                             item_entries.push(mask);
                         } else {
                             param_entries.push(mask);
@@ -240,6 +241,8 @@ impl<'a> Resolver<'a> {
                     let name = self.assemblies.names().text(def.name());
                     if let Some(mask) = self.resolve_provisional_case_head(name, def.range) {
                         if matches!(def.kind, DefKind::Value { .. }) {
+                            let taken = &mut self.out.contributions.pattern_values;
+                            taken.insert(name.to_string());
                             item_entries.push(mask);
                         } else {
                             param_entries.push(mask);

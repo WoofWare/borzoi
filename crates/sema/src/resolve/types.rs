@@ -1947,7 +1947,8 @@ impl<'a> Resolver<'a> {
     /// It is sound but deliberately incomplete (records nothing, a sound deferral
     /// D5) when an `open` could bring an *unmodelled type* into scope that might
     /// shadow the name ([`OpenOpacityState::unmodelled`](crate::resolve::open_scope::OpenOpacityState::unmodelled) — an opened assembly module
-    /// / `open type`; [`OpenOpacityState::dotted`](crate::resolve::open_scope::OpenOpacityState::dotted) — an opened project module), or
+    /// / `open type`; [`OpenOpacityState::dotted`](crate::resolve::open_scope::OpenOpacityState::dotted) — an opened project module,
+    /// where the project declares the path's first name), or
     /// the path is project-shadowed. The `resolve_assembly_diff.rs` completeness
     /// property measures the remaining gap.
     pub(super) fn resolve_type_path(&mut self, segs: &[SyntaxToken], arity: usize) {
@@ -2017,7 +2018,9 @@ impl<'a> Resolver<'a> {
     /// 1. a same-file `[<AutoOpen>]` module's opened type (positional contest);
     /// 2. a single-segment in-file `type` (shadows any assembly type);
     /// 3. a forward-declared `rec`-block project type / nested module (defer);
-    /// 4. an opaque / unmodelled `open` (could supply a shadowing type — defer);
+    /// 4. an opaque / unmodelled `open`, or an opened project module where the
+    ///    project declares the path's first name (could supply a shadowing
+    ///    type — defer);
     /// 5. a descent into a project nested module (defer);
     /// 6. the shared assembly precedence walk
     ///    ([`Self::resolve_assembly_path_tiered`]: opens → enclosing namespace →
@@ -2103,8 +2106,9 @@ impl<'a> Resolver<'a> {
         // don't model), and `opaque_value_open` — which is *not* always implied by
         // `dotted_opacity` (the `open_imports_project_values` fallback sets only
         // the former), yet an opened project module with unenumerable contents can
-        // still supply a shadowing type.
-        if self.scope.opacity.any() {
+        // still supply a shadowing type. An enumerable one can supply only a name
+        // the project declares.
+        if self.open_may_supply_type_path(names, arity) {
             return TypePathResolution::Deferred(DeclineSite::pre_walk(DeclineCause::OpaqueOpen));
         }
 
@@ -2803,7 +2807,7 @@ impl<'a> Resolver<'a> {
     /// file ([`ProjectItems::project_type_simple_names`](super::model::ProjectItems))
     /// — has the simple name `name`. The attribute resolution's project-type
     /// guard; see [`Self::attribute_candidate`].
-    fn project_type_named(&self, name: &str) -> bool {
+    pub(super) fn project_type_named(&self, name: &str) -> bool {
         self.prescan.own_type_simple_names.contains(name)
             || self.preceding.project_type_simple_names.contains(name)
     }
@@ -2815,7 +2819,7 @@ impl<'a> Resolver<'a> {
     /// ([`ProjectItems::project_module_simple_names`](super::model::ProjectItems))
     /// — has the simple name `name`. The dotted head's owner; see
     /// [`Self::project_shadow_at`].
-    fn project_module_named(&self, name: &str) -> bool {
+    pub(super) fn project_module_named(&self, name: &str) -> bool {
         self.prescan.own_module_simple_names.contains(name)
             || self.preceding.project_module_simple_names.contains(name)
     }
@@ -3917,6 +3921,10 @@ impl<'a> Resolver<'a> {
                 // sub-pattern), so the default "recurse every arg" fallthrough must
                 // not run and re-process them through the constructor namespace.
                 let mut split_applied = false;
+                // Whether FCS may read the arguments as expressions: the walk knows of
+                // nothing by the head's name. `nameof` is one such, and an active
+                // pattern that a parameter binds.
+                let mut unread = true;
                 // Set when the binders under this head are undecided: it is
                 // qualified, unresolved, and not certain to resolve to a case, or
                 // it resolves to a case whose attributes FCS may reject, or to an
@@ -4021,6 +4029,7 @@ impl<'a> Resolver<'a> {
                         }
                         undecided |= split_unknown;
                     }
+                    unread = self.committed_pattern_head(&segs).is_none();
                     // An applied single-segment head that committed nothing:
                     // name the guard that declined it, if one did.
                     if applied
@@ -4066,8 +4075,11 @@ impl<'a> Resolver<'a> {
                     // A constructor / function-head application (`Some (x : T)`,
                     // `f (x : T)`): the head names a value, but the argument patterns
                     // — curried and named-field-group alike — may carry annotations.
+                    let unread = unread || undecided;
                     self.index.undecided_pattern_depth += u32::from(undecided);
+                    self.index.unread_argument_depth += u32::from(unread);
                     self.resolve_applied_arg_patterns(p);
+                    self.index.unread_argument_depth -= u32::from(unread);
                     self.index.undecided_pattern_depth -= u32::from(undecided);
                 }
             }
@@ -4100,9 +4112,9 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// The committed resolution of a qualified pattern head (`segs`, two or
-    /// more segments): the head span's, or failing that its last segment's,
-    /// when it names something rather than declining.
+    /// The committed resolution of the pattern head `segs`: the head span's, or
+    /// failing that its last segment's, when it names something rather than
+    /// declining.
     fn committed_pattern_head(&self, segs: &[SyntaxToken]) -> Option<Resolution> {
         let (first, last) = (segs.first()?, segs.last()?);
         let whole = TextRange::new(first.fcs_range().start(), last.fcs_range().end());
@@ -4319,12 +4331,17 @@ impl<'a> Resolver<'a> {
             self.exclude_param_binders(arg);
             self.resolve_pattern_arg_as_expr(arg);
         }
+        // A partial recognizer may return a function, whose parameters are more of
+        // its own, and FCS reads the last argument as one too where what it yields
+        // is `unit`.
+        self.index.unread_argument_depth += u32::from(!shape.total);
         if has_result {
             self.resolve_pat_types(&args[param_count]);
         }
         for arg in &args[surplus_start..] {
             self.resolve_pat_types(arg);
         }
+        self.index.unread_argument_depth -= u32::from(!shape.total);
         ApArgs::Split
     }
 

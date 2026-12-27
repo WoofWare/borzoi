@@ -48,6 +48,8 @@ use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
 use borzoi_sema::{SourceFile, SyntaxRecovery};
 
+use super::directed_script;
+
 // ============================================================================
 // Parse helper
 // ============================================================================
@@ -65,8 +67,9 @@ pub fn impl_file(src: &str) -> ImplFile {
     ImplFile::cast(p.root).expect("impl file")
 }
 
-/// Parse a generated Compile item at `path`, as a signature when it is a
-/// `.fsi`, asserting it is parse-clean, as [`impl_file`] does.
+/// Parse a Compile item at `path`, as a signature when it is a `.fsi`,
+/// asserting it is parse-clean, as [`impl_file`] does, unless a hand-written
+/// script breaks it on purpose ([`directed_script::breaks`]).
 pub fn parse_item(path: &Path, src: &str) -> (SourceFile, SyntaxRecovery) {
     let signature = path.extension().is_some_and(|e| e == "fsi");
     let p = if signature {
@@ -75,7 +78,7 @@ pub fn parse_item(path: &Path, src: &str) -> (SourceFile, SyntaxRecovery) {
         parse(src)
     };
     assert!(
-        p.errors.is_empty(),
+        p.errors.is_empty() || directed_script::breaks(src),
         "generator emitted un-parseable source at {}:\n{src}\nerrors: {:?}",
         path.display(),
         p.errors

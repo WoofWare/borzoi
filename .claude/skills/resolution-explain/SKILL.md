@@ -115,7 +115,10 @@ unblocking a name can need more than one deletion):
 - `opaque_value` — bare-name lookup skips opened entries (the open could shadow
   a modelled name with an unenumerable value).
 - `opaque_dotted` — dotted-path *heads* defer (the open's submodules / nested
-  types are unmodelled).
+  types are unmodelled). Past an `open` of one of the project's own modules,
+  usually only a path whose first name the project declares somewhere, or that
+  two library things in scope may hold
+  (`crates/sema/src/resolve/opened_modules.rs`).
 - `unmodelled` — *qualified* paths defer (an `open type`, or a plain `open` of
   an assembly module / class whose nested types we cannot enumerate).
 - `staled_earlier` — the open raised the generation barrier, staling earlier

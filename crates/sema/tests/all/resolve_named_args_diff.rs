@@ -27,6 +27,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use crate::common::resolve_clean_project as resolve_project;
 use crate::common::{
     CensusDecl, ResolveDiffUse, census_resolve_uses, fixture_file, full_bcl_env,
     invoke_fcs_dump_census, invoke_fcs_dump_census_project, parse_census_jsonl,
@@ -34,9 +35,7 @@ use crate::common::{
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
-use borzoi_sema::{
-    AssemblyEnv, ProjectItems, Resolution, SyntaxRecovery, resolve_file, resolve_project,
-};
+use borzoi_sema::{AssemblyEnv, ProjectItems, Resolution, SyntaxRecovery, resolve_file};
 
 /// The declarations every call shape is checked against.
 const PRELUDE: &str = "\

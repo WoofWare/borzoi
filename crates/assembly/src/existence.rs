@@ -19,7 +19,10 @@
 //!   fragments, modules, types, abbreviations, exceptions and measures, at
 //!   every accessibility. Abbreviations exist only here. The same
 //!   differential holds the layer to FCS's view of the assembly
-//!   (`FSharpAssembly.Contents`), which reads the same pickle.
+//!   (`FSharpAssembly.Contents`), which reads the same pickle, but for what an
+//!   entity holds itself (its members and a union's hidden cases):
+//!   `opened_module_contest_grid` holds that to what a project that references
+//!   the assembly reads.
 //!
 //! A pickle that exists but cannot be read gives [`PickleLayer::Unreadable`],
 //! never an empty layer.
@@ -38,13 +41,13 @@
 //!   logical and compiled names, and for a property accessor its
 //!   `get_`/`set_` spelling too.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::ImportError;
 use crate::ecma335_assembly::MAX_NESTING_DEPTH;
 use crate::fsharp_pickle::model::{
     IsType, PickledAttribute, PickledCcu, PickledEntity, PickledExnRepr, PickledMemberKind,
-    PickledTcRef, TyparKind,
+    PickledRecdField, PickledTcRef, PickledTyconRepr, TyparKind,
 };
 use crate::reader::{Accessibility, Image, TypeDefId};
 
@@ -170,6 +173,18 @@ pub struct PickledEntityRow {
     pub public: bool,
     pub auto_open: bool,
     pub extension: bool,
+    /// The names of its union cases that are not public, which
+    /// [`UnionCases::Known`](crate::UnionCases::Known) leaves out.
+    pub hidden_cases: Vec<String>,
+    /// Every name by which F# finds a value, a member or a field in the entity
+    /// itself, whatever its accessibility, sorted and each once. A property's is
+    /// its own and not its accessors'. The metadata may show another, as a
+    /// `[<CompiledName>]` renames there what F# goes on calling by its name. An
+    /// extension member is not found where it is declared.
+    pub members: Vec<String>,
+    /// How many type parameters F# gives it. A unit of measure is one of them, for
+    /// which the metadata has nothing.
+    pub arity: usize,
 }
 
 const AUTO_OPEN: [&str; 4] = ["Microsoft", "FSharp", "Core", "AutoOpenAttribute"];
@@ -467,6 +482,8 @@ pub fn pickled_rows(
         }
     };
     let mut extensions = Vec::new();
+    // What each module and type holds, by its place as in `declaring`.
+    let mut members: HashMap<(Vec<String>, Vec<String>), BTreeSet<String>> = HashMap::new();
     // The CCU root holds the vals declared under `namespace global`; the
     // walk's `order` leaves the root out, so it is read here first (the walk
     // already read it once).
@@ -501,29 +518,12 @@ pub fn pickled_rows(
                 .get(index)
                 .map_err(|error| error.to_string())?;
             let optional = v.flags & VAL_IS_EXTENSION_MEMBER != 0;
-            if !optional && !carries(&v.attribs, &EXTENSION) {
-                continue;
-            }
-            let mut names = vec![v.logical_name.clone()];
-            if let Some(compiled) = &v.compiled_name {
-                names.push(compiled.clone());
-            }
             let kind = v.member_info.as_ref().map(|m| m.flags.kind);
             let accessor = match kind {
                 Some(PickledMemberKind::PropertyGet) => Some("get_"),
                 Some(PickledMemberKind::PropertySet) => Some("set_"),
                 _ => None,
             };
-            // A property accessor answers to its property's name and to its
-            // `get_`/`set_` spelling, whichever the val carries.
-            if let Some(prefix) = accessor {
-                match v.logical_name.strip_prefix(prefix) {
-                    Some(bare) => names.push(bare.to_string()),
-                    None => names.push(format!("{prefix}{}", v.logical_name)),
-                }
-            }
-            names.sort();
-            names.dedup();
             // An optional extension is declared by the module holding it; any
             // other member by the type it belongs to (its apparent parent),
             // though its val sits in the enclosing module's list.
@@ -535,6 +535,30 @@ pub fn pickled_rows(
                 .and_then(|path| declaring.get(&path).cloned());
             let (namespace, enclosing) =
                 parent.unwrap_or_else(|| (namespace.clone(), enclosing.clone()));
+            if !optional {
+                let bare = accessor.and_then(|prefix| v.logical_name.strip_prefix(prefix));
+                members
+                    .entry((namespace.clone(), enclosing.clone()))
+                    .or_default()
+                    .insert(bare.unwrap_or(&v.logical_name).to_string());
+            }
+            if !optional && !carries(&v.attribs, &EXTENSION) {
+                continue;
+            }
+            let mut names = vec![v.logical_name.clone()];
+            if let Some(compiled) = &v.compiled_name {
+                names.push(compiled.clone());
+            }
+            // A property accessor answers to its property's name and to its
+            // `get_`/`set_` spelling, whichever the val carries.
+            if let Some(prefix) = accessor {
+                match v.logical_name.strip_prefix(prefix) {
+                    Some(bare) => names.push(bare.to_string()),
+                    None => names.push(format!("{prefix}{}", v.logical_name)),
+                }
+            }
+            names.sort();
+            names.dedup();
             extensions.push(ExtensionRow {
                 layer: IndexLayer::Pickle,
                 namespace,
@@ -554,6 +578,16 @@ pub fn pickled_rows(
     let entities = order
         .into_iter()
         .map(|(entity, namespace, enclosing)| PickledEntityRow {
+            arity: entity.typars.len(),
+            members: {
+                let mut chain = enclosing.clone();
+                chain.push(entity.logical_name.clone());
+                let mut held = members
+                    .remove(&(namespace.clone(), chain))
+                    .unwrap_or_default();
+                held.extend(field_names(entity));
+                held.into_iter().collect()
+            },
             namespace,
             enclosing,
             logical_name: entity.logical_name.clone(),
@@ -565,9 +599,40 @@ pub fn pickled_rows(
             public: entity.access.is_empty(),
             auto_open: carries(&entity.attribs, &AUTO_OPEN),
             extension: carries(&entity.attribs, &EXTENSION),
+            hidden_cases: hidden_cases(entity),
         })
         .collect();
     Ok((entities, extensions))
+}
+
+/// [`PickledEntityRow::hidden_cases`].
+fn hidden_cases(entity: &PickledEntity) -> Vec<String> {
+    let cases = match &entity.repr {
+        PickledTyconRepr::Union(cases) => cases,
+        PickledTyconRepr::UnionWithStaticFields { cases, .. } => cases,
+        _ => return Vec::new(),
+    };
+    cases
+        .iter()
+        .filter(|case| !case.access.is_empty())
+        .map(|case| case.ident.name.clone())
+        .collect()
+}
+
+/// The names of the fields `entity` declares itself.
+fn field_names(entity: &PickledEntity) -> impl Iterator<Item = String> {
+    let fields: &[PickledRecdField] = match (&entity.repr, &entity.exn_repr) {
+        (_, PickledExnRepr::Fresh(fields)) | (PickledTyconRepr::Record(fields), _) => fields,
+        (PickledTyconRepr::FSharpObjectModel(model), _)
+        | (
+            PickledTyconRepr::UnionWithStaticFields {
+                objmodel: model, ..
+            },
+            _,
+        ) => &model.rfields,
+        _ => &[],
+    };
+    fields.iter().map(|field| field.ident.name.clone())
 }
 
 /// FCS's `EntityFlags.IsModuleOrNamespace` bit.

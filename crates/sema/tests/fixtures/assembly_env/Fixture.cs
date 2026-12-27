@@ -391,3 +391,33 @@ namespace ExtColl
         public static long Substring(this string s, double factor) => (long)(s.Length * factor);
     }
 }
+
+// What tests/all/opened_module_contest_grid.rs needs that F# cannot declare in that
+// grid's library: a protected member, beside a public one of its name, and a class in
+// a class, which has the name of one in the library's root namespace.
+namespace Guarded
+{
+    public class Outer
+    {
+        public class InRoot
+        {
+            public static int Lf = 1;
+        }
+    }
+}
+
+namespace Guarded.Shown
+{
+    public class Hd
+    {
+        public static int Lf = 1;
+    }
+}
+
+namespace Guarded.Kept
+{
+    public class Hd
+    {
+        protected static int Lf = 1;
+    }
+}

@@ -32,7 +32,10 @@ at this path — reads `existence::ExistenceIndex` instead: every `TypeDef`
 row and every entity of the host F# pickle, at every accessibility, with no
 projection in between. `borzoi-sema`'s `assembly_entities_diff` holds it row
 for row to FCS's view of the assembly and to a `System.Reflection.Metadata`
-walk (fcs-dump's `assembly-entities` batch kind).
+walk (fcs-dump's `assembly-entities` batch kind). A pickled row also lists the
+names F# finds in the entity itself, which are not always the metadata's
+(`[<CompiledName>]`); `opened_module_contest_grid` holds those to what a project
+that references the assembly reads.
 A *whole-assembly* skip is a different grade of failure, gated by
 `projection_skip_sweep` (`#[ignore]`d, `BORZOI_DLL_SWEEP_ROOT`): with an
 assembly's types missing, no reading into any *other* assembly is provably

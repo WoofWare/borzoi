@@ -500,6 +500,14 @@ impl<'a> Resolver<'a> {
                 ));
             return;
         }
+        // A nested module's declarations come through here one by one.
+        let read_through = match decl {
+            ModuleDecl::NestedModule(nm) => nm.syntax().text_range().start(),
+            _ => decl.syntax().text_range().end(),
+        };
+        if !self.declarations_read_through(read_through) {
+            self.scope.opacity.raise_unread();
+        }
         match decl {
             ModuleDecl::Expr(e) => {
                 if let Some(expr) = e.expr() {
@@ -1288,6 +1296,18 @@ impl<'a> Resolver<'a> {
                         self.scope.open_generation += 1;
                         self.scope.opacity.raise_unmodelled();
                     }
+                    // In a `rec` block the path may name a module that comes later, of
+                    // which the walk has read nothing.
+                    let is_module =
+                        |i: &OpenInterpretation| matches!(i, OpenInterpretation::Module(_));
+                    let may_name_a_later_module = self.scope.recursive_module_active
+                        && !interps.iter().any(is_module)
+                        && path.last().is_some_and(|name| {
+                            self.prescan.own_module_simple_names.contains(name)
+                        });
+                    if may_name_a_later_module {
+                        self.scope.opacity.raise_dotted();
+                    }
                     let project_resolved = interps.iter().any(|i| match i {
                         OpenInterpretation::Module(_) => true,
                         OpenInterpretation::AssemblyModule(_) => false,
@@ -1329,11 +1349,9 @@ impl<'a> Resolver<'a> {
                     // readings bind no assembly path themselves, but a name they
                     // shadow must veto a lower-tier assembly binding
                     // (`Occupied` → defer) at its true priority — so the
-                    // (filtered) group always enters `imports`. (For a project
-                    // module that veto is currently redundant — the module
-                    // interpretation sets `dotted_opacity` over the same
-                    // scope, deferring every dotted head — but the walker's view
-                    // must stay complete for the day that blanket is refined;
+                    // (filtered) group always enters `imports`. (Past an `open` of a
+                    // project module and a namespace, kept or dropped, no walk answers
+                    // a referenced assembly's name;
                     // `project_module_open_does_not_leak_a_root_assembly_type`
                     // pins the soundness either way.)
                     let raw_project_module = !path.is_empty() && self.is_project_module_path(&path);
@@ -1415,6 +1433,13 @@ impl<'a> Resolver<'a> {
                             _ => None,
                         })
                         .collect();
+                    // FCS opens a namespace this filter drops all the same.
+                    let namespaces = interps
+                        .iter()
+                        .filter(|i| matches!(i, OpenInterpretation::Reading(_)));
+                    if readings.len() < namespaces.count() {
+                        self.scope.opacity.raise_unread();
+                    }
                     if !readings.is_empty() {
                         self.scope.imports.push(OpenGroup {
                             entered: Entered::Open {
@@ -1491,8 +1516,8 @@ impl<'a> Resolver<'a> {
                                             && !self.module_has_hidden_values(m),
                                     }
                                 }
-                                OpenInterpretation::AssemblyModule(_) => {
-                                    open_certify::Interpretation::AssemblyModule
+                                OpenInterpretation::AssemblyModule(m) => {
+                                    open_certify::Interpretation::AssemblyModule { path: m }
                                 }
                             });
                         }
@@ -1512,10 +1537,17 @@ impl<'a> Resolver<'a> {
                                 .map(|p| p.path.as_slice())
                                 .collect(),
                             container_path: &self.lexical.container_path,
+                            namespace_depth: self.enclosing_namespace().len(),
                         };
-                        match open_certify::certify(&facts, self.assemblies.existence()) {
+                        let certified = open_certify::certify(&facts, self.assemblies.existence());
+                        match certified.namespace {
                             Some(namespace) => self.out.open_extension_namespaces.push(namespace),
                             None => self.out.unknowables.raise(Unknowable::UnenumeratedSurface),
+                        }
+                        // What the walk does not read may hold any name
+                        // ([`super::opened_modules`]).
+                        if !certified.is_read_whole {
+                            self.scope.opacity.raise_unread();
                         }
                     }
 
@@ -1802,7 +1834,7 @@ impl<'a> Resolver<'a> {
                         // *before* enumerating its `let`s so an earlier open's
                         // same-named value is shadowed (FCS: the latest open
                         // wins). It may also hold submodules/types we do not
-                        // model, so dotted heads through it stay conservative
+                        // model, so a dotted head it may supply declines
                         // (`dotted_opacity`).
                         if has_project_module {
                             // The opaque-marker arm of the provenance split
@@ -1837,6 +1869,9 @@ impl<'a> Resolver<'a> {
                                     false,
                                     false,
                                 ));
+                            // What a namespace the `open` also names holds,
+                            // FCS opens with the module, and the module's names
+                            // do not list it.
                             if !resolved_alias
                                 && !has_assembly_module
                                 && !assembly_ns_applies

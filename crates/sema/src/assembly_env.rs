@@ -31,12 +31,14 @@ use crate::resolve::{ActivePatternShape, DeclineCause};
 use crate::ty::TyTable;
 
 pub(crate) mod existence;
+mod holders;
 mod il_types;
 mod type_index;
 
 pub use existence::ExistenceInput;
 use existence::ExistenceSet;
 
+pub(crate) use holders::{Holder, Holding};
 pub use il_types::IlTypeDefinition;
 use type_index::TypeIndex;
 
@@ -1178,6 +1180,11 @@ pub struct AssemblyEnv {
     /// Lazily-built [`Self::implicit_union_cases`]. A property of the closure,
     /// like [`Self::bare_value_index`], and invalidated with it.
     implicit_union_cases: std::sync::OnceLock<Vec<ImplicitUnionCase>>,
+    /// Lazily-built, for [`Self::manifest_auto_opens_may_lend`], and reset with
+    /// the namespaces' memos ([`Self::invalidate_fold_surfaces`]).
+    manifest_internal_names: std::sync::OnceLock<crate::hash::HashSet<String>>,
+    /// Lazily-built [`Self::foreign_namespaces`], which the entities alone decide.
+    foreign_namespaces: std::sync::OnceLock<crate::hash::HashSet<Vec<String>>>,
     /// Lazily-built [`Self::implicit_seed`]. It reads the env's marks
     /// through [`Self::open_static_entries`], so every `mark_*` mutator
     /// resets it ([`Self::invalidate_fold_surfaces`]).
@@ -2064,7 +2071,7 @@ impl AssemblyEnv {
         for view in views {
             let (roots, skips) = view.enumerate_type_defs_with_skips()?;
             match view.existence_index() {
-                Ok(index) => env.existence.add(&ExistenceInput::Read(index), &[]),
+                Ok(index) => env.existence.add(&ExistenceInput::Read(index), &roots),
                 Err(_) => env.existence.mark_unknowable(),
             }
             let visibility = if skips.fsharp_abbreviations_unknowable {
@@ -5518,14 +5525,16 @@ impl AssemblyEnv {
         self.slot_attribute_alias = std::sync::OnceLock::new();
     }
 
-    /// Drop every namespace's memoised [`Self::open_namespace_fold_surfaces`].
+    /// Drop every namespace's memoised [`Self::open_namespace_fold_surfaces`],
+    /// and the names of what is not public in it.
     ///
     /// Called by every `mark_*` mutator. The fold reads none of what they mark
     /// today, but it is built from helpers shared with code that does, and a
     /// stale surface would be a wrong answer where a rebuild costs one fold per
     /// namespace queried again.
     fn invalidate_fold_surfaces(&mut self) {
-        self.types_by_namespace.reset_fold_memos();
+        self.types_by_namespace.reset_memos();
+        self.manifest_internal_names = std::sync::OnceLock::new();
         self.implicit_seed = std::sync::OnceLock::new();
     }
 
@@ -6125,25 +6134,18 @@ impl AssemblyEnv {
         parent: Option<EntityHandle>,
     ) -> bool {
         let alias_e = self.entity(alias);
-        let alias_name = alias_e
-            .source_name
-            .clone()
-            .unwrap_or_else(|| alias_e.name.clone());
-        let alias_ns = alias_e.namespace.clone();
-        let is_companion = |&h: &EntityHandle| {
-            if h == alias {
-                return false;
-            }
-            let e = self.entity(h);
-            e.kind == EntityKind::Module
-                && self.is_public(h)
-                && e.namespace == alias_ns
-                && e.source_name.as_deref().unwrap_or(&e.name) == alias_name
+        let alias_name = holders::source_name(alias_e);
+        let siblings = match parent {
+            Some(p) => self.children(p),
+            None => self.types_named(&alias_e.namespace, alias_name),
         };
-        match parent {
-            Some(p) => self.children(p).iter().any(is_companion),
-            None => self.top_level_types.iter().any(is_companion),
-        }
+        siblings.iter().any(|&h| {
+            let e = self.entity(h);
+            h != alias
+                && e.kind == EntityKind::Module
+                && self.is_public(h)
+                && holders::source_name(e) == alias_name
+        })
     }
 
     /// Resolve an abbreviation marker to the entity its target *names*, so a
@@ -8375,13 +8377,7 @@ fn member_access(member: &Member) -> Access {
 
 /// Whether a member is `public` — required for a cross-assembly reference.
 fn member_is_public(member: &Member) -> bool {
-    let access = match member {
-        Member::Method(m) => m.access,
-        Member::Field(f) => f.access,
-        Member::Property(p) => p.access,
-        Member::Event(e) => e.access,
-    };
-    access == Access::Public
+    member_access(member) == Access::Public
 }
 
 /// Whether a base-type [`TypeRef`] names `System.Object` — the universal root at
@@ -9035,7 +9031,7 @@ pub(crate) mod from_views_tests {
         }
     }
 
-    fn type_parameter(index: usize) -> TypeParameter {
+    pub(crate) fn type_parameter(index: usize) -> TypeParameter {
         TypeParameter {
             name: format!("T{index}"),
             variance: Variance::Invariant,
@@ -9400,7 +9396,10 @@ pub(crate) mod from_views_tests {
     }
 
     /// A method `name` carrying `[<CustomOperation(op)>]`, or none.
-    fn op_method(name: &str, op: Option<borzoi_assembly::CustomOperationName>) -> Member {
+    pub(crate) fn op_method(
+        name: &str,
+        op: Option<borzoi_assembly::CustomOperationName>,
+    ) -> Member {
         Member::Method(Box::new(borzoi_assembly::MethodLike {
             val_facts: borzoi_assembly::ValFacts::NotFSharp,
             definition_range: None,

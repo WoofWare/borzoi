@@ -44,6 +44,7 @@
 use borzoi_sema::test_support::missing::{Gap, lacking};
 use std::path::{Path, PathBuf};
 
+use crate::common::resolve_clean_project as resolve_project;
 use crate::common::{
     FileUses, NormalisedProjectUse, ensure_abbrev_fixture_built,
     ensure_active_pattern_fixture_built, ensure_autoopen_fixture_built, ensure_fsharp_core_dll,
@@ -55,7 +56,7 @@ use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::test_support::{DeclaringEntity, StructuralName, certified_expected};
-use borzoi_sema::{AssemblyEnv, Resolution, ResolvedProject, resolve_project};
+use borzoi_sema::{AssemblyEnv, Resolution, ResolvedProject};
 
 /// Our pinned verdict for a probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,6 +204,17 @@ const ROWS: &[Row] = &[
                 NONE,
                 "a type-applied qualifier is not walked as a case path",
             ),
+        ],
+    },
+    Row {
+        label: "base qualified, then a member",
+        decls: &[],
+        src: "module UcR02Member\n\
+              let a = Option.None.IsSome\n\
+              let b = Option.Some.ToString\n",
+        probes: &[
+            commit("Option.None.", 0, NONE),
+            commit("Option.Some.", 0, SOME),
         ],
     },
     Row {

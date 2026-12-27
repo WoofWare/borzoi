@@ -342,6 +342,11 @@ pub(super) struct Indexes {
     /// the outermost one marks its whole subtree, so the ones inside it need
     /// not.
     pub(super) undecided_pattern_depth: u32,
+    /// How many of the applied patterns around the one being walked have it among
+    /// arguments that FCS may read as expressions: those of a head that is no case or
+    /// exception the walk knows, and any that may be a parameter of an active pattern
+    /// and not its result.
+    pub(super) unread_argument_depth: u32,
     /// Member path → how many of [`Output::export_decls`](super::output::Output::export_decls) declare a member
     /// there ([`ExportDecl::member_path`](super::model::ExportDecl::member_path)): the same-file half of
     /// [`Resolver::member_declarations`](crate::resolve::Resolver::member_declarations), kept beside the list by its one writer

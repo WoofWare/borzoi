@@ -14,14 +14,15 @@
 //!   the gate asks about directly (the extension query),
 //!   whatever the resolver made of the path;
 //! - and every **other reading** F# could give the path holds nothing in the
-//!   assemblies, of any accessibility. Unless the path is `global.`-rooted,
-//!   FCS also reads it relative to each enclosing container and to each
-//!   container an earlier `open` lent (the implicit opens included), and
-//!   through the `[<AutoOpen>]` modules either holds. The resolver lists
+//!   assemblies, of any accessibility. FCS also reads it relative to each
+//!   enclosing container and to each container an earlier `open` lent (the
+//!   implicit opens included), and through the `[<AutoOpen>]` modules that
+//!   any of those or the root holds; or, where the path is `global.`-rooted,
+//!   relative to `Microsoft` alone. The resolver lists
 //!   those readings through the public view, so a friend assembly's
 //!   internal-only namespace or module at one is missing from its
 //!   interpretations; [`certify`] asks the [`ExistenceSet`] about each
-//!   instead ([`other_readings_hold_nothing`]). A module abbreviation at the
+//!   instead ([`held_readings`]). A module abbreviation at the
 //!   path's head is a reading it cannot bound, and declines.
 //!
 //! Every other `open` is unenumerated and declines every call. The assembly
@@ -32,20 +33,26 @@
 //! all the same (`InternalsVisibleTo`), so [`certify`] cannot be handed
 //! anything that answers from that view. `infer_assembly_extension_grid` holds the domain
 //! to FCS over every `open` form, and to a visibility perturbation.
+//!
+//! Name resolution asks a weaker question here, where it reads a library's names
+//! past an `open` of a project module ([`Certified::is_read_whole`]).
+//! `opened_module_contest_grid` holds that to FCS.
+
+use std::ops::RangeInclusive;
 
 use crate::assembly_env::existence::ExistenceSet;
 
 /// One interpretation of an `open`, as the resolver found it, carrying only
 /// the project-side facts the domain reads.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Interpretation<'a> {
     /// A namespace reading (project and/or assembly) at `path`.
     Namespace { path: &'a [String] },
     /// A project module at `path`; `listable` when it is no abbreviation and
     /// the walk can list its values.
     ProjectModule { path: &'a [String], listable: bool },
-    /// An assembly module (#794 PR 2b enumerates these).
-    AssemblyModule,
+    /// An assembly module at `path` (#794 PR 2b enumerates these).
+    AssemblyModule { path: &'a [String] },
 }
 
 /// What the resolver knows of one `open`.
@@ -69,78 +76,142 @@ pub(super) struct OpenFacts<'a> {
     /// The enclosing containers, outermost first: namespace segments, then
     /// module segments.
     pub(super) container_path: &'a [String],
+    /// How many of those are namespace segments. F# has the namespace they name
+    /// open, and none of those above it.
+    pub(super) namespace_depth: usize,
 }
 
-/// The namespace whose assembly content an enumerated `open` brings, or
-/// `None` when the `open` is outside the certified domain.
-pub(super) fn certify(facts: &OpenFacts<'_>, assemblies: &ExistenceSet) -> Option<Vec<String>> {
+/// What [`certify`] finds of an `open`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Certified {
+    /// The namespace whose assembly content an enumerated `open` brings, or
+    /// `None` when the `open` is outside the certified domain.
+    pub(super) namespace: Option<Vec<String>>,
+    /// Whether F# opens at most one thing of the assemblies' by the path, and the walk
+    /// the same: at no more than one of the path's readings do they hold anything,
+    /// whatever its accessibility, it is not both a namespace and a module, and the
+    /// walk has an interpretation for it. It has none for what holds nothing public,
+    /// which a friend's F# opens all the same, nor for a namespace that holds only
+    /// units of measure defined through others.
+    pub(super) is_read_whole: bool,
+}
+
+pub(super) fn certify(facts: &OpenFacts<'_>, assemblies: &ExistenceSet) -> Certified {
     let written = facts.written;
-    if written.is_empty() || facts.walk_uncertain || facts.interpretations.is_empty() {
-        return None;
-    }
-    if !assemblies.names_namespaces_only(written) {
-        return None;
-    }
-    let project_side_certain = facts.interpretations.iter().all(|i| match *i {
+    let held = match written {
+        // The root, which an empty path names, is always open.
+        [] => Some(Vec::new()),
+        _ if facts.walk_uncertain => None,
+        _ => held_readings(facts, assemblies),
+    };
+    let is_read = |as_what: Interpretation<'_>| facts.interpretations.contains(&as_what);
+    let is_found = |path: &[String]| match (
+        assemblies.may_name_a_namespace(path),
+        assemblies.may_name_a_module(path),
+    ) {
+        (true, true) => false,
+        (true, false) => is_read(Interpretation::Namespace { path }),
+        (false, true) => is_read(Interpretation::AssemblyModule { path }),
+        // A type is there, and an `open` passes over it.
+        (false, false) => true,
+    };
+    let is_certain = |i: &Interpretation<'_>| match *i {
         Interpretation::Namespace { path } => path == written,
         Interpretation::ProjectModule { path, listable } => path == written && listable,
-        Interpretation::AssemblyModule => false,
-    });
-    (project_side_certain && other_readings_hold_nothing(facts, assemblies))
-        .then(|| written.to_vec())
+        Interpretation::AssemblyModule { .. } => false,
+    };
+    let is_certified = !facts.interpretations.is_empty()
+        && facts.interpretations.iter().all(is_certain)
+        && held.iter().flatten().all(|path| path == written)
+        && held.is_some()
+        && !written.is_empty()
+        && assemblies.names_namespaces_only(written)
+        // The namespaces above the block's own bound FCS's reading from above.
+        && (facts.rooted
+            || containers_hold_nothing(facts, assemblies, 1..=facts.namespace_depth));
+    Certified {
+        namespace: is_certified.then(|| written.to_vec()),
+        is_read_whole: held.is_some_and(|held| match held.as_slice() {
+            [] => true,
+            [only] => is_found(only),
+            _ => false,
+        }),
+    }
 }
 
-/// Whether no reading of the written path but the root one can find
-/// anything in the assemblies, whatever its accessibility: for each base a
-/// relative reading starts from (each container an `open` lent, and each
-/// enclosing container), nothing at the base followed by the path, and no
-/// `[<AutoOpen>]` chain under the base lending the path's head as a short
-/// name. Every enclosing
-/// container is a base, the outer namespaces included, which bounds FCS's
-/// reading from above; nothing at a container means nothing under it, so
-/// the walk stops at the first.
-fn other_readings_hold_nothing(facts: &OpenFacts<'_>, assemblies: &ExistenceSet) -> bool {
-    if facts.rooted {
-        return true;
-    }
-    if facts.head_is_alias {
-        return false;
-    }
+/// The paths, each once, that F# may read the written one as and at which the
+/// assemblies hold something, of any accessibility: the path as written, and the path
+/// under each base that a relative reading starts from (each container an `open` lent,
+/// and the block's own namespace). `None` where it may be read as something else: a
+/// module abbreviation; what an `[<AutoOpen>]` chain under the root or a base lends
+/// under the path's head; or what the assemblies hold at an enclosing *module*, which
+/// the walk reads and F# does not.
+fn held_readings(facts: &OpenFacts<'_>, assemblies: &ExistenceSet) -> Option<Vec<Vec<String>>> {
     let written = facts.written;
     let head = &written[0];
-    let reading_holds_nothing = |base: &[String]| {
-        let mut full = base.to_vec();
-        full.extend_from_slice(written);
-        assemblies.holds_nothing_at(&full) && !assemblies.lends_a_short_name_under(base, head)
+    let under = |base: &[String]| [base, written].concat();
+    let mut held: Vec<Vec<String>> = Vec::new();
+    let mut add = |full: Vec<String>| {
+        if !assemblies.holds_nothing_at(&full) && !held.contains(&full) {
+            held.push(full);
+        }
     };
-    // The containers an earlier `open` lent, and every assembly-level
-    // auto-open, opened or contested: the resolver's prefixes leave out a
-    // namespace auto-open another assembly also declares.
-    let mut lent = facts
-        .open_prefixes
-        .iter()
-        .copied()
-        .chain(assemblies.auto_open_bases().iter().map(Vec::as_slice));
-    if !lent.all(reading_holds_nothing) {
-        return false;
+    if facts.rooted {
+        add(written.to_vec());
+        // F# enters what is directly in FSharp.Core's part of `Microsoft` at the root.
+        add(under(&["Microsoft".to_string()]));
+        return Some(held);
     }
-    for k in 1..=facts.container_path.len() {
-        let base = &facts.container_path[..k];
-        if assemblies.holds_nothing_at(base) {
-            break;
-        }
-        if !reading_holds_nothing(base) {
-            return false;
-        }
+    if facts.head_is_alias {
+        return None;
     }
-    true
+    let root: &[String] = &[];
+    let own_namespace = &facts.container_path[..facts.namespace_depth];
+    // Every assembly-level auto-open, opened or contested: the resolver's prefixes
+    // leave out a namespace auto-open another assembly also declares.
+    let auto_open_bases = match assemblies.auto_open_bases_lead_to(head) {
+        true => assemblies.auto_open_bases(),
+        false => &[],
+    };
+    let lent = facts.open_prefixes.iter().copied();
+    let lent = lent.chain(auto_open_bases.iter().map(Vec::as_slice));
+    for base in lent.chain([root, own_namespace]) {
+        if assemblies.lends_a_short_name_under(base, head) {
+            return None;
+        }
+        add(under(base));
+    }
+    let modules = facts.namespace_depth + 1..=facts.container_path.len();
+    containers_hold_nothing(facts, assemblies, modules).then_some(held)
+}
+
+/// Whether the assemblies hold nothing at the written path under any of the enclosing
+/// containers that have `lens` segments. F# reads nothing of theirs under one but the
+/// block's own namespace.
+fn containers_hold_nothing(
+    facts: &OpenFacts<'_>,
+    assemblies: &ExistenceSet,
+    lens: RangeInclusive<usize>,
+) -> bool {
+    let written = facts.written;
+    // Nothing at a container means nothing under it.
+    lens.map(|k| &facts.container_path[..k])
+        .take_while(|base| !assemblies.holds_nothing_at(base))
+        .all(|base| {
+            assemblies.holds_nothing_at(&[base, written].concat())
+                && !assemblies.lends_a_short_name_under(base, &written[0])
+        })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Interpretation, OpenFacts, certify};
+    use std::collections::BTreeSet;
+
+    use super::{Certified, Interpretation, OpenFacts, certify};
     use crate::assembly_env::existence::{ExistenceInput, ExistenceSet};
-    use borzoi_assembly::{ExistenceIndex, IlTypeRow, IlVisibility, PickleLayer};
+    use borzoi_assembly::{
+        ExistenceIndex, IlTypeRow, IlVisibility, PickleLayer, PickledEntityKind, PickledEntityRow,
+    };
     use proptest::prelude::*;
 
     fn segs(path: &str) -> Vec<String> {
@@ -175,16 +246,45 @@ mod tests {
         }
     }
 
-    /// The set one assembly declaring `rows` makes, with each of
-    /// `auto_open_bases` an assembly-level `[<AutoOpen>]` path.
-    fn existence(rows: Vec<IlTypeRow>, auto_open_bases: &[Vec<String>]) -> ExistenceSet {
-        let index = ExistenceIndex {
-            il: rows,
-            pickle: PickleLayer::NotFSharp,
-            extensions: Vec::new(),
-        };
+    /// An internal F# module at `path`.
+    fn module(path: &[String]) -> PickledEntityRow {
+        let (name, namespace) = path.split_last().expect("a module has a name");
+        PickledEntityRow {
+            namespace: namespace.to_vec(),
+            enclosing: Vec::new(),
+            logical_name: name.clone(),
+            compiled_name: name.clone(),
+            kind: PickledEntityKind::Module,
+            public: false,
+            auto_open: false,
+            extension: false,
+            hidden_cases: Vec::new(),
+            members: Vec::new(),
+            arity: 0,
+        }
+    }
+
+    /// The set that two assemblies make, one declaring `rows` and the other the F#
+    /// modules at `modules`, with each of `auto_open_bases` an assembly-level
+    /// `[<AutoOpen>]` path.
+    fn existence(
+        rows: Vec<IlTypeRow>,
+        modules: &[Vec<String>],
+        auto_open_bases: &[Vec<String>],
+    ) -> ExistenceSet {
+        let modules = modules.iter().map(|path| module(path)).collect();
         let mut set = ExistenceSet::default();
-        set.add(&ExistenceInput::Read(index), &[]);
+        for (il, pickle) in [
+            (rows, PickleLayer::NotFSharp),
+            (Vec::new(), PickleLayer::Read(modules)),
+        ] {
+            let index = ExistenceIndex {
+                il,
+                pickle,
+                extensions: Vec::new(),
+            };
+            set.add(&ExistenceInput::Read(index), &[]);
+        }
         for base in auto_open_bases {
             set.add_auto_open_base(base.clone());
         }
@@ -219,6 +319,7 @@ mod tests {
             head_is_alias: false,
             open_prefixes: Vec::new(),
             container_path: &[],
+            namespace_depth: 0,
         };
         let namespace = Interpretation::Namespace { path: &written };
         let module = Interpretation::ProjectModule {
@@ -226,13 +327,13 @@ mod tests {
             listable: true,
         };
         assert_eq!(
-            certify(&facts(vec![namespace, module], false), view),
+            certify(&facts(vec![namespace, module], false), view).namespace,
             Some(written.clone())
         );
         // The namespace query is asked about the written path whichever arm
         // certified it.
         assert_eq!(
-            certify(&facts(vec![module], false), view),
+            certify(&facts(vec![module], false), view).namespace,
             Some(written.clone())
         );
         for refused in [
@@ -253,9 +354,12 @@ mod tests {
                 }],
                 false,
             ),
-            facts(vec![namespace, Interpretation::AssemblyModule], false),
+            facts(
+                vec![namespace, Interpretation::AssemblyModule { path: &written }],
+                false,
+            ),
         ] {
-            assert_eq!(certify(&refused, view), None, "{refused:?}");
+            assert_eq!(certify(&refused, view).namespace, None, "{refused:?}");
         }
     }
 
@@ -272,6 +376,8 @@ mod tests {
         head_is_alias: bool,
         open_prefixes: &'static [&'static str],
         container: &'static str,
+        /// How many of the container's segments are modules, not namespaces.
+        modules: usize,
         rows: Vec<IlTypeRow>,
         auto_open_bases: &'static [&'static str],
         unknowable: bool,
@@ -286,6 +392,7 @@ mod tests {
                 head_is_alias: false,
                 open_prefixes: &[],
                 container: "",
+                modules: 0,
                 rows: Vec::new(),
                 auto_open_bases: &[],
                 unknowable: false,
@@ -304,7 +411,7 @@ mod tests {
             let prefixes: Vec<Vec<String>> = self.open_prefixes.iter().map(|p| segs(p)).collect();
             let container = segs(self.container);
             let bases: Vec<Vec<String>> = self.auto_open_bases.iter().map(|p| segs(p)).collect();
-            let mut set = existence(self.rows.clone(), &bases);
+            let mut set = existence(self.rows.clone(), &[], &bases);
             if self.unknowable {
                 set.mark_unknowable();
             }
@@ -316,8 +423,9 @@ mod tests {
                 head_is_alias: self.head_is_alias,
                 open_prefixes: prefixes.iter().map(Vec::as_slice).collect(),
                 container_path: &container,
+                namespace_depth: container.len() - self.modules,
             };
-            certify(&facts, &set)
+            certify(&facts, &set).namespace
         }
     }
 
@@ -507,6 +615,32 @@ mod tests {
                 certified.clone(),
             ),
             (
+                "an auto-open module at the root lends the head A",
+                Case {
+                    rows: vec![entity("X", true), row(Vec::new(), segs("X"), "A", false)],
+                    ..Case::default()
+                },
+                None,
+            ),
+            (
+                "the same module, the path rooted",
+                Case {
+                    rows: vec![entity("X", true), row(Vec::new(), segs("X"), "A", false)],
+                    rooted: true,
+                    ..Case::default()
+                },
+                certified.clone(),
+            ),
+            (
+                "Microsoft holds Microsoft.A.B, the path rooted",
+                Case {
+                    rows: vec![namespace("Microsoft.A.B")],
+                    rooted: true,
+                    ..Case::default()
+                },
+                None,
+            ),
+            (
                 "the enclosing namespace N holds N.A.B",
                 Case {
                     container: "N",
@@ -528,6 +662,7 @@ mod tests {
                 "the enclosing module N holds N.A.B",
                 Case {
                     container: "N",
+                    modules: 1,
                     rows: vec![entity("N", false), row(Vec::new(), segs("N.A"), "B", false)],
                     ..Case::default()
                 },
@@ -565,43 +700,69 @@ mod tests {
         }
     }
 
-    /// The domain as the module docs state it, asking the set about every
-    /// other reading: every earlier `open`'s base, every assembly-level
-    /// auto-open, and every enclosing container, with no early stop.
-    fn reference(facts: &OpenFacts<'_>, set: &ExistenceSet) -> Option<Vec<String>> {
+    /// The domain as the module docs state it, and [`Certified::is_read_whole`] as
+    /// its own doc has it, asking the set about every reading, with no early stop.
+    fn reference(facts: &OpenFacts<'_>, set: &ExistenceSet) -> Certified {
         let written = facts.written;
-        if written.is_empty() || facts.walk_uncertain || facts.interpretations.is_empty() {
-            return None;
-        }
-        if !set.names_namespaces_only(written) {
-            return None;
-        }
-        for interpretation in &facts.interpretations {
-            let at_written = match *interpretation {
-                Interpretation::Namespace { path } => path == written,
-                Interpretation::ProjectModule { path, listable } => path == written && listable,
-                Interpretation::AssemblyModule => false,
+        if written.is_empty() {
+            return Certified {
+                namespace: None,
+                is_read_whole: true,
             };
-            if !at_written {
-                return None;
+        }
+        let at = |base: &[String]| -> Vec<String> { base.iter().chain(written).cloned().collect() };
+        let (own, modules) = facts.container_path.split_at(facts.namespace_depth);
+        let containers =
+            |lens: std::ops::RangeInclusive<usize>| lens.map(|k| &facts.container_path[..k]);
+        let outer = containers(1..=own.len());
+        let inner = containers(own.len() + 1..=own.len() + modules.len());
+        // The bases F# reads the path from, and whether each may lend its head.
+        let microsoft = segs("Microsoft");
+        let bases: Vec<&[String]> = match facts.rooted {
+            true => vec![&[], &microsoft],
+            false => {
+                let lent = facts.open_prefixes.iter().copied();
+                let auto_opened = set.auto_open_bases().iter().map(Vec::as_slice);
+                [&[], own]
+                    .into_iter()
+                    .chain(lent)
+                    .chain(auto_opened)
+                    .collect()
             }
+        };
+        let lends =
+            |base: &[String]| !facts.rooted && set.lends_a_short_name_under(base, &written[0]);
+        let holds = |base: &[String]| !set.holds_nothing_at(&at(base));
+        let holds_or_lends = |base: &[String]| !facts.rooted && (holds(base) || lends(base));
+        let held: BTreeSet<Vec<String>> =
+            bases.iter().filter(|b| holds(b)).map(|b| at(b)).collect();
+        let is_bounded = !facts.walk_uncertain
+            && (facts.rooted || !facts.head_is_alias)
+            && !bases.iter().any(|b| lends(b))
+            && !inner.into_iter().any(holds_or_lends);
+        let is_found = |path: &[String]| {
+            let is_a_namespace = set.may_name_a_namespace(path);
+            let is_a_module = set.may_name_a_module(path);
+            let has = |of: Interpretation<'_>| facts.interpretations.contains(&of);
+            !(is_a_namespace && is_a_module)
+                && (!is_a_namespace || has(Interpretation::Namespace { path }))
+                && (!is_a_module || has(Interpretation::AssemblyModule { path }))
+        };
+        let at_written = |i: &Interpretation<'_>| match *i {
+            Interpretation::Namespace { path } => path == written,
+            Interpretation::ProjectModule { path, listable } => path == written && listable,
+            Interpretation::AssemblyModule { .. } => false,
+        };
+        let is_certified = is_bounded
+            && held.iter().all(|path| path == written)
+            && !outer.into_iter().any(holds_or_lends)
+            && !facts.interpretations.is_empty()
+            && facts.interpretations.iter().all(at_written)
+            && set.names_namespaces_only(written);
+        Certified {
+            namespace: is_certified.then(|| written.to_vec()),
+            is_read_whole: is_bounded && held.len() <= 1 && held.iter().all(|path| is_found(path)),
         }
-        if facts.rooted {
-            return Some(written.to_vec());
-        }
-        if facts.head_is_alias {
-            return None;
-        }
-        let mut bases: Vec<&[String]> = facts.open_prefixes.clone();
-        bases.extend(set.auto_open_bases().iter().map(Vec::as_slice));
-        bases.extend((1..=facts.container_path.len()).map(|k| &facts.container_path[..k]));
-        for base in bases {
-            let full: Vec<String> = base.iter().chain(written).cloned().collect();
-            if !set.holds_nothing_at(&full) || set.lends_a_short_name_under(base, &written[0]) {
-                return None;
-            }
-        }
-        Some(written.to_vec())
     }
 
     /// Where an interpretation's path sits against the written path `w`.
@@ -622,7 +783,7 @@ mod tests {
     enum Spec {
         Namespace { at: At },
         ProjectModule { at: At, listable: bool },
-        AssemblyModule,
+        AssemblyModule { at: At },
     }
 
     /// A path over `alphabet`, of a length in `len`.
@@ -639,8 +800,8 @@ mod tests {
     /// all common.
     const WRITTEN: &[&str] = &["A", "B"];
     /// The bases' segments (earlier opens, assembly-level auto-opens,
-    /// enclosing containers).
-    const BASES: &[&str] = &["N", "M"];
+    /// enclosing containers, and the one a rooted path has).
+    const BASES: &[&str] = &["N", "M", "Microsoft"];
     /// The assemblies' entity names: the written path's, and `X`, which no
     /// written path names.
     const NAMES: &[&str] = &["A", "B", "X"];
@@ -659,7 +820,7 @@ mod tests {
             3 => at().prop_map(|at| Spec::Namespace { at }),
             3 => (at(), prop::bool::weighted(0.85))
                 .prop_map(|(at, listable)| Spec::ProjectModule { at, listable }),
-            1 => Just(Spec::AssemblyModule),
+            1 => at().prop_map(|at| Spec::AssemblyModule { at }),
         ]
     }
 
@@ -723,8 +884,9 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(4000))]
 
-        /// `certify` answers as the module docs' domain does, over generated
-        /// assemblies (namespaces, entities and one-link `[<AutoOpen>]`
+        /// `certify` answers as the module docs' domain does, and
+        /// `is_read_whole` is as its own doc has it, over generated
+        /// assemblies (namespaces, types, modules and one-link `[<AutoOpen>]`
         /// chains at the root and under the bases, assembly-level
         /// auto-opens, an unknowable assembly) and generated facts (empty
         /// and one- and two-segment paths, interpretations at, beside, under
@@ -736,6 +898,7 @@ mod tests {
         #[test]
         fn certify_answers_as_the_documented_domain(
             rows in rows(),
+            library_modules in prop::collection::vec((under(), path(WRITTEN, 1..=2)), 0..=2),
             auto_open_bases in prop::collection::vec(path(BASES, 1..=2), 0..=2),
             unknowable in prop::bool::weighted(0.05),
             written in prop_oneof![1 => Just(Vec::new()), 8 => path(WRITTEN, 1..=2)],
@@ -745,8 +908,13 @@ mod tests {
             head_is_alias in prop::bool::weighted(0.1),
             open_prefixes in prop::collection::vec(path(BASES, 1..=2), 0..=2),
             container in path(BASES, 0..=2),
+            modules in 0..=2_usize,
         ) {
-            let mut set = existence(rows, &auto_open_bases);
+            let library_modules: Vec<Vec<String>> = library_modules
+                .into_iter()
+                .map(|(base, path)| [base, path].concat())
+                .collect();
+            let mut set = existence(rows, &library_modules, &auto_open_bases);
             if unknowable {
                 set.mark_unknowable();
             }
@@ -768,7 +936,9 @@ mod tests {
                         Spec::ProjectModule { at: a, listable } => {
                             Interpretation::ProjectModule { path: at(a), listable }
                         }
-                        Spec::AssemblyModule => Interpretation::AssemblyModule,
+                        Spec::AssemblyModule { at: a } => {
+                            Interpretation::AssemblyModule { path: at(a) }
+                        }
                     })
                     .collect(),
                 walk_uncertain,
@@ -776,6 +946,7 @@ mod tests {
                 head_is_alias,
                 open_prefixes: open_prefixes.iter().map(Vec::as_slice).collect(),
                 container_path: &container,
+                namespace_depth: container.len().saturating_sub(modules),
             };
             prop_assert_eq!(certify(&facts, &set), reference(&facts, &set), "{:#?}\n{:#?}", facts, set);
         }

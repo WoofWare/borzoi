@@ -94,6 +94,7 @@ mod name_order;
 mod open_certify;
 mod open_name_screen;
 mod open_scope;
+mod opened_modules;
 mod output;
 mod path_set;
 mod prescan;
@@ -2339,6 +2340,7 @@ impl<'a> Resolver<'a> {
             assemblies,
             item_base: preceding.next_base(),
             recovery,
+            declarations_read_to: recovery.declarations_read_to(),
             prescan,
             scope: OpenScope::block_start(
                 implicit_open_groups(assemblies),
@@ -3523,9 +3525,12 @@ mod export_decl_tests {
         resolve_file(&file, &ProjectItems::default(), env(), &recovery)
     }
 
-    /// Resolution never *reads* the recovery reading — it threads it through to
-    /// inference, whose annotation gate is its only consumer. So a caller that
-    /// stops at resolution gets the same answer under any reading, which is what
+    /// Resolution of a file on its own does not read the recovery reading,
+    /// but for whether to walk a type augmentation's bodies — it threads it
+    /// through to inference, whose annotation gate is its consumer. (Past an
+    /// `open` of an earlier file's module it does read it:
+    /// [`Resolver::declarations_read_through`].) So a caller that stops at
+    /// resolving one file gets the same answer under any reading, which is what
     /// licenses the LSP's resolution-only handlers to pass
     /// [`SyntaxRecovery::without_inference`] instead of buying the two extra
     /// parses [`SyntaxRecovery::of_guessed_version`] costs.

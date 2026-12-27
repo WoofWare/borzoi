@@ -380,9 +380,11 @@ impl<'a> Resolver<'a> {
                 // The patterns inside are its own: one that encloses it, whose
                 // arguments may be undecided, says nothing about theirs.
                 if let Some(inner) = e.inner() {
-                    let depth = std::mem::take(&mut self.index.undecided_pattern_depth);
+                    let undecided = std::mem::take(&mut self.index.undecided_pattern_depth);
+                    let unread = std::mem::take(&mut self.index.unread_argument_depth);
                     self.resolve_expr(&inner);
-                    self.index.undecided_pattern_depth = depth;
+                    self.index.undecided_pattern_depth = undecided;
+                    self.index.unread_argument_depth = unread;
                 }
             }
             Expr::InlineIl(e) => {
@@ -1511,6 +1513,7 @@ impl<'a> Resolver<'a> {
     pub(super) fn bare_constructor_unshadowed(&self, name: &str) -> bool {
         !(self.prescan.own_binder_simple_names.contains(name)
             || self.head_entry_staled(name)
+            || self.an_unlisted_name_may_take(name)
             // Every assembly-side surface F# makes bare-visible without an
             // explicit `open` — auto-opened module values, contested contributor
             // surfaces, global union cases — lands in no value frame, so the

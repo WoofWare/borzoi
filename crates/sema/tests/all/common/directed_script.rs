@@ -49,6 +49,16 @@ impl DirectedScript {
     }
 }
 
+/// Whether `src` is a file of a script that is for a file's syntax errors, the
+/// only one that has any.
+pub fn breaks(src: &str) -> bool {
+    DIRECTED
+        .iter()
+        .filter(|script| script.field == FoldField::Damaged)
+        .flat_map(|script| script.snapshots)
+        .any(|snapshot| snapshot.contains(&src))
+}
+
 /// Every directed script.
 pub const DIRECTED: &[DirectedScript] = &[
     // Renaming a headerless file's nested module moves only its
@@ -91,6 +101,29 @@ pub const DIRECTED: &[DirectedScript] = &[
             &[
                 "namespace Lib\ntype R0<'a> = { F0 : 'a }\n",
                 "namespace Lib\nmodule M1 =\n    let f2 (px : R0) = 0\n",
+            ],
+        ],
+    },
+    // Leaving a stray `)` after a module's last declaration moves only its
+    // file's `Damaged`: the text the parser recovers from holds no declaration
+    // and spells no member's name. After the edit that file may declare what
+    // its tree does not show, a `System` among them, so past an `open` of its
+    // module a cold fold declines the library's `System.String.IsNullOrEmpty`,
+    // and the call has no type; a fold that reused the reader keeps its `bool`.
+    // The resolver's differential folds with no assemblies, so only the
+    // inference's sees it.
+    DirectedScript {
+        name: "an_opened_module_gains_a_stray_token",
+        field: FoldField::Damaged,
+        paths: &["/p/M0.fs", "/p/M1.fs"],
+        snapshots: &[
+            &[
+                "module M0\nlet inner = 0\n",
+                "module M1\nopen M0\nlet v = System.String.IsNullOrEmpty \"x\"\n",
+            ],
+            &[
+                "module M0\nlet inner = 0\n)\n",
+                "module M1\nopen M0\nlet v = System.String.IsNullOrEmpty \"x\"\n",
             ],
         ],
     },

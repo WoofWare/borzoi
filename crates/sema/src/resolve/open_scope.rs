@@ -483,7 +483,7 @@ fn merge_auto_open_shadow(
 /// visits in source order); leaving the scope is the only way down, and that
 /// is [`OpenScope::leave`]'s doing, not this type's.
 ///
-/// The three parts are independent: no part implies another. In particular
+/// The parts are independent: no part implies another. In particular
 /// `value` does **not** imply `dotted`, because the
 /// [`Resolver::open_imports_project_values`] fallback raises `value` alone, so
 /// every read site that must defer under either asks
@@ -507,11 +507,12 @@ pub(super) struct OpenOpacityState {
     /// values, so it does **not** set this.
     value: bool,
     /// Which opens in scope could supply a *dotted-path head* we do not model
-    /// (see [`DottedOpacity`]). While [`DottedOpacity::any`] holds, the
-    /// dotted-path gate in [`resolve_long_ident`](Resolver::resolve_long_ident)
-    /// leaves such a head unresolved rather than risk routing it to a
-    /// colliding cross-file / referenced-assembly path (correctness over
-    /// availability). Unlike `opaque_value_open` it does **not** make
+    /// (see [`DottedOpacity`]). The dotted-path gate in
+    /// [`resolve_long_ident`](Resolver::resolve_long_ident) leaves a head one
+    /// of them may supply ([`Resolver::open_may_supply_expression`]) unresolved
+    /// rather than risk routing it to a colliding cross-file /
+    /// referenced-assembly path (correctness over availability). Unlike
+    /// `opaque_value_open` it does **not** make
     /// [`lookup`](Resolver::lookup) skip opened entries — an opened module's bare
     /// values are modelled and must resolve. Save/restored across nested
     /// modules.
@@ -529,6 +530,14 @@ pub(super) struct OpenOpacityState {
     /// stays conservative. Monotonic: an open is in scope for the decls after it,
     /// which we visit in source order.
     unmodelled: bool,
+    /// `true` once an open is in scope that may bring more of the assemblies' than one
+    /// thing, or one that the walk does not read
+    /// ([`Certified::is_read_whole`](super::open_certify::Certified::is_read_whole));
+    /// or once the text may declare something that the tree does not show
+    /// ([`Resolver::declarations_read_through`]).
+    /// Only what is read past an enumerable project module asks, and is not read
+    /// then ([`Resolver::something_unread_may_be_in_scope`]).
+    unread: bool,
 }
 
 impl OpenOpacityState {
@@ -545,6 +554,16 @@ impl OpenOpacityState {
     /// Add an enumerable project module to [`Self::dotted`].
     pub(super) fn add_dotted_project_module(&mut self, module: Vec<String>) {
         self.dotted.add_project_module(module);
+    }
+
+    /// Raise [`Self::unread`].
+    pub(super) fn raise_unread(&mut self) {
+        self.unread = true;
+    }
+
+    /// Whether something may be in scope that the walk does not know of.
+    pub(super) fn has_unread(&self) -> bool {
+        self.unread
     }
 
     /// Raise [`Self::unmodelled`].
@@ -578,6 +597,19 @@ impl OpenOpacityState {
     /// Whether any open in scope leaves anything unknowable.
     pub(super) fn any(&self) -> bool {
         self.value || self.dotted.any() || self.unmodelled
+    }
+
+    /// Whether an enumerable project module ([`DottedOpacity::project_modules`])
+    /// is open.
+    pub(super) fn enumerable_project_module_open(&self) -> bool {
+        !self.dotted.project_modules().is_empty()
+    }
+
+    /// [`Self::bare_or_dotted_heads_unknowable`], but for the enumerable
+    /// project modules, which [`Resolver::open_may_supply_expression`] asks
+    /// about by name.
+    pub(super) fn heads_unknowable_beyond_enumerable_project_modules(&self) -> bool {
+        self.value || self.dotted.beyond_project_modules()
     }
 
     /// Whether any open in scope leaves something unknowable beyond the
