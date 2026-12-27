@@ -909,6 +909,16 @@ impl Parser<'_> {
             })
     }
 
+    /// Whether a `)` or `}` that LexFilter swallowed starts at byte `start`, at or
+    /// after the cursor.
+    pub(super) fn swallowed_closer_starts_at(&self, start: usize) -> bool {
+        self.significant_raw_from(self.raw_pos, start)
+            .is_some_and(|(token, span)| {
+                span.start == start && matches!(token, Token::RParen | Token::RBrace)
+            })
+            && !self.filtered_stream_carries(start)
+    }
+
     /// Whether the filtered cursor meets the next `n` raw tokens with no layout
     /// virtual ([`VirtualClass::Layout`]) before any of them. A production that
     /// approves `n` tokens through a raw-stream lookahead and then bumps them

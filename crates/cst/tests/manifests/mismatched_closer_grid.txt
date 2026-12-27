@@ -1,0 +1,593 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_recovery::recover_mismatched_closer_grid
+let x = ( end let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = ( end let y = 2 in y`
+let x = ( end let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = ( end let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = ( end let y =`
+let x = () let y =⏎        a⏎let z = 3 | loses Expr@27, we have nothing: `a`
+let x = (@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = (@> let y = 2 in y`
+let x = (@> let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = (@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = (@> let y =`
+let x = (@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = (@@> let y = 2 in y`
+let x = (@@> let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = (@@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = (@@> let y =`
+let x = (] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = (] let y = 2 in y`
+let x = (] let y = 2⏎let z = 3 | loses Let@21, we have nothing: `let z = 3`
+let x = (] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = (] let y =`
+let x = (a end let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = (a end let y = 2 in y`
+let x = (a end let y = 2⏎let z = 3 | loses Let@25, we have nothing: `let z = 3`
+let x = (a end let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = (a end let y =`
+let x = (a) let y =⏎        a⏎let z = 3 | loses Expr@28, we have nothing: `a`
+let x = (a@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = (a@> let y = 2 in y`
+let x = (a@> let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = (a@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = (a@> let y =`
+let x = (a@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = (a@@> let y = 2 in y`
+let x = (a@@> let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = (a@@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = (a@@> let y =`
+let x = (a] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = (a] let y = 2 in y`
+let x = (a] let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = (a] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = (a] let y =`
+let x = (a|] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = (a|] let y = 2 in y`
+let x = (a|] let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = (a|] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = (a|] let y =`
+let x = (a|} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = (a|} let y = 2 in y`
+let x = (a|} let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = (a|} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = (a|} let y =`
+let x = (a} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = (a} let y = 2 in y`
+let x = (|] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = (|] let y = 2 in y`
+let x = (|] let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = (|] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = (|] let y =`
+let x = (|} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = (|} let y = 2 in y`
+let x = (|} let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = (|} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = (|} let y =`
+let x = (} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = (} let y = 2 in y`
+let x = <@ end let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@ end let y = 2 in y`
+let x = <@ end let y = 2⏎let z = 3 | loses Let@25, we have nothing: `let z = 3`
+let x = <@ end let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@ end let y =`
+let x = <@) let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = <@) let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@) let y =`
+let x = <@@ end let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@@ end let y = 2 in y`
+let x = <@@ end let y = 2⏎let z = 3 | loses Let@26, we have nothing: `let z = 3`
+let x = <@@ end let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@@ end let y =`
+let x = <@@) let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = <@@) let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@@) let y =`
+let x = <@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@@> let y = 2 in y`
+let x = <@@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@@@> let y = 2 in y`
+let x = <@@@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@@@@> let y = 2 in y`
+let x = <@@] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@@] let y = 2 in y`
+let x = <@@] let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = <@@] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@@] let y =`
+let x = <@@a end let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@@a end let y = 2 in y`
+let x = <@@a end let y = 2⏎let z = 3 | loses Let@27, we have nothing: `let z = 3`
+let x = <@@a end let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@@a end let y =`
+let x = <@@a) let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@@a) let y = 2 in y`
+let x = <@@a) let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = <@@a) let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@@a) let y =`
+let x = <@@a@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@@a@> let y = 2 in y`
+let x = <@@a@@> let y =⏎        a⏎let z = 3 | loses Expr@32, we have nothing: `a`
+let x = <@@a] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@@a] let y = 2 in y`
+let x = <@@a] let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = <@@a] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@@a] let y =`
+let x = <@@a|] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@@a|] let y = 2 in y`
+let x = <@@a|] let y = 2⏎let z = 3 | loses Let@25, we have nothing: `let z = 3`
+let x = <@@a|] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@@a|] let y =`
+let x = <@@a|} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@@a|} let y = 2 in y`
+let x = <@@a|} let y = 2⏎let z = 3 | loses Let@25, we have nothing: `let z = 3`
+let x = <@@a|} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@@a|} let y =`
+let x = <@@a} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@@a} let y = 2 in y`
+let x = <@@a} let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = <@@a} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@@a} let y =`
+let x = <@@|] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@@|] let y = 2 in y`
+let x = <@@|} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@@|} let y = 2 in y`
+let x = <@@} let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = <@@} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@@} let y =`
+let x = <@] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@] let y = 2 in y`
+let x = <@] let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = <@] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@] let y =`
+let x = <@a end let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@a end let y = 2 in y`
+let x = <@a end let y = 2⏎let z = 3 | loses Let@26, we have nothing: `let z = 3`
+let x = <@a end let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@a end let y =`
+let x = <@a) let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@a) let y = 2 in y`
+let x = <@a) let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = <@a) let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@a) let y =`
+let x = <@a@> let y =⏎        a⏎let z = 3 | loses Expr@30, we have nothing: `a`
+let x = <@a@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@a@@> let y = 2 in y`
+let x = <@a] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@a] let y = 2 in y`
+let x = <@a] let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = <@a] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@a] let y =`
+let x = <@a|] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@a|] let y = 2 in y`
+let x = <@a|] let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = <@a|] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@a|] let y =`
+let x = <@a|} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@a|} let y = 2 in y`
+let x = <@a|} let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = <@a|} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@a|} let y =`
+let x = <@a} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@a} let y = 2 in y`
+let x = <@a} let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = <@a} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@a} let y =`
+let x = <@|] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@|] let y = 2 in y`
+let x = <@|} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = <@|} let y = 2 in y`
+let x = <@} let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = <@} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = <@} let y =`
+let x = [ end let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [ end let y = 2 in y`
+let x = [ end let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = [ end let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [ end let y =`
+let x = [) let y = 2⏎let z = 3 | loses Let@21, we have nothing: `let z = 3`
+let x = [) let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [) let y =`
+let x = [@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [@> let y = 2 in y`
+let x = [@> let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = [@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [@> let y =`
+let x = [@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [@@> let y = 2 in y`
+let x = [@@> let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = [@@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [@@> let y =`
+let x = [] let y =⏎        a⏎let z = 3 | loses Expr@27, we have nothing: `a`
+let x = [a end let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [a end let y = 2 in y`
+let x = [a end let y = 2⏎let z = 3 | loses Let@25, we have nothing: `let z = 3`
+let x = [a end let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [a end let y =`
+let x = [a) let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [a) let y = 2 in y`
+let x = [a) let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = [a) let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [a) let y =`
+let x = [a@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [a@> let y = 2 in y`
+let x = [a@> let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = [a@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [a@> let y =`
+let x = [a@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [a@@> let y = 2 in y`
+let x = [a@@> let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = [a@@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [a@@> let y =`
+let x = [a] let y =⏎        a⏎let z = 3 | loses Expr@28, we have nothing: `a`
+let x = [a|] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [a|] let y = 2 in y`
+let x = [a|] let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = [a|] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [a|] let y =`
+let x = [a|} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [a|} let y = 2 in y`
+let x = [a|} let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = [a|} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [a|} let y =`
+let x = [a} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [a} let y = 2 in y`
+let x = [a} let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = [a} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [a} let y =`
+let x = [| end let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [| end let y = 2 in y`
+let x = [| end let y = 2⏎let z = 3 | loses Let@25, we have nothing: `let z = 3`
+let x = [| end let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [| end let y =`
+let x = [|) let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = [|) let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [|) let y =`
+let x = [|@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [|@> let y = 2 in y`
+let x = [|@> let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = [|@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [|@> let y =`
+let x = [|@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [|@@> let y = 2 in y`
+let x = [|@@> let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = [|@@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [|@@> let y =`
+let x = [|] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [|] let y = 2 in y`
+let x = [|] let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = [|] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [|] let y =`
+let x = [|a end let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [|a end let y = 2 in y`
+let x = [|a end let y = 2⏎let z = 3 | loses Let@26, we have nothing: `let z = 3`
+let x = [|a end let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [|a end let y =`
+let x = [|a) let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [|a) let y = 2 in y`
+let x = [|a) let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = [|a) let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [|a) let y =`
+let x = [|a@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [|a@> let y = 2 in y`
+let x = [|a@> let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = [|a@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [|a@> let y =`
+let x = [|a@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [|a@@> let y = 2 in y`
+let x = [|a@@> let y = 2⏎let z = 3 | loses Let@25, we have nothing: `let z = 3`
+let x = [|a@@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [|a@@> let y =`
+let x = [|a] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [|a] let y = 2 in y`
+let x = [|a] let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = [|a] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [|a] let y =`
+let x = [|a|] let y =⏎        a⏎let z = 3 | loses Expr@30, we have nothing: `a`
+let x = [|a|} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [|a|} let y = 2 in y`
+let x = [|a|} let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = [|a|} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [|a|} let y =`
+let x = [|a} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [|a} let y = 2 in y`
+let x = [|a} let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = [|a} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [|a} let y =`
+let x = [||] let y =⏎        a⏎let z = 3 | loses Expr@29, we have nothing: `a`
+let x = [||} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = [||} let y = 2 in y`
+let x = [||} let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = [||} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [||} let y =`
+let x = [|} let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = [|} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [|} let y =`
+let x = [} let y = 2⏎let z = 3 | loses Let@21, we have nothing: `let z = 3`
+let x = [} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = [} let y =`
+let x = begin  end let y =⏎        a⏎let z = 3 | loses Expr@35, we have nothing: `a`
+let x = begin a end let y =⏎        a⏎let z = 3 | loses Expr@36, we have nothing: `a`
+let x = begin a) let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = begin a) let y = 2 in y`
+let x = begin a) let y = 2⏎let z = 3 | loses Let@27, we have nothing: `let z = 3`
+let x = begin a) let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = begin a) let y =`
+let x = begin a@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = begin a@> let y = 2 in y`
+let x = begin a@> let y = 2⏎let z = 3 | loses Let@28, we have nothing: `let z = 3`
+let x = begin a@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = begin a@> let y =`
+let x = begin a@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = begin a@@> let y = 2 in y`
+let x = begin a@@> let y = 2⏎let z = 3 | loses Let@29, we have nothing: `let z = 3`
+let x = begin a@@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = begin a@@> let y =`
+let x = begin a] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = begin a] let y = 2 in y`
+let x = begin a] let y = 2⏎let z = 3 | loses Let@27, we have nothing: `let z = 3`
+let x = begin a] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = begin a] let y =`
+let x = begin a|] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = begin a|] let y = 2 in y`
+let x = begin a|] let y = 2⏎let z = 3 | loses Let@28, we have nothing: `let z = 3`
+let x = begin a|] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = begin a|] let y =`
+let x = begin a|} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = begin a|} let y = 2 in y`
+let x = begin a|} let y = 2⏎let z = 3 | loses Let@28, we have nothing: `let z = 3`
+let x = begin a|} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = begin a|} let y =`
+let x = begin a} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = begin a} let y = 2 in y`
+let x = begin a} let y = 2⏎let z = 3 | loses Let@27, we have nothing: `let z = 3`
+let x = begin a} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = begin a} let y =`
+let x = struct ( end let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = struct ( end let y = 2 in y`
+let x = struct (@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = struct (@> let y = 2 in y`
+let x = struct (@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = struct (@@> let y = 2 in y`
+let x = struct (] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = struct (] let y = 2 in y`
+let x = struct (a end let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = struct (a end let y = 2 in y`
+let x = struct (a) let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = struct (a) let y = 2 in y`
+let x = struct (a@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = struct (a@> let y = 2 in y`
+let x = struct (a@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = struct (a@@> let y = 2 in y`
+let x = struct (a] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = struct (a] let y = 2 in y`
+let x = struct (a|] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = struct (a|] let y = 2 in y`
+let x = struct (a|} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = struct (a|} let y = 2 in y`
+let x = struct (a} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = struct (a} let y = 2 in y`
+let x = struct (|] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = struct (|] let y = 2 in y`
+let x = struct (|} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = struct (|} let y = 2 in y`
+let x = { end let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = { end let y = 2 in y`
+let x = { end let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = { end let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = { end let y =`
+let x = {) let y = 2⏎let z = 3 | loses Let@21, we have nothing: `let z = 3`
+let x = {) let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {) let y =`
+let x = {@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {@> let y = 2 in y`
+let x = {@> let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = {@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {@> let y =`
+let x = {@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {@@> let y = 2 in y`
+let x = {@@> let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = {@@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {@@> let y =`
+let x = {] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {] let y = 2 in y`
+let x = {] let y = 2⏎let z = 3 | loses Let@21, we have nothing: `let z = 3`
+let x = {] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {] let y =`
+let x = {a end let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {a end let y = 2 in y`
+let x = {a end let y = 2⏎let z = 3 | loses Let@25, we have nothing: `let z = 3`
+let x = {a end let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {a end let y =`
+let x = {a) let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {a) let y = 2 in y`
+let x = {a) let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = {a) let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {a) let y =`
+let x = {a@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {a@> let y = 2 in y`
+let x = {a@> let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = {a@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {a@> let y =`
+let x = {a@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {a@@> let y = 2 in y`
+let x = {a@@> let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = {a@@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {a@@> let y =`
+let x = {a] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {a] let y = 2 in y`
+let x = {a] let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = {a] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {a] let y =`
+let x = {a|] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {a|] let y = 2 in y`
+let x = {a|] let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = {a|] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {a|] let y =`
+let x = {a|} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {a|} let y = 2 in y`
+let x = {a|} let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = {a|} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {a|} let y =`
+let x = {a} let y =⏎        a⏎let z = 3 | loses Expr@28, we have nothing: `a`
+let x = {| end let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {| end let y = 2 in y`
+let x = {| end let y = 2⏎let z = 3 | loses Let@25, we have nothing: `let z = 3`
+let x = {| end let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {| end let y =`
+let x = {|) let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {|) let y = 2 in y`
+let x = {|) let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = {|) let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {|) let y =`
+let x = {|@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {|@> let y = 2 in y`
+let x = {|@> let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = {|@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {|@> let y =`
+let x = {|@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {|@@> let y = 2 in y`
+let x = {|@@> let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = {|@@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {|@@> let y =`
+let x = {|] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {|] let y = 2 in y`
+let x = {|] let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = {|] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {|] let y =`
+let x = {|a end let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {|a end let y = 2 in y`
+let x = {|a end let y = 2⏎let z = 3 | loses Let@26, we have nothing: `let z = 3`
+let x = {|a end let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {|a end let y =`
+let x = {|a) let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = {|a) let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {|a) let y =`
+let x = {|a@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {|a@> let y = 2 in y`
+let x = {|a@> let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = {|a@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {|a@> let y =`
+let x = {|a@@> let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {|a@@> let y = 2 in y`
+let x = {|a@@> let y = 2⏎let z = 3 | loses Let@25, we have nothing: `let z = 3`
+let x = {|a@@> let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {|a@@> let y =`
+let x = {|a] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {|a] let y = 2 in y`
+let x = {|a] let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = {|a] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {|a] let y =`
+let x = {|a|] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {|a|] let y = 2 in y`
+let x = {|a|] let y = 2⏎let z = 3 | loses Let@24, we have nothing: `let z = 3`
+let x = {|a|] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {|a|] let y =`
+let x = {|a|} let y =⏎        a⏎let z = 3 | loses Expr@30, we have nothing: `a`
+let x = {|a} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {|a} let y = 2 in y`
+let x = {|a} let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = {|a} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {|a} let y =`
+let x = {||] let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {||] let y = 2 in y`
+let x = {||] let y = 2⏎let z = 3 | loses Let@23, we have nothing: `let z = 3`
+let x = {||] let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {||] let y =`
+let x = {||} let y =⏎        a⏎let z = 3 | loses Expr@29, we have nothing: `a`
+let x = {|} let y = 2 in y⏎let z = 3 | loses Let@0, we have Expr in anonymous: `let x = {|} let y = 2 in y`
+let x = {|} let y = 2⏎let z = 3 | loses Let@22, we have nothing: `let z = 3`
+let x = {|} let y =⏎        a⏎let z = 3 | loses Expr@0, we have Let in anonymous: `let x = {|} let y =`
+let x = {} let y =⏎        a⏎let z = 3 | loses Expr@27, we have nothing: `a`
+module M =⏎    let x = ( end let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = ( end let y = 2 in y`
+module M =⏎    let x = ( end let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = ( end let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = ( end let y =`
+module M =⏎    let x = (@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = (@> let y = 2 in y`
+module M =⏎    let x = (@> let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = (@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = (@> let y =`
+module M =⏎    let x = (@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = (@@> let y = 2 in y`
+module M =⏎    let x = (@@> let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = (@@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = (@@> let y =`
+module M =⏎    let x = (] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = (] let y = 2 in y`
+module M =⏎    let x = (] let y = 2⏎    let z = 3 | loses Let@40, we have nothing: `let z = 3`
+module M =⏎    let x = (] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = (] let y =`
+module M =⏎    let x = (a end let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = (a end let y = 2 in y`
+module M =⏎    let x = (a end let y = 2⏎    let z = 3 | loses Let@44, we have nothing: `let z = 3`
+module M =⏎    let x = (a end let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = (a end let y =`
+module M =⏎    let x = (a@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = (a@> let y = 2 in y`
+module M =⏎    let x = (a@> let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = (a@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = (a@> let y =`
+module M =⏎    let x = (a@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = (a@@> let y = 2 in y`
+module M =⏎    let x = (a@@> let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = (a@@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = (a@@> let y =`
+module M =⏎    let x = (a] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = (a] let y = 2 in y`
+module M =⏎    let x = (a] let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = (a] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = (a] let y =`
+module M =⏎    let x = (a|] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = (a|] let y = 2 in y`
+module M =⏎    let x = (a|] let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = (a|] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = (a|] let y =`
+module M =⏎    let x = (a|} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = (a|} let y = 2 in y`
+module M =⏎    let x = (a|} let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = (a|} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = (a|} let y =`
+module M =⏎    let x = (a} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = (a} let y = 2 in y`
+module M =⏎    let x = (|] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = (|] let y = 2 in y`
+module M =⏎    let x = (|] let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = (|] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = (|] let y =`
+module M =⏎    let x = (|} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = (|} let y = 2 in y`
+module M =⏎    let x = (|} let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = (|} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = (|} let y =`
+module M =⏎    let x = (} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = (} let y = 2 in y`
+module M =⏎    let x = <@ end let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@ end let y = 2 in y`
+module M =⏎    let x = <@ end let y = 2⏎    let z = 3 | loses Let@44, we have nothing: `let z = 3`
+module M =⏎    let x = <@ end let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@ end let y =`
+module M =⏎    let x = <@) let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = <@) let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@) let y =`
+module M =⏎    let x = <@@ end let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@@ end let y = 2 in y`
+module M =⏎    let x = <@@ end let y = 2⏎    let z = 3 | loses Let@45, we have nothing: `let z = 3`
+module M =⏎    let x = <@@ end let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@@ end let y =`
+module M =⏎    let x = <@@) let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = <@@) let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@@) let y =`
+module M =⏎    let x = <@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@@> let y = 2 in y`
+module M =⏎    let x = <@@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@@@> let y = 2 in y`
+module M =⏎    let x = <@@@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@@@@> let y = 2 in y`
+module M =⏎    let x = <@@] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@@] let y = 2 in y`
+module M =⏎    let x = <@@] let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = <@@] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@@] let y =`
+module M =⏎    let x = <@@a end let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@@a end let y = 2 in y`
+module M =⏎    let x = <@@a end let y = 2⏎    let z = 3 | loses Let@46, we have nothing: `let z = 3`
+module M =⏎    let x = <@@a end let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@@a end let y =`
+module M =⏎    let x = <@@a) let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@@a) let y = 2 in y`
+module M =⏎    let x = <@@a) let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = <@@a) let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@@a) let y =`
+module M =⏎    let x = <@@a@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@@a@> let y = 2 in y`
+module M =⏎    let x = <@@a] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@@a] let y = 2 in y`
+module M =⏎    let x = <@@a] let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = <@@a] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@@a] let y =`
+module M =⏎    let x = <@@a|] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@@a|] let y = 2 in y`
+module M =⏎    let x = <@@a|] let y = 2⏎    let z = 3 | loses Let@44, we have nothing: `let z = 3`
+module M =⏎    let x = <@@a|] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@@a|] let y =`
+module M =⏎    let x = <@@a|} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@@a|} let y = 2 in y`
+module M =⏎    let x = <@@a|} let y = 2⏎    let z = 3 | loses Let@44, we have nothing: `let z = 3`
+module M =⏎    let x = <@@a|} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@@a|} let y =`
+module M =⏎    let x = <@@a} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@@a} let y = 2 in y`
+module M =⏎    let x = <@@a} let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = <@@a} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@@a} let y =`
+module M =⏎    let x = <@@|] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@@|] let y = 2 in y`
+module M =⏎    let x = <@@|} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@@|} let y = 2 in y`
+module M =⏎    let x = <@@} let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = <@@} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@@} let y =`
+module M =⏎    let x = <@] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@] let y = 2 in y`
+module M =⏎    let x = <@] let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = <@] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@] let y =`
+module M =⏎    let x = <@a end let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@a end let y = 2 in y`
+module M =⏎    let x = <@a end let y = 2⏎    let z = 3 | loses Let@45, we have nothing: `let z = 3`
+module M =⏎    let x = <@a end let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@a end let y =`
+module M =⏎    let x = <@a) let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@a) let y = 2 in y`
+module M =⏎    let x = <@a) let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = <@a) let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@a) let y =`
+module M =⏎    let x = <@a@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@a@@> let y = 2 in y`
+module M =⏎    let x = <@a] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@a] let y = 2 in y`
+module M =⏎    let x = <@a] let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = <@a] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@a] let y =`
+module M =⏎    let x = <@a|] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@a|] let y = 2 in y`
+module M =⏎    let x = <@a|] let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = <@a|] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@a|] let y =`
+module M =⏎    let x = <@a|} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@a|} let y = 2 in y`
+module M =⏎    let x = <@a|} let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = <@a|} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@a|} let y =`
+module M =⏎    let x = <@a} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@a} let y = 2 in y`
+module M =⏎    let x = <@a} let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = <@a} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@a} let y =`
+module M =⏎    let x = <@|] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@|] let y = 2 in y`
+module M =⏎    let x = <@|} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = <@|} let y = 2 in y`
+module M =⏎    let x = <@} let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = <@} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = <@} let y =`
+module M =⏎    let x = [ end let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [ end let y = 2 in y`
+module M =⏎    let x = [ end let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = [ end let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [ end let y =`
+module M =⏎    let x = [) let y = 2⏎    let z = 3 | loses Let@40, we have nothing: `let z = 3`
+module M =⏎    let x = [) let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [) let y =`
+module M =⏎    let x = [@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [@> let y = 2 in y`
+module M =⏎    let x = [@> let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = [@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [@> let y =`
+module M =⏎    let x = [@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [@@> let y = 2 in y`
+module M =⏎    let x = [@@> let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = [@@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [@@> let y =`
+module M =⏎    let x = [a end let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [a end let y = 2 in y`
+module M =⏎    let x = [a end let y = 2⏎    let z = 3 | loses Let@44, we have nothing: `let z = 3`
+module M =⏎    let x = [a end let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [a end let y =`
+module M =⏎    let x = [a) let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [a) let y = 2 in y`
+module M =⏎    let x = [a) let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = [a) let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [a) let y =`
+module M =⏎    let x = [a@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [a@> let y = 2 in y`
+module M =⏎    let x = [a@> let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = [a@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [a@> let y =`
+module M =⏎    let x = [a@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [a@@> let y = 2 in y`
+module M =⏎    let x = [a@@> let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = [a@@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [a@@> let y =`
+module M =⏎    let x = [a|] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [a|] let y = 2 in y`
+module M =⏎    let x = [a|] let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = [a|] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [a|] let y =`
+module M =⏎    let x = [a|} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [a|} let y = 2 in y`
+module M =⏎    let x = [a|} let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = [a|} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [a|} let y =`
+module M =⏎    let x = [a} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [a} let y = 2 in y`
+module M =⏎    let x = [a} let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = [a} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [a} let y =`
+module M =⏎    let x = [| end let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [| end let y = 2 in y`
+module M =⏎    let x = [| end let y = 2⏎    let z = 3 | loses Let@44, we have nothing: `let z = 3`
+module M =⏎    let x = [| end let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [| end let y =`
+module M =⏎    let x = [|) let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = [|) let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [|) let y =`
+module M =⏎    let x = [|@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [|@> let y = 2 in y`
+module M =⏎    let x = [|@> let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = [|@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [|@> let y =`
+module M =⏎    let x = [|@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [|@@> let y = 2 in y`
+module M =⏎    let x = [|@@> let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = [|@@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [|@@> let y =`
+module M =⏎    let x = [|] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [|] let y = 2 in y`
+module M =⏎    let x = [|] let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = [|] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [|] let y =`
+module M =⏎    let x = [|a end let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [|a end let y = 2 in y`
+module M =⏎    let x = [|a end let y = 2⏎    let z = 3 | loses Let@45, we have nothing: `let z = 3`
+module M =⏎    let x = [|a end let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [|a end let y =`
+module M =⏎    let x = [|a) let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [|a) let y = 2 in y`
+module M =⏎    let x = [|a) let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = [|a) let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [|a) let y =`
+module M =⏎    let x = [|a@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [|a@> let y = 2 in y`
+module M =⏎    let x = [|a@> let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = [|a@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [|a@> let y =`
+module M =⏎    let x = [|a@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [|a@@> let y = 2 in y`
+module M =⏎    let x = [|a@@> let y = 2⏎    let z = 3 | loses Let@44, we have nothing: `let z = 3`
+module M =⏎    let x = [|a@@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [|a@@> let y =`
+module M =⏎    let x = [|a] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [|a] let y = 2 in y`
+module M =⏎    let x = [|a] let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = [|a] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [|a] let y =`
+module M =⏎    let x = [|a|} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [|a|} let y = 2 in y`
+module M =⏎    let x = [|a|} let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = [|a|} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [|a|} let y =`
+module M =⏎    let x = [|a} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [|a} let y = 2 in y`
+module M =⏎    let x = [|a} let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = [|a} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [|a} let y =`
+module M =⏎    let x = [||} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = [||} let y = 2 in y`
+module M =⏎    let x = [||} let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = [||} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [||} let y =`
+module M =⏎    let x = [|} let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = [|} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [|} let y =`
+module M =⏎    let x = [} let y = 2⏎    let z = 3 | loses Let@40, we have nothing: `let z = 3`
+module M =⏎    let x = [} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = [} let y =`
+module M =⏎    let x = begin a) let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = begin a) let y = 2 in y`
+module M =⏎    let x = begin a) let y = 2⏎    let z = 3 | loses Let@46, we have nothing: `let z = 3`
+module M =⏎    let x = begin a) let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = begin a) let y =`
+module M =⏎    let x = begin a@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = begin a@> let y = 2 in y`
+module M =⏎    let x = begin a@> let y = 2⏎    let z = 3 | loses Let@47, we have nothing: `let z = 3`
+module M =⏎    let x = begin a@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = begin a@> let y =`
+module M =⏎    let x = begin a@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = begin a@@> let y = 2 in y`
+module M =⏎    let x = begin a@@> let y = 2⏎    let z = 3 | loses Let@48, we have nothing: `let z = 3`
+module M =⏎    let x = begin a@@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = begin a@@> let y =`
+module M =⏎    let x = begin a] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = begin a] let y = 2 in y`
+module M =⏎    let x = begin a] let y = 2⏎    let z = 3 | loses Let@46, we have nothing: `let z = 3`
+module M =⏎    let x = begin a] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = begin a] let y =`
+module M =⏎    let x = begin a|] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = begin a|] let y = 2 in y`
+module M =⏎    let x = begin a|] let y = 2⏎    let z = 3 | loses Let@47, we have nothing: `let z = 3`
+module M =⏎    let x = begin a|] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = begin a|] let y =`
+module M =⏎    let x = begin a|} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = begin a|} let y = 2 in y`
+module M =⏎    let x = begin a|} let y = 2⏎    let z = 3 | loses Let@47, we have nothing: `let z = 3`
+module M =⏎    let x = begin a|} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = begin a|} let y =`
+module M =⏎    let x = begin a} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = begin a} let y = 2 in y`
+module M =⏎    let x = begin a} let y = 2⏎    let z = 3 | loses Let@46, we have nothing: `let z = 3`
+module M =⏎    let x = begin a} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = begin a} let y =`
+module M =⏎    let x = struct ( end let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = struct ( end let y = 2 in y`
+module M =⏎    let x = struct (@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = struct (@> let y = 2 in y`
+module M =⏎    let x = struct (@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = struct (@@> let y = 2 in y`
+module M =⏎    let x = struct (] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = struct (] let y = 2 in y`
+module M =⏎    let x = struct (a end let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = struct (a end let y = 2 in y`
+module M =⏎    let x = struct (a) let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = struct (a) let y = 2 in y`
+module M =⏎    let x = struct (a@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = struct (a@> let y = 2 in y`
+module M =⏎    let x = struct (a@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = struct (a@@> let y = 2 in y`
+module M =⏎    let x = struct (a] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = struct (a] let y = 2 in y`
+module M =⏎    let x = struct (a|] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = struct (a|] let y = 2 in y`
+module M =⏎    let x = struct (a|} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = struct (a|} let y = 2 in y`
+module M =⏎    let x = struct (a} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = struct (a} let y = 2 in y`
+module M =⏎    let x = struct (|] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = struct (|] let y = 2 in y`
+module M =⏎    let x = struct (|} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = struct (|} let y = 2 in y`
+module M =⏎    let x = { end let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = { end let y = 2 in y`
+module M =⏎    let x = { end let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = { end let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = { end let y =`
+module M =⏎    let x = {) let y = 2⏎    let z = 3 | loses Let@40, we have nothing: `let z = 3`
+module M =⏎    let x = {) let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {) let y =`
+module M =⏎    let x = {@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {@> let y = 2 in y`
+module M =⏎    let x = {@> let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = {@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {@> let y =`
+module M =⏎    let x = {@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {@@> let y = 2 in y`
+module M =⏎    let x = {@@> let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = {@@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {@@> let y =`
+module M =⏎    let x = {] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {] let y = 2 in y`
+module M =⏎    let x = {] let y = 2⏎    let z = 3 | loses Let@40, we have nothing: `let z = 3`
+module M =⏎    let x = {] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {] let y =`
+module M =⏎    let x = {a end let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {a end let y = 2 in y`
+module M =⏎    let x = {a end let y = 2⏎    let z = 3 | loses Let@44, we have nothing: `let z = 3`
+module M =⏎    let x = {a end let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {a end let y =`
+module M =⏎    let x = {a) let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {a) let y = 2 in y`
+module M =⏎    let x = {a) let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = {a) let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {a) let y =`
+module M =⏎    let x = {a@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {a@> let y = 2 in y`
+module M =⏎    let x = {a@> let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = {a@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {a@> let y =`
+module M =⏎    let x = {a@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {a@@> let y = 2 in y`
+module M =⏎    let x = {a@@> let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = {a@@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {a@@> let y =`
+module M =⏎    let x = {a] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {a] let y = 2 in y`
+module M =⏎    let x = {a] let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = {a] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {a] let y =`
+module M =⏎    let x = {a|] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {a|] let y = 2 in y`
+module M =⏎    let x = {a|] let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = {a|] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {a|] let y =`
+module M =⏎    let x = {a|} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {a|} let y = 2 in y`
+module M =⏎    let x = {a|} let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = {a|} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {a|} let y =`
+module M =⏎    let x = {| end let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {| end let y = 2 in y`
+module M =⏎    let x = {| end let y = 2⏎    let z = 3 | loses Let@44, we have nothing: `let z = 3`
+module M =⏎    let x = {| end let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {| end let y =`
+module M =⏎    let x = {|) let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {|) let y = 2 in y`
+module M =⏎    let x = {|) let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = {|) let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {|) let y =`
+module M =⏎    let x = {|@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {|@> let y = 2 in y`
+module M =⏎    let x = {|@> let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = {|@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {|@> let y =`
+module M =⏎    let x = {|@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {|@@> let y = 2 in y`
+module M =⏎    let x = {|@@> let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = {|@@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {|@@> let y =`
+module M =⏎    let x = {|] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {|] let y = 2 in y`
+module M =⏎    let x = {|] let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = {|] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {|] let y =`
+module M =⏎    let x = {|a end let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {|a end let y = 2 in y`
+module M =⏎    let x = {|a end let y = 2⏎    let z = 3 | loses Let@45, we have nothing: `let z = 3`
+module M =⏎    let x = {|a end let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {|a end let y =`
+module M =⏎    let x = {|a) let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = {|a) let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {|a) let y =`
+module M =⏎    let x = {|a@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {|a@> let y = 2 in y`
+module M =⏎    let x = {|a@> let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = {|a@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {|a@> let y =`
+module M =⏎    let x = {|a@@> let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {|a@@> let y = 2 in y`
+module M =⏎    let x = {|a@@> let y = 2⏎    let z = 3 | loses Let@44, we have nothing: `let z = 3`
+module M =⏎    let x = {|a@@> let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {|a@@> let y =`
+module M =⏎    let x = {|a] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {|a] let y = 2 in y`
+module M =⏎    let x = {|a] let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = {|a] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {|a] let y =`
+module M =⏎    let x = {|a|] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {|a|] let y = 2 in y`
+module M =⏎    let x = {|a|] let y = 2⏎    let z = 3 | loses Let@43, we have nothing: `let z = 3`
+module M =⏎    let x = {|a|] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {|a|] let y =`
+module M =⏎    let x = {|a} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {|a} let y = 2 in y`
+module M =⏎    let x = {|a} let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = {|a} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {|a} let y =`
+module M =⏎    let x = {||] let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {||] let y = 2 in y`
+module M =⏎    let x = {||] let y = 2⏎    let z = 3 | loses Let@42, we have nothing: `let z = 3`
+module M =⏎    let x = {||] let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {||] let y =`
+module M =⏎    let x = {|} let y = 2 in y⏎    let z = 3 | loses Let@15, we have Expr in anonymous/nested@0: `let x = {|} let y = 2 in y`
+module M =⏎    let x = {|} let y = 2⏎    let z = 3 | loses Let@41, we have nothing: `let z = 3`
+module M =⏎    let x = {|} let y =⏎        a⏎    let z = 3 | loses Expr@15, we have Let in anonymous/nested@0: `let x = {|} let y =`

@@ -1077,11 +1077,13 @@ impl<'src> Parser<'src> {
         // `LexFilter.fs`'s `CtxtSeqBlock` rule), so `let x =⏎  a⏎+ b` reaches
         // the grammar as `hardwhiteLetBindings` followed by an expression, which
         // `declExpr` parses as the `let`'s body — `SynModuleDecl.Expr(LetOrUse(…,
-        // +b))`, with the operator in prefix position.
+        // +b))`, with the operator in prefix position. Not where the `let` ended at
+        // a swallowed closer (`let x = 1⏎) let y = 2`): that is what follows it.
         let layout_body_idx = self.binding_terminator_index().filter(|&term_idx| {
             explicit_in_terminator.is_none()
                 && (self.filtered.tokens().kind_at(term_idx)
                     == Some(FilteredKind::Virtual(Virtual::DeclEnd)))
+                && !self.swallowed_closer_starts_at(self.filtered.tokens().span(term_idx).start)
                 && matches!(
                     self.filtered.tokens().get(term_idx + 1),
                     Some((Ok(FilteredToken::Raw(_)), _))

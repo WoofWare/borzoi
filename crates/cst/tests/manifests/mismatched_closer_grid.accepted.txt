@@ -1,0 +1,65 @@
+# Written by hand; no environment variable rewrites it.
+# Losses `mismatched_closer_grid` is knowingly worse on than its base, under
+# docs/parser-recovery-oracle.md, "What recovery must match" (WoofWare/borzoi#2124).
+# After an empty bracket that a closer of another kind follows, a `let` with its
+# body on the next line: FCS reads the two bindings as one expression, and we have
+# two declarations. With the body on the same line FCS has two as well, and `main`
+# has one expression: those 86 are won back.
+let x = ( end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = (@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = (@@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = (] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = (|] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = (|} let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = <@ end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = <@@ end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = <@@] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = <@] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [ end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [@@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [| end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [|@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [|@@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [|] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = [||} let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = { end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {@@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {| end let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {|) let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {|@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {|@@> let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {|] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {||] let y =⏎        a⏎let z = 3 | loses Expr@0
+let x = {|} let y =⏎        a⏎let z = 3 | loses Expr@0
+module M =⏎    let x = ( end let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = (@> let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = (@@> let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = (] let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = (|] let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = (|} let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = <@ end let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = <@@ end let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = <@@] let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = <@] let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = [ end let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = [@> let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = [@@> let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = [| end let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = [|@> let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = [|@@> let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = [|] let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = [||} let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = { end let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = {@> let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = {@@> let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = {] let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = {| end let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = {|) let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = {|@> let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = {|@@> let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = {|] let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = {||] let y =⏎        a⏎    let z = 3 | loses Expr@15
+module M =⏎    let x = {|} let y =⏎        a⏎    let z = 3 | loses Expr@15
