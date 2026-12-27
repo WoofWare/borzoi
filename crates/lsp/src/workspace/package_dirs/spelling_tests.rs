@@ -24,7 +24,7 @@ use std::os::unix::fs::symlink;
 use super::super::{Workspace, nuget_committed_before, partition_reads};
 use super::tests::{now, settle};
 use super::*;
-use borzoi_msbuild::observed::Read;
+use borzoi_msbuild::observed::{Read, link_limit};
 
 use crate::assembly_cache::{AssemblyCache, ComputedFrom, Served, SettledStamp};
 use crate::dated_reads::{DatedReads, ReadsBegan};
@@ -37,9 +37,18 @@ const NAMES: [&str; 5] = ["nuget", "foo", "1.0.0-rc", "lib", "F.dll"];
 /// Where a spelling is written: at each name that is a directory's.
 const CUTS: usize = NAMES.len() - 1;
 
-/// A chain of this many links is within what the kernel follows in one path
-/// (32 on macOS, 40 on Linux), and two are not.
-const CHAIN: usize = 25;
+/// A chain of this many links is within what one path may lead through, and two
+/// are not: 32 on macOS, which is what the kernel follows, and on Linux
+/// [`LIMIT`], as no path near the kernel's 40 resolves every time
+/// ([`link_limit`]).
+const CHAIN: usize = if cfg!(target_os = "linux") { 10 } else { 25 };
+
+/// The test's own limit on the links of one path, where it has one.
+const LIMIT: Option<usize> = if cfg!(target_os = "linux") {
+    Some(16)
+} else {
+    None
+};
 
 /// A way to the tree through a link in it to another directory of it: there is
 /// no package folder in `named`, where this leads by its names alone.
@@ -218,6 +227,7 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
     let census = coverage::open(file!(), "package_dll_paths", &[]);
     let tmp = tempfile::TempDir::new().unwrap();
     let root = host_fs::canonicalize(tmp.path()).unwrap();
+    let _limit = LIMIT.map(|most| link_limit::limit_links_below(&root, most));
     let trees: Vec<((Layout, Marker), PathBuf)> = MARKERS
         .into_iter()
         .flat_map(|marker| layouts().into_iter().map(move |layout| (layout, marker)))

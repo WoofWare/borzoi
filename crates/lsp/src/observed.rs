@@ -268,6 +268,8 @@ impl Disk for HostDisk {
         if let Some(stamp) = held_still::held_stamp(path) {
             return Ok(stamp);
         }
+        #[cfg(test)]
+        borzoi_msbuild::observed::link_limit::check(path)?;
         std::fs::metadata(path).map(|meta| stamp_of(&meta))
     }
 
@@ -299,6 +301,8 @@ impl Disk for HostDisk {
 #[allow(clippy::disallowed_methods)]
 impl crate::read_checks::Probe for HostDisk {
     fn regular_stamp(&self, path: &Path) -> Option<Stamp> {
+        #[cfg(test)]
+        borzoi_msbuild::observed::link_limit::check(path).ok()?;
         let stamp = regular_stamp_of(&std::fs::metadata(path).ok()?)?;
         #[cfg(any(test, feature = "test-support"))]
         if let Some(held) = held_still::held_stamp(path) {
@@ -309,6 +313,8 @@ impl crate::read_checks::Probe for HostDisk {
 
     fn lstat(&self, path: &Path) -> std::io::Result<crate::read_checks::Lstat> {
         use crate::read_checks::{Kind, Lstat};
+        #[cfg(test)]
+        borzoi_msbuild::observed::link_limit::check_entry(path)?;
         let meta = std::fs::symlink_metadata(path)?;
         #[cfg(any(test, feature = "test-support"))]
         if let Some(stamp) = held_still::held_stamp(path) {
@@ -333,6 +339,8 @@ impl crate::read_checks::Probe for HostDisk {
     }
 
     fn read_link(&self, path: &Path) -> std::io::Result<std::path::PathBuf> {
+        #[cfg(test)]
+        borzoi_msbuild::observed::link_limit::check_entry(path)?;
         std::fs::read_link(path)
     }
 
@@ -883,5 +891,97 @@ mod tests {
             assert_eq!(failure.kind(), std::io::ErrorKind::InvalidInput, "{name}");
             assert_eq!(failure, recorded, "{name}");
         }
+    }
+
+    /// Every look of [`HostDisk`] by a path, and of [`Directory::open`],
+    /// refuses a path that leads through more links than a test's own limit as
+    /// it does one past the kernel's, and answers one at the limit.
+    ///
+    /// [`Disk::mount_is_known`] alone asks the kernel whatever the limit: only a
+    /// watch event asks it, and no test with a limit delivers one.
+    #[cfg(unix)]
+    #[test]
+    fn every_look_refuses_past_a_link_limit_as_past_the_kernels() {
+        use crate::read_checks::Probe as _;
+        use borzoi_msbuild::observed::{Observation, bytes_digest, link_limit};
+        type Look = fn(&Path) -> String;
+        let looks: [(&str, Look); 9] = [
+            ("stat", |p| format!("{:?}", HostDisk.stat(p))),
+            ("read", |p| format!("{:?}", HostDisk.read(p))),
+            ("regular_stamp", |p| {
+                format!("{:?}", HostDisk.regular_stamp(p))
+            }),
+            ("lstat", |p| format!("{:?}", HostDisk.lstat(p))),
+            ("read_link", |p| {
+                format!("{:?}", HostDisk.read_link(&p.with_file_name("link")))
+            }),
+            ("answer", |p| {
+                let kind = borzoi_msbuild::observed::EntryKind::File;
+                format!("{:?}", HostDisk.answer(p, &Observation::Kind(Ok(kind))))
+            }),
+            ("read_stamped", |p| {
+                let kind = borzoi_msbuild::observed::EntryKind::File;
+                format!(
+                    "{:?}",
+                    HostDisk.read_stamped(p, &Observation::Kind(Ok(kind)))
+                )
+            }),
+            ("file_stamp", |p| format!("{:?}", HostDisk.file_stamp(p))),
+            ("racy_content", |p| {
+                format!("{:?}", HostDisk.racy_content(p, bytes_digest(b"text")))
+            }),
+        ];
+        let source = include_str!("observed.rs");
+        let methods = |of: &str| -> Vec<&str> {
+            let block = source
+                .split_once(of)
+                .unwrap()
+                .1
+                .split_once("\n}\n")
+                .unwrap()
+                .0;
+            let methods = block.split("\n    fn ").skip(1);
+            methods.map(|m| m.split('(').next().unwrap()).collect()
+        };
+        let mut named = methods("\nimpl Disk for HostDisk {");
+        named.extend(methods("\nimpl crate::read_checks::Probe for HostDisk {"));
+        named.retain(|name| *name != "mount_is_known");
+        assert_eq!(named, looks.map(|(name, _)| name), "a look is missed");
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = host_fs::canonicalize(tmp.path()).unwrap();
+        let real = root.join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join("file"), "text").unwrap();
+        std::os::unix::fs::symlink("file", real.join("link")).unwrap();
+        // Ways of so many links, each below a directory of its own. No kernel
+        // follows 45.
+        let way = |links: usize| {
+            let dir = root.join(links.to_string());
+            std::fs::create_dir(&dir).unwrap();
+            let mut to = real.clone();
+            for i in 1..=links {
+                let next = dir.join(i.to_string());
+                std::os::unix::fs::symlink(&to, &next).unwrap();
+                to = next;
+            }
+            (dir, to)
+        };
+        let ((at, at_limit), (past, past_limit)) = (way(8), way(9));
+        let (_, past_kernel) = way(45);
+        let _limits = [at, past].map(|dir| link_limit::limit_links_below(&dir, 8));
+        let shown = |text: String| text.replace("racy: true", "racy: false");
+        for (name, look) in looks {
+            let refused = shown(look(&past_limit.join("file")));
+            assert_eq!(refused, shown(look(&past_kernel.join("file"))), "{name}");
+            let direct = shown(look(&real.join("file")));
+            assert_eq!(shown(look(&at_limit.join("file"))), direct, "{name}");
+            assert_ne!(refused, direct, "{name}");
+        }
+        let opens = |path: &Path| Directory::open(path, &mut Calls::default()).is_some();
+        assert_eq!(
+            [&at_limit, &past_limit, &past_kernel].map(|path| opens(path)),
+            [true, false, false]
+        );
     }
 }

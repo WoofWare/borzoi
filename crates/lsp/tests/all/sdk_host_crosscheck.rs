@@ -1597,8 +1597,7 @@ fn only_a_success_naming_exactly_the_pick_commits() {
 /// How many links the kernel follows on the way through one path.
 const LINKS_FOLLOWED: usize = if cfg!(target_os = "macos") { 32 } else { 40 };
 
-/// How an install of [`a_linked_host_root_changes_no_pick_under_any_graded_hostfxr`]
-/// holds its `10.0.200`.
+/// How an install of [`linked_host_root_changes_no_pick`] holds its `10.0.200`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Held {
     /// As a directory of its own.
@@ -1610,10 +1609,41 @@ enum Held {
     InALinkedSdk,
 }
 
+/// [`linked_host_root_changes_no_pick`], but for an SDK the link hides.
+#[test]
+fn a_linked_host_root_changes_no_pick_under_any_graded_hostfxr() {
+    let declines = linked_host_root_changes_no_pick(&[Held::Plainly, Held::InALinkedSdk]);
+    assert!(
+        declines.contains(&(false, Held::Plainly, true, true)),
+        "the grading set holds a hostfxr 8 or 9: {declines:?}"
+    );
+}
+
+/// [`linked_host_root_changes_no_pick`], for an SDK in reach by the install's
+/// real path and out of it through a link.
+///
+/// macOS only. Linux can fail any path of more than half as many links as it
+/// follows, when a mount anywhere makes it start a walk again, so no number of
+/// links is always followed and with one more never. A limit of the test's own
+/// (`borzoi_msbuild::observed::link_limit`) reaches neither hostfxr nor the
+/// launcher, which are processes of their own.
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "NOT COVERED here: an SDK that a link in the install's name hides (#2290)"
+)]
+fn a_linked_host_root_that_hides_an_sdk_changes_no_pick_under_any_graded_hostfxr() {
+    let declines = linked_host_root_changes_no_pick(&[Held::AtTheLinkLimit]);
+    assert!(
+        declines.contains(&(true, Held::AtTheLinkLimit, true, false)),
+        "the grading set holds a hostfxr past 9: {declines:?}"
+    );
+}
+
 /// Under every hostfxr of the grading set, discovery commits only the SDK the
 /// install's launcher runs, whether the environment names the install by its
 /// real path or through a link: over an install that holds its newest SDK in
-/// each way of [`Held`], and with an `alt` holding the same version listed
+/// each way of `held`, and with an `alt` holding the same version listed
 /// before it in `sdk.paths`, which hostfxr 8 and 9 ignore. It declines where
 /// - the link in the install's name hides the newest SDK from discovery, which
 ///   picks the older one;
@@ -1621,9 +1651,12 @@ enum Held {
 /// - hostfxr 8 or 9 is asked, and `sdk` is a link, which they leave in the
 ///   answer.
 ///
-/// Every other pick commits.
-#[test]
-fn a_linked_host_root_changes_no_pick_under_any_graded_hostfxr() {
+/// Every other pick commits. What declined is returned: whether that hostfxr
+/// reads `sdk.paths`, how the SDK is held, whether the environment named the
+/// link, and whether `alt` was listed.
+fn linked_host_root_changes_no_pick(
+    held: &[Held],
+) -> std::collections::BTreeSet<(bool, Held, bool, bool)> {
     let (_dir, scratch) = scratch();
     let (app, listing) = (scratch.join("app"), scratch.join("listing"));
     let alt = listing.join("alt");
@@ -1641,7 +1674,7 @@ fn a_linked_host_root_changes_no_pick_under_any_graded_hostfxr() {
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(target, link).unwrap();
     };
-    let installs = [Held::Plainly, Held::AtTheLinkLimit, Held::InALinkedSdk].map(|held| {
+    let install = |&held: &Held| {
         let root = scratch.join(format!("{held:?}"));
         let link = scratch.join(format!("{held:?}-link"));
         symlink(&root, &link);
@@ -1677,7 +1710,8 @@ fn a_linked_host_root_changes_no_pick_under_any_graded_hostfxr() {
             "{held:?}"
         );
         (held, root, link)
-    });
+    };
+    let installs: Vec<(Held, PathBuf, PathBuf)> = held.iter().map(install).collect();
     let asker = HostfxrAsker::new(helper().to_path_buf());
     let mut wrong = Vec::new();
     let mut declines = std::collections::BTreeSet::new();
@@ -1730,11 +1764,7 @@ fn a_linked_host_root_changes_no_pick_under_any_graded_hostfxr() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    assert!(
-        declines.contains(&(true, Held::AtTheLinkLimit, true, false))
-            && declines.contains(&(false, Held::Plainly, true, true)),
-        "the grading set holds hostfxrs of both kinds: {declines:?}"
-    );
+    declines
 }
 
 /// Where discovery picks another SDK than hostfxr resolves, it declines: a
