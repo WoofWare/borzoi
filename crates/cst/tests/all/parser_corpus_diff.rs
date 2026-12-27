@@ -601,3 +601,71 @@ fn fsyacc_engine_over_the_corpus() {
         &regenerate_ignored("parser_corpus_diff"),
     );
 }
+
+/// FCS's module-level declarations read off FsYacc's engine
+/// (`crate::fsyacc_units`) over every implementation file FCS rejects, read
+/// from FCS's own terminals for it: each file where the engine's kept units
+/// and FCS's differ is pinned in `tests/manifests/fsyacc_units_corpus.txt`,
+/// with the units missing and extra. At most
+/// `crate::fsyacc_units::NO_GO_SHARE` of the files may differ. The
+/// count of files is pinned, and so is each rejected file that is not UTF-8,
+/// which has no byte spans to key units by, as declined.
+#[cfg(feature = "fsyacc-units")]
+#[test]
+#[ignore = "full-corpus FsYacc units (us + FCS); run with --ignored under nix develop"]
+fn fsyacc_units_over_the_corpus() {
+    let root = corpus_root();
+    let mut files = collect_fsharp_corpus_files(&root)
+        .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
+    sort_by_corpus_key(&root, &mut files);
+    files.retain(|p| !is_signature_path(p));
+    let graded: Vec<Option<Option<(String, String)>>> = par_map(files.len(), |i| {
+        let path = &files[i];
+        let json = fcs_ast_batch(path);
+        if !json.contains("\"ParseHadErrors\":true") {
+            return None;
+        }
+        let src = match read_corpus_source(path) {
+            Ok(src) => src,
+            // The units are keyed by byte spans, which a file that is not
+            // UTF-8 has none of: each one FCS rejects is pinned as declined.
+            Err(err) if err.is_non_utf8() => {
+                return Some(Some((
+                    corpus_relative(&root, path),
+                    "declined: not UTF-8, so no spans to key units by".to_owned(),
+                )));
+            }
+            Err(err) => panic!("{err}"),
+        };
+        Some(
+            crate::fsyacc_units::pin(path, &src, &json)
+                .map(|why| (corpus_relative(&root, path), why)),
+        )
+    });
+    let declined = graded
+        .iter()
+        .flatten()
+        .flatten()
+        .filter(|(_, why)| why.starts_with("declined"))
+        .count();
+    let rejected = graded.iter().flatten().count() - declined;
+    let pinned: Vec<(String, String)> = std::iter::once(corpus_count_item(files.len()))
+        .chain(graded.into_iter().flatten().flatten())
+        .collect();
+    let differing = pinned
+        .iter()
+        .filter(|(_, why)| why.starts_with("differs"))
+        .count();
+    eprintln!("{rejected} rejected files, {differing} differing, {declined} declined");
+    let actual = Manifest::from_keyed(pinned).expect("one entry per file");
+    check_manifest(
+        "fsyacc_units_corpus",
+        &actual,
+        &regenerate_ignored("parser_corpus_diff"),
+    );
+    assert!(
+        (differing as f64) <= crate::fsyacc_units::NO_GO_SHARE * rejected as f64,
+        "{differing} of {rejected} rejected files disagree: more than \
+         the plan's go or no-go allows"
+    );
+}

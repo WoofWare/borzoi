@@ -9,9 +9,12 @@
 //! it. `engine` (the `fsyacc-engine` feature) runs FsYacc's engine over the
 //! terminals FCS's own lex filter returns, with no grammar action run, and
 //! `tests/all/fsyacc_engine.rs` grades where it reports syntax errors and how
-//! it ends against F#.
+//! it ends against F#. `units` (the `fsyacc-units` feature) reads FCS's
+//! module-level declarations off its reductions.
 
 #[cfg(feature = "fsyacc-engine")]
 pub mod engine;
 #[rustfmt::skip]
 pub mod tables;
+#[cfg(feature = "fsyacc-units")]
+pub mod units;
