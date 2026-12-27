@@ -216,6 +216,11 @@ pub(crate) fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
     }
 }
 
+/// The stamp of a file whose metadata is `meta`, if that is a regular file.
+pub(crate) fn regular_stamp_of(meta: &std::fs::Metadata) -> Option<Stamp> {
+    meta.is_file().then(|| stamp_of(meta))
+}
+
 /// The mode and owners of the entry whose metadata is `meta`.
 #[cfg(unix)]
 fn access_of(meta: &std::fs::Metadata) -> crate::read_checks::Access {
@@ -288,6 +293,15 @@ impl Disk for HostDisk {
 // The project evaluations' reads are confirmed through the same host.
 #[allow(clippy::disallowed_methods)]
 impl crate::read_checks::Probe for HostDisk {
+    fn regular_stamp(&self, path: &Path) -> Option<Stamp> {
+        let stamp = regular_stamp_of(&std::fs::metadata(path).ok()?)?;
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(held) = held_still::held_stamp(path) {
+            return Some(held);
+        }
+        Some(stamp)
+    }
+
     fn lstat(&self, path: &Path) -> std::io::Result<crate::read_checks::Lstat> {
         use crate::read_checks::{Kind, Lstat};
         let meta = std::fs::symlink_metadata(path)?;

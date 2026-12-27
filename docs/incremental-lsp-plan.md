@@ -1516,7 +1516,9 @@ dozen, and the counts report it.
   (`Evaluation::checks`, found by Codex). A NuGet package is extracted in
   place, and is complete only once NuGet writes its `.nupkg.metadata`, so a
   package version is trusted only when that file was written before the
-  evaluation began, outside the racy window (`nuget_committed_before`;
+  evaluation began, outside the racy window, and is a regular file, links
+  followed: NuGet asks `File.Exists`, to which a directory is no file
+  (`nuget_committed_before`, #2151;
   Codex: an evaluation racing an extraction would otherwise keep a half
   package). An SDK, pack or workload manifest installed *while* an
   evaluation reads it has no such marker; that race is the axiom's
@@ -5499,6 +5501,10 @@ Oracle:
   across the span, and every present DLL of a version whose marker stood is exempt. The marker
   put back with its old modification time after the reads is a test of its
   own: its change time moved, so it is not trusted.
+  And where a directory, a link to one or to nothing, a FIFO or nothing stands in
+  the marker's place, an env sees a DLL added to a version's list, and an
+  evaluation a change to a file it imported; a file and a link to one are trusted
+  (#2151).
 - `semantic::tests::pdb_image_cache_reads_the_dll_again_only_after_an_event`
   and `observed::tests::a_settled_whole_file_read_holds_only_while_its_bytes_do`:
   the two other confirmers.
