@@ -31,8 +31,8 @@ pub const COMPILED: &str = "COMPILED";
 /// What the project declares that an output may be made from.
 #[derive(Debug, Clone, Default)]
 pub struct Declared {
-    /// The files, each by the path the project declares it by. A generator asks for
-    /// one by that path to the letter.
+    /// The files, each by the name that the generator has for it. A generator sees no
+    /// path: which file it is, the project says.
     pub files: BTreeMap<String, SourceFile>,
     /// Whether each conditional compilation symbol is defined. A file that asks about one
     /// that is not here is refused ([`Refusal::Unassigned`]), and not read as if it were
@@ -59,22 +59,22 @@ pub enum Refusal {
     /// What the generator gave is no [`Output`]: for one, a request of a kind that
     /// is not known here.
     Malformed(ReadError),
-    /// It asked for a file that the project does not declare, by this path.
+    /// It asked for an input that the project does not declare, by this name.
     Undeclared(String),
     /// It asked for the syntax tree of a file longer than [`MAX_SOURCE_BYTES`], this one.
     TooLong(String),
-    /// It asked for the syntax tree of a file, `path`, that depends on whether `symbols`
+    /// It asked for the syntax tree of an input that depends on whether `symbols`
     /// are defined, which the project does not say. There is one at least.
     Unassigned {
-        /// The file.
-        path: String,
+        /// The input.
+        input: String,
         /// The symbols, in order.
         symbols: Vec<String>,
     },
     /// It asked for the syntax tree of a file that is not F# of the version it named.
     Unparsed {
-        /// The file.
-        path: String,
+        /// The input.
+        input: String,
         /// The version.
         language: Language,
         /// What is wrong with it.
@@ -103,28 +103,31 @@ impl fmt::Display for Refusal {
             Refusal::Generator(why) => write!(f, "the generator refuses: {why}"),
             Refusal::Stopped(why) => write!(f, "the generator was stopped: {why}"),
             Refusal::Malformed(error) => write!(f, "the generator's answer: {error}"),
-            Refusal::Undeclared(path) => write!(
+            Refusal::Undeclared(input) => write!(
                 f,
-                "the generator asks for {path:?}, which the project does not declare as an \
-                 input of this output"
+                "the generator asks for an input {input:?}, which the project does not declare for \
+                 this output"
             ),
-            Refusal::TooLong(path) => {
-                write!(f, "{path:?} is longer than {MAX_SOURCE_BYTES} bytes")
+            Refusal::TooLong(input) => {
+                write!(
+                    f,
+                    "the input {input:?} is longer than {MAX_SOURCE_BYTES} bytes"
+                )
             }
-            Refusal::Unassigned { path, symbols } => write!(
+            Refusal::Unassigned { input, symbols } => write!(
                 f,
-                "{path:?} asks whether {} defined, and the project does not say",
+                "the input {input:?} asks whether {} defined, and the project does not say",
                 match symbols.as_slice() {
                     [symbol] => format!("{symbol} is"),
                     symbols => format!("{} are", symbols.join(", ")),
                 }
             ),
             Refusal::Unparsed {
-                path,
+                input,
                 language,
                 errors,
             } => {
-                write!(f, "{path:?} is not F# {}: ", language.name())?;
+                write!(f, "the input {input:?} is not F# {}: ", language.name())?;
                 match (errors.parser.first(), errors.preprocessor.first()) {
                     (Some(error), _) => {
                         write!(f, "{}, at byte {}", error.message, error.span.start)
@@ -198,11 +201,11 @@ pub fn run(
 impl Declared {
     fn answer(&self, request: &Request) -> Result<Vec<u8>, Refusal> {
         match request {
-            Request::SyntaxTree { path, language } => {
-                let file = self.files.get(path);
-                let file = file.ok_or_else(|| Refusal::Undeclared(path.clone()))?;
+            Request::SyntaxTree { input, language } => {
+                let file = self.files.get(input);
+                let file = file.ok_or_else(|| Refusal::Undeclared(input.clone()))?;
                 if file.text.len() > MAX_SOURCE_BYTES {
-                    return Err(Refusal::TooLong(path.clone()));
+                    return Err(Refusal::TooLong(input.clone()));
                 }
                 let defined = self.symbols.iter().filter(|(_, defined)| **defined);
                 let mut defined: HashSet<String> = defined.map(|(name, _)| name.clone()).collect();
@@ -221,13 +224,13 @@ impl Declared {
                     .collect::<Vec<_>>();
                 if !unassigned.is_empty() {
                     return Err(Refusal::Unassigned {
-                        path: path.clone(),
+                        input: input.clone(),
                         symbols: unassigned,
                     });
                 }
                 borzoi_syntax_wire::write(&parse).map_err(|error| match error {
                     WriteError::HasErrors => Refusal::Unparsed {
-                        path: path.clone(),
+                        input: input.clone(),
                         language: *language,
                         errors: SyntaxErrors {
                             preprocessor: parse.preprocessor.errors,

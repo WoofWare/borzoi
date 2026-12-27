@@ -42,10 +42,9 @@ fn generated_under(
     text: &str,
     kind: FileKind,
 ) -> Result<File, Refusal> {
-    let path = "sub/Source.fs";
     let text = text.to_owned();
     let declared = Declared {
-        files: BTreeMap::from([(path.to_owned(), SourceFile { text, kind })]),
+        files: BTreeMap::from([("source".to_owned(), SourceFile { text, kind })]),
         symbols,
     };
     let both = |input: &[u8]| {
@@ -53,7 +52,7 @@ fn generated_under(
         assert_eq!(output, Ok(step(input)));
         output
     };
-    run(both, path.as_bytes().to_vec(), &declared)
+    run(both, Vec::new(), &declared)
 }
 
 /// The file that `text` is, as the printer's oracle reads it.
@@ -733,7 +732,7 @@ fn a_file_with_nothing_to_generate_is_refused() {
         let refusal = generated_of(text, kind).expect_err("no file").to_string();
         assert!(refusal.contains(says), "{refusal} of:\n{text}");
     };
-    let nothing = "no type in \"sub/Source.fs\" is marked RemoveOptions";
+    let nothing = "no type in the input \"source\" is marked RemoveOptions";
     refused("", FileKind::Impl, nothing);
     refused(
         "namespace N\ntype R = { F : int }\n",
@@ -752,7 +751,11 @@ fn a_file_with_nothing_to_generate_is_refused() {
         "is a signature file",
     );
 
-    let given = run(|input| Ok(step(input)), vec![0xff], &Declared::default());
+    let given = run(
+        |input| Ok(step(input)),
+        b"a.fs".to_vec(),
+        &Declared::default(),
+    );
     let refusal = given.expect_err("no file").to_string();
-    assert!(refusal.contains("are not UTF-8"), "{refusal}");
+    assert!(refusal.contains("it takes no parameters"), "{refusal}");
 }

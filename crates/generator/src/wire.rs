@@ -85,9 +85,9 @@ fn string(text: &str, out: &mut Vec<u8>) {
 impl Request {
     fn write(&self, out: &mut Vec<u8>) {
         match self {
-            Request::SyntaxTree { path, language } => {
+            Request::SyntaxTree { input, language } => {
                 string("syntax-tree", out);
-                string(path, out);
+                string(input, out);
                 string(language.name(), out);
             }
         }
@@ -272,7 +272,7 @@ impl<'a> Reader<'a> {
     fn request(&mut self) -> Read<Request> {
         match self.string()? {
             "syntax-tree" => Ok(Request::SyntaxTree {
-                path: self.string()?.to_owned(),
+                input: self.string()?.to_owned(),
                 language: self.language()?,
             }),
             name => Err(unknown("Request", name)),

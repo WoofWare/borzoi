@@ -30,7 +30,7 @@ use schema::{Def, SCHEMA, Value, decode};
 fn request_of(value: &Value) -> Request {
     match value.variant() {
         "syntax-tree" => Request::SyntaxTree {
-            path: value["path"].text().to_owned(),
+            input: value["input"].text().to_owned(),
             language: match value["language"].variant() {
                 "4.6" => Language::V4_6,
                 "4.7" => Language::V4_7,
@@ -268,7 +268,7 @@ fn each_malformed_message_is_refused_for_its_own_reason() {
     };
     let tree: &[u8] = b"\x0bsyntax-tree\x04a.fs\x039.0";
     let twice = Request::SyntaxTree {
-        path: "a.fs".to_owned(),
+        input: "a.fs".to_owned(),
         language: Language::V9_0,
     };
     let other_schema = [&(!SCHEMA.digest).to_le_bytes()[..], b"\x06refuse\x00"].concat();
@@ -320,8 +320,8 @@ fn every_language_has_its_name() {
 /// The answers of an input are what they are in whatever order they are listed.
 #[test]
 fn the_order_of_answers_is_not_read() {
-    let request = |path: &str| Request::SyntaxTree {
-        path: path.to_owned(),
+    let request = |input: &str| Request::SyntaxTree {
+        input: input.to_owned(),
         language: Language::V9_0,
     };
     let input = Input {
