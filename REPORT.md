@@ -1,6 +1,6 @@
 # Report: `claude/broken-record-fields`, a record field cut short at its own `}` takes nothing past it
 
-Branch `claude/broken-record-fields`: one commit, **`f206b13`**, on `main` at `1880a1e` (see rounds 2 and 3; it was `0b7cca5` on `9f8a24a`), on
+Branch `claude/broken-record-fields`: one commit, **`acd12dd`**, on `main` at `1880a1e` (see rounds 2 to 4; it was `0b7cca5` on `9f8a24a`), on
 `origin/main` at `9f8a24a`. A new change, asked for by the coordinator
 after 1055's first review, to go under 1055.
 
@@ -484,3 +484,51 @@ round:
 
 I didn't rerun the full suites or sweeps this round. The round changes only
 the grid's own file, and the parser is `901e5e7`'s.
+
+## Round 4: the review of `c08123b`
+
+One finding, real: `issue_1493_loss` was written by hand but still filtered
+`entries`, so a new loss of `let w` or `let z` in any cell with those
+followers excused itself. The cut `let x = { r with` before the two indented
+`let`s, where both parsers keep `w`, was one such cell. And the stale check
+on a list built from what diverges could never fail.
+
+**Fixed.** The branch is now **`acd12dd`** (`c08123b` amended, credit lines
+kept; pushed with a lease).
+- **The 192 lines are pinned** in
+  `crates/cst/tests/manifests/record_field_grid.accepted.txt`. Its header
+  names WoofWare/borzoi#1493 and `docs/parser-recovery-oracle.md`, "What
+  recovery must match", and says it is written by hand.
+- **A new helper**, `corpus_manifest::read_accepted(name)`, reads
+  `tests/manifests/<name>.accepted.txt` for any grid. Nothing writes it:
+  `BORZOI_UPDATE_MANIFESTS` touches only the grid's own manifest.
+- **The test passes the file's lines as they are** to
+  `check_no_worse_than_base`. So a pinned line that no longer diverges fails
+  as stale, and a loss not pinned fails as worse.
+- **`issue_1493_loss` stays as a second check**: every pinned line must be
+  that shape (the `let w` of a two-`let`s cell, or the `let z` of a `;`
+  cell), so the file can't grow by something else.
+
+**Mutations:**
+1. **Lose `let w` in the cut `{ r with` cell.** The parser swallows the rest
+   of the file after that `with`. The grid fails: "1 cells of
+   `record_field_grid` diverge from FCS where `main`'s parser agrees with
+   it: `"module M\nlet x = { r with\n    let z = 2\n    let w = 3\nlet q = 4\n" | loses module[0]/Let@44`".
+2. **A pinned line that no longer diverges.** A targeted parser fix for one
+   of the 192 isn't available, so the stand-in is an edit to the file. It
+   pins the shape-correct line for that same cell's `let w`, which both
+   parsers keep. The grid fails: "accepted regressions of
+   `record_field_grid` that no longer diverge; delete them: … `Let@44`".
+
+Both were restored.
+
+**1055** needs no accepted file. Rebased on this branch, its grid has no
+loss over its base (below, in 1055's report), so `read_accepted` isn't
+called there.
+
+Commands for this round:
+- `cargo fmt --check`: clean.
+- Workspace clippy: clean.
+- `cargo test -p borzoi-cst --test all -- parser_diff_ all_case_groups`:
+  3,272 passed, 3 ignored.
+- Both mutations, as above.
