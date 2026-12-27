@@ -30,9 +30,7 @@
 //!
 //! Beside a swap, a cell can finish the extraction of a version in place, or
 //! lead the same directory's path by a way so long that the kernel finds no DLL
-//! by it: none at all, so that one DLL there speaks for the rest. A package folder
-//! in a dotnet layout's own version is only ever in an SDK's, not in a pack's. A
-//! finish is made at one point only. So is a way too long by its length, which only
+//! by it: none at all, so that one DLL there speaks for the rest. A finish is made at one point only. So is a way too long by its length, which only
 //! macOS has: its cells share the names of those too long by links, and must be
 //! served alike in each generation, so the manifests are the ones Linux runs.
 //! These cells, and those of a framework package whose list of DLLs alone changes,
@@ -43,9 +41,9 @@
 //! many names of cells there are of each kind and op, so a change in that is seen;
 //! those too long by length are not counted apart. Which kinds and ops have cells
 //! served wrongly is a table ([`MAY_BE_WRONG`]): a wrong answer of any other kind
-//! and op fails, whatever the manifests say. The defects are #1771, #1798, #1800
-//! and #1951, and each has a test of its own that names cells served wrongly, and
-//! controls served rightly.
+//! and op fails, whatever the manifests say. The defects are #1800 and #1951, and
+//! each has a test of its own that names cells served wrongly, and controls served
+//! rightly.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -122,6 +120,15 @@ pub(super) enum Place {
     /// Inside an SDK of the dotnet root's, whose contents are trusted with no
     /// marker.
     InSdk,
+    /// Inside a version of one of the dotnet root's packs, whose contents are too.
+    InPack,
+    /// Inside that SDK, and spelt through a link to it from beside the root.
+    LinkedInSdk,
+    /// Inside that pack's version, and spelt so.
+    LinkedInPack,
+    /// Inside a committed package version of another package folder of the
+    /// project's, whether the project names that one first or last.
+    InPackage { outer_first: bool },
     /// The dotnet root's `packs`, whose layout is a package folder's with a name
     /// more.
     InPacks,
@@ -198,8 +205,7 @@ impl Kind {
     /// reads, which [`Point::Resolved`] is.
     fn versions(self, op: Op) -> usize {
         match self {
-            // One in an SDK is not taken for a package's (#1771).
-            _ if op.has_dotdot() || op == Op::Finish(Place::InSdk) => 0,
+            _ if op.has_dotdot() => 0,
             Kind::Packages => 2,
             Kind::Framework | Kind::Listed => 0,
             Kind::Twice => 1,
@@ -287,6 +293,13 @@ impl std::fmt::Display for Op {
             Op::RewriteRacy => write!(f, "rewrite-racy"),
             Op::Finish(Place::Beside) => write!(f, "finish"),
             Op::Finish(Place::InSdk) => write!(f, "finish-in-sdk"),
+            Op::Finish(Place::InPack) => write!(f, "finish-in-pack"),
+            Op::Finish(Place::LinkedInSdk) => write!(f, "finish-linked-in-sdk"),
+            Op::Finish(Place::LinkedInPack) => write!(f, "finish-linked-in-pack"),
+            Op::Finish(Place::InPackage { outer_first }) => {
+                let first = if *outer_first { "outer" } else { "inner" };
+                write!(f, "finish-in-package-{first}-first")
+            }
             Op::Finish(Place::InPacks) => write!(f, "finish-in-packs"),
             Op::Longer(Above::PackageFolder) => write!(f, "longer-to-folder"),
             Op::Longer(Above::DotnetRoot) => write!(f, "longer-to-dotnet"),
@@ -373,9 +386,19 @@ fn vouching_cells(most: usize) -> Vec<Cell> {
     for (kind, place) in [
         (Kind::Packages, Place::Beside),
         (Kind::Packages, Place::InSdk),
+        (Kind::Packages, Place::InPack),
+        (Kind::Packages, Place::LinkedInSdk),
+        (Kind::Packages, Place::LinkedInPack),
+        (Kind::Packages, Place::InPackage { outer_first: true }),
+        (Kind::Packages, Place::InPackage { outer_first: false }),
         (Kind::Packages, Place::InPacks),
         (Kind::Framework, Place::Beside),
         (Kind::Framework, Place::InSdk),
+        (Kind::Framework, Place::InPack),
+        (Kind::Framework, Place::LinkedInSdk),
+        (Kind::Framework, Place::LinkedInPack),
+        (Kind::Framework, Place::InPackage { outer_first: true }),
+        (Kind::Framework, Place::InPackage { outer_first: false }),
     ] {
         add(kind, Op::Finish(place), true, Means::Links, most.min(1));
     }
@@ -512,6 +535,9 @@ pub(super) struct Fixture {
     sides: [PathBuf; 2],
     /// What finishing a version writes, and where: [`Op::Finish`]'s.
     unwritten: Vec<(PathBuf, Vec<u8>)>,
+    /// The project's other package folders, and whether it names each before the
+    /// one its packages are in.
+    others: Vec<(PathBuf, bool)>,
 }
 
 /// The package a swap below the folder is of: the last the build reads.
@@ -576,7 +602,13 @@ fn link(to: &Path, at: &Path) {
 impl Fixture {
     pub(super) fn lay(root: &Path, cell: &Cell, template: &[u8]) -> Fixture {
         let a = match cell.op {
-            Op::Finish(Place::InSdk) => root.join("dotnet/sdk/9.0.100/packages"),
+            Op::Finish(Place::InSdk | Place::LinkedInSdk) => {
+                root.join("dotnet/sdk/9.0.100/packages")
+            }
+            Op::Finish(Place::InPack | Place::LinkedInPack) => {
+                root.join("dotnet/packs/Some.Pack/1.0.0/packages")
+            }
+            Op::Finish(Place::InPackage { .. }) => root.join("outer/pkg/2.0.0/packages"),
             Op::Finish(Place::InPacks) => root.join("dotnet/packs"),
             _ => root.join("a/nuget"),
         };
@@ -591,6 +623,7 @@ impl Fixture {
             }
         }
         let mut unwritten = Vec::new();
+        let mut others = Vec::new();
         let below = |level: Level| match level {
             Level::Version => PathBuf::from(target(cell.kind)).join("1.0.0"),
             Level::Id => PathBuf::from(target(cell.kind)),
@@ -643,7 +676,7 @@ impl Fixture {
                     [root.join("a/sub"), root.join("b/sub")],
                 )
             }
-            Op::Finish(_) => {
+            Op::Finish(place) => {
                 let version = a.join(below(Level::Version));
                 let marker = version.join(".nupkg.metadata");
                 std::fs::remove_file(&marker).unwrap();
@@ -659,7 +692,19 @@ impl Fixture {
                     }
                 };
                 unwritten.extend([last, (marker, b"{}".to_vec())]);
-                (a.clone(), version, [PathBuf::new(), PathBuf::new()])
+                let folder = match place {
+                    Place::LinkedInSdk | Place::LinkedInPack => {
+                        link(&a, &root.join("linked"));
+                        root.join("linked")
+                    }
+                    Place::InPackage { outer_first } => {
+                        write(&root.join("outer/pkg/2.0.0/.nupkg.metadata"), b"{}");
+                        others = vec![(root.join("outer"), outer_first)];
+                        a.clone()
+                    }
+                    Place::Beside | Place::InSdk | Place::InPack | Place::InPacks => a.clone(),
+                };
+                (folder, version, [PathBuf::new(), PathBuf::new()])
             }
             // The ways are laid once everything they lead to is.
             Op::Longer(Above::PackageFolder) => {
@@ -678,6 +723,7 @@ impl Fixture {
             live,
             sides,
             unwritten,
+            others,
         };
         fixture.lay_project(cell.kind, template);
         if let Op::Longer(above) = cell.op {
@@ -814,18 +860,33 @@ impl Fixture {
                 }),
             );
         }
+        // In the order NuGet would write them, which a map here does not keep.
+        let other = |first: bool| {
+            let others = self
+                .others
+                .iter()
+                .filter(move |(_, before)| *before == first);
+            others.map(|(folder, _)| folder)
+        };
+        let folders: Vec<String> = other(true)
+            .chain([&self.folder])
+            .chain(other(false))
+            .map(|folder| format!("{}: {{}}", serde_json::json!(folder)))
+            .collect();
+        let folders = format!("{{ {} }}", folders.join(", "));
         write(
             &self.root.join(self.project).join("obj/project.assets.json"),
             serde_json::json!({
                 "version": 3,
                 "targets": { TFM: targets },
                 "libraries": libraries,
-                "packageFolders": { self.folder.to_str().unwrap(): {} },
+                "packageFolders": "THE FOLDERS",
                 "project": { "frameworks": { TFM: {
                     "frameworkReferences": { "Microsoft.NETCore.App": {} }
                 } } },
             })
             .to_string()
+            .replace("\"THE FOLDERS\"", &folders)
             .as_bytes(),
         );
     }
@@ -1481,18 +1542,14 @@ fn served_apart<'a>(cold: &'a Served, warm: &Served) -> Vec<&'a String> {
 /// served wrongly fails, whatever the manifest says. So does a pair here with
 /// cells among those run and none of them served wrongly: a fix takes its pair
 /// out. Within a pair, the manifest's lines are the pin.
-const MAY_BE_WRONG: [(Kind, Op); 14] = [
+const MAY_BE_WRONG: [(Kind, Op); 10] = [
     (Kind::Framework, Op::Rename(Level::Version)),
     (Kind::Framework, Op::Rename(Level::Id)),
     (Kind::Framework, Op::Rename(Level::Folder)),
     (Kind::Framework, Op::Relink(Level::Version)),
     (Kind::Framework, Op::Relink(Level::Id)),
     (Kind::Framework, Op::Relink(Level::Folder)),
-    (Kind::Framework, Op::DotDot),
     (Kind::Listed, Op::Relink(Level::Folder)),
-    (Kind::Listed, Op::DotDot),
-    (Kind::Packages, Op::Finish(Place::InSdk)),
-    (Kind::Framework, Op::Finish(Place::InSdk)),
     (Kind::Packages, Op::Longer(Above::PackageFolder)),
     (Kind::Framework, Op::Longer(Above::PackageFolder)),
     (Kind::Packages, Op::Longer(Above::DotnetRoot)),
@@ -1660,30 +1717,47 @@ const RIGHT: &[usize] = &[];
 /// Served wrongly in both of the later generations.
 const WRONG: &[usize] = &LATER;
 
-/// #1771: an env outlives the finishing of a package it read, where the package
-/// folder is inside an SDK. Controls: the folder beside the dotnet root, and at
-/// its `packs`.
+/// An env does not outlive the finishing of a package it read, wherever the package
+/// folder is: beside the dotnet root, at its `packs`, inside an SDK or a pack's
+/// version, spelt so or through a link to there (#1771), and inside a committed
+/// package of another of the project's folders, whichever it names first.
 #[test]
-fn a_package_finished_inside_an_sdk_is_not_seen() {
+fn a_package_finished_is_seen_wherever_its_folder_is() {
     assert_differing(&[
-        ("packages finish-in-sdk b-marked generation-2", WRONG),
-        ("framework finish-in-sdk b-marked resolved", WRONG),
+        ("packages finish-in-sdk b-marked generation-2", RIGHT),
+        ("framework finish-in-sdk b-marked resolved", RIGHT),
+        ("packages finish-in-pack b-marked generation-2", RIGHT),
+        ("framework finish-in-pack b-marked resolved", RIGHT),
+        ("packages finish-linked-in-sdk b-marked generation-2", RIGHT),
+        ("framework finish-linked-in-pack b-marked resolved", RIGHT),
+        (
+            "packages finish-in-package-outer-first b-marked generation-2",
+            RIGHT,
+        ),
+        (
+            "framework finish-in-package-outer-first b-marked resolved",
+            RIGHT,
+        ),
+        (
+            "packages finish-in-package-inner-first b-marked generation-2",
+            RIGHT,
+        ),
         ("packages finish b-marked generation-2", RIGHT),
         ("framework finish b-marked resolved", RIGHT),
         ("packages finish-in-packs b-marked generation-2", RIGHT),
     ]);
 }
 
-/// #1798: an env outlives a swap of a framework package whose folder is spelt with
-/// a `..` after a link. Controls: the same swaps with the folder spelt with none.
+/// An env does not outlive a swap of a framework package whose folder is spelt with
+/// a `..` after a link (#1798), any more than with the folder spelt with none.
 #[test]
-fn a_framework_package_swapped_through_dotdot_is_not_seen() {
+fn a_framework_package_swapped_through_dotdot_is_seen() {
     assert_differing(&[
-        ("listed link-dotdot b-marked generation-2", WRONG),
-        ("framework link-dotdot b-bare resolved", WRONG),
+        ("listed link-dotdot b-marked generation-2", RIGHT),
+        ("framework link-dotdot b-bare resolved", RIGHT),
         (
             "listed link-dotdot b-bare before-resolution,resolved",
-            WRONG,
+            RIGHT,
         ),
         ("listed relink-folder b-marked generation-2", RIGHT),
         ("framework relink-folder b-bare resolved", RIGHT),
@@ -2099,6 +2173,7 @@ fn a_dll_is_confirmed_by_its_contents_where_its_versions_marker_is_out_of_reach(
         live: folder.clone(),
         sides: [real.clone(), real.clone()],
         unwritten: Vec::new(),
+        others: Vec::new(),
     };
     fixture.lay_project(Kind::Packages, &template());
     std::thread::sleep(crate::vfs::RACY_WINDOW + std::time::Duration::from_millis(200));

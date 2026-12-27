@@ -37,7 +37,7 @@ use borzoi_msbuild::observed::{
     self as msbuild_observed, FileStamp, Observer, OpenedFile, WholeRead,
 };
 
-use super::VersionDirs;
+use super::{Layout, VersionDirs};
 use crate::observed::{Calls, Directory, HostDisk, stamp_of};
 #[cfg(test)]
 use crate::semantic::build_points::{self, BuildPoint};
@@ -118,14 +118,12 @@ impl ReadThrough {
 }
 
 impl PackageDirs {
-    /// Of `dlls`, those that lie in a package version, by `versions` and
-    /// `is_package`; and what each version's directory shows now, before any
-    /// of them is read. `began` is when the reads began, or `None` outside a
+    /// Of `dlls`, those that lie in a package version, by `versions`; and what
+    /// each version's directory shows now, before any of them is read. `began` is when the reads began, or `None` outside a
     /// generation, where nothing is trusted.
     pub(super) fn look(
         dlls: &[PathBuf],
         versions: &VersionDirs<'_>,
-        is_package: impl Fn(&Path) -> bool,
         began: Option<Nanos>,
         calls: &mut Calls,
     ) -> PackageDirs {
@@ -135,7 +133,7 @@ impl PackageDirs {
         };
         let mut index: HashMap<OsString, usize> = HashMap::new();
         for dll in dlls {
-            let Some(version) = versions.containing(dll).filter(|v| is_package(v)) else {
+            let Some((version, Some(Layout::Package))) = versions.placing(dll) else {
                 continue;
             };
             let Some((directory, below)) = split(dll, &version) else {
@@ -414,7 +412,6 @@ mod tests {
         PackageDirs::look(
             &[at.join("F.dll")],
             &roots.versions(std::iter::empty()),
-            |version| roots.is_package(version),
             began,
             &mut Calls::default(),
         )
@@ -536,7 +533,6 @@ mod tests {
         let dirs = PackageDirs::look(
             &paths,
             &roots.versions(std::iter::empty()),
-            |version| roots.is_package(version),
             Some(now()),
             &mut Calls::default(),
         );
@@ -616,7 +612,6 @@ mod tests {
         let dirs = PackageDirs::look(
             &dlls,
             &roots.versions(std::iter::empty()),
-            |version| roots.is_package(version),
             Some(now()),
             &mut Calls::default(),
         );

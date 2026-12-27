@@ -1490,7 +1490,20 @@ dozen, and the counts report it.
   not confirmed: `<dotnet>/sdk/<v>/`, `<dotnet>/packs/<pack>/<v>/`,
   `<dotnet>/sdk-manifests/<band>/<manifest>/<v>/`, and `<id>/<v>/` under the
   NuGet folder, for every dotnet root SDK discovery consulted or the SDK
-  resolved from, and the folder discovery names. A version directory reached
+  resolved from, and the folder discovery names. Which one a read lies in is one
+  function of its path as it is spelt (`VersionDirs::placing`). The innermost
+  package folder the path is under decides, whatever order the folders are in and
+  whatever dotnet version that folder is in: the read lies in that folder's
+  `<id>/<v>/`, or in no version (#1771). So it does under a dotnet root that lies
+  strictly inside the folder, into which an SDK can be installed later. Which
+  folder a path is under is said with case folded where the platform folds it, and
+  a version is matched as spelt. A path with a `..`, which the kernel takes from
+  what the name before it leads to, lies in no version, and nothing does where a
+  root or a folder is relative. An import is read by its canonical path, which a
+  link can lead inside an SDK: so a path that a canonicalisation in the read set
+  gave for one under a package folder lies in no version either, unless a folder
+  decides it. All this rests on the package folders the evaluation or the env
+  knows. A version directory reached
   through a symlink (Nix's combined installs are symlink farms) is matched in
   its canonical spelling too, taken from a canonicalisation of the version
   directory itself in the read set, which is confirmed. (A canonicalisation
@@ -5234,26 +5247,19 @@ Two kinds of DLL are served so, both asked for at one place
   (`read_checks::Epoch::FIRST`). So it stands for no other env's check of the same
   read after an event, and once there has been an event its own next
   confirmation reads the DLL's bytes. A
-  package DLL that no handle opens (its path has a `..`, its version was not
+  package DLL that no handle opens (it lies in no version, its version was not
   seen committed, the build is in no generation) is read by its path and touches
   no cache.
 - *A reference pack's*, found by its path and stamped by a `stat`; a hit opens
   nothing. An env build asks the workspace which these are
-  (`Workspace::installed_dlls`), which judges each by its own path: the version
-  directory the partition of the build's reads places it in must be a
-  `packs/<pack>/<version>` of a dotnet root, and it must lie under no package
-  folder, matched with the platform's case folded. Where any dotnet root or
-  package folder is given as a relative path, no DLL is eligible: which DLLs
-  such a folder holds cannot be said from the paths. The checks of what the
-  build read (`Workspace::contents_checks`) assert that every settled read of
-  such a DLL is exempt, which needs no verdict: eligibility reads the version
-  the partition itself chose, even where dotnet roots overlap, and that version
-  lies under no package folder since the DLL does not, so it is trusted wherever
-  a read shows it.
+  (`Workspace::installed_dlls`), which judges each by its own path: it must lie in
+  a `packs/<pack>/<version>` of a dotnet root, by the function that places every
+  read (`VersionDirs::placing`), so under no package folder. The checks of what
+  the build read (`Workspace::contents_checks`) assert that every settled read of
+  such a DLL is exempt: the partition places it alike, and asks for no verdict in
+  a pack, so it is trusted wherever a read shows its version.
 
-A project reference's output is read on every build. Which version directory the
-partition places any other read in is its own question: a package folder nested
-in the dotnet root's layouts is taken for SDK contents there, as on main (#1771).
+A project reference's output is read on every build.
 
 **A doubted DLL is read, whatever entry it has.** A watch event is what covers a
 change a DLL's stamp does not show, and an entry stands on that stamp, so the env
@@ -5402,9 +5408,16 @@ Oracle:
   asks only that the cache and the partition agree: every cached DLL's read is
   exempt with no verdict asked, inside a pack version the partition chose.
   With any of the evaluation's and the env's roots and folders relative,
-  crossed with where the folder lies, nothing is cached; that is graded
-  through `EnvRoots::new`, which leaves a relative package folder out of the
-  roots the partition trusts.
+  crossed with where the folder lies, nothing is cached.
+- `workspace::place_tests`: `VersionDirs::placing` equals a reference written
+  from the rule over names, crossed over where package folders and dotnet roots
+  lie in each other, the order they are given in, what a path under a folder was
+  resolved to, and every hostile spelling written at each directory of the path.
+  And an evaluation that read a package half extracted is not served once it is
+  whole, over where the package's files are (beside the dotnet root, in an SDK, in
+  a pack's version), whether the folder or each version is a link to there, and
+  which file changed: the `.props` the project imports, or one it goes on to
+  import, ask for or list, or another package's.
 - `env_read_set_soundness::only_installed_dlls_touch_the_assembly_cache`:
   through the workspace's wiring, over a fixture resolving a pack's, a
   committed package's and a sibling's DLL, in a generation and out of one:
@@ -5434,8 +5447,8 @@ Oracle:
   points, and on macOS by length at one. Each is run with no assembly cache, with
   one filled from the packages as they stand and with one filled from the others,
   every DLL of one size and modification time, and what is served in each
-  generation, the build's own included, is the same in all three; and what the build records of each DLL is the read of what stood at
-  its path.
+  generation, the build's own included, is the same in all three; and what the
+  build records of each DLL is the read of what stood at its path.
   All that each later generation serves is held to a fresh server's: the DLLs of
   the env, in order, by path and assembly; those that could not be read, in order
   (not the error's text); whether it is marked incomplete, and its shortfall; and
@@ -5445,9 +5458,10 @@ Oracle:
   op. Which kinds and ops have such cells is a table (`MAY_BE_WRONG`): a wrong
   answer of any other kind and op fails, and so does a pair put right until it is
   taken out. Each known defect has a test of its own that names cells served
-  wrongly and controls served rightly: #1771 a package folder inside an SDK, #1798
-  one spelt with a `..` after a link, #1800 a framework package swapped, and #1951
-  a longer way to a package or to the dotnet root.
+  wrongly and controls served rightly: #1800 a framework package swapped, and #1951
+  a longer way to a package or to the dotnet root. Where a package folder is does
+  not matter: inside an SDK, a pack's version or another folder's package, spelt so
+  or through a link.
   The env a build returns is held to less: each DLL is the one that stood at
   its path when it was read. Every swap of ordinary packages is served rightly,
   one between a directory's opening and what is read of it included. A swap while
