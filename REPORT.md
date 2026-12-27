@@ -1,7 +1,74 @@
 # Report for 2081c: nothing is published from inside a form FCS may not check
 
-Commit: `f01ff20a67343a656b3258422c6c20090ba7f37a` on `claude/undecided-forms-2081c`, one commit on `main` at `f73b2e6e`.
-Fixes #2081. **It stands on `main` alone and goes first.** 2081b goes on top, then 2084a.
+Commit: `1c0d02b57e00a2a752eb107b3f095d3410ea9747` on `claude/undecided-forms-2081c`, one commit on `main` at `9f8a24ae`.
+It is `b9c96fbb` with round 1's four findings fixed. Fixes part of #2081. **It stands on
+`main` alone and goes first.** 2081b goes on top, then 2084a.
+
+## Round 1's four findings
+
+**1. Right answers lost where the expected type is known: true, and wider than loops.** The
+corpus loss falls from 98 to 80 with each file alone, and from 47 to 30 by directory.
+
+One detail differs from the finding. F# does not check a loop's body against `unit`. `TcStmt`
+checks it against a type it has just made, and only warns if that isn't `unit`. So
+`while b do (1, "s".Length)` has its tuple checked. There is now an `Expected::Fresh` for a
+type F# has just made: anything fits it, whatever inference has missed before.
+
+| Child | What F# checks it against | Before | Now |
+|---|---|---|---|
+| A loop's body | a new type | unknown | new |
+| The left of `;` | a new type | unknown once the prefix ended | new |
+| The branch of an `if` with no `else` | `unit` | unknown once the prefix ended | `unit` |
+| The right of `let (p: T) = ...`, or of any pattern with an annotation | the pattern's type | unknown | the pattern's type |
+| A `match` clause after one that isn't typed | the `match`'s expected type, if it has one | unknown | that type |
+| A lambda's body behind a tuple or a case | the rest of the expected function type | unknown | that |
+| The elements of a tuple, and a lambda's body, met with a new type | new types | unknown once the prefix ended | new |
+| The elements of a tuple met with a type that isn't a tuple | new types | unknown once the prefix ended | new |
+| An argument of a call with several overloads | a new type | unknown once the prefix ended | new |
+
+These stay unknown:
+
+| Child | Why |
+|---|---|
+| An operand of `+`, `<` and the like | F# shares its type with the other operand and the result, under a constraint |
+| A conversion's operand | a new type, but under a constraint |
+| An argument of a call that isn't decided | F# may not come to it (#2139) |
+| An argument of a method whose parameter's type inference can't read | F# knows it, inference doesn't |
+| An argument met with a function's type variable, once the prefix ended | the result is related first, and may have fixed it |
+| A clause after an untyped one, where nothing is expected of the `match` | the untyped one fixed it |
+| Whatever is inside something met with an unknown type | |
+
+And these are not walked at all, here or on `main`: a condition or a guard that is more than a
+name or a literal, and all of a `for`, a `try ... with` and a `try ... finally`.
+
+The grid has 15 new places and one new form for these, and every one agrees.
+
+**2. The must-publish check: fixed.** It asks for the member and the receiver at each access
+that was put in, by its place.
+
+**3. Overloads: fixed.** A member is compared by its documentation comment ID, such as
+`M:System.String.PadLeft(System.Int32)`. I took F#'s from the `uses` dump, not from
+`overloads`. It has the ID at every use, also where F# rejects the call. The two agree on all
+200 valid calls I tried, 50 methods in 4 places each. `overloads` fails outright on a file
+with some rejected calls.
+
+It found one kind of wrong overload, **on `main` too, and not fixed here**:
+
+| Program, all rejected | F#'s use | Ours |
+|---|---|---|
+| `if b then 1 else "s".PadLeft(3, 'c')` | `PadLeft(int)` | `PadLeft(int, char)` |
+| `if b then 1 else "s".Substring(1, 2)` | `Substring(int)` | `Substring(int, int)` |
+| `let f (b: bool) : int = "s".PadLeft(3, 'c')` | `PadLeft(int)` | `PadLeft(int, char)` |
+| `1 + "s".PadLeft(3, 'c')` | `PadLeft(int)` | `PadLeft(int, char)` |
+
+F# relates the call's result first. That fails, so it never chooses an overload, and its use
+names the first there is. Ours is the only one that takes two arguments. The grid of
+enclosures leaves out that one pair of settings, by name. None of the 74 sets below holds such
+a call, here or on `main`.
+
+**4. The quadratic scan: fixed.** The list is a set. `infer_class_lookups` has a source for a
+wide lambda, 7.3 times the lookups for 8 times the width. That test counts lookups in the
+unification table, so it would not see a scan of a list. The set is what rules that out.
 
 ## Can it stand alone
 
@@ -43,13 +110,13 @@ someone decides it.
 
 | Form | Fits when | What else FCS asks first |
 |---|---|---|
-| Any but a lambda | nothing is expected | nothing |
+| Any but a lambda | nothing is expected, or a type F# has just made | nothing |
 | Tuple | a free variable | `equality` and `comparison` pass to the elements. A marked variable is unknown |
 | | a known tuple of any length | nothing. The elements are checked either way |
 | `if` without `else`, `while` | a free variable with no constraint, or `unit` | nothing |
 | Case | a free variable with no constraint, or its own union at any arguments | field count and names, left to 2084a |
 | Exception | a free variable with no constraint | the same. Its type is not modelled, so no known type fits |
-| Lambda | nothing expected, or a free variable with no constraint that no earlier parameter fixed | its patterns, always |
+| Lambda | nothing expected, a type F# has just made, or a free variable with no constraint that no earlier parameter fixed | its patterns, always |
 | | a function type whose domains fit its patterns, and whose rest fits the rest | the same |
 | A lambda's pattern | a name or `_`; `()` for `unit`; an annotation that is exactly the domain; a tuple, by element; a free variable not fixed before | |
 
@@ -61,34 +128,36 @@ one is not typed. The exception is a declared variable, as above.
 
 **Nothing goes to wrong, from right or from nothing, in any set, in rejected programs too.**
 
-| | 35 sets with nested cases | 39 others: the sets without them, and the grid of 2084a |
+| | 35 sets with nested cases | 39 others |
 |---|---|---|
-| Answers on `main` | 413,228 | 1,021,661 |
+| Answers on `main` | 413,228 | 1,021,813 |
 | Right, now wrong | 0 | 0 |
 | Nothing, now wrong | 0 | 0 |
-| Wrong, now nothing | 2142 binders, 1647 types, 9748 members, 11001 receivers | 3515 binders, 2964 types, 11515 members, 14114 receivers |
-| Right, now nothing | 7640 binders, 4921 types, 7078 members, 7671 receivers | 13813 binders, 13235 types, 11740 members, 12993 receivers |
+| Wrong, now nothing | 2142 binders, 1647 types, 9718 members, 10970 receivers | 3515 binders, 2964 types, 11482 members, 14075 receivers |
+| Right, now nothing | 7640 binders, 4921 types, 6885 members, 7404 receivers | 13843 binders, 13250 types, 11031 members, 12002 receivers |
+| Nothing, now right | 4 | 2 |
 
-In the nested sets FCS accepts 2655 of the functions that lose an answer. The sets were made
-to hold these forms, so they lose far more than real code does.
+The others are the sets without nested cases, and the grid of 2084a. Overloads are told apart
+on both sides. In the nested sets FCS accepts 2524 of the functions that lose an answer. The
+sets were made to hold these forms, so they lose far more than real code does.
 
 ## What the corpus loses
 
 | | `main` | now |
 |---|---|---|
-| Each file alone | 25426 | 25328 |
-| By directory | 20283 | 20236 |
+| Each file alone | 25426 | 25346 |
+| By directory | 20283 | 20253 |
 
 Each is a member or a receiver. No type and no binder is lost, and nothing is gained.
 
-**F# has 96 of the 98, and all 47.** I asked FCS for the uses in each file, alone. The two it
+**F# has 78 of the 80, and all 30.** I asked FCS for the uses in each file, alone. The two it
 lacks are `MethodCalls.fs:2183`: without the rest of the project it doesn't know the type the
 lambda is passed to, and never checks the lambda. So those two were wrong.
 
 "Inside a" is the form that has to be let through to win the answer back. "Other" is none of
 the three on its own.
 
-| Where | What | Kinds | F# has it | Inside a |
+| Where | What | Answers | F# has it | Inside a |
 |---|---|---|---|---|
 | `buildtools/fsyacc/fsyaccdriver.fs:180` | `input`, `output` | 2 alone, 2 by directory | yes | tuple |
 | `src/Compiler/AbstractIL/il.fs:3554` | `TypeRef` | 1 alone, 1 by directory | yes | tuple |
@@ -96,7 +165,6 @@ the three on its own.
 | `src/Compiler/AbstractIL/il.fs:4608` | `Name`, `FieldType` | 2 alone, 2 by directory | yes | tuple |
 | `src/Compiler/AbstractIL/il.fs:4614` | `Name`, `FieldType` | 2 alone, 2 by directory | yes | tuple |
 | `src/Compiler/AbstractIL/il.fs:4829` | `typ_Object` | 1 alone, 1 by directory | yes | tuple |
-| `src/Compiler/AbstractIL/il.fs:6223` | `Name` | 1 alone, 1 by directory | yes | other |
 | `src/Compiler/AbstractIL/ilreflect.fs:1734` | `IsInterface` | 2 alone, 0 by directory | yes | other |
 | `src/Compiler/AbstractIL/ilreflect.fs:1620` | `DefineLabelAndLog` | 1 alone, 0 by directory | yes | other |
 | `src/Compiler/AbstractIL/ilwrite.fs:3352` | `Length` | 1 alone, 0 by directory | yes | other |
@@ -128,37 +196,28 @@ the three on its own.
 | `src/Compiler/Service/ServiceXmlDocParser.fs:241` | `TrimEnd` | 1 alone, 0 by directory | yes | tuple |
 | `src/Compiler/SyntaxTree/UnicodeLexing.fs:45` | `Read` | 2 alone, 2 by directory | yes | other |
 | `src/Compiler/TypedTree/GeneratedNames.fs:71` | `Substring` | 2 alone, 2 by directory | yes | tuple |
-| `src/FSharp.Core/array.fs:1034` | `Length` | 1 alone, 0 by directory | yes | other |
 | `src/FSharp.Core/printf.fs:1451` | `WriteLine` | 2 alone, 0 by directory | yes | lambda |
 | `tests/FSharp.Compiler.ComponentTests/CompilerService/EncMethodDebugInformationTests.fs:679` | `Clear` | 1 alone, 1 by directory | yes | lambda |
 | `tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns07.fs:23` | `Length` | 2 alone, 2 by directory | yes | other |
-| `tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/CodeGenHelper.fs:150` | `Name` | 2 alone, 2 by directory | yes | other |
 | `tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/RuntimeAsyncReraiseOwnership.fs:161` | `FromSeconds` | 1 alone, 1 by directory | yes | lambda |
-| `tests/FSharp.Compiler.Service.Tests/DeltaMetadata/FSharpDeltaMetadataWriterTests.fs:127` | `ReadByte` | 2 alone, 2 by directory | yes | other |
-| `tests/FSharp.Compiler.Service.Tests/DeltaMetadata/MetadataDeltaTestHelpers.fs:1830` | `ReadByte` | 2 alone, 2 by directory | yes | other |
-| `tests/FSharp.Compiler.Service.Tests/DeltaMetadata/MetadataDeltaTestHelpers.fs:1836` | `ReadByte` | 2 alone, 2 by directory | yes | other |
-| `tests/FSharp.Compiler.Service.Tests/EditorServiceAsserts.fs:491` | `Length` | 1 alone, 1 by directory | yes | other |
 | `tests/FSharp.Test.Utilities/CompilerAssert.fs:533` | `Replace` | 1 alone, 1 by directory | yes | other |
 | `tests/FSharp.Test.Utilities/CompilerAssert.fs:534` | `Replace` | 1 alone, 1 by directory | yes | other |
 | `tests/FSharp.Test.Utilities/ProjectGeneration.fs:169` | `Version` | 1 alone, 0 by directory | yes | other |
 | `tests/fsharp/regression/4715/date.fs:12` | `Date` | 2 alone, 2 by directory | yes | case |
 | `tests/fsharp/tests.fs:2104` | `FileMajorPart`, `FileMinorPart`, `FileBuildPart`, `FilePrivatePart` | 8 alone, 0 by directory | yes | tuple |
 | `tests/fsharp/tests.fs:2108` | `ProductMajorPart`, `ProductMinorPart`, `ProductBuildPart`, `ProductPrivatePart` | 8 alone, 0 by directory | yes | tuple |
-| `vsintegration/tests/FSharp.Editor.Tests/Helpers/ProjectOptionsBuilder.fs:73` | `Delete` | 1 alone, 1 by directory | yes | other |
 | `vsintegration/tests/FSharp.Editor.Tests/Helpers/RoslynHelpers.fs:38` | `Exists` | 1 alone, 1 by directory | yes | lambda |
 | `vsintegration/tests/FSharp.Editor.Tests/Helpers/RoslynHelpers.fs:43` | `LoadFrom` | 1 alone, 1 by directory | yes | lambda |
-| `vsintegration/tests/FSharp.Editor.Tests/QuickInfoTests.fs:24` | `Substring` | 2 alone, 2 by directory | yes | other |
-| `vsintegration/tests/FSharp.Editor.Tests/QuickInfoTests.fs:25` | `Substring`, `Length` | 4 alone, 4 by directory | yes | other |
 | `vsintegration/tests/Salsa/VsMocks.fs:888` | `GetIUnknownForObject` | 1 alone, 1 by directory | yes | tuple |
 | `vsintegration/tests/Salsa/VsMocks.fs:893` | `GetIUnknownForObject` | 1 alone, 1 by directory | yes | tuple |
 
 ### The one shape worth winning back
 
-**A tuple written as a function's argument, or left of `|>`: 45 of the 98.** Lambdas are worth
+**A tuple written as a function's argument, or left of `|>`: 45 of the 80.** Lambdas are worth
 16 and cases 4. FCS lets an argument convert, so it checks a tuple's elements there whatever
 type is expected.
 
-I tried the rule outside this change, against the whole grids.
+I tried the rule outside this change, against the whole grids as they were in round 1.
 
 | Rule | Wins back | Grid failures |
 |---|---|---|
@@ -177,17 +236,18 @@ anywhere inside a conversion's operand, which I didn't try. It is not in this ch
 
 | Grid | Whole | In the ordinary suite |
 |---|---|---|
-| Forms by place | 8616 | 2872 |
+| Forms by place | 11760 | 3920 |
 | Lambdas by parameters | 3960 | 1044 |
 | Patterns that guard | 840 | 420 |
-| What encloses a form | 4452 | 371 |
+| What encloses a form | 4428 | 371 |
 
 The ordinary suite runs a part in which any two settings that meet still do (`covering`, in
 `oracle-harness`), and the `infer-corpus-diff` sweep the whole. Both use the same
 expectations. In two of the grids some settings are kept together as one, because a mutation
-there needs three to meet. These tests and `infer_class_lookups` took 42 s, with another job
-running on the same four cores. I have not timed them on a quiet machine, against the 30 s
-you asked for.
+there needs three to meet. These tests take
+longer than the 30 s you asked for, at least beside other work: the two groups took 153 s with
+the whole grids included and three other jobs running. I have not timed the ordinary part on a
+quiet machine.
 
 `infer_class_lookups` counts how often the unification table is asked, for a source and one
 eight times longer. The expected type is looked at only at its outermost, so many forms that
@@ -199,35 +259,35 @@ On the tests of the ordinary suite. The numbers are failures in each test that c
 
 | Mutation | Result |
 |---|---|
-| Every form taken as checked (`main`) | caught by 2 tests, 10 and 1196 |
-| Receivers recorded while muted | caught by 2 tests, 1 and 629 |
-| Member resolutions recorded while muted | caught by 2 tests, 1 and 629 |
+| Every form taken as checked (`main`) | caught by 2 tests, 10 and 2328 |
+| Receivers recorded while muted | caught by 2 tests, 1 and 1242 |
+| Member resolutions recorded while muted | caught by 2 tests, 1 and 1242 |
 | Local binders recorded while muted | caught by 1 test, 1 |
 | Nodes recorded while muted | caught by 1 test, 5 |
 | The prefix not ended | caught by 1 test, 10 |
-| Lambdas not named | caught by 2 tests, 5 and 556 |
-| Tuples not named | caught by 2 tests, 4 and 44 |
-| An `if` without `else` not named | caught by 1 test, 34 |
-| `while` not named | caught by 1 test, 52 |
-| Cases not named | caught by 2 tests, 3 and 328 |
-| Exceptions not named | caught by 1 test, 64 |
-| An exception fits a known type | caught by 1 test, 22 |
+| Lambdas not named | caught by 2 tests, 5 and 1148 |
+| Tuples not named | caught by 2 tests, 4 and 152 |
+| An `if` without `else` not named | caught by 1 test, 84 |
+| `while` not named | caught by 1 test, 116 |
+| Cases not named | caught by 2 tests, 3 and 634 |
+| Exceptions not named | caught by 1 test, 154 |
+| An exception fits a known type | caught by 1 test, 88 |
 | A constraint on a variable not asked, of a case, an exception or `unit` | caught by 1 test, 12 |
-| A constraint on a variable not asked, of a lambda | caught by 1 test, 10 |
+| A constraint on a variable not asked, of a lambda | caught by 1 test, 144 |
 | A lambda's result fixed by a parameter still free | caught by 1 test, 12 |
 | A constraint on a parameter's domain not asked | caught by 1 test, 12 |
 | A shared variable fixed twice | caught by 1 test, 6 |
-| A marked class free | caught by 1 test, 4 |
-| A variable free after the prefix ends | caught by 1 test, 30 |
-| A variable free though FCS may know it | caught by 2 tests, 10 and 6 |
-| A tuple fits any known type | caught by 1 test, 18 |
-| A case fits any union | caught by 1 test, 6 |
-| A case fits only a free type | caught by 1 test, 3 |
-| A failed case against another type walked | caught by 2 tests, 10 and 1196 |
-| A lambda's parameters not compared with its domain | caught by 1 test, 184 |
-| An annotation fits any type | caught by 1 test, 86 |
-| A structured pattern not compared after the prefix ends | caught by 1 test, 52 |
-| A conversion's operand not marked | caught by 1 test, 4 |
+| A marked class free | caught by 1 test, 78 |
+| A variable free after the prefix ends | caught by 1 test, 14 |
+| A variable free though FCS may know it | caught by 2 tests, 10 |
+| A tuple fits any known type | caught by 1 test, 72 |
+| A case fits any union | caught by 1 test, 18 |
+| A case fits only a free type | caught by 1 test, 9 |
+| A failed case against another type walked | caught by 2 tests, 10 and 2328 |
+| A lambda's parameters not compared with its domain | caught by 1 test, 416 |
+| An annotation fits any type | caught by 1 test, 154 |
+| A structured pattern not compared after the prefix ends | caught by 1 test, 54 |
+| A conversion's operand not marked | caught by 1 test, 60 |
 | A lambda's patterns not asked | caught by 1 test, 114 |
 | A `let`'s patterns not asked | caught by 1 test, 128 |
 | A function's patterns not asked | caught by 1 test, 102 |
@@ -237,42 +297,58 @@ On the tests of the ordinary suite. The numbers are failures in each test that c
 | List elements may differ | caught by 1 test, 56 |
 | Both sides of `::` may differ | caught by 1 test, 20 |
 | Both sides of `as` may differ | caught by 1 test, 40 |
-| No pattern passed | caught by 1 test, 2 |
+| No pattern passed | caught by 1 test, 16 |
 | The whole expected type resolved for every expression (review 3) | caught by 1 test |
 | The whole expected type resolved for a form (review 3) | caught by 1 test |
+| A loop's body unknown | caught by 1 test, 90 |
+| A statement's type not known to be new | caught by 1 test, 158 |
+| The branch of an `if` with no `else` unknown | caught by 1 test, 6 |
+| An annotated pattern's type unknown | caught by 1 test, 16 |
+| A clause after an untyped one unknown | caught by 1 test, 2 |
+| The body behind a tuple parameter unknown | caught by 1 test, 2 |
+| A new type split into unknown elements | caught by 1 test, 18 |
+| A new type split into an unknown result | caught by 1 test, 9 |
+| The elements of a tuple related at its end not known to be new | **not caught** |
+| An overloaded call's argument not known to be new | caught by 1 test, 11 |
+| An `else` met as if nothing had fixed its type | caught by 2 tests, 6 and 290 |
+| A later clause met as if nothing had fixed its type | caught by 1 test, 40 |
 
-The first one about "a case, an exception or `unit`" survived at first. The place grid now keeps
-the form together with whether the prefix is whole, and catches it.
+The one that is not caught cannot be: nothing inside a tuple met with a type that isn't a
+tuple is recorded, so what its elements are checked against doesn't show.
+
+Four more survived at first: a clause after an untyped one, a new type split into an unknown
+result, an overloaded call's argument, and a later clause met as if nothing had fixed its
+type. They were gaps in the grid's new places, and the grid now has the cells.
 
 ## Manifests
 
-118 lines of `infer_corpus_dump.txt` move, and one of `infer_check_order_pins.txt`. No line
+112 lines of `infer_corpus_dump.txt` move, and one of `infer_check_order_pins.txt`. No line
 gains an answer. They are the losses above, and reasons for ending early.
 
 ## Commands
 
-Those marked (1) ran on `0bdb48b7`, which differs from the pushed commit in the settings of one
-grid of `infer_inside_diff.rs` and nothing else. The others are on the pushed commit.
+Those marked (1) ran on `05154eaf`, which differs from the pushed commit in a few cells of
+`infer_inside_diff.rs` and nothing else. The others are on the pushed commit.
 
 | Command | Result |
 |---|---|
 | `cargo fmt --check` | clean |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | clean |
-| `cargo test -p borzoi-sema --test all -- infer_inside infer_class_lookups all_case_groups` | 6 passed |
 | `cargo clippy -p borzoi-sema --lib -- -D warnings` | clean (1) |
 | `cargo doc` with `-D warnings`: `borzoi-sema` with all features and with none, and `borzoi-oracle-harness` | clean (1) |
+| `cargo test -p borzoi-sema --test all -- infer_inside --include-ignored`, the whole grids among them | 4 passed |
 | `cargo test -p borzoi-sema --lib` | 370 passed (1) |
 | `cargo test -p borzoi-oracle-harness` | passed (1) |
 | `cargo test -p borzoi-sema --test all -- infer_ named_argument resolve_named all_case_groups` | 441 passed (1) |
-| `corpus-sweeps.sh sema`, all 8 steps, the whole grids among them | passed (1) |
-| `cargo test -p borzoi` | 1192 unit and 784 integration tests passed, and the 4 in its other targets (1) |
-| `corpus-sweeps.sh lsp` | all 5 steps passed (1) |
+| `corpus-sweeps.sh sema`, all 8 steps | passed (1) |
+| `cargo test -p borzoi` | 1201 unit and 787 integration tests passed, and the 4 in its other targets |
+| `corpus-sweeps.sh lsp` | all 5 steps passed |
 
 ## Not checked
 
 - The groups of `--test all` not named above.
-- The newest `main`. Eight commits landed during these checks, one of them in the resolver
-  (`3f2be33e`). This merges with them without a conflict.
+- The newest `main`. Seven commits landed during these checks, none of them in sema's own
+  code. This merges with them without a conflict.
 - `project-corpus-gate.sh`. I ran no `codex` review, as the brief asks.
 
 ## Still wrong, on `main` too
@@ -280,5 +356,6 @@ grid of `infer_inside_diff.rs` and nothing else. The others are on the pushed co
 - What waits for 2081b and 2084a, above.
 - `let f p : obj = A (mono p)`, valid, gets `'a -> obj` for `bool -> obj`. 2084a closes this.
 - `q.Foo("s".Length)` with `q` of unknown type (#2139).
+- The overload of a call whose result F# rejects, above.
 - Code FCS checks and keeps no node of: the body of `fun (()) -> e`, and code around a `match`
-  whose pattern FCS doesn't get past. As far as I know this isn't filed.
+  whose pattern FCS doesn't get past. Small programs for this are in 2081b's report.
