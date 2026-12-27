@@ -590,6 +590,8 @@ struct RawUse {
     // constructor" — both decline the structural composition.
     #[serde(rename = "IsConstructor", default)]
     is_constructor: Option<bool>,
+    #[serde(rename = "IsCompilerGenerated", default)]
+    is_compiler_generated: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -696,6 +698,9 @@ pub struct NormalisedProjectUse {
     pub start: usize,
     pub end: usize,
     pub is_from_definition: bool,
+    /// Whether FCS made the symbol rather than the author writing it (a
+    /// record's generated `Equals`, which shares its type's range).
+    pub is_compiler_generated: bool,
     pub decl: Option<DeclSite>,
     pub assembly: Option<String>,
     pub full_name: Option<String>,
@@ -869,6 +874,7 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
                         start: idx.offset(u.range.start.line, u.range.start.col),
                         end: idx.offset(u.range.end.line, u.range.end.col),
                         is_from_definition: u.is_from_definition,
+                        is_compiler_generated: u.is_compiler_generated.unwrap_or(false),
                         decl,
                         assembly: u.assembly,
                         full_name,

@@ -16,8 +16,11 @@
 //! application's head is one bare identifier the resolver records as a
 //! function or a value (`ProjectLabels::proves`): FCS applies such a head
 //! as a function, so the argument is an equality and `name` a use. For
-//! [`Resolution::Local`] only the cursor's file can contain references —
-//! locals are file-scoped by definition — so the iteration short-circuits.
+//! [`Resolution::Local`] the list is collected from the cursor's file alone.
+//! A local can still be used from another file (a method's parameter set by a
+//! named argument, a headerless script's type named through its implicit
+//! module), where no record names it, so an empty list is checked against
+//! every file (`written_only_at_declaration`).
 //!
 //! `include_declaration` excludes the binder's own self-range when `false`,
 //! per LSP spec. The definition's range is `def.range` from
@@ -32,7 +35,13 @@
 //! cursor. The server answers every reason with the error `RequestFailed`
 //! ([`UsesUnknown::refusal`]), never with `null` or an empty list, which would
 //! read as "no uses": so a list asked for with the declaration is never empty,
-//! as it holds the target's own range.
+//! as it holds the target's own range. An empty list (asked without the
+//! declaration) is given only for a value, a parameter or a pattern's local
+//! in a file the project's folds serve, and only where its name is written
+//! nowhere in the project but at its declaration
+//! (`written_only_at_declaration`); a file analysed alone never gives one
+//! ([`UsesUnknown::OneFileSearched`]). Not claimed:
+//! uses in other projects (#175), and code in an inactive `#if` branch.
 
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
@@ -42,8 +51,9 @@ use std::sync::Arc;
 
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
-use borzoi_sema::{DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject};
+use borzoi_sema::{Def, DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject};
 use lsp_types::{Location, ReferenceParams, Uri};
+use std::path::PathBuf;
 
 use crate::handlers::definition_availability::{Analysis, DefinitionUnavailable, classify};
 use crate::handlers::hover::single_file_unavailable_reason_in;
@@ -54,7 +64,7 @@ use crate::handlers::{
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::position::LineIndex;
-use crate::position::position_to_offset;
+use crate::position::{offset_to_position, position_to_offset};
 use crate::semantic::{PrefixInference, ProjectParses, ReferenceShortfall};
 use crate::server::State;
 use crate::vfs::Vfs;
@@ -83,6 +93,19 @@ pub enum UsesUnknown {
     /// of the value it names. The filter is a coarser test than the
     /// resolver's, so hover and definition may know the name.
     PossibleLabel,
+    /// No use was found, but the file was analysed alone, not as part of a
+    /// project the folds serve, so a use in another file is not ruled out.
+    OneFileSearched,
+    /// No use was found, but the target's name is written somewhere other
+    /// than its declaration, which the search does not look into: the first
+    /// such place, by its file and the line (from 1) the name is on.
+    NameWrittenElsewhere { file: PathBuf, line: usize },
+    /// No use was found, but the target is not a value, a parameter or a
+    /// pattern's local, or its declaration is not one identifier written
+    /// without backticks, or is an operator's compiled name (`op_…`) or a
+    /// member a numeric literal calls, so its uses are not looked for by its
+    /// name.
+    UnsearchableName,
 }
 
 /// What the server says where the cursor's name is one the analyzer did not
@@ -121,6 +144,20 @@ impl UsesUnknown {
                                            go-to-definition do, so they may know more here. This \
                                            doesn't mean the name has no uses."
                 .to_string(),
+            UsesUnknown::OneFileSearched => "Find-references found no use, but it searched \
+                                             this file alone, so another file may use this \
+                                             symbol."
+                .to_string(),
+            UsesUnknown::NameWrittenElsewhere { file, line } => format!(
+                "Find-references found no use, but this symbol's name is also written at \
+                 {}:{line}, and it doesn't check what that is, so it can't tell whether the \
+                 symbol has none.",
+                file.display()
+            ),
+            UsesUnknown::UnsearchableName => "Find-references found no use, but it can't \
+                                              search for this symbol's uses by its name, so it \
+                                              can't tell whether it has none."
+                .to_string(),
         }
     }
 }
@@ -148,6 +185,8 @@ pub fn handle_watched(
         resolutions_scanned = tracing::field::Empty,
         label_head_steps = tracing::field::Empty,
         label_export_entries = tracing::field::Empty,
+        spelling_files_searched = tracing::field::Empty,
+        spelling_matches_examined = tracing::field::Empty,
         result_count = tracing::field::Empty,
     );
     let _guard = span.enter();
@@ -162,6 +201,8 @@ pub fn handle_watched(
         span.record("project_files", 0_i64);
         span.record("files_scanned", 0_i64);
         span.record("resolutions_scanned", 0_i64);
+        span.record("spelling_files_searched", 0_i64);
+        span.record("spelling_matches_examined", 0_i64);
         span.record("result_count", 0_i64);
         return Ok(Err(UsesUnknown::NoText));
     };
@@ -185,31 +226,48 @@ pub fn handle_watched(
             project_reason,
         ),
     };
-    let scan = answer.scan.as_ref().ok();
+    let work = answer.work;
     span.record("mode", answer.mode);
     span.record("target_kind", answer.target_kind);
     span.record("project_files", answer.project_files as i64);
-    span.record("files_scanned", scan.map_or(0, |s| s.files_scanned) as i64);
+    span.record("files_scanned", work.files_scanned as i64);
+    span.record("resolutions_scanned", work.resolutions_scanned as i64);
     span.record(
-        "resolutions_scanned",
-        scan.map_or(0, |s| s.resolutions_scanned) as i64,
+        "spelling_files_searched",
+        work.spelling.files_searched as i64,
     );
-    span.record("result_count", scan.map_or(0, |s| s.locations.len()) as i64);
-    span.record("label_head_steps", answer.label_cost.head_steps as i64);
     span.record(
-        "label_export_entries",
-        answer.label_cost.export_entries as i64,
+        "spelling_matches_examined",
+        work.spelling.matches_examined as i64,
     );
-    Ok(answer.scan.map(|scan| scan.locations))
+    span.record("label_head_steps", work.label.head_steps as i64);
+    span.record("label_export_entries", work.label.export_entries as i64);
+    span.record(
+        "result_count",
+        answer.answer.as_ref().map_or(0, Vec::len) as i64,
+    );
+    Ok(answer.answer)
 }
 
 struct ReferencesAnswer {
     mode: &'static str,
     target_kind: &'static str,
     project_files: usize,
-    scan: Result<ReferenceScan, UsesUnknown>,
+    /// What the answer searched, whatever it came to.
+    work: ScanWork,
+    answer: Result<Vec<Location>, UsesUnknown>,
+}
+
+/// What a references answer searched: the files and records the list was
+/// collected from ([`ReferenceScan`]), and the files the check of an empty
+/// list searched and resolved ([`SpellingSweep`]).
+#[derive(Debug, Clone, Copy, Default)]
+struct ScanWork {
+    files_scanned: usize,
+    resolutions_scanned: usize,
+    spelling: SpellingSweep,
     /// What the project's label filter cost; nothing where it did not run.
-    label_cost: LabelCost,
+    label: LabelCost,
 }
 
 /// What [`project_references`] found.
@@ -398,8 +456,8 @@ fn project_references(
             mode: "project",
             target_kind: resolution_kind(target_res),
             project_files,
-            scan: Err(project_reason()),
-            label_cost: LabelCost::default(),
+            work: ScanWork::default(),
+            answer: Err(project_reason()),
         }));
     }
     let mut labels = ProjectLabels::new(&fold);
@@ -408,8 +466,11 @@ fn project_references(
             mode: "project",
             target_kind: resolution_kind(target_res),
             project_files,
-            scan: Err(UsesUnknown::PossibleLabel),
-            label_cost: labels.cost,
+            work: ScanWork {
+                label: labels.cost,
+                ..ScanWork::default()
+            },
+            answer: Err(UsesUnknown::PossibleLabel),
         }));
     }
     let decl_anchor = declaration_anchor(&fold.resolved, target_res, idx);
@@ -422,13 +483,176 @@ fn project_references(
         docs,
         watch,
     )?;
+    // An empty list says "no uses" only where the target's name is written
+    // nowhere but at its declaration.
+    let (verdict, spelling) = if scan.locations.is_empty() {
+        written_only_at_declaration(&fold, target_res, idx, watch)?
+    } else {
+        (Ok(()), SpellingSweep::default())
+    };
     Ok(ProjectAnswer::Answer(ReferencesAnswer {
         mode: "project",
         target_kind: resolution_kind(target_res),
         project_files,
-        scan: Ok(scan),
-        label_cost: labels.cost,
+        work: ScanWork {
+            files_scanned: scan.files_scanned,
+            resolutions_scanned: scan.resolutions_scanned,
+            spelling,
+            label: labels.cost,
+        },
+        answer: verdict.map(|()| scan.locations),
     }))
+}
+
+/// What [`written_only_at_declaration`] did: the files whose text it
+/// searched for the target's name, and the places it found the name at.
+#[derive(Debug, Clone, Copy, Default)]
+struct SpellingSweep {
+    files_searched: usize,
+    /// The places the name was found at ([`written_elsewhere`]): at most two
+    /// a file, the declaration's own and the first other.
+    matches_examined: usize,
+}
+
+/// The members FCS calls for a numeric literal with a suffix (`1N` is
+/// `NumericLiteralN.FromOne ()`), without the literal naming them, and
+/// without reporting the call as a use of what it binds.
+const NUMERIC_LITERAL_MEMBERS: [&str; 5] = [
+    "FromZero",
+    "FromOne",
+    "FromInt32",
+    "FromInt64",
+    "FromString",
+];
+
+/// Whether an empty list of `target_res`'s uses (the target served at a
+/// cursor of item `cursor`) can be given: only where its name is written
+/// nowhere in the project but at its declaration. The rule never asks what
+/// another place that writes the name resolves to. It gives an empty list
+/// only where all of these hold:
+///
+/// - the target is declared in the project ([`target_def`]), as a value, a
+///   parameter or a pattern's local. Every other kind of declaration has
+///   uses written in other ways than its name (a type with its arity or
+///   without `Attribute`, a union case as its tester `IsCase` or
+///   `get_IsCase`, a member by its accessor), so it is unsearchable;
+/// - its declaration is one identifier token, written without backticks,
+///   that is not an operator's compiled name (`op_…`) and not one of the
+///   members a numeric literal calls ([`NUMERIC_LITERAL_MEMBERS`]);
+/// - and in the text of every Compile item, signature files included, the
+///   name's text stands nowhere but at the declaration
+///   ([`written_elsewhere`]): not in a comment, a string or inactive code,
+///   and not inside a longer word either. Every use of these kinds is an
+///   identifier written as the name, backticked or not (the premise
+///   `corpus-diff`'s `name_premise` holds to FCS), and so holds the name's
+///   text: no question of where a word, a comment or a string ends is asked.
+///
+/// Otherwise the answer names the first other place the name's text stands
+/// at, by its file and the line.
+fn written_only_at_declaration(
+    fold: &ProjectFold,
+    target_res: Resolution,
+    cursor: usize,
+    watch: &Watch,
+) -> Result<(Result<(), UsesUnknown>, SpellingSweep), Superseded> {
+    let mut sweep = SpellingSweep::default();
+    let Some((decl_file, def)) = target_def(&fold.resolved, target_res, cursor) else {
+        return Ok((Err(UsesUnknown::UnsearchableName), sweep));
+    };
+    match def.kind {
+        DefKind::Value { .. } | DefKind::Parameter | DefKind::PatternLocal => {}
+        DefKind::Type
+        | DefKind::UnionCase
+        | DefKind::ExceptionCase
+        | DefKind::ActivePattern
+        | DefKind::ActivePatternCase
+        | DefKind::EnumCase
+        | DefKind::Member
+        | DefKind::TypeParam => return Ok((Err(UsesUnknown::UnsearchableName), sweep)),
+    }
+    let Some(declaration) = fold.parses.files()[decl_file]
+        .file
+        .syntax()
+        .token_at_offset(def.range.start())
+        .find(|token| token.kind() == SyntaxKind::IDENT_TOK && token.fcs_range() == def.range)
+    else {
+        return Ok((Err(UsesUnknown::UnsearchableName), sweep));
+    };
+    // Its own text: a declaration in backticks starts with one, which is
+    // not a plain name.
+    let name = declaration.text();
+    if !is_plain_name(name) || NUMERIC_LITERAL_MEMBERS.contains(&name) {
+        return Ok((Err(UsesUnknown::UnsearchableName), sweep));
+    }
+    for file_idx in 0..fold.resolved.len() {
+        watch.check()?;
+        sweep.files_searched += 1;
+        let text = &fold.parses.texts()[file_idx];
+        let written_at = |offset: usize| {
+            Err(UsesUnknown::NameWrittenElsewhere {
+                file: fold.parses.paths()[file_idx].clone(),
+                line: offset_to_position(text, offset).line as usize + 1,
+            })
+        };
+        let own = (file_idx == decl_file).then(|| usize::from(def.range.start()));
+        let (other, examined) = written_elsewhere(text, name, own);
+        sweep.matches_examined += examined;
+        if let Some(at) = other {
+            return Ok((written_at(at), sweep));
+        }
+    }
+    Ok((Ok(()), sweep))
+}
+
+/// The first place `name`'s text stands at in `text` but `own`, the
+/// declaration's, if any, and how many places it found it at: at most two.
+///
+/// `name` is an identifier token's whole text, so every character of it
+/// goes on an identifier, and the character after the declaration's token
+/// does not (the lexer ended the token there). So no place of `name` starts
+/// inside the declaration's and runs past its end, and the search goes on
+/// from that end; a place that starts before the declaration's, overlapping
+/// it or not, is found first.
+fn written_elsewhere(text: &str, name: &str, own: Option<usize>) -> (Option<usize>, usize) {
+    let Some(first) = text.find(name) else {
+        return (None, 0);
+    };
+    if Some(first) != own {
+        return (Some(first), 1);
+    }
+    let after = first + name.len();
+    match text[after..].find(name) {
+        Some(at) => (Some(after + at), 2),
+        None => (None, 1),
+    }
+}
+
+/// The declaration of `target_res`, a target served at a cursor of item
+/// `cursor`, and the item it is in.
+fn target_def(
+    resolved: &ResolvedProject,
+    target_res: Resolution,
+    cursor: usize,
+) -> Option<(usize, &Def)> {
+    match target_res {
+        Resolution::Local(id) => Some((cursor, resolved.file(cursor).def(id))),
+        Resolution::Item(_) | Resolution::EarlierFileType { .. } => resolved.item_def(target_res),
+        Resolution::Entity(_)
+        | Resolution::Member { .. }
+        | Resolution::UnionCase { .. }
+        | Resolution::Deferred(_)
+        | Resolution::Unresolved => None,
+    }
+}
+
+/// Whether `name`, a declaration's own text, is a plain name: it starts
+/// with a letter or `_` (not with a backtick), and is not an operator's
+/// compiled name (`op_…`).
+fn is_plain_name(name: &str) -> bool {
+    name.chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_')
+        && !name.starts_with("op_")
 }
 
 /// The (file_idx, range) of the binder for `target_res`, if any. `Local` is
@@ -456,9 +680,11 @@ fn declaration_anchor(
 
 /// Walk every file in the project, collecting the ranges served as
 /// `target_res` ([`matching_in_file`]). For a [`Resolution::Local`] only the
-/// cursor's file can match (locals never escape their file), so the
-/// iteration is bounded to one file in that case. Each file starts at a
-/// checkpoint of `watch`.
+/// cursor's file has records naming it (no other file's record is a `Local` of
+/// this file), so the iteration is bounded to one file in that case; a use
+/// another file makes without a record (a named argument setting a parameter)
+/// is not listed, and is why an empty list is checked against every file
+/// (`written_only_at_declaration`). Each file starts at a checkpoint of `watch`.
 fn collect_locations(
     labels: &mut ProjectLabels<'_>,
     request_uri: &Uri,
@@ -479,10 +705,8 @@ fn collect_locations(
         // A type is used by its own file and every later one.
         Resolution::EarlierFileType { file, .. } => file as usize..resolved.len(),
         Resolution::Local(_) => {
-            // Only the cursor's file can have references to a local. Find
-            // it via the same path-lookup we used in `project_references`;
-            // we already know which one it is via `decl_anchor`'s file_idx,
-            // so just use that.
+            // Only the cursor's file records a local. We already know which
+            // one it is via `decl_anchor`'s file_idx, so just use that.
             if let Some((idx, _)) = decl_anchor {
                 idx..idx + 1
             } else {
@@ -591,7 +815,8 @@ fn same_path(path: &std::path::Path, request_uri: &Uri) -> bool {
 /// it and [`Resolution::EarlierFileType`] in every later one, so a `Local`
 /// naming a type the file places for later files is keyed the second way.
 /// Every other resolution is its own key; a `Local` stays file-scoped because
-/// nothing outside its file names it.
+/// no record outside its file names it (a named argument setting a parameter
+/// in another file is left unrecorded there).
 fn occurrence_key(file: &ResolvedFile, file_idx: usize, res: Resolution) -> Resolution {
     match res {
         Resolution::Local(def) => match file.placed_type_index(def) {
@@ -675,8 +900,8 @@ fn single_file_references(
         mode: "single_file",
         target_kind,
         project_files: 1,
-        scan: Err(project_reason.clone().unwrap_or(why)),
-        label_cost: LabelCost::default(),
+        work: ScanWork::default(),
+        answer: Err(project_reason.clone().unwrap_or(why)),
     };
     // A parse the defines verdict does not decide declines (#1246).
     let Some(source) = state.parse_buffer(uri, text, FileKind::Impl) else {
@@ -752,12 +977,19 @@ fn single_file_references(
         mode: "single_file",
         target_kind: resolution_kind(target_res),
         project_files: 1,
-        scan: Ok(ReferenceScan {
-            locations: out,
+        work: ScanWork {
             files_scanned,
             resolutions_scanned,
-        }),
-        label_cost: LabelCost::default(),
+            spelling: SpellingSweep::default(),
+            label: LabelCost::default(),
+        },
+        // The file alone says nothing of the others, so no list from it is
+        // known to be empty.
+        answer: if out.is_empty() {
+            Err(UsesUnknown::OneFileSearched)
+        } else {
+            Ok(out)
+        },
     }
 }
 
@@ -850,7 +1082,7 @@ fn ambiguous_argument_label_ranges(
 /// (`label_head_steps`, `label_export_entries`): the steps its walks take
 /// ([`ambiguous_argument_label_ranges`]), and the exported items visited to
 /// build the map of other files' items ([`ProjectLabels::exported`]).
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, Default)]
 struct LabelCost {
     head_steps: usize,
     export_entries: usize,
@@ -1274,9 +1506,12 @@ mod tests {
     /// application, and visits every export once, to build the map of other
     /// files' items, where a call has a label, and none where none does.
     /// Asked from `F0.fs`'s `g`, so the scan reads every file.
-    /// In [`chain`], from `F1.fs`'s `x`: the left of `g (x = true)` is listed
-    /// where `g` is `F0.fs`'s own export, and left out, as before, where it
-    /// is exported through `F0.fsi`, whose def the map does not follow.
+    /// In [`chain`], from `F1.fs`'s `x`, its declaration left out: the left
+    /// of `g (x = true)` is listed where `g` is `F0.fs`'s own export. Where
+    /// it is exported through `F0.fsi`, whose def the map does not follow,
+    /// the label is left out, as before; it is `x`'s only use, so the list
+    /// would be empty, and the name `x`, written in other places (first as
+    /// `F0.fs`'s parameter, on line 2), refuses it.
     #[test]
     fn a_head_exported_through_a_signature_is_not_proved() {
         for signatures in [false, true] {
@@ -1288,16 +1523,26 @@ mod tests {
                 line: 2,
                 character: 4,
             };
-            let locations = handle(&mut state, params).unwrap();
+            let answer = handle(&mut state, params);
             let label = Position {
                 line: 3,
                 character: 11,
             };
-            assert_eq!(
-                locations.iter().any(|l| l.range.start == label),
-                !signatures,
-                "signatures = {signatures}: {locations:#?}"
-            );
+            if signatures {
+                assert!(
+                    matches!(
+                        &answer,
+                        Err(UsesUnknown::NameWrittenElsewhere { line: 2, .. })
+                    ),
+                    "{answer:#?}"
+                );
+            } else {
+                let locations = answer.unwrap();
+                assert!(
+                    locations.iter().any(|l| l.range.start == label),
+                    "{locations:#?}"
+                );
+            }
         }
     }
 
@@ -1453,5 +1698,177 @@ mod tests {
         assert_eq!(lookup.i64_field("requested_files"), Some(2));
         assert_eq!(lookup.i64_field("cached_files"), Some(2));
         assert!(trace.spans_named("resolve_project").is_empty());
+    }
+
+    /// A project of `files` (name, text), on disk and open, and a state
+    /// whose env's root is the host's, as the server names its helper.
+    fn project(files: &[(&str, &str)]) -> (TempDir, State, Vec<Uri>) {
+        let tmp = TempDir::new().unwrap();
+        let items: String = files
+            .iter()
+            .map(|(name, _)| format!("<Compile Include=\"{name}\" />"))
+            .collect();
+        fs::write(
+            tmp.path().join("P.fsproj"),
+            format!("<Project><ItemGroup>{items}</ItemGroup></Project>"),
+        )
+        .unwrap();
+        let mut state = State::default().with_ownership_ceiling(tmp.path());
+        state
+            .workspace
+            .ask_hostfxr_in(crate::sdk_host::HostfxrAsker::new(
+                crate::sdk_host::hosted::helper(),
+            ));
+        let mut uris = Vec::new();
+        for (name, text) in files {
+            let path = tmp.path().join(name);
+            fs::write(&path, text).unwrap();
+            let uri = Uri::from_file_path(path).unwrap();
+            state.docs.insert(uri.clone(), (*text).to_string());
+            uris.push(uri);
+        }
+        (tmp, state, uris)
+    }
+
+    /// The check of an empty list searches every file's text, and walks the
+    /// tokens only of the files whose text holds the target's name: here the
+    /// declaring file, and not the unrelated one, however many names it
+    /// holds.
+    #[test]
+    fn an_empty_list_walks_only_the_files_that_hold_the_name() {
+        let unrelated: String = (0..200).map(|i| format!("let v{i} = {i}\n")).collect();
+        let unrelated = format!("module B\n{unrelated}");
+        let (_tmp, mut state, uris) = project(&[
+            ("A.fs", "module A\nlet f unused = 1\n"),
+            ("B.fs", &unrelated),
+        ]);
+        let mut params = params(uris[0].clone(), false);
+        params.text_document_position.position = Position {
+            line: 1,
+            character: 6,
+        };
+        let (locations, trace) = capture(|| handle(&mut state, params));
+        assert_eq!(locations, Ok(Vec::new()));
+        let request = trace.only_span("find_references");
+        assert_eq!(request.i64_field("spelling_files_searched"), Some(2));
+        // The declaration's own place, and no other.
+        assert_eq!(request.i64_field("spelling_matches_examined"), Some(1));
+    }
+
+    /// The places the search for an unused parameter `x`'s name examines,
+    /// with a later file of `later`.
+    fn matches_examined(later: &str) -> i64 {
+        let (_tmp, mut state, uris) =
+            project(&[("A.fs", "module A\nlet f x = 1\n"), ("B.fs", later)]);
+        let mut params = params(uris[0].clone(), false);
+        params.text_document_position.position = Position {
+            line: 1,
+            character: 6,
+        };
+        let (_, trace) = capture(|| handle(&mut state, params));
+        trace
+            .only_span("find_references")
+            .i64_field("spelling_matches_examined")
+            .expect("the search ran")
+    }
+
+    /// The search examines at most two places a file, however often the
+    /// name's text stands in it: on a run of 32,768 `x`s, alone, in a comment
+    /// and in a string, where a search that walks back over the run at each
+    /// place is quadratic, and on `x` repeated 50, 100 and 400 times in a
+    /// comment, a string and as identifiers, the count is that of the
+    /// declaration's own place and the first other.
+    #[test]
+    fn the_search_examines_two_places_at_most_however_long_the_run() {
+        let run = "x".repeat(32_768);
+        for later in [
+            format!("module B\n{run}\n"),
+            format!("module B\n// {run}\n"),
+            format!("module B\nlet s = \"{run}\"\n"),
+        ] {
+            assert_eq!(matches_examined(&later), 2, "a run of `x`s");
+        }
+        for line in ["// xy\n", "let s = \"xy\"\n", "let xy = 1\n"] {
+            for places in [50, 100, 400] {
+                let later = format!("module B\n{}", line.repeat(places));
+                assert_eq!(matches_examined(&later), 2, "{line:?} {places} times");
+            }
+        }
+    }
+
+    /// [`written_elsewhere`] finds what a search of every start finds: the
+    /// first place the name's text stands at but the declaration's, over
+    /// every text of up to seven characters from `a`, `B`, a space and a
+    /// quote, for names that overlap themselves, with the declaration at
+    /// each place where the name stands as a whole token.
+    #[test]
+    fn the_first_other_place_is_that_of_a_search_of_every_start() {
+        let alphabet = ['a', 'B', ' ', '"'];
+        let goes_on = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+        let mut texts = vec![String::new()];
+        let mut checked = 0;
+        for _ in 0..7 {
+            texts = texts
+                .iter()
+                .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+                .collect();
+            for text in &texts {
+                for name in ["a", "BB", "aa", "aBa", "aaa"] {
+                    let starts: Vec<usize> = (0..text.len())
+                        .filter(|&i| text[i..].starts_with(name))
+                        .collect();
+                    let whole = |&i: &usize| {
+                        !text[..i].chars().next_back().is_some_and(goes_on)
+                            && !text[i + name.len()..].chars().next().is_some_and(goes_on)
+                    };
+                    let owns = starts.iter().copied().filter(whole).map(Some);
+                    for own in std::iter::once(None).chain(owns) {
+                        let expected = starts.iter().copied().find(|&i| Some(i) != own);
+                        assert_eq!(
+                            written_elsewhere(text, name, own).0,
+                            expected,
+                            "{text:?} {name:?} {own:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 50_000, "{checked}");
+    }
+
+    /// A refusal of the empty list keeps the counts of the search that
+    /// preceded it: the files scanned for records, and the spelling check's.
+    #[test]
+    fn telemetry_counts_the_search_behind_a_refused_empty_list() {
+        let (_tmp, mut state, uris) = project(&[
+            ("A.fs", "module A\nlet limit = 2\nlet r = not (limit = 2)\n"),
+            ("B.fs", "module B\nlet x = 1\n"),
+        ]);
+        let mut params = params(uris[0].clone(), false);
+        params.text_document_position.position = Position {
+            line: 1,
+            character: 4,
+        };
+        let (locations, trace) = capture(|| handle(&mut state, params));
+        assert!(
+            matches!(
+                locations,
+                Err(UsesUnknown::NameWrittenElsewhere { line: 3, .. })
+            ),
+            "{locations:?}"
+        );
+        let request = trace.only_span("find_references");
+        assert_eq!(request.field("mode"), Some("project"));
+        // `limit` is the module's, so every file is scanned for its records.
+        assert_eq!(request.i64_field("files_scanned"), Some(2));
+        assert!(
+            request
+                .i64_field("resolutions_scanned")
+                .is_some_and(|n| n > 0)
+        );
+        // The refusal is found in the first file, so the second is not reached.
+        assert_eq!(request.i64_field("spelling_files_searched"), Some(1));
+        assert_eq!(request.i64_field("result_count"), Some(0));
     }
 }
