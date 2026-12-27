@@ -169,9 +169,23 @@ impl Module {
     ///
     /// If it gives nothing.
     pub fn step(&self, input: &[u8]) -> Result<Vec<u8>, Stopped> {
+        self.stepped(MAX_FUEL, input)
+    }
+
+    /// [`Module::step`], with `fuel` in place of [`MAX_FUEL`].
+    ///
+    /// # Errors
+    ///
+    /// If it gives nothing.
+    #[cfg(feature = "test-support")]
+    pub fn step_within(&self, fuel: u64, input: &[u8]) -> Result<Vec<u8>, Stopped> {
+        self.stepped(fuel, input)
+    }
+
+    fn stepped(&self, fuel: u64, input: &[u8]) -> Result<Vec<u8>, Stopped> {
         let mut store = Store::new(self.0.engine(), Used::default());
         store.limiter(|used| used);
-        store.set_fuel(MAX_FUEL).expect("the engine takes fuel");
+        store.set_fuel(fuel).expect("the engine takes fuel");
         self.call(&mut store, input)
             .map_err(|failure| match failure {
                 Failure::Stopped(why) => why,
@@ -198,8 +212,9 @@ impl Module {
             .map_err(|_| outside(ALLOCATE, at, len))?;
         let output = step.call(&mut *store, (at, len))?;
         let (at, len) = ((output >> 32) as u32, output as u32);
-        let from = at as usize;
-        let output = memory.data(&*store).get(from..from + len as usize);
+        // Not `at..at + len`, which is more than a 32-bit host's `usize` may hold.
+        let output = memory.data(&*store).get(at as usize..);
+        let output = output.and_then(|rest| rest.get(..len as usize));
         Ok(output.ok_or_else(|| outside(STEP, at, len))?.to_vec())
     }
 }
@@ -303,12 +318,19 @@ impl ResourceLimiter for Used {
         self.grow(bytes(current), bytes(desired), maximum.map(bytes))
     }
 
-    fn memory_grow_failed(&mut self, _: &MemoryError) -> Result<(), LimiterError> {
-        self.refuse()
+    // What `grow` allowed may fail for want of fuel, and the call then ends for that.
+    fn memory_grow_failed(&mut self, why: &MemoryError) -> Result<(), LimiterError> {
+        match why {
+            MemoryError::OutOfFuel { .. } => Ok(()),
+            _ => self.refuse(),
+        }
     }
 
-    fn table_grow_failed(&mut self, _: &TableError) -> Result<(), LimiterError> {
-        self.refuse()
+    fn table_grow_failed(&mut self, why: &TableError) -> Result<(), LimiterError> {
+        match why {
+            TableError::OutOfFuel { .. } => Ok(()),
+            _ => self.refuse(),
+        }
     }
 
     fn instances(&self) -> usize {

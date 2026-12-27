@@ -52,7 +52,9 @@ wasmi. `Module::step` is a function that `run` takes.
   (`Stopped`). They count what the module does, and not time.
 - **A function of its input.** Each call has an instance of its own, and the module is
   translated when it is loaded: translated as it is called, a function would take its fuel
-  from the first call of it, and a call would depend on the ones before.
+  from the first call of it, and a call would depend on the ones before. The tests hold
+  a call to the least fuel that it finishes with, by `Module::step_within`, which the
+  `test-support` feature adds.
 - **The same on every machine.** The interpreter is built with wasmi's `deterministic`
   feature, which gives every NaN one value, and its stack is its own, not the thread's.
 

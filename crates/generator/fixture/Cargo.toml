@@ -10,9 +10,9 @@ borzoi-generator.workspace = true
 borzoi-print.workspace = true
 borzoi-print-wire.workspace = true
 
-# `cdylib` for the WebAssembly module, and `rlib` for the tests, which run the same
-# generator natively. They are `borzoi-cst`'s (`tests/all/generator/`).
+# The tests, `borzoi-cst`'s (`tests/all/generator/`), run this natively, and build the
+# WebAssembly module of it with `cargo rustc --crate-type cdylib`. A `cdylib` declared here
+# would be built with the workspace, and installed in the Nix package.
 [lib]
-crate-type = ["cdylib", "rlib"]
 test = false
 doctest = false

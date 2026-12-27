@@ -26,7 +26,7 @@ static FIXTURE: LazyLock<Module> = LazyLock::new(|| {
     let mut cargo = Command::new(env!("CARGO"));
     cargo
         .args([
-            "build",
+            "rustc",
             "--release",
             "--locked",
             "-p",
@@ -34,6 +34,8 @@ static FIXTURE: LazyLock<Module> = LazyLock::new(|| {
         ])
         .args([
             "--lib",
+            "--crate-type",
+            "cdylib",
             "--target",
             "wasm32-unknown-unknown",
             "--target-dir",
@@ -273,25 +275,67 @@ fn a_module_that_needs_too_much_memory_is_stopped() {
     assert_eq!(stepping(own, told).step(b""), Ok(vec![0xff; 4]));
 }
 
-/// Execution: a loop that never ends, in `step` and before the host calls anything.
+/// Execution: a loop that never ends.
 #[test]
 fn a_module_that_never_finishes_is_stopped() {
     assert!(DOCUMENT.contains(&format!("{MAX_FUEL} units")));
-    let forever = "(loop br 0) unreachable";
-    let step = format!(r#"(func (export "step") (param i32 i32) (result i64) {forever})"#);
-    let start = format!("(func $start {forever}) (start $start)");
-    let modules = [
-        module_of(&[MEMORY, ALLOCATE, &step]),
-        module_of(&[MEMORY, ALLOCATE, STEP, &start]),
-    ];
-    std::thread::scope(|scope| {
-        for module in &modules {
-            scope.spawn(move || {
-                let given = load(module).unwrap().step(b"");
-                assert_eq!(given, Err(Stopped::Fuel), "{module}");
-            });
-        }
-    });
+    let given = stepping(MEMORY, "(loop br 0) unreachable").step(b"");
+    assert_eq!(given, Err(Stopped::Fuel));
+}
+
+/// Whatever a call spends its fuel on, there is an amount that it needs: with any less it
+/// is stopped for its fuel and for nothing else, and with that it gives its output. The
+/// amount is the call's own, whatever the module was called for before.
+#[test]
+fn a_call_is_stopped_for_its_fuel_exactly_where_it_has_too_little() {
+    let counting = "(loop $on local.get 0 i32.const 1 i32.add local.tee 0
+         i32.const 40 i32.lt_u br_if $on)";
+    let called = format!("(func $f (param i32) {counting})");
+    let started = "(func $start (local i32) (loop $on local.get 0 i32.const 1 i32.add
+         local.tee 0 i32.const 40 i32.lt_u br_if $on)) (start $start)";
+    for (fields, body) in [
+        ("", counting),
+        (called.as_str(), "local.get 0 call $f"),
+        (started, ""),
+        ("", "i32.const 1 memory.grow drop"),
+        ("", "i32.const 0 i32.const 0 i32.const 4096 memory.fill"),
+        ("", "i32.const 0 i32.const 64 i32.const 4096 memory.copy"),
+        (
+            "(table 1 funcref)",
+            "ref.null func i32.const 2000 table.grow 0 drop",
+        ),
+        (
+            "(table 2000 funcref)",
+            "i32.const 0 ref.null func i32.const 2000 table.fill 0",
+        ),
+    ] {
+        let module = || {
+            stepping(
+                &format!("{MEMORY} {fields}"),
+                &format!("{body} i64.const 1"),
+            )
+        };
+        let finishes = |module: &Module, fuel| match module.step_within(fuel, b"") {
+            Ok(output) => {
+                assert_eq!(output, [0]);
+                true
+            }
+            Err(why) => {
+                assert_eq!(why, Stopped::Fuel, "{fields} {body}: {fuel}");
+                false
+            }
+        };
+        let called_before = module();
+        let needs = (0..10_000)
+            .find(|fuel| finishes(&called_before, *fuel))
+            .unwrap_or_else(|| panic!("{fields} {body} needs more"));
+        // Most of it is what the body does, and not the calls to it.
+        assert!(needs > 50, "{fields} {body}: {needs}");
+        assert!((needs..needs + 100).all(|fuel| finishes(&called_before, fuel)));
+        // Its first call is the only one of each of these.
+        assert!(!finishes(&module(), needs - 1));
+        assert!(finishes(&module(), needs), "{fields} {body}: {needs}");
+    }
 }
 
 #[test]

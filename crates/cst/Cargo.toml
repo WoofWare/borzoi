@@ -103,7 +103,7 @@ borzoi-cst = { path = ".", features = [
 ] }
 # What a source generator and its host say, held to its document, beside the two
 # wires it carries.
-borzoi-generator = { workspace = true, features = ["host"] }
+borzoi-generator = { workspace = true, features = ["host", "test-support"] }
 # The generators it is run on, natively and as a module.
 borzoi-generator-fixture.workspace = true
 borzoi-oracle-harness.workspace = true
