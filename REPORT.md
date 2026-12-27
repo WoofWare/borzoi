@@ -116,8 +116,8 @@ Each was run against the grids, the corpus and the deletion sweep:
 | **19 end-of-file copies instead of 20** | **nothing** |
 | **a threshold of 5 instead of 10 for the end-of-file pop** | **nothing** |
 
-**The places alone caught 3 of the 8, before the sweep existed. The places, the end and the sweep
-together catch 6.** The two that survive are stated in the text, as you asked:
+**The corpus and the grids (places and end) caught 3 of the 8 before the sweep existed. With the
+sweep, 6 are caught.** The two that survive are stated in the text, as you asked:
 - at both constants in `engine.rs`;
 - in `fsyacc_engine.rs`'s module doc;
 - in the commit message.
