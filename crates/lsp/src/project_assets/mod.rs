@@ -379,6 +379,177 @@ pub fn resolve_transitive_project_tfms(
     transitive_project_tfms(&top_assets, consumer_tfm, top_csproj_path, &declared)
 }
 
+/// Whether every build the project at `project` declares is plain, as its
+/// own `obj/project.assets.json` records it: each `project.frameworks` entry's
+/// alias (`targetAlias`, else its key) is the framework the build really
+/// targets (`framework`, else its key, as the .NET 10 SDK's NuGet and earlier
+/// ones write them), and that framework names no platform. `None` where the
+/// file does not read or parse.
+///
+/// Among plain builds an alias is its framework, so a choice between them by
+/// alias is the choice NuGet makes between them by framework
+/// (`GetReferenceNearestTargetFrameworkTask`, #2032).
+pub fn builds_are_plain(project: &Path, observer: &Observer) -> Option<bool> {
+    builds_are(project, observer, true)
+}
+
+/// Whether a lookup of each build the project at `project` declares, by its
+/// alias, finds that build's own target in its restore file, in either SDK's
+/// shape: it declares one build, or each build's alias is the framework it
+/// really targets, a platform and its version included, as
+/// [`builds_are_plain`] reads them. SDK 8 keys `targets` by framework, so
+/// where one build's alias is another's framework, a lookup by that alias
+/// finds the other's.
+pub fn builds_read_their_own_targets(project: &Path, observer: &Observer) -> Option<bool> {
+    builds_are(project, observer, false)
+}
+
+/// [`builds_are_plain`], or with `plain` false
+/// [`builds_read_their_own_targets`].
+fn builds_are(project: &Path, observer: &Observer, plain: bool) -> Option<bool> {
+    #[derive(serde::Deserialize)]
+    struct Assets {
+        project: Project,
+    }
+    #[derive(serde::Deserialize)]
+    struct Project {
+        frameworks: BTreeMap<String, Framework>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Framework {
+        framework: Option<String>,
+        #[serde(rename = "targetAlias")]
+        target_alias: Option<String>,
+    }
+    let text = msbuild_observed::read_to_string(observer, &assets_path_for(project)).ok()?;
+    let assets: Assets = serde_json::from_str(&text).ok()?;
+    if !plain && assets.project.frameworks.len() == 1 {
+        return Some(true);
+    }
+    Some(assets.project.frameworks.iter().all(|(key, build)| {
+        let effective = build.framework.as_deref().unwrap_or(key);
+        let alias = build.target_alias.as_deref().unwrap_or(key);
+        alias == effective && !(plain && effective.contains('-'))
+    }))
+}
+
+/// The projects the restore file beside `project` records as its own
+/// references (`project.restore.frameworks.*.projectReferences`, every
+/// build's), by their paths as MSBuild spelt them, `.` and `..` resolved by
+/// their text. `None` where the file does not read or records no frameworks.
+pub fn restored_project_references(
+    project: &Path,
+    observer: &Observer,
+) -> Option<BTreeSet<PathBuf>> {
+    #[derive(serde::Deserialize)]
+    struct Assets {
+        project: Project,
+    }
+    #[derive(serde::Deserialize)]
+    struct Project {
+        restore: Restore,
+    }
+    #[derive(serde::Deserialize)]
+    struct Restore {
+        frameworks: BTreeMap<String, Framework>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Framework {
+        #[serde(default, rename = "projectReferences")]
+        project_references: BTreeMap<String, Reference>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Reference {
+        #[serde(rename = "projectPath")]
+        project_path: PathBuf,
+    }
+    let text = msbuild_observed::read_to_string(observer, &assets_path_for(project)).ok()?;
+    let assets: Assets = serde_json::from_str(&text).ok()?;
+    Some(
+        assets
+            .project
+            .restore
+            .frameworks
+            .values()
+            .flat_map(|build| build.project_references.values())
+            .map(|reference| crate::paths::lexically_normalize(&reference.project_path))
+            .collect(),
+    )
+}
+
+/// The project the restore file beside `project` (`obj/project.assets.json`)
+/// was written for: its `project.restore.projectPath`, as MSBuild spelt it.
+/// Two projects in one folder share the file, which then holds the one
+/// restored last. `None` where the file does not read or names none.
+pub fn restored_project(project: &Path, observer: &Observer) -> Option<PathBuf> {
+    #[derive(serde::Deserialize)]
+    struct Assets {
+        project: Project,
+    }
+    #[derive(serde::Deserialize)]
+    struct Project {
+        restore: Restore,
+    }
+    #[derive(serde::Deserialize)]
+    struct Restore {
+        #[serde(rename = "projectPath")]
+        project_path: PathBuf,
+    }
+    let text = msbuild_observed::read_to_string(observer, &assets_path_for(project)).ok()?;
+    let assets: Assets = serde_json::from_str(&text).ok()?;
+    Some(assets.project.restore.project_path)
+}
+
+/// The framework the restore of the project at `project` recorded, under its
+/// build `tfm`, for each project that build references: its own
+/// `<ProjectReference>`s and every project they bring, which the SDK makes
+/// references of the build too (`IncludeTransitiveProjectReferences`). Keyed
+/// by each project's path as the restore spells it, beside the project,
+/// with `.` and `..` resolved by their text: MSBuild's project, which two
+/// spellings of one file by a link are two of. Read through
+/// `enumerate_one_for_tfm`, so a target keyed by its long name is found as it
+/// is for the env. Each says whether the build compiles against it
+/// ([`RecordedProject::compiles`]).
+pub fn recorded_project_frameworks(
+    project: &Path,
+    tfm: &str,
+    observer: &Observer,
+) -> Result<BTreeMap<PathBuf, RecordedProject>, ProjectAssetsError> {
+    let assets = read_raw_assets(&assets_path_for(project), observer)?;
+    let dir = project
+        .parent()
+        .expect("a project path has a parent directory");
+    Ok(enumerate_one_for_tfm(&assets, dir, tfm)?
+        .into_iter()
+        .filter_map(|reference| match reference {
+            Reference::ProjectRef {
+                project_path,
+                tfm,
+                assembly_name,
+            } => Some((
+                crate::paths::lexically_normalize(&project_path),
+                RecordedProject {
+                    tfm,
+                    compiles: assembly_name.is_some(),
+                },
+            )),
+            _ => None,
+        })
+        .collect())
+}
+
+/// What a restore records of a project a build references
+/// ([`recorded_project_frameworks`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedProject {
+    /// The build of it NuGet chose.
+    pub tfm: String,
+    /// Whether the build compiles against it: its `compile` asset is one
+    /// output, not the `_._` placeholder a `PrivateAssets` or `ExcludeAssets`
+    /// of `compile` leaves, nor several.
+    pub compiles: bool,
+}
+
 fn assets_path_for(csproj_path: &Path) -> PathBuf {
     csproj_path
         .parent()

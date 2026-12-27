@@ -133,6 +133,7 @@ fn projects(root: &Path) -> (PathBuf, PathBuf) {
 </Project>"#,
     );
     write(&root.join("work/Lib/Lib.csproj"), "<Project />");
+    let lib_path = root.join("work/Lib/Lib.csproj");
     let packages = root.join("packages");
     std::fs::create_dir_all(&packages).unwrap();
     let assets = serde_json::json!({
@@ -148,11 +149,35 @@ fn projects(root: &Path) -> (PathBuf, PathBuf) {
             "msbuildProject": "../Lib/Lib.csproj",
         } },
         "packageFolders": { packages.to_str().unwrap(): {} },
-        "project": { "frameworks": { "net10.0": {} } },
+        "project": {
+            "frameworks": { "net10.0": {} },
+            "restore": {
+                "projectPath": referencing,
+                "frameworks": { "net10.0": { "projectReferences": {
+                    lib_path.to_str().unwrap(): { "projectPath": lib_path },
+                } } },
+            },
+        },
     });
     write(
         &referencing.with_file_name("obj/project.assets.json"),
         &assets.to_string(),
+    );
+    // Lib's own restore, which the plan reads before it asks the sidecar.
+    let lib = root.join("work/Lib/Lib.csproj");
+    let lib_assets = serde_json::json!({
+        "version": 3,
+        "targets": { "net10.0": {} },
+        "libraries": {},
+        "packageFolders": { packages.to_str().unwrap(): {} },
+        "project": {
+            "frameworks": { "net10.0": {} },
+            "restore": { "projectPath": lib },
+        },
+    });
+    write(
+        &lib.with_file_name("obj/project.assets.json"),
+        &lib_assets.to_string(),
     );
     (unrestored, referencing)
 }
