@@ -1,118 +1,101 @@
-# Report: 2d round 3, FsYacc's engine (#2)
+# Report: 2d round 4, FsYacc's engine (#2)
 
-**Branch:** `claude/fsyacc-engine-2d`, one commit `6b7d8b97` on `main` at `6b956d27` (2cr merged,
-#2218). It starts from `76ebc329`, the parent of `refs/reviews/claude/fsyacc-engine-2d/2`, and keeps
-both credit lines. The change against `76ebc329` touches `engine.rs` (doc only), `verdict.rs`
-(regenerated) and `fsyacc_engine.rs`.
+**Branch: `claude/fsyacc-engine-port`** (the new name), one commit `1cfb6b88` on `main` at
+`1880a1e7`. It starts from `17b734f4`, the parent of `refs/reviews/claude/fsyacc-engine-port/1`, and
+keeps both credit lines. It was pushed with a lease over your `6b7d8b97`.
 
-## P2: `ParseAssemblyCodeType` can raise
+## P2: a report inside a returned function was called "value-dependent"
 
-- **What `may_raise` means now:** the action may raise instead of returning. That's either
-  `RecoverableParseError`, where `interpret` pops to an error state, or any other exception, where
-  FCS's parse stops (FS0192).
-  - Either way, nothing after that reduction is claimed. A rejection still is, because FCS's parse
-    reports an error.
-  - The engine itself is unchanged: it already treated `may_raise` this way.
-- **The wording is widened in three places:** `REPORTERS`, `Run::uncertain_from`, and the
-  generated header of `verdict.rs`.
-- **`REPORTERS`:**
-  - `ParseAssemblyCodeType` → may raise. It catches only `RecoverableParseError`, so the inline-IL
-    parser's `failwith "parse error"` escapes.
-  - `failwith` → may raise.
-  - `ParseAssemblyCodeInstructions` stays unable to raise: it catches everything (`with _`).
-- **New test, `an_inline_il_type_may_stop_fcs_s_parse`:** on `type T = (# "" #) member x.P = 1`:
-  - `uncertain_from` is the index of the reduction of
-    `tyconDefnOrSpfnSimpleRepr: opt_attributes opt_access LPAREN HASH string HASH rparen`. The test
-    finds that production by its text; it is production 310.
-  - The run has events after it.
-  - FCS rejects the file with FS0192, which the test checks through `fcs_ast_batch`.
-  - It failed when it was first run against the table that hadn't been regenerated (310 still
-    `may_raise: false`), and it passes on the regenerated one.
+As you asked, this doesn't track the functions. It renames the category to say why we decline.
 
-### What moved
+**The rename:**
 
-`verdict.rs` moves by two productions, plus the header:
+| Was | Now |
+|---|---|
+| `Reports::DependsOnValues` | `Reports::NoClaim` |
+| `Reports::UnlessError { value_dependent, .. }` | `{ no_claim, .. }` |
+| `Run::value_dependent` | `Run::no_claim` |
+| `a_deprecated_operator_name_is_value_dependent` | `a_deprecated_operator_name_makes_no_claim` |
+| `value-dependent(…)` column in `fsyacc_corpus.txt` | `no-claim(…)` |
 
-```
--    (308, Reports::DependsOnValues { may_raise: false }), // tyconDefnOrSpfnSimpleRepr: opt_attributes opt_access unionTypeRepr
-+    (308, Reports::DependsOnValues { may_raise: true }),
--    (310, Reports::DependsOnValues { may_raise: false }), // … LPAREN HASH string HASH rparen
-+    (310, Reports::DependsOnValues { may_raise: true }),
-```
+**The wording,** in the generated header of `verdict.rs` and on `classify`, `Run::no_claim`,
+`Graded::Unrejected` and the corpus test's doc: "makes no claim: its report depends on values the
+engine does not compute (parsed values, the compiler's settings, the language version), or stands
+inside a function the action returns".
 
-- 308 moves because its action calls `failwith "huh?"`, and 310 because it calls
-  `ParseAssemblyCodeType`.
-- The counts are now: 167 always report (2 raise), 48 report unless a child is an error (1 may
-  raise), and 157 depend on values (**25** may raise, up from 23).
-- **`fsyacc_corpus.txt` doesn't move.** The `parser-corpus-diff` run with
-  `BORZOI_UPDATE_MANIFESTS=1` rewrote nothing. 61 pins say `may-raise(true)` and 78 say
-  `may-raise(false)`, as before. None of the 78 lists production 308 or 310, so no file graded
-  as unrejected reduces either one before it becomes uncertain.
+**What moved, all of it renames:**
+- `verdict.rs`: the same 372 entries under the new names, and the header.
+- `fsyacc_corpus.txt`: every line with a column, because of the column's name.
+  - With `value-dependent(` read as `no-claim(`, the old and new files are identical, which I
+    checked with `diff`.
+  - So none of the 139 unrejected pins moves.
 
-## The other ways an action can fail to return, which you asked me to check
+**New test, `a_report_in_a_returned_function_makes_no_claim`:**
+- It pins the reviewer's two sources as "no claim, though F# rejects":
+  - `while true` (FS3122, `whileExprCore: declExpr recover`);
+  - `let x = a.` (FS0599, the empty `atomicExprQualification`).
+- Each is graded `Unrejected`, naming that production.
+- The doc gives the reason: the report stands inside the function the action returns, which the
+  production that applies it calls.
+- An analysis that follows those functions would fail this test, and so move a line.
 
-I read every `failwith`, `assert`, `List.head`, `.Head`, `List.last` and `List.tail` in pars.fsy,
-and the same in ParseHelpers.fs, at the pinned source.
+## The count you asked for
 
-**`failwith "huh?"` (pars.fsy ~2484): it can't fail on any input.**
-- It sits in the `Union` branch, which runs only when no case is a `Choice1Of2` (an enum case),
-  and the `failwith` is the `Choice1Of2` arm of that branch's `List.choose`.
-- It's still marked may-raise, as you suggested, because the reader of the actions can't see the
-  guard. So every run that reduces 308, which is every union type, is uncertain from there.
-- The corpus pins show that costs nothing today. If you'd rather keep those runs certain, the
-  alternative is a hand-kept list of proven-unreachable call sites. I haven't added one.
+**Of the 157 productions that make no claim, 7 report only inside a function the action returns,
+where the grammar alone decides the report:**
 
-**`List.head path` (691, 1368): can't fail.** Each comes after
-`if not (isSingleton path) then raiseParseErrorAt …`, so `path` has one element whenever the line
-is reached. Those productions are may-raise already.
+| Production | Inside the function |
+|---|---|
+| 441 `hardwhiteDefnBindingsTerminator: recover` | always |
+| 760 `whileExprCore: declExpr doToken typedSequentialExprBlock recover` | unless `$4` came through `error` |
+| 762 `whileExprCore: declExpr recover` | always |
+| 763 `whileExprCore: recover` | unless … |
+| 850 `atomicExprQualification: GLOBAL` | always |
+| 851 `atomicExprQualification:` (empty) | always |
+| 852 `atomicExprQualification: recover` | always |
 
-**`List.head lidwd.LongIdent` / `List.head lidwd.IdentsWithTrivia` (3879, 3882): can't fail.**
-`atomicPatternLongIdent` comes from `underscoreLongIdentPat` (always prepends `_`), `GLOBAL DOT
-pathOp` (prepends `global`) or `pathOp`. Every alternative of `pathOp` holds at least one ident.
+**How I counted.** A throwaway probe (not committed) used the classifier's own rules, with the
+returned function's body column standing in for the action's.
+- It counted a production when every report call in the action lies in that body and would be
+  "always" or "unless" there. The body starts after a line that ends `fun … ->`.
+- 33 other no-claim actions also contain a `fun`. I read 7 of them (200, 259, 261, 380, 388, 430,
+  854), and each one's report really does turn on values: `Option.isSome $2`, a `match` on a
+  parsed value, `isNilOrSingleton binds`.
+- I haven't read the other 26, so 7 is a floor with a heuristic behind it, not an exact count.
 
-**`exprs.Head` / `List.last exprs` (4743, `tupleExpr`): can't fail.** Every alternative of
-`tupleExpr` builds a list of two or more.
+**Of the 139 unrejected corpus files, 10 name one of those 7 in their `no-claim` list:**
+- `E_MissingQualification.fs`
+- `E_TryFinallyIncompleteStructuredConstruct.fs`
+- `while_cond01.fs`
+- `Record - Field 01/02/03/04/07.fs`
+- `IncompleteLongIdent 01/02.fs`
 
-**`List.head l` / `List.tail l` (5862, `recdExpr` with `INHERIT`): can't fail.** `l` is
-`rebindRanges dummyField …`, which always puts the dummy field first, so `l` is non-empty.
+Each pin's FCS errors are exactly the closure's report: `fcs(FS0599)` alone, or `fcs(FS3122)`
+alone for `while_cond01.fs`. So all 10 would very likely be settled, provided the applying
+production always calls the function. For `atomicExprQualification` the qualified-expression
+rules do; I haven't checked every caller.
 
-**`List.last moreBindingRanges` (3356): can't fail.** It's guarded by `if
-moreBindingRanges.IsEmpty then None`.
-
-**`rangeOfLongIdent` (ParseHelpers; `lid.Head`): can't fail.** Its only caller in pars.fsy is
-`exconCore`, with an `exconRepr` `path`. `path` always has at least one ident.
-
-**The three `assert`s (2122, 2136, 2150): can't fail on any input.**
-- Each checks that the `declPat` built on the line before, `SynPat.LongIdent` of `new` with one
-  argument, matches `SynPatForConstructorDecl`. That holds by construction.
-- **Are they compiled into the F# build we compare with?** F#'s `assert` is
-  `System.Diagnostics.Debug.Assert`, which is `[Conditional("DEBUG")]`. So it's compiled out of a
-  Release build. fcs-dump references the `FSharp.Compiler.Service` 43.13.101 NuGet package.
-  - I'm confident, but haven't checked the DLL, that the package is a Release build.
-  - Either way the asserts hold, so it doesn't change any verdict.
-
-**ParseHelpers.fs:** besides `raiseParseErrorAt` (`raise RecoverableParseError`), the only other
-`.Head` is the `rangeOfLongIdent` above.
-
-So `ParseAssemblyCodeType` is the only real addition, and `failwith` is a conservative one.
+`Field 03` and `Field 04` are `may-raise(true)`, but a rejection is still claimed there.
 
 ## Commands (all in `nix develop`; tests under `setpriv --bounding-set=-dac_override,-dac_read_search`)
 
 ```
 cargo fmt --check                                                     ok
-cargo clippy --workspace --all-targets --all-features -- -D warnings  ok (see note)
+cargo clippy --workspace --all-targets --all-features -- -D warnings  ok
 cargo clippy -p borzoi-cst --lib -- -D warnings                       ok
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi-cst   ok
 the same, featureless                                                 ok
-cargo test -p borzoi-cst --all-features (whole suite: 1367 unit, 4214 integration)   ok
+cargo test -p borzoi-cst --all-features (whole suite: 1369 unit, 4227 integration)   ok
 bash tools/ci/corpus-sweeps.sh cst                                    ok
-tools/cst-grid-base.sh 6b956d27                                       ok (8 bases written, reverted)
+tools/cst-grid-base.sh 1880a1e7                                       ok (9 bases written, reverted)
 ```
 
-**Note on clippy.** Workspace clippy first failed: `source::sweep` was not found in
-`borzoi-oracle-harness`, though it is in the source. Cargo hadn't rechecked that crate. Its cached
-check metadata was stale, with the target directory shared between checkouts after a container
-restart. After `cargo clean -p borzoi-oracle-harness` it passed. The tests use separately built
-artifacts, which were current.
+The first gate run ran out of disk, because the shared target's incremental cache had reached
+33 GB. I removed it and reran everything with `CARGO_INCREMENTAL=0`. The results above are from
+the rerun.
 
-2e comes next. It's already rebased onto this commit.
+## 2e
+
+`claude/fsyacc-units-2e` is pushed at `52541897`, on round 3 (`6b7d8b97`), and its gate was green
+there. I'll rebase it onto `1cfb6b88`, answer the 1419 question with it, and report on
+`claude/cloud-report/2e`.
