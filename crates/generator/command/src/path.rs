@@ -1,12 +1,18 @@
 //! The paths that a manifest writes.
 //!
-//! Each is relative to the manifest, with `/` between its parts on every system.
+//! Each is relative to the manifest, with `/` between its parts. What is said here of a
+//! system is of Linux and macOS, which are the ones that borzoi is for.
 
 use std::fmt;
+
+/// The longest path, in bytes: macOS opens no longer one.
+const MAX_BYTES: usize = 1024;
 
 /// Why text is no path of its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BadPath {
+    /// It is longer than 1024 bytes.
+    Long,
     /// It is empty, starts or ends with `/`, or has two together.
     EmptyPart,
     /// It holds this character, which a path of its kind does not.
@@ -25,6 +31,7 @@ pub enum BadPath {
 impl fmt::Display for BadPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            BadPath::Long => write!(f, "it is longer than {MAX_BYTES} bytes"),
             BadPath::EmptyPart => write!(f, "it has an empty part"),
             BadPath::Character(c) => write!(f, "it holds {c:?}"),
             BadPath::Dots => write!(f, "it has a `.` or a `..` that it may not have"),
@@ -46,6 +53,9 @@ impl SourcePath {
     ///
     /// If it is none.
     pub fn new(text: &str) -> Result<SourcePath, BadPath> {
+        if text.len() > MAX_BYTES {
+            return Err(BadPath::Long);
+        }
         if let Some(c) = text.chars().find(|c| c.is_control() || *c == '\\') {
             return Err(BadPath::Character(c));
         }
@@ -81,7 +91,7 @@ impl fmt::Display for SourcePath {
 /// directory. It leads nowhere outside.
 ///
 /// Its parts are of ASCII letters and digits, `_`, `-` and `.`, and start with none of the
-/// last two. So two of them are one file, on any system, only if they are one text but for
+/// last two. So two of them are one file only if they are one text but for
 /// the case of its letters.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OutputPath(String);
@@ -109,6 +119,9 @@ impl OutputPath {
     ///
     /// If it is none.
     pub fn directory(text: &str) -> Result<OutputPath, BadPath> {
+        if text.len() > MAX_BYTES {
+            return Err(BadPath::Long);
+        }
         for part in text.split('/') {
             let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
             if let Some(c) = part.chars().find(|c| !allowed(*c)) {

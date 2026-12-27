@@ -25,7 +25,7 @@ source = "RecordFile.fs"
 
 ## The keys
 
-A key that is not here is refused.
+A key that is not here is refused, and so is a value of another kind than its key's.
 
 | Key | What it is |
 | --- | --- |
@@ -49,7 +49,8 @@ Of each `output`:
 ## Paths
 
 A path is relative to the manifest, but for `file`, which is relative to `directory`. Its
-parts are separated by `/`, on every system, and none is empty or `.`.
+parts are separated by `/`, and none is empty or `.`. It is no longer than 1024 bytes. The
+systems this is for are Linux and macOS.
 
 - `generator` and `inputs` may start with `..`, any number of times, and hold `..` nowhere
   else. They hold no `\` and no control character.
@@ -63,7 +64,8 @@ parts are separated by `/`, on every system, and none is empty or `.`.
 
 An input that is in `directory` is another output, and is named as the outputs are, with
 `directory` before it: `Generated/Client.fs`. One that is no output is refused, and so is a
-generator that is in `directory`. The input's contents are what is generated for it, and not
+generator that is in `directory`. So is a path that macOS may take for one in `directory`, as
+it takes `generated` for `Generated`, and `ſrc` for `src`. The input's contents are what is generated for it, and not
 what is on disk.
 
 The order of the outputs means nothing. One that is made from itself, through any number of

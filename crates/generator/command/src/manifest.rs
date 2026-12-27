@@ -49,6 +49,8 @@ pub enum Malformed {
     /// It is no TOML, or not of the manifest's keys and their types: what is wrong, and
     /// where.
     Toml(String),
+    /// The value of this key, or one of an array of them, is no table and has to be.
+    NoTable(&'static str),
     /// It is of this version of the format, and not the one that is read here.
     Version(i64),
     /// This key holds this text, which is no path of its kind.
@@ -83,6 +85,7 @@ impl fmt::Display for Malformed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Malformed::Toml(error) => write!(f, "{}", error.trim_end()),
+            Malformed::NoTable(key) => write!(f, "`{key}` is no table"),
             Malformed::Version(found) => write!(
                 f,
                 "it is of version {found}, and this program reads version {VERSION}"
@@ -172,6 +175,7 @@ impl Manifest {
         if version != VERSION {
             return Err(Malformed::Version(version));
         }
+        tables(&text.parse().map_err(toml)?)?;
         let written: Written = toml::from_str(text).map_err(toml)?;
         let directory = path("directory", written.directory, OutputPath::directory)?;
         if written.symbols.contains_key(COMPILED) {
@@ -246,6 +250,23 @@ impl Manifest {
     }
 }
 
+/// Refuses a manifest with something else where it has tables. Serde takes an array for one,
+/// by the order of the fields, and a date too.
+fn tables(manifest: &toml::Table) -> Result<(), Malformed> {
+    let is_table = |value: Option<&toml::Value>| value.is_none_or(toml::Value::is_table);
+    if !is_table(manifest.get("symbols")) {
+        return Err(Malformed::NoTable("symbols"));
+    }
+    let outputs = manifest.get("output").and_then(toml::Value::as_array);
+    for output in outputs.into_iter().flatten() {
+        let output = output.as_table().ok_or(Malformed::NoTable("output"))?;
+        if !is_table(output.get("inputs")) {
+            return Err(Malformed::NoTable("inputs"));
+        }
+    }
+    Ok(())
+}
+
 /// Where a path that is read is.
 #[derive(PartialEq, Eq)]
 enum Place<'a> {
@@ -253,7 +274,7 @@ enum Place<'a> {
     Outside,
     /// In it, at this path.
     Inside(&'a str),
-    /// In it, or it itself, where the case of letters does not count.
+    /// In it, or it itself, on a system that takes some letters for others.
     Unclear,
 }
 
@@ -262,10 +283,19 @@ fn place<'a>(directory: &OutputPath, path: &'a SourcePath) -> Place<'a> {
     if let Some(inside) = inside.and_then(|rest| rest.strip_prefix('/')) {
         return Place::Inside(inside);
     }
-    let [path, directory] = [path.as_str(), directory.as_str()].map(str::to_lowercase);
-    match path.strip_prefix(&directory) {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => Place::Unclear,
-        _ => Place::Outside,
+    // macOS takes a letter for its capital, and for the ASCII letter that a few others are
+    // written as (`ſ` is `s`), each one for one.
+    let may_be = |(part, wanted): (&str, &str)| {
+        let letters = part.chars().zip(wanted.chars());
+        part.chars().count() == wanted.len() && { letters }
+            .all(|(c, w)| !c.is_ascii() || c.eq_ignore_ascii_case(&w))
+    };
+    let parts: Vec<&str> = path.as_str().split('/').collect();
+    let wanted: Vec<&str> = directory.as_str().split('/').collect();
+    if parts.len() >= wanted.len() && parts.into_iter().zip(wanted).all(may_be) {
+        Place::Unclear
+    } else {
+        Place::Outside
     }
 }
 

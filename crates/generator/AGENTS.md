@@ -90,8 +90,8 @@ project's `Manifest`, whose format is `docs/generator-manifest.md`.
 - **A `Manifest` is one that can be run.** Its outputs are in an order in which each comes
   after those that it is made from, and an input that is generated is an `Input::Output`,
   which nothing takes for a file on disk.
-- **What is read is refused or is exact.** A path that some systems would take for another is
-  refused on all of them, so a manifest means one thing everywhere.
+- **What is read is refused or is exact.** A path that macOS would take for another, and
+  Linux would not, is refused on both. No claim is made of Windows.
 - **It reads text and opens nothing.** That two paths lead to one file, by a link or by
   leaving the project and coming back, it cannot see.
 

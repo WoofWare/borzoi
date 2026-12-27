@@ -270,6 +270,67 @@ fn a_text_is_a_path_as_the_document_says() {
     assert!(taken[0] > 1000 && taken[1] > 50, "{taken:?}");
 }
 
+/// The value of each key is of the key's own kind, and one of any other is refused.
+#[test]
+fn a_value_of_another_kind_is_refused() {
+    let kinds = [
+        ("text", "\"A.fs\""),
+        ("number", "1"),
+        ("number", "1.0"),
+        ("bool", "true"),
+        ("date", "2026-12-27"),
+        ("date", "2026-12-27T00:00:00Z"),
+        ("date", "00:00:00"),
+        ("array", "[]"),
+        ("array", "[1]"),
+        ("array", "[\"A.fs\"]"),
+        ("array", "[[\"A.fs\", \"g.wasm\", {}, \"\"]]"),
+        ("array", "[2026-12-27]"),
+        ("table", "{ a = \"B.fs\" }"),
+        ("table", "{}"),
+    ];
+    let head = "version = 1\ndirectory = \"G\"\n";
+    let output = format!("{head}[[output]]\nfile = \"A.fs\"\ngenerator = \"g.wasm\"\n");
+    let without = |key: &str| {
+        let lines = output.lines().filter(|line| !line.starts_with(key));
+        lines.map(|line| format!("{line}\n")).collect::<String>()
+    };
+    for (key, wanted, before) in [
+        ("directory", "text", "version = 1\n".to_owned()),
+        ("symbols", "table", head.to_owned()),
+        ("symbols.A", "bool", head.to_owned()),
+        ("output", "array", head.to_owned()),
+        ("file", "text", without("file")),
+        ("generator", "text", without("generator")),
+        ("inputs", "table", output.clone()),
+        ("inputs.a", "text", output.clone()),
+        ("parameters", "text", output.clone()),
+    ] {
+        for (kind, value) in kinds {
+            // An array is of outputs, and a symbol's value is no text.
+            let is_wanted = match key {
+                "output" => value == "[]",
+                "symbols" => value == "{}",
+                _ => kind == wanted,
+            };
+            let read = Manifest::read(&format!("{before}{key} = {value}\n"));
+            assert_eq!(read.is_ok(), is_wanted, "{key} = {value}: {read:?}");
+        }
+    }
+}
+
+/// A path of 1024 bytes is one, and a longer one is not.
+#[test]
+fn a_path_is_no_longer_than_macos_opens() {
+    for (bytes, is_one) in [(1023, true), (1024, true), (1025, false), (100_001, false)] {
+        // `a/a/…/aa…`, whose parts but the last are of one letter.
+        let text = format!("{}{}", "a/".repeat(500), "a".repeat(bytes - 1000));
+        assert_eq!(text.len(), bytes);
+        assert_eq!(SourcePath::new(&text).is_ok(), is_one, "{bytes}");
+        assert_eq!(OutputPath::directory(&text).is_ok(), is_one, "{bytes}");
+    }
+}
+
 /// Each way to be no manifest is refused for that, in words that name what is wrong.
 #[test]
 fn what_is_no_manifest_is_refused() {
@@ -382,6 +443,29 @@ fn what_is_no_manifest_is_refused() {
         refused(&text, &["Gen/g.wasm"]),
         Malformed::NoOutput { .. }
     ));
+    // Each of these is in `src/kit` to macOS, or is not known not to be.
+    let kit = "version = 1\ndirectory = \"src/kit\"\n";
+    for input in [
+        "ſrc/kit/A.fs",
+        "src/\u{212a}it/A.fs",
+        "SRC/Kit",
+        "śrc/kit/A.fs",
+    ] {
+        let text = format!("{kit}{}", output("A.fs", input));
+        let error = refused(&text, &["\"A.fs\""]);
+        assert!(matches!(error, Malformed::NoOutput { .. }), "{error:?}");
+    }
+    for input in [
+        "src/kít.fs",
+        "src/A.fs",
+        "src/kits/A.fs",
+        "ßrc",
+        "ssrc/kit/A.fs",
+        "日本/kit.fs",
+    ] {
+        let text = format!("{kit}{}", output("A.fs", input));
+        assert!(Manifest::read(&text).is_ok(), "{input}");
+    }
     let round = [
         ("A.fs", "Gen/B.fs"),
         ("B.fs", "Gen/C.fs"),
