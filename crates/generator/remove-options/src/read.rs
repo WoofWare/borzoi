@@ -30,12 +30,17 @@ pub fn unquoted(token: &str) -> &str {
         .unwrap_or(token)
 }
 
-/// The name `token`, a field's or one of a path's.
+/// The name `token`, a field's or one of a path's. One in backticks is refused: the plugin
+/// loses them of a namespace's and of a default's, `Default` before the field's name, and
+/// what is left may be another name.
 pub fn name_of_token(token: &str) -> Result<Ident, String> {
+    if token.starts_with("``") {
+        return Err(format!("the name {token} in backticks"));
+    }
     if token == "global" {
         return Err("a path from `global`".to_owned());
     }
-    Ident::new(unquoted(token)).map_err(|error| format!("the name {token}: {error:?}"))
+    Ident::new(token).map_err(|error| format!("the name {token}: {error:?}"))
 }
 
 /// The path `path`, a namespace's, a type's or an attribute's name.

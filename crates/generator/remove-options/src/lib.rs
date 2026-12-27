@@ -34,9 +34,11 @@
 //! loses the outermost `option`. A type is written in the copy as it is in the record, and
 //! the file generated has none of the source's `open`s: F# reports a name that needs one.
 //!
-//! The file is the plugin's but for two things. It has no comments, as `borzoi-print`'s tree
-//! has none, and the plugin copies the record's and writes its own. And its sections are in
-//! the order of the records, where the plugin puts those of one namespace together.
+//! The file is the plugin's but for three things. It has no comments, as `borzoi-print`'s tree
+//! has none, and the plugin copies the record's and writes its own. Its sections are in the
+//! order of the records, where the plugin puts those of one namespace together. And the
+//! records are those that the project's conditional compilation symbols leave in the file, as
+//! F# compiles it, where the plugin takes no symbol to be defined.
 //!
 //! # What it refuses
 //!
@@ -49,6 +51,8 @@
 //! * named `Short`, or with a field of a type `Short`: in the file generated that is the
 //!   copy;
 //! * named `input`, as the parameter of `shorten` is, which hides the record's defaults;
+//! * in a namespace, or of a name, a field's or one in a field's type or attribute, that is
+//!   written in backticks: the plugin loses those of a namespace and of a field's default;
 //! * of a field whose type or attribute `borzoi-print`'s tree does not hold: an attribute
 //!   with an argument is one.
 
@@ -177,7 +181,8 @@ fn section_of(defn: v11::TypeDefn<'_>, place: Place<'_>) -> Result<Namespace<V>,
             return Err(format!("is {access}"));
         }
     }
-    let name = defn.long_id().map(long_ident).transpose()?;
+    let path = |path| long_ident(path).map_err(|why| format!("has {why}"));
+    let name = defn.long_id().map(path).transpose()?;
     let name = name.as_ref().map_or(&[][..], LongIdent::segments);
     let [name] = name else {
         return Err("has no name of one part".to_owned());
@@ -201,7 +206,7 @@ fn section_of(defn: v11::TypeDefn<'_>, place: Place<'_>) -> Result<Namespace<V>,
     let entity = |name: Ident| {
         EntityName::new(name).map_err(|name| format!("has a name F# refuses, {}", name.as_str()))
     };
-    let path = long_ident(namespace)?.0.into_vec().into_iter().map(entity);
+    let path = path(namespace)?.0.into_vec().into_iter().map(entity);
     let path = Vec1::from_vec(path.collect::<Result<_, _>>()?).ok_or("has no namespace")?;
     let module = NestedModule {
         attributes: vec![

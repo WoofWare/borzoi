@@ -2,7 +2,8 @@
 //! the name does: to the file it wrote for its own test, at the pinned commit, and over
 //! drawn files to [`Source::expected`], the text the plugin would write for each, which is
 //! put together here from the same choices as the file and by nothing of the generator. (The
-//! plugin writes comments too, and puts the records of one namespace together.)
+//! plugin writes comments too, and puts the records of one namespace together.) The plugin
+//! is not run here: it was, once, over 500 of these files, and wrote this for each.
 //! F#'s checker takes what is generated beside what it is generated from.
 //!
 //! What it refuses is a table ([`REFUSED`]), with what F# says of the file the plugin would
@@ -33,11 +34,15 @@ fn generated(text: &str) -> Result<File, Refusal> {
 }
 
 fn generated_of(text: &str, kind: FileKind) -> Result<File, Refusal> {
+    generated_under(HashSet::new(), text, kind)
+}
+
+fn generated_under(symbols: HashSet<String>, text: &str, kind: FileKind) -> Result<File, Refusal> {
     let path = "sub/Source.fs";
     let text = text.to_owned();
     let declared = Declared {
         files: BTreeMap::from([(path.to_owned(), SourceFile { text, kind })]),
-        symbols: HashSet::new(),
+        symbols,
     };
     let both = |input: &[u8]| {
         let output = MODULE.step(input);
@@ -124,14 +129,7 @@ const OTHERS: &[&str] = &[
 ];
 
 const FIELDS: &[&str] = &[
-    "A",
-    "B",
-    "lower",
-    "``type``",
-    "``my field``",
-    "Default",
-    "input",
-    "Short",
+    "A", "B", "lower", "typed", "myField'", "Default", "input", "Short",
 ];
 const FIELD_ATTRIBUTES: &[&str] = &[
     "",
@@ -140,13 +138,13 @@ const FIELD_ATTRIBUTES: &[&str] = &[
     "[<Attrs.Mark>] [<Attrs.OtherAttribute>] ",
 ];
 
-const NAMESPACES: &[&str] = &["N", "N.M", "Other", "``name space``.X"];
+const NAMESPACES: &[&str] = &["N", "N.M", "Other", "Deep.Er.X"];
 const RECORDS: &[&str] = &[
     "R",
     "RecordType",
-    "``My Record``",
+    "My_Record",
     "Input",
-    "``type``",
+    "typed",
     "Option",
     "Shorter",
     "r'",
@@ -186,12 +184,9 @@ struct Field {
 }
 
 impl Field {
-    /// The name with `before` at its start.
-    fn prefixed(&self, before: &str) -> String {
-        match self.name.strip_prefix("``") {
-            Some(name) => format!("``{before}{name}"),
-            None => format!("{before}{}", self.name),
-        }
+    /// The static member of the record that gives its default.
+    fn default(&self) -> String {
+        format!("Default{}", self.name)
     }
 
     fn declared(&self, ty: &str) -> String {
@@ -257,7 +252,7 @@ impl Source {
                 }
                 out += "    }\n    member this.Self = this\n";
                 for field in record.fields.iter().filter(|field| field.option.is_some()) {
-                    let default = field.prefixed("Default");
+                    let default = field.default();
                     out += &format!(
                         "    static member {default} () : {} = failwith \"\"\n",
                         field.ty
@@ -284,7 +279,7 @@ impl Source {
             let fields = record.fields.iter();
             let declared = fields.clone().map(|f| f.declared(&f.ty));
             let values = fields.map(|field| {
-                let default = format!("{}.{}", record.name, field.prefixed("Default"));
+                let default = format!("{}.{}", record.name, field.default());
                 let or_default = match field.option {
                     Some(_) => format!(" |> Option.defaultWith {default}"),
                     None => String::new(),
@@ -534,6 +529,30 @@ const REFUSED: &[Refused] = &[
             &[1],
         )),
     },
+    // The plugin loses the backticks of some names, and what is left may be other names.
+    Refused {
+        source: "namespace Z\n[<!>]\ntype Bad = { ``a.b`` : int option }\n    with static member ``Defaulta.b`` () = 1",
+        says: "has a field ``a.b``: the name ``a.b`` in backticks",
+        plugins: Some((
+            "module Bad =\n type Short = { ``a.b`` : int }\n let shorten (input : Bad) : Short = { ``a.b`` = input.``a.b`` |> Option.defaultWith Bad.Defaulta.b }",
+            &[39],
+        )),
+    },
+    Refused {
+        source: "namespace ``a b``.Z\n[<!>]\ntype Bad = { F : int }",
+        says: "has the name ``a b`` in backticks",
+        plugins: None,
+    },
+    Refused {
+        source: "namespace Z\n[<!>]\ntype ``Bad`` = { F : int }",
+        says: "has the name ``Bad`` in backticks",
+        plugins: None,
+    },
+    Refused {
+        source: "namespace Z\n[<!>]\ntype Bad = { F : ``Short`` }",
+        says: "has a field F: the name ``Short`` in backticks",
+        plugins: None,
+    },
     Refused {
         source: "namespace Z\nmodule M =\n    [<!>]\n    type Bad = { F : int }",
         says: "is in a module",
@@ -654,7 +673,6 @@ fn the_copys_name_is_refused_in_any_type() {
     let source = |ty: &str| format!("namespace Z\n[<RemoveOptions>]\ntype R = {{ F : {ty} }}\n");
     for ty in [
         "Short",
-        "``Short``",
         "Short option",
         "Short list",
         "Map<int, Short>",
@@ -671,6 +689,22 @@ fn the_copys_name_is_refused_in_any_type() {
     }
     for ty in ["Shorter", "Short<int>", "Short.T", "M.Short"] {
         assert!(generated(&source(ty)).is_ok(), "{ty}");
+    }
+}
+
+/// The records are those that the project's symbols leave in the file, which are those that
+/// F# compiles. (The plugin takes no symbol to be defined.)
+#[test]
+fn the_projects_symbols_say_what_is_in_the_file() {
+    let record = |name: &str| format!("[<RemoveOptions>]\ntype {name} = {{ F : int }}\n");
+    let (one, two) = (record("One"), record("Two"));
+    let text = format!("namespace N\n#if FLAG\n{one}#else\n{two}#endif\n");
+    for (symbols, kept) in [
+        (HashSet::from(["FLAG".to_owned()]), one),
+        (HashSet::new(), two),
+    ] {
+        let given = generated_under(symbols, &text, FileKind::Impl);
+        assert_eq!(given, generated(&format!("namespace N\n{kept}")));
     }
 }
 
