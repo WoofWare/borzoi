@@ -70,9 +70,10 @@ use serde_json::Value;
 use super::LineIndex;
 use super::catch_unwind_silent;
 use super::normalised_ast::{
-    NormalisedDecl, NormalisedModule, NormalisedSigDecl, NormalisedSigModule, fcs_impl_decl_unit,
-    fcs_impl_module_header, fcs_sig_decl_unit, fcs_sig_module_header, impl_decl_unit,
-    impl_module_header, normalise_fcs_dump, normalise_parse, sig_decl_unit, sig_module_header,
+    NormalisedDecl, NormalisedMember, NormalisedModule, NormalisedRoot, NormalisedSigDecl,
+    NormalisedSigModule, NormalisedTypeRepr, fcs_impl_decl_unit, fcs_impl_module_header,
+    fcs_sig_decl_unit, fcs_sig_module_header, impl_decl_unit, impl_module_header,
+    normalise_fcs_dump, normalise_parse, sig_decl_unit, sig_module_header,
 };
 use super::range_audit::{
     fcs_byte_range, fcs_impl_decl_range, fcs_sig_decl_range, first_significant_token_from,
@@ -1354,4 +1355,200 @@ pub fn crlf_units_differ(source: &str) -> Option<String> {
         };
         format!("LF: [{}]\nCRLF: [{}]", show(&want), show(&got))
     })
+}
+
+/// Grades sources that nobody chose one by one: a table's product, or random ones.
+/// `cases` are `(name, source)` pairs, each parsed by us and by FCS. Everything
+/// that differs from FCS is held to `main`, and nothing else is. Whoever adds a
+/// source to a hand-made grid has to answer for how we read it; these only show
+/// whether we read one worse than `main` does. Each difference is a line:
+///
+/// - `{name} | FCS accepts, we reject`, `both accept, with different trees`,
+///   `FCS rejects, we accept` or `we panic`;
+/// - `{name} | loses {kind}@{offset} `{first line}`` for a declaration FCS keeps and
+///   we do not, matched by start and kind; the file's header unit is not graded,
+///   its first declaration is;
+/// - `{name} | places {kind}@{offset} `{first line}` in {ours}, FCS in {fcs}` for one
+///   that we keep in another module;
+/// - `{name} | loses member {n} of {total}` for each type member FCS has more of
+///   than we do, in the whole file, an interface block's among them;
+/// - `{name} | is not compared` where either tree has a node that its normaliser
+///   does not model, so that a tree coming to have one is a difference too.
+///
+/// With [`Compared::Verdicts`], only the first of these.
+///
+/// The lines are pinned in `tests/manifests/{sweep}.txt`, and each must be in the
+/// base file, which has those of the parser on `main` (`tools/cst-grid-base.sh`).
+/// `accepted` names the ones it does not have, each with its reason at the call
+/// site. `update` is the command that regenerates the manifest, for the failure
+/// message.
+///
+/// With `explain` naming one case, prints its source and its lines and checks
+/// nothing.
+pub fn check_sources_no_worse_than_on_main(
+    sweep: &str,
+    compared: Compared,
+    update: &str,
+    cases: &[(String, String)],
+    accepted: &[&str],
+    explain: Option<&str>,
+) {
+    use super::par_map;
+    use borzoi_oracle_harness::manifest::Manifest;
+
+    if let Some(wanted) = explain {
+        let (name, source) = cases
+            .iter()
+            .find(|(name, _)| name == wanted)
+            .unwrap_or_else(|| panic!("no case is named {wanted:?}"));
+        println!("{source}");
+        for line in differences_from_fcs(compared, name, source) {
+            println!("{line}");
+        }
+        return;
+    }
+    let lines: Vec<String> = par_map(cases.len(), |i| {
+        differences_from_fcs(compared, &cases[i].0, &cases[i].1)
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    super::corpus_manifest::check_no_worse_than_base(sweep, &lines, accepted);
+    let actual = Manifest::from_entries(lines).expect("one line per case and finding");
+    super::corpus_manifest::check_manifest(sweep, &actual, update);
+}
+
+/// What [`check_sources_no_worse_than_on_main`] compares of each source.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Compared {
+    /// The verdict, and the tree of a source that both accept.
+    Verdicts,
+    /// Those, and the declarations and members kept.
+    Everything,
+}
+
+/// The lines of [`check_sources_no_worse_than_on_main`] for one source.
+fn differences_from_fcs(compared: Compared, name: &str, source: &str) -> Vec<String> {
+    use super::{fcs_ast_batch, fcs_parse_had_errors};
+    use std::io::Write;
+
+    let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let json = fcs_ast_batch(tmp.path());
+    let fcs_accepts = !fcs_parse_had_errors(&json);
+    // A parse that panics keeps nothing.
+    let parse = catch_unwind_silent(|| borzoi_cst::parser::parse(source)).ok();
+    // `Err` for a tree that its normaliser does not model.
+    let normalise = |f: &dyn Fn() -> NormalisedRoot| {
+        catch_unwind_silent(std::panic::AssertUnwindSafe(f)).map_err(|_| ())
+    };
+    let fcs = normalise(&|| normalise_fcs_dump(&json));
+    let ours = parse
+        .as_ref()
+        .map(|parse| normalise(&|| normalise_parse(parse)));
+
+    let mut lines = Vec::new();
+    match &parse {
+        None => lines.push(format!("{name} | we panic")),
+        Some(parse) if fcs_accepts && !parse.errors.is_empty() => {
+            lines.push(format!("{name} | FCS accepts, we reject"));
+        }
+        Some(parse) if !fcs_accepts && parse.errors.is_empty() => {
+            lines.push(format!("{name} | FCS rejects, we accept"));
+        }
+        Some(_) => {
+            if fcs_accepts && matches!((&ours, &fcs), (Some(Ok(ours)), Ok(fcs)) if ours != fcs) {
+                lines.push(format!("{name} | both accept, with different trees"));
+            }
+        }
+    }
+    if compared == Compared::Verdicts {
+        return lines;
+    }
+    let our_units = parse.as_ref().map_or_else(Vec::new, our_units);
+    for unit in fcs_units(&json, source) {
+        let UnitKey { scope, start, kind } = &unit.key;
+        if kind == "Module" && scope.is_empty() {
+            continue;
+        }
+        let line = source[*start..].lines().next().unwrap_or("");
+        match our_units
+            .iter()
+            .find(|o| o.key.start == *start && o.key.kind == *kind)
+        {
+            None => lines.push(format!("{name} | loses {kind}@{start} `{line}`")),
+            Some(o) if o.key.scope != *scope => lines.push(format!(
+                "{name} | places {kind}@{start} `{line}` in {}, FCS in {}",
+                show_scope(&o.key.scope),
+                show_scope(scope)
+            )),
+            Some(_) => {}
+        }
+    }
+    match (&ours, &fcs) {
+        (Some(Err(())), _) | (_, Err(())) => lines.push(format!("{name} | is not compared")),
+        (ours, Ok(fcs)) => {
+            let ours = ours.iter().flatten().map(members).sum::<usize>();
+            let fcs = members(fcs);
+            lines.extend((ours..fcs).map(|n| format!("{name} | loses member {} of {fcs}", n + 1)));
+        }
+    }
+    lines
+}
+
+/// A unit's enclosing modules, outermost first, as `module[0]/nested@12`.
+fn show_scope(scope: &[Scope]) -> String {
+    let parts: Vec<String> = scope
+        .iter()
+        .map(|s| match s {
+            Scope::Module(i) => format!("module[{i}]"),
+            Scope::Nested(at) => format!("nested@{at}"),
+        })
+        .collect();
+    if parts.is_empty() {
+        "the file".to_string()
+    } else {
+        parts.join("/")
+    }
+}
+
+/// How many type members a file holds: each type definition's object-model
+/// and outer members, an interface block's members among them, in every
+/// module and nested module.
+fn members(root: &NormalisedRoot) -> usize {
+    fn in_members(members: &[NormalisedMember]) -> usize {
+        members
+            .iter()
+            .map(|m| match m {
+                NormalisedMember::Interface {
+                    members: Some(inner),
+                    ..
+                } => 1 + in_members(inner),
+                _ => 1,
+            })
+            .sum()
+    }
+    fn in_decls(decls: &[NormalisedDecl]) -> usize {
+        decls
+            .iter()
+            .map(|d| match d {
+                NormalisedDecl::Types(defs) => defs
+                    .iter()
+                    .map(|def| {
+                        let repr = match &def.repr {
+                            NormalisedTypeRepr::ObjectModel { members, .. } => in_members(members),
+                            _ => 0,
+                        };
+                        repr + in_members(&def.members)
+                    })
+                    .sum(),
+                NormalisedDecl::NestedModule { decls, .. } => in_decls(decls),
+                _ => 0,
+            })
+            .sum()
+    }
+    match root {
+        NormalisedRoot::Impl(file) => file.modules.iter().map(|m| in_decls(&m.decls)).sum(),
+        NormalisedRoot::Sig(_) => 0,
+    }
 }
