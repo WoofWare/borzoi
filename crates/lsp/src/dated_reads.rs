@@ -324,12 +324,7 @@ impl TrustedReads {
             return true;
         }
         self.0.iter().all(|check| {
-            let trusted = if all {
-                checker.asked_since_event(check)
-            } else {
-                checker.still_trusted(check, since)
-            };
-            trusted || checker.confirm_trusted(check)
+            (!all && checker.still_trusted(check, since)) || checker.place_trusted(check)
         })
     }
 }

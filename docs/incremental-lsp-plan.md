@@ -5730,13 +5730,20 @@ evaluation and shown diagnostics after a structural one.
 text, listing, kind or canonical path has none until it is asked. So the first
 event after it was read asks it, wherever it is, and it then rests on the devices
 of every step of the walk to it and of the file it is of
-(`ReadChecks::confirm_trusted`). Unknown devices are doubted ones; there is no
+(`ReadChecks::place_trusted`). Unknown devices are doubted ones; there is no
 third state. The mount of the version's directory would not do in their place: a
 file in a version can be a link into another mount.
 
-A read shared by several holders is asked once (`ReadChecks::still_trusted`), so
-the first event costs what the distinct reads cost, however many projects share an
-SDK.
+A place is evidence of one ask. A version's directory can be put elsewhere with a
+link to it left behind, and every answer be the same, even of the same file. So
+each ask that places a read walks to it again, a read taken again has no place
+until asked, and a look that fails on the way gives none. An env asks after every
+event, needs no place, and learns none: its ask does not stand for an
+evaluation's (Codex found each of the four kept).
+
+A read that several evaluations share is asked once for an event, and an env asks
+nothing that one of them did (`ReadChecks::still_trusted`), so the first event
+costs what the distinct reads cost, however many projects share an SDK.
 
 A value made while another directory stood in for one trusts what it saw until an
 event, as before: that is a change no event follows.
@@ -5754,19 +5761,19 @@ items) and Fantomas.Core.Tests:
 
 | | before | after | every mount taken as unknown |
 |---|---:|---:|---:|
-| Incremental: `keystroke` | 42.1 M | 41.9 M | no event, so the same |
-| the first `source-save` after an evaluation | 184.8 M | 195.5 M | 350 M |
-| a later one | 60.9 M | 60.9 M | 352 M |
-| the first `unrelated-save` after an evaluation | 200.3 M | 195.8 M | 353 M |
-| a later one | 75.1 M | 60.9 M | 357 M |
-| Fantomas: `keystroke` | 157.4 M | 157.2 M | no event, so the same |
-| the first `source-save` after an evaluation | 195 M | 204 M | 461 M |
-| a later one | 94.7 M | 94.8 M | 463 M |
-| the first `unrelated-save` after an evaluation | 207 M | 202 M | 465 M |
-| a later one | 106.2 M | 94.0 M | 468 M |
+| Incremental: `keystroke` | 41.9 M | 41.8 M | no event, so the same |
+| the first `source-save` after an evaluation | 185.0 M | 195.2 M | 307 M |
+| a later one | 60.6 M | 60.6 M | 310 M |
+| the first `unrelated-save` after an evaluation | 199.0 M | 194.6 M | 310 M |
+| a later one | 74.8 M | 70.4 M | 313 M |
+| Fantomas: `keystroke` | 157.6 M | 157.4 M | no event, so the same |
+| the first `source-save` after an evaluation | 195 M | 204 M | 384 M |
+| a later one | 94.6 M | 94.6 M | 385 M |
+| the first `unrelated-save` after an evaluation | 207 M | 202 M | 387 M |
+| a later one | 105.7 M | 101.2 M | 388 M |
 
-A first round on Fantomas takes 17 M more in about half the runs, before and
-after alike; the figures are of the others. Where no mount is known every event
+A first round on Fantomas takes 17 M more in some runs, before and after alike;
+the figures are of the others. Where no mount is known every event
 costs the last column, which grows with the distinct files read and not with the
 projects that share them.
 
@@ -5776,6 +5783,10 @@ Oracle:
   is confirmed, a DLL's bytes among it, with either mount quiet and with both. An
   env is graded over every case; an evaluation over changes to quiet mounts, D3's
   axiom being what it has of the others.
+- `read_checks::tests::mounts::a_trusted_read_rests_on_the_way_it_was_last_found`:
+  every two of six ways to one answer, the second learnt by an evaluation's ask, by
+  an env's first, or by reading again, with each one look of that generation
+  failing, then every silent change on the mount that is not known.
 - `semantic::silent_change_tests`: #2132's rows for an env that exists, each
   project's evaluation and shown diagnostics, over an SDK or a DLL changed with
   its stamps held (`held_still::hold_tree_still`), each against a server that
