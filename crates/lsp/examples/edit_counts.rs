@@ -117,6 +117,8 @@
 //!   answers, and the event is all the server is told. Each round is then
 //!   followed by the keystroke's requests, and its rows report what the
 //!   measured project paid for a change it does not depend on.
+//!   `source-save` reports `E` changed, as an editor's save of it does, and
+//!   writes nothing.
 //!   `own-save` saves the measured project's own `.fsproj` without changing
 //!   it, as an editor's save of an unmodified buffer does: it writes the
 //!   file's bytes back in place (no truncation, so a concurrent reader of
@@ -1541,6 +1543,8 @@ enum Script {
     UnrelatedBuild,
     /// Report another project's `.fsproj` changed, as a save of it does.
     UnrelatedSave,
+    /// Report `E` changed, as a save of it does.
+    SourceSave,
     /// Write the measured project's `.fsproj` back unchanged, and report it.
     OwnSave,
     /// Add an XML comment to the measured project's `.fsproj`, or take it
@@ -1552,8 +1556,13 @@ enum Script {
 
 /// The files a round of `script` reports changed in the project at
 /// `unrelated`: its `bin` and `obj` output DLLs under the Debug
-/// configuration, or its `.fsproj`.
-fn unrelated_changes(script: Script, unrelated: &Path, project: &Path) -> Vec<PathBuf> {
+/// configuration, or its `.fsproj`; or `source`, the measured project's.
+fn unrelated_changes(
+    script: Script,
+    unrelated: &Path,
+    project: &Path,
+    source: &Path,
+) -> Vec<PathBuf> {
     let dir = unrelated.parent().expect("a project directory");
     let name = unrelated
         .file_stem()
@@ -1563,6 +1572,7 @@ fn unrelated_changes(script: Script, unrelated: &Path, project: &Path) -> Vec<Pa
     match script {
         Script::Keystroke | Script::BlockedEdit => Vec::new(),
         Script::UnrelatedSave => vec![unrelated.to_path_buf()],
+        Script::SourceSave => vec![source.to_path_buf()],
         Script::OwnSave | Script::OwnComment => vec![project.to_path_buf()],
         Script::UnrelatedBuild => {
             let tfm = checked_workspace()
@@ -2086,11 +2096,12 @@ fn main() {
         Ok("keystroke") | Err(_) => Script::Keystroke,
         Ok("unrelated-build") => Script::UnrelatedBuild,
         Ok("unrelated-save") => Script::UnrelatedSave,
+        Ok("source-save") => Script::SourceSave,
         Ok("own-save") => Script::OwnSave,
         Ok("own-comment") => Script::OwnComment,
         Ok("blocked-edit") => Script::BlockedEdit,
         Ok(other) => panic!(
-            "EDIT_COUNTS_SCRIPT is `keystroke`, `unrelated-build`, `unrelated-save`, `own-save`, `own-comment` or `blocked-edit`, not {other:?}"
+            "EDIT_COUNTS_SCRIPT is `keystroke`, `unrelated-build`, `unrelated-save`, `source-save`, `own-save`, `own-comment` or `blocked-edit`, not {other:?}"
         ),
     };
     let burst = env_usize("EDIT_COUNTS_BURST");
@@ -2169,12 +2180,14 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("WoofWare.Incremental.Test/WoofWare.Incremental.Test.fsproj"));
     let unrelated = std::path::absolute(&unrelated).expect("an absolute project path");
-    let changes = unrelated_changes(script, &unrelated, &project);
+    let changes = unrelated_changes(script, &unrelated, &project, &compile[early]);
     if !matches!(script, Script::Keystroke | Script::BlockedEdit) {
-        // `own-save` and `own-comment` touch only the measured project.
+        // These touch only the measured project.
         assert!(
-            matches!(script, Script::OwnSave | Script::OwnComment)
-                || client_fs::is_file(&unrelated),
+            matches!(
+                script,
+                Script::SourceSave | Script::OwnSave | Script::OwnComment
+            ) || client_fs::is_file(&unrelated),
             "{} does not exist (set EDIT_COUNTS_UNRELATED)",
             unrelated.display()
         );
@@ -2343,6 +2356,7 @@ fn main() {
             Script::BlockedEdit => unreachable!("blocked-edit returned above"),
             Script::UnrelatedBuild
             | Script::UnrelatedSave
+            | Script::SourceSave
             | Script::OwnSave
             | Script::OwnComment => {
                 if script == Script::OwnSave {
@@ -2420,6 +2434,14 @@ fn main() {
         format!("{total} max"),
         columns(&max, Window::WholeGenerations)
     );
+    // The first event after an evaluation asks what no later one does.
+    for (round, cost) in ["first", "second"].into_iter().zip(&totals) {
+        println!(
+            "{:<34} {}",
+            format!("{round} round"),
+            columns(cost, Window::WholeGenerations)
+        );
+    }
     if burst.is_some() {
         println!(
             "burst answers: {} with a result ({} runs, {} from another's run), {} ContentModified, \

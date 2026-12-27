@@ -46,9 +46,10 @@
 //! - `CheckedReads::new` asserts that every read has a check, not what date the
 //!   checks were made as of, which must be the set's. `cached_or_evaluated`
 //!   makes them by `Evaluation::checks_and_exempt`, which uses it.
-//! - `CheckedReads::confirm` is told whether a watch event has arrived since
-//!   the exempt reads were last confirmed. `Workspace::validate` tells it what
-//!   `Workspace::note_structural_event` recorded.
+//! - `CheckedReads::confirm` is told whether a structural event has arrived
+//!   since the exempt reads were last confirmed. `Workspace::validate` tells it
+//!   what `Workspace::note_structural_event` recorded. Of every other event the
+//!   checker's own count tells it.
 //!
 //! A read set does not pair with a date taken after its reads:
 //!
@@ -299,7 +300,38 @@ pub(crate) struct CheckedReads {
     confirmed: Vec<Check>,
     /// The reads trusted without confirming them until a watch event (D3's
     /// axiom).
-    exempt: Vec<Check>,
+    exempt: TrustedReads,
+}
+
+/// The reads a cached value trusts rather than confirms: those of installed
+/// contents, which D3's axiom says an installer never changes in place. What
+/// they rest on is not known until they are asked, so the first event after they
+/// were read asks each; a later one asks those on a mount it does not find known
+/// ([`ReadChecks::still_trusted`]).
+#[derive(Debug)]
+pub(crate) struct TrustedReads(Vec<Check>);
+
+impl TrustedReads {
+    pub(crate) fn new(checks: Vec<Check>) -> TrustedReads {
+        TrustedReads(checks)
+    }
+
+    /// Whether they hold, each as good as asked when `checker`'s count of events
+    /// was `since`: asking each that an event since has doubted, or every one if
+    /// `all`, but none that has been asked since the last event, for whomever.
+    pub(crate) fn hold<D: Probe>(&self, checker: &ReadChecks<D>, since: Epoch, all: bool) -> bool {
+        if !all && checker.epoch() <= since {
+            return true;
+        }
+        self.0.iter().all(|check| {
+            let trusted = if all {
+                checker.asked_since_event(check)
+            } else {
+                checker.still_trusted(check, since)
+            };
+            trusted || checker.confirm_trusted(check)
+        })
+    }
 }
 
 impl CheckedReads {
@@ -326,7 +358,7 @@ impl CheckedReads {
         CheckedReads {
             reads,
             confirmed,
-            exempt,
+            exempt: TrustedReads::new(exempt),
         }
     }
 
@@ -335,15 +367,15 @@ impl CheckedReads {
     }
 
     /// Whether the checks hold, as `checker`, which dated the reads, confirms
-    /// them: the exempt ones too `after_event`, which says that a watch event
-    /// has arrived since they were last confirmed, and is the caller's to
-    /// know. If they hold, the reads are as good as made again, and are dated
-    /// by when the confirmation began.
-    pub(crate) fn confirm<D: Probe>(&mut self, checker: &ReadChecks<D>, after_event: bool) -> bool {
-        self.reads.began.epoch_in(checker);
+    /// them: of the exempt ones, those an event since has doubted, or every one
+    /// after a `structural` event, which is the caller's to know of. If they
+    /// hold, the reads are as good as made again, and are dated by when the
+    /// confirmation began.
+    pub(crate) fn confirm<D: Probe>(&mut self, checker: &ReadChecks<D>, structural: bool) -> bool {
+        let since = self.reads.began.epoch_in(checker);
         let began = ReadsBegan::now(checker);
         let holds = self.confirmed.iter().all(|check| checker.holds(check))
-            && (!after_event || self.exempt.iter().all(|check| checker.holds(check)));
+            && self.exempt.hold(checker, since, structural);
         if holds {
             self.reads.began = began;
         }
@@ -353,7 +385,7 @@ impl CheckedReads {
     /// The checks alone, for a holder that keeps their witnesses.
     pub(crate) fn into_checks(self) -> Vec<Check> {
         let mut checks = self.confirmed;
-        checks.extend(self.exempt);
+        checks.extend(self.exempt.0);
         checks
     }
 }

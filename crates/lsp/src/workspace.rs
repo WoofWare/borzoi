@@ -43,7 +43,7 @@
 //! [`crate::fsproj_diagnostics`]), but evaluation still completes and the
 //! body's own `<DefineConstants>` are still collected.
 
-use crate::dated_reads::{CheckedReads, DatedObserver, DatedReads, ReadsBegan};
+use crate::dated_reads::{CheckedReads, DatedObserver, DatedReads, ReadsBegan, TrustedReads};
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::named::Named;
 use crate::observed::Calls;
@@ -505,7 +505,9 @@ struct CachedEvaluation {
     /// (`project_graph_impl`). Kept with its checks, confirmed before serving
     /// `evaluated` again, and dated by when they last were, or by the
     /// evaluation. Those of immutable contents are exempt (D3's axiom;
-    /// `Evaluation::checks_and_exempt`), confirmed only after a structural
+    /// `Evaluation::checks_and_exempt`), asked at the first event after they
+    /// were read, by any that finds a mount they rest on not known
+    /// (`TrustedReads`), and all of them after a structural
     /// watch event ([`Self::event_since`]): an event is what covers an
     /// in-place change to an installed version.
     reads: CheckedReads,
@@ -956,7 +958,9 @@ struct ImmutableRoots {
 #[derive(Debug)]
 pub struct BufferReads {
     checks: Vec<Check>,
-    exempt: Vec<Check>,
+    exempt: TrustedReads,
+    /// How many watch events had reached the workspace when the reads began.
+    since: Epoch,
     generation: ProjectsGeneration,
 }
 
@@ -985,11 +989,13 @@ impl ShownBuffers {
 }
 
 /// What the diagnostics the client shows for a `.fsproj` buffer read
-/// ([`Workspace::show_buffer_diagnostics`]), and whether a watch event has
-/// arrived since they were last confirmed.
+/// ([`Workspace::show_buffer_diagnostics`]), how many watch events had reached
+/// the workspace when they were last confirmed, and whether a structural one
+/// has arrived since.
 struct BufferChecks {
     checks: Vec<Check>,
-    exempt: Vec<Check>,
+    exempt: TrustedReads,
+    since: Epoch,
     event_since: bool,
 }
 
@@ -1644,7 +1650,8 @@ impl Workspace {
         let (checks, exempt) = partition.checks(checker, began);
         BufferReads {
             checks,
-            exempt,
+            exempt: TrustedReads::new(exempt),
+            since: began.epoch(),
             generation: self.projects_generation,
         }
     }
@@ -1662,6 +1669,7 @@ impl Workspace {
             let BufferReads {
                 checks,
                 exempt,
+                since,
                 generation,
             } = reads;
             self.buffers.insert(
@@ -1669,6 +1677,7 @@ impl Workspace {
                 BufferChecks {
                     checks,
                     exempt,
+                    since,
                     event_since: generation != self.projects_generation,
                 },
             );
@@ -1705,8 +1714,10 @@ impl Workspace {
             .iter_mut()
             .filter_map(|(uri, buffer)| {
                 let holds = buffer.checks.iter().all(|check| checker.holds(check))
-                    && (!buffer.event_since
-                        || buffer.exempt.iter().all(|check| checker.holds(check)));
+                    && buffer
+                        .exempt
+                        .hold(checker, buffer.since, buffer.event_since);
+                buffer.since = checker.epoch();
                 buffer.event_since = false;
                 (!holds).then(|| uri.clone())
             })
@@ -2121,7 +2132,11 @@ impl Workspace {
             .iter()
             .all(|(path, stamp)| self.checker.stamp(path) == Some(*stamp))
             && checks.checks.iter().all(|check| self.checker.holds(check))
-            && (!after_event || checks.exempt.iter().all(|check| self.checker.holds(check)));
+            && (!after_event
+                || checks
+                    .exempt
+                    .iter()
+                    .all(|check| self.checker.holds_after_event(check)));
         let spent = minus(self.checker.counts_so_far(), before);
         self.env_counts.set(self.env_counts.get() + spent);
         holds

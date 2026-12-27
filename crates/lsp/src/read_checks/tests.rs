@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use borzoi_msbuild::observed::{EntryKind, Failure, Listed, TextDigest, text_digest};
+use borzoi_msbuild::observed::{EntryKind, Failure, Listed, TextDigest, bytes_digest, text_digest};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
 
@@ -517,6 +517,19 @@ impl Model {
         }
     }
 
+    /// The stamp a whole-file read of `path` records.
+    fn file_stamp(&self, path: &Path) -> Result<FileStamp, Failure> {
+        let stamp = self.stamp(path).map_err(|err| Failure::of(&err))?;
+        Ok(FileStamp {
+            dev: stamp.dev,
+            ino: stamp.ino,
+            len: stamp.size,
+            mtime_ns: stamp.mtime.0,
+            ctime_ns: stamp.ctime.map(|time| time.0),
+            racy: stamp.is_racy(Nanos(self.clock)),
+        })
+    }
+
     /// The text a whole-file read of `path` finds, or why it finds none.
     fn text(&self, path: &Path) -> Result<String, Failure> {
         borzoi_msbuild::observed::text_answer(self.bytes(path))
@@ -598,8 +611,14 @@ fn spelt_as_a_directory(path: &Path) -> bool {
 }
 
 impl Probe for Rc<RefCell<Model>> {
-    fn file_stamp(&self, _path: &Path) -> Result<FileStamp, Failure> {
-        unreachable!("the model's evaluations record no stamps")
+    fn file_stamp(&self, path: &Path) -> Result<FileStamp, Failure> {
+        self.borrow().file_stamp(path)
+    }
+
+    fn racy_content(&self, path: &Path, digest: u128) -> Option<FileStamp> {
+        let model = self.borrow();
+        let bytes = model.bytes(path).ok()?;
+        (bytes_digest(&bytes) == digest).then(|| model.file_stamp(path).unwrap())
     }
 
     fn canonical_spells_as_asked(&self) -> bool {

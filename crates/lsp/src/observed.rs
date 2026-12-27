@@ -263,7 +263,10 @@ impl Disk for HostDisk {
         if let Some(stamp) = held_still::held_stamp(path) {
             return Ok(stamp);
         }
-        std::fs::metadata(path).map(|meta| stamp_of(&meta))
+        let stamp = std::fs::metadata(path).map(|meta| stamp_of(&meta));
+        #[cfg(any(test, feature = "test-support"))]
+        let stamp = stamp.map(|stamp| held_still::silent(path, true, stamp));
+        stamp
     }
 
     fn read(&self, path: &Path) -> std::io::Result<(Stamp, Vec<u8>)> {
@@ -275,6 +278,8 @@ impl Disk for HostDisk {
         // Stamp first: a write after this moves the stamp, so the next
         // generation re-reads whatever the read below saw.
         let stamp = stamp_of(&meta);
+        #[cfg(any(test, feature = "test-support"))]
+        let stamp = held_still::silent(path, true, stamp);
         let mut bytes = Vec::with_capacity(stamp.size as usize);
         file.read_to_end(&mut bytes)?;
         Ok((stamp, bytes))
@@ -314,8 +319,11 @@ impl crate::read_checks::Probe for HostDisk {
             });
         }
         let kind = meta.file_type();
+        let stamp = stamp_of(&meta);
+        #[cfg(any(test, feature = "test-support"))]
+        let stamp = held_still::silent(path, false, stamp);
         Ok(Lstat {
-            stamp: stamp_of(&meta),
+            stamp,
             access: access_of(&meta),
             kind: if kind.is_symlink() {
                 Kind::Link
@@ -352,7 +360,10 @@ impl crate::read_checks::Probe for HostDisk {
         &self,
         path: &Path,
     ) -> Result<borzoi_msbuild::observed::FileStamp, borzoi_msbuild::observed::Failure> {
-        borzoi_msbuild::observed::stamp_now(path)
+        let stamp = borzoi_msbuild::observed::stamp_now(path);
+        #[cfg(any(test, feature = "test-support"))]
+        let stamp = stamp.map(|stamp| held_still::silent_file(path, stamp));
+        stamp
     }
 
     fn racy_content(
@@ -360,10 +371,13 @@ impl crate::read_checks::Probe for HostDisk {
         path: &Path,
         digest: u128,
     ) -> Option<borzoi_msbuild::observed::FileStamp> {
-        match borzoi_msbuild::observed::racy_content_now(path, digest) {
-            (true, Ok(stamp)) => Some(stamp),
-            _ => None,
-        }
+        let stamp = match borzoi_msbuild::observed::racy_content_now(path, digest) {
+            (true, Ok(stamp)) => stamp,
+            _ => return None,
+        };
+        #[cfg(any(test, feature = "test-support"))]
+        let stamp = held_still::silent_file(path, stamp);
+        Some(stamp)
     }
 }
 
@@ -630,7 +644,12 @@ pub(crate) mod host_fs {
 /// `test-support` feature, the integration tests.
 #[cfg(any(test, feature = "test-support"))]
 pub mod held_still {
+    use std::collections::HashMap;
     use std::path::{Path, PathBuf};
+
+    use borzoi_msbuild::observed::FileStamp;
+
+    use crate::vfs::Stamp;
 
     std::thread_local! {
         /// The directories [`hold_ancestors_still`] holds on this thread,
@@ -641,6 +660,98 @@ pub mod held_still {
         /// What [`hold_every_mount`] has [`super::HostDisk`] answer of every
         /// mount on this thread, while a [`HeldClass`] lives.
         static CLASS: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+
+    std::thread_local! {
+        /// The stamps [`hold_tree_still`] holds on this thread, while a
+        /// [`HeldTree`] lives: each entry's own, and that of what it leads to.
+        static TREE: std::cell::RefCell<Option<HashMap<PathBuf, [Stamp; 2]>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// The stamp [`super::HostDisk`] answers for the entry at `path`, or for
+    /// what it leads to if `followed`, whose stamp is really `now`.
+    pub(super) fn silent(path: &Path, followed: bool, now: Stamp) -> Stamp {
+        TREE.with_borrow(|tree| {
+            let Some(tree) = tree else { return now };
+            // By its own path, whatever links the one asked goes through.
+            #[allow(clippy::disallowed_methods)]
+            let own = match (path.parent(), path.file_name()) {
+                (Some(dir), Some(name)) => std::fs::canonicalize(dir).map(|dir| dir.join(name)),
+                _ => Ok(path.to_path_buf()),
+            };
+            let held = own.ok().and_then(|own| tree.get(&own).copied());
+            held.map_or(now, |held| held[usize::from(followed)])
+        })
+    }
+
+    /// [`silent`], of the stamp a whole-file read records.
+    pub(super) fn silent_file(path: &Path, now: FileStamp) -> FileStamp {
+        let as_held = Stamp {
+            dev: now.dev,
+            ino: now.ino,
+            size: now.len,
+            mtime: crate::vfs::Nanos(now.mtime_ns),
+            ctime: now.ctime_ns.map(crate::vfs::Nanos),
+        };
+        let held = silent(path, true, as_held);
+        if held == as_held {
+            return now;
+        }
+        FileStamp {
+            dev: held.dev,
+            ino: held.ino,
+            len: held.size,
+            mtime_ns: held.mtime.0,
+            ctime_ns: held.ctime.map(|time| time.0),
+            racy: false,
+        }
+    }
+
+    /// Hold the stamps of everything at or below `root`, a canonical path, as
+    /// they are now, on the calling thread while the guard lives: a change made
+    /// after this is silent, as on a mount whose stamps do not move (D1's "not
+    /// covered"), to what a checker or the sources ask of the disk. Entries made
+    /// after it have the stamps they have. An evaluation or a build records the
+    /// stamps there are, so what one made since holds of a changed file is not
+    /// what is held here.
+    pub fn hold_tree_still(root: &Path) -> HeldTree {
+        let mut held = HashMap::new();
+        let mut left = vec![root.to_path_buf()];
+        while let Some(path) = left.pop() {
+            #[allow(clippy::disallowed_methods)]
+            let (own, followed) = (
+                std::fs::symlink_metadata(&path).unwrap(),
+                std::fs::metadata(&path),
+            );
+            let stamps = [&own, followed.as_ref().unwrap_or(&own)].map(super::stamp_of);
+            if own.is_dir() {
+                #[allow(clippy::disallowed_methods)]
+                left.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+            }
+            held.insert(path, stamps);
+        }
+        TREE.with_borrow_mut(|tree| {
+            assert!(tree.is_none(), "a thread holds one tree");
+            *tree = Some(held);
+        });
+        HeldTree {
+            _thread: std::marker::PhantomData,
+        }
+    }
+
+    /// Holds a tree's stamps on the thread that made it ([`hold_tree_still`])
+    /// until it is dropped.
+    #[must_use]
+    pub struct HeldTree {
+        /// Not `Send`: what it holds is the making thread's.
+        _thread: std::marker::PhantomData<*const ()>,
+    }
+
+    impl Drop for HeldTree {
+        fn drop(&mut self) {
+            TREE.set(None);
+        }
     }
 
     pub(super) fn held_class() -> Option<bool> {
