@@ -42,6 +42,8 @@ impl Directory {
     pub fn open(path: &Path, calls: &mut Calls) -> Option<Directory> {
         use std::os::unix::fs::OpenOptionsExt as _;
         calls.opens += 1;
+        #[cfg(test)]
+        borzoi_msbuild::observed::link_limit::check(path).ok()?;
         let handle = File::options()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
