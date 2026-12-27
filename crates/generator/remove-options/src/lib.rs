@@ -41,8 +41,8 @@
 //! The file is the plugin's but for three things. It has no comments, as `borzoi-print`'s tree
 //! has none, and the plugin copies the record's and writes its own. Its sections are in the
 //! order of the records, where the plugin puts those of one namespace together. And the
-//! records are those that the project's conditional compilation symbols leave in the file, as
-//! F# compiles it, where the plugin takes no symbol to be defined.
+//! records are those that the conditional compilation symbols leave in the file, as the host
+//! is told them, where the plugin takes no symbol to be defined.
 //!
 //! # What it refuses
 //!
