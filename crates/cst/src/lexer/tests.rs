@@ -939,6 +939,45 @@ fn a_long_run_of_ignored_operator_characters_lexes_in_linear_time() {
     }
 }
 
+/// A run of 25,000 characters, ASCII or not, of one, two or three bytes or
+/// mixed, lexes and parses wherever a long run can stand: an
+/// identifier, a comment of each kind, a `#!` or `#:` line, a backticked name,
+/// a string of each kind, a character literal's neighbourhood, an `#if` symbol
+/// and a directive's argument. It parses on the test's own thread, whose stack
+/// a lexer that recursed once a character would overflow.
+#[test]
+fn long_runs_do_not_overflow_the_stack() {
+    const SHAPES: &[&str] = &[
+        "let x = {R}\n",
+        "let x{R} = 1\n",
+        "let {R}x = 1\n",
+        "let x = 1 // {R}\n",
+        "#!{R}\nlet x = 1\n",
+        "#: {R}\nlet x = 1\n",
+        "let ``{R}`` = 1\n",
+        "let x = 1 (* {R} *)\n",
+        "let x = \"{R}\"\n",
+        "let x = @\"{R}\"\n",
+        "let x = \"\"\"{R}\"\"\"\n",
+        "let x = $\"{R}\"\n",
+        "#if {R}\nlet x = 1\n#endif\n",
+        "#nowarn \"{R}\"\nlet x = 1\n",
+        "#foo {R}\nlet x = 1\n",
+        "let x = 'a' {R}\n",
+    ];
+    for run in ["a", "\u{e9}", "\u{4e2d}", "a\u{e9}\u{4e2d}_'1"] {
+        for shape in SHAPES {
+            let source = shape.replace("{R}", &run.repeat(25_000));
+            let parsed = crate::parser::parse(&source);
+            assert_eq!(
+                usize::from(parsed.root.text().len()),
+                source.len(),
+                "{shape:?} with {run:?}"
+            );
+        }
+    }
+}
+
 /// A byte-order mark is trivia only as the file's first character; anywhere
 /// else, outside an identifier, it is FCS's unexpected character (#1381).
 #[test]

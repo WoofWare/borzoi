@@ -1,9 +1,8 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all fsyacc_engine::the_grading_holds_over_hostile_source
-"\n#if X\nlet y = )\n#endif\n let x = (* c *) \n   end | _ ->\n#line 1 \"Other.fs\"\nmodule HostileAfterLine =\n    let x = 1\n"	not-compared: may hold a line directive fsharp[6:3-6:6 2:4-2:7] engine[6:3-6:6 9:4-9:7]
+"[| fun x ->\n# 1 \"Other.fs\"\nmodule HostileAfterShortLine =\n    let x = 1\n"	not-compared: may hold a line directive fsharp[1:0-1:6] engine[3:0-3:6]
 "module M\nlet a = 1\n  let b = 2\nlet c = (\n#if X\nlet d = ]\n#endif\n# 1 \"Other.fs\"\nmodule HostileAfterShortLine =\n    let x = 1\n"	not-compared: may hold a line directive fsharp[3:2-3:5 3:0-3:0] engine[3:2-3:5 11:0-11:0]
 "module M\nlet a = 1\n  let b = 2\nlet c = (\n#if X\nlet d = ]\n#endif\n#line 1 \"Other.fs\"\nmodule HostileAfterLine =\n    let x = 1\n"	not-compared: may hold a line directive fsharp[3:2-3:5 3:0-3:0] engine[3:2-3:5 11:0-11:0]
 "module M\nlet a = 1\n  let b = 2\nlet c = (\n#if X\nlet d = ]\n#endif\n#line 100000\nmodule HostileAfterFarLine =\n    let x = 1\n"	not-compared: may hold a line directive fsharp[3:2-3:5 100002:0-100002:0] engine[3:2-3:5 11:0-11:0]
 "module M\nlet a = 1\n  let b = 2\nlet c = (\n#if X\nlet d = ]\n#endif\n(* c *) #line 1 \"Other.fs\"\nmodule HostileAfterLateLine =\n    let x = 1\n"	not-compared: may hold a line directive fsharp[3:2-3:5 3:0-3:0] engine[3:2-3:5 11:0-11:0]
-"module N = match a with let x =\n#line 100000\nmodule HostileAfterFarLine =\n    let x = 1\n"	not-compared: may hold a line directive fsharp[1:24-1:27 100000:0-100000:6] engine[1:24-1:27 3:0-3:6]
