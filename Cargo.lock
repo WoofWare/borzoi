@@ -229,6 +229,7 @@ dependencies = [
  "borzoi-astgen",
  "borzoi-cst",
  "borzoi-generator",
+ "borzoi-generator-author",
  "borzoi-generator-fixture",
  "borzoi-oracle-harness",
  "borzoi-print",
@@ -259,10 +260,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "borzoi-generator-author"
+version = "0.1.0"
+dependencies = [
+ "borzoi-generator",
+ "borzoi-print",
+ "borzoi-print-wire",
+ "borzoi-syntax-wire",
+]
+
+[[package]]
 name = "borzoi-generator-fixture"
 version = "0.1.0"
 dependencies = [
  "borzoi-generator",
+ "borzoi-generator-author",
  "borzoi-print",
  "borzoi-print-wire",
 ]
