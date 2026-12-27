@@ -2,21 +2,39 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its second review.** Branch `claude/composed-sources-2124`, one commit, `6f24f5036`, on `main` at `f5a34d63d`.
+**Ready for its third review.** Branch `claude/composed-sources-2124`, one commit, `78c04fd4f`, on `main` at `62ba4c1f5`.
 It changes tests alone, and no parser code. The filter branches sit on it, so please land it before them.
 
-## The first review's three finds, all fixed
+## The second review's three finds, all fixed
 
-| find | fix | what the fix showed |
-|---|---|---|
-| A case without an attribute was indented twice, so its name was wrong | The prefix is written only when there is one. Each program's layout is now also read back from its text and held to the case's name, so a wrong indent fails at once (I put the mistake back to see it fail) | `main` rejects 4,217 valid programs of the table, not 3,747 |
-| A file that both accept, with a tree that can't be compared, passed in silence | It is a finding of its own, `both accept, and a tree cannot be compared` | – |
-| An exception's members weren't counted | I went through every declaration that can hold others. Counted now: members of types **and exceptions**, members of **object expressions**, and what follows an **`and`**, for types and for bindings | The search I run outside the repo had the same gap, and I corrected it too |
+| find | fix |
+|---|---|
+| Members were compared by how many there are | Each thing inside a declaration now has a kind, a start and what holds it, and is matched by kind and start: members, object members, types and bindings after `and` |
+| One construct that a normaliser doesn't model hid them all | All four come from the raw trees on both sides (new file `common/inside.rs`), so nothing is skipped, and the line `is not compared` is gone. The first point and this one are one change |
+| A declaration kept in another place failed the gate | It is in the exact manifest, and is no longer held to `main` |
 
-Unit tests cover the last two: `an_accepted_tree_that_cannot_be_compared_is_a_finding` and
-`what_is_inside_a_declaration_is_counted`.
+**Your two cases are fixed tests.** In random edit 10598, F#'s `N` is reported lost although we keep `M`
+(`another_member_does_not_make_up_for_a_lost_one`). In case 2246, taking the object expression's member out of our tree
+is reported, beside the `[<A` that can't be normalised (`a_loss_shows_beside_what_no_normaliser_models`). A third test holds the
+rule about places.
 
-**The filter branches pass the corrected sets:** 2124g, 2124e, 2124d, 2124f and 2124h, each by itself, have nothing worse.
+**The two sides are checked against each other.** Where both accept a program and the trees are equal, the lists of what
+is inside must be equal too, or the sweep fails. Over 19,318 real sources with equal trees I found one shape where they
+aren't: a type extension on a tuple (`type (A * B) with …`), whose start the two sides give differently. None of the three
+sets has one, and one that came in would fail loudly.
+
+**The gate, read against the whole of "What recovery must match":**
+
+| what differs | what happens |
+|---|---|
+| Code F# accepts, and `main` reads right | a hard failure, and the accepted list is refused for it |
+| Code F# accepts, and `main` already misreads | a new kind of misreading fails, and may be accepted by name |
+| Code F# rejects: a loss, or a new wrong accept | fails unless it is in the accepted list, with its issue |
+| Code F# rejects: a declaration kept elsewhere | recorded in the manifest only |
+
+**One judgement to check, in the second row.** #2242's fix alone turns 106 of the table's programs from "accepted, with the
+wrong tree" into "rejected". `main` reads none of them right. I let such a line be accepted by name, and don't let it
+pass in silence.
 
 ## What it adds
 
@@ -26,7 +44,7 @@ it where the parser on `main` agrees.
 | set | sources | what is compared |
 |---|---|---|
 | `composed_pairs`: every declaration after every other | 25,245 programs: 17 first ones, 11 second ones, three ways to give attributes, nine ways to follow, five containers | verdicts, and trees of accepted files |
-| `composed_programs`: random nested programs | 6,000, a good third valid | the same, and the declarations kept, with their modules and what is inside them |
+| `composed_programs`: random nested programs | 6,000, a good third valid | the same, and the declarations kept and what is inside them, by kind and start |
 | `random_edits_recovery`: random damage | 12,000 | the same |
 
 The three take about two minutes together. In their first form they found what the two reviews of 2124a had found: 89 and
@@ -37,7 +55,7 @@ The three take about two minutes together. In their first form they found what t
 Of the 25,245 programs, `main` rejects 4,217 that F# accepts, has another tree for 429, and accepts 807 that F# rejects.
 
 - **In 2,652 of the 4,217 the first declaration has two members on one line** (`member _.M = 1; member _.N = 2`). `main`
-  then rejects what follows. This is #2137 in valid code, and much commoner than its issue says.
+  then rejects what follows. This is #2242.
 - **924 follow a `module C = begin … end` or an `extern`.** The change to module declarations is for those.
 
 ## Checks
@@ -49,13 +67,24 @@ Of the 25,245 programs, `main` rejects 4,217 that F# accepts, has another tree f
 | `cargo clippy -p borzoi-cst --lib -- -D warnings` | pass |
 | `cargo doc`, `-D warnings`, `borzoi-cst` and `borzoi-oracle-harness` | pass |
 | `cargo test -p borzoi-oracle-harness` (it wants a row for each new generator) | 290 pass |
-| `cargo test -p borzoi-cst --test all`, the case groups' check and the groups that use `common/recovery.rs` | 72 pass |
+| `cargo test -p borzoi-cst --test all`, the case groups' check and the groups that use `common/recovery.rs` | 74 pass |
 | `bash tools/ci/corpus-sweeps.sh recovery` | 6 pass, the three new ones among them |
 
 I didn't run the other tests: no code of theirs has changed. I didn't run `tools/cst-grid-base.sh` itself, which would
-regenerate every base file. I made these three the way it does, over `f5a34d63d`'s parser, and its new lines are checked
-with `bash -n` alone. The rebase onto that `main` moved nothing in them. Nothing was run on macOS.
+regenerate every base file. I made these three the way it does, over `62ba4c1f5`'s parser, and its new lines are checked
+with `bash -n` alone. Nothing was run on macOS.
+
+## #2242, two members on one line
+
+**It is one fault, and no filter branch fixes it.** The lex filter opens a block for the first member's right-hand side and
+none for the second's. We take the end of the type's block for the end of the second member, so the type runs on and
+takes what follows. If that can stand in a class (`let`, `do`), it is lost with no error, as in #2242's example. If it
+can't (`type`, `module`, `open`), it is rejected, as in the table's 2,652.
+
+The correction in the parked 2124a fixes both, and #2242's own example. I'm preparing it as a change of its own, to go
+right after 2124h, as you asked.
 
 ## The order after this
 
-One at a time: 2124g, 2124e, 2124d, 2124f, 2124h. I'll put each up, with its report, as its checks finish.
+One at a time: 2124g, 2124e, 2124d, 2124f, 2124h, then #2242. 2124g and 2124d are running over these corrected sets now,
+and their searches will be repeated with the same comparison. Please hold them until their reports name this commit.
