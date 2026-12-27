@@ -7,9 +7,15 @@
 //! parsing; every case here also requires the declaration after it to survive.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 
-use crate::common::assert_asts_match_allow_errors;
-use crate::common::recovery::{Relation, layout_grid, our_units, recovered_verdict};
+use borzoi_cst::parser::parse;
+use tempfile::NamedTempFile;
+
+use crate::common::recovery::{
+    Relation, Unit, fcs_units, layout_grid, our_units, recovered_verdict,
+};
+use crate::common::{assert_asts_match_allow_errors, fcs_ast_batch};
 
 /// `foo.` — a one-segment receiver. FCS keeps it as `Ident`, not a one-segment
 /// `LongIdent`.
@@ -1391,4 +1397,39 @@ fn recover_rhs_error_grid_loses_no_declaration() {
         ),
     );
     crate::common::corpus_manifest::check_no_worse_than_base("rhs_error_grid", &keys, &[]);
+}
+
+/// A stray closer at the edge of a `let`'s module ends the `let`, with or without
+/// a right-hand side, so what follows the closer on its line is not the `let`'s
+/// body: both keep the `let` as a declaration.
+#[test]
+fn recover_a_let_that_a_stray_closer_ended_is_a_declaration() {
+    for (module, column) in [("", 0), ("module M =\n", 4)] {
+        for head in ["let w =", "let w = 1", "let f x =\n     x", "use d = 1"] {
+            for closer in [")", "}"] {
+                for after in ["", "let y = 2", " let", "let y = 2 in y", "x"] {
+                    let source = format!(
+                        "{module}{:column$}{head}\n{:column$}{closer}{after}\n",
+                        "", ""
+                    );
+                    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+                    tmp.write_all(source.as_bytes()).expect("write source");
+                    let start = module.len() + column;
+                    let is_let = |units: Vec<Unit>| {
+                        units
+                            .iter()
+                            .any(|u| u.key.start == start && u.key.kind == "Let")
+                    };
+                    assert!(
+                        is_let(fcs_units(&fcs_ast_batch(tmp.path()), &source)),
+                        "FCS keeps no `let` at {start} in {source:?}"
+                    );
+                    assert!(
+                        is_let(our_units(&parse(&source))),
+                        "we keep no `let` at {start} in {source:?}"
+                    );
+                }
+            }
+        }
+    }
 }

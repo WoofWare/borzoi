@@ -1039,16 +1039,16 @@ impl<'src> Parser<'src> {
         // error FCS's parser met there; ours surfaces only when the close
         // drains it. The filter swallows `module` and `type` too, but those
         // the parser reads off the raw stream.
-        let swallowed_pending = owns_block
-            && self
-                .next_non_trivia_raw_at_pos_with_span()
-                .is_some_and(|(token, span)| {
-                    matches!(token, Token::RParen | Token::RBrace)
-                        && !self.filtered_stream_carries(span.start)
-                });
+        let swallowed_pending = self
+            .next_non_trivia_raw_at_pos_with_span()
+            .filter(|(token, span)| {
+                matches!(token, Token::RParen | Token::RBrace)
+                    && !self.filtered_stream_carries(span.start)
+            })
+            .map(|(_, span)| span.start);
         // Errors for constructs recovered in place leave the binding clean.
         let clean = self.errors.len() - errors_before == self.in_place_recoveries - in_place_before
-            && !swallowed_pending;
+            && !(owns_block && swallowed_pending.is_some());
         // Classify from the binding terminator — the first filtered token past
         // the final binding's RHS-close `Virtual::BlockEnd` run (the cursor sits
         // at that `BlockEnd`; a recovered RHS leaves it elsewhere → `None` → a
@@ -1077,11 +1077,14 @@ impl<'src> Parser<'src> {
         // `LexFilter.fs`'s `CtxtSeqBlock` rule), so `let x =⏎  a⏎+ b` reaches
         // the grammar as `hardwhiteLetBindings` followed by an expression, which
         // `declExpr` parses as the `let`'s body — `SynModuleDecl.Expr(LetOrUse(…,
-        // +b))`, with the operator in prefix position.
+        // +b))`, with the operator in prefix position. Not where the `let` ended at
+        // a pending closer (`let x = 1⏎) let y = 2`): that is what follows it.
         let layout_body_idx = self.binding_terminator_index().filter(|&term_idx| {
             explicit_in_terminator.is_none()
                 && (self.filtered.tokens().kind_at(term_idx)
                     == Some(FilteredKind::Virtual(Virtual::DeclEnd)))
+                && swallowed_pending
+                    .is_none_or(|closer| self.filtered.tokens().span(term_idx).start > closer)
                 && matches!(
                     self.filtered.tokens().get(term_idx + 1),
                     Some((Ok(FilteredToken::Raw(_)), _))
