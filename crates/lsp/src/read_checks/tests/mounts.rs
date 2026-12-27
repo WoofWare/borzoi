@@ -9,20 +9,17 @@
 //! step. Once the last event is handled, each is asked again, and its answer
 //! held to a fresh reader's.
 //!
-//! **What is pinned.** Every case of the suite that leaves an answer stale, as
-//! it is written, with the queries answered stale. Beside them stands how many
-//! cases each enumerator makes, so one that loses some moves a line even if
-//! nothing they leave is stale. The rows of the tables in #2100, #2117 and #2127
-//! are cases of their own ([`the_rows_of_2100`], [`the_rows_of_2117`],
-//! [`the_rows_of_2127`]).
-//!
 //! **The domain.** Every change has an event handled after it, which may name
-//! it by a route since gone, or not at all. So a server that caches nothing
-//! past an event answers right whatever the hints leave stale
-//! ([`Case::left_stale`]), which the suite asserts of its cases and the sweep
-//! of many more.
+//! it by a route since gone, or not at all.
 //!
-//! **On known mounts** no answer is stale, with the events or without them,
+//! **What holds.** No answer is stale, in the suite's cases and in the sweep's.
+//! A manifest holds how many cases each of the suite's enumerators makes, so
+//! one that loses some moves a line. The rows of the tables in #2100, #2117 and
+//! #2127 are cases of their own ([`the_rows_of_2100`], [`the_rows_of_2117`],
+//! [`the_rows_of_2127`]), each of reads that a server told of no event answers
+//! stale.
+//!
+//! **On known mounts** no answer is stale without the events either,
 //! while a case runs or once it is over. A generation begins long after every
 //! change here, so no stamp is racy: that rule has its own tests.
 //!
@@ -592,8 +589,6 @@ struct Case {
 enum Server {
     /// Hints its caches, as the server does.
     Hints,
-    /// Caches nothing past one.
-    Forgets,
     /// Nothing.
     Ignores,
 }
@@ -620,9 +615,28 @@ impl Caches {
     /// holds, and cached again if not. Those a fresh reader answers
     /// otherwise.
     fn ask(&mut self, disk: &Disk, queries: &[Query]) -> BTreeSet<Query> {
+        let mut stale = BTreeSet::new();
+        self.costs(disk, |caches| stale = caches.answers(disk, queries));
+        stale
+    }
+
+    /// What `does` asks of the disk, in a generation of its own.
+    fn costs(&mut self, disk: &Disk, does: impl FnOnce(&mut Caches)) -> ReadCounts {
         let now = Nanos(disk.borrow().clock);
         self.checker.begin_generation(now);
         self.sources.begin_generation(now);
+        does(self);
+        let checks = self.checker.end_generation();
+        let sources = self.sources.end_generation().counts;
+        ReadCounts {
+            opens: checks.opens + sources.opens,
+            stats: checks.stats + sources.stats,
+            ..checks
+        }
+    }
+
+    /// [`Self::ask`], in the open generation.
+    fn answers(&mut self, disk: &Disk, queries: &[Query]) -> BTreeSet<Query> {
         let mut stale = BTreeSet::new();
         for &(asked, at) in queries {
             let path = p(at);
@@ -649,14 +663,14 @@ impl Caches {
                 stale.insert((asked, at));
             }
         }
-        self.checker.end_generation();
-        self.sources.end_generation();
         stale
     }
 
     /// Handle a batch of events, as `State::apply_watched_changes` does.
     fn hint(&self, disk: &Disk, batch: &[Report], fails: Option<usize>) {
-        let event = self.checker.event();
+        let mounts = Mounts::default();
+        let event = self.checker.event(&mounts);
+        self.sources.event(&mounts);
         disk.borrow_mut().failing = fails;
         let named = self.checker.look(names(batch));
         assert_eq!(
@@ -698,7 +712,6 @@ impl Case {
         }
         let told = |caches: &mut Caches, batch: &[Report], fails| match server {
             Server::Hints => caches.hint(&disk, batch, fails),
-            Server::Forgets => *caches = Caches::new(&disk),
             Server::Ignores => {}
         };
         let mut waiting: Vec<Report> = Vec::new();
@@ -747,21 +760,6 @@ impl Case {
             told(&mut caches, &waiting, None);
         }
         caches.ask(&disk, &queries)
-    }
-
-    /// What the server answers stale. A server that caches nothing past an
-    /// event answers none of it stale, or this panics: then no event followed
-    /// a change, and no rule for events could help.
-    fn left_stale(&self) -> BTreeSet<Query> {
-        let stale = self.stale(Server::Hints);
-        if !stale.is_empty() {
-            let forgetting = self.stale(Server::Forgets);
-            assert!(
-                stale.is_disjoint(&forgetting),
-                "no event followed what left {forgetting:?} stale: {self}"
-            );
-        }
-        stale
     }
 
     /// Whether the steps can be taken: each change can be made when it is, its
@@ -1085,27 +1083,33 @@ fn enumerated(quiet: &[Quiet]) -> [(&'static str, Vec<Case>); 5] {
     ]
 }
 
-/// Every case of the suite that leaves an answer stale, with the answers, and
-/// how many cases there are.
+/// No answer of `cases` is stale once their events are handled.
+fn assert_events_suffice(cases: &[Case]) {
+    on_threads(cases, |case| {
+        let stale = case.stale(Server::Hints);
+        assert!(stale.is_empty(), "stale: {}, after {case}", spelt(&stale));
+    });
+}
+
+/// An event leaves nothing stale on a mount whose stamps never show a change;
+/// and how many cases that is held over.
 #[test]
-fn what_events_leave_stale_on_a_quiet_mount_is_pinned() {
-    let mut pinned: Vec<(String, String)> = Vec::new();
+fn events_leave_nothing_stale_on_a_quiet_mount() {
+    let mut counts: Vec<(String, String)> = Vec::new();
     let mut written = BTreeSet::new();
     for (enumerator, cases) in enumerated(ONE_QUIET) {
-        pinned.push((format!("(cases) {enumerator}"), cases.len().to_string()));
-        for (case, stale) in cases.iter().zip(on_threads(&cases, Case::left_stale)) {
+        counts.push((format!("(cases) {enumerator}"), cases.len().to_string()));
+        for case in &cases {
             let case = case.to_string();
             assert!(written.insert(case.clone()), "two cases are written {case}");
-            if !stale.is_empty() {
-                pinned.push((case, spelt(&stale)));
-            }
         }
+        assert_events_suffice(&cases);
     }
     manifest::check(
         &p(env!("CARGO_MANIFEST_DIR")).join("tests/manifests/quiet_mount_hints.txt"),
-        &Manifest::from_keyed(pinned).unwrap(),
+        &Manifest::from_keyed(counts).unwrap(),
         "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib \
-         read_checks::tests::mounts::what_events_leave_stale_on_a_quiet_mount_is_pinned",
+         read_checks::tests::mounts::events_leave_nothing_stale_on_a_quiet_mount",
     );
 }
 
@@ -1127,6 +1131,106 @@ fn assert_stamps_suffice(cases: &[Case]) {
 fn stamps_that_show_every_change_need_no_event() {
     for (_, cases) in enumerated(&[Quiet::Neither]) {
         assert_stamps_suffice(&cases);
+    }
+}
+
+/// On mounts whose stamps show every change, an event costs a look at each
+/// mount, once for all the caches, and has the next generation ask nothing that
+/// it would not have asked.
+#[test]
+fn an_event_on_known_mounts_costs_a_look_at_each() {
+    for tree in trees(&[Quiet::Neither]) {
+        let disk = Rc::new(RefCell::new(tree.model()));
+        let queries = queries(tree);
+        let mut told = Caches::new(&disk);
+        let mut untold = Caches::new(&disk);
+        for _ in 0..3 {
+            disk.borrow_mut().clock += 10 * SECOND;
+            told.ask(&disk, &queries);
+            untold.ask(&disk, &queries);
+        }
+        disk.borrow_mut().clock += 10 * SECOND;
+        // Nothing names anything: the event is one that cannot be read.
+        let looks = told.costs(&disk, |told| told.hint(&disk, &[None], None));
+        let on_c = queries.iter().any(|(_, at)| {
+            let stamp = disk.borrow().stamp(p(at));
+            stamp.is_ok_and(|stamp| stamp.dev == MOUNT)
+        });
+        let expected = ReadCounts {
+            stats: if on_c { 2 } else { 1 },
+            ..ReadCounts::default()
+        };
+        assert_eq!(looks, expected, "{tree:?}");
+        let after = told.costs(&disk, |told| drop(told.answers(&disk, &queries)));
+        let without = untold.costs(&disk, |untold| drop(untold.answers(&disk, &queries)));
+        assert_eq!(after, without, "{tree:?}");
+    }
+}
+
+/// A mount's class is not kept past the event that asked it: a mount whose
+/// stamps show nothing can take the place, and the device number, of one that
+/// an event found known.
+#[test]
+fn a_mount_is_asked_about_at_every_event() {
+    for tree in trees(&[Quiet::Neither]) {
+        let disk = Rc::new(RefCell::new(tree.model()));
+        let queries = queries(tree);
+        let mut caches = Caches::new(&disk);
+        let generations = |caches: &mut Caches| {
+            for _ in 0..3 {
+                disk.borrow_mut().clock += 10 * SECOND;
+                assert_eq!(caches.ask(&disk, &queries), BTreeSet::new(), "{tree:?}");
+            }
+        };
+        generations(&mut caches);
+        caches.hint(&disk, &[None], None);
+        generations(&mut caches);
+        disk.borrow_mut().quiet.extend([1, MOUNT]);
+        generations(&mut caches);
+        let changes = disk.borrow().changes(tree.paths());
+        for change in changes
+            .into_iter()
+            .filter(|change| is_silent(tree, *change))
+        {
+            if !disk.borrow().changes(tree.paths()).contains(&change) {
+                continue;
+            }
+            disk.borrow_mut().change(change);
+            caches.hint(&disk, &[None], None);
+            generations(&mut caches);
+        }
+    }
+}
+
+/// An event doubts what the open generation has confirmed too, what led to no
+/// file among it: on mounts whose stamps never show a change, a read after the
+/// event is right in the generation that made it before.
+#[test]
+fn an_event_doubts_what_its_own_generation_confirmed() {
+    for tree in trees(ONE_QUIET) {
+        let changes = tree.model().changes(tree.paths());
+        for change in changes {
+            let disk = Rc::new(RefCell::new(tree.model()));
+            disk.borrow_mut().quiet.extend([1, MOUNT]);
+            let queries = queries(tree);
+            let mut caches = Caches::new(&disk);
+            for _ in 0..3 {
+                disk.borrow_mut().clock += 10 * SECOND;
+                caches.ask(&disk, &queries);
+            }
+            let mut stale = BTreeSet::new();
+            caches.costs(&disk, |caches| {
+                caches.answers(&disk, &queries);
+                disk.borrow_mut().change(change);
+                caches.hint(&disk, &[None], None);
+                stale = caches.answers(&disk, &queries);
+            });
+            assert!(
+                stale.is_empty(),
+                "stale: {}, after {change:?}, {tree:?}",
+                spelt(&stale)
+            );
+        }
     }
 }
 
@@ -1156,24 +1260,22 @@ fn the_model_knows_every_mount_but_the_quiet_one() {
     }
 }
 
-/// A row of an issue's table: the reads it says are stale, and those it says
-/// are right.
+/// A row of an issue's table, and the reads it is about.
 struct Row {
     row: String,
     with: With,
     steps: Vec<Step>,
-    stale: &'static [Query],
-    right: &'static [Query],
+    reads: &'static [Query],
 }
 
-/// Hold main to what `issue` says of it.
+/// No row of `issue` leaves anything stale, though a server told of no event
+/// answers its reads so.
 fn assert_rows(issue: &str, rows: Vec<Row>) {
     for Row {
         row,
         with,
         steps,
-        stale,
-        right,
+        reads,
     } in rows
     {
         let tree = Tree {
@@ -1184,13 +1286,17 @@ fn assert_rows(issue: &str, rows: Vec<Row>) {
         };
         let case = Case { tree, steps };
         assert!(case.can_run(), "{issue}, {row}: {case}");
-        let left = case.left_stale();
-        for query in stale {
-            assert!(left.contains(query), "{issue}, {row}: {query:?} is right");
-        }
-        for query in right {
-            assert!(!left.contains(query), "{issue}, {row}: {query:?} is stale");
-        }
+        let ignoring = case.stale(Server::Ignores);
+        let missed: Vec<&Query> = reads
+            .iter()
+            .filter(|read| !ignoring.contains(read))
+            .collect();
+        assert!(
+            missed.is_empty(),
+            "{issue}, {row}: right without events: {missed:?}"
+        );
+        let stale = case.stale(Server::Hints);
+        assert!(stale.is_empty(), "{issue}, {row}: stale: {}", spelt(&stale));
     }
 }
 
@@ -1209,60 +1315,32 @@ fn the_rows_of_2100() {
         let replaced = reported(Change::Replace("/a/b", Differs::Less), &["/l/b"]);
         look.into_iter().chain([replaced]).collect::<Vec<_>>()
     };
-    let through_the_link: &[Query] = &[(Listing, "/l/b/d")];
-    let mut rows = Vec::new();
-    for (column, wrong) in [
-        ("last look failed", Wrong::Fails),
-        ("last look found another directory", Wrong::Another),
-    ] {
-        let reads: [(&str, &[Query], &[Query]); 4] = [
-            (
-                "Kind, Canonical",
-                &[(Kind, "/a/b/d/x"), (Canonical, "/a/b/d/x")],
-                &[],
-            ),
-            (
-                "Kind, Canonical through the link",
-                &[(Kind, "/l/b/d/x"), (Canonical, "/l/b/d/x")],
-                &[],
-            ),
-            ("Listing", &[(Listing, "/a/b/d")], &[]),
-            ("Listing through the link", &[], through_the_link),
-        ];
-        for (read, stale, right) in reads {
-            rows.push((
-                format!("{read}, {column}"),
-                after(Some(wrong)),
-                stale,
-                right,
-            ));
-        }
-    }
-    rows.push((
-        "neither kind of look".to_string(),
-        after(None),
-        &[],
-        &[
-            (Kind, "/a/b/d/x"),
-            (Canonical, "/a/b/d/x"),
-            (Kind, "/l/b/d/x"),
-            (Canonical, "/l/b/d/x"),
-            (Listing, "/a/b/d"),
-            (Listing, "/l/b/d"),
-        ],
-    ));
-    assert_rows(
-        "#2100",
-        rows.into_iter()
-            .map(|(row, steps, stale, right)| Row {
-                row,
-                with: With::Depth,
-                steps,
-                stale,
-                right,
-            })
-            .collect(),
-    );
+    let reads: [(&str, &[Query]); 4] = [
+        (
+            "Kind, Canonical",
+            &[(Kind, "/a/b/d/x"), (Canonical, "/a/b/d/x")],
+        ),
+        (
+            "Kind, Canonical through the link",
+            &[(Kind, "/l/b/d/x"), (Canonical, "/l/b/d/x")],
+        ),
+        ("Listing", &[(Listing, "/a/b/d")]),
+        ("Listing through the link", &[(Listing, "/l/b/d")]),
+    ];
+    let looks = [
+        ("last look failed", Some(Wrong::Fails)),
+        ("last look found another directory", Some(Wrong::Another)),
+        ("neither kind of look", None),
+    ];
+    let rows = looks.into_iter().flat_map(|(column, wrong)| {
+        reads.map(|(row, reads)| Row {
+            row: format!("{row}, {column}"),
+            with: With::Depth,
+            steps: after(wrong),
+            reads,
+        })
+    });
+    assert_rows("#2100", rows.collect());
 }
 
 /// #2117's table, `/w` being the root here and `/w/c/a` being `/x`: a
@@ -1274,24 +1352,20 @@ fn the_rows_of_2117() {
     const ITSELF: &[Query] = &[(Kind, "/a/b/x"), (Canonical, "/a/b/x"), (Listing, "/a/b")];
     const THROUGH_L: &[Query] = &[(Kind, "/l/b/x"), (Canonical, "/l/b/x"), (Listing, "/l/b")];
     const THROUGH_X: &[Query] = &[(Kind, "/x/b/x"), (Canonical, "/x/b/x"), (Listing, "/x/b")];
-    let row = |row: &str, event, stale, right| Row {
-        row: row.to_string(),
-        with: With::SecondLink,
-        steps: vec![reported(Change::Replace("/a", Differs::Less), &[event])],
-        stale,
-        right,
-    };
-    assert_rows(
-        "#2117",
-        vec![
-            row("by its path, event /a", "/a", &[], ITSELF),
-            row("through /l, event /a", "/a", &[], THROUGH_L),
-            row("through /x, event /a", "/a", &[], THROUGH_X),
-            row("by its path, event /l", "/l", ITSELF, &[]),
-            row("through /l, event /l", "/l", &[], THROUGH_L),
-            row("through /x, event /l", "/l", THROUGH_X, &[]),
-        ],
-    );
+    let rows = ["/a", "/l"].into_iter().flat_map(|event| {
+        [
+            ("by its path", ITSELF),
+            ("through /l", THROUGH_L),
+            ("through /x", THROUGH_X),
+        ]
+        .map(|(row, reads)| Row {
+            row: format!("{row}, event {event}"),
+            with: With::SecondLink,
+            steps: vec![reported(Change::Replace("/a", Differs::Less), &[event])],
+            reads,
+        })
+    });
+    assert_rows("#2117", rows.collect());
 }
 
 /// #2127's table, `/w` being the root here: a file is rewritten under one
@@ -1299,12 +1373,11 @@ fn the_rows_of_2117() {
 #[test]
 fn the_rows_of_2127() {
     use Asked::Source;
-    let row = |row: &str, with, steps, stale| Row {
+    let row = |row: &str, with, steps, reads| Row {
         row: row.to_string(),
         with,
         steps,
-        stale,
-        right: &[],
+        reads,
     };
     // The model writes a file by the first of its hard links.
     let written = || reported(Change::Write("/h"), &["/x"]);
@@ -1432,15 +1505,13 @@ fn sampled(quiet: &[Quiet], n: usize, seed: u64) -> Vec<Case> {
     cases
 }
 
-/// Every two changes, with every event of each, and longer runs, sampled: a
-/// server that caches nothing past an event answers right whatever the hints
-/// leave stale ([`Case::left_stale`]).
+/// [`events_leave_nothing_stale_on_a_quiet_mount`], over every two changes,
+/// with every event of each, and over longer runs, sampled.
 #[test]
 #[ignore = "a hundred thousand cases; run by tools/ci/corpus-sweeps.sh"]
-fn deep_an_event_follows_whatever_is_left_stale() {
-    for cases in [enumerate_two(ONE_QUIET), sampled(ONE_QUIET, SAMPLES, SEED)] {
-        on_threads(&cases, |case| drop(case.left_stale()));
-    }
+fn deep_events_leave_nothing_stale_on_a_quiet_mount() {
+    assert_events_suffice(&enumerate_two(ONE_QUIET));
+    assert_events_suffice(&sampled(ONE_QUIET, SAMPLES, SEED));
 }
 
 /// [`stamps_that_show_every_change_need_no_event`], over the sweep's cases.

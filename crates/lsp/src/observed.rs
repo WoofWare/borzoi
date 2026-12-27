@@ -277,6 +277,10 @@ impl Disk for HostDisk {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn mount_is_known(&self, path: &Path, dev: u64) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(known) = held_still::held_class() {
+            return known;
+        }
         mounts::is_known(path, dev, mounts::look)
     }
 }
@@ -388,9 +392,9 @@ pub enum Unobserved {
     /// referenced DLL and its sidecar PDB are read through the read set that
     /// confirms the cached image (`semantic::SemanticState::pdb_image`).
     GoToDefinition,
-    /// Hover's `.xml` documentation files, which carry their own
-    /// `(size, mtime)` witness (`xml_doc::lookup::DocFileCache`). No stage
-    /// routes them.
+    /// Hover's `.xml` documentation files, each parsed again when its own stamp
+    /// moves: device, inode, size and times
+    /// (`xml_doc::lookup::DocFileCache`). No stage routes them.
     XmlDoc,
     /// On-demand restore: the files a `dotnet restore` child wrote to its
     /// scratch directory, and what reading its assets file there probes. The
@@ -619,6 +623,38 @@ pub mod held_still {
         /// with the stamps they keep, while a [`HeldStill`] lives.
         static HELD: std::cell::RefCell<Option<Vec<(PathBuf, crate::vfs::Stamp)>>> =
             const { std::cell::RefCell::new(None) };
+
+        /// What [`hold_every_mount`] has [`super::HostDisk`] answer of every
+        /// mount on this thread, while a [`HeldClass`] lives.
+        static CLASS: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+
+    pub(super) fn held_class() -> Option<bool> {
+        CLASS.get()
+    }
+
+    /// Have [`super::HostDisk`] answer that every mount is known, or that none
+    /// is, on the calling thread while the guard lives: for a test of what an
+    /// event costs, or puts in doubt, on a mount the host may not have.
+    pub fn hold_every_mount(known: bool) -> HeldClass {
+        assert_eq!(CLASS.replace(Some(known)), None, "a thread holds one class");
+        HeldClass {
+            _thread: std::marker::PhantomData,
+        }
+    }
+
+    /// Holds every mount's class on the thread that made it
+    /// ([`hold_every_mount`]) until it is dropped.
+    #[must_use]
+    pub struct HeldClass {
+        /// Not `Send`: what it holds is the making thread's.
+        _thread: std::marker::PhantomData<*const ()>,
+    }
+
+    impl Drop for HeldClass {
+        fn drop(&mut self) {
+            CLASS.set(None);
+        }
     }
 
     /// The stamp [`super::HostDisk`]'s `stat` and `lstat` answer for `path`

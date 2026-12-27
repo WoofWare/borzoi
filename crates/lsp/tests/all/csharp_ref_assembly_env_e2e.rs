@@ -157,7 +157,7 @@ fn a_cs_edit_and_its_event_rebuild_only_the_env_with_a_csharp_edge() {
     );
     std::fs::write(&source, edited).expect("rewrite Lib.cs");
     state.apply_watched_changes(
-        state.workspace.watch_event(),
+        state.workspace.watch_event(&state.docs),
         &[FileEvent {
             uri: Uri::from_file_path(&source).expect("an absolute path"),
             typ: FileChangeType::CHANGED,

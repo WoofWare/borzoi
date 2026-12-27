@@ -1950,7 +1950,7 @@ fn handle_other_notification(state: &mut State, conn: &Connection, not: Notifica
     // read: one URI the parser rejects fails the whole batch, and a write
     // the batch reported, which its stamp may not show, is then in doubt
     // all the same.
-    let event = state.workspace.watch_event();
+    let event = state.workspace.watch_event(&state.docs);
     match extract_notification::<DidChangeWatchedFiles>(not) {
         Ok(params) => {
             // Hint the caches, then refresh every open buffer through the
@@ -3842,7 +3842,7 @@ mod tests {
         std::fs::write(&project, uncertain("UtcNow")).unwrap();
         state.begin_generation();
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[changed(Uri::from_file_path(&project).unwrap())],
         );
         state.workspace.symbols_for(&root.join("A.fs"));
@@ -4004,6 +4004,89 @@ mod tests {
             );
             assert_eq!(read(&mut state), opens, "{named:?}");
             assert_eq!(read(&mut state), 0, "{named:?}: read once");
+        }
+    }
+
+    /// Whatever a `workspace/didChangeWatchedFiles` notification carries, the
+    /// next generation asks again, once, for what each cache holds of a mount
+    /// that is not known: a source, a text and a listing the workspace
+    /// confirms, and the listing the ownership walk made. Where every mount is
+    /// known, it asks for none of them.
+    #[test]
+    fn every_watched_files_notification_asks_again_on_a_mount_that_is_not_known() {
+        use crate::observed::held_still::{hold_ancestors_still, hold_every_mount};
+        use borzoi_msbuild::observed as msbuild_observed;
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let _still = hold_ancestors_still(&root);
+        let source = root.join("A.fs");
+        fs::write(&source, "module A\n").unwrap();
+        let project = root.join("Demo.fsproj");
+        fs::write(
+            &project,
+            "<Project><ItemGroup><Compile Include=\"A.fs\" /></ItemGroup></Project>",
+        )
+        .unwrap();
+        let (server, _client) = Connection::memory();
+        for known in [true, false] {
+            let _class = hold_every_mount(known);
+            let mut state = State {
+                // No stamp of what was just written is racy.
+                clock: crate::vfs::Clock::HostAhead(std::time::Duration::from_secs(3600)),
+                ..State::default()
+            };
+            // The reads the workspace confirms are of the test's own directory
+            // alone. An evaluation's are not: on Linux it lists every directory
+            // above the project for NuGet's settings, and other tests make
+            // entries in the one that holds `tmp`.
+            let reads = state.workspace.reads_begin();
+            msbuild_observed::read_to_string(reads.observer(), &project).unwrap();
+            msbuild_observed::read_dir(reads.observer(), &root).unwrap();
+            let (reads, _) = reads.finish();
+            let id = crate::semantic::ProjectId::new(&project);
+            let checks = state.workspace.env_checks(&id, None, &[], &reads);
+            // The sources opened, the files opened and directories listed to
+            // confirm those reads, and the directories listed for the owner.
+            let asked = |state: &mut State| {
+                state.begin_generation();
+                assert!(state.docs.disk_text(&source).is_some());
+                assert!(state.workspace.confirm_env(&checks, false));
+                assert_eq!(
+                    state.workspace.owning_project(&source).as_ref(),
+                    Some(&project)
+                );
+                let ended = state.end_generation();
+                [
+                    ended.counts.opens,
+                    ended.envs.validation.opens,
+                    ended.envs.validation.listings,
+                    ended.ownership.listings,
+                ]
+            };
+            for _ in 0..3 {
+                asked(&mut state);
+            }
+            assert_eq!(asked(&mut state), [0; 4], "settled");
+            for params in [
+                serde_json::Value::Null,
+                serde_json::json!({ "changes": [] }),
+                serde_json::json!({ "changes": [{ "uri": "file:///p/A b.fs", "type": 2 }] }),
+                serde_json::json!({ "changes": [{ "uri": "untitled:A", "type": 2 }] }),
+                serde_json::json!({ "changes": [{ "uri": "file:///nowhere/A.fs", "type": 2 }] }),
+            ] {
+                handle_notification(
+                    &mut state,
+                    &server,
+                    Notification {
+                        method: DidChangeWatchedFiles::METHOD.to_string(),
+                        params: params.clone(),
+                    },
+                );
+                let again = asked(&mut state);
+                let expected = again.map(|asked| if known { 0 } else { asked.max(1) });
+                assert_eq!(again, expected, "known: {known}, {params}");
+                assert_eq!(asked(&mut state), [0; 4], "asked once: {params}");
+            }
         }
     }
 
@@ -4493,7 +4576,7 @@ mod tests {
         state.begin_generation();
         let republish = state
             .apply_watched_changes(
-                state.workspace.watch_event(),
+                state.workspace.watch_event(&state.docs),
                 &[changed(Uri::from_file_path(&proj).unwrap())],
             )
             .republish;
@@ -4515,7 +4598,7 @@ mod tests {
 
         let republish = state
             .apply_watched_changes(
-                state.workspace.watch_event(),
+                state.workspace.watch_event(&state.docs),
                 &[changed(url("file:///p/App.fsproj"))],
             )
             .republish;
@@ -4539,7 +4622,10 @@ mod tests {
         for (uri, typ, expected) in cases {
             let mut state = State::default();
             let republish = state
-                .apply_watched_changes(state.workspace.watch_event(), &[event(url(uri), typ)])
+                .apply_watched_changes(
+                    state.workspace.watch_event(&state.docs),
+                    &[event(url(uri), typ)],
+                )
                 .republish;
             assert!(republish.is_empty(), "the test keeps every state unopened");
             assert_eq!(
@@ -4560,7 +4646,7 @@ mod tests {
         // lexer/parser diagnostics, so nothing is republished.
         let republish = state
             .apply_watched_changes(
-                state.workspace.watch_event(),
+                state.workspace.watch_event(&state.docs),
                 &[changed(url("file:///p/Other.fs"))],
             )
             .republish;
@@ -4577,7 +4663,7 @@ mod tests {
         // takes the structural path (and republishes open buffers).
         let republish = state
             .apply_watched_changes(
-                state.workspace.watch_event(),
+                state.workspace.watch_event(&state.docs),
                 &[event(url("file:///p/New.fs"), FileChangeType::CREATED)],
             )
             .republish;
@@ -4619,7 +4705,7 @@ mod tests {
         fs::write(&new, "let y = 2\n").unwrap();
         state.begin_generation();
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[event(
                 Uri::from_file_path(&new).unwrap(),
                 FileChangeType::CREATED,
@@ -4672,7 +4758,7 @@ mod tests {
 
         let republish = state
             .apply_watched_changes(
-                state.workspace.watch_event(),
+                state.workspace.watch_event(&state.docs),
                 &[changed(url("file:///p/sibling/bin/Debug/net10.0/Lib.dll"))],
             )
             .republish;
@@ -4688,7 +4774,7 @@ mod tests {
 
         state.begin_generation();
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[changed(url("file:///p/App.fsproj"))],
         );
         let second = env(&mut state);
@@ -4703,7 +4789,7 @@ mod tests {
         // drops no env whose reads are all recorded.
         state.begin_generation();
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[changed(url("file:///elsewhere/NuGet.Config"))],
         );
         let third = env(&mut state);
@@ -4730,7 +4816,7 @@ mod tests {
         let evaluated_after = |state: &mut State, event: &str| {
             state.begin_generation();
             state.apply_watched_changes(
-                state.workspace.watch_event(),
+                state.workspace.watch_event(&state.docs),
                 &[changed(
                     Uri::from_file_path(tmp.path().join(event)).unwrap(),
                 )],
@@ -4758,7 +4844,7 @@ mod tests {
 
         let republish = state
             .apply_watched_changes(
-                state.workspace.watch_event(),
+                state.workspace.watch_event(&state.docs),
                 &[event(url("file:///p/Lib.csproj"), FileChangeType::CREATED)],
             )
             .republish;
@@ -4789,7 +4875,7 @@ mod tests {
         fs::write(&proj, fsproj_define_compile("BETA", "Lib.fs")).unwrap();
 
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[changed(url("file:///p/bin/Lib.dll"))],
         );
         assert!(
@@ -4925,7 +5011,7 @@ mod tests {
         state.set_client_capabilities(caps_with_both_refreshes());
 
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[changed(url("file:///p/App.fsproj"))],
         );
         maybe_send_refresh(&mut state, &server, SweepStatus::Idle);
@@ -4969,7 +5055,7 @@ mod tests {
         state.set_client_capabilities(caps_with_diagnostic_refresh(true, Some(true)));
 
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[changed(url("file:///p/App.fsproj"))],
         );
         maybe_send_refresh(&mut state, &server, SweepStatus::Idle);
@@ -4983,7 +5069,7 @@ mod tests {
         };
 
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[changed(url("file:///p/Directory.Build.props"))],
         );
         maybe_send_refresh(&mut state, &server, SweepStatus::Idle);
@@ -5015,7 +5101,7 @@ mod tests {
         state.set_client_capabilities(caps_with_both_refreshes());
 
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[changed(url("file:///p/App.fsproj"))],
         );
         maybe_send_refresh(&mut state, &server, SweepStatus::Idle);
