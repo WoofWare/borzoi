@@ -21,7 +21,7 @@ const BYTES_PER_BYTE: usize = 64;
 const CHILD: &str = "syntax_wire::bounds::probe_child";
 const CASE_VAR: &str = "BORZOI_SYNTAX_WIRE_CASE";
 
-fn v11() -> &'static (&'static Case, Schema) {
+pub fn v11() -> &'static (&'static Case, Schema) {
     case_of(LanguageVersion::V11_0).expect("a published facade")
 }
 

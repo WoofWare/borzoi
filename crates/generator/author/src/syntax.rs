@@ -9,6 +9,7 @@ use borzoi_print::names::{Ident, LongIdent, TyparName};
 use borzoi_print::tree::{Args, ArrayRank, Attribute, ConstructorArgs, Type};
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::Version;
+use borzoi_print_wire::MAX_DEPTH;
 use borzoi_syntax_wire::v11;
 
 /// What a tree has where a program with no error has something: the host gives no tree
@@ -42,8 +43,12 @@ pub fn ident(token: &str) -> Result<Ident, String> {
 ///
 /// # Errors
 ///
-/// If a name in it is no [`Ident`].
+/// If a name in it is no [`Ident`], as an active pattern's, `(|A|_|)`, is not.
 pub fn long_ident(path: v11::LongIdent<'_>) -> Result<LongIdent, String> {
+    // It is not among the path's identifiers, so without it this would be another path.
+    if path.active_pat_names().next().is_some() {
+        return Err("the name of an active pattern".to_owned());
+    }
     let names = path.idents().map(ident).collect::<Result<_, _>>()?;
     whole(Vec1::from_vec(names), "a path").map(LongIdent)
 }
@@ -52,10 +57,20 @@ pub fn long_ident(path: v11::LongIdent<'_>) -> Result<LongIdent, String> {
 ///
 /// # Errors
 ///
-/// If it is of a kind that [`Type`] does not have.
+/// If it is of a kind that [`Type`] does not have, or is nested deeper than a file may be,
+/// [`MAX_DEPTH`].
 pub fn ty(ty: v11::Type<'_>) -> Result<Type, String> {
+    ty_within(ty, MAX_DEPTH)
+}
+
+/// [`ty`], of a type of no more than `levels` levels, a pair of parentheses being one.
+fn ty_within<'t>(ty: v11::Type<'t>, levels: usize) -> Result<Type, String> {
     use v11::Type as T;
-    let part = |part: Option<T<'_>>| self::ty(whole(part, "a type")?);
+    let inside = levels
+        .checked_sub(1)
+        .ok_or_else(|| format!("a type nested deeper than {MAX_DEPTH}"))?;
+    let read = |ty: T<'t>| ty_within(ty, inside);
+    let part = |part: Option<T<'t>>| read(whole(part, "a type")?);
     let boxed = |inner| part(inner).map(Box::new);
     let unsupported = match ty {
         T::Paren(inner) => return part(inner.inner()),
@@ -80,7 +95,7 @@ pub fn ty(ty: v11::Type<'_>) -> Result<Type, String> {
             let mut items = Vec::new();
             for segment in tuple.segments() {
                 match segment {
-                    v11::TupleSegment::Type(item) => items.push(self::ty(item)?),
+                    v11::TupleSegment::Type(item) => items.push(read(item)?),
                     v11::TupleSegment::Star(_) => {}
                     v11::TupleSegment::Slash(_) => {
                         return Err("a quotient of units of measure".to_owned());
@@ -93,7 +108,7 @@ pub fn ty(ty: v11::Type<'_>) -> Result<Type, String> {
             let T::LongIdent(head) = whole(app.type_name(), "a type")? else {
                 return Err("type arguments given to what is no name".to_owned());
             };
-            let args = app.type_args().into_iter().map(self::ty);
+            let args = app.type_args().into_iter().map(read);
             return Ok(Type::App {
                 head: long_ident(whole(head.long_ident(), "a type")?)?,
                 args: whole(

@@ -5,14 +5,14 @@
 //! exported with it runs as a module, [`super::module`] holds.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_generator::{Input, Language, Output, Request};
-use borzoi_generator_author::syntax::{attributes, ty};
+use borzoi_generator_author::syntax::{attributes, long_ident, ty};
 use borzoi_generator_author::{Given, Stop, step};
-use borzoi_print::tree::{Expr, ImplFile, ModuleDecl, ModuleDecls};
+use borzoi_print::tree::{Expr, ImplFile, ModuleDecl, ModuleDecls, Type};
 use borzoi_print::version::V11_0;
 use borzoi_syntax_wire::{WriteError, v11};
 
@@ -25,6 +25,8 @@ use crate::common::{
     read_corpus_source,
 };
 use crate::print_roundtrip::lower;
+use crate::syntax_wire::bounds::{node, v11 as facade};
+use crate::syntax_wire::schema::{File, Schema, Value};
 
 /// The type definitions of `decls`, and of the modules in them, in order.
 fn defns<'t>(
@@ -52,10 +54,12 @@ fn wanted_defns<'t>(decls: &'t [NormalisedDecl], out: &mut Vec<&'t NormalisedTyp
 }
 
 /// How many were read, and how many were not.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 struct Tally {
     types: [usize; 2],
     attributes: [usize; 2],
+    /// Files that the oracle has no tree of.
+    unmodelled: Vec<PathBuf>,
 }
 
 impl Tally {
@@ -121,13 +125,17 @@ impl Tally {
 
 fn sweep(path: &Path) -> Tally {
     let mut tally = Tally::default();
-    let signature = path.extension().is_some_and(|extension| extension == "fsi");
-    let Ok(src) = read_corpus_source(path) else {
-        return tally;
-    };
-    if signature {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("fsi"))
+    {
         return tally;
     }
+    let src = match read_corpus_source(path) {
+        Ok(src) => src,
+        Err(error) if error.is_non_utf8() => return tally,
+        Err(error) => panic!("{error}"),
+    };
     let options = ParseOptions {
         file_kind: FileKind::Impl,
         symbols: &HashSet::new(),
@@ -139,8 +147,13 @@ fn sweep(path: &Path) -> Tally {
         Err(WriteError::HasErrors) => return tally,
         Err(error) => panic!("{error:?}"),
     };
-    let Ok(NormalisedRoot::Impl(wanted)) = catch_unwind_silent(|| normalise_parse(&parse)) else {
-        return tally;
+    let wanted = match catch_unwind_silent(|| normalise_parse(&parse)) {
+        Ok(NormalisedRoot::Impl(wanted)) => wanted,
+        Ok(NormalisedRoot::Sig(_)) => panic!("{path:?} is an implementation file"),
+        Err(_) => {
+            tally.unmodelled.push(path.to_owned());
+            return tally;
+        }
     };
     let file = v11::File::read(&wire).expect("a wire");
     let v11::ParsedInput::ImplFile(got) = file.root() else {
@@ -176,8 +189,13 @@ fn types_and_attributes_are_read_as_the_lowering_reads_them() {
             total[0] += one[0];
             total[1] += one[1];
         }
+        total.unmodelled.extend(tally.unmodelled);
     }
-    eprintln!("read and not: {total:?}");
+    // The oracle does not model a type given as inline IL, `(# … #)`.
+    for path in &total.unmodelled {
+        let src = read_corpus_source(path).expect("read before");
+        assert!(src.contains("(#"), "{path:?} is not modelled");
+    }
     assert!(
         total.types[0] > 3000 && total.attributes[0] > 3000,
         "{total:?}"
@@ -255,6 +273,111 @@ fn a_step_always_gives_an_output() {
         let most = borzoi_print_wire::MAX_DEPTH;
         assert!(matches!(given(&input, most), Output::Done(_)));
         assert!(matches!(given(&input, most + 1), Output::Refuse(_)));
+        // Deeper than there is stack to drop it with.
+        assert!(matches!(given(&input, 400 * most), Output::Refuse(_)));
+    };
+    std::thread::Builder::new()
+        .stack_size(borzoi_print_wire::STACK_BYTES)
+        .spawn(on_its_stack)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// `text` as the host gives it.
+fn read(text: &str) -> v11::File {
+    let options = ParseOptions {
+        file_kind: FileKind::Impl,
+        symbols: &HashSet::new(),
+        lang: LanguageVersion::V11_0,
+    };
+    let wire = borzoi_syntax_wire::write(&parse_with_options(text, options)).unwrap();
+    v11::File::read(&wire).unwrap()
+}
+
+/// The declarations of `file`'s first module.
+fn decls(file: &v11::File) -> Vec<v11::ModuleDecl<'_>> {
+    let v11::ParsedInput::ImplFile(file) = file.root() else {
+        panic!("an implementation file");
+    };
+    file.modules().next().expect("a module").decls().collect()
+}
+
+/// A path is all of its names or is refused: the wire has an active pattern's apart from the
+/// others, and `global` is no name.
+#[test]
+fn a_path_is_read_whole() {
+    let path_of = |text: &str| {
+        let file = read(text);
+        let decls = decls(&file);
+        let [v11::ModuleDecl::Expr(decl)] = decls[..] else {
+            panic!("an expression");
+        };
+        let Some(v11::Expr::LongIdent(path)) = decl.expr() else {
+            panic!("a path: {:?}", decl.expr());
+        };
+        let path = long_ident(path.long_ident().expect("a path"))?;
+        let names = path.segments().iter().map(|name| name.as_str().to_owned());
+        Ok::<_, String>(names.collect::<Vec<_>>())
+    };
+    let names = |names: &[&str]| Ok(names.iter().map(|&name| name.to_owned()).collect());
+    assert_eq!(path_of("A.B.c\n"), names(&["A", "B", "c"]));
+    assert_eq!(path_of("A.``b c``\n"), names(&["A", "b c"]));
+    assert_eq!(path_of("A.``global``\n"), names(&["A", "global"]));
+    for refused in ["A.B.(|C|_|)\n", "A.(|C|D|)\n", "global.A.b\n"] {
+        assert!(path_of(refused).is_err(), "{refused}");
+    }
+}
+
+/// `int` in `n` pairs of parentheses, as an abbreviation's type: deeper than the parser
+/// goes, a wire may be of any depth.
+fn deep_type(n: usize) -> Vec<u8> {
+    let (_, schema): &(_, Schema) = facade();
+    let mut nodes = Vec::new();
+    let mut add = |ty: &str, field: Option<(&str, bool)>| {
+        let ty = schema.types(ty)[0];
+        let set = field.map(|(field, is_list)| {
+            let mut fields = schema.nodes[ty].1.iter();
+            let field = fields.position(|f| f.name == field).expect("a field");
+            let before = Value::Node(nodes.len() - 1);
+            let value = if is_list {
+                Value::List(vec![before])
+            } else {
+                Value::Option(Some(Box::new(before)))
+            };
+            (field, value)
+        });
+        nodes.push(node(schema, ty, nodes.len(), set));
+    };
+    add("AnonType", None);
+    (0..n).for_each(|_| add("ParenType", Some(("inner", false))));
+    add("TypeAbbrev", Some(("ty", false)));
+    add("TypeDefn", Some(("repr", false)));
+    add("TypeDefnsDecl", Some(("defns", true)));
+    add("ModuleOrNamespace", Some(("decls", true)));
+    add("ImplFile", Some(("modules", true)));
+    File { nodes }.encoded(schema)
+}
+
+/// A type is read, or refused as too deep, on the stack that the host has.
+#[test]
+fn a_type_of_any_depth_is_answered() {
+    let read = |levels: usize| {
+        let file = v11::File::read(&deep_type(levels - 1)).expect("a wire");
+        let mut found = Vec::new();
+        defns(&mut decls(&file).into_iter(), &mut found);
+        let Some(v11::TypeDefnRepr::Abbrev(abbrev)) = found[0].repr() else {
+            panic!("an abbreviation");
+        };
+        ty(abbrev.ty().expect("a type"))
+    };
+    let on_its_stack = move || {
+        let most = borzoi_print_wire::MAX_DEPTH;
+        assert_eq!(read(most), Ok(Type::Anon));
+        for deeper in [most + 1, 400 * most] {
+            let refusal = read(deeper).expect_err("too deep");
+            assert!(refusal.contains("nested deeper than"), "{refusal}");
+        }
     };
     std::thread::Builder::new()
         .stack_size(borzoi_print_wire::STACK_BYTES)

@@ -12,11 +12,18 @@
 //!     /* ... */
 //! }
 //!
-//! borzoi_generator_author::export!(generate);
+//! pub fn step(input: &[u8]) -> Vec<u8> {
+//!     borzoi_generator_author::step(input, generate)
+//! }
+//!
+//! borzoi_generator_author::export!(step);
 //! ```
 //!
 //! [`syntax`] reads the names, types and attributes of a syntax tree as those of a file
 //! to print.
+//!
+//! All of it needs a stack of [`STACK_BYTES`](borzoi_print_wire::STACK_BYTES) from its
+//! caller, as the host's loop does.
 
 pub mod syntax;
 
@@ -76,7 +83,7 @@ impl Given {
 /// of an [`Output`].
 ///
 /// Bytes that are no input are refused, as is a file nested deeper than
-/// [`MAX_DEPTH`](borzoi_print_wire::MAX_DEPTH).
+/// [`MAX_DEPTH`](borzoi_print_wire::MAX_DEPTH), however deep that is.
 pub fn step<V: Version>(
     input: &[u8],
     generate: impl FnOnce(&Given) -> Result<ImplFile<V>, Stop>,
@@ -86,10 +93,14 @@ pub fn step<V: Version>(
     let output = match file {
         Ok(file) => match borzoi_print_wire::write(&file) {
             Ok(file) => Output::Done(file),
-            Err(borzoi_print_wire::TooDeep) => Output::Refuse(format!(
-                "the generated file is nested deeper than {}",
-                borzoi_print_wire::MAX_DEPTH
-            )),
+            Err(borzoi_print_wire::TooDeep) => {
+                // Dropping it would take stack for each level it has.
+                std::mem::forget(file);
+                Output::Refuse(format!(
+                    "the generated file is nested deeper than {}",
+                    borzoi_print_wire::MAX_DEPTH
+                ))
+            }
         },
         Err(Stop::Ask(request)) => Output::Need(request, Vec::new()),
         Err(Stop::Refuse(why)) => Output::Refuse(why),

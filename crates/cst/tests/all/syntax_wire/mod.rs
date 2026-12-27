@@ -20,10 +20,10 @@
 //!   grow with the tree, which is measured of F# 11's ([`bounds`]);
 //! - a schema has a place for each line of its facade's lock ([`locks`]).
 
-mod bounds;
+pub mod bounds;
 mod drawn;
 mod locks;
-mod schema;
+pub mod schema;
 mod written;
 
 use std::collections::HashMap;
