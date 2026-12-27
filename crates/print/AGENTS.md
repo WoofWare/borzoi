@@ -217,7 +217,8 @@ checker accepts, where the binding is not recursive or the mark not
 from every corpus file lowered with the unmodelled declarations
 dropped (`print_roundtrip::corpus`, pinned per file). When the oracle finds
 a value F# cannot express, the fix is to the tree's types, so that value
-cannot be built; CI runs the printer's tests under the `cst` change filter.
+cannot be built; CI runs the printer's tests, these among them, in a
+job of their own (`test-print`), under the `cst` change filter.
 
 A printing that parses back to its tree can still mean something else (the
 lowering strips parentheses, and FCS's checker reads some of them), so the

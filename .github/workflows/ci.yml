@@ -259,7 +259,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Build whenever any fcs-dump-consuming test might run. The union here is
-      # the union of every consuming job's gate: test-cst, test-assembly,
+      # the union of every consuming job's gate: test-cst, test-print, test-assembly,
       # test-sema and test-sema-sweeps, and test-lsp and test-lsp-sweeps (whose
       # gate pulls in msbuild + sidecar via lsp's deps). test-msbuild/test-nuget/test-astgen/test-spawn/test-oracle-harness
       # do NOT invoke fcs-dump. If you add a gate to a consuming job, mirror it.
@@ -343,7 +343,7 @@ jobs:
         # The legacy oracle (`tools/fcs-dump-legacy`, which grades the retired
         # language-feature gates below the current FCS's support floor) is
         # published beside it, into the same artifact; only the cst
-        # and sema harnesses run it (`BORZOI_FCS_DUMP_LEGACY`).
+        # (test-cst and test-print) and sema harnesses run it (`BORZOI_FCS_DUMP_LEGACY`).
         run: |
           for tool in fcs-dump fcs-dump-legacy; do
             nix develop --command dotnet publish "tools/$tool" \
@@ -439,11 +439,12 @@ jobs:
 
       - name: Test cst crate
         if: steps.gate.outputs.run == 'true'
+        # `test-print` runs what this skips, the printer's oracle.
         env:
           BORZOI_FCS_DUMP: ${{ runner.temp }}/fcs-dump-bundle/fcs-dump
           BORZOI_FCS_DUMP_LEGACY: ${{ runner.temp }}/fcs-dump-legacy-bundle/fcs-dump-legacy
         run: |
-          nix develop --command cargo test -p borzoi-cst -p borzoi-print --verbose
+          nix develop --command cargo test -p borzoi-cst --verbose -- --skip print_roundtrip::
 
       - name: Build the test binary under the gate profile
         if: steps.gate.outputs.run == 'true'
@@ -471,17 +472,12 @@ jobs:
         # The fourth parses every file at every language version and pins
         # which ones parse differently, and how
         # (`crates/cst/tests/manifests/version_dependence_census.txt`).
-        # The fifth prints every file's `borzoi-print` tree and holds the text
-        # to FCS (`crates/cst/tests/manifests/print_roundtrip_corpus.txt`), and
-        # pins, for every file it lowers whole and FCS checks with no error,
-        # how FCS's checks of the file and of its printing compare
-        # (`crates/cst/tests/manifests/print_check_level_corpus.txt`).
         # `lexfilter_corpus` is deliberately absent: its FCS side costs ~1.65 s
         # per file, hours over the corpus, and it is a histogram rather than an
         # assertion.
         env:
           BORZOI_FCS_DUMP: ${{ runner.temp }}/fcs-dump-bundle/fcs-dump
-        run: bash tools/ci/corpus-sweeps.sh parser-corpus parser-corpus-diff feature-gates version-dependence print-roundtrip
+        run: bash tools/ci/corpus-sweeps.sh parser-corpus parser-corpus-diff feature-gates version-dependence
 
       - name: Gate on parser recovery under deliberate damage
         if: steps.gate.outputs.run == 'true'
@@ -574,6 +570,94 @@ jobs:
         env:
           BORZOI_FCS_DUMP: ${{ runner.temp }}/fcs-dump-bundle/fcs-dump
         run: bash tools/ci/corpus-sweeps.sh ident-class
+
+      - name: Report the slowest tests
+        if: ${{ !cancelled() && steps.gate.outputs.run == 'true' }}
+        run: bash tools/ci/slowest-tests.sh | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The printer's oracle is in `borzoi-cst`'s test binary, beside the FCS harness
+  # it needs, and lowers texts through our parser. So this job has test-cst's
+  # gate, and test-cst skips the tests this one runs.
+  test-print:
+    name: Test print
+    needs: [changes, fcs-dump]
+    runs-on: ubuntu-latest
+    # Bounded so a wedged oracle does not burn the 6-hour default.
+    timeout-minutes: 90
+    steps:
+      - name: Check gate
+        id: gate
+        run: |
+          if [[ "${{ needs.changes.outputs.cst }}" == "true" || \
+                "${{ needs.changes.outputs.fcs }}" == "true" || \
+                "${{ needs.changes.outputs.workspace }}" == "true" ]]; then
+            echo "Gate passed — running print tests."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No relevant changes — skipping print tests."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Checkout code
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Move /nix and cargo's target/ to the large /mnt disk
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          df -h / /mnt || true
+          sudo mkdir -p /mnt/nix /nix
+          sudo mount --bind /mnt/nix /nix
+          sudo mkdir -p /mnt/cargo-target
+          sudo chown "$(id -u):$(id -g)" /mnt/cargo-target
+          mkdir -p "$GITHUB_WORKSPACE/target"
+          sudo mount --bind /mnt/cargo-target "$GITHUB_WORKSPACE/target"
+      - name: Install Nix
+        if: steps.gate.outputs.run == 'true'
+        uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+      - name: Cache cargo target/
+        if: steps.gate.outputs.run == 'true'
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          cmd-format: nix develop -c {0}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Download fcs-dump bundle
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: fcs-dump-bundle
+          path: ${{ runner.temp }}
+      - name: Unpack fcs-dump bundle
+        if: steps.gate.outputs.run == 'true'
+        # `tar -xp` restores the +x bit the packaging step preserved.
+        run: |
+          tar -C "$RUNNER_TEMP" -xpzf "$RUNNER_TEMP/fcs-dump.tgz"
+          test -x "$RUNNER_TEMP/fcs-dump-bundle/fcs-dump"
+          test -x "$RUNNER_TEMP/fcs-dump-legacy-bundle/fcs-dump-legacy"
+
+      - name: Test print crate
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          nix develop --command cargo test -p borzoi-print --verbose
+
+      - name: Hold the printer to FCS
+        if: steps.gate.outputs.run == 'true'
+        env:
+          BORZOI_FCS_DUMP: ${{ runner.temp }}/fcs-dump-bundle/fcs-dump
+          BORZOI_FCS_DUMP_LEGACY: ${{ runner.temp }}/fcs-dump-legacy-bundle/fcs-dump-legacy
+        run: |
+          nix develop --command cargo test -p borzoi-cst --test all --verbose -- print_roundtrip::
+
+      - name: Hold the printer to FCS over the corpus
+        if: steps.gate.outputs.run == 'true'
+        # Prints every corpus file's `borzoi-print` tree and holds the text to
+        # FCS (`crates/cst/tests/manifests/print_roundtrip_corpus.txt`), and
+        # pins, for every file it lowers whole and FCS checks with no error,
+        # how FCS's checks of the file and of its printing compare
+        # (`crates/cst/tests/manifests/print_check_level_corpus.txt`).
+        env:
+          BORZOI_FCS_DUMP: ${{ runner.temp }}/fcs-dump-bundle/fcs-dump
+        run: bash tools/ci/corpus-sweeps.sh print-roundtrip
 
       - name: Report the slowest tests
         if: ${{ !cancelled() && steps.gate.outputs.run == 'true' }}
@@ -1718,6 +1802,7 @@ jobs:
       - lint
       - fcs-dump
       - test-cst
+      - test-print
       - test-msbuild
       - test-nuget
       - test-astgen
