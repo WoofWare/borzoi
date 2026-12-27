@@ -147,3 +147,24 @@ All under `nix develop`, tests under `setpriv --bounding-set=-dac_override,-dac_
    - `cargo test -p borzoi`: lib 1183 passed, `tests/all` 790 passed;
    - the whole ignored grid;
    - `bash tools/ci/corpus-sweeps.sh lsp`.
+
+## Round 2: stopped before starting, as asked
+
+The first review's six findings, from `refs/reviews/claude/producer-framework-is-the-builds-2032/1` on `9d7eb8f`, are read. I agree with all five that need a fix. The shape you describe is the right one: one `Build` type holding the alias, the `targets` key and the effective framework; one walk per entry that gives every project its build or "left out, because…"; and the sidecar's plan as a projection of that walk, declining when anything in the subtree is left out.
+
+**I have not started**, because by my estimate it makes the change much larger. You asked me to stop in that case.
+
+**What it takes:**
+
+| Part | What | Estimate |
+|---|---|---|
+| The walk | A `Build` type from one constructor (the key resolved for both SDK shapes, and the long-moniker `targets` key as `lookup_target_for_tfm` resolves it, finding 3). Findings 2 and 4: the alias kept for dispatch, and a rejected project voting undecided from round one. Finding 5: paths resolved through `canonicalise_directory` of the owning project's folder before joining. Per-project outcomes with reasons. | about 250 lines in `closure.rs`, much of it replacing what is there |
+| The plan | The entry walk's result handed to `plan_csharp_builds`, and each C# reference's `project_tfms` taken as the decided subtree (finding 1), declining on anything left out. The per-reference `resolve_transitive_project_tfms` call goes. | about 100 lines in `semantic.rs` |
+| Finding 6 | The #2232 non-claim in the module doc, and a pinned nested `SetTargetFramework` test (C# → C#) against a real build. | about 60 lines |
+| Plan-level tests | The chain test to the plan the sidecar is handed: both SDK shapes (SDK 8.0.4xx via `BORZOI_DOTNET_ROOT_SDK8`), a linked folder, a stale restore further in. A property over generated graphs: no project in any plan is built as other than the entry's one decision. | about 400 lines |
+
+**In all**, roughly 700–900 more added lines on top of about 1,300, in the same files.
+
+**The narrower alternative you named:** land the direct references only, with every C# subtree of ordinary frameworks kept as on `main`. That fixes the issue's case, the entry's own reference. But "kept as on `main`" means keeping `main`'s alias matching for subtrees, which the grid shows is wrong only when a platform is involved. It would need its own rule for "ordinary", which is a guard of the kind you asked me not to add, and #2032's deeper half would stay open.
+
+**My recommendation:** the full shape, as one change. The walk's per-project result is exactly what the plan needs to be a projection, so splitting the two would mean writing the projection twice. By the project's CLAUDE.md, a structural redesign mid-review is also the trigger for an independent design review. That is your call to make or waive. I'll wait for your word.
