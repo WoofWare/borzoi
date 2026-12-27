@@ -1541,6 +1541,33 @@ fn served_apart<'a>(cold: &'a Served, warm: &Served) -> Vec<&'a String> {
     cold.keys().filter(apart).collect()
 }
 
+/// All that differs between `cold` and `warm`, what one cell was served with no
+/// assembly cache and with one.
+fn spelt_apart(cold: &AllServed, warm: Option<&AllServed>) -> String {
+    let Some(warm) = warm else {
+        return "not run with the cache".to_string();
+    };
+    let parts = |all: &AllServed| {
+        let AllServed { returned, later } = all;
+        let mut parts = vec![("the build served".to_string(), returned.clone())];
+        for (generation, Later { served, fresh }) in LATER.into_iter().zip(later) {
+            parts.push((format!("generation-{generation} served"), served.clone()));
+            parts.push((
+                format!("generation-{generation}'s fresh server served"),
+                fresh.clone(),
+            ));
+        }
+        parts
+    };
+    let differing: Vec<String> = parts(cold)
+        .into_iter()
+        .zip(parts(warm))
+        .filter(|(cold, warm)| cold != warm)
+        .map(|((what, cold), (_, warm))| format!("{what} {cold} with none; {warm} with the cache"))
+        .collect();
+    differing.join(" | ")
+}
+
 /// The kinds and ops with a cell served wrongly today. A cell of any other pair
 /// served wrongly fails, whatever the manifest says. So does a pair here with
 /// cells among those run and none of them served wrongly: a fix takes its pair
@@ -1616,10 +1643,14 @@ fn assert_cells_are_pinned(cells: &[Cell], name: &str, test: &str) {
     );
     for warm in [Warm::WithA, Warm::WithB] {
         let warmed = served(cells, warm);
-        let apart = served_apart(&cold, &warmed);
+        let apart: Vec<String> = served_apart(&cold, &warmed)
+            .into_iter()
+            .map(|cell| format!("{cell}: {}", spelt_apart(&cold[cell], warmed.get(cell))))
+            .collect();
         assert!(
             apart.is_empty(),
-            "served otherwise with {warm:?}: {apart:?}"
+            "served otherwise with {warm:?}:\n{}",
+            apart.join("\n")
         );
     }
 }
