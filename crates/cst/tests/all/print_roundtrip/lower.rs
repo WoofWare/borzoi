@@ -1168,7 +1168,7 @@ fn bound<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
     Ok(read)
 }
 
-fn attributes_of<V: Version>(lists: &[Vec<NormalisedAttribute>]) -> L<Vec<Attribute<V>>> {
+pub fn attributes_of<V: Version>(lists: &[Vec<NormalisedAttribute>]) -> L<Vec<Attribute<V>>> {
     lists
         .iter()
         .flatten()
@@ -2329,7 +2329,7 @@ fn as_alias<V: Version>(p: &NormalisedPat) -> L<AsAlias<V>> {
     Ok(AsAlias::Pat(alias))
 }
 
-fn ty(t: &NormalisedType) -> L<Type> {
+pub fn ty(t: &NormalisedType) -> L<Type> {
     use NormalisedType as T;
     let b = |t: &NormalisedType| ty(t).map(Box::new);
     Ok(match t {

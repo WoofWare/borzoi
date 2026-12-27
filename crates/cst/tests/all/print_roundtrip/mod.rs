@@ -46,7 +46,7 @@ mod generate;
 mod head;
 mod index;
 mod interfaces;
-mod lower;
+pub mod lower;
 mod members;
 mod names;
 mod objects;

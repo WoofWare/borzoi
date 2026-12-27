@@ -8,8 +8,9 @@
 //! ([`input_of`], [`output_of`]).
 //!
 //! [`run`] holds the loop that runs a generator, and [`module`] a generator that is a
-//! WebAssembly module.
+//! WebAssembly module. [`author`] holds what one is written with.
 
+mod author;
 mod module;
 mod run;
 mod schema;
