@@ -5,9 +5,11 @@
 use std::io::Write;
 
 use borzoi_cst::parser::parse;
+use borzoi_oracle_harness::panic_silence::catch_unwind_silent;
 use tempfile::NamedTempFile;
 
 use crate::common::normalised_ast::{self, NormalisedDecl, NormalisedPat, NormalisedRoot};
+use crate::common::recovery::{Unit, fcs_units, our_units};
 use crate::common::{
     assert_asts_match, assert_asts_match_allow_errors, assert_asts_match_projecting, fcs_ast_batch,
     fcs_parse_had_errors, par_map,
@@ -2432,4 +2434,178 @@ fn quoted_heads(chars: &[char]) -> Vec<(char, NormalisedDecl, NormalisedDecl)> {
         .zip(fcs.into_iter().zip(ours))
         .map(|(&c, (fcs, ours))| (c, fcs, ours))
         .collect()
+}
+
+/// What may follow a module-level `let` with no separator between the two: an
+/// expression is that `let`'s body, and a `let` is the next definition. The lex
+/// filter puts no separator before a line left of the block's column.
+///
+/// Each source that FCS accepts must have its tree, but for three followers that fail
+/// for reasons of their own: a `let!`, which we do not take outside a block; a `use`,
+/// which FCS's non-light definitions record as a `let`; and an attributed `let`
+/// before a real `end`, which needs the declaration loop's work of #2124. So does any definition with no separator before it in a module that `=`
+/// opens or at the file's top level, and those places have expressions alone here.
+#[test]
+fn what_follows_a_let_with_no_separator() {
+    let expressions = [
+        "y",
+        "1",
+        "\"s\"",
+        "null",
+        "(y)",
+        "()",
+        "[y]",
+        "{ A = 1 }",
+        "_.A",
+        "- 1",
+        "+ 1",
+        "!y",
+        "if a then b",
+        "match a with _ -> b",
+        "fun a -> b",
+        "function _ -> b",
+        "try a with _ -> b",
+        "while a do b",
+        "for i in a do b",
+        "do ()",
+        "do! y",
+        "yield y",
+        "begin y end",
+        "lazy y",
+        "assert y",
+        "new T()",
+        "<@ y @>",
+        "..3",
+        "let! y = 2 in y",
+    ];
+    let definitions = [
+        "let y = 2",
+        "let rec y = 2",
+        "let private y = 2",
+        "let f a = a",
+        "use y = 2",
+        "[<A>] let y = 2",
+        "open System",
+        "exception E",
+    ];
+    let known = ["let! y = 2 in y", "use y = 2", "[<A>] let y = 2"];
+    // What stands before the `let`, the column of the follower's line, what closes, and
+    // whether definitions may follow.
+    let places = [
+        ("module M = begin\n  ", " ", "end\n", true),
+        ("module M = begin\n  ", " ", "end\nlet z = 3\n", true),
+        (
+            "module A =\n  module M = begin\n     ",
+            "    ",
+            "  end\n",
+            true,
+        ),
+        (
+            "namespace N\nmodule M = begin\n  let w = 1\n  ",
+            " ",
+            "end\n",
+            true,
+        ),
+        ("module M =\n    ", "  ", "", false),
+        ("  ", "", "", false),
+        ("  let w = 1\n  ", "", "", false),
+    ];
+    let mut cases = Vec::new();
+    for (before, edge, close, may_define) in places {
+        let next = expressions
+            .iter()
+            .chain(definitions.iter().filter(|_| may_define));
+        for next in next {
+            for first in [
+                "let x = 1",
+                "let x =\n        1",
+                "let f a = a",
+                "use x = 1",
+                "[<A>] let x = 1",
+            ] {
+                // The declaration loop takes no `open` here either (#2124).
+                if first.starts_with("[<") && *next == "open System" {
+                    continue;
+                }
+                cases.push((*next, format!("{before}{first}\n{edge}{next}\n{close}")));
+            }
+        }
+    }
+    // Whether we have FCS's tree; `None` where it rejects the source.
+    let graded = par_map(cases.len(), |i| {
+        let source = &cases[i].1;
+        (!fcs_parse_had_errors(&fcs_dump(source)))
+            .then(|| catch_unwind_silent(|| assert_asts_match(source)).is_ok())
+    });
+    let accepted = graded.iter().flatten().count();
+    let wrong: Vec<&(&str, String)> = cases
+        .iter()
+        .zip(&graded)
+        .filter(|(_, same)| **same == Some(false))
+        .map(|(case, _)| case)
+        .collect();
+    let failures: Vec<&String> = wrong
+        .iter()
+        .filter(|(next, _)| !known.contains(next))
+        .map(|(_, source)| source)
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of the {accepted} that FCS accepts: {failures:#?}",
+        failures.len()
+    );
+    for known in known {
+        assert!(
+            wrong.iter().any(|(next, _)| *next == known),
+            "{known:?} has FCS's tree now: take it out of `known`"
+        );
+    }
+    assert!(accepted > cases.len() / 4, "FCS accepts only {accepted}");
+}
+
+/// An attribute list on a line of its own belongs to the `let` under it, whatever
+/// comes after that `let`: one that has a body floats the list off, and the next
+/// definition is no body.
+#[test]
+fn attributes_stay_on_a_let_before_an_unseparated_one() {
+    for first in ["open X", "let w = 1", "type T = int"] {
+        let open = format!("module A =\n    {first};; ");
+        let column = " ".repeat(open.len() - open.rfind('\n').map_or(0, |i| i + 1));
+        assert_asts_match(&format!("{open}[<A>]\n{column}let y = 2\nlet z = 3\n"));
+    }
+}
+
+/// A broken `let` that ends right before a raw `let` is a declaration still, and what
+/// follows is not its body.
+#[test]
+fn a_definition_is_no_body_of_a_broken_let() {
+    for next in ["let y = 2", "let f a =\n            a", "use y = 2"] {
+        for bracket in [
+            "[\n    |}",
+            "(\n    |]",
+            "{\n    ]",
+            "[\n    |",
+            "(",
+            "[ 1;",
+        ] {
+            for column in ["    ", "  "] {
+                let source = format!("let x = {bracket}\n{column}{next}\nlet z = 3\n");
+                let kept = |units: Vec<Unit>| {
+                    units
+                        .iter()
+                        .any(|u| u.key.start == 0 && u.key.kind == "Let")
+                };
+                if kept(fcs_units(&fcs_dump(&source), &source)) {
+                    assert!(kept(our_units(&parse(&source))), "{source:?}");
+                }
+            }
+        }
+    }
+}
+
+/// FCS's dump of `source` as an implementation file.
+fn fcs_dump(source: &str) -> String {
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    fcs_ast_batch(tmp.path())
 }

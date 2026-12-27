@@ -2,6 +2,7 @@
 //! (`parse_const_payload`), identifiers, parenthesised expressions, quotes,
 //! `yield`/`return`, `do!`, and brace expressions (record / computation).
 
+use super::cursor::is_layout_virtual;
 use super::decls_type::TypeAltOperand;
 use super::expr::SeqBody;
 use super::*;
@@ -1087,22 +1088,19 @@ impl<'src> Parser<'src> {
                 Some((Ok(FilteredToken::Raw(Token::In)), _)) => true,
                 _ => false,
             });
-        // A layout `DeclEnd` (no `in`) directly followed by a real token, with
+        // A layout `DeclEnd` (no `in`) directly followed by an expression, with
         // no `Virtual::BlockSep` between: LexFilter inserts no separator before
         // an infix token at the enclosing block's column (`isInfix` in
-        // `LexFilter.fs`'s `CtxtSeqBlock` rule), so `let x =⏎  a⏎+ b` reaches
-        // the grammar as `hardwhiteLetBindings` followed by an expression, which
-        // `declExpr` parses as the `let`'s body — `SynModuleDecl.Expr(LetOrUse(…,
-        // +b))`, with the operator in prefix position.
+        // `LexFilter.fs`'s `CtxtSeqBlock` rule), nor before a line left of that
+        // column. So `let x =⏎  a⏎+ b` reaches the grammar as
+        // `hardwhiteLetBindings` followed by an expression, which `declExpr`
+        // parses as the `let`'s body — `SynModuleDecl.Expr(LetOrUse(…, +b))`,
+        // with the operator in prefix position.
         let layout_body_idx = self.binding_terminator_index().filter(|&term_idx| {
             explicit_in_terminator.is_none()
                 && (self.filtered.tokens().kind_at(term_idx)
                     == Some(FilteredKind::Virtual(Virtual::DeclEnd)))
-                && matches!(
-                    self.filtered.tokens().get(term_idx + 1),
-                    Some((Ok(FilteredToken::Raw(_)), _))
-                )
-                && self.expr_start_at(term_idx + 1)
+                && self.unseparated_let_body_starts_at(term_idx + 1, clean)
         });
         if layout_body_idx.is_some() {
             self.close_binder_binding();
@@ -1198,6 +1196,25 @@ impl<'src> Parser<'src> {
             self.next_non_trivia_raw_at_pos(),
             Some(Token::Type | Token::Module)
         )
+    }
+
+    /// Whether an expression starts at filtered index `idx`, right after the
+    /// layout `DeclEnd` of a module-level `let`, and is that `let`'s body.
+    ///
+    /// An expression has no other place there, as the grammar puts a separator
+    /// between a definition and an expression after it. But a definition may
+    /// follow with none, so a raw `let` is the next one: `LET` ranks below
+    /// `decl_let` in `pars.fsy`, and FsYacc ends the first.
+    ///
+    /// A keyword that LexFilter relabels (`do`, `fun`, …) starts a body after a
+    /// `clean` binding alone. After one with an error in it, FCS's parser has
+    /// most often given up the binding before it gets there.
+    fn unseparated_let_body_starts_at(&self, idx: usize, clean: bool) -> bool {
+        match self.filtered.tokens().get(idx) {
+            Some((Ok(FilteredToken::Raw(Token::Let | Token::Use)), _)) => false,
+            Some((Ok(FilteredToken::Virtual(v)), _)) if is_layout_virtual(&v) || !clean => false,
+            _ => self.expr_start_at(idx),
+        }
     }
 
     /// Take a cleanly parsed module-level `let`'s RHS-close `BlockEnd`, the
@@ -1301,10 +1318,11 @@ impl<'src> Parser<'src> {
     /// `BlockBegin`/`BlockEnd` depth (relative to the `let`), and at the first
     /// `Virtual::DeclEnd` / raw `Token::In` / `Virtual::BlockSep` seen back at
     /// depth 0 after the binding's RHS block, classify the same way
-    /// `parse_module_let` does. An explicit `in` shows as a non-zero-width
-    /// `DeclEnd` (it spans the `in`; a layout decl-end is zero-width) or a raw
-    /// `Token::In`; a `BlockSep` (dedent to a sibling) or end of input is
-    /// decl-flat. Conservative: any unrecognised shape returns `false` (attach),
+    /// `parse_module_let` does. An explicit `in` shows as a `DeclEnd` on the raw
+    /// `in` or as a raw `Token::In`. A layout `DeclEnd` has a body where
+    /// [`Self::unseparated_let_body_starts_at`] says so, taking the binding for
+    /// a clean one, as it is not parsed yet. A `BlockSep` (dedent to a sibling)
+    /// or end of input is decl-flat. Conservative: any unrecognised shape returns `false` (attach),
     /// preserving the ordinary attributed-`let` behaviour.
     pub(super) fn module_let_is_inline_in_expr(&self) -> bool {
         if !matches!(
@@ -1328,10 +1346,19 @@ impl<'src> Parser<'src> {
                 }
                 Ok(FilteredToken::Virtual(Virtual::BlockEnd)) => depth -= 1,
                 // The binding's RHS block has closed (back to the `let`'s own
-                // level) and an explicit `in` terminator follows: the expression
-                // form iff a real body starts right after it.
+                // level) and its terminator follows: the expression form iff a
+                // real body starts right after it.
                 Ok(FilteredToken::Virtual(Virtual::DeclEnd)) if depth <= 0 && saw_block => {
-                    return span.start < span.end && self.expr_start_at(i + 1);
+                    let explicit_in = self
+                        .significant_raw_from(self.raw_pos, span.start)
+                        .is_some_and(|(token, raw)| {
+                            matches!(token, Token::In) && raw.start == span.start
+                        });
+                    return if explicit_in {
+                        self.expr_start_at(i + 1)
+                    } else {
+                        self.unseparated_let_body_starts_at(i + 1, true)
+                    };
                 }
                 Ok(FilteredToken::Raw(Token::In)) if depth <= 0 && saw_block => {
                     return self.expr_start_at(i + 1);

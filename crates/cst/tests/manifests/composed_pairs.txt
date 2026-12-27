@@ -52,9 +52,7 @@ begin: block let, -1, [<A>]⏎expression | FCS rejects, we accept
 begin: block let, -1, [<A>]⏎let | FCS accepts, we reject
 begin: block let, -1, [<A>]⏎module | FCS rejects, we accept
 begin: block let, -1, [<A>]⏎type | FCS rejects, we accept
-begin: block let, -1, do | both accept, with different trees
 begin: block let, -1, extern | FCS rejects, we accept
-begin: block let, -1, let | FCS accepts, we reject
 begin: block let, below, [<A>] let | FCS accepts, we reject
 begin: block let, blank, [<A>] let | FCS accepts, we reject
 begin: class 2, +1, [<A>] extern | FCS accepts, we reject
@@ -691,9 +689,7 @@ begin: let, -1, [<A>]⏎expression | FCS rejects, we accept
 begin: let, -1, [<A>]⏎let | FCS accepts, we reject
 begin: let, -1, [<A>]⏎module | FCS rejects, we accept
 begin: let, -1, [<A>]⏎type | FCS rejects, we accept
-begin: let, -1, do | both accept, with different trees
 begin: let, -1, extern | FCS rejects, we accept
-begin: let, -1, let | FCS accepts, we reject
 begin: let, below, [<A>] let | FCS accepts, we reject
 begin: let, blank, [<A>] let | FCS accepts, we reject
 begin: record with, +1, [<A>] let | FCS rejects, we accept
@@ -1972,9 +1968,7 @@ inner begin: block let, -1, [<A>]⏎expression | FCS rejects, we accept
 inner begin: block let, -1, [<A>]⏎let | FCS accepts, we reject
 inner begin: block let, -1, begin | FCS accepts, we reject
 inner begin: block let, -1, class | FCS accepts, we reject
-inner begin: block let, -1, do | both accept, with different trees
 inner begin: block let, -1, extern | FCS rejects, we accept
-inner begin: block let, -1, let | FCS accepts, we reject
 inner begin: block let, -1, module | FCS accepts, we reject
 inner begin: block let, -1, type | FCS accepts, we reject
 inner begin: block let, below, [<A>] let | FCS accepts, we reject
@@ -2679,9 +2673,7 @@ inner begin: let, -1, [<A>]⏎expression | FCS rejects, we accept
 inner begin: let, -1, [<A>]⏎let | FCS accepts, we reject
 inner begin: let, -1, begin | FCS accepts, we reject
 inner begin: let, -1, class | FCS accepts, we reject
-inner begin: let, -1, do | both accept, with different trees
 inner begin: let, -1, extern | FCS rejects, we accept
-inner begin: let, -1, let | FCS accepts, we reject
 inner begin: let, -1, module | FCS accepts, we reject
 inner begin: let, -1, type | FCS accepts, we reject
 inner begin: let, below, [<A>] let | FCS accepts, we reject
@@ -3137,14 +3129,12 @@ module: abbreviation, ;; , [<A>]⏎begin | FCS accepts, we reject
 module: abbreviation, ;; , [<A>]⏎class | FCS accepts, we reject
 module: abbreviation, ;; , [<A>]⏎exception | FCS accepts, we reject
 module: abbreviation, ;; , [<A>]⏎extern | FCS accepts, we reject
-module: abbreviation, ;; , [<A>]⏎let | FCS accepts, we reject
 module: abbreviation, ;; , [<A>]⏎module | FCS accepts, we reject
 module: abbreviation, ;; , [<A>]⏎type | FCS accepts, we reject
 module: abbreviation, ;; , begin | FCS accepts, we reject
 module: abbreviation, ;; , class | FCS accepts, we reject
 module: abbreviation, ;; , exception | FCS accepts, we reject
 module: abbreviation, ;; , extern | FCS accepts, we reject
-module: abbreviation, ;; , let | FCS accepts, we reject
 module: abbreviation, ;; , module | FCS accepts, we reject
 module: abbreviation, ;; , open | FCS accepts, we reject
 module: abbreviation, ;; , type | FCS accepts, we reject
@@ -3187,14 +3177,12 @@ module: block let, ;; , [<A>]⏎begin | FCS accepts, we reject
 module: block let, ;; , [<A>]⏎class | FCS accepts, we reject
 module: block let, ;; , [<A>]⏎exception | FCS accepts, we reject
 module: block let, ;; , [<A>]⏎extern | FCS accepts, we reject
-module: block let, ;; , [<A>]⏎let | FCS accepts, we reject
 module: block let, ;; , [<A>]⏎module | FCS accepts, we reject
 module: block let, ;; , [<A>]⏎type | FCS accepts, we reject
 module: block let, ;; , begin | FCS accepts, we reject
 module: block let, ;; , class | FCS accepts, we reject
 module: block let, ;; , exception | FCS accepts, we reject
 module: block let, ;; , extern | FCS accepts, we reject
-module: block let, ;; , let | FCS accepts, we reject
 module: block let, ;; , module | FCS accepts, we reject
 module: block let, ;; , open | FCS accepts, we reject
 module: block let, ;; , type | FCS accepts, we reject
@@ -3512,14 +3500,12 @@ module: class, ;; , [<A>]⏎begin | FCS accepts, we reject
 module: class, ;; , [<A>]⏎class | FCS accepts, we reject
 module: class, ;; , [<A>]⏎exception | FCS accepts, we reject
 module: class, ;; , [<A>]⏎extern | FCS accepts, we reject
-module: class, ;; , [<A>]⏎let | FCS accepts, we reject
 module: class, ;; , [<A>]⏎module | FCS accepts, we reject
 module: class, ;; , [<A>]⏎type | FCS accepts, we reject
 module: class, ;; , begin | FCS accepts, we reject
 module: class, ;; , class | FCS accepts, we reject
 module: class, ;; , exception | FCS accepts, we reject
 module: class, ;; , extern | FCS accepts, we reject
-module: class, ;; , let | FCS accepts, we reject
 module: class, ;; , module | FCS accepts, we reject
 module: class, ;; , open | FCS accepts, we reject
 module: class, ;; , type | FCS accepts, we reject
@@ -3551,14 +3537,12 @@ module: do, ;; , [<A>]⏎begin | FCS accepts, we reject
 module: do, ;; , [<A>]⏎class | FCS accepts, we reject
 module: do, ;; , [<A>]⏎exception | FCS accepts, we reject
 module: do, ;; , [<A>]⏎extern | FCS accepts, we reject
-module: do, ;; , [<A>]⏎let | FCS accepts, we reject
 module: do, ;; , [<A>]⏎module | FCS accepts, we reject
 module: do, ;; , [<A>]⏎type | FCS accepts, we reject
 module: do, ;; , begin | FCS accepts, we reject
 module: do, ;; , class | FCS accepts, we reject
 module: do, ;; , exception | FCS accepts, we reject
 module: do, ;; , extern | FCS accepts, we reject
-module: do, ;; , let | FCS accepts, we reject
 module: do, ;; , module | FCS accepts, we reject
 module: do, ;; , open | FCS accepts, we reject
 module: do, ;; , type | FCS accepts, we reject
@@ -3775,14 +3759,12 @@ module: extern, ;; , [<A>]⏎begin | FCS accepts, we reject
 module: extern, ;; , [<A>]⏎class | FCS accepts, we reject
 module: extern, ;; , [<A>]⏎exception | FCS accepts, we reject
 module: extern, ;; , [<A>]⏎extern | FCS accepts, we reject
-module: extern, ;; , [<A>]⏎let | FCS accepts, we reject
 module: extern, ;; , [<A>]⏎module | FCS accepts, we reject
 module: extern, ;; , [<A>]⏎type | FCS accepts, we reject
 module: extern, ;; , begin | FCS accepts, we reject
 module: extern, ;; , class | FCS accepts, we reject
 module: extern, ;; , exception | FCS accepts, we reject
 module: extern, ;; , extern | FCS accepts, we reject
-module: extern, ;; , let | FCS accepts, we reject
 module: extern, ;; , module | FCS accepts, we reject
 module: extern, ;; , open | FCS accepts, we reject
 module: extern, ;; , type | FCS accepts, we reject
@@ -3884,14 +3866,12 @@ module: inner module, ;; , [<A>]⏎begin | FCS accepts, we reject
 module: inner module, ;; , [<A>]⏎class | FCS accepts, we reject
 module: inner module, ;; , [<A>]⏎exception | FCS accepts, we reject
 module: inner module, ;; , [<A>]⏎extern | FCS accepts, we reject
-module: inner module, ;; , [<A>]⏎let | FCS accepts, we reject
 module: inner module, ;; , [<A>]⏎module | FCS accepts, we reject
 module: inner module, ;; , [<A>]⏎type | FCS accepts, we reject
 module: inner module, ;; , begin | FCS accepts, we reject
 module: inner module, ;; , class | FCS accepts, we reject
 module: inner module, ;; , exception | FCS accepts, we reject
 module: inner module, ;; , extern | FCS accepts, we reject
-module: inner module, ;; , let | FCS accepts, we reject
 module: inner module, ;; , module | FCS accepts, we reject
 module: inner module, ;; , open | FCS accepts, we reject
 module: inner module, ;; , type | FCS accepts, we reject
@@ -4071,14 +4051,12 @@ module: let, ;; , [<A>]⏎begin | FCS accepts, we reject
 module: let, ;; , [<A>]⏎class | FCS accepts, we reject
 module: let, ;; , [<A>]⏎exception | FCS accepts, we reject
 module: let, ;; , [<A>]⏎extern | FCS accepts, we reject
-module: let, ;; , [<A>]⏎let | FCS accepts, we reject
 module: let, ;; , [<A>]⏎module | FCS accepts, we reject
 module: let, ;; , [<A>]⏎type | FCS accepts, we reject
 module: let, ;; , begin | FCS accepts, we reject
 module: let, ;; , class | FCS accepts, we reject
 module: let, ;; , exception | FCS accepts, we reject
 module: let, ;; , extern | FCS accepts, we reject
-module: let, ;; , let | FCS accepts, we reject
 module: let, ;; , module | FCS accepts, we reject
 module: let, ;; , open | FCS accepts, we reject
 module: let, ;; , type | FCS accepts, we reject
@@ -4256,14 +4234,12 @@ module: struct, ;; , [<A>]⏎begin | FCS accepts, we reject
 module: struct, ;; , [<A>]⏎class | FCS accepts, we reject
 module: struct, ;; , [<A>]⏎exception | FCS accepts, we reject
 module: struct, ;; , [<A>]⏎extern | FCS accepts, we reject
-module: struct, ;; , [<A>]⏎let | FCS accepts, we reject
 module: struct, ;; , [<A>]⏎module | FCS accepts, we reject
 module: struct, ;; , [<A>]⏎type | FCS accepts, we reject
 module: struct, ;; , begin | FCS accepts, we reject
 module: struct, ;; , class | FCS accepts, we reject
 module: struct, ;; , exception | FCS accepts, we reject
 module: struct, ;; , extern | FCS accepts, we reject
-module: struct, ;; , let | FCS accepts, we reject
 module: struct, ;; , module | FCS accepts, we reject
 module: struct, ;; , open | FCS accepts, we reject
 module: struct, ;; , type | FCS accepts, we reject
@@ -4317,14 +4293,12 @@ module: union, ;; , [<A>]⏎begin | FCS accepts, we reject
 module: union, ;; , [<A>]⏎class | FCS accepts, we reject
 module: union, ;; , [<A>]⏎exception | FCS accepts, we reject
 module: union, ;; , [<A>]⏎extern | FCS accepts, we reject
-module: union, ;; , [<A>]⏎let | FCS accepts, we reject
 module: union, ;; , [<A>]⏎module | FCS accepts, we reject
 module: union, ;; , [<A>]⏎type | FCS accepts, we reject
 module: union, ;; , begin | FCS accepts, we reject
 module: union, ;; , class | FCS accepts, we reject
 module: union, ;; , exception | FCS accepts, we reject
 module: union, ;; , extern | FCS accepts, we reject
-module: union, ;; , let | FCS accepts, we reject
 module: union, ;; , module | FCS accepts, we reject
 module: union, ;; , open | FCS accepts, we reject
 module: union, ;; , type | FCS accepts, we reject
