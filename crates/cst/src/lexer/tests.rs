@@ -128,6 +128,40 @@ fn separators_in_numeric_literals() {
     assert_eq!(toks("1_0e1_0"), vec![Token::Float64("1_0e1_0")]);
 }
 
+/// `lex.fsl`'s `digit` is `\Nd`, BMP only: a non-ASCII decimal digit such as
+/// `٣` (U+0663 ARABIC-INDIC DIGIT THREE) starts and continues a numeric
+/// literal as `0`-`9` do (#1346). Radix bodies stay ASCII.
+#[test]
+fn non_ascii_decimal_digits_are_digits() {
+    assert_eq!(
+        lex("\u{663}").collect::<Vec<_>>(),
+        vec![(Ok(Token::Int("\u{663}")), 0..2)]
+    );
+    assert_eq!(toks("1\u{663}"), vec![Token::Int("1\u{663}")]);
+    assert_eq!(toks("\u{663}x"), vec![Token::MalformedNumeric("\u{663}x")]);
+    assert_eq!(toks("\u{663}I"), vec![Token::BigNum("\u{663}I")]);
+    assert_eq!(
+        toks("\u{663}_\u{663}I"),
+        vec![Token::BigNum("\u{663}_\u{663}I")]
+    );
+    assert_eq!(
+        toks("1.\u{663}e\u{663}"),
+        vec![Token::Float64("1.\u{663}e\u{663}")]
+    );
+    assert_eq!(toks("\u{663}m"), vec![Token::Decimal("\u{663}m")]);
+    assert_eq!(toks("\u{663}y"), vec![Token::IntSuffixed("\u{663}y")]);
+    assert_eq!(
+        toks("\u{663}..1"),
+        vec![Token::IntDotDot("\u{663}.."), Token::Int("1")]
+    );
+    // A radix body takes ASCII digits only, so the digit after `0x1` is an
+    // identifier character and makes the literal malformed.
+    assert_eq!(
+        toks("0x1\u{663}"),
+        vec![Token::MalformedNumeric("0x1\u{663}")]
+    );
+}
+
 #[test]
 fn radix_suffix_respects_base() {
     // `0b102uy` and `0o9L` are not valid binary/octal literals — the digit
@@ -936,6 +970,47 @@ fn a_long_run_of_ignored_operator_characters_lexes_in_linear_time() {
             "lexing {} bytes of {unit:?} took {elapsed:?}",
             src.len()
         );
+    }
+}
+
+/// A run of a hundred thousand digits, ASCII or not, lexes and parses in
+/// work linear in its length, on a line with a `#` (a directive's, a
+/// flexible type's) as on any other: four times the run may take at most 4.4
+/// times the lexer's work ([`super::work`]), which counts a rescan of the
+/// same bytes again where time would not count it reliably. It parses on the
+/// test's own thread, whose stack a lexer that recursed once a digit would
+/// overflow.
+#[test]
+fn long_runs_of_digits_lex_in_linear_work() {
+    const SHAPES: &[&str] = &[
+        "let x = {D}\n",
+        "let x = 1{D}\n",
+        "let x = {D}I\n",
+        "let x = 1.{D}e{D}\n",
+        "let x = {D}x\n",
+        "#foo {D}\nlet x = 0\n",
+        "#foo 1{D} \"hi\"\nlet x = 0\n",
+        "#foo {D} {D} ;; let y = 1\n",
+        "# {D}\nlet x = 0\n",
+        "#{D}\nlet x = 0\n",
+        "let f (x: #seq<int>) = {D}\n",
+        "#if A\nlet x = {D}\n#endif\n",
+    ];
+    for digit in ["1", "\u{663}", "\u{ff11}", "1_\u{663}"] {
+        for shape in SHAPES {
+            let work = |n: usize| {
+                let source = shape.replace("{D}", &digit.repeat(n));
+                super::work::take();
+                std::hint::black_box(crate::parser::parse(&source));
+                super::work::take()
+            };
+            let (small, large) = (work(25_000), work(100_000));
+            assert!(
+                large <= 4 * small + 4 * small / 10,
+                "{shape:?} with {digit:?}: 25,000 digits take {small} units of work, \
+                 100,000 take {large}"
+            );
+        }
     }
 }
 

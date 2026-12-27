@@ -165,6 +165,23 @@ const TABLE: &[(Dimension, Mutation, &str)] = &[
         "a hundred thousand empty lines",
     ),
     (
+        Dimension::LongRun,
+        AppendRepeated(b"1", 100_000),
+        "a number of a hundred thousand ASCII digits",
+    ),
+    (
+        Dimension::LongRun,
+        AppendRepeated("\u{663}".as_bytes(), 100_000),
+        "a number of a hundred thousand Arabic-Indic digits, two bytes each: F# reads every \
+         BMP decimal digit as one, and a lexer that matches a run of a Unicode class by \
+         recursion overflows its stack",
+    ),
+    (
+        Dimension::LongRun,
+        AppendRepeated("\u{ff13}".as_bytes(), 100_000),
+        "a number of a hundred thousand fullwidth digits, three bytes each",
+    ),
+    (
         Dimension::ByteOrderMark,
         Prepend("\u{feff}".as_bytes()),
         "a UTF-8 byte order mark, which is no part of the first token",
@@ -284,6 +301,30 @@ pub fn sweep_lines(
     sweep_pieces(census, regenerate, fixed, generated, lines, check);
 }
 
+/// An entry of `entries` chosen by `entropy` at [`RATE`](super::RATE), as
+/// [`super::sample`] chooses, but a dimension of `dimensions` first and then
+/// one of its entries: a dimension of many entries (the long runs) is drawn no
+/// more often than one of a single entry (the byte order mark), so the
+/// generated pass reaches every dimension whatever their sizes.
+fn sample_by_dimension<'a>(
+    entries: &'a [Entry<Mutation>],
+    dimensions: &std::collections::BTreeSet<Dimension>,
+    entropy: u64,
+) -> Option<&'a Entry<Mutation>> {
+    if dimensions.is_empty() || !entropy.is_multiple_of(super::RATE) {
+        return None;
+    }
+    let n = entropy / super::RATE;
+    let count = dimensions.len() as u64;
+    let dimension = dimensions.iter().nth((n % count) as usize)?;
+    let of: Vec<&Entry<Mutation>> = entries
+        .iter()
+        .filter(|e| e.dimension == *dimension)
+        .collect();
+    of.get(((n / count) % of.len().max(1) as u64) as usize)
+        .copied()
+}
+
 /// `text` cut at line feeds only.
 fn lines(text: &str) -> Vec<&str> {
     text.split('\n').collect()
@@ -362,7 +403,7 @@ fn sweep_pieces(
             .expect("a generated text")
             .current();
         let entropy = runner.rng().next_u64();
-        let drawn = super::sample(entries, entropy)
+        let drawn = sample_by_dimension(entries, &owed, entropy)
             .and_then(|entry| Some((entry.dimension, mutated(&entry.value, &base)?)));
         let drawn = drawn.as_ref().map(|(d, text)| (*d, text.as_str()));
         if hand(&base, drawn) {
@@ -652,7 +693,13 @@ mod tests {
         );
         assert_eq!(
             appended(Dimension::LongRun),
-            BTreeSet::from([vec![b' '; 32_768], vec![b'\n'; 100_000]])
+            BTreeSet::from([
+                vec![b' '; 32_768],
+                vec![b'\n'; 100_000],
+                vec![b'1'; 100_000],
+                "\u{663}".repeat(100_000).into_bytes(),
+                "\u{ff13}".repeat(100_000).into_bytes(),
+            ])
         );
         let line_ends: BTreeSet<_> = alphabet()
             .of(Dimension::LineEnds)

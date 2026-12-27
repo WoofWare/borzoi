@@ -2218,6 +2218,9 @@ impl<'src> Parser<'src> {
     fn bump_rational_int(&mut self) {
         if let Some((Ok(FilteredToken::Raw(t)), span)) = self.peek().cloned() {
             let range_err = match &t {
+                // A non-ASCII literal's value error is its lexeme's
+                // ([`numeric_value_is_lexical`]).
+                Token::Int(text) if numeric_value_is_lexical(text) => None,
                 Token::Int(text) => validate_decimal_int(text)
                     .err()
                     .map(|()| format!("integer literal {text:?} outside 32-bit signed range")),
