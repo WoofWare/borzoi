@@ -455,6 +455,8 @@ mod tests {
             frameworks.insert(
                 tfm.clone(),
                 RawProjectFramework {
+                    framework: None,
+                    target_alias: None,
                     framework_references: BTreeMap::new(),
                 },
             );
@@ -709,6 +711,8 @@ mod tests {
         frameworks.insert(
             "netstandard2.0".to_string(),
             RawProjectFramework {
+                framework: None,
+                target_alias: None,
                 framework_references: BTreeMap::new(),
             },
         );
@@ -750,6 +754,8 @@ mod tests {
         frameworks.insert(
             "net8.0".to_string(),
             RawProjectFramework {
+                framework: None,
+                target_alias: None,
                 framework_references: BTreeMap::new(),
             },
         );
@@ -996,6 +1002,8 @@ mod tests {
         assets.project.frameworks = BTreeMap::from([(
             "net45".to_string(),
             RawProjectFramework {
+                framework: None,
+                target_alias: None,
                 framework_references: BTreeMap::new(),
             },
         )]);
@@ -1354,6 +1362,8 @@ mod tests {
                 frameworks.insert(
                     tfm,
                     RawProjectFramework {
+                        framework: None,
+                        target_alias: None,
                         framework_references: if i == 0 {
                             framework_references.clone()
                         } else {

@@ -36,7 +36,6 @@ use crate::assembly_cache::{
 };
 use crate::dated_reads::{DatedObserver, DatedReads};
 use crate::paths::{lexically_normalize, paths_equal};
-use crate::project_assets::tfm::split_platform;
 use crate::project_assets::{
     AssetsFile, resolve_assemblies_for_tfm, resolve_assemblies_root_only,
     resolve_transitive_project_tfms,
@@ -4173,7 +4172,6 @@ fn resolve_reference_dlls(
         project,
         recovered_ref_tfms,
         &ref_targets.csharp,
-        &resolved.project_ref_tfms,
         observer,
     );
     // The sidecar is consulted for any C# reference when the host enabled
@@ -4327,13 +4325,12 @@ const CSHARP_REFERENCES_DISABLED: &str = "C# project references are off; reading
 /// the fsproj but never yet restored, or a canonicalisation gap — is skipped
 /// rather than guessed (under-resolve until the next restore).
 ///
-/// **Producer-TFM recovery (fsproj 3.3c, plan E3).** NuGet records each
-/// project ref's `framework` on the consumer's target entry in *base* form —
-/// the platform suffix is absent (`net8.0`, never `net8.0-windows`; see
-/// [`crate::project_assets::enumerate::Reference::ProjectRef`]). `recovered`
-/// is [`entry_ref_tfms`]'s per-producer map (Phase 2b rooted at the entry);
-/// a ref it doesn't cover falls back to `base_tfms` — the entry assets'
-/// base-form record (exact in the common no-suffix case).
+/// **Producer-TFM recovery (fsproj 3.3c, plan E3).** Which build of a
+/// referenced project the entry's build references is NuGet's choice between
+/// the frameworks each build really targets. `recovered` is
+/// [`entry_ref_tfms`]'s map of the builds that is decided for
+/// ([`crate::project_assets::closure`]); a reference it does not cover is not
+/// built.
 /// One [`ReferenceEdge`] per `csproj_refs` entry, in input order, plus the
 /// *retryable* flag. A C# reference is built on demand by the sidecar, so
 /// [`ReferenceOutcome::NotBuilt`] never arises here — every failure is a
@@ -4347,7 +4344,6 @@ fn csharp_project_ref_edges(
     project: &Path,
     recovered: &BTreeMap<PathBuf, String>,
     csproj_refs: &[PathBuf],
-    base_tfms: &BTreeMap<PathBuf, String>,
     observer: &Observer,
 ) -> (Vec<ReferenceEdge>, bool) {
     if csproj_refs.is_empty() {
@@ -4372,7 +4368,7 @@ fn csharp_project_ref_edges(
         CsharpReferences::Enabled { sidecar, env } => (sidecar, env),
         CsharpReferences::Disabled => return unread(CSHARP_REFERENCES_DISABLED),
     };
-    let plan = match plan_csharp_builds(project, env, recovered, csproj_refs, base_tfms, observer) {
+    let plan = match plan_csharp_builds(project, env, recovered, csproj_refs, observer) {
         Ok(plan) => plan,
         Err(why) => return unread(why),
     };
@@ -4427,18 +4423,16 @@ fn csharp_project_ref_edges(
     (edges, retryable)
 }
 
-/// Phase 2b rooted at the **entry** project (fsproj 3.3c, plan E3): the
-/// entry's own `project.assets.json` records every closure node (NuGet
-/// flattens `<ProjectReference>` transitively) with its base `framework`
-/// field, and `pick_producer_tfm` recovers each producer's platform-qualified
-/// TFM from the producer's declared list. Keys are canonicalised to match
+/// Phase 2b rooted at the **entry** project (fsproj 3.3c, plan E3): for each
+/// project of the entry's closure, the build of it the entry's build
+/// references, where the projects' own assets files decide it
+/// ([`crate::project_assets::closure`]). Keys are canonicalised to match
 /// [`ResolvedAssemblies::project_ref_tfms`](crate::project_assets::ResolvedAssemblies::project_ref_tfms)
 /// / `project_ref_assembly_names`.
 ///
-/// Best-effort: empty when the entry's TFM is unknown (no `chosen_tfm`) or
-/// the resolve fails (partial restore, stale assets) — the caller then builds
-/// the recorded base TFM per ref only where that is the producer's variant
-/// for certain ([`plan_csharp_builds`]).
+/// Empty when the entry's TFM is unknown (no `chosen_tfm`) or its own assets
+/// file does not read; a project the walk leaves out is absent, and a C#
+/// reference absent here is not built ([`plan_csharp_builds`]).
 ///
 /// Why not `resolve_transitive_project_tfms(csproj, entry_tfm)`: the second
 /// argument is looked up in the *first* argument's own assets targets, which
@@ -4516,21 +4510,17 @@ struct CsharpBuild {
     project_tfms: BTreeMap<PathBuf, String>,
 }
 
-/// [`CsharpPlan`] for `csproj_refs` under `env`, each producer's TFM taken
-/// from `recovered` ([`env_ref_tfms`], which holds the entry's own too), else
-/// from `base_tfms`, which the entry's assets record without a platform: only
-/// for an entry known to target no platform is that the variant MSBuild
-/// builds. Every file-system query deciding it
-/// is asked through `observer`, so an env built from it confirms the
-/// decision; what the sidecar reads once asked is not (the `CSharpSources`
-/// input class, unwitnessed by design). `Err` when no reference can be
-/// asked for at all.
+/// [`CsharpPlan`] for `csproj_refs` under `env`, each producer built as the
+/// build of it `recovered` names ([`env_ref_tfms`]), and a producer it does
+/// not name not built at all. Every file-system query deciding it is asked
+/// through `observer`, so an env built from it confirms the decision; what
+/// the sidecar reads once asked is not (the `CSharpSources` input class,
+/// unwitnessed by design). `Err` when no reference can be asked for at all.
 fn plan_csharp_builds(
     project: &Path,
     env: &SdkDiscoveryEnv,
     recovered: &BTreeMap<PathBuf, String>,
     csproj_refs: &[PathBuf],
-    base_tfms: &BTreeMap<PathBuf, String>,
     observer: &Observer,
 ) -> Result<CsharpPlan, &'static str> {
     // Nowhere to publish the sidecar's output, so *no* C# reference can be
@@ -4546,29 +4536,21 @@ fn plan_csharp_builds(
         );
         "there is no .NET install whose own `dotnet` could start the C# sidecar"
     })?;
-    let base_is_exact = recovered
-        .get(&canonicalise(project, observer))
-        .is_some_and(|tfm| split_platform(tfm).1.is_none());
     let references = csproj_refs
         .iter()
         .map(|csproj| {
-            let base = base_tfms.get(csproj);
-            let build = match recovered
-                .get(csproj)
-                .or_else(|| base.filter(|_| base_is_exact))
-            {
+            let build = match recovered.get(csproj) {
                 Some(tfm) => Ok(CsharpBuild {
                     tfm: tfm.clone(),
-                    // Best-effort: a partial restore (the ref's own
-                    // `project.assets.json` missing) makes this error; the
-                    // sidecar accepts an empty map and falls back to `tfm`.
+                    // The producer's own closure, as its assets files decide
+                    // it; where its own file does not read, the map is empty
+                    // and the sidecar refuses the build (`MissingProjectTfm`).
                     project_tfms: resolve_transitive_project_tfms(csproj, tfm, observer)
                         .unwrap_or_default(),
                 }),
-                None if base.is_some() => {
-                    Err("which of its platforms the producer is built for is not known")
+                None => {
+                    Err("which build of the producer the entry's build references is not decided")
                 }
-                None => Err("no producer TFM known"),
             };
             (csproj.clone(), build)
         })
@@ -7306,10 +7288,10 @@ mod tests {
 
     /// The 3.3b residual, closed: a platform-qualified consumer's assets
     /// record the C# producer's `framework` without the platform suffix
-    /// (`.NETCoreApp,Version=v8.0`, never `net8.0-windows`). Rooting Phase 2b
-    /// at the entry recovers the producer's real target from its own declared
-    /// TFM list — verified to fail against the base-TFM guess (a
-    /// `net8.0` lookup in the producer's `net8.0-windows`-only assets errors).
+    /// (`.NETCoreApp,Version=v8.0`, never `net8.0-windows`). Rooting the
+    /// recovery at the entry finds the producer's build from its own assets
+    /// file — verified to fail against the base-TFM guess (a `net8.0` lookup
+    /// in the producer's `net8.0-windows`-only assets errors).
     #[test]
     fn entry_ref_tfms_recovers_platform_suffix() {
         let tmp = TempDir::new().unwrap();
@@ -7399,14 +7381,15 @@ mod tests {
                 ..SdkDiscoveryEnv::default()
             };
             let refs = [restored.clone(), unrestored.clone()];
-            let base: BTreeMap<PathBuf, String> = refs
-                .iter()
-                .map(|csproj| (csproj.clone(), "net8.0".to_string()))
-                .collect();
             let compute = || {
                 let observer = Unobserved::Harness.msbuild_observer();
-                let recovered = BTreeMap::from([(entry.clone(), "net8.0".to_string())]);
-                let plan = plan_csharp_builds(&entry, &env, &recovered, &refs, &base, &observer);
+                // Both producers' builds decided, as the entry's recovery
+                // names them.
+                let recovered: BTreeMap<PathBuf, String> = [&entry, &restored, &unrestored]
+                    .into_iter()
+                    .map(|path| (path.clone(), "net8.0".to_string()))
+                    .collect();
+                let plan = plan_csharp_builds(&entry, &env, &recovered, &refs, &observer);
                 (plan, observer.finish().0)
             };
             let extras = [
@@ -7445,13 +7428,13 @@ mod tests {
         }
     }
 
-    /// An assets file records a producer's framework without its platform. So
-    /// where the producer's own list did not settle the platform, the recorded
-    /// framework is the one to build only for an entry known to target no
-    /// platform: a platform's own variant of the producer may be the one
-    /// MSBuild builds for an entry that targets one.
+    /// A C# reference is built only as the build of it the entry's
+    /// recovery decided ([`entry_ref_tfms`]), whatever the entry targets; one
+    /// it did not decide is not built, though the entry's assets file records
+    /// a framework for it: the record has no platform, and it names a
+    /// framework, not the producer's alias for it.
     #[test]
-    fn a_recorded_framework_is_built_only_for_an_entry_with_no_platform() {
+    fn a_reference_is_built_only_as_its_decided_build() {
         let tmp = TempDir::new().unwrap();
         let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
         let entry = root.join("Fs/Fs.fsproj");
@@ -7464,7 +7447,6 @@ mod tests {
             dotnet_root: Some(dotnet_root),
             ..SdkDiscoveryEnv::default()
         };
-        let base = BTreeMap::from([(cs.clone(), "net10.0".to_string())]);
         let planned = |entry_tfm: Option<&str>, producer: Option<&str>| {
             let recovered = [(&entry, entry_tfm), (&cs, producer)]
                 .into_iter()
@@ -7476,29 +7458,27 @@ mod tests {
                 &env,
                 &recovered,
                 refs,
-                &base,
                 &Unobserved::Harness.msbuild_observer(),
             );
             let (_, build) = plan.expect("a plan").references.remove(0);
             build.map(|build| build.tfm)
         };
         for (entry_tfm, producer, built) in [
-            (Some("net10.0"), None, Some("net10.0")),
-            (Some("net10.0-windows7.0"), None, None),
+            (Some("net10.0"), None, None),
+            (Some("net10.0-windows"), None, None),
             (None, None, None),
-            // The producer's own list settled it, whatever the entry targets.
             (Some("net10.0"), Some("net10.0"), Some("net10.0")),
             (
-                Some("net10.0-windows7.0"),
+                Some("net10.0-windows"),
                 Some("net10.0-windows"),
                 Some("net10.0-windows"),
             ),
-            (Some("net10.0-windows7.0"), Some("net10.0"), Some("net10.0")),
+            (Some("net10.0-windows"), Some("net10.0"), Some("net10.0")),
         ] {
             assert_eq!(
                 planned(entry_tfm, producer).ok().as_deref(),
                 built,
-                "an entry for {entry_tfm:?}, the producer settled as {producer:?}"
+                "an entry for {entry_tfm:?}, the producer decided as {producer:?}"
             );
         }
     }
@@ -9553,6 +9533,19 @@ mod tests {
         write(
             &root.join("obj/project.assets.json"),
             &serde_json::to_string(&assets).unwrap(),
+        );
+        // The C# project is restored too, so which of its builds the entry
+        // references is decided.
+        let producer = serde_json::json!({
+            "version": 3,
+            "targets": { "net10.0": {} },
+            "libraries": {},
+            "packageFolders": { pkgs.to_str().unwrap(): {} },
+            "project": { "frameworks": { "net10.0": {} } }
+        });
+        write(
+            &root.join("Cs/obj/project.assets.json"),
+            &serde_json::to_string(&producer).unwrap(),
         );
 
         let dotnet_root = root.join("dotnet");

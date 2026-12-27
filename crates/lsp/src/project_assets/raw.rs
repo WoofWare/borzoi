@@ -81,6 +81,20 @@ pub struct RawProject {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RawProjectFramework {
+    /// The framework the entry's build really targets, in short form
+    /// (`net10.0-windows7.0`): its `TargetFramework` with the platform and
+    /// platform version the SDK settled on. Written where the key is the
+    /// project's own alias for it (the .NET 10 SDK's NuGet); where it is
+    /// absent, the key is that framework ([`Self::target_alias`] the alias).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub framework: Option<String>,
+    /// The project's `TargetFramework` value for this entry, as declared.
+    #[serde(
+        rename = "targetAlias",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub target_alias: Option<String>,
     #[serde(rename = "frameworkReferences", default)]
     pub framework_references: BTreeMap<String, serde_json::Value>,
 }
