@@ -22,8 +22,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 /// phase 4 alongside the addition of the required `contentHash` field on the
 /// `buildMetadata` success response; bumped again to `0.4.0` for the
 /// addition of the required `projectTfms` field on `BuildMetadataParams`
-/// (phase 3 of `docs/completed/multi-tfm-resolution-plan.md`).
-pub const PROTOCOL_VERSION: &str = "0.4.0";
+/// (phase 3 of `docs/completed/multi-tfm-resolution-plan.md`); and to `0.5.0`
+/// for the `compileArguments` request (#2279).
+pub const PROTOCOL_VERSION: &str = "0.5.0";
 
 /// Sidecar-specific JSON-RPC error code. The `data` field on the error then
 /// carries a [`RawSidecarErrorData`] discriminating the actual kind.
@@ -95,6 +96,39 @@ pub(crate) struct BuildMetadataParams<'a> {
     pub configuration: &'a str,
     pub target_framework: &'a str,
     pub project_tfms: &'a BTreeMap<PathBuf, String>,
+}
+
+/// Parameters for the `compileArguments` request: the C# compiler's
+/// arguments as MSBuild gives them (`CscCommandLineArgs`), the project's
+/// directory they are relative to, and references to read from another file
+/// (each reference path as the arguments name it, to the file to read).
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CompileArgumentsParams<'a> {
+    pub arguments: &'a [String],
+    pub directory: &'a str,
+    pub substitutions: &'a BTreeMap<String, String>,
+}
+
+/// Success-path response for `compileArguments`: the metadata DLL the sidecar
+/// compiled from the arguments, under its content key, and the defines and
+/// source generators the arguments named, as compiled.
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CompileArgumentsResult {
+    /// Absolute path to the published metadata DLL, inside the workspace
+    /// root's `obj/borzoi/csharp-sidecar/<prefix>/` directory.
+    pub metadata_dll_path: PathBuf,
+    /// 32-byte SHA-256 key over the arguments and every file they name.
+    #[serde(deserialize_with = "deserialize_content_hash")]
+    pub content_hash: [u8; 32],
+    /// Whether the sidecar reused a DLL it had already emitted.
+    pub from_cache: bool,
+    /// The preprocessor symbols the arguments define, sorted.
+    pub defines: Vec<String>,
+    /// The source generators the arguments' analyzers hold, by type name,
+    /// sorted: each was run.
+    pub generators: Vec<String>,
 }
 
 /// Success-path response for `buildMetadata`. Phase 4 populates `from_cache`

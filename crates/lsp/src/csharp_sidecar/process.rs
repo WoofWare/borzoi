@@ -14,8 +14,9 @@ use serde::de::DeserializeOwned;
 
 use super::error::SidecarError;
 use super::protocol::{
-    BuildMetadataParams, BuildMetadataResult, InitializeParams, InitializeResult, JsonRpcRequest,
-    JsonRpcResponse, PROTOCOL_VERSION, SIDECAR_ERROR_CODE, SidecarErrorKind,
+    BuildMetadataParams, BuildMetadataResult, CompileArgumentsParams, CompileArgumentsResult,
+    InitializeParams, InitializeResult, JsonRpcRequest, JsonRpcResponse, PROTOCOL_VERSION,
+    SIDECAR_ERROR_CODE, SidecarErrorKind,
 };
 
 /// Handle to a running sidecar process. Requests are dispatched synchronously
@@ -85,6 +86,34 @@ impl SidecarHandle {
                 configuration,
                 target_framework,
                 project_tfms,
+            },
+        )
+    }
+
+    /// Compile a C# project from the compiler's own arguments
+    /// (`compileArguments`): `arguments` as MSBuild gives them
+    /// (`CscCommandLineArgs`), relative to `directory`, each reference named
+    /// in `substitutions` read from the file it maps to. The sidecar loads no
+    /// MSBuild for it, runs the source generators the arguments name, and
+    /// emits a metadata-only DLL. It declines arguments that don't parse or
+    /// name a file that isn't there, or whose generators fail
+    /// (`SidecarErrorKind::Other { kind: "ArgumentsDeclined" }`), and reports
+    /// a compilation with errors as `BuildFailed`.
+    pub fn compile_arguments(
+        &mut self,
+        arguments: &[String],
+        directory: &Path,
+        substitutions: &BTreeMap<String, String>,
+    ) -> Result<CompileArgumentsResult, SidecarError> {
+        let directory = directory
+            .to_str()
+            .ok_or_else(|| SidecarError::Framing("directory is not valid UTF-8".into()))?;
+        self.request(
+            "compileArguments",
+            CompileArgumentsParams {
+                arguments,
+                directory,
+                substitutions,
             },
         )
     }
@@ -495,7 +524,7 @@ read_request() {
 
 sleep 1
 read_request
-body='{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"0.4.0","runtimeVersion":"fake","roslynVersion":null}}'
+body='{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"0.5.0","runtimeVersion":"fake","roslynVersion":null}}'
 printf 'Content-Length: %s\r\n\r\n%s' "${#body}" "$body"
 "#;
         let script = tmp.path().join("fake-sidecar.sh");

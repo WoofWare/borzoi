@@ -33,7 +33,7 @@ internal static class Program
     /// (phase 3 of <c>docs/completed/multi-tfm-resolution-plan.md</c>) — the sidecar
     /// deserialises it but does not yet consume it.
     /// </summary>
-    private const string ProtocolVersion = "0.4.0";
+    private const string ProtocolVersion = "0.5.0";
 
     /// <summary>
     /// Cache root, relative to <see cref="_workspaceRoot"/>. The plan
@@ -133,6 +133,10 @@ internal static class Program
 
                 case "buildMetadata":
                     HandleBuildMetadata(stdout, idNode, paramsNode);
+                    break;
+
+                case "compileArguments":
+                    HandleCompileArguments(stdout, idNode, paramsNode);
                     break;
 
                 case "shutdown":
@@ -262,6 +266,79 @@ internal static class Program
         }
 
         DispatchBuildMetadataLoad(stdout, idNode, p.CsprojPath, p.Configuration, p.TargetFramework, p.ProjectTfms);
+    }
+
+    /// <summary>
+    /// <c>compileArguments</c>: compile a C# project from the compiler's own
+    /// arguments (<see cref="ArgumentsService"/>). Loads no MSBuild, so it
+    /// needs no SDK registered.
+    /// </summary>
+    private static void HandleCompileArguments(Stream stdout, JsonNode? idNode, JsonNode? paramsNode)
+    {
+        if (!_initialized)
+        {
+            WriteSidecarError(stdout, idNode, SidecarErrorKind.NotInitialized,
+                "initialize must complete before compileArguments", data: null);
+            return;
+        }
+
+        CompileArgumentsParams? p;
+        try
+        {
+            p = paramsNode?.Deserialize<CompileArgumentsParams>(JsonOptions);
+        }
+        catch (JsonException ex)
+        {
+            WriteErrorResponse(stdout, idNode, ProtocolErrorCode.InvalidParams, ex.Message);
+            return;
+        }
+
+        if (p is null || p.Arguments is null || string.IsNullOrEmpty(p.Directory))
+        {
+            WriteErrorResponse(stdout, idNode, ProtocolErrorCode.InvalidParams,
+                "compileArguments requires arguments and a non-empty directory");
+            return;
+        }
+
+        var cacheRoot = Path.Combine(_workspaceRoot!, CacheRootSubdir);
+        var outcome = ArgumentsService.Compile(
+            p.Arguments,
+            p.Directory,
+            p.Substitutions ?? new Dictionary<string, string>(),
+            cacheRoot);
+        switch (outcome)
+        {
+            case ArgumentsService.Outcome.Built built:
+                WriteResultResponse(stdout, idNode, new CompileArgumentsResult(
+                    MetadataDllPath: built.MetadataDllPath,
+                    ContentHash: Cache.ToHexLower(built.ContentHash),
+                    FromCache: built.FromCache,
+                    Defines: built.Defines,
+                    Generators: built.Generators));
+                break;
+            case ArgumentsService.Outcome.Declined declined:
+                WriteSidecarError(stdout, idNode, SidecarErrorKind.ArgumentsDeclined,
+                    declined.Why, data: null);
+                break;
+            case ArgumentsService.Outcome.Failed failed:
+                WriteSidecarError(stdout, idNode, SidecarErrorKind.BuildFailed,
+                    "the compilation has errors; see diagnostics",
+                    data: new JsonObject
+                    {
+                        ["diagnostics"] = JsonSerializer.SerializeToNode(failed.Diagnostics, JsonOptions),
+                        ["workspaceDiagnostics"] = new JsonArray(),
+                    });
+                break;
+            case ArgumentsService.Outcome.CacheUnwritable cache:
+                WriteSidecarError(stdout, idNode, SidecarErrorKind.CacheUnwritable,
+                    $"cache directory unwritable: {cache.Detail}",
+                    data: new JsonObject
+                    {
+                        ["cachePath"] = cache.Path,
+                        ["detail"] = cache.Detail,
+                    });
+                break;
+        }
     }
 
     /// <summary>

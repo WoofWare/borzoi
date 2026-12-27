@@ -63,6 +63,11 @@ internal static class SidecarErrorKind
     /// of the closure was not found in the map.
     /// </summary>
     public const string MissingProjectTfm = "MissingProjectTfm";
+
+    /// <summary><c>compileArguments</c> was handed arguments it won't compile
+    /// from: they don't parse, or name a file that isn't there, or a generator
+    /// failed. Nothing is claimed for such a project.</summary>
+    public const string ArgumentsDeclined = "ArgumentsDeclined";
 }
 
 internal sealed record InitializeParams(string? WorkspaceRoot, string? DotnetRoot);
@@ -116,3 +121,25 @@ internal sealed record BuildMetadataResult(
 /// earlier phases always emitted an empty list.
 /// </summary>
 internal sealed record TransitiveProjectRefDto(string CsprojPath, string MetadataDllPath);
+
+/// <summary>
+/// <c>compileArguments</c>'s parameters: the C# compiler's arguments as
+/// MSBuild gives them (<c>CscCommandLineArgs</c>), the project's directory
+/// they are relative to, and references to read from another file: each
+/// argument's reference path, as the arguments name it, to the file to read.
+/// </summary>
+internal sealed record CompileArgumentsParams(
+    string[]? Arguments,
+    string? Directory,
+    System.Collections.Generic.Dictionary<string, string>? Substitutions);
+
+/// <summary>
+/// <c>compileArguments</c>'s result: the metadata DLL under its content key,
+/// and the defines and generators the arguments named, as compiled.
+/// </summary>
+internal sealed record CompileArgumentsResult(
+    string MetadataDllPath,
+    string ContentHash,
+    bool FromCache,
+    string[] Defines,
+    string[] Generators);
