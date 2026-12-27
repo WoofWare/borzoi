@@ -225,7 +225,7 @@ impl<'src> Parser<'src> {
     /// tree already holds part of: a fused raw token the lex-filter split, of
     /// which an earlier piece has been bumped (see
     /// [`Self::next_non_trivia_raw_at_pos`]).
-    fn raw_pos_is_a_split_token(&self) -> bool {
+    pub(super) fn raw_pos_is_a_split_token(&self) -> bool {
         self.raw_pos < self.raw_tokens.len()
             && self.raw_tokens.span(self.raw_pos).start < self.raw_consumed_end
             && matches!(self.raw_tokens.kind(self.raw_pos), RawKind::Lexed(_))

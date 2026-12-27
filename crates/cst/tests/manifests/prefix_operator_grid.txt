@@ -228,25 +228,25 @@
 "( -+ ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["-+"]), arg: Ident("p") }
 "( -- ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["--"]), arg: Ident("p") }
 "( -. ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["-."]), arg: Ident("p") }
-"( .! ) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".!"]), arg: Ident("p") }
+"( .! ) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".!"]), arg: Ident("p") }
 "( .+ ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".+"]), arg: Ident("p") }
 "( .- ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".-"]), arg: Ident("p") }
-"( .~ ) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".~"]), arg: Ident("p") }
-"( ?! ) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["?!"]), arg: Ident("p") }
+"( .~ ) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".~"]), arg: Ident("p") }
+"( ?! ) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["?!"]), arg: Ident("p") }
 "( ?+ ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["?+"]), arg: Ident("p") }
 "( ?- ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["?-"]), arg: Ident("p") }
 "( ??+ ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["??+"]), arg: Ident("p") }
-"( ?~ ) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["?~"]), arg: Ident("p") }
+"( ?~ ) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["?~"]), arg: Ident("p") }
 "( @ ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["@"]), arg: Ident("p") }
 "( ^ ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["^"]), arg: Ident("p") }
 "( ^^ ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["^^"]), arg: Ident("p") }
 "( ~ ) p"	both-reject(FS3563)
-"( ~! ) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!"]), arg: Ident("p") }
+"( ~! ) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!"]), arg: Ident("p") }
 "( ~% ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~%"]), arg: Ident("p") }
 "( ~%% ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~%%"]), arg: Ident("p") }
 "( ~& ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~&"]), arg: Ident("p") }
 "( ~&& ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~&&"]), arg: Ident("p") }
-"( ~* ) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~*"]), arg: Ident("p") }
+"( ~* ) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~*"]), arg: Ident("p") }
 "( ~+ ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~+"]), arg: Ident("p") }
 "( ~+. ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~+."]), arg: Ident("p") }
 "( ~- ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~-"]), arg: Ident("p") }
@@ -254,7 +254,7 @@
 "( ~?+ ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~?+"]), arg: Ident("p") }
 "( ~?- ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~?-"]), arg: Ident("p") }
 "( ~~ ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~"]), arg: Ident("p") }
-"( ~~- ) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~-"]), arg: Ident("p") }
+"( ~~- ) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~-"]), arg: Ident("p") }
 "( ~~~ ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~~"]), arg: Ident("p") }
 "( ~~~~ ) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~~~"]), arg: Ident("p") }
 "(!!) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["!!"]), arg: Ident("a") }, arg: Ident("p") }
@@ -335,21 +335,21 @@
 "(-.) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["-."]), arg: Ident("a") }, arg: Ident("p") }
 "(-.) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["-."]), arg: Ident("p") }
 "(-.)"	agree: LongIdent(["-."])
-"(.!) a p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".!"]), arg: Ident("a") }, arg: Ident("p") }
-"(.!) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".!"]), arg: Ident("p") }
-"(.!)"	fcs-rejects(FS1208) we-accept-its-tree: LongIdent([".!"])
+"(.!) a p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".!"]), arg: Ident("a") }, arg: Ident("p") }
+"(.!) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".!"]), arg: Ident("p") }
+"(.!)"	both-reject(FS1208): LongIdent([".!"])
 "(.+) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".+"]), arg: Ident("a") }, arg: Ident("p") }
 "(.+) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".+"]), arg: Ident("p") }
 "(.+)"	agree: LongIdent([".+"])
 "(.-) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".-"]), arg: Ident("a") }, arg: Ident("p") }
 "(.-) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".-"]), arg: Ident("p") }
 "(.-)"	agree: LongIdent([".-"])
-"(.~) a p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".~"]), arg: Ident("a") }, arg: Ident("p") }
-"(.~) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".~"]), arg: Ident("p") }
-"(.~)"	fcs-rejects(FS1208) we-accept-its-tree: LongIdent([".~"])
-"(?!) a p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["?!"]), arg: Ident("a") }, arg: Ident("p") }
-"(?!) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["?!"]), arg: Ident("p") }
-"(?!)"	fcs-rejects(FS1208) we-accept-its-tree: LongIdent(["?!"])
+"(.~) a p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".~"]), arg: Ident("a") }, arg: Ident("p") }
+"(.~) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent([".~"]), arg: Ident("p") }
+"(.~)"	both-reject(FS1208): LongIdent([".~"])
+"(?!) a p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["?!"]), arg: Ident("a") }, arg: Ident("p") }
+"(?!) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["?!"]), arg: Ident("p") }
+"(?!)"	both-reject(FS1208): LongIdent(["?!"])
 "(?+) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["?+"]), arg: Ident("a") }, arg: Ident("p") }
 "(?+) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["?+"]), arg: Ident("p") }
 "(?+)"	agree: LongIdent(["?+"])
@@ -359,9 +359,9 @@
 "(??+) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["??+"]), arg: Ident("a") }, arg: Ident("p") }
 "(??+) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["??+"]), arg: Ident("p") }
 "(??+)"	agree: LongIdent(["??+"])
-"(?~) a p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["?~"]), arg: Ident("a") }, arg: Ident("p") }
-"(?~) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["?~"]), arg: Ident("p") }
-"(?~)"	fcs-rejects(FS1208) we-accept-its-tree: LongIdent(["?~"])
+"(?~) a p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["?~"]), arg: Ident("a") }, arg: Ident("p") }
+"(?~) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["?~"]), arg: Ident("p") }
+"(?~)"	both-reject(FS1208): LongIdent(["?~"])
 "(@) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["@"]), arg: Ident("a") }, arg: Ident("p") }
 "(@) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["@"]), arg: Ident("p") }
 "(@)"	agree: LongIdent(["@"])
@@ -371,27 +371,27 @@
 "(^^) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["^^"]), arg: Ident("a") }, arg: Ident("p") }
 "(^^) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["^^"]), arg: Ident("p") }
 "(^^)"	agree: LongIdent(["^^"])
-"(~!!) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!!"]), arg: Ident("p") }
-"(~!%) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!%"]), arg: Ident("p") }
-"(~!) a p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!"]), arg: Ident("a") }, arg: Ident("p") }
-"(~!) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!"]), arg: Ident("p") }
-"(~!)"	fcs-rejects(FS1208) we-accept-its-tree: LongIdent(["~!"])
-"(~!+) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!+"]), arg: Ident("p") }
-"(~!-) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!-"]), arg: Ident("p") }
-"(~!.) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!."]), arg: Ident("p") }
-"(~!=) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!="]), arg: Ident("p") }
-"(~!==) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!=="]), arg: Ident("p") }
-"(~!~) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!~"]), arg: Ident("p") }
+"(~!!) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!!"]), arg: Ident("p") }
+"(~!%) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!%"]), arg: Ident("p") }
+"(~!) a p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!"]), arg: Ident("a") }, arg: Ident("p") }
+"(~!) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!"]), arg: Ident("p") }
+"(~!)"	both-reject(FS1208): LongIdent(["~!"])
+"(~!+) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!+"]), arg: Ident("p") }
+"(~!-) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!-"]), arg: Ident("p") }
+"(~!.) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!."]), arg: Ident("p") }
+"(~!=) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!="]), arg: Ident("p") }
+"(~!==) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!=="]), arg: Ident("p") }
+"(~!~) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~!~"]), arg: Ident("p") }
 "(~$!) p"	both-reject(FS0035,FS1208)
 "(~$+) p"	both-reject(FS0035,FS1208)
-"(~%%%) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~%%%"]), arg: Ident("p") }
+"(~%%%) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~%%%"]), arg: Ident("p") }
 "(~%%) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~%%"]), arg: Ident("a") }, arg: Ident("p") }
 "(~%%) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~%%"]), arg: Ident("p") }
 "(~%%)"	agree: LongIdent(["~%%"])
 "(~%) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~%"]), arg: Ident("a") }, arg: Ident("p") }
 "(~%) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~%"]), arg: Ident("p") }
 "(~%)"	agree: LongIdent(["~%"])
-"(~&&&) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~&&&"]), arg: Ident("p") }
+"(~&&&) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~&&&"]), arg: Ident("p") }
 "(~&&) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~&&"]), arg: Ident("a") }, arg: Ident("p") }
 "(~&&) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~&&"]), arg: Ident("p") }
 "(~&&)"	agree: LongIdent(["~&&"])
@@ -401,63 +401,63 @@
 "(~) a p"	both-reject(FS3563)
 "(~) p"	both-reject(FS3563)
 "(~)"	both-reject(FS3563)
-"(~*) a p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~*"]), arg: Ident("a") }, arg: Ident("p") }
-"(~*) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~*"]), arg: Ident("p") }
-"(~*)"	fcs-rejects(FS1208) we-accept-its-tree: LongIdent(["~*"])
+"(~*) a p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~*"]), arg: Ident("a") }, arg: Ident("p") }
+"(~*) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~*"]), arg: Ident("p") }
+"(~*)"	both-reject(FS1208): LongIdent(["~*"])
 "(~+) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~+"]), arg: Ident("a") }, arg: Ident("p") }
 "(~+) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~+"]), arg: Ident("p") }
 "(~+)"	agree: LongIdent(["~+"])
-"(~++) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~++"]), arg: Ident("p") }
-"(~+-) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~+-"]), arg: Ident("p") }
+"(~++) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~++"]), arg: Ident("p") }
+"(~+-) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~+-"]), arg: Ident("p") }
 "(~+.) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~+."]), arg: Ident("a") }, arg: Ident("p") }
 "(~+.) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~+."]), arg: Ident("p") }
 "(~+.)"	agree: LongIdent(["~+."])
-"(~+..) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~+.."]), arg: Ident("p") }
+"(~+..) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~+.."]), arg: Ident("p") }
 "(~-) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~-"]), arg: Ident("a") }, arg: Ident("p") }
 "(~-) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~-"]), arg: Ident("p") }
 "(~-)"	agree: LongIdent(["~-"])
-"(~-+) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~-+"]), arg: Ident("p") }
-"(~--) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~--"]), arg: Ident("p") }
+"(~-+) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~-+"]), arg: Ident("p") }
+"(~--) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~--"]), arg: Ident("p") }
 "(~-.) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~-."]), arg: Ident("a") }, arg: Ident("p") }
 "(~-.) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~-."]), arg: Ident("p") }
 "(~-.)"	agree: LongIdent(["~-."])
-"(~.!) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~.!"]), arg: Ident("p") }
-"(~.+) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~.+"]), arg: Ident("p") }
-"(~.-) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~.-"]), arg: Ident("p") }
-"(~.~) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~.~"]), arg: Ident("p") }
-"(~?!) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~?!"]), arg: Ident("p") }
+"(~.!) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~.!"]), arg: Ident("p") }
+"(~.+) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~.+"]), arg: Ident("p") }
+"(~.-) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~.-"]), arg: Ident("p") }
+"(~.~) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~.~"]), arg: Ident("p") }
+"(~?!) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~?!"]), arg: Ident("p") }
 "(~?+) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~?+"]), arg: Ident("a") }, arg: Ident("p") }
 "(~?+) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~?+"]), arg: Ident("p") }
 "(~?+)"	agree: LongIdent(["~?+"])
 "(~?-) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~?-"]), arg: Ident("a") }, arg: Ident("p") }
 "(~?-) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~?-"]), arg: Ident("p") }
 "(~?-)"	agree: LongIdent(["~?-"])
-"(~??+) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~??+"]), arg: Ident("p") }
-"(~?~) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~?~"]), arg: Ident("p") }
-"(~@) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~@"]), arg: Ident("p") }
-"(~^) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~^"]), arg: Ident("p") }
-"(~^^) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~^^"]), arg: Ident("p") }
-"(~~!) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~!"]), arg: Ident("p") }
-"(~~%%) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~%%"]), arg: Ident("p") }
-"(~~%) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~%"]), arg: Ident("p") }
-"(~~&&) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~&&"]), arg: Ident("p") }
-"(~~&) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~&"]), arg: Ident("p") }
+"(~??+) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~??+"]), arg: Ident("p") }
+"(~?~) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~?~"]), arg: Ident("p") }
+"(~@) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~@"]), arg: Ident("p") }
+"(~^) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~^"]), arg: Ident("p") }
+"(~^^) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~^^"]), arg: Ident("p") }
+"(~~!) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~!"]), arg: Ident("p") }
+"(~~%%) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~%%"]), arg: Ident("p") }
+"(~~%) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~%"]), arg: Ident("p") }
+"(~~&&) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~&&"]), arg: Ident("p") }
+"(~~&) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~&"]), arg: Ident("p") }
 "(~~) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~"]), arg: Ident("a") }, arg: Ident("p") }
 "(~~) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~"]), arg: Ident("p") }
 "(~~)"	agree: LongIdent(["~~"])
-"(~~*) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~*"]), arg: Ident("p") }
-"(~~+) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~+"]), arg: Ident("p") }
-"(~~+.) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~+."]), arg: Ident("p") }
-"(~~-) a p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~-"]), arg: Ident("a") }, arg: Ident("p") }
-"(~~-) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~-"]), arg: Ident("p") }
-"(~~-)"	fcs-rejects(FS1208) we-accept-its-tree: LongIdent(["~~-"])
-"(~~-.) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~-."]), arg: Ident("p") }
-"(~~?+) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~?+"]), arg: Ident("p") }
-"(~~?-) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~?-"]), arg: Ident("p") }
+"(~~*) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~*"]), arg: Ident("p") }
+"(~~+) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~+"]), arg: Ident("p") }
+"(~~+.) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~+."]), arg: Ident("p") }
+"(~~-) a p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~-"]), arg: Ident("a") }, arg: Ident("p") }
+"(~~-) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~-"]), arg: Ident("p") }
+"(~~-)"	both-reject(FS1208): LongIdent(["~~-"])
+"(~~-.) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~-."]), arg: Ident("p") }
+"(~~?+) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~?+"]), arg: Ident("p") }
+"(~~?-) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~?-"]), arg: Ident("p") }
 "(~~~) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~~"]), arg: Ident("a") }, arg: Ident("p") }
 "(~~~) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~~"]), arg: Ident("p") }
 "(~~~)"	agree: LongIdent(["~~~"])
-"(~~~-) p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~~-"]), arg: Ident("p") }
+"(~~~-) p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~~-"]), arg: Ident("p") }
 "(~~~~) a p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~~~"]), arg: Ident("a") }, arg: Ident("p") }
 "(~~~~) p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: LongIdent(["~~~~"]), arg: Ident("p") }
 "(~~~~)"	agree: LongIdent(["~~~~"])
@@ -467,48 +467,48 @@
 "+ 1.0"	agree: PrefixApp { op: "+", arg: Const(Double(4607182418800017408)) }
 "+ p"	agree: PrefixApp { op: "+", arg: Ident("p") }
 "+(f p)"	agree: PrefixApp { op: "+", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"++ ++p"	both-reject(FS1208)
-"++ 1"	both-reject(FS1208)
-"++ 1.0"	both-reject(FS1208)
-"++ p"	both-reject(FS1208)
-"++(f p)"	both-reject(FS1208)
-"++++p"	both-reject(FS1208)
-"++1"	both-reject(FS1208)
-"++1.0"	both-reject(FS1208)
-"++f p"	both-reject(FS1208)
-"++f(p)"	both-reject(FS1208)
-"++p"	both-reject(FS1208)
-"++x.y"	both-reject(FS1208)
-"+- +-p"	both-reject(FS1208)
-"+- 1"	both-reject(FS1208)
-"+- 1.0"	both-reject(FS1208)
-"+- p"	both-reject(FS1208)
-"+-(f p)"	both-reject(FS1208)
-"+-+-p"	both-reject(FS1208)
-"+-1"	both-reject(FS1208)
-"+-1.0"	both-reject(FS1208)
-"+-f p"	both-reject(FS1208)
-"+-f(p)"	both-reject(FS1208)
-"+-p"	both-reject(FS1208)
-"+-x.y"	both-reject(FS1208)
+"++ ++p"	both-reject(FS1208): PrefixApp { op: "++", arg: PrefixApp { op: "++", arg: Ident("p") } }
+"++ 1"	both-reject(FS1208): PrefixApp { op: "++", arg: Const(Int32(1)) }
+"++ 1.0"	both-reject(FS1208): PrefixApp { op: "++", arg: Const(Double(4607182418800017408)) }
+"++ p"	both-reject(FS1208): PrefixApp { op: "++", arg: Ident("p") }
+"++(f p)"	both-reject(FS1208): PrefixApp { op: "++", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"++++p"	both-reject(FS1208): PrefixApp { op: "++++", arg: Ident("p") }
+"++1"	both-reject(FS1208): PrefixApp { op: "++", arg: Const(Int32(1)) }
+"++1.0"	both-reject(FS1208): PrefixApp { op: "++", arg: Const(Double(4607182418800017408)) }
+"++f p"	both-reject(FS1208): PrefixApp { op: "++", arg: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") } }
+"++f(p)"	both-reject(FS1208): PrefixApp { op: "++", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"++p"	both-reject(FS1208): PrefixApp { op: "++", arg: Ident("p") }
+"++x.y"	both-reject(FS1208): PrefixApp { op: "++", arg: LongIdent(["x", "y"]) }
+"+- +-p"	both-reject(FS1208): PrefixApp { op: "+-", arg: PrefixApp { op: "+-", arg: Ident("p") } }
+"+- 1"	both-reject(FS1208): PrefixApp { op: "+-", arg: Const(Int32(1)) }
+"+- 1.0"	both-reject(FS1208): PrefixApp { op: "+-", arg: Const(Double(4607182418800017408)) }
+"+- p"	both-reject(FS1208): PrefixApp { op: "+-", arg: Ident("p") }
+"+-(f p)"	both-reject(FS1208): PrefixApp { op: "+-", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"+-+-p"	both-reject(FS1208): PrefixApp { op: "+-+-", arg: Ident("p") }
+"+-1"	both-reject(FS1208): PrefixApp { op: "+-", arg: Const(Int32(1)) }
+"+-1.0"	both-reject(FS1208): PrefixApp { op: "+-", arg: Const(Double(4607182418800017408)) }
+"+-f p"	both-reject(FS1208): PrefixApp { op: "+-", arg: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") } }
+"+-f(p)"	both-reject(FS1208): PrefixApp { op: "+-", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"+-p"	both-reject(FS1208): PrefixApp { op: "+-", arg: Ident("p") }
+"+-x.y"	both-reject(FS1208): PrefixApp { op: "+-", arg: LongIdent(["x", "y"]) }
 "+. +.p"	agree: PrefixApp { op: "+.", arg: PrefixApp { op: "+.", arg: Ident("p") } }
 "+. 1"	agree: PrefixApp { op: "+.", arg: Const(Int32(1)) }
 "+. 1.0"	agree: PrefixApp { op: "+.", arg: Const(Double(4607182418800017408)) }
 "+. p"	agree: PrefixApp { op: "+.", arg: Ident("p") }
 "+.(f p)"	agree: PrefixApp { op: "+.", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"+.+.p"	both-reject(FS1208)
-"+.. +..p"	both-reject(FS1208)
-"+.. 1"	both-reject(FS1208)
-"+.. 1.0"	both-reject(FS1208)
-"+.. p"	both-reject(FS1208)
-"+..(f p)"	both-reject(FS1208)
-"+..+..p"	both-reject(FS1208)
-"+..1"	both-reject(FS1208)
-"+..1.0"	both-reject(FS1208)
-"+..f p"	both-reject(FS1208)
-"+..f(p)"	both-reject(FS1208)
-"+..p"	both-reject(FS1208)
-"+..x.y"	both-reject(FS1208)
+"+.+.p"	both-reject(FS1208): PrefixApp { op: "+.+.", arg: Ident("p") }
+"+.. +..p"	both-reject(FS1208): PrefixApp { op: "+..", arg: PrefixApp { op: "+..", arg: Ident("p") } }
+"+.. 1"	both-reject(FS1208): PrefixApp { op: "+..", arg: Const(Int32(1)) }
+"+.. 1.0"	both-reject(FS1208): PrefixApp { op: "+..", arg: Const(Double(4607182418800017408)) }
+"+.. p"	both-reject(FS1208): PrefixApp { op: "+..", arg: Ident("p") }
+"+..(f p)"	both-reject(FS1208): PrefixApp { op: "+..", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"+..+..p"	both-reject(FS1208): PrefixApp { op: "+..+..", arg: Ident("p") }
+"+..1"	both-reject(FS1208): PrefixApp { op: "+..", arg: Const(Int32(1)) }
+"+..1.0"	both-reject(FS1208): PrefixApp { op: "+..", arg: Const(Double(4607182418800017408)) }
+"+..f p"	both-reject(FS1208): PrefixApp { op: "+..", arg: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") } }
+"+..f(p)"	both-reject(FS1208): PrefixApp { op: "+..", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"+..p"	both-reject(FS1208): PrefixApp { op: "+..", arg: Ident("p") }
+"+..x.y"	both-reject(FS1208): PrefixApp { op: "+..", arg: LongIdent(["x", "y"]) }
 "+.1"	agree: PrefixApp { op: "+.", arg: Const(Int32(1)) }
 "+.1.0"	agree: PrefixApp { op: "+.", arg: Const(Double(4607182418800017408)) }
 "+.f p"	agree: PrefixApp { op: "+.", arg: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") } }
@@ -526,36 +526,36 @@
 "- 1.0"	agree: PrefixApp { op: "-", arg: Const(Double(4607182418800017408)) }
 "- p"	agree: PrefixApp { op: "-", arg: Ident("p") }
 "-(f p)"	agree: PrefixApp { op: "-", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"-+ -+p"	both-reject(FS1208)
-"-+ 1"	both-reject(FS1208)
-"-+ 1.0"	both-reject(FS1208)
-"-+ p"	both-reject(FS1208)
-"-+(f p)"	both-reject(FS1208)
-"-+-+p"	both-reject(FS1208)
-"-+1"	both-reject(FS1208)
-"-+1.0"	both-reject(FS1208)
-"-+f p"	both-reject(FS1208)
-"-+f(p)"	both-reject(FS1208)
-"-+p"	both-reject(FS1208)
-"-+x.y"	both-reject(FS1208)
-"-- --p"	both-reject(FS1208)
-"-- 1"	both-reject(FS1208)
-"-- 1.0"	both-reject(FS1208)
-"-- p"	both-reject(FS1208)
-"--(f p)"	both-reject(FS1208)
-"----p"	both-reject(FS1208)
-"--1"	both-reject(FS1208)
-"--1.0"	both-reject(FS1208)
-"--f p"	both-reject(FS1208)
-"--f(p)"	both-reject(FS1208)
-"--p"	both-reject(FS1208)
-"--x.y"	both-reject(FS1208)
+"-+ -+p"	both-reject(FS1208): PrefixApp { op: "-+", arg: PrefixApp { op: "-+", arg: Ident("p") } }
+"-+ 1"	both-reject(FS1208): PrefixApp { op: "-+", arg: Const(Int32(1)) }
+"-+ 1.0"	both-reject(FS1208): PrefixApp { op: "-+", arg: Const(Double(4607182418800017408)) }
+"-+ p"	both-reject(FS1208): PrefixApp { op: "-+", arg: Ident("p") }
+"-+(f p)"	both-reject(FS1208): PrefixApp { op: "-+", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"-+-+p"	both-reject(FS1208): PrefixApp { op: "-+-+", arg: Ident("p") }
+"-+1"	both-reject(FS1208): PrefixApp { op: "-+", arg: Const(Int32(1)) }
+"-+1.0"	both-reject(FS1208): PrefixApp { op: "-+", arg: Const(Double(4607182418800017408)) }
+"-+f p"	both-reject(FS1208): PrefixApp { op: "-+", arg: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") } }
+"-+f(p)"	both-reject(FS1208): PrefixApp { op: "-+", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"-+p"	both-reject(FS1208): PrefixApp { op: "-+", arg: Ident("p") }
+"-+x.y"	both-reject(FS1208): PrefixApp { op: "-+", arg: LongIdent(["x", "y"]) }
+"-- --p"	both-reject(FS1208): PrefixApp { op: "--", arg: PrefixApp { op: "--", arg: Ident("p") } }
+"-- 1"	both-reject(FS1208): PrefixApp { op: "--", arg: Const(Int32(1)) }
+"-- 1.0"	both-reject(FS1208): PrefixApp { op: "--", arg: Const(Double(4607182418800017408)) }
+"-- p"	both-reject(FS1208): PrefixApp { op: "--", arg: Ident("p") }
+"--(f p)"	both-reject(FS1208): PrefixApp { op: "--", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"----p"	both-reject(FS1208): PrefixApp { op: "----", arg: Ident("p") }
+"--1"	both-reject(FS1208): PrefixApp { op: "--", arg: Const(Int32(1)) }
+"--1.0"	both-reject(FS1208): PrefixApp { op: "--", arg: Const(Double(4607182418800017408)) }
+"--f p"	both-reject(FS1208): PrefixApp { op: "--", arg: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") } }
+"--f(p)"	both-reject(FS1208): PrefixApp { op: "--", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"--p"	both-reject(FS1208): PrefixApp { op: "--", arg: Ident("p") }
+"--x.y"	both-reject(FS1208): PrefixApp { op: "--", arg: LongIdent(["x", "y"]) }
 "-. -.p"	agree: PrefixApp { op: "-.", arg: PrefixApp { op: "-.", arg: Ident("p") } }
 "-. 1"	agree: PrefixApp { op: "-.", arg: Const(Int32(1)) }
 "-. 1.0"	agree: PrefixApp { op: "-.", arg: Const(Double(4607182418800017408)) }
 "-. p"	agree: PrefixApp { op: "-.", arg: Ident("p") }
 "-.(f p)"	agree: PrefixApp { op: "-.", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"-.-.p"	both-reject(FS1208)
+"-.-.p"	both-reject(FS1208): PrefixApp { op: "-.-.", arg: Ident("p") }
 "-.1"	agree: PrefixApp { op: "-.", arg: Const(Int32(1)) }
 "-.1.0"	agree: PrefixApp { op: "-.", arg: Const(Double(4607182418800017408)) }
 "-.f p"	agree: PrefixApp { op: "-.", arg: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") } }
@@ -568,66 +568,66 @@
 "-f(p)"	agree: PrefixApp { op: "-", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
 "-p"	agree: PrefixApp { op: "-", arg: Ident("p") }
 "-x.y"	agree: PrefixApp { op: "-", arg: LongIdent(["x", "y"]) }
-".! .!p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".!", arg: PrefixApp { op: ".!", arg: Ident("p") } }
-".! 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".!", arg: Const(Int32(1)) }
-".! 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".!", arg: Const(Double(4607182418800017408)) }
-".! p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".!", arg: Ident("p") }
-".!(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".!", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-".!.!p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".!.!", arg: Ident("p") }
-".!1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".!", arg: Const(Int32(1)) }
-".!1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".!", arg: Const(Double(4607182418800017408)) }
-".!f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: ".!", arg: Ident("f") }, arg: Ident("p") }
-".!f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".!", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-".!p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".!", arg: Ident("p") }
-".!x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".!", arg: LongIdent(["x", "y"]) }
-".+ .+p"	both-reject(FS1208)
-".+ 1"	both-reject(FS1208)
-".+ 1.0"	both-reject(FS1208)
-".+ p"	both-reject(FS1208)
-".+(f p)"	both-reject(FS1208)
-".+.+p"	both-reject(FS1208)
-".+1"	both-reject(FS1208)
-".+1.0"	both-reject(FS1208)
-".+f p"	both-reject(FS1208)
-".+f(p)"	both-reject(FS1208)
-".+p"	both-reject(FS1208)
-".+x.y"	both-reject(FS1208)
-".- .-p"	both-reject(FS1208)
-".- 1"	both-reject(FS1208)
-".- 1.0"	both-reject(FS1208)
-".- p"	both-reject(FS1208)
-".-(f p)"	both-reject(FS1208)
-".-.-p"	both-reject(FS1208)
-".-1"	both-reject(FS1208)
-".-1.0"	both-reject(FS1208)
-".-f p"	both-reject(FS1208)
-".-f(p)"	both-reject(FS1208)
-".-p"	both-reject(FS1208)
-".-x.y"	both-reject(FS1208)
-".~ .~p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".~", arg: PrefixApp { op: ".~", arg: Ident("p") } }
-".~ 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".~", arg: Const(Int32(1)) }
-".~ 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".~", arg: Const(Double(4607182418800017408)) }
-".~ p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".~", arg: Ident("p") }
-".~(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".~", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-".~.~p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".~.~", arg: Ident("p") }
-".~1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".~", arg: Const(Int32(1)) }
-".~1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".~", arg: Const(Double(4607182418800017408)) }
-".~f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: ".~", arg: Ident("f") }, arg: Ident("p") }
-".~f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".~", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-".~p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".~", arg: Ident("p") }
-".~x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: ".~", arg: LongIdent(["x", "y"]) }
-"?! 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?!", arg: Const(Int32(1)) }
-"?! 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?!", arg: Const(Double(4607182418800017408)) }
-"?! ?!p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?!", arg: PrefixApp { op: "?!", arg: Ident("p") } }
-"?! p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?!", arg: Ident("p") }
-"?!(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?!", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"?!1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?!", arg: Const(Int32(1)) }
-"?!1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?!", arg: Const(Double(4607182418800017408)) }
-"?!?!p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?!?!", arg: Ident("p") }
-"?!f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "?!", arg: Ident("f") }, arg: Ident("p") }
-"?!f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?!", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-"?!p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?!", arg: Ident("p") }
-"?!x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?!", arg: LongIdent(["x", "y"]) }
+".! .!p"	both-reject(FS1208): PrefixApp { op: ".!", arg: PrefixApp { op: ".!", arg: Ident("p") } }
+".! 1"	both-reject(FS1208): PrefixApp { op: ".!", arg: Const(Int32(1)) }
+".! 1.0"	both-reject(FS1208): PrefixApp { op: ".!", arg: Const(Double(4607182418800017408)) }
+".! p"	both-reject(FS1208): PrefixApp { op: ".!", arg: Ident("p") }
+".!(f p)"	both-reject(FS1208): PrefixApp { op: ".!", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+".!.!p"	both-reject(FS1208): PrefixApp { op: ".!.!", arg: Ident("p") }
+".!1"	both-reject(FS1208): PrefixApp { op: ".!", arg: Const(Int32(1)) }
+".!1.0"	both-reject(FS1208): PrefixApp { op: ".!", arg: Const(Double(4607182418800017408)) }
+".!f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: ".!", arg: Ident("f") }, arg: Ident("p") }
+".!f(p)"	both-reject(FS1208): PrefixApp { op: ".!", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+".!p"	both-reject(FS1208): PrefixApp { op: ".!", arg: Ident("p") }
+".!x.y"	both-reject(FS1208): PrefixApp { op: ".!", arg: LongIdent(["x", "y"]) }
+".+ .+p"	both-reject(FS1208): PrefixApp { op: ".+", arg: PrefixApp { op: ".+", arg: Ident("p") } }
+".+ 1"	both-reject(FS1208): PrefixApp { op: ".+", arg: Const(Int32(1)) }
+".+ 1.0"	both-reject(FS1208): PrefixApp { op: ".+", arg: Const(Double(4607182418800017408)) }
+".+ p"	both-reject(FS1208): PrefixApp { op: ".+", arg: Ident("p") }
+".+(f p)"	both-reject(FS1208): PrefixApp { op: ".+", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+".+.+p"	both-reject(FS1208): PrefixApp { op: ".+.+", arg: Ident("p") }
+".+1"	both-reject(FS1208): PrefixApp { op: ".+", arg: Const(Int32(1)) }
+".+1.0"	both-reject(FS1208): PrefixApp { op: ".+", arg: Const(Double(4607182418800017408)) }
+".+f p"	both-reject(FS1208): PrefixApp { op: ".+", arg: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") } }
+".+f(p)"	both-reject(FS1208): PrefixApp { op: ".+", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+".+p"	both-reject(FS1208): PrefixApp { op: ".+", arg: Ident("p") }
+".+x.y"	both-reject(FS1208): PrefixApp { op: ".+", arg: LongIdent(["x", "y"]) }
+".- .-p"	both-reject(FS1208): PrefixApp { op: ".-", arg: PrefixApp { op: ".-", arg: Ident("p") } }
+".- 1"	both-reject(FS1208): PrefixApp { op: ".-", arg: Const(Int32(1)) }
+".- 1.0"	both-reject(FS1208): PrefixApp { op: ".-", arg: Const(Double(4607182418800017408)) }
+".- p"	both-reject(FS1208): PrefixApp { op: ".-", arg: Ident("p") }
+".-(f p)"	both-reject(FS1208): PrefixApp { op: ".-", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+".-.-p"	both-reject(FS1208): PrefixApp { op: ".-.-", arg: Ident("p") }
+".-1"	both-reject(FS1208): PrefixApp { op: ".-", arg: Const(Int32(1)) }
+".-1.0"	both-reject(FS1208): PrefixApp { op: ".-", arg: Const(Double(4607182418800017408)) }
+".-f p"	both-reject(FS1208): PrefixApp { op: ".-", arg: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") } }
+".-f(p)"	both-reject(FS1208): PrefixApp { op: ".-", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+".-p"	both-reject(FS1208): PrefixApp { op: ".-", arg: Ident("p") }
+".-x.y"	both-reject(FS1208): PrefixApp { op: ".-", arg: LongIdent(["x", "y"]) }
+".~ .~p"	both-reject(FS1208): PrefixApp { op: ".~", arg: PrefixApp { op: ".~", arg: Ident("p") } }
+".~ 1"	both-reject(FS1208): PrefixApp { op: ".~", arg: Const(Int32(1)) }
+".~ 1.0"	both-reject(FS1208): PrefixApp { op: ".~", arg: Const(Double(4607182418800017408)) }
+".~ p"	both-reject(FS1208): PrefixApp { op: ".~", arg: Ident("p") }
+".~(f p)"	both-reject(FS1208): PrefixApp { op: ".~", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+".~.~p"	both-reject(FS1208): PrefixApp { op: ".~.~", arg: Ident("p") }
+".~1"	both-reject(FS1208): PrefixApp { op: ".~", arg: Const(Int32(1)) }
+".~1.0"	both-reject(FS1208): PrefixApp { op: ".~", arg: Const(Double(4607182418800017408)) }
+".~f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: ".~", arg: Ident("f") }, arg: Ident("p") }
+".~f(p)"	both-reject(FS1208): PrefixApp { op: ".~", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+".~p"	both-reject(FS1208): PrefixApp { op: ".~", arg: Ident("p") }
+".~x.y"	both-reject(FS1208): PrefixApp { op: ".~", arg: LongIdent(["x", "y"]) }
+"?! 1"	both-reject(FS1208): PrefixApp { op: "?!", arg: Const(Int32(1)) }
+"?! 1.0"	both-reject(FS1208): PrefixApp { op: "?!", arg: Const(Double(4607182418800017408)) }
+"?! ?!p"	both-reject(FS1208): PrefixApp { op: "?!", arg: PrefixApp { op: "?!", arg: Ident("p") } }
+"?! p"	both-reject(FS1208): PrefixApp { op: "?!", arg: Ident("p") }
+"?!(f p)"	both-reject(FS1208): PrefixApp { op: "?!", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"?!1"	both-reject(FS1208): PrefixApp { op: "?!", arg: Const(Int32(1)) }
+"?!1.0"	both-reject(FS1208): PrefixApp { op: "?!", arg: Const(Double(4607182418800017408)) }
+"?!?!p"	both-reject(FS1208): PrefixApp { op: "?!?!", arg: Ident("p") }
+"?!f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "?!", arg: Ident("f") }, arg: Ident("p") }
+"?!f(p)"	both-reject(FS1208): PrefixApp { op: "?!", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"?!p"	both-reject(FS1208): PrefixApp { op: "?!", arg: Ident("p") }
+"?!x.y"	both-reject(FS1208): PrefixApp { op: "?!", arg: LongIdent(["x", "y"]) }
 "?+ 1"	agree: PrefixApp { op: "?+", arg: Const(Int32(1)) }
 "?+ 1.0"	agree: PrefixApp { op: "?+", arg: Const(Double(4607182418800017408)) }
 "?+ ?+p"	agree: PrefixApp { op: "?+", arg: PrefixApp { op: "?+", arg: Ident("p") } }
@@ -635,7 +635,7 @@
 "?+(f p)"	agree: PrefixApp { op: "?+", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
 "?+1"	agree: PrefixApp { op: "?+", arg: Const(Int32(1)) }
 "?+1.0"	agree: PrefixApp { op: "?+", arg: Const(Double(4607182418800017408)) }
-"?+?+p"	both-reject(FS1208)
+"?+?+p"	both-reject(FS1208): PrefixApp { op: "?+?+", arg: Ident("p") }
 "?+f p"	agree: PrefixApp { op: "?+", arg: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") } }
 "?+f(p)"	agree: PrefixApp { op: "?+", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
 "?+p"	agree: PrefixApp { op: "?+", arg: Ident("p") }
@@ -647,47 +647,47 @@
 "?-(f p)"	agree: PrefixApp { op: "?-", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
 "?-1"	agree: PrefixApp { op: "?-", arg: Const(Int32(1)) }
 "?-1.0"	agree: PrefixApp { op: "?-", arg: Const(Double(4607182418800017408)) }
-"?-?-p"	both-reject(FS1208)
+"?-?-p"	both-reject(FS1208): PrefixApp { op: "?-?-", arg: Ident("p") }
 "?-f p"	agree: PrefixApp { op: "?-", arg: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") } }
 "?-f(p)"	agree: PrefixApp { op: "?-", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
 "?-p"	agree: PrefixApp { op: "?-", arg: Ident("p") }
 "?-x.y"	agree: PrefixApp { op: "?-", arg: LongIdent(["x", "y"]) }
-"??+ 1"	both-reject(FS1208)
-"??+ 1.0"	both-reject(FS1208)
-"??+ ??+p"	both-reject(FS1208)
-"??+ p"	both-reject(FS1208)
-"??+(f p)"	both-reject(FS1208)
-"??+1"	both-reject(FS1208)
-"??+1.0"	both-reject(FS1208)
-"??+??+p"	both-reject(FS1208)
-"??+f p"	both-reject(FS1208)
-"??+f(p)"	both-reject(FS1208)
-"??+p"	both-reject(FS1208)
-"??+x.y"	both-reject(FS1208)
-"?~ 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?~", arg: Const(Int32(1)) }
-"?~ 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?~", arg: Const(Double(4607182418800017408)) }
-"?~ ?~p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?~", arg: PrefixApp { op: "?~", arg: Ident("p") } }
-"?~ p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?~", arg: Ident("p") }
-"?~(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?~", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"?~1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?~", arg: Const(Int32(1)) }
-"?~1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?~", arg: Const(Double(4607182418800017408)) }
-"?~?~p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?~?~", arg: Ident("p") }
-"?~f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "?~", arg: Ident("f") }, arg: Ident("p") }
-"?~f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?~", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-"?~p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?~", arg: Ident("p") }
-"?~x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "?~", arg: LongIdent(["x", "y"]) }
-"@ 1"	both-reject(FS1208)
-"@ 1.0"	both-reject(FS1208)
-"@ @p"	both-reject(FS1208)
-"@ p"	both-reject(FS1208)
-"@(f p)"	both-reject(FS1208)
-"@1"	both-reject(FS1208)
-"@1.0"	both-reject(FS1208)
-"@@p"	both-reject(FS1208)
-"@f p"	both-reject(FS1208)
-"@f(p)"	both-reject(FS1208)
-"@p"	both-reject(FS1208)
-"@x.y"	both-reject(FS1208)
+"??+ 1"	both-reject(FS1208): PrefixApp { op: "??+", arg: Const(Int32(1)) }
+"??+ 1.0"	both-reject(FS1208): PrefixApp { op: "??+", arg: Const(Double(4607182418800017408)) }
+"??+ ??+p"	both-reject(FS1208): PrefixApp { op: "??+", arg: PrefixApp { op: "??+", arg: Ident("p") } }
+"??+ p"	both-reject(FS1208): PrefixApp { op: "??+", arg: Ident("p") }
+"??+(f p)"	both-reject(FS1208): PrefixApp { op: "??+", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"??+1"	both-reject(FS1208): PrefixApp { op: "??+", arg: Const(Int32(1)) }
+"??+1.0"	both-reject(FS1208): PrefixApp { op: "??+", arg: Const(Double(4607182418800017408)) }
+"??+??+p"	both-reject(FS1208): PrefixApp { op: "??+??+", arg: Ident("p") }
+"??+f p"	both-reject(FS1208): PrefixApp { op: "??+", arg: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") } }
+"??+f(p)"	both-reject(FS1208): PrefixApp { op: "??+", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"??+p"	both-reject(FS1208): PrefixApp { op: "??+", arg: Ident("p") }
+"??+x.y"	both-reject(FS1208): PrefixApp { op: "??+", arg: LongIdent(["x", "y"]) }
+"?~ 1"	both-reject(FS1208): PrefixApp { op: "?~", arg: Const(Int32(1)) }
+"?~ 1.0"	both-reject(FS1208): PrefixApp { op: "?~", arg: Const(Double(4607182418800017408)) }
+"?~ ?~p"	both-reject(FS1208): PrefixApp { op: "?~", arg: PrefixApp { op: "?~", arg: Ident("p") } }
+"?~ p"	both-reject(FS1208): PrefixApp { op: "?~", arg: Ident("p") }
+"?~(f p)"	both-reject(FS1208): PrefixApp { op: "?~", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"?~1"	both-reject(FS1208): PrefixApp { op: "?~", arg: Const(Int32(1)) }
+"?~1.0"	both-reject(FS1208): PrefixApp { op: "?~", arg: Const(Double(4607182418800017408)) }
+"?~?~p"	both-reject(FS1208): PrefixApp { op: "?~?~", arg: Ident("p") }
+"?~f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "?~", arg: Ident("f") }, arg: Ident("p") }
+"?~f(p)"	both-reject(FS1208): PrefixApp { op: "?~", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"?~p"	both-reject(FS1208): PrefixApp { op: "?~", arg: Ident("p") }
+"?~x.y"	both-reject(FS1208): PrefixApp { op: "?~", arg: LongIdent(["x", "y"]) }
+"@ 1"	both-reject(FS1208): IndexFromEnd { expr: Const(Int32(1)) }
+"@ 1.0"	both-reject(FS1208): IndexFromEnd { expr: Const(Double(4607182418800017408)) }
+"@ @p"	both-reject(FS1208): IndexFromEnd { expr: IndexFromEnd { expr: Ident("p") } }
+"@ p"	both-reject(FS1208): IndexFromEnd { expr: Ident("p") }
+"@(f p)"	both-reject(FS1208): IndexFromEnd { expr: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"@1"	both-reject(FS1208): IndexFromEnd { expr: Const(Int32(1)) }
+"@1.0"	both-reject(FS1208): IndexFromEnd { expr: Const(Double(4607182418800017408)) }
+"@@p"	both-reject(FS1208): IndexFromEnd { expr: Ident("p") }
+"@f p"	both-reject(FS1208): IndexFromEnd { expr: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") } }
+"@f(p)"	both-reject(FS1208): IndexFromEnd { expr: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"@p"	both-reject(FS1208): IndexFromEnd { expr: Ident("p") }
+"@x.y"	both-reject(FS1208): IndexFromEnd { expr: LongIdent(["x", "y"]) }
 "^ 1" at 4.6..11.0	fcs-accepts we-reject: IndexFromEnd { expr: Const(Int32(1)) }
 "^ 1" at preview	agree: IndexFromEnd { expr: Const(Int32(1)) }
 "^ 1.0" at 4.6..11.0	fcs-accepts we-reject: IndexFromEnd { expr: Const(Double(4607182418800017408)) }
@@ -702,18 +702,18 @@
 "^1" at preview	agree: IndexFromEnd { expr: Const(Int32(1)) }
 "^1.0" at 4.6..11.0	fcs-accepts we-reject: IndexFromEnd { expr: Const(Double(4607182418800017408)) }
 "^1.0" at preview	agree: IndexFromEnd { expr: Const(Double(4607182418800017408)) }
-"^^ 1"	both-reject(FS1208)
-"^^ 1.0"	both-reject(FS1208)
-"^^ ^^p"	both-reject(FS1208)
-"^^ p"	both-reject(FS1208)
-"^^(f p)"	both-reject(FS1208)
-"^^1"	both-reject(FS1208)
-"^^1.0"	both-reject(FS1208)
-"^^^^p"	both-reject(FS1208)
-"^^f p"	both-reject(FS1208)
-"^^f(p)"	both-reject(FS1208)
-"^^p"	both-reject(FS1208)
-"^^x.y"	both-reject(FS1208)
+"^^ 1"	both-reject(FS1208): IndexFromEnd { expr: Const(Int32(1)) }
+"^^ 1.0"	both-reject(FS1208): IndexFromEnd { expr: Const(Double(4607182418800017408)) }
+"^^ ^^p"	both-reject(FS1208): IndexFromEnd { expr: IndexFromEnd { expr: Ident("p") } }
+"^^ p"	both-reject(FS1208): IndexFromEnd { expr: Ident("p") }
+"^^(f p)"	both-reject(FS1208): IndexFromEnd { expr: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"^^1"	both-reject(FS1208): IndexFromEnd { expr: Const(Int32(1)) }
+"^^1.0"	both-reject(FS1208): IndexFromEnd { expr: Const(Double(4607182418800017408)) }
+"^^^^p"	both-reject(FS1208): IndexFromEnd { expr: Ident("p") }
+"^^f p"	both-reject(FS1208): IndexFromEnd { expr: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") } }
+"^^f(p)"	both-reject(FS1208): IndexFromEnd { expr: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"^^p"	both-reject(FS1208): IndexFromEnd { expr: Ident("p") }
+"^^x.y"	both-reject(FS1208): IndexFromEnd { expr: LongIdent(["x", "y"]) }
 "^f p" at 4.6..11.0	fcs-accepts we-reject: IndexFromEnd { expr: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") } }
 "^f p" at preview	agree: IndexFromEnd { expr: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") } }
 "^f(p)" at 4.6..11.0	fcs-accepts we-reject: IndexFromEnd { expr: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
@@ -804,33 +804,33 @@
 "a -+ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["-+"]), arg: Ident("a") }, arg: Ident("p") }
 "a -- p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["--"]), arg: Ident("a") }, arg: Ident("p") }
 "a -. p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["-."]), arg: Ident("a") }, arg: Ident("p") }
-"a .! p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: ".!", arg: Ident("p") } }
+"a .! p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: ".!", arg: Ident("p") } }
 "a .+ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent([".+"]), arg: Ident("a") }, arg: Ident("p") }
 "a .- p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent([".-"]), arg: Ident("a") }, arg: Ident("p") }
-"a .~ p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: ".~", arg: Ident("p") } }
-"a ?! p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "?!", arg: Ident("p") } }
+"a .~ p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: ".~", arg: Ident("p") } }
+"a ?! p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "?!", arg: Ident("p") } }
 "a ?+ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["?+"]), arg: Ident("a") }, arg: Ident("p") }
 "a ?- p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["?-"]), arg: Ident("a") }, arg: Ident("p") }
 "a ??+ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["??+"]), arg: Ident("a") }, arg: Ident("p") }
-"a ?~ p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "?~", arg: Ident("p") } }
+"a ?~ p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "?~", arg: Ident("p") } }
 "a @ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["@"]), arg: Ident("a") }, arg: Ident("p") }
 "a ^ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["^"]), arg: Ident("a") }, arg: Ident("p") }
 "a ^^ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["^^"]), arg: Ident("a") }, arg: Ident("p") }
 "a ~ p"	both-reject(FS3563)
-"a ~! p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~!", arg: Ident("p") } }
-"a ~% p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~%", arg: Ident("p") } }
-"a ~%% p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~%%", arg: Ident("p") } }
-"a ~& p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~&", arg: Ident("p") } }
-"a ~&& p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~&&", arg: Ident("p") } }
-"a ~* p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~*", arg: Ident("p") } }
-"a ~+ p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~+", arg: Ident("p") } }
-"a ~+. p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~+.", arg: Ident("p") } }
-"a ~- p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~-", arg: Ident("p") } }
-"a ~-. p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~-.", arg: Ident("p") } }
-"a ~?+ p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~?+", arg: Ident("p") } }
-"a ~?- p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~?-", arg: Ident("p") } }
+"a ~! p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~!", arg: Ident("p") } }
+"a ~% p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~%", arg: Ident("p") } }
+"a ~%% p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~%%", arg: Ident("p") } }
+"a ~& p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~&", arg: Ident("p") } }
+"a ~&& p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~&&", arg: Ident("p") } }
+"a ~* p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~*", arg: Ident("p") } }
+"a ~+ p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~+", arg: Ident("p") } }
+"a ~+. p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~+.", arg: Ident("p") } }
+"a ~- p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~-", arg: Ident("p") } }
+"a ~-. p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~-.", arg: Ident("p") } }
+"a ~?+ p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~?+", arg: Ident("p") } }
+"a ~?- p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~?-", arg: Ident("p") } }
 "a ~~ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~~", arg: Ident("p") } }
-"a ~~- p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~~-", arg: Ident("p") } }
+"a ~~- p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~~-", arg: Ident("p") } }
 "a ~~~ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~~~", arg: Ident("p") } }
 "a ~~~~ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~~~~", arg: Ident("p") } }
 "a!!p"	fcs-rejects(FS1141) we-accept-another-tree
@@ -859,32 +859,32 @@
 "a--p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["--"]), arg: Ident("a") }, arg: Ident("p") }
 "a-.p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["-."]), arg: Ident("a") }, arg: Ident("p") }
 "a-p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["-"]), arg: Ident("a") }, arg: Ident("p") }
-"a.!p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: ".!", arg: Ident("p") } }
+"a.!p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: ".!", arg: Ident("p") } }
 "a.+p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent([".+"]), arg: Ident("a") }, arg: Ident("p") }
 "a.-p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent([".-"]), arg: Ident("a") }, arg: Ident("p") }
-"a.~p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: ".~", arg: Ident("p") } }
-"a?!p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "?!", arg: Ident("p") } }
+"a.~p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: ".~", arg: Ident("p") } }
+"a?!p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "?!", arg: Ident("p") } }
 "a?+p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["?+"]), arg: Ident("a") }, arg: Ident("p") }
 "a?-p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["?-"]), arg: Ident("a") }, arg: Ident("p") }
 "a??+p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["??+"]), arg: Ident("a") }, arg: Ident("p") }
-"a?~p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "?~", arg: Ident("p") } }
+"a?~p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "?~", arg: Ident("p") } }
 "a@p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["@"]), arg: Ident("a") }, arg: Ident("p") }
 "a^^p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["^^"]), arg: Ident("a") }, arg: Ident("p") }
 "a^p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["^"]), arg: Ident("a") }, arg: Ident("p") }
-"a~!p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~!", arg: Ident("p") } }
-"a~%%p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~%%", arg: Ident("p") } }
-"a~%p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~%", arg: Ident("p") } }
-"a~&&p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~&&", arg: Ident("p") } }
-"a~&p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~&", arg: Ident("p") } }
-"a~*p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~*", arg: Ident("p") } }
-"a~+.p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~+.", arg: Ident("p") } }
-"a~+p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~+", arg: Ident("p") } }
-"a~-.p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~-.", arg: Ident("p") } }
-"a~-p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~-", arg: Ident("p") } }
-"a~?+p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~?+", arg: Ident("p") } }
-"a~?-p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~?-", arg: Ident("p") } }
+"a~!p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~!", arg: Ident("p") } }
+"a~%%p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~%%", arg: Ident("p") } }
+"a~%p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~%", arg: Ident("p") } }
+"a~&&p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~&&", arg: Ident("p") } }
+"a~&p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~&", arg: Ident("p") } }
+"a~*p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~*", arg: Ident("p") } }
+"a~+.p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~+.", arg: Ident("p") } }
+"a~+p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~+", arg: Ident("p") } }
+"a~-.p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~-.", arg: Ident("p") } }
+"a~-p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~-", arg: Ident("p") } }
+"a~?+p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~?+", arg: Ident("p") } }
+"a~?-p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~?-", arg: Ident("p") } }
 "a~p"	both-reject(FS3563)
-"a~~-p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~~-", arg: Ident("p") } }
+"a~~-p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~~-", arg: Ident("p") } }
 "a~~p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~~", arg: Ident("p") } }
 "a~~~p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~~~", arg: Ident("p") } }
 "a~~~~p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~~~~", arg: Ident("p") } }
@@ -966,21 +966,21 @@
 "f -.p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "-.", arg: Ident("p") } }
 "f -1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Const(Int32(-1)) }
 "f -p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "-", arg: Ident("p") } }
-"f .! 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".!", arg: Const(Int32(1)) } }
-"f .!1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".!", arg: Const(Int32(1)) } }
-"f .!p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".!", arg: Ident("p") } }
+"f .! 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".!", arg: Const(Int32(1)) } }
+"f .!1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".!", arg: Const(Int32(1)) } }
+"f .!p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".!", arg: Ident("p") } }
 "f .+ 1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent([".+"]), arg: Ident("f") }, arg: Const(Int32(1)) }
 "f .+1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent([".+"]), arg: Ident("f") }, arg: Const(Int32(1)) }
 "f .+p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent([".+"]), arg: Ident("f") }, arg: Ident("p") }
 "f .- 1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent([".-"]), arg: Ident("f") }, arg: Const(Int32(1)) }
 "f .-1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent([".-"]), arg: Ident("f") }, arg: Const(Int32(1)) }
 "f .-p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent([".-"]), arg: Ident("f") }, arg: Ident("p") }
-"f .~ 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".~", arg: Const(Int32(1)) } }
-"f .~1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".~", arg: Const(Int32(1)) } }
-"f .~p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".~", arg: Ident("p") } }
-"f ?! 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?!", arg: Const(Int32(1)) } }
-"f ?!1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?!", arg: Const(Int32(1)) } }
-"f ?!p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?!", arg: Ident("p") } }
+"f .~ 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".~", arg: Const(Int32(1)) } }
+"f .~1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".~", arg: Const(Int32(1)) } }
+"f .~p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".~", arg: Ident("p") } }
+"f ?! 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?!", arg: Const(Int32(1)) } }
+"f ?!1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?!", arg: Const(Int32(1)) } }
+"f ?!p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?!", arg: Ident("p") } }
 "f ?+ 1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["?+"]), arg: Ident("f") }, arg: Const(Int32(1)) }
 "f ?+1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["?+"]), arg: Ident("f") }, arg: Const(Int32(1)) }
 "f ?+p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["?+"]), arg: Ident("f") }, arg: Ident("p") }
@@ -990,9 +990,9 @@
 "f ??+ 1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["??+"]), arg: Ident("f") }, arg: Const(Int32(1)) }
 "f ??+1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["??+"]), arg: Ident("f") }, arg: Const(Int32(1)) }
 "f ??+p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["??+"]), arg: Ident("f") }, arg: Ident("p") }
-"f ?~ 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?~", arg: Const(Int32(1)) } }
-"f ?~1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?~", arg: Const(Int32(1)) } }
-"f ?~p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?~", arg: Ident("p") } }
+"f ?~ 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?~", arg: Const(Int32(1)) } }
+"f ?~1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?~", arg: Const(Int32(1)) } }
+"f ?~p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?~", arg: Ident("p") } }
 "f @ 1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["@"]), arg: Ident("f") }, arg: Const(Int32(1)) }
 "f @1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["@"]), arg: Ident("f") }, arg: Const(Int32(1)) }
 "f @p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["@"]), arg: Ident("f") }, arg: Ident("p") }
@@ -1003,48 +1003,48 @@
 "f ^^p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["^^"]), arg: Ident("f") }, arg: Ident("p") }
 "f ^p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["^"]), arg: Ident("f") }, arg: Ident("p") }
 "f ~ 1"	both-reject(FS3563)
-"f ~! 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~!", arg: Const(Int32(1)) } }
-"f ~!1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~!", arg: Const(Int32(1)) } }
-"f ~!p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~!", arg: Ident("p") } }
-"f ~% 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%", arg: Const(Int32(1)) } }
-"f ~%% 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%%", arg: Const(Int32(1)) } }
-"f ~%%1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%%", arg: Const(Int32(1)) } }
-"f ~%%p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%%", arg: Ident("p") } }
-"f ~%1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%", arg: Const(Int32(1)) } }
-"f ~%p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%", arg: Ident("p") } }
-"f ~& 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&", arg: Const(Int32(1)) } }
-"f ~&& 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&&", arg: Const(Int32(1)) } }
-"f ~&&1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&&", arg: Const(Int32(1)) } }
-"f ~&&p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&&", arg: Ident("p") } }
-"f ~&1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&", arg: Const(Int32(1)) } }
-"f ~&p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&", arg: Ident("p") } }
-"f ~* 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~*", arg: Const(Int32(1)) } }
-"f ~*1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~*", arg: Const(Int32(1)) } }
-"f ~*p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~*", arg: Ident("p") } }
-"f ~+ 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+", arg: Const(Int32(1)) } }
-"f ~+. 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+.", arg: Const(Int32(1)) } }
-"f ~+.1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+.", arg: Const(Int32(1)) } }
-"f ~+.p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+.", arg: Ident("p") } }
-"f ~+1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+", arg: Const(Int32(1)) } }
-"f ~+p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+", arg: Ident("p") } }
-"f ~- 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-", arg: Const(Int32(1)) } }
-"f ~-. 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-.", arg: Const(Int32(1)) } }
-"f ~-.1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-.", arg: Const(Int32(1)) } }
-"f ~-.p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-.", arg: Ident("p") } }
-"f ~-1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-", arg: Const(Int32(1)) } }
-"f ~-p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-", arg: Ident("p") } }
+"f ~! 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~!", arg: Const(Int32(1)) } }
+"f ~!1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~!", arg: Const(Int32(1)) } }
+"f ~!p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~!", arg: Ident("p") } }
+"f ~% 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%", arg: Const(Int32(1)) } }
+"f ~%% 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%%", arg: Const(Int32(1)) } }
+"f ~%%1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%%", arg: Const(Int32(1)) } }
+"f ~%%p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%%", arg: Ident("p") } }
+"f ~%1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%", arg: Const(Int32(1)) } }
+"f ~%p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%", arg: Ident("p") } }
+"f ~& 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&", arg: Const(Int32(1)) } }
+"f ~&& 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&&", arg: Const(Int32(1)) } }
+"f ~&&1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&&", arg: Const(Int32(1)) } }
+"f ~&&p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&&", arg: Ident("p") } }
+"f ~&1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&", arg: Const(Int32(1)) } }
+"f ~&p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&", arg: Ident("p") } }
+"f ~* 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~*", arg: Const(Int32(1)) } }
+"f ~*1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~*", arg: Const(Int32(1)) } }
+"f ~*p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~*", arg: Ident("p") } }
+"f ~+ 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+", arg: Const(Int32(1)) } }
+"f ~+. 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+.", arg: Const(Int32(1)) } }
+"f ~+.1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+.", arg: Const(Int32(1)) } }
+"f ~+.p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+.", arg: Ident("p") } }
+"f ~+1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+", arg: Const(Int32(1)) } }
+"f ~+p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+", arg: Ident("p") } }
+"f ~- 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-", arg: Const(Int32(1)) } }
+"f ~-. 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-.", arg: Const(Int32(1)) } }
+"f ~-.1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-.", arg: Const(Int32(1)) } }
+"f ~-.p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-.", arg: Ident("p") } }
+"f ~-1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-", arg: Const(Int32(1)) } }
+"f ~-p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-", arg: Ident("p") } }
 "f ~1"	both-reject(FS3563)
-"f ~?+ 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?+", arg: Const(Int32(1)) } }
-"f ~?+1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?+", arg: Const(Int32(1)) } }
-"f ~?+p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?+", arg: Ident("p") } }
-"f ~?- 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?-", arg: Const(Int32(1)) } }
-"f ~?-1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?-", arg: Const(Int32(1)) } }
-"f ~?-p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?-", arg: Ident("p") } }
+"f ~?+ 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?+", arg: Const(Int32(1)) } }
+"f ~?+1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?+", arg: Const(Int32(1)) } }
+"f ~?+p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?+", arg: Ident("p") } }
+"f ~?- 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?-", arg: Const(Int32(1)) } }
+"f ~?-1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?-", arg: Const(Int32(1)) } }
+"f ~?-p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?-", arg: Ident("p") } }
 "f ~p"	both-reject(FS3563)
 "f ~~ 1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~", arg: Const(Int32(1)) } }
-"f ~~- 1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~-", arg: Const(Int32(1)) } }
-"f ~~-1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~-", arg: Const(Int32(1)) } }
-"f ~~-p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~-", arg: Ident("p") } }
+"f ~~- 1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~-", arg: Const(Int32(1)) } }
+"f ~~-1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~-", arg: Const(Int32(1)) } }
+"f ~~-p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~-", arg: Ident("p") } }
 "f ~~1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~", arg: Const(Int32(1)) } }
 "f ~~p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~", arg: Ident("p") } }
 "f ~~~ 1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~~", arg: Const(Int32(1)) } }
@@ -1105,24 +1105,24 @@
 "f-. p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["-."]), arg: Ident("f") }, arg: Ident("p") }
 "f-.1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["-."]), arg: Ident("f") }, arg: Const(Int32(1)) }
 "f-1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["-"]), arg: Ident("f") }, arg: Const(Int32(1)) }
-"f.! p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".!", arg: Ident("p") } }
-"f.!1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".!", arg: Const(Int32(1)) } }
+"f.! p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".!", arg: Ident("p") } }
+"f.!1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".!", arg: Const(Int32(1)) } }
 "f.+ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent([".+"]), arg: Ident("f") }, arg: Ident("p") }
 "f.+1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent([".+"]), arg: Ident("f") }, arg: Const(Int32(1)) }
 "f.- p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent([".-"]), arg: Ident("f") }, arg: Ident("p") }
 "f.-1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent([".-"]), arg: Ident("f") }, arg: Const(Int32(1)) }
-"f.~ p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".~", arg: Ident("p") } }
-"f.~1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".~", arg: Const(Int32(1)) } }
-"f?! p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?!", arg: Ident("p") } }
-"f?!1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?!", arg: Const(Int32(1)) } }
+"f.~ p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".~", arg: Ident("p") } }
+"f.~1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: ".~", arg: Const(Int32(1)) } }
+"f?! p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?!", arg: Ident("p") } }
+"f?!1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?!", arg: Const(Int32(1)) } }
 "f?+ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["?+"]), arg: Ident("f") }, arg: Ident("p") }
 "f?+1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["?+"]), arg: Ident("f") }, arg: Const(Int32(1)) }
 "f?- p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["?-"]), arg: Ident("f") }, arg: Ident("p") }
 "f?-1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["?-"]), arg: Ident("f") }, arg: Const(Int32(1)) }
 "f??+ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["??+"]), arg: Ident("f") }, arg: Ident("p") }
 "f??+1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["??+"]), arg: Ident("f") }, arg: Const(Int32(1)) }
-"f?~ p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?~", arg: Ident("p") } }
-"f?~1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?~", arg: Const(Int32(1)) } }
+"f?~ p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?~", arg: Ident("p") } }
+"f?~1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "?~", arg: Const(Int32(1)) } }
 "f@ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["@"]), arg: Ident("f") }, arg: Ident("p") }
 "f@1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["@"]), arg: Ident("f") }, arg: Const(Int32(1)) }
 "f^ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["^"]), arg: Ident("f") }, arg: Ident("p") }
@@ -1130,34 +1130,34 @@
 "f^^ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["^^"]), arg: Ident("f") }, arg: Ident("p") }
 "f^^1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["^^"]), arg: Ident("f") }, arg: Const(Int32(1)) }
 "f~ p"	both-reject(FS3563)
-"f~! p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~!", arg: Ident("p") } }
-"f~!1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~!", arg: Const(Int32(1)) } }
-"f~% p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%", arg: Ident("p") } }
-"f~%% p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%%", arg: Ident("p") } }
-"f~%%1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%%", arg: Const(Int32(1)) } }
-"f~%1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%", arg: Const(Int32(1)) } }
-"f~& p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&", arg: Ident("p") } }
-"f~&& p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&&", arg: Ident("p") } }
-"f~&&1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&&", arg: Const(Int32(1)) } }
-"f~&1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&", arg: Const(Int32(1)) } }
-"f~* p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~*", arg: Ident("p") } }
-"f~*1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~*", arg: Const(Int32(1)) } }
-"f~+ p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+", arg: Ident("p") } }
-"f~+. p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+.", arg: Ident("p") } }
-"f~+.1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+.", arg: Const(Int32(1)) } }
-"f~+1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+", arg: Const(Int32(1)) } }
-"f~- p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-", arg: Ident("p") } }
-"f~-. p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-.", arg: Ident("p") } }
-"f~-.1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-.", arg: Const(Int32(1)) } }
-"f~-1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-", arg: Const(Int32(1)) } }
+"f~! p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~!", arg: Ident("p") } }
+"f~!1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~!", arg: Const(Int32(1)) } }
+"f~% p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%", arg: Ident("p") } }
+"f~%% p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%%", arg: Ident("p") } }
+"f~%%1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%%", arg: Const(Int32(1)) } }
+"f~%1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~%", arg: Const(Int32(1)) } }
+"f~& p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&", arg: Ident("p") } }
+"f~&& p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&&", arg: Ident("p") } }
+"f~&&1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&&", arg: Const(Int32(1)) } }
+"f~&1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~&", arg: Const(Int32(1)) } }
+"f~* p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~*", arg: Ident("p") } }
+"f~*1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~*", arg: Const(Int32(1)) } }
+"f~+ p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+", arg: Ident("p") } }
+"f~+. p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+.", arg: Ident("p") } }
+"f~+.1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+.", arg: Const(Int32(1)) } }
+"f~+1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~+", arg: Const(Int32(1)) } }
+"f~- p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-", arg: Ident("p") } }
+"f~-. p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-.", arg: Ident("p") } }
+"f~-.1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-.", arg: Const(Int32(1)) } }
+"f~-1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~-", arg: Const(Int32(1)) } }
 "f~1"	both-reject(FS3563)
-"f~?+ p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?+", arg: Ident("p") } }
-"f~?+1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?+", arg: Const(Int32(1)) } }
-"f~?- p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?-", arg: Ident("p") } }
-"f~?-1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?-", arg: Const(Int32(1)) } }
+"f~?+ p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?+", arg: Ident("p") } }
+"f~?+1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?+", arg: Const(Int32(1)) } }
+"f~?- p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?-", arg: Ident("p") } }
+"f~?-1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~?-", arg: Const(Int32(1)) } }
 "f~~ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~", arg: Ident("p") } }
-"f~~- p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~-", arg: Ident("p") } }
-"f~~-1"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~-", arg: Const(Int32(1)) } }
+"f~~- p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~-", arg: Ident("p") } }
+"f~~-1"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~-", arg: Const(Int32(1)) } }
 "f~~1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~", arg: Const(Int32(1)) } }
 "f~~~ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~~", arg: Ident("p") } }
 "f~~~1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~~", arg: Const(Int32(1)) } }
@@ -1170,153 +1170,153 @@
 "~ 1.0"	both-reject(FS3563)
 "~ p"	both-reject(FS3563)
 "~ ~p"	both-reject(FS3563)
-"~! 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~!", arg: Const(Int32(1)) }
-"~! 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~!", arg: Const(Double(4607182418800017408)) }
-"~! p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~!", arg: Ident("p") }
-"~! ~!p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~!", arg: PrefixApp { op: "~!", arg: Ident("p") } }
-"~!(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~!", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"~!1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~!", arg: Const(Int32(1)) }
-"~!1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~!", arg: Const(Double(4607182418800017408)) }
-"~!f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~!", arg: Ident("f") }, arg: Ident("p") }
-"~!f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~!", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-"~!p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~!", arg: Ident("p") }
-"~!x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~!", arg: LongIdent(["x", "y"]) }
-"~!~!p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~!~!", arg: Ident("p") }
-"~% 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%", arg: Const(Int32(1)) }
-"~% 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%", arg: Const(Double(4607182418800017408)) }
-"~% p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%", arg: Ident("p") }
-"~% ~%p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%", arg: PrefixApp { op: "~%", arg: Ident("p") } }
-"~%% 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%%", arg: Const(Int32(1)) }
-"~%% 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%%", arg: Const(Double(4607182418800017408)) }
-"~%% p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%%", arg: Ident("p") }
-"~%% ~%%p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%%", arg: PrefixApp { op: "~%%", arg: Ident("p") } }
-"~%%(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%%", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"~%%1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%%", arg: Const(Int32(1)) }
-"~%%1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%%", arg: Const(Double(4607182418800017408)) }
-"~%%f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~%%", arg: Ident("f") }, arg: Ident("p") }
-"~%%f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%%", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-"~%%p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%%", arg: Ident("p") }
-"~%%x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%%", arg: LongIdent(["x", "y"]) }
-"~%%~%%p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%%~%%", arg: Ident("p") }
-"~%(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"~%1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%", arg: Const(Int32(1)) }
-"~%1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%", arg: Const(Double(4607182418800017408)) }
-"~%f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~%", arg: Ident("f") }, arg: Ident("p") }
-"~%f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-"~%p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%", arg: Ident("p") }
-"~%x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%", arg: LongIdent(["x", "y"]) }
-"~%~%p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~%~%", arg: Ident("p") }
-"~& 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&", arg: Const(Int32(1)) }
-"~& 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&", arg: Const(Double(4607182418800017408)) }
-"~& p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&", arg: Ident("p") }
-"~& ~&p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&", arg: PrefixApp { op: "~&", arg: Ident("p") } }
-"~&& 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&&", arg: Const(Int32(1)) }
-"~&& 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&&", arg: Const(Double(4607182418800017408)) }
-"~&& p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&&", arg: Ident("p") }
-"~&& ~&&p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&&", arg: PrefixApp { op: "~&&", arg: Ident("p") } }
-"~&&(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&&", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"~&&1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&&", arg: Const(Int32(1)) }
-"~&&1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&&", arg: Const(Double(4607182418800017408)) }
-"~&&f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~&&", arg: Ident("f") }, arg: Ident("p") }
-"~&&f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&&", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-"~&&p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&&", arg: Ident("p") }
-"~&&x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&&", arg: LongIdent(["x", "y"]) }
-"~&&~&&p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&&~&&", arg: Ident("p") }
-"~&(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"~&1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&", arg: Const(Int32(1)) }
-"~&1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&", arg: Const(Double(4607182418800017408)) }
-"~&f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~&", arg: Ident("f") }, arg: Ident("p") }
-"~&f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-"~&p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&", arg: Ident("p") }
-"~&x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&", arg: LongIdent(["x", "y"]) }
-"~&~&p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~&~&", arg: Ident("p") }
+"~! 1"	both-reject(FS1208): PrefixApp { op: "~!", arg: Const(Int32(1)) }
+"~! 1.0"	both-reject(FS1208): PrefixApp { op: "~!", arg: Const(Double(4607182418800017408)) }
+"~! p"	both-reject(FS1208): PrefixApp { op: "~!", arg: Ident("p") }
+"~! ~!p"	both-reject(FS1208): PrefixApp { op: "~!", arg: PrefixApp { op: "~!", arg: Ident("p") } }
+"~!(f p)"	both-reject(FS1208): PrefixApp { op: "~!", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"~!1"	both-reject(FS1208): PrefixApp { op: "~!", arg: Const(Int32(1)) }
+"~!1.0"	both-reject(FS1208): PrefixApp { op: "~!", arg: Const(Double(4607182418800017408)) }
+"~!f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~!", arg: Ident("f") }, arg: Ident("p") }
+"~!f(p)"	both-reject(FS1208): PrefixApp { op: "~!", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"~!p"	both-reject(FS1208): PrefixApp { op: "~!", arg: Ident("p") }
+"~!x.y"	both-reject(FS1208): PrefixApp { op: "~!", arg: LongIdent(["x", "y"]) }
+"~!~!p"	both-reject(FS1208): PrefixApp { op: "~!~!", arg: Ident("p") }
+"~% 1"	both-reject(FS1208): PrefixApp { op: "~%", arg: Const(Int32(1)) }
+"~% 1.0"	both-reject(FS1208): PrefixApp { op: "~%", arg: Const(Double(4607182418800017408)) }
+"~% p"	both-reject(FS1208): PrefixApp { op: "~%", arg: Ident("p") }
+"~% ~%p"	both-reject(FS1208): PrefixApp { op: "~%", arg: PrefixApp { op: "~%", arg: Ident("p") } }
+"~%% 1"	both-reject(FS1208): PrefixApp { op: "~%%", arg: Const(Int32(1)) }
+"~%% 1.0"	both-reject(FS1208): PrefixApp { op: "~%%", arg: Const(Double(4607182418800017408)) }
+"~%% p"	both-reject(FS1208): PrefixApp { op: "~%%", arg: Ident("p") }
+"~%% ~%%p"	both-reject(FS1208): PrefixApp { op: "~%%", arg: PrefixApp { op: "~%%", arg: Ident("p") } }
+"~%%(f p)"	both-reject(FS1208): PrefixApp { op: "~%%", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"~%%1"	both-reject(FS1208): PrefixApp { op: "~%%", arg: Const(Int32(1)) }
+"~%%1.0"	both-reject(FS1208): PrefixApp { op: "~%%", arg: Const(Double(4607182418800017408)) }
+"~%%f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~%%", arg: Ident("f") }, arg: Ident("p") }
+"~%%f(p)"	both-reject(FS1208): PrefixApp { op: "~%%", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"~%%p"	both-reject(FS1208): PrefixApp { op: "~%%", arg: Ident("p") }
+"~%%x.y"	both-reject(FS1208): PrefixApp { op: "~%%", arg: LongIdent(["x", "y"]) }
+"~%%~%%p"	both-reject(FS1208): PrefixApp { op: "~%%~%%", arg: Ident("p") }
+"~%(f p)"	both-reject(FS1208): PrefixApp { op: "~%", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"~%1"	both-reject(FS1208): PrefixApp { op: "~%", arg: Const(Int32(1)) }
+"~%1.0"	both-reject(FS1208): PrefixApp { op: "~%", arg: Const(Double(4607182418800017408)) }
+"~%f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~%", arg: Ident("f") }, arg: Ident("p") }
+"~%f(p)"	both-reject(FS1208): PrefixApp { op: "~%", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"~%p"	both-reject(FS1208): PrefixApp { op: "~%", arg: Ident("p") }
+"~%x.y"	both-reject(FS1208): PrefixApp { op: "~%", arg: LongIdent(["x", "y"]) }
+"~%~%p"	both-reject(FS1208): PrefixApp { op: "~%~%", arg: Ident("p") }
+"~& 1"	both-reject(FS1208): PrefixApp { op: "~&", arg: Const(Int32(1)) }
+"~& 1.0"	both-reject(FS1208): PrefixApp { op: "~&", arg: Const(Double(4607182418800017408)) }
+"~& p"	both-reject(FS1208): PrefixApp { op: "~&", arg: Ident("p") }
+"~& ~&p"	both-reject(FS1208): PrefixApp { op: "~&", arg: PrefixApp { op: "~&", arg: Ident("p") } }
+"~&& 1"	both-reject(FS1208): PrefixApp { op: "~&&", arg: Const(Int32(1)) }
+"~&& 1.0"	both-reject(FS1208): PrefixApp { op: "~&&", arg: Const(Double(4607182418800017408)) }
+"~&& p"	both-reject(FS1208): PrefixApp { op: "~&&", arg: Ident("p") }
+"~&& ~&&p"	both-reject(FS1208): PrefixApp { op: "~&&", arg: PrefixApp { op: "~&&", arg: Ident("p") } }
+"~&&(f p)"	both-reject(FS1208): PrefixApp { op: "~&&", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"~&&1"	both-reject(FS1208): PrefixApp { op: "~&&", arg: Const(Int32(1)) }
+"~&&1.0"	both-reject(FS1208): PrefixApp { op: "~&&", arg: Const(Double(4607182418800017408)) }
+"~&&f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~&&", arg: Ident("f") }, arg: Ident("p") }
+"~&&f(p)"	both-reject(FS1208): PrefixApp { op: "~&&", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"~&&p"	both-reject(FS1208): PrefixApp { op: "~&&", arg: Ident("p") }
+"~&&x.y"	both-reject(FS1208): PrefixApp { op: "~&&", arg: LongIdent(["x", "y"]) }
+"~&&~&&p"	both-reject(FS1208): PrefixApp { op: "~&&~&&", arg: Ident("p") }
+"~&(f p)"	both-reject(FS1208): PrefixApp { op: "~&", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"~&1"	both-reject(FS1208): PrefixApp { op: "~&", arg: Const(Int32(1)) }
+"~&1.0"	both-reject(FS1208): PrefixApp { op: "~&", arg: Const(Double(4607182418800017408)) }
+"~&f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~&", arg: Ident("f") }, arg: Ident("p") }
+"~&f(p)"	both-reject(FS1208): PrefixApp { op: "~&", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"~&p"	both-reject(FS1208): PrefixApp { op: "~&", arg: Ident("p") }
+"~&x.y"	both-reject(FS1208): PrefixApp { op: "~&", arg: LongIdent(["x", "y"]) }
+"~&~&p"	both-reject(FS1208): PrefixApp { op: "~&~&", arg: Ident("p") }
 "~(f p)"	both-reject(FS3563)
-"~* 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~*", arg: Const(Int32(1)) }
-"~* 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~*", arg: Const(Double(4607182418800017408)) }
-"~* p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~*", arg: Ident("p") }
-"~* ~*p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~*", arg: PrefixApp { op: "~*", arg: Ident("p") } }
-"~*(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~*", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"~*1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~*", arg: Const(Int32(1)) }
-"~*1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~*", arg: Const(Double(4607182418800017408)) }
-"~*f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~*", arg: Ident("f") }, arg: Ident("p") }
-"~*f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~*", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-"~*p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~*", arg: Ident("p") }
-"~*x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~*", arg: LongIdent(["x", "y"]) }
-"~*~*p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~*~*", arg: Ident("p") }
-"~+ 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+", arg: Const(Int32(1)) }
-"~+ 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+", arg: Const(Double(4607182418800017408)) }
-"~+ p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+", arg: Ident("p") }
-"~+ ~+p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+", arg: PrefixApp { op: "~+", arg: Ident("p") } }
-"~+(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"~+. 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+.", arg: Const(Int32(1)) }
-"~+. 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+.", arg: Const(Double(4607182418800017408)) }
-"~+. p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+.", arg: Ident("p") }
-"~+. ~+.p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+.", arg: PrefixApp { op: "~+.", arg: Ident("p") } }
-"~+.(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+.", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"~+.1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+.", arg: Const(Int32(1)) }
-"~+.1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+.", arg: Const(Double(4607182418800017408)) }
-"~+.f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~+.", arg: Ident("f") }, arg: Ident("p") }
-"~+.f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+.", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-"~+.p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+.", arg: Ident("p") }
-"~+.x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+.", arg: LongIdent(["x", "y"]) }
-"~+.~+.p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+.~+.", arg: Ident("p") }
-"~+1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+", arg: Const(Int32(1)) }
-"~+1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+", arg: Const(Double(4607182418800017408)) }
-"~+f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~+", arg: Ident("f") }, arg: Ident("p") }
-"~+f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-"~+p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+", arg: Ident("p") }
-"~+x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+", arg: LongIdent(["x", "y"]) }
-"~+~+p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~+~+", arg: Ident("p") }
-"~- 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-", arg: Const(Int32(1)) }
-"~- 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-", arg: Const(Double(4607182418800017408)) }
-"~- p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-", arg: Ident("p") }
-"~- ~-p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-", arg: PrefixApp { op: "~-", arg: Ident("p") } }
-"~-(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"~-. 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-.", arg: Const(Int32(1)) }
-"~-. 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-.", arg: Const(Double(4607182418800017408)) }
-"~-. p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-.", arg: Ident("p") }
-"~-. ~-.p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-.", arg: PrefixApp { op: "~-.", arg: Ident("p") } }
-"~-.(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-.", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"~-.1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-.", arg: Const(Int32(1)) }
-"~-.1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-.", arg: Const(Double(4607182418800017408)) }
-"~-.f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~-.", arg: Ident("f") }, arg: Ident("p") }
-"~-.f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-.", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-"~-.p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-.", arg: Ident("p") }
-"~-.x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-.", arg: LongIdent(["x", "y"]) }
-"~-.~-.p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-.~-.", arg: Ident("p") }
-"~-1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-", arg: Const(Int32(1)) }
-"~-1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-", arg: Const(Double(4607182418800017408)) }
-"~-f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~-", arg: Ident("f") }, arg: Ident("p") }
-"~-f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-"~-p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-", arg: Ident("p") }
-"~-x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-", arg: LongIdent(["x", "y"]) }
-"~-~-p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~-~-", arg: Ident("p") }
+"~* 1"	both-reject(FS1208): PrefixApp { op: "~*", arg: Const(Int32(1)) }
+"~* 1.0"	both-reject(FS1208): PrefixApp { op: "~*", arg: Const(Double(4607182418800017408)) }
+"~* p"	both-reject(FS1208): PrefixApp { op: "~*", arg: Ident("p") }
+"~* ~*p"	both-reject(FS1208): PrefixApp { op: "~*", arg: PrefixApp { op: "~*", arg: Ident("p") } }
+"~*(f p)"	both-reject(FS1208): PrefixApp { op: "~*", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"~*1"	both-reject(FS1208): PrefixApp { op: "~*", arg: Const(Int32(1)) }
+"~*1.0"	both-reject(FS1208): PrefixApp { op: "~*", arg: Const(Double(4607182418800017408)) }
+"~*f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~*", arg: Ident("f") }, arg: Ident("p") }
+"~*f(p)"	both-reject(FS1208): PrefixApp { op: "~*", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"~*p"	both-reject(FS1208): PrefixApp { op: "~*", arg: Ident("p") }
+"~*x.y"	both-reject(FS1208): PrefixApp { op: "~*", arg: LongIdent(["x", "y"]) }
+"~*~*p"	both-reject(FS1208): PrefixApp { op: "~*~*", arg: Ident("p") }
+"~+ 1"	both-reject(FS1208): PrefixApp { op: "~+", arg: Const(Int32(1)) }
+"~+ 1.0"	both-reject(FS1208): PrefixApp { op: "~+", arg: Const(Double(4607182418800017408)) }
+"~+ p"	both-reject(FS1208): PrefixApp { op: "~+", arg: Ident("p") }
+"~+ ~+p"	both-reject(FS1208): PrefixApp { op: "~+", arg: PrefixApp { op: "~+", arg: Ident("p") } }
+"~+(f p)"	both-reject(FS1208): PrefixApp { op: "~+", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"~+. 1"	both-reject(FS1208): PrefixApp { op: "~+.", arg: Const(Int32(1)) }
+"~+. 1.0"	both-reject(FS1208): PrefixApp { op: "~+.", arg: Const(Double(4607182418800017408)) }
+"~+. p"	both-reject(FS1208): PrefixApp { op: "~+.", arg: Ident("p") }
+"~+. ~+.p"	both-reject(FS1208): PrefixApp { op: "~+.", arg: PrefixApp { op: "~+.", arg: Ident("p") } }
+"~+.(f p)"	both-reject(FS1208): PrefixApp { op: "~+.", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"~+.1"	both-reject(FS1208): PrefixApp { op: "~+.", arg: Const(Int32(1)) }
+"~+.1.0"	both-reject(FS1208): PrefixApp { op: "~+.", arg: Const(Double(4607182418800017408)) }
+"~+.f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~+.", arg: Ident("f") }, arg: Ident("p") }
+"~+.f(p)"	both-reject(FS1208): PrefixApp { op: "~+.", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"~+.p"	both-reject(FS1208): PrefixApp { op: "~+.", arg: Ident("p") }
+"~+.x.y"	both-reject(FS1208): PrefixApp { op: "~+.", arg: LongIdent(["x", "y"]) }
+"~+.~+.p"	both-reject(FS1208): PrefixApp { op: "~+.~+.", arg: Ident("p") }
+"~+1"	both-reject(FS1208): PrefixApp { op: "~+", arg: Const(Int32(1)) }
+"~+1.0"	both-reject(FS1208): PrefixApp { op: "~+", arg: Const(Double(4607182418800017408)) }
+"~+f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~+", arg: Ident("f") }, arg: Ident("p") }
+"~+f(p)"	both-reject(FS1208): PrefixApp { op: "~+", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"~+p"	both-reject(FS1208): PrefixApp { op: "~+", arg: Ident("p") }
+"~+x.y"	both-reject(FS1208): PrefixApp { op: "~+", arg: LongIdent(["x", "y"]) }
+"~+~+p"	both-reject(FS1208): PrefixApp { op: "~+~+", arg: Ident("p") }
+"~- 1"	both-reject(FS1208): PrefixApp { op: "~-", arg: Const(Int32(1)) }
+"~- 1.0"	both-reject(FS1208): PrefixApp { op: "~-", arg: Const(Double(4607182418800017408)) }
+"~- p"	both-reject(FS1208): PrefixApp { op: "~-", arg: Ident("p") }
+"~- ~-p"	both-reject(FS1208): PrefixApp { op: "~-", arg: PrefixApp { op: "~-", arg: Ident("p") } }
+"~-(f p)"	both-reject(FS1208): PrefixApp { op: "~-", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"~-. 1"	both-reject(FS1208): PrefixApp { op: "~-.", arg: Const(Int32(1)) }
+"~-. 1.0"	both-reject(FS1208): PrefixApp { op: "~-.", arg: Const(Double(4607182418800017408)) }
+"~-. p"	both-reject(FS1208): PrefixApp { op: "~-.", arg: Ident("p") }
+"~-. ~-.p"	both-reject(FS1208): PrefixApp { op: "~-.", arg: PrefixApp { op: "~-.", arg: Ident("p") } }
+"~-.(f p)"	both-reject(FS1208): PrefixApp { op: "~-.", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"~-.1"	both-reject(FS1208): PrefixApp { op: "~-.", arg: Const(Int32(1)) }
+"~-.1.0"	both-reject(FS1208): PrefixApp { op: "~-.", arg: Const(Double(4607182418800017408)) }
+"~-.f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~-.", arg: Ident("f") }, arg: Ident("p") }
+"~-.f(p)"	both-reject(FS1208): PrefixApp { op: "~-.", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"~-.p"	both-reject(FS1208): PrefixApp { op: "~-.", arg: Ident("p") }
+"~-.x.y"	both-reject(FS1208): PrefixApp { op: "~-.", arg: LongIdent(["x", "y"]) }
+"~-.~-.p"	both-reject(FS1208): PrefixApp { op: "~-.~-.", arg: Ident("p") }
+"~-1"	both-reject(FS1208): PrefixApp { op: "~-", arg: Const(Int32(1)) }
+"~-1.0"	both-reject(FS1208): PrefixApp { op: "~-", arg: Const(Double(4607182418800017408)) }
+"~-f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~-", arg: Ident("f") }, arg: Ident("p") }
+"~-f(p)"	both-reject(FS1208): PrefixApp { op: "~-", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"~-p"	both-reject(FS1208): PrefixApp { op: "~-", arg: Ident("p") }
+"~-x.y"	both-reject(FS1208): PrefixApp { op: "~-", arg: LongIdent(["x", "y"]) }
+"~-~-p"	both-reject(FS1208): PrefixApp { op: "~-~-", arg: Ident("p") }
 "~1"	both-reject(FS3563)
 "~1.0"	both-reject(FS3563)
-"~?+ 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?+", arg: Const(Int32(1)) }
-"~?+ 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?+", arg: Const(Double(4607182418800017408)) }
-"~?+ p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?+", arg: Ident("p") }
-"~?+ ~?+p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?+", arg: PrefixApp { op: "~?+", arg: Ident("p") } }
-"~?+(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?+", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"~?+1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?+", arg: Const(Int32(1)) }
-"~?+1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?+", arg: Const(Double(4607182418800017408)) }
-"~?+f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~?+", arg: Ident("f") }, arg: Ident("p") }
-"~?+f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?+", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-"~?+p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?+", arg: Ident("p") }
-"~?+x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?+", arg: LongIdent(["x", "y"]) }
-"~?+~?+p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?+~?+", arg: Ident("p") }
-"~?- 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?-", arg: Const(Int32(1)) }
-"~?- 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?-", arg: Const(Double(4607182418800017408)) }
-"~?- p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?-", arg: Ident("p") }
-"~?- ~?-p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?-", arg: PrefixApp { op: "~?-", arg: Ident("p") } }
-"~?-(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?-", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"~?-1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?-", arg: Const(Int32(1)) }
-"~?-1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?-", arg: Const(Double(4607182418800017408)) }
-"~?-f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~?-", arg: Ident("f") }, arg: Ident("p") }
-"~?-f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?-", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-"~?-p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?-", arg: Ident("p") }
-"~?-x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?-", arg: LongIdent(["x", "y"]) }
-"~?-~?-p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~?-~?-", arg: Ident("p") }
+"~?+ 1"	both-reject(FS1208): PrefixApp { op: "~?+", arg: Const(Int32(1)) }
+"~?+ 1.0"	both-reject(FS1208): PrefixApp { op: "~?+", arg: Const(Double(4607182418800017408)) }
+"~?+ p"	both-reject(FS1208): PrefixApp { op: "~?+", arg: Ident("p") }
+"~?+ ~?+p"	both-reject(FS1208): PrefixApp { op: "~?+", arg: PrefixApp { op: "~?+", arg: Ident("p") } }
+"~?+(f p)"	both-reject(FS1208): PrefixApp { op: "~?+", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"~?+1"	both-reject(FS1208): PrefixApp { op: "~?+", arg: Const(Int32(1)) }
+"~?+1.0"	both-reject(FS1208): PrefixApp { op: "~?+", arg: Const(Double(4607182418800017408)) }
+"~?+f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~?+", arg: Ident("f") }, arg: Ident("p") }
+"~?+f(p)"	both-reject(FS1208): PrefixApp { op: "~?+", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"~?+p"	both-reject(FS1208): PrefixApp { op: "~?+", arg: Ident("p") }
+"~?+x.y"	both-reject(FS1208): PrefixApp { op: "~?+", arg: LongIdent(["x", "y"]) }
+"~?+~?+p"	both-reject(FS1208): PrefixApp { op: "~?+~?+", arg: Ident("p") }
+"~?- 1"	both-reject(FS1208): PrefixApp { op: "~?-", arg: Const(Int32(1)) }
+"~?- 1.0"	both-reject(FS1208): PrefixApp { op: "~?-", arg: Const(Double(4607182418800017408)) }
+"~?- p"	both-reject(FS1208): PrefixApp { op: "~?-", arg: Ident("p") }
+"~?- ~?-p"	both-reject(FS1208): PrefixApp { op: "~?-", arg: PrefixApp { op: "~?-", arg: Ident("p") } }
+"~?-(f p)"	both-reject(FS1208): PrefixApp { op: "~?-", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"~?-1"	both-reject(FS1208): PrefixApp { op: "~?-", arg: Const(Int32(1)) }
+"~?-1.0"	both-reject(FS1208): PrefixApp { op: "~?-", arg: Const(Double(4607182418800017408)) }
+"~?-f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~?-", arg: Ident("f") }, arg: Ident("p") }
+"~?-f(p)"	both-reject(FS1208): PrefixApp { op: "~?-", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"~?-p"	both-reject(FS1208): PrefixApp { op: "~?-", arg: Ident("p") }
+"~?-x.y"	both-reject(FS1208): PrefixApp { op: "~?-", arg: LongIdent(["x", "y"]) }
+"~?-~?-p"	both-reject(FS1208): PrefixApp { op: "~?-~?-", arg: Ident("p") }
 "~f p"	both-reject(FS3563)
 "~f(p)"	both-reject(FS0597,FS3563)
 "~p"	both-reject(FS3563)
@@ -1326,18 +1326,18 @@
 "~~ p"	agree: PrefixApp { op: "~~", arg: Ident("p") }
 "~~ ~~p"	agree: PrefixApp { op: "~~", arg: PrefixApp { op: "~~", arg: Ident("p") } }
 "~~(f p)"	agree: PrefixApp { op: "~~", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"~~- 1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~~-", arg: Const(Int32(1)) }
-"~~- 1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~~-", arg: Const(Double(4607182418800017408)) }
-"~~- p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~~-", arg: Ident("p") }
-"~~- ~~-p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~~-", arg: PrefixApp { op: "~~-", arg: Ident("p") } }
-"~~-(f p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~~-", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
-"~~-1"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~~-", arg: Const(Int32(1)) }
-"~~-1.0"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~~-", arg: Const(Double(4607182418800017408)) }
-"~~-f p"	fcs-rejects(FS1208) we-accept-its-tree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~~-", arg: Ident("f") }, arg: Ident("p") }
-"~~-f(p)"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~~-", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
-"~~-p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~~-", arg: Ident("p") }
-"~~-x.y"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~~-", arg: LongIdent(["x", "y"]) }
-"~~-~~-p"	fcs-rejects(FS1208) we-accept-its-tree: PrefixApp { op: "~~-~~-", arg: Ident("p") }
+"~~- 1"	both-reject(FS1208): PrefixApp { op: "~~-", arg: Const(Int32(1)) }
+"~~- 1.0"	both-reject(FS1208): PrefixApp { op: "~~-", arg: Const(Double(4607182418800017408)) }
+"~~- p"	both-reject(FS1208): PrefixApp { op: "~~-", arg: Ident("p") }
+"~~- ~~-p"	both-reject(FS1208): PrefixApp { op: "~~-", arg: PrefixApp { op: "~~-", arg: Ident("p") } }
+"~~-(f p)"	both-reject(FS1208): PrefixApp { op: "~~-", arg: Paren(App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Ident("p") }) }
+"~~-1"	both-reject(FS1208): PrefixApp { op: "~~-", arg: Const(Int32(1)) }
+"~~-1.0"	both-reject(FS1208): PrefixApp { op: "~~-", arg: Const(Double(4607182418800017408)) }
+"~~-f p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~~-", arg: Ident("f") }, arg: Ident("p") }
+"~~-f(p)"	both-reject(FS1208): PrefixApp { op: "~~-", arg: App { is_atomic: true, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: Paren(Ident("p")) } }
+"~~-p"	both-reject(FS1208): PrefixApp { op: "~~-", arg: Ident("p") }
+"~~-x.y"	both-reject(FS1208): PrefixApp { op: "~~-", arg: LongIdent(["x", "y"]) }
+"~~-~~-p"	both-reject(FS1208): PrefixApp { op: "~~-~~-", arg: Ident("p") }
 "~~1"	agree: PrefixApp { op: "~~", arg: Const(Int32(1)) }
 "~~1.0"	agree: PrefixApp { op: "~~", arg: Const(Double(4607182418800017408)) }
 "~~f p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: PrefixApp { op: "~~", arg: Ident("f") }, arg: Ident("p") }

@@ -1,0 +1,1200 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_prefix_operator_grid::diff_prefix_operand_grid
+"! let a = 1 in a"	loses Let `let x = ! let a = 1 in a`
+"!! let a = 1 in a"	loses Let `let x = !! let a = 1 in a`
+"!!let a = 1 in a + b"	loses Let `let x = !!let a = 1 in a + b`
+"!!let a = 1 in a"	loses Let `let x = !!let a = 1 in a`
+"!% let a = 1 in a"	loses Let `let x = !% let a = 1 in a`
+"!%let a = 1 in a + b"	loses Let `let x = !%let a = 1 in a + b`
+"!%let a = 1 in a"	loses Let `let x = !%let a = 1 in a`
+"!+ let a = 1 in a"	loses Let `let x = !+ let a = 1 in a`
+"!+let a = 1 in a + b"	loses Let `let x = !+let a = 1 in a + b`
+"!+let a = 1 in a"	loses Let `let x = !+let a = 1 in a`
+"!- let a = 1 in a"	loses Let `let x = !- let a = 1 in a`
+"!-let a = 1 in a + b"	loses Let `let x = !-let a = 1 in a + b`
+"!-let a = 1 in a"	loses Let `let x = !-let a = 1 in a`
+"!. let a = 1 in a"	loses Let `let x = !. let a = 1 in a`
+"!.let a = 1 in a + b"	loses Let `let x = !.let a = 1 in a + b`
+"!.let a = 1 in a"	loses Let `let x = !.let a = 1 in a`
+"!= let a = 1 in a"	loses Let `let x = != let a = 1 in a`
+"!== let a = 1 in a"	loses Let `let x = !== let a = 1 in a`
+"!==let a = 1 in a + b"	loses Let `let x = !==let a = 1 in a + b`
+"!==let a = 1 in a"	loses Let `let x = !==let a = 1 in a`
+"!=let a = 1 in a + b"	loses Let `let x = !=let a = 1 in a + b`
+"!=let a = 1 in a"	loses Let `let x = !=let a = 1 in a`
+"!let a = 1 in a + b"	loses Let `let x = !let a = 1 in a + b`
+"!let a = 1 in a"	loses Let `let x = !let a = 1 in a`
+"!~ let a = 1 in a"	loses Let `let x = !~ let a = 1 in a`
+"!~let a = 1 in a + b"	loses Let `let x = !~let a = 1 in a + b`
+"!~let a = 1 in a"	loses Let `let x = !~let a = 1 in a`
+"$! let a = 1 in a"	loses Let `let x = $! let a = 1 in a`
+"$!let a = 1 in a + b"	loses Let `let x = $!let a = 1 in a + b`
+"$!let a = 1 in a"	loses Let `let x = $!let a = 1 in a`
+"$+ do ()"	FS1208 ours [11..16] fcs []
+"$+do () + b"	FS1208 ours [10..19] fcs []
+"$+do ()"	FS1208 ours [10..15] fcs []
+"% do ()"	fcs-rejects(FS0010) we-accept
+"%% do ()"	fcs-rejects(FS0010) we-accept
+"%%% let a = 1 in a"	loses Let `let x = %%% let a = 1 in a`
+"%%%let a = 1 in a + b"	loses Let `let x = %%%let a = 1 in a + b`
+"%%%let a = 1 in a"	loses Let `let x = %%%let a = 1 in a`
+"%%do () + b"	fcs-rejects(FS0010) we-accept
+"%%do ()"	fcs-rejects(FS0010) we-accept
+"%do () + b"	fcs-rejects(FS0010) we-accept
+"%do ()"	fcs-rejects(FS0010) we-accept
+"& do ()"	fcs-rejects(FS0010) we-accept
+"&& do ()"	fcs-rejects(FS0010) we-accept
+"&&& let a = 1 in a"	loses Let `let x = &&& let a = 1 in a`
+"&&&let a = 1 in a + b"	loses Let `let x = &&&let a = 1 in a + b`
+"&&&let a = 1 in a"	loses Let `let x = &&&let a = 1 in a`
+"&&do () + b"	fcs-rejects(FS0010) we-accept
+"&&do ()"	fcs-rejects(FS0010) we-accept
+"&do () + b"	fcs-rejects(FS0010) we-accept
+"&do ()"	fcs-rejects(FS0010) we-accept
+"(!!let a = 1 in a)"	loses Let `let x = (!!let a = 1 in a)`
+"(!%let a = 1 in a)"	loses Let `let x = (!%let a = 1 in a)`
+"(!+let a = 1 in a)"	loses Let `let x = (!+let a = 1 in a)`
+"(!-let a = 1 in a)"	loses Let `let x = (!-let a = 1 in a)`
+"(!.let a = 1 in a)"	loses Let `let x = (!.let a = 1 in a)`
+"(!let a = 1 in a)"	loses Let `let x = (!let a = 1 in a)`
+"(!~let a = 1 in a)"	loses Let `let x = (!~let a = 1 in a)`
+"($+do ())"	FS1208 ours [11..16] fcs []
+"(%%do ())"	fcs-rejects(FS0010,FS0583) we-accept
+"(%do ())"	fcs-rejects(FS0010,FS0583) we-accept
+"(&&do ())"	fcs-rejects(FS0010,FS0583) we-accept
+"(&do ())"	fcs-rejects(FS0010,FS0583) we-accept
+"(++do ())"	FS1208 ours [11..16] fcs []
+"(+-do ())"	FS1208 ours [11..16] fcs []
+"(+..do ())"	FS1208 ours [12..17] fcs []
+"(+.do ())"	fcs-rejects(FS0010,FS0583) we-accept
+"(+do ())"	fcs-rejects(FS0010,FS0583) we-accept
+"(-+do ())"	FS1208 ours [11..16] fcs []
+"(--do ())"	FS1208 ours [11..16] fcs []
+"(-.do ())"	fcs-rejects(FS0010,FS0583) we-accept
+"(-do ())"	fcs-rejects(FS0010,FS0583) we-accept
+"(.!assert p)"	FS1208 ours [] fcs [9..11]
+"(.!do ())"	FS1208 ours [] fcs [9..11]
+"(.!downcast p)"	FS1208 ours [] fcs [9..11]
+"(.!for a in b do ())"	FS1208 ours [] fcs [9..11]
+"(.!fun x -> x)"	FS1208 ours [] fcs [9..11]
+"(.!function _ -> p)"	FS1208 ours [] fcs [9..11]
+"(.!if a then b else c)"	FS1208 ours [] fcs [9..11]
+"(.!if a then b)"	FS1208 ours [] fcs [9..11]
+"(.!lazy p)"	FS1208 ours [] fcs [9..11]
+"(.!let a = 1 in a)"	FS1208 ours [] fcs [9..11] | loses Let `let x = (.!let a = 1 in a)`
+"(.!match p with _ -> p)"	FS1208 ours [] fcs [9..11]
+"(.!new T())"	FS1208 ours [] fcs [9..11]
+"(.!return p)"	FS1208 ours [] fcs [9..11]
+"(.!try p with _ -> p)"	FS1208 ours [] fcs [9..11]
+"(.!upcast p)"	FS1208 ours [] fcs [9..11]
+"(.!while a do ())"	FS1208 ours [] fcs [9..11]
+"(.!yield p)"	FS1208 ours [] fcs [9..11]
+"(.+do ())"	FS1208 ours [11..16] fcs []
+"(.-do ())"	FS1208 ours [11..16] fcs []
+"(.~assert p)"	FS1208 ours [] fcs [9..11]
+"(.~do ())"	FS1208 ours [] fcs [9..11]
+"(.~downcast p)"	FS1208 ours [] fcs [9..11]
+"(.~for a in b do ())"	FS1208 ours [] fcs [9..11]
+"(.~fun x -> x)"	FS1208 ours [] fcs [9..11]
+"(.~function _ -> p)"	FS1208 ours [] fcs [9..11]
+"(.~if a then b else c)"	FS1208 ours [] fcs [9..11]
+"(.~if a then b)"	FS1208 ours [] fcs [9..11]
+"(.~lazy p)"	FS1208 ours [] fcs [9..11]
+"(.~let a = 1 in a)"	FS1208 ours [] fcs [9..11] | loses Let `let x = (.~let a = 1 in a)`
+"(.~match p with _ -> p)"	FS1208 ours [] fcs [9..11]
+"(.~new T())"	FS1208 ours [] fcs [9..11]
+"(.~return p)"	FS1208 ours [] fcs [9..11]
+"(.~try p with _ -> p)"	FS1208 ours [] fcs [9..11]
+"(.~upcast p)"	FS1208 ours [] fcs [9..11]
+"(.~while a do ())"	FS1208 ours [] fcs [9..11]
+"(.~yield p)"	FS1208 ours [] fcs [9..11]
+"(?!assert p)"	FS1208 ours [] fcs [9..11]
+"(?!do ())"	FS1208 ours [] fcs [9..11]
+"(?!downcast p)"	FS1208 ours [] fcs [9..11]
+"(?!for a in b do ())"	FS1208 ours [] fcs [9..11]
+"(?!fun x -> x)"	FS1208 ours [] fcs [9..11]
+"(?!function _ -> p)"	FS1208 ours [] fcs [9..11]
+"(?!if a then b else c)"	FS1208 ours [] fcs [9..11]
+"(?!if a then b)"	FS1208 ours [] fcs [9..11]
+"(?!lazy p)"	FS1208 ours [] fcs [9..11]
+"(?!let a = 1 in a)"	FS1208 ours [] fcs [9..11] | loses Let `let x = (?!let a = 1 in a)`
+"(?!match p with _ -> p)"	FS1208 ours [] fcs [9..11]
+"(?!new T())"	FS1208 ours [] fcs [9..11]
+"(?!return p)"	FS1208 ours [] fcs [9..11]
+"(?!try p with _ -> p)"	FS1208 ours [] fcs [9..11]
+"(?!upcast p)"	FS1208 ours [] fcs [9..11]
+"(?!while a do ())"	FS1208 ours [] fcs [9..11]
+"(?!yield p)"	FS1208 ours [] fcs [9..11]
+"(?+do ())"	fcs-rejects(FS0010,FS0583) we-accept
+"(?-do ())"	fcs-rejects(FS0010,FS0583) we-accept
+"(??+do ())"	FS1208 ours [12..17] fcs []
+"(?~assert p)"	FS1208 ours [] fcs [9..11]
+"(?~do ())"	FS1208 ours [] fcs [9..11]
+"(?~downcast p)"	FS1208 ours [] fcs [9..11]
+"(?~for a in b do ())"	FS1208 ours [] fcs [9..11]
+"(?~fun x -> x)"	FS1208 ours [] fcs [9..11]
+"(?~function _ -> p)"	FS1208 ours [] fcs [9..11]
+"(?~if a then b else c)"	FS1208 ours [] fcs [9..11]
+"(?~if a then b)"	FS1208 ours [] fcs [9..11]
+"(?~lazy p)"	FS1208 ours [] fcs [9..11]
+"(?~let a = 1 in a)"	FS1208 ours [] fcs [9..11] | loses Let `let x = (?~let a = 1 in a)`
+"(?~match p with _ -> p)"	FS1208 ours [] fcs [9..11]
+"(?~new T())"	FS1208 ours [] fcs [9..11]
+"(?~return p)"	FS1208 ours [] fcs [9..11]
+"(?~try p with _ -> p)"	FS1208 ours [] fcs [9..11]
+"(?~upcast p)"	FS1208 ours [] fcs [9..11]
+"(?~while a do ())"	FS1208 ours [] fcs [9..11]
+"(?~yield p)"	FS1208 ours [] fcs [9..11]
+"(@!p)"	FS1208 ours [9..11] fcs []
+"(@%p)"	FS1208 ours [9..11] fcs []
+"(@&p)"	FS1208 ours [9..11] fcs []
+"(@++p)"	FS1208 ours [9..12] fcs []
+"(@-p)"	FS1208 ours [9..11] fcs []
+"(@<@ p @>)"	FS1208 ours [9..12] fcs []
+"(@?foo)"	FS1208 ours [9..11] fcs []
+"(@^p)"	FS1208 ours [9..11] fcs []
+"(@``p``)"	FS1208 ours [9..10] fcs []
+"(@do ())"	FS1208 ours [9..10] fcs []
+"(@p)"	FS1208 ours [9..10] fcs []
+"(@~~~p)"	FS1208 ours [9..13] fcs []
+"(^!p)"	FS1208 ours [9..11] fcs []
+"(^%p)"	FS1208 ours [9..11] fcs []
+"(^&p)"	FS1208 ours [9..11] fcs []
+"(^++p)"	FS1208 ours [9..12] fcs []
+"(^-p)"	FS1208 ours [9..11] fcs []
+"(^<@ p @>)"	FS1208 ours [9..12] fcs []
+"(^?foo)"	FS1208 ours [9..11] fcs []
+"(^^!p)"	FS1208 ours [9..12] fcs []
+"(^^%p)"	FS1208 ours [9..12] fcs []
+"(^^&p)"	FS1208 ours [9..12] fcs []
+"(^^++p)"	FS1208 ours [9..13] fcs []
+"(^^-p)"	FS1208 ours [9..12] fcs []
+"(^^<@ p @>)"	FS1208 ours [9..13] fcs []
+"(^^?foo)"	FS1208 ours [9..12] fcs []
+"(^^^p)"	FS1208 ours [9..12] fcs []
+"(^^``p``)"	FS1208 ours [9..11] fcs []
+"(^^do ())"	FS1208 ours [9..11] fcs []
+"(^^p)"	FS1208 ours [9..11] fcs []
+"(^^~~~p)"	FS1208 ours [9..14] fcs []
+"(^do ())"	fcs-rejects(FS0010,FS0583) we-accept
+"(^~~~p)"	FS1208 ours [9..13] fcs []
+"(~!assert p)"	FS1208 ours [] fcs [9..11]
+"(~!do ())"	FS1208 ours [] fcs [9..11]
+"(~!downcast p)"	FS1208 ours [] fcs [9..11]
+"(~!for a in b do ())"	FS1208 ours [] fcs [9..11]
+"(~!fun x -> x)"	FS1208 ours [] fcs [9..11]
+"(~!function _ -> p)"	FS1208 ours [] fcs [9..11]
+"(~!if a then b else c)"	FS1208 ours [] fcs [9..11]
+"(~!if a then b)"	FS1208 ours [] fcs [9..11]
+"(~!lazy p)"	FS1208 ours [] fcs [9..11]
+"(~!let a = 1 in a)"	FS1208 ours [] fcs [9..11] | loses Let `let x = (~!let a = 1 in a)`
+"(~!match p with _ -> p)"	FS1208 ours [] fcs [9..11]
+"(~!new T())"	FS1208 ours [] fcs [9..11]
+"(~!return p)"	FS1208 ours [] fcs [9..11]
+"(~!try p with _ -> p)"	FS1208 ours [] fcs [9..11]
+"(~!upcast p)"	FS1208 ours [] fcs [9..11]
+"(~!while a do ())"	FS1208 ours [] fcs [9..11]
+"(~!yield p)"	FS1208 ours [] fcs [9..11]
+"(~%%let a = 1 in a)"	loses Let `let x = (~%%let a = 1 in a)`
+"(~%let a = 1 in a)"	loses Let `let x = (~%let a = 1 in a)`
+"(~&&let a = 1 in a)"	loses Let `let x = (~&&let a = 1 in a)`
+"(~&let a = 1 in a)"	loses Let `let x = (~&let a = 1 in a)`
+"(~*assert p)"	FS1208 ours [] fcs [9..11]
+"(~*do ())"	FS1208 ours [] fcs [9..11]
+"(~*downcast p)"	FS1208 ours [] fcs [9..11]
+"(~*for a in b do ())"	FS1208 ours [] fcs [9..11]
+"(~*fun x -> x)"	FS1208 ours [] fcs [9..11]
+"(~*function _ -> p)"	FS1208 ours [] fcs [9..11]
+"(~*if a then b else c)"	FS1208 ours [] fcs [9..11]
+"(~*if a then b)"	FS1208 ours [] fcs [9..11]
+"(~*lazy p)"	FS1208 ours [] fcs [9..11]
+"(~*let a = 1 in a)"	FS1208 ours [] fcs [9..11] | loses Let `let x = (~*let a = 1 in a)`
+"(~*match p with _ -> p)"	FS1208 ours [] fcs [9..11]
+"(~*new T())"	FS1208 ours [] fcs [9..11]
+"(~*return p)"	FS1208 ours [] fcs [9..11]
+"(~*try p with _ -> p)"	FS1208 ours [] fcs [9..11]
+"(~*upcast p)"	FS1208 ours [] fcs [9..11]
+"(~*while a do ())"	FS1208 ours [] fcs [9..11]
+"(~*yield p)"	FS1208 ours [] fcs [9..11]
+"(~+.let a = 1 in a)"	loses Let `let x = (~+.let a = 1 in a)`
+"(~+let a = 1 in a)"	loses Let `let x = (~+let a = 1 in a)`
+"(~-.let a = 1 in a)"	loses Let `let x = (~-.let a = 1 in a)`
+"(~-let a = 1 in a)"	loses Let `let x = (~-let a = 1 in a)`
+"(~?+let a = 1 in a)"	loses Let `let x = (~?+let a = 1 in a)`
+"(~?-let a = 1 in a)"	loses Let `let x = (~?-let a = 1 in a)`
+"(~let a = 1 in a)"	loses Let `let x = (~let a = 1 in a)`
+"(~~-assert p)"	FS1208 ours [] fcs [9..12]
+"(~~-do ())"	FS1208 ours [] fcs [9..12]
+"(~~-downcast p)"	FS1208 ours [] fcs [9..12]
+"(~~-for a in b do ())"	FS1208 ours [] fcs [9..12]
+"(~~-fun x -> x)"	FS1208 ours [] fcs [9..12]
+"(~~-function _ -> p)"	FS1208 ours [] fcs [9..12]
+"(~~-if a then b else c)"	FS1208 ours [] fcs [9..12]
+"(~~-if a then b)"	FS1208 ours [] fcs [9..12]
+"(~~-lazy p)"	FS1208 ours [] fcs [9..12]
+"(~~-let a = 1 in a)"	FS1208 ours [] fcs [9..12] | loses Let `let x = (~~-let a = 1 in a)`
+"(~~-match p with _ -> p)"	FS1208 ours [] fcs [9..12]
+"(~~-new T())"	FS1208 ours [] fcs [9..12]
+"(~~-return p)"	FS1208 ours [] fcs [9..12]
+"(~~-try p with _ -> p)"	FS1208 ours [] fcs [9..12]
+"(~~-upcast p)"	FS1208 ours [] fcs [9..12]
+"(~~-while a do ())"	FS1208 ours [] fcs [9..12]
+"(~~-yield p)"	FS1208 ours [] fcs [9..12]
+"(~~let a = 1 in a)"	loses Let `let x = (~~let a = 1 in a)`
+"(~~~let a = 1 in a)"	loses Let `let x = (~~~let a = 1 in a)`
+"(~~~~let a = 1 in a)"	loses Let `let x = (~~~~let a = 1 in a)`
+"+ do ()"	fcs-rejects(FS0010) we-accept
+"++ do ()"	FS1208 ours [11..16] fcs []
+"++do () + b"	FS1208 ours [10..19] fcs []
+"++do ()"	FS1208 ours [10..15] fcs []
+"+- do ()"	FS1208 ours [11..16] fcs []
+"+-do () + b"	FS1208 ours [10..19] fcs []
+"+-do ()"	FS1208 ours [10..15] fcs []
+"+. do ()"	fcs-rejects(FS0010) we-accept
+"+.. do ()"	FS1208 ours [12..17] fcs []
+"+..do () + b"	FS1208 ours [11..20] fcs []
+"+..do ()"	FS1208 ours [11..16] fcs []
+"+.do () + b"	fcs-rejects(FS0010) we-accept
+"+.do ()"	fcs-rejects(FS0010) we-accept
+"+do () + b"	fcs-rejects(FS0010) we-accept
+"+do ()"	fcs-rejects(FS0010) we-accept
+"- do ()"	fcs-rejects(FS0010) we-accept
+"-+ do ()"	FS1208 ours [11..16] fcs []
+"-+do () + b"	FS1208 ours [10..19] fcs []
+"-+do ()"	FS1208 ours [10..15] fcs []
+"-- do ()"	FS1208 ours [11..16] fcs []
+"--do () + b"	FS1208 ours [10..19] fcs []
+"--do ()"	FS1208 ours [10..15] fcs []
+"-. do ()"	fcs-rejects(FS0010) we-accept
+"-.do () + b"	fcs-rejects(FS0010) we-accept
+"-.do ()"	fcs-rejects(FS0010) we-accept
+"-do () + b"	fcs-rejects(FS0010) we-accept
+"-do ()"	fcs-rejects(FS0010) we-accept
+".! let a = 1 in a"	loses Let `let x = .! let a = 1 in a`
+".!let a = 1 in a + b"	loses Let `let x = .!let a = 1 in a + b`
+".!let a = 1 in a"	loses Let `let x = .!let a = 1 in a`
+".+ do ()"	FS1208 ours [11..16] fcs []
+".+do () + b"	FS1208 ours [10..19] fcs []
+".+do ()"	FS1208 ours [10..15] fcs []
+".- do ()"	FS1208 ours [11..16] fcs []
+".-do () + b"	FS1208 ours [10..19] fcs []
+".-do ()"	FS1208 ours [10..15] fcs []
+".~ let a = 1 in a"	loses Let `let x = .~ let a = 1 in a`
+".~let a = 1 in a + b"	loses Let `let x = .~let a = 1 in a + b`
+".~let a = 1 in a"	loses Let `let x = .~let a = 1 in a`
+"?! let a = 1 in a"	loses Let `let x = ?! let a = 1 in a`
+"?!let a = 1 in a + b"	loses Let `let x = ?!let a = 1 in a + b`
+"?!let a = 1 in a"	loses Let `let x = ?!let a = 1 in a`
+"?+ do ()"	fcs-rejects(FS0010) we-accept
+"?+do () + b"	fcs-rejects(FS0010) we-accept
+"?+do ()"	fcs-rejects(FS0010) we-accept
+"?- do ()"	fcs-rejects(FS0010) we-accept
+"?-do () + b"	fcs-rejects(FS0010) we-accept
+"?-do ()"	fcs-rejects(FS0010) we-accept
+"??+ do ()"	FS1208 ours [12..17] fcs []
+"??+do () + b"	FS1208 ours [11..20] fcs []
+"??+do ()"	FS1208 ours [11..16] fcs []
+"?~ let a = 1 in a"	loses Let `let x = ?~ let a = 1 in a`
+"?~let a = 1 in a + b"	loses Let `let x = ?~let a = 1 in a + b`
+"?~let a = 1 in a"	loses Let `let x = ?~let a = 1 in a`
+"@ do ()"	FS1208 ours [8..9] fcs []
+"@do () + b"	FS1208 ours [8..9] fcs []
+"@do ()"	FS1208 ours [8..9] fcs []
+"[!!let a = 1 in a .. 2]"	loses Let `let x = [!!let a = 1 in a .. 2]`
+"[!!let a = 1 in a]"	loses Let `let x = [!!let a = 1 in a]`
+"[!%let a = 1 in a .. 2]"	loses Let `let x = [!%let a = 1 in a .. 2]`
+"[!%let a = 1 in a]"	loses Let `let x = [!%let a = 1 in a]`
+"[!+let a = 1 in a .. 2]"	loses Let `let x = [!+let a = 1 in a .. 2]`
+"[!+let a = 1 in a]"	loses Let `let x = [!+let a = 1 in a]`
+"[!-let a = 1 in a .. 2]"	loses Let `let x = [!-let a = 1 in a .. 2]`
+"[!-let a = 1 in a]"	loses Let `let x = [!-let a = 1 in a]`
+"[!.let a = 1 in a .. 2]"	loses Let `let x = [!.let a = 1 in a .. 2]`
+"[!.let a = 1 in a]"	loses Let `let x = [!.let a = 1 in a]`
+"[!let a = 1 in a .. 2]"	loses Let `let x = [!let a = 1 in a .. 2]`
+"[!let a = 1 in a]"	loses Let `let x = [!let a = 1 in a]`
+"[!~let a = 1 in a .. 2]"	loses Let `let x = [!~let a = 1 in a .. 2]`
+"[!~let a = 1 in a]"	loses Let `let x = [!~let a = 1 in a]`
+"[$+do () .. 2]"	FS1208 ours [11..21] fcs []
+"[$+do ()]"	FS1208 ours [11..16] fcs []
+"[%%do () .. 2]"	fcs-rejects(FS0010,FS0598) we-accept
+"[%%do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[%do () .. 2]"	fcs-rejects(FS0010,FS0598) we-accept
+"[%do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[&&do () .. 2]"	fcs-rejects(FS0010,FS0598) we-accept
+"[&&do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[&do () .. 2]"	fcs-rejects(FS0010,FS0598) we-accept
+"[&do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[++do () .. 2]"	FS1208 ours [11..21] fcs []
+"[++do ()]"	FS1208 ours [11..16] fcs []
+"[+-do () .. 2]"	FS1208 ours [11..21] fcs []
+"[+-do ()]"	FS1208 ours [11..16] fcs []
+"[+..do () .. 2]"	FS1208 ours [12..22] fcs []
+"[+..do ()]"	FS1208 ours [12..17] fcs []
+"[+.do () .. 2]"	fcs-rejects(FS0010,FS0598) we-accept
+"[+.do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[+do () .. 2]"	fcs-rejects(FS0010,FS0598) we-accept
+"[+do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[-+do () .. 2]"	FS1208 ours [11..21] fcs []
+"[-+do ()]"	FS1208 ours [11..16] fcs []
+"[--do () .. 2]"	FS1208 ours [11..21] fcs []
+"[--do ()]"	FS1208 ours [11..16] fcs []
+"[-.do () .. 2]"	fcs-rejects(FS0010,FS0598) we-accept
+"[-.do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[-do () .. 2]"	fcs-rejects(FS0010,FS0598) we-accept
+"[-do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[.!let a = 1 in a .. 2]"	loses Let `let x = [.!let a = 1 in a .. 2]`
+"[.!let a = 1 in a]"	loses Let `let x = [.!let a = 1 in a]`
+"[.+do () .. 2]"	FS1208 ours [11..21] fcs []
+"[.+do ()]"	FS1208 ours [11..16] fcs []
+"[.-do () .. 2]"	FS1208 ours [11..21] fcs []
+"[.-do ()]"	FS1208 ours [11..16] fcs []
+"[.~let a = 1 in a .. 2]"	loses Let `let x = [.~let a = 1 in a .. 2]`
+"[.~let a = 1 in a]"	loses Let `let x = [.~let a = 1 in a]`
+"[1 .. !!let a = 1 in a]"	loses Let `let x = [1 .. !!let a = 1 in a]`
+"[1 .. !%let a = 1 in a]"	loses Let `let x = [1 .. !%let a = 1 in a]`
+"[1 .. !+let a = 1 in a]"	loses Let `let x = [1 .. !+let a = 1 in a]`
+"[1 .. !-let a = 1 in a]"	loses Let `let x = [1 .. !-let a = 1 in a]`
+"[1 .. !.let a = 1 in a]"	loses Let `let x = [1 .. !.let a = 1 in a]`
+"[1 .. !=!p]"	fcs-accepts we-reject
+"[1 .. !=%p]"	fcs-accepts we-reject
+"[1 .. !=&p]"	fcs-accepts we-reject
+"[1 .. !='c'B]"	fcs-accepts we-reject
+"[1 .. !='c']"	fcs-accepts we-reject
+"[1 .. !=()]"	fcs-accepts we-reject
+"[1 .. !=(p)]"	fcs-accepts we-reject
+"[1 .. !=++p]"	fcs-accepts we-reject
+"[1 .. !=-1]"	fcs-accepts we-reject
+"[1 .. !=-p]"	fcs-accepts we-reject
+"[1 .. !=0b1]"	fcs-accepts we-reject
+"[1 .. !=0o1]"	fcs-accepts we-reject
+"[1 .. !=0x1L]"	fcs-accepts we-reject
+"[1 .. !=0x1]"	fcs-accepts we-reject
+"[1 .. !=1 .. 2]"	fcs-accepts we-reject
+"[1 .. !=1..2]"	fcs-accepts we-reject
+"[1 .. !=1..p]"	fcs-accepts we-reject
+"[1 .. !=1.0F]"	fcs-accepts we-reject
+"[1 .. !=1.0M]"	fcs-accepts we-reject
+"[1 .. !=1.0]"	fcs-accepts we-reject
+"[1 .. !=1.0e3f]"	fcs-accepts we-reject
+"[1 .. !=1.0f]"	fcs-accepts we-reject
+"[1 .. !=1.0m]"	fcs-accepts we-reject
+"[1 .. !=1.]"	fcs-accepts we-reject
+"[1 .. !=1I]"	fcs-accepts we-reject
+"[1 .. !=1L]"	fcs-accepts we-reject
+"[1 .. !=1UL]"	fcs-accepts we-reject
+"[1 .. !=1]"	fcs-accepts we-reject
+"[1 .. !=1e3]"	fcs-accepts we-reject
+"[1 .. !=1l]"	fcs-accepts we-reject
+"[1 .. !=1n]"	fcs-accepts we-reject
+"[1 .. !=1s]"	fcs-accepts we-reject
+"[1 .. !=1u]"	fcs-accepts we-reject
+"[1 .. !=1ul]"	fcs-accepts we-reject
+"[1 .. !=1un]"	fcs-accepts we-reject
+"[1 .. !=1us]"	fcs-accepts we-reject
+"[1 .. !=1uy]"	fcs-accepts we-reject
+"[1 .. !=1y]"	fcs-accepts we-reject
+"[1 .. !==!p]"	fcs-accepts we-reject
+"[1 .. !==%p]"	fcs-accepts we-reject
+"[1 .. !==&p]"	fcs-accepts we-reject
+"[1 .. !=='c'B]"	fcs-accepts we-reject
+"[1 .. !=='c']"	fcs-accepts we-reject
+"[1 .. !==()]"	fcs-accepts we-reject
+"[1 .. !==(p)]"	fcs-accepts we-reject
+"[1 .. !==++p]"	fcs-accepts we-reject
+"[1 .. !==-1]"	fcs-accepts we-reject
+"[1 .. !==-p]"	fcs-accepts we-reject
+"[1 .. !==0b1]"	fcs-accepts we-reject
+"[1 .. !==0o1]"	fcs-accepts we-reject
+"[1 .. !==0x1L]"	fcs-accepts we-reject
+"[1 .. !==0x1]"	fcs-accepts we-reject
+"[1 .. !==1 .. 2]"	fcs-accepts we-reject
+"[1 .. !==1..2]"	fcs-accepts we-reject
+"[1 .. !==1..p]"	fcs-accepts we-reject
+"[1 .. !==1.0F]"	fcs-accepts we-reject
+"[1 .. !==1.0M]"	fcs-accepts we-reject
+"[1 .. !==1.0]"	fcs-accepts we-reject
+"[1 .. !==1.0e3f]"	fcs-accepts we-reject
+"[1 .. !==1.0f]"	fcs-accepts we-reject
+"[1 .. !==1.0m]"	fcs-accepts we-reject
+"[1 .. !==1.]"	fcs-accepts we-reject
+"[1 .. !==1I]"	fcs-accepts we-reject
+"[1 .. !==1L]"	fcs-accepts we-reject
+"[1 .. !==1UL]"	fcs-accepts we-reject
+"[1 .. !==1]"	fcs-accepts we-reject
+"[1 .. !==1e3]"	fcs-accepts we-reject
+"[1 .. !==1l]"	fcs-accepts we-reject
+"[1 .. !==1n]"	fcs-accepts we-reject
+"[1 .. !==1s]"	fcs-accepts we-reject
+"[1 .. !==1u]"	fcs-accepts we-reject
+"[1 .. !==1ul]"	fcs-accepts we-reject
+"[1 .. !==1un]"	fcs-accepts we-reject
+"[1 .. !==1us]"	fcs-accepts we-reject
+"[1 .. !==1uy]"	fcs-accepts we-reject
+"[1 .. !==1y]"	fcs-accepts we-reject
+"[1 .. !==?foo.bar]"	fcs-accepts we-reject
+"[1 .. !==?foo]"	fcs-accepts we-reject
+"[1 .. !==@\"s\"]"	fcs-accepts we-reject
+"[1 .. !==[p]]"	fcs-accepts we-reject
+"[1 .. !==[|p|]]"	fcs-accepts we-reject
+"[1 .. !==\"\"\"s\"\"\"]"	fcs-accepts we-reject
+"[1 .. !==\"s\"B]"	fcs-accepts we-reject
+"[1 .. !==\"s\"]"	fcs-accepts we-reject
+"[1 .. !==^p]"	fcs-accepts we-reject
+"[1 .. !==``p``]"	fcs-accepts we-reject
+"[1 .. !==assert p]"	fcs-accepts we-reject
+"[1 .. !==do ()]"	fcs-accepts we-reject
+"[1 .. !==downcast p]"	fcs-accepts we-reject
+"[1 .. !==f p]"	fcs-accepts we-reject
+"[1 .. !==f(p)]"	fcs-accepts we-reject
+"[1 .. !==f<int> p]"	fcs-accepts we-reject
+"[1 .. !==f<int>(p)]"	fcs-accepts we-reject
+"[1 .. !==f<int>]"	fcs-accepts we-reject
+"[1 .. !==for a in b do ()]"	fcs-accepts we-reject
+"[1 .. !==fun x -> x]"	fcs-accepts we-reject
+"[1 .. !==function _ -> p]"	fcs-accepts we-reject
+"[1 .. !==global.p]"	fcs-accepts we-reject
+"[1 .. !==if a then b else c]"	fcs-accepts we-reject
+"[1 .. !==if a then b]"	fcs-accepts we-reject
+"[1 .. !==lazy p]"	fcs-accepts we-reject
+"[1 .. !==let a = 1 in a]"	fcs-accepts we-reject
+"[1 .. !==match p with _ -> p]"	fcs-accepts we-reject
+"[1 .. !==new T()]"	fcs-accepts we-reject
+"[1 .. !==null]"	fcs-accepts we-reject
+"[1 .. !==p..2]"	fcs-accepts we-reject
+"[1 .. !==p..q]"	fcs-accepts we-reject
+"[1 .. !==p.[0..]]"	fcs-accepts we-reject
+"[1 .. !==p.[0]]"	fcs-accepts we-reject
+"[1 .. !==p.q()]"	fcs-accepts we-reject
+"[1 .. !==p.q]"	fcs-accepts we-reject
+"[1 .. !==p[0..1]]"	fcs-accepts we-reject
+"[1 .. !==p[0]]"	fcs-accepts we-reject
+"[1 .. !==p]"	fcs-accepts we-reject
+"[1 .. !==return p]"	fcs-accepts we-reject
+"[1 .. !==struct (p, q)]"	fcs-accepts we-reject
+"[1 .. !==true]"	fcs-accepts we-reject
+"[1 .. !==try p with _ -> p]"	fcs-accepts we-reject
+"[1 .. !==typeof<int>]"	fcs-accepts we-reject
+"[1 .. !==upcast p]"	fcs-accepts we-reject
+"[1 .. !==while a do ()]"	fcs-accepts we-reject
+"[1 .. !==yield p]"	fcs-accepts we-reject
+"[1 .. !=={| A = p |}]"	fcs-accepts we-reject
+"[1 .. !==~~~p]"	fcs-accepts we-reject
+"[1 .. !=?foo.bar]"	fcs-accepts we-reject
+"[1 .. !=?foo]"	fcs-accepts we-reject
+"[1 .. !=@\"s\"]"	fcs-accepts we-reject
+"[1 .. !=[p]]"	fcs-accepts we-reject
+"[1 .. !=[|p|]]"	fcs-accepts we-reject
+"[1 .. !=\"\"\"s\"\"\"]"	fcs-accepts we-reject
+"[1 .. !=\"s\"B]"	fcs-accepts we-reject
+"[1 .. !=\"s\"]"	fcs-accepts we-reject
+"[1 .. !=^p]"	fcs-accepts we-reject
+"[1 .. !=``p``]"	fcs-accepts we-reject
+"[1 .. !=assert p]"	fcs-accepts we-reject
+"[1 .. !=do ()]"	fcs-accepts we-reject
+"[1 .. !=downcast p]"	fcs-accepts we-reject
+"[1 .. !=f p]"	fcs-accepts we-reject
+"[1 .. !=f(p)]"	fcs-accepts we-reject
+"[1 .. !=f<int> p]"	fcs-accepts we-reject
+"[1 .. !=f<int>(p)]"	fcs-accepts we-reject
+"[1 .. !=f<int>]"	fcs-accepts we-reject
+"[1 .. !=for a in b do ()]"	fcs-accepts we-reject
+"[1 .. !=fun x -> x]"	fcs-accepts we-reject
+"[1 .. !=function _ -> p]"	fcs-accepts we-reject
+"[1 .. !=global.p]"	fcs-accepts we-reject
+"[1 .. !=if a then b else c]"	fcs-accepts we-reject
+"[1 .. !=if a then b]"	fcs-accepts we-reject
+"[1 .. !=lazy p]"	fcs-accepts we-reject
+"[1 .. !=let a = 1 in a]"	fcs-accepts we-reject
+"[1 .. !=match p with _ -> p]"	fcs-accepts we-reject
+"[1 .. !=new T()]"	fcs-accepts we-reject
+"[1 .. !=null]"	fcs-accepts we-reject
+"[1 .. !=p..2]"	fcs-accepts we-reject
+"[1 .. !=p..q]"	fcs-accepts we-reject
+"[1 .. !=p.[0..]]"	fcs-accepts we-reject
+"[1 .. !=p.[0]]"	fcs-accepts we-reject
+"[1 .. !=p.q()]"	fcs-accepts we-reject
+"[1 .. !=p.q]"	fcs-accepts we-reject
+"[1 .. !=p[0..1]]"	fcs-accepts we-reject
+"[1 .. !=p[0]]"	fcs-accepts we-reject
+"[1 .. !=p]"	fcs-accepts we-reject
+"[1 .. !=return p]"	fcs-accepts we-reject
+"[1 .. !=struct (p, q)]"	fcs-accepts we-reject
+"[1 .. !=true]"	fcs-accepts we-reject
+"[1 .. !=try p with _ -> p]"	fcs-accepts we-reject
+"[1 .. !=typeof<int>]"	fcs-accepts we-reject
+"[1 .. !=upcast p]"	fcs-accepts we-reject
+"[1 .. !=while a do ()]"	fcs-accepts we-reject
+"[1 .. !=yield p]"	fcs-accepts we-reject
+"[1 .. !={| A = p |}]"	fcs-accepts we-reject
+"[1 .. !=~~~p]"	fcs-accepts we-reject
+"[1 .. !let a = 1 in a]"	loses Let `let x = [1 .. !let a = 1 in a]`
+"[1 .. !~let a = 1 in a]"	loses Let `let x = [1 .. !~let a = 1 in a]`
+"[1 .. $+do ()]"	FS1208 ours [16..21] fcs []
+"[1 .. %!p]"	fcs-accepts we-reject
+"[1 .. %%!p]"	fcs-accepts we-reject
+"[1 .. %%%!p]"	fcs-accepts we-reject
+"[1 .. %%%%p]"	fcs-accepts we-reject
+"[1 .. %%%&p]"	fcs-accepts we-reject
+"[1 .. %%%'c'B]"	fcs-accepts we-reject
+"[1 .. %%%'c']"	fcs-accepts we-reject
+"[1 .. %%%()]"	fcs-accepts we-reject
+"[1 .. %%%(p)]"	fcs-accepts we-reject
+"[1 .. %%%++p]"	fcs-accepts we-reject
+"[1 .. %%%-1]"	fcs-accepts we-reject
+"[1 .. %%%-p]"	fcs-accepts we-reject
+"[1 .. %%%0b1]"	fcs-accepts we-reject
+"[1 .. %%%0o1]"	fcs-accepts we-reject
+"[1 .. %%%0x1L]"	fcs-accepts we-reject
+"[1 .. %%%0x1]"	fcs-accepts we-reject
+"[1 .. %%%1 .. 2]"	fcs-accepts we-reject
+"[1 .. %%%1..2]"	fcs-accepts we-reject
+"[1 .. %%%1..p]"	fcs-accepts we-reject
+"[1 .. %%%1.0F]"	fcs-accepts we-reject
+"[1 .. %%%1.0M]"	fcs-accepts we-reject
+"[1 .. %%%1.0]"	fcs-accepts we-reject
+"[1 .. %%%1.0e3f]"	fcs-accepts we-reject
+"[1 .. %%%1.0f]"	fcs-accepts we-reject
+"[1 .. %%%1.0m]"	fcs-accepts we-reject
+"[1 .. %%%1.]"	fcs-accepts we-reject
+"[1 .. %%%1I]"	fcs-accepts we-reject
+"[1 .. %%%1L]"	fcs-accepts we-reject
+"[1 .. %%%1UL]"	fcs-accepts we-reject
+"[1 .. %%%1]"	fcs-accepts we-reject
+"[1 .. %%%1e3]"	fcs-accepts we-reject
+"[1 .. %%%1l]"	fcs-accepts we-reject
+"[1 .. %%%1n]"	fcs-accepts we-reject
+"[1 .. %%%1s]"	fcs-accepts we-reject
+"[1 .. %%%1u]"	fcs-accepts we-reject
+"[1 .. %%%1ul]"	fcs-accepts we-reject
+"[1 .. %%%1un]"	fcs-accepts we-reject
+"[1 .. %%%1us]"	fcs-accepts we-reject
+"[1 .. %%%1uy]"	fcs-accepts we-reject
+"[1 .. %%%1y]"	fcs-accepts we-reject
+"[1 .. %%%?foo.bar]"	fcs-accepts we-reject
+"[1 .. %%%?foo]"	fcs-accepts we-reject
+"[1 .. %%%@\"s\"]"	fcs-accepts we-reject
+"[1 .. %%%[p]]"	fcs-accepts we-reject
+"[1 .. %%%[|p|]]"	fcs-accepts we-reject
+"[1 .. %%%\"\"\"s\"\"\"]"	fcs-accepts we-reject
+"[1 .. %%%\"s\"B]"	fcs-accepts we-reject
+"[1 .. %%%\"s\"]"	fcs-accepts we-reject
+"[1 .. %%%^p]"	fcs-accepts we-reject
+"[1 .. %%%``p``]"	fcs-accepts we-reject
+"[1 .. %%%assert p]"	fcs-accepts we-reject
+"[1 .. %%%do ()]"	fcs-accepts we-reject
+"[1 .. %%%downcast p]"	fcs-accepts we-reject
+"[1 .. %%%f p]"	fcs-accepts we-reject
+"[1 .. %%%f(p)]"	fcs-accepts we-reject
+"[1 .. %%%f<int> p]"	fcs-accepts we-reject
+"[1 .. %%%f<int>(p)]"	fcs-accepts we-reject
+"[1 .. %%%f<int>]"	fcs-accepts we-reject
+"[1 .. %%%for a in b do ()]"	fcs-accepts we-reject
+"[1 .. %%%fun x -> x]"	fcs-accepts we-reject
+"[1 .. %%%function _ -> p]"	fcs-accepts we-reject
+"[1 .. %%%global.p]"	fcs-accepts we-reject
+"[1 .. %%%if a then b else c]"	fcs-accepts we-reject
+"[1 .. %%%if a then b]"	fcs-accepts we-reject
+"[1 .. %%%lazy p]"	fcs-accepts we-reject
+"[1 .. %%%let a = 1 in a]"	fcs-accepts we-reject
+"[1 .. %%%match p with _ -> p]"	fcs-accepts we-reject
+"[1 .. %%%new T()]"	fcs-accepts we-reject
+"[1 .. %%%null]"	fcs-accepts we-reject
+"[1 .. %%%p..2]"	fcs-accepts we-reject
+"[1 .. %%%p..q]"	fcs-accepts we-reject
+"[1 .. %%%p.[0..]]"	fcs-accepts we-reject
+"[1 .. %%%p.[0]]"	fcs-accepts we-reject
+"[1 .. %%%p.q()]"	fcs-accepts we-reject
+"[1 .. %%%p.q]"	fcs-accepts we-reject
+"[1 .. %%%p[0..1]]"	fcs-accepts we-reject
+"[1 .. %%%p[0]]"	fcs-accepts we-reject
+"[1 .. %%%p]"	fcs-accepts we-reject
+"[1 .. %%%return p]"	fcs-accepts we-reject
+"[1 .. %%%struct (p, q)]"	fcs-accepts we-reject
+"[1 .. %%%true]"	fcs-accepts we-reject
+"[1 .. %%%try p with _ -> p]"	fcs-accepts we-reject
+"[1 .. %%%typeof<int>]"	fcs-accepts we-reject
+"[1 .. %%%upcast p]"	fcs-accepts we-reject
+"[1 .. %%%while a do ()]"	fcs-accepts we-reject
+"[1 .. %%%yield p]"	fcs-accepts we-reject
+"[1 .. %%%{| A = p |}]"	fcs-accepts we-reject
+"[1 .. %%%~~~p]"	fcs-accepts we-reject
+"[1 .. %%&p]"	fcs-accepts we-reject
+"[1 .. %%++p]"	fcs-accepts we-reject
+"[1 .. %%-1]"	fcs-accepts we-reject
+"[1 .. %%-p]"	fcs-accepts we-reject
+"[1 .. %%?foo.bar]"	fcs-accepts we-reject
+"[1 .. %%?foo]"	fcs-accepts we-reject
+"[1 .. %%@\"s\"]"	fcs-accepts we-reject
+"[1 .. %%^p]"	fcs-accepts we-reject
+"[1 .. %%do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[1 .. %%~~~p]"	fcs-accepts we-reject
+"[1 .. %&p]"	fcs-accepts we-reject
+"[1 .. %++p]"	fcs-accepts we-reject
+"[1 .. %-1]"	fcs-accepts we-reject
+"[1 .. %-p]"	fcs-accepts we-reject
+"[1 .. %?foo.bar]"	fcs-accepts we-reject
+"[1 .. %?foo]"	fcs-accepts we-reject
+"[1 .. %@\"s\"]"	fcs-accepts we-reject
+"[1 .. %^p]"	fcs-accepts we-reject
+"[1 .. %do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[1 .. %~~~p]"	fcs-accepts we-reject
+"[1 .. &!p]"	fcs-accepts we-reject
+"[1 .. &%p]"	fcs-accepts we-reject
+"[1 .. &&!p]"	fcs-accepts we-reject
+"[1 .. &&%p]"	fcs-accepts we-reject
+"[1 .. &&&!p]"	fcs-accepts we-reject
+"[1 .. &&&%p]"	fcs-accepts we-reject
+"[1 .. &&&&p]"	fcs-accepts we-reject
+"[1 .. &&&'c'B]"	fcs-accepts we-reject
+"[1 .. &&&'c']"	fcs-accepts we-reject
+"[1 .. &&&()]"	fcs-accepts we-reject
+"[1 .. &&&(p)]"	fcs-accepts we-reject
+"[1 .. &&&++p]"	fcs-accepts we-reject
+"[1 .. &&&-1]"	fcs-accepts we-reject
+"[1 .. &&&-p]"	fcs-accepts we-reject
+"[1 .. &&&0b1]"	fcs-accepts we-reject
+"[1 .. &&&0o1]"	fcs-accepts we-reject
+"[1 .. &&&0x1L]"	fcs-accepts we-reject
+"[1 .. &&&0x1]"	fcs-accepts we-reject
+"[1 .. &&&1 .. 2]"	fcs-accepts we-reject
+"[1 .. &&&1..2]"	fcs-accepts we-reject
+"[1 .. &&&1..p]"	fcs-accepts we-reject
+"[1 .. &&&1.0F]"	fcs-accepts we-reject
+"[1 .. &&&1.0M]"	fcs-accepts we-reject
+"[1 .. &&&1.0]"	fcs-accepts we-reject
+"[1 .. &&&1.0e3f]"	fcs-accepts we-reject
+"[1 .. &&&1.0f]"	fcs-accepts we-reject
+"[1 .. &&&1.0m]"	fcs-accepts we-reject
+"[1 .. &&&1.]"	fcs-accepts we-reject
+"[1 .. &&&1I]"	fcs-accepts we-reject
+"[1 .. &&&1L]"	fcs-accepts we-reject
+"[1 .. &&&1UL]"	fcs-accepts we-reject
+"[1 .. &&&1]"	fcs-accepts we-reject
+"[1 .. &&&1e3]"	fcs-accepts we-reject
+"[1 .. &&&1l]"	fcs-accepts we-reject
+"[1 .. &&&1n]"	fcs-accepts we-reject
+"[1 .. &&&1s]"	fcs-accepts we-reject
+"[1 .. &&&1u]"	fcs-accepts we-reject
+"[1 .. &&&1ul]"	fcs-accepts we-reject
+"[1 .. &&&1un]"	fcs-accepts we-reject
+"[1 .. &&&1us]"	fcs-accepts we-reject
+"[1 .. &&&1uy]"	fcs-accepts we-reject
+"[1 .. &&&1y]"	fcs-accepts we-reject
+"[1 .. &&&?foo.bar]"	fcs-accepts we-reject
+"[1 .. &&&?foo]"	fcs-accepts we-reject
+"[1 .. &&&@\"s\"]"	fcs-accepts we-reject
+"[1 .. &&&[p]]"	fcs-accepts we-reject
+"[1 .. &&&[|p|]]"	fcs-accepts we-reject
+"[1 .. &&&\"\"\"s\"\"\"]"	fcs-accepts we-reject
+"[1 .. &&&\"s\"B]"	fcs-accepts we-reject
+"[1 .. &&&\"s\"]"	fcs-accepts we-reject
+"[1 .. &&&^p]"	fcs-accepts we-reject
+"[1 .. &&&``p``]"	fcs-accepts we-reject
+"[1 .. &&&assert p]"	fcs-accepts we-reject
+"[1 .. &&&do ()]"	fcs-accepts we-reject
+"[1 .. &&&downcast p]"	fcs-accepts we-reject
+"[1 .. &&&f p]"	fcs-accepts we-reject
+"[1 .. &&&f(p)]"	fcs-accepts we-reject
+"[1 .. &&&f<int> p]"	fcs-accepts we-reject
+"[1 .. &&&f<int>(p)]"	fcs-accepts we-reject
+"[1 .. &&&f<int>]"	fcs-accepts we-reject
+"[1 .. &&&for a in b do ()]"	fcs-accepts we-reject
+"[1 .. &&&fun x -> x]"	fcs-accepts we-reject
+"[1 .. &&&function _ -> p]"	fcs-accepts we-reject
+"[1 .. &&&global.p]"	fcs-accepts we-reject
+"[1 .. &&&if a then b else c]"	fcs-accepts we-reject
+"[1 .. &&&if a then b]"	fcs-accepts we-reject
+"[1 .. &&&lazy p]"	fcs-accepts we-reject
+"[1 .. &&&let a = 1 in a]"	fcs-accepts we-reject
+"[1 .. &&&match p with _ -> p]"	fcs-accepts we-reject
+"[1 .. &&&new T()]"	fcs-accepts we-reject
+"[1 .. &&&null]"	fcs-accepts we-reject
+"[1 .. &&&p..2]"	fcs-accepts we-reject
+"[1 .. &&&p..q]"	fcs-accepts we-reject
+"[1 .. &&&p.[0..]]"	fcs-accepts we-reject
+"[1 .. &&&p.[0]]"	fcs-accepts we-reject
+"[1 .. &&&p.q()]"	fcs-accepts we-reject
+"[1 .. &&&p.q]"	fcs-accepts we-reject
+"[1 .. &&&p[0..1]]"	fcs-accepts we-reject
+"[1 .. &&&p[0]]"	fcs-accepts we-reject
+"[1 .. &&&p]"	fcs-accepts we-reject
+"[1 .. &&&return p]"	fcs-accepts we-reject
+"[1 .. &&&struct (p, q)]"	fcs-accepts we-reject
+"[1 .. &&&true]"	fcs-accepts we-reject
+"[1 .. &&&try p with _ -> p]"	fcs-accepts we-reject
+"[1 .. &&&typeof<int>]"	fcs-accepts we-reject
+"[1 .. &&&upcast p]"	fcs-accepts we-reject
+"[1 .. &&&while a do ()]"	fcs-accepts we-reject
+"[1 .. &&&yield p]"	fcs-accepts we-reject
+"[1 .. &&&{| A = p |}]"	fcs-accepts we-reject
+"[1 .. &&&~~~p]"	fcs-accepts we-reject
+"[1 .. &&++p]"	fcs-accepts we-reject
+"[1 .. &&-1]"	fcs-accepts we-reject
+"[1 .. &&-p]"	fcs-accepts we-reject
+"[1 .. &&?foo.bar]"	fcs-accepts we-reject
+"[1 .. &&?foo]"	fcs-accepts we-reject
+"[1 .. &&@\"s\"]"	fcs-accepts we-reject
+"[1 .. &&^p]"	fcs-accepts we-reject
+"[1 .. &&do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[1 .. &&~~~p]"	fcs-accepts we-reject
+"[1 .. &++p]"	fcs-accepts we-reject
+"[1 .. &-1]"	fcs-accepts we-reject
+"[1 .. &-p]"	fcs-accepts we-reject
+"[1 .. &?foo.bar]"	fcs-accepts we-reject
+"[1 .. &?foo]"	fcs-accepts we-reject
+"[1 .. &@\"s\"]"	fcs-accepts we-reject
+"[1 .. &^p]"	fcs-accepts we-reject
+"[1 .. &do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[1 .. &~~~p]"	fcs-accepts we-reject
+"[1 .. ++do ()]"	FS1208 ours [16..21] fcs []
+"[1 .. +-do ()]"	FS1208 ours [16..21] fcs []
+"[1 .. +..do ()]"	FS1208 ours [17..22] fcs []
+"[1 .. +.do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[1 .. +do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[1 .. -+do ()]"	FS1208 ours [16..21] fcs []
+"[1 .. --do ()]"	FS1208 ours [16..21] fcs []
+"[1 .. -.do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[1 .. -do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[1 .. .!let a = 1 in a]"	loses Let `let x = [1 .. .!let a = 1 in a]`
+"[1 .. .+do ()]"	FS1208 ours [16..21] fcs []
+"[1 .. .-do ()]"	FS1208 ours [16..21] fcs []
+"[1 .. .~let a = 1 in a]"	loses Let `let x = [1 .. .~let a = 1 in a]`
+"[1 .. ?!let a = 1 in a]"	loses Let `let x = [1 .. ?!let a = 1 in a]`
+"[1 .. ?+do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[1 .. ?-do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[1 .. ??+do ()]"	FS1208 ours [17..22] fcs []
+"[1 .. ?~let a = 1 in a]"	loses Let `let x = [1 .. ?~let a = 1 in a]`
+"[1 .. @do ()]"	FS1208 ours [14..15] fcs []
+"[1 .. ^^do ()]"	FS1208 ours [14..16] fcs []
+"[1 .. ^do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[1 .. ~!let a = 1 in a]"	loses Let `let x = [1 .. ~!let a = 1 in a]`
+"[1 .. ~%%let a = 1 in a]"	loses Let `let x = [1 .. ~%%let a = 1 in a]`
+"[1 .. ~%let a = 1 in a]"	loses Let `let x = [1 .. ~%let a = 1 in a]`
+"[1 .. ~&&let a = 1 in a]"	loses Let `let x = [1 .. ~&&let a = 1 in a]`
+"[1 .. ~&let a = 1 in a]"	loses Let `let x = [1 .. ~&let a = 1 in a]`
+"[1 .. ~*let a = 1 in a]"	loses Let `let x = [1 .. ~*let a = 1 in a]`
+"[1 .. ~+.let a = 1 in a]"	loses Let `let x = [1 .. ~+.let a = 1 in a]`
+"[1 .. ~+let a = 1 in a]"	loses Let `let x = [1 .. ~+let a = 1 in a]`
+"[1 .. ~-.let a = 1 in a]"	loses Let `let x = [1 .. ~-.let a = 1 in a]`
+"[1 .. ~-let a = 1 in a]"	loses Let `let x = [1 .. ~-let a = 1 in a]`
+"[1 .. ~?+let a = 1 in a]"	loses Let `let x = [1 .. ~?+let a = 1 in a]`
+"[1 .. ~?-let a = 1 in a]"	loses Let `let x = [1 .. ~?-let a = 1 in a]`
+"[1 .. ~let a = 1 in a]"	loses Let `let x = [1 .. ~let a = 1 in a]`
+"[1 .. ~~-let a = 1 in a]"	loses Let `let x = [1 .. ~~-let a = 1 in a]`
+"[1 .. ~~let a = 1 in a]"	loses Let `let x = [1 .. ~~let a = 1 in a]`
+"[1 .. ~~~let a = 1 in a]"	loses Let `let x = [1 .. ~~~let a = 1 in a]`
+"[1 .. ~~~~let a = 1 in a]"	loses Let `let x = [1 .. ~~~~let a = 1 in a]`
+"[?!let a = 1 in a .. 2]"	loses Let `let x = [?!let a = 1 in a .. 2]`
+"[?!let a = 1 in a]"	loses Let `let x = [?!let a = 1 in a]`
+"[?+do () .. 2]"	fcs-rejects(FS0010,FS0598) we-accept
+"[?+do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[?-do () .. 2]"	fcs-rejects(FS0010,FS0598) we-accept
+"[?-do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[??+do () .. 2]"	FS1208 ours [12..22] fcs []
+"[??+do ()]"	FS1208 ours [12..17] fcs []
+"[?~let a = 1 in a .. 2]"	loses Let `let x = [?~let a = 1 in a .. 2]`
+"[?~let a = 1 in a]"	loses Let `let x = [?~let a = 1 in a]`
+"[@do () .. 2]"	FS1208 ours [9..10] fcs []
+"[@do ()]"	FS1208 ours [9..10] fcs []
+"[^^do () .. 2]"	FS1208 ours [9..11] fcs []
+"[^^do ()]"	FS1208 ours [9..11] fcs []
+"[^do () .. 2]"	fcs-rejects(FS0010,FS0598) we-accept
+"[^do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"[|!!let a = 1 in a|]"	loses Let `let x = [|!!let a = 1 in a|]`
+"[|!%let a = 1 in a|]"	loses Let `let x = [|!%let a = 1 in a|]`
+"[|!+let a = 1 in a|]"	loses Let `let x = [|!+let a = 1 in a|]`
+"[|!-let a = 1 in a|]"	loses Let `let x = [|!-let a = 1 in a|]`
+"[|!.let a = 1 in a|]"	loses Let `let x = [|!.let a = 1 in a|]`
+"[|!let a = 1 in a|]"	loses Let `let x = [|!let a = 1 in a|]`
+"[|!~let a = 1 in a|]"	loses Let `let x = [|!~let a = 1 in a|]`
+"[|$+do ()|]"	FS1208 ours [12..17] fcs []
+"[|%%do ()|]"	fcs-rejects(FS0010,FS0603) we-accept
+"[|%do ()|]"	fcs-rejects(FS0010,FS0603) we-accept
+"[|&&do ()|]"	fcs-rejects(FS0010,FS0603) we-accept
+"[|&do ()|]"	fcs-rejects(FS0010,FS0603) we-accept
+"[|++do ()|]"	FS1208 ours [12..17] fcs []
+"[|+-do ()|]"	FS1208 ours [12..17] fcs []
+"[|+..do ()|]"	FS1208 ours [13..18] fcs []
+"[|+.do ()|]"	fcs-rejects(FS0010,FS0603) we-accept
+"[|+do ()|]"	fcs-rejects(FS0010,FS0603) we-accept
+"[|-+do ()|]"	FS1208 ours [12..17] fcs []
+"[|--do ()|]"	FS1208 ours [12..17] fcs []
+"[|-.do ()|]"	fcs-rejects(FS0010,FS0603) we-accept
+"[|-do ()|]"	fcs-rejects(FS0010,FS0603) we-accept
+"[|.!let a = 1 in a|]"	loses Let `let x = [|.!let a = 1 in a|]`
+"[|.+do ()|]"	FS1208 ours [12..17] fcs []
+"[|.-do ()|]"	FS1208 ours [12..17] fcs []
+"[|.~let a = 1 in a|]"	loses Let `let x = [|.~let a = 1 in a|]`
+"[|?!let a = 1 in a|]"	loses Let `let x = [|?!let a = 1 in a|]`
+"[|?+do ()|]"	fcs-rejects(FS0010,FS0603) we-accept
+"[|?-do ()|]"	fcs-rejects(FS0010,FS0603) we-accept
+"[|??+do ()|]"	FS1208 ours [13..18] fcs []
+"[|?~let a = 1 in a|]"	loses Let `let x = [|?~let a = 1 in a|]`
+"[|@do ()|]"	FS1208 ours [10..11] fcs []
+"[|^^do ()|]"	FS1208 ours [10..12] fcs []
+"[|^do ()|]"	fcs-rejects(FS0010,FS0603) we-accept
+"[|~!let a = 1 in a|]"	loses Let `let x = [|~!let a = 1 in a|]`
+"[|~%%let a = 1 in a|]"	loses Let `let x = [|~%%let a = 1 in a|]`
+"[|~%let a = 1 in a|]"	loses Let `let x = [|~%let a = 1 in a|]`
+"[|~&&let a = 1 in a|]"	loses Let `let x = [|~&&let a = 1 in a|]`
+"[|~&let a = 1 in a|]"	loses Let `let x = [|~&let a = 1 in a|]`
+"[|~*let a = 1 in a|]"	loses Let `let x = [|~*let a = 1 in a|]`
+"[|~+.let a = 1 in a|]"	loses Let `let x = [|~+.let a = 1 in a|]`
+"[|~+let a = 1 in a|]"	loses Let `let x = [|~+let a = 1 in a|]`
+"[|~-.let a = 1 in a|]"	loses Let `let x = [|~-.let a = 1 in a|]`
+"[|~-let a = 1 in a|]"	loses Let `let x = [|~-let a = 1 in a|]`
+"[|~?+let a = 1 in a|]"	loses Let `let x = [|~?+let a = 1 in a|]`
+"[|~?-let a = 1 in a|]"	loses Let `let x = [|~?-let a = 1 in a|]`
+"[|~let a = 1 in a|]"	loses Let `let x = [|~let a = 1 in a|]`
+"[|~~-let a = 1 in a|]"	loses Let `let x = [|~~-let a = 1 in a|]`
+"[|~~let a = 1 in a|]"	loses Let `let x = [|~~let a = 1 in a|]`
+"[|~~~let a = 1 in a|]"	loses Let `let x = [|~~~let a = 1 in a|]`
+"[|~~~~let a = 1 in a|]"	loses Let `let x = [|~~~~let a = 1 in a|]`
+"[~!let a = 1 in a .. 2]"	loses Let `let x = [~!let a = 1 in a .. 2]`
+"[~!let a = 1 in a]"	loses Let `let x = [~!let a = 1 in a]`
+"[~%%let a = 1 in a .. 2]"	loses Let `let x = [~%%let a = 1 in a .. 2]`
+"[~%%let a = 1 in a]"	loses Let `let x = [~%%let a = 1 in a]`
+"[~%let a = 1 in a .. 2]"	loses Let `let x = [~%let a = 1 in a .. 2]`
+"[~%let a = 1 in a]"	loses Let `let x = [~%let a = 1 in a]`
+"[~&&let a = 1 in a .. 2]"	loses Let `let x = [~&&let a = 1 in a .. 2]`
+"[~&&let a = 1 in a]"	loses Let `let x = [~&&let a = 1 in a]`
+"[~&let a = 1 in a .. 2]"	loses Let `let x = [~&let a = 1 in a .. 2]`
+"[~&let a = 1 in a]"	loses Let `let x = [~&let a = 1 in a]`
+"[~*let a = 1 in a .. 2]"	loses Let `let x = [~*let a = 1 in a .. 2]`
+"[~*let a = 1 in a]"	loses Let `let x = [~*let a = 1 in a]`
+"[~+.let a = 1 in a .. 2]"	loses Let `let x = [~+.let a = 1 in a .. 2]`
+"[~+.let a = 1 in a]"	loses Let `let x = [~+.let a = 1 in a]`
+"[~+let a = 1 in a .. 2]"	loses Let `let x = [~+let a = 1 in a .. 2]`
+"[~+let a = 1 in a]"	loses Let `let x = [~+let a = 1 in a]`
+"[~-.let a = 1 in a .. 2]"	loses Let `let x = [~-.let a = 1 in a .. 2]`
+"[~-.let a = 1 in a]"	loses Let `let x = [~-.let a = 1 in a]`
+"[~-let a = 1 in a .. 2]"	loses Let `let x = [~-let a = 1 in a .. 2]`
+"[~-let a = 1 in a]"	loses Let `let x = [~-let a = 1 in a]`
+"[~?+let a = 1 in a .. 2]"	loses Let `let x = [~?+let a = 1 in a .. 2]`
+"[~?+let a = 1 in a]"	loses Let `let x = [~?+let a = 1 in a]`
+"[~?-let a = 1 in a .. 2]"	loses Let `let x = [~?-let a = 1 in a .. 2]`
+"[~?-let a = 1 in a]"	loses Let `let x = [~?-let a = 1 in a]`
+"[~let a = 1 in a .. 2]"	loses Let `let x = [~let a = 1 in a .. 2]`
+"[~let a = 1 in a]"	loses Let `let x = [~let a = 1 in a]`
+"[~~-let a = 1 in a .. 2]"	loses Let `let x = [~~-let a = 1 in a .. 2]`
+"[~~-let a = 1 in a]"	loses Let `let x = [~~-let a = 1 in a]`
+"[~~let a = 1 in a .. 2]"	loses Let `let x = [~~let a = 1 in a .. 2]`
+"[~~let a = 1 in a]"	loses Let `let x = [~~let a = 1 in a]`
+"[~~~let a = 1 in a .. 2]"	loses Let `let x = [~~~let a = 1 in a .. 2]`
+"[~~~let a = 1 in a]"	loses Let `let x = [~~~let a = 1 in a]`
+"[~~~~let a = 1 in a .. 2]"	loses Let `let x = [~~~~let a = 1 in a .. 2]`
+"[~~~~let a = 1 in a]"	loses Let `let x = [~~~~let a = 1 in a]`
+"^ do ()"	fcs-rejects(FS0010) we-accept
+"^^ do ()"	FS1208 ours [8..10] fcs []
+"^^do () + b"	FS1208 ours [8..10] fcs []
+"^^do ()"	FS1208 ours [8..10] fcs []
+"^do () + b"	fcs-rejects(FS0010) we-accept
+"^do ()"	fcs-rejects(FS0010) we-accept
+"a + ! let a = 1 in a"	loses Let `let x = a + ! let a = 1 in a`
+"a + !! let a = 1 in a"	loses Let `let x = a + !! let a = 1 in a`
+"a + !!let a = 1 in a"	loses Let `let x = a + !!let a = 1 in a`
+"a + !% let a = 1 in a"	loses Let `let x = a + !% let a = 1 in a`
+"a + !%let a = 1 in a"	loses Let `let x = a + !%let a = 1 in a`
+"a + !+ let a = 1 in a"	loses Let `let x = a + !+ let a = 1 in a`
+"a + !+let a = 1 in a"	loses Let `let x = a + !+let a = 1 in a`
+"a + !- let a = 1 in a"	loses Let `let x = a + !- let a = 1 in a`
+"a + !-let a = 1 in a"	loses Let `let x = a + !-let a = 1 in a`
+"a + !. let a = 1 in a"	loses Let `let x = a + !. let a = 1 in a`
+"a + !.let a = 1 in a"	loses Let `let x = a + !.let a = 1 in a`
+"a + !let a = 1 in a"	loses Let `let x = a + !let a = 1 in a`
+"a + !~ let a = 1 in a"	loses Let `let x = a + !~ let a = 1 in a`
+"a + !~let a = 1 in a"	loses Let `let x = a + !~let a = 1 in a`
+"a + $+ do ()"	FS1208 ours [15..20] fcs []
+"a + $+do ()"	FS1208 ours [14..19] fcs []
+"a + % do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + %% do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + %%do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + %do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + & do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + && do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + &&do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + &do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + + do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + ++ do ()"	FS1208 ours [15..20] fcs []
+"a + ++do ()"	FS1208 ours [14..19] fcs []
+"a + +- do ()"	FS1208 ours [15..20] fcs []
+"a + +-do ()"	FS1208 ours [14..19] fcs []
+"a + +. do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + +.. do ()"	FS1208 ours [16..21] fcs []
+"a + +..do ()"	FS1208 ours [15..20] fcs []
+"a + +.do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + +do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + - do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + -+ do ()"	FS1208 ours [15..20] fcs []
+"a + -+do ()"	FS1208 ours [14..19] fcs []
+"a + -- do ()"	FS1208 ours [15..20] fcs []
+"a + --do ()"	FS1208 ours [14..19] fcs []
+"a + -. do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + -.do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + -do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + .! let a = 1 in a"	loses Let `let x = a + .! let a = 1 in a`
+"a + .!let a = 1 in a"	loses Let `let x = a + .!let a = 1 in a`
+"a + .+ do ()"	FS1208 ours [15..20] fcs []
+"a + .+do ()"	FS1208 ours [14..19] fcs []
+"a + .- do ()"	FS1208 ours [15..20] fcs []
+"a + .-do ()"	FS1208 ours [14..19] fcs []
+"a + .~ let a = 1 in a"	loses Let `let x = a + .~ let a = 1 in a`
+"a + .~let a = 1 in a"	loses Let `let x = a + .~let a = 1 in a`
+"a + ?! let a = 1 in a"	loses Let `let x = a + ?! let a = 1 in a`
+"a + ?!let a = 1 in a"	loses Let `let x = a + ?!let a = 1 in a`
+"a + ?+ do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + ?+do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + ?- do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + ?-do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + ??+ do ()"	FS1208 ours [16..21] fcs []
+"a + ??+do ()"	FS1208 ours [15..20] fcs []
+"a + ?~ let a = 1 in a"	loses Let `let x = a + ?~ let a = 1 in a`
+"a + ?~let a = 1 in a"	loses Let `let x = a + ?~let a = 1 in a`
+"a + @ do ()"	FS1208 ours [12..13] fcs []
+"a + @do ()"	FS1208 ours [12..13] fcs []
+"a + ^ do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + ^^ do ()"	FS1208 ours [12..14] fcs []
+"a + ^^do ()"	FS1208 ours [12..14] fcs []
+"a + ^do ()"	fcs-rejects(FS0010,FS3156) we-accept
+"a + ~ let a = 1 in a"	loses Let `let x = a + ~ let a = 1 in a`
+"a + ~! let a = 1 in a"	loses Let `let x = a + ~! let a = 1 in a`
+"a + ~!let a = 1 in a"	loses Let `let x = a + ~!let a = 1 in a`
+"a + ~% let a = 1 in a"	loses Let `let x = a + ~% let a = 1 in a`
+"a + ~%% let a = 1 in a"	loses Let `let x = a + ~%% let a = 1 in a`
+"a + ~%%let a = 1 in a"	loses Let `let x = a + ~%%let a = 1 in a`
+"a + ~%let a = 1 in a"	loses Let `let x = a + ~%let a = 1 in a`
+"a + ~& let a = 1 in a"	loses Let `let x = a + ~& let a = 1 in a`
+"a + ~&& let a = 1 in a"	loses Let `let x = a + ~&& let a = 1 in a`
+"a + ~&&let a = 1 in a"	loses Let `let x = a + ~&&let a = 1 in a`
+"a + ~&let a = 1 in a"	loses Let `let x = a + ~&let a = 1 in a`
+"a + ~* let a = 1 in a"	loses Let `let x = a + ~* let a = 1 in a`
+"a + ~*let a = 1 in a"	loses Let `let x = a + ~*let a = 1 in a`
+"a + ~+ let a = 1 in a"	loses Let `let x = a + ~+ let a = 1 in a`
+"a + ~+. let a = 1 in a"	loses Let `let x = a + ~+. let a = 1 in a`
+"a + ~+.let a = 1 in a"	loses Let `let x = a + ~+.let a = 1 in a`
+"a + ~+let a = 1 in a"	loses Let `let x = a + ~+let a = 1 in a`
+"a + ~- let a = 1 in a"	loses Let `let x = a + ~- let a = 1 in a`
+"a + ~-. let a = 1 in a"	loses Let `let x = a + ~-. let a = 1 in a`
+"a + ~-.let a = 1 in a"	loses Let `let x = a + ~-.let a = 1 in a`
+"a + ~-let a = 1 in a"	loses Let `let x = a + ~-let a = 1 in a`
+"a + ~?+ let a = 1 in a"	loses Let `let x = a + ~?+ let a = 1 in a`
+"a + ~?+let a = 1 in a"	loses Let `let x = a + ~?+let a = 1 in a`
+"a + ~?- let a = 1 in a"	loses Let `let x = a + ~?- let a = 1 in a`
+"a + ~?-let a = 1 in a"	loses Let `let x = a + ~?-let a = 1 in a`
+"a + ~let a = 1 in a"	loses Let `let x = a + ~let a = 1 in a`
+"a + ~~ let a = 1 in a"	loses Let `let x = a + ~~ let a = 1 in a`
+"a + ~~- let a = 1 in a"	loses Let `let x = a + ~~- let a = 1 in a`
+"a + ~~-let a = 1 in a"	loses Let `let x = a + ~~-let a = 1 in a`
+"a + ~~let a = 1 in a"	loses Let `let x = a + ~~let a = 1 in a`
+"a + ~~~ let a = 1 in a"	loses Let `let x = a + ~~~ let a = 1 in a`
+"a + ~~~let a = 1 in a"	loses Let `let x = a + ~~~let a = 1 in a`
+"a + ~~~~ let a = 1 in a"	loses Let `let x = a + ~~~~ let a = 1 in a`
+"a + ~~~~let a = 1 in a"	loses Let `let x = a + ~~~~let a = 1 in a`
+"a.[!!let a = 1 in a]"	loses Let `let x = a.[!!let a = 1 in a]`
+"a.[!%let a = 1 in a]"	loses Let `let x = a.[!%let a = 1 in a]`
+"a.[!+let a = 1 in a]"	loses Let `let x = a.[!+let a = 1 in a]`
+"a.[!-let a = 1 in a]"	loses Let `let x = a.[!-let a = 1 in a]`
+"a.[!.let a = 1 in a]"	loses Let `let x = a.[!.let a = 1 in a]`
+"a.[!let a = 1 in a]"	loses Let `let x = a.[!let a = 1 in a]`
+"a.[!~let a = 1 in a]"	loses Let `let x = a.[!~let a = 1 in a]`
+"a.[$+do ()]"	FS1208 ours [13..18] fcs []
+"a.[%%do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"a.[%do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"a.[&&do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"a.[&do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"a.[++do ()]"	FS1208 ours [13..18] fcs []
+"a.[+-do ()]"	FS1208 ours [13..18] fcs []
+"a.[+..do ()]"	FS1208 ours [14..19] fcs []
+"a.[+.do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"a.[+do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"a.[-+do ()]"	FS1208 ours [13..18] fcs []
+"a.[--do ()]"	FS1208 ours [13..18] fcs []
+"a.[-.do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"a.[-do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"a.[.!let a = 1 in a]"	loses Let `let x = a.[.!let a = 1 in a]`
+"a.[.+do ()]"	FS1208 ours [13..18] fcs []
+"a.[.-do ()]"	FS1208 ours [13..18] fcs []
+"a.[.~let a = 1 in a]"	loses Let `let x = a.[.~let a = 1 in a]`
+"a.[?!let a = 1 in a]"	loses Let `let x = a.[?!let a = 1 in a]`
+"a.[?+do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"a.[?-do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"a.[??+do ()]"	FS1208 ours [14..19] fcs []
+"a.[?~let a = 1 in a]"	loses Let `let x = a.[?~let a = 1 in a]`
+"a.[@do ()]"	FS1208 ours [11..12] fcs []
+"a.[^^do ()]"	FS1208 ours [11..13] fcs []
+"a.[^do ()]"	fcs-rejects(FS0010,FS0598) we-accept
+"a.[~!let a = 1 in a]"	loses Let `let x = a.[~!let a = 1 in a]`
+"a.[~%%let a = 1 in a]"	loses Let `let x = a.[~%%let a = 1 in a]`
+"a.[~%let a = 1 in a]"	loses Let `let x = a.[~%let a = 1 in a]`
+"a.[~&&let a = 1 in a]"	loses Let `let x = a.[~&&let a = 1 in a]`
+"a.[~&let a = 1 in a]"	loses Let `let x = a.[~&let a = 1 in a]`
+"a.[~*let a = 1 in a]"	loses Let `let x = a.[~*let a = 1 in a]`
+"a.[~+.let a = 1 in a]"	loses Let `let x = a.[~+.let a = 1 in a]`
+"a.[~+let a = 1 in a]"	loses Let `let x = a.[~+let a = 1 in a]`
+"a.[~-.let a = 1 in a]"	loses Let `let x = a.[~-.let a = 1 in a]`
+"a.[~-let a = 1 in a]"	loses Let `let x = a.[~-let a = 1 in a]`
+"a.[~?+let a = 1 in a]"	loses Let `let x = a.[~?+let a = 1 in a]`
+"a.[~?-let a = 1 in a]"	loses Let `let x = a.[~?-let a = 1 in a]`
+"a.[~let a = 1 in a]"	loses Let `let x = a.[~let a = 1 in a]`
+"a.[~~-let a = 1 in a]"	loses Let `let x = a.[~~-let a = 1 in a]`
+"a.[~~let a = 1 in a]"	loses Let `let x = a.[~~let a = 1 in a]`
+"a.[~~~let a = 1 in a]"	loses Let `let x = a.[~~~let a = 1 in a]`
+"a.[~~~~let a = 1 in a]"	loses Let `let x = a.[~~~~let a = 1 in a]`
+"f ! let a = 1 in a"	loses Let `let x = f ! let a = 1 in a`
+"f !! let a = 1 in a"	loses Let `let x = f !! let a = 1 in a`
+"f !!let a = 1 in a"	loses Let `let x = f !!let a = 1 in a`
+"f !% let a = 1 in a"	loses Let `let x = f !% let a = 1 in a`
+"f !%let a = 1 in a"	loses Let `let x = f !%let a = 1 in a`
+"f !+ let a = 1 in a"	loses Let `let x = f !+ let a = 1 in a`
+"f !+let a = 1 in a"	loses Let `let x = f !+let a = 1 in a`
+"f !- let a = 1 in a"	loses Let `let x = f !- let a = 1 in a`
+"f !-let a = 1 in a"	loses Let `let x = f !-let a = 1 in a`
+"f !. let a = 1 in a"	loses Let `let x = f !. let a = 1 in a`
+"f !.let a = 1 in a"	loses Let `let x = f !.let a = 1 in a`
+"f != do ()"	fcs-accepts we-reject
+"f !== do ()"	fcs-accepts we-reject
+"f !==do ()"	fcs-accepts we-reject
+"f !=do ()"	fcs-accepts we-reject
+"f !let a = 1 in a"	loses Let `let x = f !let a = 1 in a`
+"f !~ let a = 1 in a"	loses Let `let x = f !~ let a = 1 in a`
+"f !~let a = 1 in a"	loses Let `let x = f !~let a = 1 in a`
+"f % do ()"	fcs-accepts we-reject
+"f %% do ()"	fcs-accepts we-reject
+"f %%% do ()"	fcs-accepts we-reject
+"f %%%do ()"	fcs-accepts we-reject
+"f %%let a = 1 in a"	loses Let `let x = f %%let a = 1 in a`
+"f %let a = 1 in a"	loses Let `let x = f %let a = 1 in a`
+"f & let a = 1 in a"	loses Let `let x = f & let a = 1 in a`
+"f && do ()"	fcs-accepts we-reject
+"f &&& do ()"	fcs-accepts we-reject
+"f &&&do ()"	fcs-accepts we-reject
+"f &&let a = 1 in a"	loses Let `let x = f &&let a = 1 in a`
+"f &let a = 1 in a"	loses Let `let x = f &let a = 1 in a`
+"f + do ()"	fcs-accepts we-reject
+"f ++ do ()"	fcs-accepts we-reject
+"f ++do ()"	fcs-accepts we-reject
+"f +- do ()"	fcs-accepts we-reject
+"f +-do ()"	fcs-accepts we-reject
+"f +. do ()"	fcs-accepts we-reject
+"f +.. do ()"	fcs-accepts we-reject
+"f +..do ()"	fcs-accepts we-reject
+"f +.let a = 1 in a"	loses Let `let x = f +.let a = 1 in a`
+"f +let a = 1 in a"	loses Let `let x = f +let a = 1 in a`
+"f - do ()"	fcs-accepts we-reject
+"f -+ do ()"	fcs-accepts we-reject
+"f -+do ()"	fcs-accepts we-reject
+"f -- do ()"	fcs-accepts we-reject
+"f --do ()"	fcs-accepts we-reject
+"f -. do ()"	fcs-accepts we-reject
+"f -.let a = 1 in a"	loses Let `let x = f -.let a = 1 in a`
+"f -let a = 1 in a"	loses Let `let x = f -let a = 1 in a`
+"f .! let a = 1 in a"	loses Let `let x = f .! let a = 1 in a`
+"f .!let a = 1 in a"	loses Let `let x = f .!let a = 1 in a`
+"f .+ do ()"	fcs-accepts we-reject
+"f .+do ()"	fcs-accepts we-reject
+"f .- do ()"	fcs-accepts we-reject
+"f .-do ()"	fcs-accepts we-reject
+"f .~ let a = 1 in a"	loses Let `let x = f .~ let a = 1 in a`
+"f .~let a = 1 in a"	loses Let `let x = f .~let a = 1 in a`
+"f ?! let a = 1 in a"	loses Let `let x = f ?! let a = 1 in a`
+"f ?!let a = 1 in a"	loses Let `let x = f ?!let a = 1 in a`
+"f ?+ do ()"	fcs-accepts we-reject
+"f ?+do ()"	fcs-accepts we-reject
+"f ?- do ()"	fcs-accepts we-reject
+"f ?-do ()"	fcs-accepts we-reject
+"f ??+ do ()"	fcs-accepts we-reject
+"f ??+do ()"	fcs-accepts we-reject
+"f ?~ let a = 1 in a"	loses Let `let x = f ?~ let a = 1 in a`
+"f ?~let a = 1 in a"	loses Let `let x = f ?~let a = 1 in a`
+"f @ do ()"	fcs-accepts we-reject
+"f @do ()"	fcs-accepts we-reject
+"f ^ do ()"	fcs-accepts we-reject
+"f ^^ do ()"	fcs-accepts we-reject
+"f ^^do ()"	fcs-accepts we-reject
+"f ^do ()"	fcs-accepts we-reject
+"f ~ let a = 1 in a"	loses Let `let x = f ~ let a = 1 in a`
+"f ~! let a = 1 in a"	loses Let `let x = f ~! let a = 1 in a`
+"f ~!let a = 1 in a"	loses Let `let x = f ~!let a = 1 in a`
+"f ~% let a = 1 in a"	loses Let `let x = f ~% let a = 1 in a`
+"f ~%% let a = 1 in a"	loses Let `let x = f ~%% let a = 1 in a`
+"f ~%%let a = 1 in a"	loses Let `let x = f ~%%let a = 1 in a`
+"f ~%let a = 1 in a"	loses Let `let x = f ~%let a = 1 in a`
+"f ~& let a = 1 in a"	loses Let `let x = f ~& let a = 1 in a`
+"f ~&& let a = 1 in a"	loses Let `let x = f ~&& let a = 1 in a`
+"f ~&&let a = 1 in a"	loses Let `let x = f ~&&let a = 1 in a`
+"f ~&let a = 1 in a"	loses Let `let x = f ~&let a = 1 in a`
+"f ~* let a = 1 in a"	loses Let `let x = f ~* let a = 1 in a`
+"f ~*let a = 1 in a"	loses Let `let x = f ~*let a = 1 in a`
+"f ~+ let a = 1 in a"	loses Let `let x = f ~+ let a = 1 in a`
+"f ~+. let a = 1 in a"	loses Let `let x = f ~+. let a = 1 in a`
+"f ~+.let a = 1 in a"	loses Let `let x = f ~+.let a = 1 in a`
+"f ~+let a = 1 in a"	loses Let `let x = f ~+let a = 1 in a`
+"f ~- let a = 1 in a"	loses Let `let x = f ~- let a = 1 in a`
+"f ~-. let a = 1 in a"	loses Let `let x = f ~-. let a = 1 in a`
+"f ~-.let a = 1 in a"	loses Let `let x = f ~-.let a = 1 in a`
+"f ~-let a = 1 in a"	loses Let `let x = f ~-let a = 1 in a`
+"f ~?+ let a = 1 in a"	loses Let `let x = f ~?+ let a = 1 in a`
+"f ~?+let a = 1 in a"	loses Let `let x = f ~?+let a = 1 in a`
+"f ~?- let a = 1 in a"	loses Let `let x = f ~?- let a = 1 in a`
+"f ~?-let a = 1 in a"	loses Let `let x = f ~?-let a = 1 in a`
+"f ~let a = 1 in a"	loses Let `let x = f ~let a = 1 in a`
+"f ~~ let a = 1 in a"	loses Let `let x = f ~~ let a = 1 in a`
+"f ~~- let a = 1 in a"	loses Let `let x = f ~~- let a = 1 in a`
+"f ~~-let a = 1 in a"	loses Let `let x = f ~~-let a = 1 in a`
+"f ~~let a = 1 in a"	loses Let `let x = f ~~let a = 1 in a`
+"f ~~~ let a = 1 in a"	loses Let `let x = f ~~~ let a = 1 in a`
+"f ~~~let a = 1 in a"	loses Let `let x = f ~~~let a = 1 in a`
+"f ~~~~ let a = 1 in a"	loses Let `let x = f ~~~~ let a = 1 in a`
+"f ~~~~let a = 1 in a"	loses Let `let x = f ~~~~let a = 1 in a`
+"~ let a = 1 in a"	loses Let `let x = ~ let a = 1 in a`
+"~! let a = 1 in a"	loses Let `let x = ~! let a = 1 in a`
+"~!let a = 1 in a + b"	loses Let `let x = ~!let a = 1 in a + b`
+"~!let a = 1 in a"	loses Let `let x = ~!let a = 1 in a`
+"~% let a = 1 in a"	loses Let `let x = ~% let a = 1 in a`
+"~%% let a = 1 in a"	loses Let `let x = ~%% let a = 1 in a`
+"~%%let a = 1 in a + b"	loses Let `let x = ~%%let a = 1 in a + b`
+"~%%let a = 1 in a"	loses Let `let x = ~%%let a = 1 in a`
+"~%let a = 1 in a + b"	loses Let `let x = ~%let a = 1 in a + b`
+"~%let a = 1 in a"	loses Let `let x = ~%let a = 1 in a`
+"~& let a = 1 in a"	loses Let `let x = ~& let a = 1 in a`
+"~&& let a = 1 in a"	loses Let `let x = ~&& let a = 1 in a`
+"~&&let a = 1 in a + b"	loses Let `let x = ~&&let a = 1 in a + b`
+"~&&let a = 1 in a"	loses Let `let x = ~&&let a = 1 in a`
+"~&let a = 1 in a + b"	loses Let `let x = ~&let a = 1 in a + b`
+"~&let a = 1 in a"	loses Let `let x = ~&let a = 1 in a`
+"~* let a = 1 in a"	loses Let `let x = ~* let a = 1 in a`
+"~*let a = 1 in a + b"	loses Let `let x = ~*let a = 1 in a + b`
+"~*let a = 1 in a"	loses Let `let x = ~*let a = 1 in a`
+"~+ let a = 1 in a"	loses Let `let x = ~+ let a = 1 in a`
+"~+. let a = 1 in a"	loses Let `let x = ~+. let a = 1 in a`
+"~+.let a = 1 in a + b"	loses Let `let x = ~+.let a = 1 in a + b`
+"~+.let a = 1 in a"	loses Let `let x = ~+.let a = 1 in a`
+"~+let a = 1 in a + b"	loses Let `let x = ~+let a = 1 in a + b`
+"~+let a = 1 in a"	loses Let `let x = ~+let a = 1 in a`
+"~- let a = 1 in a"	loses Let `let x = ~- let a = 1 in a`
+"~-. let a = 1 in a"	loses Let `let x = ~-. let a = 1 in a`
+"~-.let a = 1 in a + b"	loses Let `let x = ~-.let a = 1 in a + b`
+"~-.let a = 1 in a"	loses Let `let x = ~-.let a = 1 in a`
+"~-let a = 1 in a + b"	loses Let `let x = ~-let a = 1 in a + b`
+"~-let a = 1 in a"	loses Let `let x = ~-let a = 1 in a`
+"~?+ let a = 1 in a"	loses Let `let x = ~?+ let a = 1 in a`
+"~?+let a = 1 in a + b"	loses Let `let x = ~?+let a = 1 in a + b`
+"~?+let a = 1 in a"	loses Let `let x = ~?+let a = 1 in a`
+"~?- let a = 1 in a"	loses Let `let x = ~?- let a = 1 in a`
+"~?-let a = 1 in a + b"	loses Let `let x = ~?-let a = 1 in a + b`
+"~?-let a = 1 in a"	loses Let `let x = ~?-let a = 1 in a`
+"~let a = 1 in a + b"	loses Let `let x = ~let a = 1 in a + b`
+"~let a = 1 in a"	loses Let `let x = ~let a = 1 in a`
+"~~ let a = 1 in a"	loses Let `let x = ~~ let a = 1 in a`
+"~~- let a = 1 in a"	loses Let `let x = ~~- let a = 1 in a`
+"~~-let a = 1 in a + b"	loses Let `let x = ~~-let a = 1 in a + b`
+"~~-let a = 1 in a"	loses Let `let x = ~~-let a = 1 in a`
+"~~let a = 1 in a + b"	loses Let `let x = ~~let a = 1 in a + b`
+"~~let a = 1 in a"	loses Let `let x = ~~let a = 1 in a`
+"~~~ let a = 1 in a"	loses Let `let x = ~~~ let a = 1 in a`
+"~~~let a = 1 in a + b"	loses Let `let x = ~~~let a = 1 in a + b`
+"~~~let a = 1 in a"	loses Let `let x = ~~~let a = 1 in a`
+"~~~~ let a = 1 in a"	loses Let `let x = ~~~~ let a = 1 in a`
+"~~~~let a = 1 in a + b"	loses Let `let x = ~~~~let a = 1 in a + b`
+"~~~~let a = 1 in a"	loses Let `let x = ~~~~let a = 1 in a`
