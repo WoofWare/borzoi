@@ -664,10 +664,9 @@ pub struct SemanticState {
     /// design-time build, which executes that project's MSBuild targets (its
     /// `Directory.Build.targets` included) and loads its analyzers and source
     /// generators in-process, and it writes its output under
-    /// `obj/borzoi/csharp-sidecar/`. Like on-demand restore, that is a
-    /// *workspace trust* decision the host opts into explicitly (the server
-    /// reads it from the `enableCSharpProjectReferences` initialization
-    /// option), and only a host that trusts the workspace should set it. When
+    /// `obj/borzoi/csharp-sidecar/`. The server never sets it: borzoi does not
+    /// read C# project references yet (WoofWare/borzoi#2279), so only tests
+    /// and library embeddings turn it on. When
     /// off, the sidecar is never spawned and every C# edge grades as
     /// [`ReferenceOutcome::Unread`] with [`CSHARP_REFERENCES_DISABLED`], so the
     /// env is marked incomplete rather than silently missing the reference.
@@ -824,13 +823,13 @@ impl SemanticState {
         }
     }
 
-    /// Opt into reading C# `<ProjectReference>`s through the C# sidecar (the
-    /// `enableCSharpProjectReferences` initialization option). The sidecar
-    /// executes each referenced C# project's MSBuild targets and loads its
-    /// analyzers and source generators, so only a host that trusts the
-    /// workspace should enable it. Off by [`Self::new`], so tests, library
-    /// embeddings, and un-opted hosts never spawn the sidecar; each C# edge
-    /// then grades as unread and leaves the env incomplete.
+    /// Opt into reading C# `<ProjectReference>`s through the C# sidecar. The
+    /// sidecar executes each referenced C# project's MSBuild targets and loads
+    /// its analyzers and source generators. The server never calls this: the
+    /// builds the sidecar is asked for are not yet sure to be the builds
+    /// MSBuild chooses (WoofWare/borzoi#2279), so it is for tests and library
+    /// embeddings. Off by [`Self::new`]; each C# edge then grades as unread
+    /// and leaves the env incomplete.
     ///
     /// The assembly envs are not keyed on this flag, so changing it drops them
     /// (and everything resolved against them): an env cached under one setting
@@ -4305,11 +4304,10 @@ impl<'a> CsharpReferences<'a> {
     }
 }
 
-/// Why a C# `<ProjectReference>` is unread when the host has not opted into
-/// them: reading one runs its MSBuild targets, analyzers and generators.
-const CSHARP_REFERENCES_DISABLED: &str = "C# project references are off; reading one executes \
-     its MSBuild targets, analyzers and source generators, so a host that trusts the workspace \
-     enables them with the `enableCSharpProjectReferences` initialization option";
+/// Why a C# `<ProjectReference>` is unread: borzoi does not read them yet
+/// (WoofWare/borzoi#2279).
+const CSHARP_REFERENCES_DISABLED: &str = "borzoi does not read C# project references yet: it \
+     cannot yet be sure to read the build of one that MSBuild chooses (WoofWare/borzoi#2279)";
 
 /// The C# metadata DLLs for the graph's `.csproj` boundary targets
 /// (`csproj_refs`), via the sidecar. For each we drive one `buildMetadata`
@@ -9577,8 +9575,8 @@ mod tests {
     }
 
     /// The C# sidecar runs a design-time build of each referenced `.csproj` —
-    /// its targets, analyzers and generators — so with
-    /// `enableCSharpProjectReferences` off (the default) the env build must
+    /// its targets, analyzers and generators — so with C# references off (the
+    /// default, and all the server offers) the env build must
     /// never start a process for it, nor write under `obj/borzoi/`. The C#
     /// edge is still a declared reference whose types are unknown, so the env
     /// is incomplete rather than silently missing it.
@@ -9625,9 +9623,57 @@ mod tests {
                 },
             }]
         );
-        assert!(CSHARP_REFERENCES_DISABLED.contains("`enableCSharpProjectReferences`"));
+        assert!(CSHARP_REFERENCES_DISABLED.contains("#2279"));
         assert!(!refs.retryable);
         assert!(!sentinel.host_exists());
+        assert!(!tmp.path().join("obj/borzoi").host_exists());
+    }
+
+    /// borzoi does not read C# project references yet (#2279), so a host that
+    /// sets the initialization option that once enabled them, as the server
+    /// reads its options, gets the C# reference reported as unread, saying
+    /// so, and no helper is started (the stub `dotnet` leaves no sentinel).
+    #[cfg(unix)]
+    #[test]
+    fn a_host_that_sets_the_withdrawn_option_starts_no_helper() {
+        let (tmp, app, workspace, sentinel) = csharp_ref_fixture_with_stub_dotnet();
+        let mut state = crate::server::State::new();
+        state.apply_initialization_options(Some(&serde_json::json!({
+            "enableCSharpProjectReferences": true,
+        })));
+        state.workspace = workspace;
+        let dotnet_root = state.workspace.env().dotnet_root.clone();
+        let served = ServedTfm::Tfm("net10.0".to_string());
+        let env = state.semantic.assembly_env_for_project(
+            &app,
+            dotnet_root.as_deref(),
+            &served,
+            &state.workspace,
+        );
+        assert!(env.identities_incomplete());
+        let refs = state.semantic.reference_set_for_project(
+            &app,
+            dotnet_root.as_deref(),
+            &served,
+            &state.workspace,
+            &Unobserved::Harness.dated_observer(),
+        );
+        assert_eq!(
+            refs.edges,
+            [ReferenceEdge {
+                project: crate::observed::host_fs::canonicalize(tmp.path().join("Cs/Cs.csproj"))
+                    .unwrap(),
+                outcome: ReferenceOutcome::Unread {
+                    why: CSHARP_REFERENCES_DISABLED,
+                    transient: false,
+                },
+            }]
+        );
+        assert!(CSHARP_REFERENCES_DISABLED.contains("#2279"));
+        assert!(
+            !sentinel.host_exists(),
+            "a helper was started for a host that set the withdrawn option"
+        );
         assert!(!tmp.path().join("obj/borzoi").host_exists());
     }
 
