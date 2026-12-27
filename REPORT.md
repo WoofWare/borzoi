@@ -1,99 +1,118 @@
-# Report: 2d round 2, FsYacc's engine (#2)
+# Report: 2d round 3, FsYacc's engine (#2)
 
-**Branch:** `claude/fsyacc-engine-2d`, one commit `2ce3bc51` on `36599874` (2cr round 3).
+**Branch:** `claude/fsyacc-engine-2d`, one commit `6b7d8b97` on `main` at `6b956d27` (2cr merged,
+#2218). It starts from `76ebc329`, the parent of `refs/reviews/claude/fsyacc-engine-2d/2`, and keeps
+both credit lines. The change against `76ebc329` touches `engine.rs` (doc only), `verdict.rs`
+(regenerated) and `fsyacc_engine.rs`.
 
-It starts from the parent of `refs/reviews/claude/fsyacc-engine-2d/1`, which is `883f827e`. That's
-my f0f2bdb3 with one line of the message corrected. It keeps both credit lines.
+## P2: `ParseAssemblyCodeType` can raise
 
-## Against round 1, the generated and pinned files change by two lines
+- **What `may_raise` means now:** the action may raise instead of returning. That's either
+  `RecoverableParseError`, where `interpret` pops to an error state, or any other exception, where
+  FCS's parse stops (FS0192).
+  - Either way, nothing after that reduction is claimed. A rejection still is, because FCS's parse
+    reports an error.
+  - The engine itself is unchanged: it already treated `may_raise` this way.
+- **The wording is widened in three places:** `REPORTERS`, `Run::uncertain_from`, and the
+  generated header of `verdict.rs`.
+- **`REPORTERS`:**
+  - `ParseAssemblyCodeType` → may raise. It catches only `RecoverableParseError`, so the inline-IL
+    parser's `failwith "parse error"` escapes.
+  - `failwith` → may raise.
+  - `ParseAssemblyCodeInstructions` stays unable to raise: it catches everything (`with _`).
+- **New test, `an_inline_il_type_may_stop_fcs_s_parse`:** on `type T = (# "" #) member x.P = 1`:
+  - `uncertain_from` is the index of the reduction of
+    `tyconDefnOrSpfnSimpleRepr: opt_attributes opt_access LPAREN HASH string HASH rparen`. The test
+    finds that production by its text; it is production 310.
+  - The run has events after it.
+  - FCS rejects the file with FS0192, which the test checks through `fcs_ast_batch`.
+  - It failed when it was first run against the table that hadn't been regenerated (310 still
+    `may_raise: false`), and it passes on the regenerated one.
+
+### What moved
+
+`verdict.rs` moves by two productions, plus the header:
 
 ```
--    (442, Reports::DependsOnValues { may_raise: false }), // cPrototype: …   (verdict.rs)
-+(corpus)	files=6397                                                       (fsyacc_corpus.txt)
+-    (308, Reports::DependsOnValues { may_raise: false }), // tyconDefnOrSpfnSimpleRepr: opt_attributes opt_access unionTypeRepr
++    (308, Reports::DependsOnValues { may_raise: true }),
+-    (310, Reports::DependsOnValues { may_raise: false }), // … LPAREN HASH string HASH rparen
++    (310, Reports::DependsOnValues { may_raise: true }),
 ```
 
-## P2: non-UTF-8 files were skipped
+- 308 moves because its action calls `failwith "huh?"`, and 310 because it calls
+  `ParseAssemblyCodeType`.
+- The counts are now: 167 always report (2 raise), 48 report unless a child is an error (1 may
+  raise), and 157 depend on values (**25** may raise, up from 23).
+- **`fsyacc_corpus.txt` doesn't move.** The `parser-corpus-diff` run with
+  `BORZOI_UPDATE_MANIFESTS=1` rewrote nothing. 61 pins say `may-raise(true)` and 78 say
+  `may-raise(false)`, as before. None of the 78 lists production 308 or 310, so no file graded
+  as unrejected reduces either one before it becomes uncertain.
 
-- **All files graded:** `fsyacc_engine_over_the_corpus` now grades every implementation file,
-  UTF-8 or not. The engine needs only the terminals' tags.
-- **Tags without spans:** the new `common::fcs_terminal_tags_at(path, lang)` returns the tags
-  without reading the source. `fcs_terminals_at`, which maps spans to bytes, is built on the same
-  private dump. Nothing asks for a byte span on a file that isn't UTF-8.
-- **Count pinned:** `corpus_count_item` writes `files=6397`.
-- **No new pins:** the 11 non-UTF-8 files add none. None of them is a file FCS rejects that the
-  engine doesn't, and none has a missing FCS verdict.
+## The other ways an action can fail to return, which you asked me to check
 
-## P2: the step limit counted as a rejection
+I read every `failwith`, `assert`, `List.head`, `.Head`, `List.last` and `List.tail` in pars.fsy,
+and the same in ParseHelpers.fs, at the pinned source.
 
-- **The engine:** `engine::run(input, start_state, step_limit)` returns
-  `Result<Run, StepLimitReached>`.
-  - Internally, `interpret` stops with either `Stop::Throws(msg)`, which becomes
-    `Rejection::Failed`, or `Stop::StepLimit`, which becomes the `Err`.
-  - So the step limit is no verdict and no pin.
-- **The harness:** `run_within` / `grade_within` panic with
-  `the engine took more than {n} steps over {path}: no verdict`.
-- **New test, `running_out_of_steps_is_no_verdict`:** grading `let x = )` (which FCS rejects)
-  with a limit of 3 panics, and the message names the file. With the full limit it agrees.
-- **Mutation:** reading the step limit as a rejection again fails this test.
+**`failwith "huh?"` (pars.fsy ~2484): it can't fail on any input.**
+- It sits in the `Union` branch, which runs only when no case is a `Choice1Of2` (an enum case),
+  and the `failwith` is the `Choice1Of2` arm of that branch's `List.choose`.
+- It's still marked may-raise, as you suggested, because the reader of the actions can't see the
+  guard. So every run that reduces 308, which is every union type, is uncertain from there.
+- The corpus pins show that costs nothing today. If you'd rather keep those runs certain, the
+  alternative is a hand-kept list of proven-unreachable call sites. I haven't added one.
 
-**Every way out of `run`, and whose it is:**
+**`List.head path` (691, 1368): can't fail.** Each comes after
+`if not (isSingleton path) then raiseParseErrorAt …`, so `path` has one element whenever the line
+is reached. Those productions are may-raise already.
 
-| End | In FsYacc's `interpret`? | Now |
-|---|---|---|
-| accept | yes | accepted |
-| `failwith "shift on end of input!"` | yes | rejection (`Failed`) |
-| `failwith "empty symbol stack"` (popping a reduction) | yes | rejection |
-| `failwith "parse error"` ×2 (popping for `error` empties the stack) | yes | rejection |
-| `failwith "parse error: unexpected end of file"` | yes | rejection |
-| error event, always-reporting reduction, recover-child guard | the errors FCS reports, which fail the parse | rejection, as before |
-| step limit | **no**: FsYacc's loop has no bound | `Err(StepLimitReached)`: no verdict; the harness panics |
-| empty state stack at the top of the loop | ends FsYacc's loop, but is unreachable there (see below) | `.expect("a state below every value")` |
-| goto with no state | no such end in FsYacc | `.expect` |
+**`List.head lidwd.LongIdent` / `List.head lidwd.IdentsWithTrivia` (3879, 3882): can't fail.**
+`atomicPatternLongIdent` comes from `underscoreLongIdentPat` (always prepends `_`), `GLOBAL DOT
+pathOp` (prepends `global`) or `pathOp`. Every alternative of `pathOp` holds at least one ident.
 
-- **The empty state stack can't happen:** a state is pushed below every value, and no step pops
-  the last one.
-- **What changed:** the last two were silent rejections in round 1, and are panics now.
-- **So:** the only reachable end that's ours alone is the step limit, and it gives no verdict.
+**`exprs.Head` / `List.last exprs` (4743, `tupleExpr`): can't fail.** Every alternative of
+`tupleExpr` builds a list of two or more.
 
-## P3: a word inside a string counted as a call
+**`List.head l` / `List.tail l` (5862, `recdExpr` with `INHERIT`): can't fail.** `l` is
+`rebindRanges dummyField …`, which always puts the dummy field first, so `l` is non-empty.
 
-- **`code_of(action)`** blanks the contents of these, keeping byte offsets:
-  - regular, verbatim (`@"…"`) and triple-quoted strings;
-  - character literals, so `'"'` doesn't open a string;
-  - `//` comments, and nested `(* *)` comments.
+**`List.last moreBindingRanges` (3356): can't fail.** It's guarded by `if
+moreBindingRanges.IsEmpty then None`.
 
-  It doesn't handle `(*)`, which pars.fsy's actions don't contain.
-- **Callers:** `classify` and `every_reporter_is_called` both read `code_of(action)`.
-- **New test, `strings_and_comments_are_not_calls`:**
-  - `failwith` in each of those places is no call;
-  - one in the code after them is a call, at offsets 24, 18, 7, 17 and 36, computed separately;
-  - production 442 reports nothing.
-- **Productions that move: only 442** (`cPrototype`, which builds `ident("failwith", …)`). It
-  leaves the value-dependent list.
-  - Reporting productions go from 373 to 372.
-  - The breakdown is 167 that always report (2 raise), 48 that report unless a child is an error
-    (1 may raise), and 157 that depend on values (23 may raise). That last group was 158.
-- **The 139 corpus files don't move.** No pin listed 442. The manifest's only change is the
-  `files=` line.
-- **Mutation:** making `code_of` the identity fails both `strings_and_comments_are_not_calls` and
-  `verdicts_are_pars_fsy_s`.
+**`rangeOfLongIdent` (ParseHelpers; `lid.Head`): can't fail.** Its only caller in pars.fsy is
+`exconCore`, with an `exconRepr` `path`. `path` always has at least one ident.
 
-## Also
+**The three `assert`s (2122, 2136, 2150): can't fail on any input.**
+- Each checks that the `declPat` built on the line before, `SynPat.LongIdent` of `new` with one
+  argument, matches `SynPatForConstructorDecl`. That holds by construction.
+- **Are they compiled into the F# build we compare with?** F#'s `assert` is
+  `System.Diagnostics.Debug.Assert`, which is `[Conditional("DEBUG")]`. So it's compiled out of a
+  Release build. fcs-dump references the `FSharp.Compiler.Service` 43.13.101 NuGet package.
+  - I'm confident, but haven't checked the DLL, that the package is a Release build.
+  - Either way the asserts hold, so it doesn't change any verdict.
 
-- The stale doc on `engine_over_the_recovery_grids` is fixed.
-- `fsyacc_engine::` has 9 tests, and all pass.
+**ParseHelpers.fs:** besides `raiseParseErrorAt` (`raise RecoverableParseError`), the only other
+`.Head` is the `rangeOfLongIdent` above.
+
+So `ParseAssemblyCodeType` is the only real addition, and `failwith` is a conservative one.
 
 ## Commands (all in `nix develop`; tests under `setpriv --bounding-set=-dac_override,-dac_read_search`)
 
 ```
 cargo fmt --check                                                     ok
-cargo clippy --workspace --all-targets --all-features -- -D warnings  ok
+cargo clippy --workspace --all-targets --all-features -- -D warnings  ok (see note)
 cargo clippy -p borzoi-cst --lib -- -D warnings                       ok
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items -p borzoi-cst   ok
 the same, featureless                                                 ok
-cargo test -p borzoi-cst --all-features (the whole suite)             ok
+cargo test -p borzoi-cst --all-features (whole suite: 1367 unit, 4214 integration)   ok
 bash tools/ci/corpus-sweeps.sh cst                                    ok
-tools/cst-grid-base.sh 36599874                                       ok (8 bases written, reverted)
+tools/cst-grid-base.sh 6b956d27                                       ok (8 bases written, reverted)
 ```
 
-2e comes next, rebuilt on this commit.
+**Note on clippy.** Workspace clippy first failed: `source::sweep` was not found in
+`borzoi-oracle-harness`, though it is in the source. Cargo hadn't rechecked that crate. Its cached
+check metadata was stale, with the target directory shared between checkouts after a container
+restart. After `cargo clean -p borzoi-oracle-harness` it passed. The tests use separately built
+artifacts, which were current.
+
+2e comes next. It's already rebased onto this commit.
