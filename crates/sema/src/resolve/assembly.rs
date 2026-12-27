@@ -1,11 +1,12 @@
 //! Resolution of dotted paths into referenced assemblies.
 
+use super::id_text;
 use crate::FcsRange as _;
 use borzoi_assembly::EntityKind;
 use borzoi_cst::syntax::SyntaxToken;
 use borzoi_cst::syntax::TextRange;
 
-use crate::assembly_env::{AheadOfType, EntityHandle, StaticLookup};
+use crate::assembly_env::{AheadOfType, EntityHandle, ManifestSurfacePosition, StaticLookup};
 
 use super::model::{ContributorKind, DeclineCause, DeclineSite, DeferredReason, Resolution};
 use super::open_scope::PrefixRef;
@@ -194,6 +195,84 @@ impl<'a> Resolver<'a> {
             }),
             owns_path: false,
         }
+    }
+
+    /// Whether a referenced assembly's **module** named as the path's written
+    /// head, in scope by any route, may own the rest of the path.
+    ///
+    /// At a written head FCS searches every module and namespace in scope
+    /// before any type (`ResolveExprLongIdentPrim`: `moduleSearch`, then
+    /// `tyconSearch`), whichever `open` brought each in and wherever the type
+    /// is declared. So a project type's member or case of the path is FCS's
+    /// answer only when no such module holds the rest (#1996).
+    ///
+    /// The question is asked the safe way round: a module of the head's name
+    /// contests unless it holds **nothing** by the next segment's name
+    /// ([`AssemblyEnv::module_holds_anything_named`](crate::AssemblyEnv)), of
+    /// any kind and accessibility. What an expression could make of what it
+    /// holds is not judged here.
+    ///
+    /// The surfaces a module of the head's name can come into scope by, each
+    /// asked here through one question per namespace or module
+    /// ([`AssemblyEnv::namespace_may_bring_module`](crate::AssemblyEnv),
+    /// [`AssemblyEnv::host_may_bring_module`](crate::AssemblyEnv)), and each a
+    /// route of `opened_module_head_grid`:
+    ///
+    /// - a contributor's prefix (an explicit `open`, an implicit one, the
+    ///   enclosing namespace, the root): its top-level modules of the head's
+    ///   name, and those its `[<AutoOpen>]` modules hold at any depth. A
+    ///   prefix of the enclosing namespace is not one: FCS does not see its
+    ///   modules, which the grid's `P` cells pin;
+    /// - a module-shaped manifest `[<assembly: AutoOpen>]` target
+    ///   ([`AssemblyEnv::manifest_auto_open_module_targets`](crate::AssemblyEnv)):
+    ///   its child modules of the head's name, and those of its
+    ///   `[<AutoOpen>]` children at any depth;
+    /// - a contested namespace-shaped manifest auto-open, asked by name alone
+    ///   ([`AssemblyEnv::contested_auto_open_surface_declares`](crate::AssemblyEnv)),
+    ///   and one that could hold a module we do not see
+    ///   ([`AssemblyEnv::retained_auto_open_may_hide_a_module`](crate::AssemblyEnv)),
+    ///   which contests every head.
+    ///
+    /// Each namespace or module also contests every head where a TypeDef was
+    /// dropped in it, which could have been such a module. A module or
+    /// auto-open host counts whatever its accessibility: an internal one is
+    /// the file's where its assembly grants `InternalsVisibleTo`, which is not
+    /// modelled. A reference we did not read at all is left to the resolver's
+    /// incomplete-assembly policy.
+    ///
+    /// An opened assembly *module*'s own children are not asked: a head after
+    /// such an `open` declines as opaque before it gets here
+    /// (`DeclineCause::OpaqueValueHead`), which the grid's `D` cells pin, so
+    /// lifting that opacity moves them. A module-kinded entity whose kind is
+    /// only an IL heuristic counts like any module: counting it costs a
+    /// decline, never an answer.
+    pub(super) fn assembly_module_may_own_head(&self, segments: &[SyntaxToken]) -> bool {
+        let Some(head) = segments.first() else {
+            return false;
+        };
+        let head_text = id_text(head);
+        let head_text: &str = &head_text;
+        let contests = |module: EntityHandle| {
+            segments.get(1).is_none_or(|next| {
+                self.assemblies
+                    .module_holds_anything_named(module, &id_text(next))
+            })
+        };
+        self.contributors_in_order().any(|c| {
+            self.assemblies
+                .namespace_may_bring_module(c.prefix.path, head_text, &contests)
+        }) || self
+            .assemblies
+            .manifest_auto_open_module_targets()
+            .any(|target| {
+                self.assemblies
+                    .host_may_bring_module(target, head_text, &contests)
+            })
+            || self.assemblies.retained_auto_open_may_hide_a_module()
+            || self.assemblies.contested_auto_open_surface_declares(
+                head_text,
+                ManifestSurfacePosition::AnySegment,
+            )
     }
 
     /// The one owner a reading may commit, or `None` when the owners are

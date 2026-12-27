@@ -3447,6 +3447,94 @@ impl AssemblyEnv {
             })
     }
 
+    /// Whether a namespace-shaped surface a manifest auto-open retains could
+    /// hold a **module** we do not see, among the assemblies we read: a
+    /// TypeDef was dropped in a contested namespace, or the extension surface
+    /// is unknowable while some TypeDef was dropped (an `[<assembly:
+    /// AutoOpen>]` naming nothing visible may name that type, or an assembly
+    /// lost every type). An undecodable signature pickle is no such place: it
+    /// hides type abbreviations, and no abbreviation is a module. A
+    /// module-shaped target is asked by [`Self::host_may_bring_module`].
+    ///
+    /// A reference we did not read at all is not asked about here. What it
+    /// could hold is left to the resolver's incomplete-assembly policy
+    /// ([`Self::identities_incomplete`]), which `unread_reference_table`
+    /// pins: it lets a file's own type commit at a head no `open` follows.
+    pub(crate) fn retained_auto_open_may_hide_a_module(&self) -> bool {
+        (self.extension_surface_unknowable && self.dropped_any_type())
+            || self
+                .contested_auto_opens
+                .iter()
+                .any(|(_, ns)| self.namespace_has_dropped_type(ns))
+    }
+
+    /// The module-shaped manifest auto-open targets
+    /// ([`Self::auto_open_module_handles`]), whatever their accessibility: an
+    /// internal one is the consumer's too where the assembly grants it
+    /// `InternalsVisibleTo`, which is not modelled.
+    pub(crate) fn manifest_auto_open_module_targets(
+        &self,
+    ) -> impl Iterator<Item = EntityHandle> + '_ {
+        self.auto_open_module_handles.iter().map(|&(h, _)| h)
+    }
+
+    /// Whether `namespace`, read as a prefix or opened, could bring into
+    /// scope a module named `head` for which `contests` holds: one of its
+    /// top-level modules, or a module an `[<AutoOpen>]` module of it holds at
+    /// any depth; or a TypeDef dropped in it, which could be such a module.
+    ///
+    /// Accessibility is not asked, of the module or of an auto-open host: an
+    /// internal one is the consumer's where its assembly grants it
+    /// `InternalsVisibleTo`, and F# then prefers it, which is not modelled.
+    /// So this can only over-count, which costs a decline.
+    pub(crate) fn namespace_may_bring_module(
+        &self,
+        namespace: &[String],
+        head: &str,
+        contests: &dyn Fn(EntityHandle) -> bool,
+    ) -> bool {
+        self.namespace_has_dropped_type(namespace)
+            || self
+                .types_in_namespace(namespace)
+                .iter()
+                .any(|&h| self.module_may_bring_module(h, head, contests))
+    }
+
+    /// [`Self::namespace_may_bring_module`] for a module `host` opened as a
+    /// whole (a module-shaped `[<assembly: AutoOpen>]` target): its child
+    /// modules, those of its `[<AutoOpen>]` children at any depth, and a
+    /// TypeDef dropped in its owning namespace.
+    pub(crate) fn host_may_bring_module(
+        &self,
+        host: EntityHandle,
+        head: &str,
+        contests: &dyn Fn(EntityHandle) -> bool,
+    ) -> bool {
+        self.namespace_has_dropped_type(&self.nodes[host.index()].owning_namespace)
+            || self
+                .children(host)
+                .iter()
+                .any(|&child| self.module_may_bring_module(child, head, contests))
+    }
+
+    /// Whether `h` is a module named `head` (by F# or compiled name) that
+    /// `contests`, or an `[<AutoOpen>]` module holding one at any depth.
+    fn module_may_bring_module(
+        &self,
+        h: EntityHandle,
+        head: &str,
+        contests: &dyn Fn(EntityHandle) -> bool,
+    ) -> bool {
+        let e = self.entity(h);
+        e.kind == EntityKind::Module
+            && (((e.name == head || e.source_name.as_deref() == Some(head)) && contests(h))
+                || (e.is_auto_open
+                    && self
+                        .children(h)
+                        .iter()
+                        .any(|&child| self.module_may_bring_module(child, head, contests))))
+    }
+
     /// The [`Self::retained_auto_open_could_supply_entity_named`] counterpart
     /// of [`Self::manifest_auto_open_target_is_uncertain`]: every one of that
     /// predicate's name-blind arms, which likewise license deferral only. The
@@ -4042,6 +4130,65 @@ impl AssemblyEnv {
     fn entity_source_name(&self, handle: EntityHandle) -> &str {
         let e = self.entity(handle);
         e.source_name.as_deref().unwrap_or(e.name.as_str())
+    }
+
+    /// Whether the module `module` could hold **anything** named `name`, by
+    /// its F# name or its compiled one, accessible or not: a member (a value,
+    /// a function, a literal, an active pattern with a case of the name, an
+    /// extension member of the name), a nested entity (a type of any kind, an
+    /// exception, a module, an abbreviation, a measure), a case of a union it
+    /// holds, or the same of an `[<AutoOpen>]` module it holds. A member the
+    /// projection dropped, a type dropped anywhere in its namespace, or an
+    /// abbreviation surface we cannot read counts too, since any of them could
+    /// be named so.
+    ///
+    /// Deliberately not a judgement of what an expression could make of what
+    /// it finds: `false` is a claim that the module holds nothing of the name
+    /// at all.
+    pub(crate) fn module_holds_anything_named(&self, module: EntityHandle, name: &str) -> bool {
+        // A compiled name spells the name as one of its parts: an extension
+        // member's `Extended.get_Leaf.Static`, an active pattern's
+        // `|Leaf|_|`, an accessor's `get_Leaf`.
+        let names_it = |s: &str| {
+            s == name
+                || s.split(['.', '|']).any(|part| {
+                    part == name
+                        || ["get_", "set_", "add_", "remove_"]
+                            .iter()
+                            .any(|p| part.strip_prefix(p) == Some(name))
+                })
+        };
+        let e = self.entity(module);
+        // A nested entity's own `namespace` is empty: its owning one is where
+        // a drop or an unreadable abbreviation of its would be recorded.
+        let owning = &self.nodes[module.index()].owning_namespace;
+        if !e.skipped_members.is_empty()
+            || self.namespace_has_dropped_type(owning)
+            || self.unknowable_abbreviations_in_namespace(owning)
+        {
+            return true;
+        }
+        let member_names_it = |m: &Member| {
+            names_it(member_name(m))
+                || match m {
+                    Member::Method(m) => names_it(&m.name),
+                    _ => false,
+                }
+        };
+        e.members.iter().any(member_names_it)
+            || self.children(module).iter().any(|&child| {
+                let c = self.entity(child);
+                names_it(&c.name)
+                    || c.source_name.as_deref().is_some_and(names_it)
+                    || (c.kind == EntityKind::Union
+                        && match &c.union_cases {
+                            UnionCases::Known(cases) => cases.iter().any(|case| case.name == name),
+                            _ => true,
+                        })
+                    || (c.is_auto_open
+                        && c.kind == EntityKind::Module
+                        && self.module_holds_anything_named(child, name))
+            })
     }
 
     /// Whether any entity in the tree **under** `handle` (children at any
@@ -10171,6 +10318,42 @@ pub(crate) mod from_views_tests {
     }
 
     /// One `AssemblyProjectionInput` for the forwarder unit tests below.
+    /// [`AssemblyEnv::module_holds_anything_named`] asks after a nested
+    /// module's **owning** namespace, not its own (empty) one: an abbreviation
+    /// surface another assembly cannot show in an unrelated namespace says
+    /// nothing of it, while one in its owning namespace could name anything.
+    #[test]
+    fn a_nested_modules_uncertainty_is_its_owning_namespaces() {
+        let held = |extra: &[&str]| {
+            let mut host = module_entity("Lib", &["Lib"], "Host");
+            host.is_auto_open = true;
+            host.nested_types = vec![module_entity("Lib", &[], "N")];
+            let inputs = vec![
+                forwarder_input("Lib", vec![host], Vec::new()),
+                super::AssemblyProjectionInput {
+                    abbreviation_visibility: super::AbbreviationVisibility::Unknowable,
+                    ..forwarder_input(
+                        "Extra",
+                        vec![module_entity("Extra", extra, "Z")],
+                        Vec::new(),
+                    )
+                },
+            ];
+            let env = AssemblyEnv::from_assemblies_with_projection_knowability(inputs);
+            let host = env
+                .top_level_handles()
+                .iter()
+                .copied()
+                .find(|&h| env.entity(h).name == "Host")
+                .expect("the host");
+            let nested = env.children(host)[0];
+            assert_eq!(env.entity(nested).name, "N");
+            env.module_holds_anything_named(nested, "Leaf")
+        };
+        assert!(!held(&["Extra", "H"]), "an unrelated namespace counts");
+        assert!(held(&["Lib"]), "its owning namespace does not count");
+    }
+
     fn forwarder_input(
         dll: &str,
         roots: Vec<Entity>,
