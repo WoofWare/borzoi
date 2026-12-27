@@ -669,6 +669,9 @@ struct Caches {
     /// Each evaluation or env, and the count of events at its last
     /// confirmation.
     trusting: BTreeMap<(Query, Trusts), (Trusting, Epoch)>,
+    /// The count of events at the last structural one, which asks an evaluation
+    /// everything it trusts.
+    structural: Epoch,
 }
 
 impl Caches {
@@ -683,6 +686,7 @@ impl Caches {
             sources: Vfs::with_disk(Rc::clone(disk)),
             checks: BTreeMap::new(),
             trusting: BTreeMap::new(),
+            structural: Epoch(0),
         }
     }
 
@@ -711,7 +715,7 @@ impl Caches {
             let checker = &self.checker;
             let (holds, recorded) = match trusting {
                 Trusting::Evaluation(reads) => {
-                    let holds = reads.confirm(checker, false);
+                    let holds = reads.confirm(checker, *at < self.structural);
                     (holds, reads.reads().reads().reads()[0].observation.clone())
                 }
                 Trusting::Env(check) => {
@@ -1465,9 +1469,9 @@ fn a_deleted_mount_point_costs_its_device_one_event() {
     assert_eq!([asks(&left), asks(&left), asks(&left)], [1, 0, 0]);
 }
 
-/// Once a trusted read has been asked after an event, for an evaluation or for
-/// an env, no other holder asks it for that event, in that generation or a later
-/// one.
+/// Once an evaluation has asked a trusted read after an event, no holder asks it
+/// for that event, in that generation or a later one. An env's ask spares other
+/// envs alone: it does not learn where the read lies, which an evaluation needs.
 #[test]
 fn a_trusted_read_is_asked_once_for_all_that_share_it() {
     for tree in trees(&[Quiet::Neither, Quiet::Both]) {
@@ -1497,7 +1501,8 @@ fn a_trusted_read_is_asked_once_for_all_that_share_it() {
                 let asks = |held: Held| held == Held::Envs || !known || event == 0;
                 let context = format!("{first:?} first, event {event}: {tree:?}");
                 assert_eq!(costs(first) != nothing, asks(first), "{context}");
-                assert_eq!(costs(second) != nothing, !asks(first), "{context}");
+                let left = second == Held::Evaluations || !asks(first);
+                assert_eq!(costs(second) != nothing, left && asks(second), "{context}");
                 assert_eq!([costs(first), costs(second)], [nothing; 2], "{context}");
             }
         }
@@ -1514,25 +1519,59 @@ struct Evaluated {
 impl Evaluated {
     fn of(disk: &Disk) -> Evaluated {
         let checker = ReadChecks::with_disk(Rc::clone(disk));
+        let reads = Evaluated::by(&checker, disk);
+        Evaluated { checker, reads }
+    }
+
+    /// An evaluation of the text, by `checker`.
+    fn by(checker: &ReadChecks<Disk>, disk: &Disk) -> CheckedReads {
         let read = Read {
             path: p("/a/x").to_path_buf(),
             observation: answer(&disk.borrow(), (Asked::Text, "/a/x")),
         };
-        let began = ReadsBegan::now(&checker);
+        let began = ReadsBegan::now(checker);
         let check = checker.check(&read, began.epoch(), Basis::Installed);
         let reads = DatedReads::stated([read].into_iter().collect(), began);
-        let reads = CheckedReads::new(reads, &checker, (Vec::new(), vec![check]));
-        Evaluated { checker, reads }
+        CheckedReads::new(reads, checker, (Vec::new(), vec![check]))
     }
 
     fn holds_after(&mut self, disk: &Disk, structural: bool) -> bool {
         drop(self.checker.event(&Mounts::default()));
-        disk.borrow_mut().clock += 10 * SECOND;
-        self.checker.begin_generation(Nanos(disk.borrow().clock));
-        let holds = self.reads.confirm(&self.checker, structural);
-        self.checker.end_generation();
+        let (holds, _) = confirmed(&mut self.checker, disk, &mut self.reads, structural);
         holds
     }
+}
+
+/// Whether `reads` hold, in a generation of their own, and what that asked.
+fn confirmed(
+    checker: &mut ReadChecks<Disk>,
+    disk: &Disk,
+    reads: &mut CheckedReads,
+    structural: bool,
+) -> (bool, ReadCounts) {
+    disk.borrow_mut().clock += 10 * SECOND;
+    checker.begin_generation(Nanos(disk.borrow().clock));
+    let holds = reads.confirm(checker, structural);
+    (holds, checker.end_generation())
+}
+
+/// Two evaluations that trust one read ask it once between them: the second
+/// nothing, if first asked for an event after the first was, and nothing for a
+/// structural event that the first asked it for.
+#[test]
+fn evaluations_ask_what_they_share_once() {
+    let disk = Rc::new(RefCell::new(trees(&[Quiet::Neither])[0].model()));
+    let mut checker = ReadChecks::with_disk(Rc::clone(&disk));
+    let mut first = Evaluated::by(&checker, &disk);
+    let mut second = Evaluated::by(&checker, &disk);
+    let nothing = (true, ReadCounts::default());
+    drop(checker.event(&Mounts::default()));
+    assert_ne!(confirmed(&mut checker, &disk, &mut first, false), nothing);
+    drop(checker.event(&Mounts::default()));
+    assert_eq!(confirmed(&mut checker, &disk, &mut second, false), nothing);
+    drop(checker.event(&Mounts::default()));
+    assert_ne!(confirmed(&mut checker, &disk, &mut first, true), nothing);
+    assert_eq!(confirmed(&mut checker, &disk, &mut second, true), nothing);
 }
 
 /// On known mounts an evaluation that has been asked once is trusted through
@@ -1548,68 +1587,214 @@ fn a_structural_event_asks_what_is_trusted_on_known_mounts() {
     assert!(!evaluated.holds_after(&disk, true), "asked");
 }
 
-/// A trusted text that a structural event finds to be another file of the same
-/// bytes rests from then on where that is: here, through a link, on a mount that
-/// is not known.
-#[test]
-fn a_trusted_text_that_moved_rests_on_the_mount_it_moved_to() {
-    let disk = Rc::new(RefCell::new(trees(&[Quiet::Mount])[0].model()));
-    let mut evaluated = Evaluated::of(&disk);
-    assert!(evaluated.holds_after(&disk, false));
-    {
-        let mut model = disk.borrow_mut();
-        let bytes = model.bytes(p("/a/x")).unwrap();
-        model.write(p("/c/x"), &bytes);
-        model.remove(p("/a/x"));
-        assert!(model.create(p("/a/x"), Node::Link(PathBuf::from("/c/x"))));
-    }
-    assert!(evaluated.holds_after(&disk, true), "the same text");
-    disk.borrow_mut().change(Change::Write("/c/x"));
-    assert!(!evaluated.holds_after(&disk, false), "it changed");
+/// How the text at `/v/x` is found, on the first mount or by the second at `/c`,
+/// the same text each way.
+#[derive(Clone, Copy, Debug)]
+enum Way {
+    /// `/v/x` is a hard link of `/a/x`.
+    Here,
+    /// `/v/x` leads to `/c/x`.
+    FileOut,
+    /// `/v/x` leads to `/c/back`, which leads to `/a/x`: the file it is
+    /// [`Way::Here`].
+    FileOutAndBack,
+    /// `/v` leads to `/c/d`.
+    DirectoryOut,
+    /// `/v` leads to `/c/up`, which leads to `/a`.
+    DirectoryOutAndBack,
+    /// `/v/x` leads to `/a/m`, a file with the second mount to itself, as one
+    /// mounted over another has.
+    FileMounted,
 }
 
-/// An env's ask after an event that did not find a mount known tells an
-/// evaluation that shares the read nothing of where it is found now, though the
-/// mount it was found on is known again: the text at `/a/x` comes to lie on a
-/// third.
-#[test]
-fn an_env_s_ask_does_not_place_what_was_doubted() {
-    const THIRD: u64 = 3;
-    let disk = Rc::new(RefCell::new(trees(&[Quiet::Neither])[0].model()));
-    let link = |model: &mut Model, at: &str, to: &str| {
+const WAYS: [Way; 6] = [
+    Way::Here,
+    Way::FileOut,
+    Way::FileOutAndBack,
+    Way::DirectoryOut,
+    Way::DirectoryOutAndBack,
+    Way::FileMounted,
+];
+
+/// How what trusts the read comes to rest on a way that `/v` was changed to.
+#[derive(Clone, Copy, Debug)]
+enum Learnt {
+    /// A structural event has it asked, for this holder first.
+    Asked(Trusts),
+    /// An evaluation reads it again, with no event: a project's text changed.
+    ReadAgain,
+}
+
+/// Everything below `/a`, the second mount at `/c`, and no `/v`. Both have the
+/// text `/v/x` has, and another in each of its places.
+fn ways() -> Model {
+    let mut model = Model::new(1);
+    let mut put = |at: &str, node: Node| {
+        assert!(model.create(p(at), node), "{at}");
+        if at == "/c" || at == "/a/m" {
+            model.entries.get_mut(p(at)).unwrap().dev = MOUNT;
+        }
+    };
+    let link = |to: &str| Node::Link(PathBuf::from(to));
+    for dir in ["/a", "/b", "/c", "/c/d"] {
+        put(dir, Node::Dir);
+    }
+    for file in ["/a/x", "/a/m", "/c/x", "/c/d/x"] {
+        put(file, Node::File(b"x".to_vec()));
+    }
+    put("/b/x", Node::File(b"y".to_vec()));
+    put("/c/back", link("/a/x"));
+    put("/c/up", link("/a"));
+    model.quiet.insert(MOUNT);
+    model
+}
+
+/// Have `/v/x` found `way`.
+fn find(model: &mut Model, way: Way) {
+    let link = |to: &str| Node::Link(PathBuf::from(to));
+    model.remove(p("/v"));
+    let (v, x) = match way {
+        Way::Here => (Node::Dir, None),
+        Way::FileOut => (Node::Dir, Some("/c/x")),
+        Way::FileOutAndBack => (Node::Dir, Some("/c/back")),
+        Way::DirectoryOut => (link("/c/d"), None),
+        Way::DirectoryOutAndBack => (link("/c/up"), None),
+        Way::FileMounted => (Node::Dir, Some("/a/m")),
+    };
+    assert!(model.create(p("/v"), v));
+    if let Some(to) = x {
+        assert!(model.create(p("/v/x"), link(to)));
+    } else if matches!(way, Way::Here) {
+        model.link(p("/a/x"), p("/v/x"));
+    }
+}
+
+/// Every change to the second mount alone after which some [`Way`] by it finds
+/// another text.
+fn change_out(model: &mut Model, change: usize) {
+    let mut lead = |at: &str, to: &str| {
         model.remove(p(at));
         assert!(model.create(p(at), Node::Link(PathBuf::from(to))));
     };
-    {
-        let mut model = disk.borrow_mut();
-        assert!(model.create(p("/n"), Node::Dir));
-        model.entries.get_mut(p("/n")).unwrap().dev = THIRD;
-        let bytes = model.bytes(p("/c/x")).unwrap();
-        assert!(model.create(p("/n/x"), Node::File(bytes)));
-        model.entries.get_mut(p("/n/x")).unwrap().dev = THIRD;
-        link(&mut model, "/a/x", "/c/x");
-        model.clock += 10 * SECOND;
+    match change {
+        0 => lead("/c/back", "/b/x"),
+        1 => lead("/c/up", "/b"),
+        2 => model.write(p("/c/x"), b"y"),
+        3 => model.write(p("/c/d/x"), b"y"),
+        4 => model.write(p("/a/m"), b"y"),
+        _ => unreachable!("a change of {CHANGES_OUT}"),
     }
-    let mut evaluated = Evaluated::of(&disk);
-    assert!(evaluated.holds_after(&disk, false));
-    // The second mount is not known, and leads to the third, which is not either.
-    link(&mut disk.borrow_mut(), "/c/x", "/n/x");
-    disk.borrow_mut().quiet.extend([MOUNT, THIRD]);
-    drop(evaluated.checker.event(&Mounts::default()));
-    disk.borrow_mut().clock += 10 * SECOND;
-    evaluated
-        .checker
-        .begin_generation(Nanos(disk.borrow().clock));
-    let read = &evaluated.reads.reads().reads().reads()[0];
-    let epoch = evaluated.checker.epoch();
-    let env = evaluated.checker.check(read, epoch, Basis::Installed);
-    assert!(evaluated.checker.holds_after_event(&env), "the same text");
-    // The second is known again, by the next event, and something rests on it.
-    disk.borrow_mut().quiet.remove(&MOUNT);
-    evaluated.checker.rests_on(MOUNT, p("/c"));
-    evaluated.checker.end_generation();
-    disk.borrow_mut().change(Change::Write("/n/x"));
-    assert!(!evaluated.holds_after(&disk, false), "it changed");
+}
+
+const CHANGES_OUT: usize = 5;
+
+/// A trusted read rests on the way it was last found by, not on one it was found
+/// by before with the same answer: over every two ways, however the second is
+/// learnt and whichever one call to the disk fails meanwhile, a silent change on
+/// a mount that is not known is heard of at the next event.
+#[test]
+fn a_trusted_read_rests_on_the_way_it_was_last_found() {
+    let queries = [
+        (Asked::Text, "/v/x"),
+        (Asked::Dll, "/v/x"),
+        (Asked::Kind, "/v/x"),
+        (Asked::LinkKind, "/v/x"),
+        (Asked::Canonical, "/v/x"),
+        (Asked::Listing, "/v"),
+    ];
+    let learnt = [
+        Learnt::Asked(Trusts::Evaluation),
+        Learnt::Asked(Trusts::Env),
+        Learnt::ReadAgain,
+    ];
+    let mut cells = Vec::new();
+    for first in WAYS {
+        for then in WAYS {
+            for learnt in learnt {
+                for query in queries {
+                    for change in 0..CHANGES_OUT {
+                        cells.push((first, then, learnt, query, change));
+                    }
+                }
+            }
+        }
+    }
+    let stale = on_threads(&cells, |&(first, then, learnt, query, change)| {
+        let mut stale = Vec::new();
+        for between in [0, 1] {
+            // Each call of the generation that learns the way fails in turn,
+            // until it makes no more.
+            for fails in std::iter::once(None).chain((0..).map(Some)) {
+                let mut model = ways();
+                find(&mut model, first);
+                let disk = Rc::new(RefCell::new(model));
+                let mut caches = Caches::holding(&disk, Held::Together);
+                let evaluation_first = [Trusts::Evaluation, Trusts::Env];
+                let holders: &[Trusts] = match learnt {
+                    Learnt::Asked(Trusts::Evaluation) => &evaluation_first,
+                    Learnt::Asked(Trusts::Env) => &[Trusts::Env, Trusts::Evaluation],
+                    Learnt::ReadAgain => &[Trusts::Evaluation],
+                };
+                let ask = |caches: &mut Caches, holders: &[Trusts]| {
+                    disk.borrow_mut().clock += 10 * SECOND;
+                    let mut stale = false;
+                    caches.costs(&disk, |caches| {
+                        for &holder in holders {
+                            stale |= caches.holder_is_stale(&disk, query, holder);
+                        }
+                    });
+                    stale
+                };
+                let event = |caches: &mut Caches| caches.hint(&disk, &[None], None);
+                assert!(!ask(&mut caches, &evaluation_first));
+                event(&mut caches);
+                assert!(!ask(&mut caches, &evaluation_first));
+                find(&mut disk.borrow_mut(), then);
+                let before = match learnt {
+                    Learnt::Asked(_) => {
+                        event(&mut caches);
+                        caches.structural = caches.checker.epoch();
+                        None
+                    }
+                    // Held until its replacement is made, as the workspace holds
+                    // it.
+                    Learnt::ReadAgain => caches.trusting.remove(&(query, Trusts::Evaluation)),
+                };
+                disk.borrow_mut().failing = fails;
+                assert!(
+                    !ask(&mut caches, holders),
+                    "{first:?}, {then:?}, {learnt:?}, {query:?}"
+                );
+                let failed = disk.borrow_mut().failing.take().is_none();
+                drop(before);
+                for _ in 0..between {
+                    event(&mut caches);
+                    ask(&mut caches, holders);
+                }
+                change_out(&mut disk.borrow_mut(), change);
+                event(&mut caches);
+                if ask(&mut caches, holders) {
+                    stale.push(format!(
+                        "{} {} found {first:?}, then {then:?}, {learnt:?}, call {fails:?} failing, \
+                         {between} events, change {change}",
+                        query.0.name(),
+                        query.1
+                    ));
+                }
+                if fails.is_some() && !failed {
+                    break;
+                }
+            }
+        }
+        stale
+    });
+    let stale = stale.concat();
+    assert!(
+        stale.is_empty(),
+        "{} stale:\n{}",
+        stale.len(),
+        stale.join("\n")
+    );
 }
 
 /// [`a_deleted_directory_costs_its_device_one_event`], of what an env and an
