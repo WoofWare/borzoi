@@ -42,6 +42,13 @@
 //!   each family per file, graded with `common::recovery::grade` and pinned in
 //!   `tests/manifests/recovery_sweep.txt`, keyed by file, deletion offset and
 //!   family, with every case's verdict listed.
+//! * **FsYacc's engine** ([`fsyacc_engine_under_deletion`]): one
+//!   implementation file in [`ENGINE_FILE_STRIDE`] our parser reads cleanly,
+//!   [`ENGINE_TOKENS_PER_FILE`] token deletions and one member-name deletion
+//!   each, every deleted file graded by `fsyacc_engine::grade` (where the
+//!   engine reports syntax errors against F#'s FS0010s, and how it ends).
+//!   Each case that does not agree is listed in
+//!   `tests/manifests/fsyacc_deletion_sweep.txt`, after the count of cases.
 //!
 //! The FCS-free halves are pure. They draw [`TOKEN_POSITIONS_PER_FILE`] and
 //! [`MEMBER_POSITIONS_PER_FILE`] cases from every clean file by default;
@@ -112,6 +119,13 @@ struct CleanFile {
     src: String,
     parse: Parse,
 }
+
+/// One implementation file in this many is swept by
+/// [`fsyacc_engine_under_deletion`], drawn by its key's hash.
+const ENGINE_FILE_STRIDE: u64 = 3;
+
+/// Token deletions [`fsyacc_engine_under_deletion`] draws per file.
+const ENGINE_TOKENS_PER_FILE: usize = 8;
 
 /// FNV-1a: a stable, dependency-free hash for deterministic sampling.
 fn fnv(bytes: &[u8]) -> u64 {
@@ -638,6 +652,69 @@ fn recovered_trees_match_fcs_under_deletion() {
     let manifest = Manifest::from_keyed(entries).unwrap_or_else(|e| panic!("manifest entry: {e}"));
     check_manifest(
         "recovery_sweep",
+        &manifest,
+        &regenerate_ignored("recovery_sweep"),
+    );
+}
+
+/// FsYacc's engine over files with a token or a member name deleted, graded
+/// against F# as the corpus is (`fsyacc_engine::grade`): every case that
+/// does not agree, F#'s parse stopping among them, is listed.
+#[cfg(feature = "fsyacc-engine")]
+#[test]
+#[ignore = "corpus sweep against FCS; run with --ignored under nix develop"]
+fn fsyacc_engine_under_deletion() {
+    let root = corpus_root();
+    let paths: Vec<PathBuf> = corpus_paths(&root)
+        .into_iter()
+        .filter(|p| !is_sig(p))
+        .filter(|p| fnv(corpus_relative(&root, p).as_bytes()).is_multiple_of(ENGINE_FILE_STRIDE))
+        .collect();
+    // Per sampled file our parser reads cleanly: how many cases, and each
+    // that does not agree.
+    let swept: Vec<(usize, Vec<(String, String)>)> = par_map(paths.len(), |i| {
+        let Some(file) = clean_file(&root, &paths[i]) else {
+            return (0, Vec::new());
+        };
+        let ext = file
+            .path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("fs")
+            .to_owned();
+        let cases = cases_for(&file, Some(ENGINE_TOKENS_PER_FILE), Some(1));
+        let mut pinned = Vec::new();
+        for case in &cases {
+            let mut tmp = NamedTempFile::with_suffix(format!(".{ext}")).expect("tempfile");
+            std::io::Write::write_all(&mut tmp, delete(&file.src, &case.deleted).as_bytes())
+                .expect("write");
+            let graded = crate::fsyacc_engine::grade(tmp.path(), &fcs_ast_batch(tmp.path()));
+            if let Some(why) = crate::fsyacc_engine::pin(graded) {
+                pinned.push((
+                    format!("{}@{} {}", file.key, case.deleted.start, case.family.name()),
+                    why,
+                ));
+            }
+        }
+        (cases.len(), pinned)
+    });
+    let cases: usize = swept.iter().map(|(n, _)| n).sum();
+    let mut tally: BTreeMap<String, usize> = BTreeMap::new();
+    let mut entries = vec![("(cases)".to_string(), format!("cases={cases}"))];
+    for (_, pinned) in swept {
+        for (key, why) in pinned {
+            let head = why.split(['(', ' ', ':']).next().unwrap_or("").to_owned();
+            *tally.entry(head).or_default() += 1;
+            entries.push((key, why));
+        }
+    }
+    eprintln!("fsyacc engine under deletion: {cases} cases");
+    for (k, n) in &tally {
+        eprintln!("  {n:5} {k}");
+    }
+    let manifest = Manifest::from_keyed(entries).unwrap_or_else(|e| panic!("manifest entry: {e}"));
+    check_manifest(
+        "fsyacc_deletion_sweep",
         &manifest,
         &regenerate_ignored("recovery_sweep"),
     );

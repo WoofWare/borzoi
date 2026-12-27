@@ -109,15 +109,15 @@ const DIVERGENCE_SAMPLE: usize = 40;
 /// heavyweight `ParseTree` is left to [`normalise_fcs_dump`], which re-reads the
 /// same line.
 #[derive(Deserialize)]
-struct BatchMeta {
+pub struct BatchMeta {
     #[serde(rename = "Path")]
-    path: String,
+    pub path: String,
     #[serde(rename = "Error")]
-    error: Option<String>,
+    pub error: Option<String>,
     #[serde(rename = "ParseHadErrors")]
-    parse_had_errors: Option<bool>,
+    pub parse_had_errors: Option<bool>,
     #[serde(rename = "IsScript")]
-    is_script: Option<bool>,
+    pub is_script: Option<bool>,
 }
 
 /// The one outcome each corpus file gets. The manifest names it by
@@ -550,8 +550,54 @@ fn is_signature_path(path: &Path) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case("fsi"))
 }
 
-fn is_script_path(path: &Path) -> bool {
+pub fn is_script_path(path: &Path) -> bool {
     path.extension()
         .and_then(|s| s.to_str())
         .is_some_and(|s| s.eq_ignore_ascii_case("fsx"))
+}
+
+/// FsYacc's engine over the terminals FCS's lex filter returns for every
+/// implementation file, UTF-8 or not, graded (`crate::fsyacc_engine::grade`)
+/// on where it reports syntax errors and how it ends: each file that does
+/// not agree with F# is listed in `tests/manifests/fsyacc_corpus.txt`, with
+/// why, after the count of files graded.
+#[cfg(feature = "fsyacc-engine")]
+#[test]
+#[ignore = "full-corpus FsYacc engine (us + FCS); run with --ignored under nix develop"]
+fn fsyacc_engine_over_the_corpus() {
+    use crate::fsyacc_engine::{Graded, grade, pin};
+    let root = corpus_root();
+    let mut files = collect_fsharp_corpus_files(&root)
+        .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
+    sort_by_corpus_key(&root, &mut files);
+    files.retain(|p| !is_signature_path(p));
+    // Each file's listing, if it does not agree, and whether F# reports a
+    // syntax error in it, so that the run says how many files the places
+    // were compared in.
+    let graded: Vec<(Option<(String, String)>, bool)> = par_map(files.len(), |i| {
+        let path = &files[i];
+        let json = fcs_ast_batch(path);
+        let graded = grade(path, &json);
+        let syntax_errors = !matches!(graded, Graded::NoFcsVerdict(_))
+            && crate::common::fcs_error_numbers(&json).contains(&10);
+        (
+            pin(graded).map(|why| (corpus_relative(&root, path), why)),
+            syntax_errors,
+        )
+    });
+    eprintln!(
+        "fsyacc engine over the corpus: {} files, {} where F# reports FS0010",
+        files.len(),
+        graded.iter().filter(|(_, s)| *s).count()
+    );
+    // Every file is graded, so the ones not listed are those that agree.
+    let pinned: Vec<(String, String)> = std::iter::once(corpus_count_item(files.len()))
+        .chain(graded.into_iter().filter_map(|(pin, _)| pin))
+        .collect();
+    let actual = Manifest::from_keyed(pinned).expect("one entry per file");
+    check_manifest(
+        "fsyacc_corpus",
+        &actual,
+        &regenerate_ignored("parser_corpus_diff"),
+    );
 }
