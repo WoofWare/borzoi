@@ -6,9 +6,11 @@
 //! made from itself to a search of the graph.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path};
 
 use borzoi_generate::{BadPath, Input, Malformed, Manifest, OutputPath, SourcePath};
+use borzoi_oracle_harness::hostile::{Dimension, coverage, name};
 use proptest::prelude::*;
 
 const DOCUMENT: &str = include_str!("../../../../../docs/generator-manifest.md");
@@ -436,7 +438,11 @@ fn what_is_no_manifest_is_refused() {
         let text = format!("{head}{}", output("A.fs", input));
         let says = ["\"A.fs\"".to_owned(), format!("{input:?}")];
         let error = refused(&text, &[&says[0], &says[1]]);
-        assert!(matches!(error, Malformed::NoOutput { .. }), "{error:?}");
+        match error {
+            Malformed::NoOutput { .. } => assert!(input.starts_with("Gen/")),
+            Malformed::MayBeInside { .. } => assert!(!input.starts_with("Gen/")),
+            other => panic!("{other:?}"),
+        }
     }
     let text = format!("{head}[[output]]\nfile = \"A.fs\"\ngenerator = \"Gen/g.wasm\"\n");
     assert!(matches!(
@@ -450,10 +456,11 @@ fn what_is_no_manifest_is_refused() {
         "src/\u{212a}it/A.fs",
         "SRC/Kit",
         "śrc/kit/A.fs",
+        "ß/ﬁt/A.fs",
     ] {
         let text = format!("{kit}{}", output("A.fs", input));
         let error = refused(&text, &["\"A.fs\""]);
-        assert!(matches!(error, Malformed::NoOutput { .. }), "{error:?}");
+        assert!(matches!(error, Malformed::MayBeInside { .. }), "{error:?}");
     }
     for input in [
         "src/kít.fs",
@@ -462,10 +469,15 @@ fn what_is_no_manifest_is_refused() {
         "ßrc",
         "ssrc/kit/A.fs",
         "日本/kit.fs",
+        "é/kits",
     ] {
         let text = format!("{kit}{}", output("A.fs", input));
         assert!(Manifest::read(&text).is_ok(), "{input}");
     }
+    // A generator is held to the same.
+    let text = format!("{head}[[output]]\nfile = \"A.fs\"\ngenerator = \"gen/g.wasm\"\n");
+    let error = refused(&text, &["gen/g.wasm"]);
+    assert!(matches!(error, Malformed::MayBeInside { .. }), "{error:?}");
     let round = [
         ("A.fs", "Gen/B.fs"),
         ("B.fs", "Gen/C.fs"),
@@ -475,5 +487,105 @@ fn what_is_no_manifest_is_refused() {
     refused(
         &format!("{head}{round}"),
         &["\"B.fs\" from \"C.fs\" from \"B.fs\""],
+    );
+}
+
+/// Whether an output, made from `B.fs` in what an input's path calls `other`, is taken to be
+/// made from a file on disk, where the manifest's directory is `directory`.
+fn is_from_disk(directory: &str, other: &str) -> Result<bool, Malformed> {
+    let input = quoted(&format!("{other}/B.fs"));
+    let text = format!(
+        "version = 1\ndirectory = {}\n\
+         [[output]]\nfile = \"A.fs\"\ngenerator = \"g.wasm\"\ninputs.a = {input}\n\
+         [[output]]\nfile = \"B.fs\"\ngenerator = \"g.wasm\"\n",
+        quoted(directory)
+    );
+    let manifest = Manifest::read(&text)?;
+    let made = manifest
+        .outputs()
+        .iter()
+        .find(|output| output.file.as_str() == "A.fs");
+    Ok(matches!(made.unwrap().inputs["a"], Input::Source(_)))
+}
+
+/// A path that this system takes into the directory is never one to read from disk: over
+/// every hostile name against its twin and the plain name, and every character of the basic
+/// plane against each name of ASCII letters that one may be written for.
+///
+/// The system is asked, so on Linux, where no two of these are one, this says little.
+#[test]
+fn a_path_into_the_directory_is_never_read_from_disk() {
+    let root = tempfile::tempdir().unwrap();
+    let is_one = |directory: &str, other: &str| {
+        let identity = |name: &str| {
+            let metadata = std::fs::metadata(root.path().join(name)).ok()?;
+            Some((metadata.dev(), metadata.ino()))
+        };
+        // One that is too long to make is no other's.
+        let _ = std::fs::create_dir_all(root.path().join(directory));
+        identity(directory).is_some() && identity(directory) == identity(other)
+    };
+    let mut aliases = 0;
+    let mut check = |directory: &str, other: &str| {
+        let is_one = is_one(directory, other);
+        let read = is_from_disk(directory, other);
+        assert!(!(is_one && read == Ok(true)), "{other:?} is {directory:?}");
+        if directory == other {
+            assert_eq!(read, Ok(false), "{directory:?}");
+        }
+        aliases += usize::from(is_one && directory != other);
+        match read {
+            Ok(true) => "a file on disk",
+            Ok(false) => "an output",
+            Err(_) => "refused",
+        }
+    };
+    let excluded = [(
+        Dimension::NonUtf8,
+        "a manifest is text, which has no other bytes",
+    )];
+    let census = coverage::open(file!(), "manifest_names", &excluded);
+    for (stem, ext) in [("Lib", ""), ("assets", ".d")] {
+        let plain = format!("{stem}{ext}");
+        census.reached(&BTreeSet::new(), check(&plain, &plain));
+        for entry in name::alphabet().entries() {
+            if !entry.value.varies(stem, ext) {
+                continue;
+            }
+            let name = entry.value.render(stem, ext);
+            let twin = entry.value.twin(stem, ext);
+            let names = [Some(name), twin].into_iter().flatten();
+            let names: Vec<String> = names.filter_map(|n| Some(n.to_str()?.to_owned())).collect();
+            for other in &names {
+                for directory in names.iter().chain([&plain]) {
+                    if OutputPath::directory(directory).is_ok() {
+                        let outcome = check(directory, other);
+                        census.reached(&BTreeSet::from([entry.dimension]), outcome);
+                    }
+                }
+            }
+        }
+    }
+    let letters = ('a'..='z').map(String::from);
+    let several = [
+        "ff", "fi", "fl", "ffi", "ffl", "st", "ss", "ij", "dz", "lj", "nj",
+    ];
+    let names: Vec<String> = letters.chain(several.map(str::to_owned)).collect();
+    for name in &names {
+        std::fs::create_dir_all(root.path().join(name)).unwrap();
+    }
+    for c in ('\u{80}'..='\u{ffff}').map(String::from) {
+        // Most are the name of nothing here, which takes one look.
+        if root.path().join(&c).exists() {
+            for name in &names {
+                check(name, &c);
+            }
+        }
+    }
+    if cfg!(target_os = "macos") {
+        assert!(aliases > 5, "{aliases}");
+    }
+    census.finish(
+        "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-cst --test all generator::manifest::",
     );
 }

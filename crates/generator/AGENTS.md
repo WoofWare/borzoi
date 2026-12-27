@@ -117,7 +117,8 @@ WoofWare.Myriad's own test, at the pinned commit; to a reference that writes the
 text for drawn files; and to F#'s checker, which takes what is generated beside its source.
 
 `manifest.rs` writes out drawn manifests and reads them back, and holds paths to the standard
-library's reading of every short text.
+library's reading of every short text. It asks the system it runs on which names are one, so
+run it on macOS after a change to what is taken to be in the directory.
 
 ```sh
 nix develop -c cargo test -p borzoi-cst --test all generator::

@@ -65,7 +65,7 @@ systems this is for are Linux and macOS.
 An input that is in `directory` is another output, and is named as the outputs are, with
 `directory` before it: `Generated/Client.fs`. One that is no output is refused, and so is a
 generator that is in `directory`. So is a path that macOS may take for one in `directory`, as
-it takes `generated` for `Generated`, and `ſrc` for `src`. The input's contents are what is generated for it, and not
+it takes `generated` for `Generated`, and `aßets` for `assets`. The input's contents are what is generated for it, and not
 what is on disk.
 
 The order of the outputs means nothing. One that is made from itself, through any number of

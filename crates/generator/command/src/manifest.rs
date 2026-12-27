@@ -77,6 +77,14 @@ pub enum Malformed {
         /// What it is made from or by.
         path: SourcePath,
     },
+    /// The output `file` is made from `path`, or by it, which macOS may take to be in the
+    /// directory of the generated files, though it is not written as they are.
+    MayBeInside {
+        /// The output that is made.
+        file: OutputPath,
+        /// What it is made from or by.
+        path: SourcePath,
+    },
     /// Each of these outputs is made from the next, and the last from the first.
     Cycle(Vec<OutputPath>),
 }
@@ -109,6 +117,13 @@ impl fmt::Display for Malformed {
                 f,
                 "the output {:?} needs {:?}, which is in the directory of the generated files \
                  and is not one of them",
+                file.as_str(),
+                path.as_str()
+            ),
+            Malformed::MayBeInside { file, path } => write!(
+                f,
+                "the output {:?} needs {:?}, which some systems may take to be in the directory \
+                 of the generated files; one that is there is written as the directory is",
                 file.as_str(),
                 path.as_str()
             ),
@@ -203,8 +218,14 @@ impl Manifest {
                 file: file.clone(),
                 path: path.clone(),
             };
-            if place(&directory, &generator) != Place::Outside {
-                return Err(no_output(&generator));
+            let unclear = |path: &SourcePath| Malformed::MayBeInside {
+                file: file.clone(),
+                path: path.clone(),
+            };
+            match place(&directory, &generator) {
+                Place::Outside => {}
+                Place::Inside(_) => return Err(no_output(&generator)),
+                Place::Unclear => return Err(unclear(&generator)),
             }
             let inputs = inputs.into_iter().map(|(name, input)| {
                 let input = match place(&directory, &input) {
@@ -214,7 +235,7 @@ impl Manifest {
                         let output = files.iter().find(is_it);
                         Input::Output(output.ok_or_else(|| no_output(&input))?.clone())
                     }
-                    Place::Unclear => return Err(no_output(&input)),
+                    Place::Unclear => return Err(unclear(&input)),
                 };
                 Ok((name, input))
             });
@@ -283,12 +304,22 @@ fn place<'a>(directory: &OutputPath, path: &'a SourcePath) -> Place<'a> {
     if let Some(inside) = inside.and_then(|rest| rest.strip_prefix('/')) {
         return Place::Inside(inside);
     }
-    // macOS takes a letter for its capital, and for the ASCII letter that a few others are
-    // written as (`ſ` is `s`), each one for one.
+    // macOS takes a letter for its capital, and some that are not ASCII for one that is or for
+    // two or three (`ß` for `ss`, `ﬃ` for `ffi`), but never an ASCII letter for another. So of
+    // a name that is not all ASCII, what is has to be in the other, in order, and each of the
+    // rest may stand for any three letters or fewer.
     let may_be = |(part, wanted): (&str, &str)| {
-        let letters = part.chars().zip(wanted.chars());
-        part.chars().count() == wanted.len() && { letters }
-            .all(|(c, w)| !c.is_ascii() || c.eq_ignore_ascii_case(&w))
+        if part.is_ascii() {
+            return part.eq_ignore_ascii_case(wanted);
+        }
+        let (known, others): (Vec<char>, Vec<char>) = part.chars().partition(char::is_ascii);
+        if known.len() + 3 * others.len() < wanted.len() {
+            return false;
+        }
+        let mut wanted = wanted.chars();
+        known
+            .into_iter()
+            .all(|c| wanted.any(|w| w.eq_ignore_ascii_case(&c)))
     };
     let parts: Vec<&str> = path.as_str().split('/').collect();
     let wanted: Vec<&str> = directory.as_str().split('/').collect();
