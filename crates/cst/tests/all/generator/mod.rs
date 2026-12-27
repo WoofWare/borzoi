@@ -6,7 +6,11 @@
 //! reads a message where the document's decoder does and nowhere else, and what it
 //! reads is what the document says is there, by the grammar's names
 //! ([`input_of`], [`output_of`]).
+//!
+//! [`run`] holds the loop that runs a generator, and [`module`] a generator that is a
+//! WebAssembly module.
 
+mod module;
 mod run;
 mod schema;
 

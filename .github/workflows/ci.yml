@@ -190,11 +190,13 @@ jobs:
           nix develop --command cargo clippy -p borzoi-syntax-wire -- -D warnings
           nix develop --command env RUSTDOCFLAGS="-D warnings" cargo doc -p borzoi-syntax-wire --no-deps --document-private-items
 
-      # And `borzoi-generator`'s `host`, likewise.
+      # And `borzoi-generator`'s `host`, likewise, and the code of the tests'
+      # generator that is there only in the module.
       - name: Lint and document borzoi-generator without the host
         run: |
           nix develop --command cargo clippy -p borzoi-generator -- -D warnings
           nix develop --command env RUSTDOCFLAGS="-D warnings" cargo doc -p borzoi-generator --no-deps --document-private-items
+          nix develop --command cargo clippy -p borzoi-generator-fixture --target wasm32-unknown-unknown -- -D warnings
 
       # Each of these crates turns its own `test-support` feature on for its
       # tests, and the LSP's dev-dependencies turn it on too, so every

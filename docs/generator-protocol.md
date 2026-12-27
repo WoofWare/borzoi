@@ -96,6 +96,38 @@ No two of an `Input`'s `answers` are of one request.
   is the wire says, by its digest; which language it is of only the request does,
   since a facade may be several's.
 
+## A generator as a WebAssembly module
+
+A generator may be a WebAssembly module, a binary one of the core specification. It
+imports nothing, since all that a generator has is in its input, and it exports three
+things:
+
+| export | type | what it is |
+| --- | --- | --- |
+| `memory` | a memory | where the host puts the input, and finds the output |
+| `allocate` | `(i32) -> (i32)` | given a length in bytes, where in `memory` the host may write that many |
+| `step` | `(i32, i32) -> (i64)` | given where the input is and its length, where the output is, in the high 32 bits, and its length, in the low |
+
+For each call of `step` the host makes a new instance of the module, calls `allocate` once
+with the input's length, writes the `Input` there, and calls `step` with that place and
+that length. It copies the `Output` out of `memory` and drops the instance. So a module
+frees nothing, and what it keeps in its memory or its globals is gone at the next call.
+Every number is unsigned. Any other export is ignored.
+
+A module that is not like this is refused before it is run. A call is refused if
+
+- it takes more than 256 MiB of memory, counting 16 bytes for each element of a table;
+- it is not finished after 10000000000 units of fuel, about one for each instruction;
+- it traps. A stack that is too deep is a trap: calls may be 65536 deep, and have 16 MiB of
+  locals between them. A generator that has a reason to give says it with `refuse`;
+- what `allocate` or `step` gives is not in `memory`.
+
+None of these depends on the machine, and neither does anything a module computes: a NaN
+that an operation makes is always the canonical one, with its sign bit clear.
+
+The host has WebAssembly 2.0 but for its vectors, and of 3.0 it has several memories, tail
+calls and extended constant expressions.
+
 ## Why variants have names
 
 Requests and results are what grows. A host that is given a kind of request it does

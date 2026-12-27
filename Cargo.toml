@@ -5,6 +5,7 @@ members = [
     "crates/corpus-diff",
     "crates/cst",
     "crates/generator",
+    "crates/generator/fixture",
     "crates/lsp",
     "crates/msbuild",
     "crates/nuget",
@@ -32,6 +33,7 @@ borzoi-assembly = { path = "crates/assembly" }
 borzoi-astgen = { path = "tools/astgen" }
 borzoi-cst = { path = "crates/cst" }
 borzoi-generator = { path = "crates/generator" }
+borzoi-generator-fixture = { path = "crates/generator/fixture" }
 borzoi-msbuild = { path = "crates/msbuild" }
 borzoi-nuget = { path = "crates/nuget" }
 borzoi-oracle-harness = { path = "crates/oracle-harness" }
@@ -91,6 +93,12 @@ tracing = "0.1"
 tracing-opentelemetry = "0.34"
 tracing-subscriber = "0.3"
 url = "2"
+# The interpreter a source generator's module runs in. `deterministic` makes every
+# NaN one value, so that a module's answer is of its input alone, on any machine.
+# Without `memory64` and `wat`, which it takes by default.
+wasmi = { version = "2.0.6", default-features = false, features = ["auto-dispatch", "deterministic", "stable", "std", "validate"] }
+# The text form of a module, for the tests' own.
+wat = "1"
 
 # Third-party crates are optimised in dev and test builds; the workspace's own
 # crates are not. The test suites spend much of their CPU in dependency code

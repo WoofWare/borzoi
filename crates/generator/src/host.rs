@@ -12,7 +12,7 @@ use borzoi_cst::parser::{FileKind, ParseDiagnostic, ParseOptions, parse_with_opt
 use borzoi_print_wire::File;
 use borzoi_syntax_wire::WriteError;
 
-use crate::{Input, Language, Output, ReadError, Request};
+use crate::{Input, Language, Output, ReadError, Request, Stopped};
 
 /// The most times [`run`] calls a generator. A call is needed for each time that
 /// what a generator asks for depends on an answer, or, of one that asks for one
@@ -49,6 +49,8 @@ pub struct SourceFile {
 pub enum Refusal {
     /// The generator's own reason.
     Generator(String),
+    /// A call of the generator gave nothing.
+    Stopped(Stopped),
     /// What the generator gave is no [`Output`]: for one, a request of a kind that
     /// is not known here.
     Malformed(ReadError),
@@ -86,6 +88,7 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Refusal::Generator(why) => write!(f, "the generator refuses: {why}"),
+            Refusal::Stopped(why) => write!(f, "the generator was stopped: {why}"),
             Refusal::Malformed(error) => write!(f, "the generator's answer: {error}"),
             Refusal::Undeclared(path) => write!(
                 f,
@@ -125,7 +128,8 @@ impl fmt::Display for Refusal {
 impl std::error::Error for Refusal {}
 
 /// Runs `step`, a generator as a function from the bytes of an [`Input`] to those of
-/// an [`Output`], until it gives a file or refuses, or is refused.
+/// an [`Output`], until it gives a file or refuses, or is refused. That is
+/// [`Module::step`](crate::Module::step), for one that is a WebAssembly module.
 ///
 /// The answers it is given are made from `declared` and nothing else: this opens no
 /// file. The file it gives is one that `borzoi-print`'s constructors take.
@@ -138,7 +142,7 @@ impl std::error::Error for Refusal {}
 /// If there is no file, for the first reason met. The requests of one call are
 /// answered in their order.
 pub fn run(
-    mut step: impl FnMut(&[u8]) -> Vec<u8>,
+    mut step: impl FnMut(&[u8]) -> Result<Vec<u8>, Stopped>,
     parameters: Vec<u8>,
     declared: &Declared,
 ) -> Result<File, Refusal> {
@@ -149,7 +153,8 @@ pub fn run(
     let mut calls = 0;
     loop {
         calls += 1;
-        match Output::read(&step(&input.write())).map_err(Refusal::Malformed)? {
+        let output = step(&input.write()).map_err(Refusal::Stopped)?;
+        match Output::read(&output).map_err(Refusal::Malformed)? {
             Output::Done(file) => return borzoi_print_wire::read(&file).map_err(Refusal::File),
             Output::Refuse(why) => return Err(Refusal::Generator(why)),
             Output::Need(..) if calls == MAX_ROUNDS => return Err(Refusal::TooManyRounds),

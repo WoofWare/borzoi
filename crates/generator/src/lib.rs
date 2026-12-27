@@ -11,8 +11,9 @@
 //! a generator gives, and of `borzoi-syntax-wire`, a syntax tree it asks for.
 //!
 //! Without its `host` feature this crate depends on nothing, so a generator that
-//! links it links no parser. With it there is the other side, `run`, which drives
-//! a generator and answers what it asks for.
+//! links it links no parser. With it there is the other side: `run`, which drives
+//! a generator and answers what it asks for, and `Module`, a generator that is a
+//! WebAssembly module.
 //!
 //! # What the readers guarantee
 //!
@@ -27,12 +28,16 @@
 
 #[cfg(feature = "host")]
 mod host;
+#[cfg(feature = "host")]
+mod module;
 mod wire;
 
 use std::collections::BTreeMap;
 
 #[cfg(feature = "host")]
 pub use host::{Declared, MAX_ROUNDS, MAX_SOURCE_BYTES, Refusal, SourceFile, SyntaxErrors, run};
+#[cfg(feature = "host")]
+pub use module::{MAX_FUEL, MAX_MEMORY, Module, NotAGenerator, Stopped, TABLE_ELEMENT_BYTES};
 pub use wire::{Malformed, ReadError};
 
 /// The schema this crate reads and writes: a digest of the format in

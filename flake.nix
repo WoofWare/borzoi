@@ -63,6 +63,9 @@
       mkRustToolchain = pkgs:
         pkgs.rust-bin.stable.latest.default.override {
           extensions = [ "rust-src" "clippy" "rustfmt" ];
+          # What a source generator is compiled to (`docs/generator-protocol.md`).
+          # `borzoi-cst`'s tests build one.
+          targets = [ "wasm32-unknown-unknown" ];
         };
 
       # Cargo's own fetcher (used inside crane's fixed-output deps build)
