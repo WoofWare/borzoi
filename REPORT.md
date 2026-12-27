@@ -1,6 +1,6 @@
 # Report: #2032, restarted with plain closures only
 
-- **Commit:** `1c34e46` on `claude/plain-framework-producers-2032`, one commit on `origin/main` `a127902`. Round 5, with the F#-in-between test; the code is as in `0349879`. Earlier rounds:
+- **Commit:** `4535061` on `claude/plain-framework-producers-2032`, one commit on `863d1f4`, which main has moved past. Round 6, held back from review pending an independent design review: see Round 6 below. Round 5's final state was `1c34e46`, reviewed as `3a73a0f`. Earlier rounds:
   - round 1: `458cd0e`, reviewed as `b03561f`;
   - round 2: `0a26f85`, reviewed as `5847e02`;
   - round 3: `79d1300`, reviewed as `5729aaf`;
@@ -528,3 +528,125 @@ Commands:
 - the test, run alone: passed (148 s);
 - workspace clippy: clean;
 - the checks on `1c34e46` (on `a127902`, which hadn't moved): fmt, workspace clippy and `cargo test -p borzoi` all passed, with lib 1231 and `tests/all` 801 (the new test among them).
+
+## Round 6: the fifth review's three points, the cross table, and a second hunt that found nine more wrong answers
+
+I started from `3a73a0f` (signed) and kept its credit lines. The change is amended in place to `4535061`, on `863d1f4`. **It is not ready for the sixth review.** The hunt below found nine wrong answers on the entry's side, and I've stopped to ask for an independent design review, as CLAUDE.md requires (see the end of this section).
+
+### The three points
+
+1. **P1, the kept set.**
+   - `GraphRefTargets` now carries `entry_csharp: EntryCsharpEdges`, a type of its own. It holds the entry node's own edges, as the graph keeps them, whose targets are C# nodes, apart from `csharp` (every C# node).
+   - `csharp_builds` takes both, through `csharp_project_ref_edges` and `plan_csharp_builds`.
+   - New test-support entry point `planned_csharp_builds(entry, tfm, workspace, base)`: it builds the graph as the env does (seeded by `env_ref_tfms`), then `graph_ref_targets`, then `csharp_builds`. The real-build tests use it, so no test can hand the planner a kept set the graph wouldn't make.
+   - Mutation, taking the kept set from every C# node again: the generator fails on App's dropped edge to P2 with F6 → P2 kept, which is the review's shape.
+2. **P2, the served build's references.** `restored_project_references(project, tfm)` reads `restore.frameworks[tfm]`, or the one build's where there is one, else `None`, which declines.
+   - Mutation, the union of every build's: the cross table fails at `net8-only/csharp/two`, X declined.
+3. **P3, tests that could pass if everything declined.** The F# test now pins the named plans per row, and takes the env's expected namespaces from `ReferencePath` alone. The other tests in the file can't pass on all-declines:
+   - the grid requires `named > 0`, and each plain cell must equal the plan without the guards;
+   - the chain tests pin named or declined per reference;
+   - each wrong-answer test pins a specific `Err` reason, and `two_projects…` and the folder-mates test pin specific outcomes.
+
+### The cross table you asked for (real builds)
+
+`the_entry_s_own_edge_crossed_with_its_other_routes_and_builds` has 48 entries under one root, restored through one solution and built as projects through one traversal. Its three dimensions:
+- App's own edge to Deep: plain; `SetTargetFramework`; `SkipGetTargetFrameworkProperties`; `SetConfiguration`; restore-only; or `net8.0`-only;
+- how else App reaches Deep: alone; through C# X; through F# Fs; or both;
+- App's builds: `net10.0`, or `net8.0;net10.0`.
+
+Every plan the env makes is held to App's `net10.0` `ReferencePath`, and the set of plans and which are named are pinned. The results:
+- **App's edge kept** (plain), **or absent from the served build** (`net8-only`): every plan is named, and matches `ReferencePath` (`Deep/bin/Debug/net10.0`).
+- **App's edge dropped by the graph:** every plan whose closure holds Deep is declined `CSHARP_ENTRY_EDGE_UNFOLLOWED`. In one-build cells the plan without the guards would have been wrong (`Some(false)`). In `skip-tfm/csharp/two` it would have been right: with two builds, `SkipGetTargetFrameworkProperties` hands Deep App's own `net10.0`. That decline is sound but costs something.
+- **What App compiles against of Deep:**
+  - `set-tfm`: `net8.0`;
+  - `set-configuration`: `bin/Release/net10.0`;
+  - `skip-tfm`: nothing with one build, `net10.0` with two;
+  - `restore-only`: nothing.
+
+**Harness finding.** Built through the solution, App compiled against Deep's *Debug* build despite `SetConfiguration="Configuration=Release"`: a solution build assigns referenced projects' configurations itself. A per-project build gives Release. The tests build each entry as a project, as `dotnet build App.fsproj` does. The claim is against that build. Whether a solution build is in scope too is a question for you.
+
+### Generator
+
+`every_project_asked_for…` now generates:
+- F# projects in between, `F{k}`, each referencing C# projects, one edge in three dropped by the graph;
+- entries of one build or two;
+- the entry node carrying exactly its kept edges.
+
+It asserts that each of these occurs.
+
+### The group's time
+
+The grid restores all twelve of its entries at once (`restore_all`, one solution) and asks MSBuild's choices in one traversal (`msbuild_choices_all`). Its tallies are identical: whole grid 454 / 60 / 20 / 374 / 56, SDK 8 31 / 12 / 12 / 7 / 1. Both grids now take 75 s together, where the whole grid alone took about 170 s.
+
+The cross table takes 87 s for 48 builds. The F# test is now the longest, at about 150 s, because it runs the real sidecar for each of its nine rows. The group as a whole took 238 s, while the hunt agent was building at the same time.
+
+`a_closure_project_the_entry_references_by_an_unkept_edge_is_declined` is folded into the cross table (its four rows are `*/csharp/one`).
+
+### The second hunt (entry's side only)
+
+A fresh agent hunted on `5bdcdbd` (these fixes), with the claim, the code and all six review records. Every row was a real build: `ReferencePath` of App's `net10.0` build, against `plans_from_graph`. **Nine rows are wrong.** Each was rebuilt alone and gave the same result:
+
+| case | fixture | App's `ReferencePath` | plan | verdict |
+|---|---|---|---|---|
+| props-tfm | App → Deep `Properties="TargetFramework=net8.0"` | Deep net8.0 | Deep {Deep@net10.0} | WRONG |
+| props-config | App → Deep `Properties="Configuration=Release"` | no Deep (the outer build ran) | Deep {Deep@net10.0} | WRONG |
+| props-config-x | App → X `Properties="Configuration=Release"` | X Release, Deep Debug | X {X, Deep} Debug | WRONG |
+| referring-tfm | App sets `ReferringTargetFrameworkForProjectReferences` to .NETCoreApp 8.0 | Deep net8.0 | Deep {Deep@net10.0} | WRONG |
+| nuget-target-moniker | App sets `NuGetTargetMoniker` to .NETCoreApp 8.0 | Deep net8.0 | Deep {Deep@net10.0} | WRONG |
+| dup-additional-tfm | App → Deep plain, and → Deep `AdditionalProperties="TargetFramework=net8.0"` | Deep net8.0 (both built, RAR kept one) | Deep {Deep@net10.0} | WRONG |
+| dup-additional-release | the same, with `Configuration=Release` | Deep Release | Deep {Deep@net10.0} | WRONG |
+| dup-set-configuration | App → Deep plain, and → Deep `SetConfiguration` Release | Deep Release | Deep {Deep@net10.0} | WRONG |
+| x-dup-set-configuration | App → X plain, and → X `SetConfiguration` Release | X Release | X {X, Deep} | WRONG |
+
+The full table, with the rows it found sound, is in `hunt_2032b.rs`, as is the reproducing source; I kept a copy. The rows it found sound:
+- `ExcludeAssets` and `IncludeAssets`;
+- `ReferenceOutputAssembly`, with and without `OutputItemType`;
+- `Private`, `Aliases` and `PrivateAssets`;
+- `DisableTransitiveProjectReferences`, set always or only outside the restore;
+- `BuildReference=false` set only outside the restore;
+- `AdditionalProperties` alone.
+
+It also notes rows that pass by `ReferencePath` but where MSBuild builds the project twice for App: duplicate edges carrying `SetTargetFramework`, and build-only `Set*` edges. They pass only because RAR's tie-break keeps the build the plan names. In one, App compiles against **both** builds (DeepV with a versioned Release).
+
+The three mechanisms:
+1. **`Properties` on the entry's edge.** `Properties` is missing from `borzoi_msbuild`'s `is_unmodelled_significant_reference_metadata` (`evaluator/item_pass.rs:1277`), so the walk keeps the edge as plain. The `MSBuild` task applies it to the referenced project, in place of `SetConfiguration;SetPlatform;SetTargetFramework`.
+2. **Two entry edges to one project, one plain and one with metadata.** The graph keeps the plain one, so `kept` holds the project and rule 0 passes. MSBuild builds both, and RAR keeps one of them.
+3. **Entry properties that steer MSBuild's choice of build, but not NuGet's**: `ReferringTargetFrameworkForProjectReferences` and `NuGetTargetMoniker`.
+
+### Why I stopped, and what I'm asking
+
+CLAUDE.md says to stop and ask for an independent design review when two rounds in a row have findings that chain to the previous round's fix, or when a structural redesign is about to be proposed. Both hold now:
+- Round 5's W1 to W4 (entry edges the graph drops) led to `kept`.
+- Review 5 found `kept` mixing in the F# route.
+- This hunt found duplicate edges, which `kept` can't see, and two more P2P inputs on the entry's side.
+
+Each fix has closed one MSBuild knob of the project-reference protocol, and the protocol has more.
+
+**Small declines are available for 1 and 2. They aren't written.**
+- For 1, add `Properties` to the evaluator's list. That is a change in `borzoi-msbuild`, which drops such an edge everywhere, the direction that loses answers rather than gives wrong ones.
+- For 2, decline every C# reference of an entry whose own node is `references_incomplete` or `references_uncertain`. An edge with unmodelled metadata makes the node incomplete; I haven't verified that it does so here.
+
+**3 has no small fix.** A deny-list of property names (`ForeignDefinitions::properties` holding either name) is the same shape the reviews have kept extending. The sound version is a positive domain:
+- commit only where no document outside the SDK defines any property that the P2P targets read, as `borzoi_msbuild::fsc` does for the compiler's inputs;
+- or ask MSBuild itself for the entry's `_MSBuildProjectReferenceExistent`, which the opt-in already permits, since it runs MSBuild targets.
+
+Either is a redesign of how the plan learns what the entry references.
+
+So I'm asking for an independent design review, by a reviewer that hasn't seen my reasoning, before anything more goes to codex. It should be given:
+- the code at `4535061`;
+- the six review records, which are under `refs/reviews/claude/plain-framework-producers-2032/{1..5}` and the restart's predecessor;
+- this report;
+- `hunt_2032b.rs`.
+
+Until it reports, I'll write no more fixes.
+
+### Commands, round 6
+
+- The lib tests touched after each change. The generator, extended, passes, and the kept-set mutation fails it as described.
+- `producer_framework_msbuild_diff::` (14 tests): passed, 238 s with the hunt running alongside.
+  - The cross table failed twice on the way, both times through the test: a solution would not hold two projects named `App` in one folder, and the solution build's configuration assignment. It also failed once on my assertion that the unguarded plan is always wrong, which isn't so for two-build `skip-tfm`.
+- The full gate on `b5a983e` (on `265d09c`):
+  - passed: fmt; workspace clippy; `hostile::`; `cargo test -p borzoi` (lib 1231, `tests/all` 801); the `lsp` sweeps; the grids unchanged;
+  - failed: `borzoi` docs. The public test-support `planned_csharp_build` and `planned_csharp_builds` linked to private items. They're plain code spans now, and the docs pass.
+- Rebased with no conflict onto `863d1f4` (#2266, `generator`), as `4535061`. Reran fmt, workspace clippy, the docs and `cargo test -p borzoi` (lib 1231, `tests/all` 801): all passed.
+- **Not rebased onto the latest main:** `origin/main` moved again to `c470c94` (#2271, `lsp`) while the checks ran. This push is a handover for the design review, not one for codex, so I'll rebase once the design is settled.
