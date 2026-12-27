@@ -379,6 +379,69 @@ pub fn resolve_transitive_project_tfms(
     transitive_project_tfms(&top_assets, consumer_tfm, top_csproj_path, &declared)
 }
 
+/// Whether every build the project at `project` declares is plain, as its
+/// own `obj/project.assets.json` records it: each `project.frameworks` entry's
+/// alias (`targetAlias`, else its key) is the framework the build really
+/// targets (`framework`, else its key, as the .NET 10 SDK's NuGet and earlier
+/// ones write them), and that framework names no platform. `None` where the
+/// file does not read or parse.
+///
+/// Among plain builds an alias is its framework, so a choice between them by
+/// alias is the choice NuGet makes between them by framework
+/// (`GetReferenceNearestTargetFrameworkTask`, #2032).
+pub fn builds_are_plain(project: &Path, observer: &Observer) -> Option<bool> {
+    #[derive(serde::Deserialize)]
+    struct Assets {
+        project: Project,
+    }
+    #[derive(serde::Deserialize)]
+    struct Project {
+        frameworks: BTreeMap<String, Framework>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Framework {
+        framework: Option<String>,
+        #[serde(rename = "targetAlias")]
+        target_alias: Option<String>,
+    }
+    let text = msbuild_observed::read_to_string(observer, &assets_path_for(project)).ok()?;
+    let assets: Assets = serde_json::from_str(&text).ok()?;
+    Some(assets.project.frameworks.iter().all(|(key, build)| {
+        let effective = build.framework.as_deref().unwrap_or(key);
+        let alias = build.target_alias.as_deref().unwrap_or(key);
+        alias == effective && !effective.contains('-')
+    }))
+}
+
+/// The framework the restore of the project at `project` recorded, under its
+/// build `tfm`, for each project that build references: its own
+/// `<ProjectReference>`s and every project they bring, which the SDK makes
+/// references of the build too (`IncludeTransitiveProjectReferences`). Keyed
+/// by each project's path as the restore spells it, beside the project,
+/// with `.` and `..` resolved by their text: MSBuild's project, which two
+/// spellings of one file by a link are two of. Read through
+/// `enumerate_one_for_tfm`, so a target keyed by its long name is found as it
+/// is for the env.
+pub fn recorded_project_frameworks(
+    project: &Path,
+    tfm: &str,
+    observer: &Observer,
+) -> Result<BTreeMap<PathBuf, String>, ProjectAssetsError> {
+    let assets = read_raw_assets(&assets_path_for(project), observer)?;
+    let dir = project
+        .parent()
+        .expect("a project path has a parent directory");
+    Ok(enumerate_one_for_tfm(&assets, dir, tfm)?
+        .into_iter()
+        .filter_map(|reference| match reference {
+            Reference::ProjectRef {
+                project_path, tfm, ..
+            } => Some((crate::paths::lexically_normalize(&project_path), tfm)),
+            _ => None,
+        })
+        .collect())
+}
+
 fn assets_path_for(csproj_path: &Path) -> PathBuf {
     csproj_path
         .parent()
