@@ -23,7 +23,7 @@
 //! the separate `.pdb` on disk and confirm it belongs to the DLL.
 
 mod metadata;
-pub use metadata::{PortablePdb, SequencePoint, SourceChecksum};
+pub use metadata::{ChecksumsOf, PortablePdb, SequencePoint, SourceChecksum};
 
 use crate::fsharp_resource::{MAX_DEFLATE_OUTPUT_BYTES, decompress_deflate_limited};
 use crate::reader::{Cursor, Section, rva_to_slice};
