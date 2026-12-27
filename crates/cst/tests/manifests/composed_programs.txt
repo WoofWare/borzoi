@@ -2011,8 +2011,6 @@
 5800 | FCS rejects, we accept
 5800 | moves Types@117 from module M@6/nested@60, we have Types in module M@6: `[<A>]`
 5803 | loses Expr@212, we have nothing: `(1) end`
-5803 | loses Let@44, we have Expr in module M@6/nested@15: `let rec g x = (1, 2)`
-5803 | loses Let@83, we have nothing: `let rec g x = match a with`
 5803 | loses NestedModule@181, we have nothing: `[<A>]`
 5804 | loses Let@50, we have nothing: `[<A; B>]`
 5824 | FCS accepts, we reject
