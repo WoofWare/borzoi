@@ -55,7 +55,7 @@
 //! `docs/parser-recovery-oracle.md` describes the gates built on this and what
 //! they still find divergent.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
 
 use borzoi_cst::directives::{Directive, recognise_directive};
@@ -69,10 +69,12 @@ use serde_json::Value;
 
 use super::LineIndex;
 use super::catch_unwind_silent;
+use super::inside::{Item, fcs_items, our_items};
 use super::normalised_ast::{
-    NormalisedDecl, NormalisedModule, NormalisedSigDecl, NormalisedSigModule, fcs_impl_decl_unit,
-    fcs_impl_module_header, fcs_sig_decl_unit, fcs_sig_module_header, impl_decl_unit,
-    impl_module_header, normalise_fcs_dump, normalise_parse, sig_decl_unit, sig_module_header,
+    NormalisedDecl, NormalisedModule, NormalisedRoot, NormalisedSigDecl, NormalisedSigModule,
+    fcs_impl_decl_unit, fcs_impl_module_header, fcs_sig_decl_unit, fcs_sig_module_header,
+    impl_decl_unit, impl_module_header, normalise_fcs_dump, normalise_parse, sig_decl_unit,
+    sig_module_header,
 };
 use super::range_audit::{
     fcs_byte_range, fcs_impl_decl_range, fcs_sig_decl_range, first_significant_token_from,
@@ -607,7 +609,7 @@ pub struct Verdict {
     pub first_divergence: Option<String>,
     /// Every offending unit's key, so that a second divergence in a file that
     /// already diverges still moves its line.
-    pub offenders: std::collections::BTreeSet<UnitKey>,
+    pub offenders: BTreeSet<UnitKey>,
 }
 
 /// How many offending units [`Verdict::token_with_offenders`] lists by key.
@@ -695,7 +697,7 @@ pub fn compare_units(fcs: &[Unit], ours: &[Unit], damage: &Damage, layout: &Layo
     // stops a broken type's range short of the error that broke it), and the
     // relation must not read that disagreement as one side keeping the unit
     // clean.
-    let damaged: std::collections::BTreeSet<&UnitKey> = fcs
+    let damaged: BTreeSet<&UnitKey> = fcs
         .iter()
         .chain(ours)
         .filter(|u| damage.touches(&u.range))
@@ -714,7 +716,7 @@ pub fn compare_units(fcs: &[Unit], ours: &[Unit], damage: &Damage, layout: &Layo
     let mut compared = 0;
     let mut beyond_fcs = 0;
     let mut first_divergence = None;
-    let mut offenders = std::collections::BTreeSet::new();
+    let mut offenders = BTreeSet::new();
     let mut offend = |key: &UnitKey, why: &dyn Fn() -> String| {
         offenders.insert(key.clone());
         first_divergence.get_or_insert_with(why);
@@ -758,7 +760,7 @@ pub fn compare_units(fcs: &[Unit], ours: &[Unit], damage: &Damage, layout: &Layo
     // an abandoned construct parsed as declarations of their own: each sits
     // next to one of our own errors, so the whole unit is damaged, but where
     // it begins is not, and FCS begins nothing there.
-    let starts = |units: &[Unit]| -> std::collections::BTreeSet<UnitKey> {
+    let starts = |units: &[Unit]| -> BTreeSet<UnitKey> {
         units
             .iter()
             .filter(|u| !damage.touches(&(u.range.start..u.range.start)))
@@ -767,8 +769,8 @@ pub fn compare_units(fcs: &[Unit], ours: &[Unit], damage: &Damage, layout: &Layo
     };
     let fs = starts(fcs);
     let os = starts(ours);
-    let all_ours: std::collections::BTreeSet<&UnitKey> = ours.iter().map(|u| &u.key).collect();
-    let all_fcs: std::collections::BTreeSet<&UnitKey> = fcs.iter().map(|u| &u.key).collect();
+    let all_ours: BTreeSet<&UnitKey> = ours.iter().map(|u| &u.key).collect();
+    let all_fcs: BTreeSet<&UnitKey> = fcs.iter().map(|u| &u.key).collect();
     for key in &fs {
         if !all_ours.contains(key) {
             offend(key, &|| format!("{key}: only FCS starts a unit here"));
@@ -1354,4 +1356,394 @@ pub fn crlf_units_differ(source: &str) -> Option<String> {
         };
         format!("LF: [{}]\nCRLF: [{}]", show(&want), show(&got))
     })
+}
+
+/// Grades sources that nobody chose one by one: a table's product, or random ones.
+/// `cases` are `(name, source)` pairs, each parsed by us and by FCS. Everything
+/// that differs from FCS is held to `main`, and nothing else is. Whoever adds a
+/// source to a hand-made grid has to answer for how we read it; these only show
+/// whether we read one worse than `main` does. Each difference is a line:
+///
+/// - `{name} | FCS accepts, we reject`, `both accept, with different trees`,
+///   `both accept, and a tree cannot be compared` (its normaliser does not model
+///   it), `FCS rejects, we accept` or `we panic`;
+/// - `{name} | loses {kind}@{offset} `{first line}`` for a declaration FCS keeps and
+///   we do not, matched by start and kind; the file's header unit is not graded,
+///   its first declaration is;
+/// - the same for each thing inside a declaration ([`super::inside`]): a `member`, an
+///   `object member`, a `type after and` or a `binding after and`;
+/// - `{name} | places …` for one of either that we keep in another module, or in
+///   another type, exception, object expression, interface block or `let`.
+///
+/// With [`Compared::Verdicts`], only the first of these.
+///
+/// All of them are pinned in `tests/manifests/{sweep}.txt`. What else happens to one
+/// follows `docs/parser-recovery-oracle.md` ("What recovery must match"):
+///
+/// - A `places` line for a source that FCS rejects is pinned and nothing more, so
+///   that a lost declaration may be won back into the wrong module.
+/// - Every other line must be in the base file, which has those of the parser on
+///   `main` (`tools/cst-grid-base.sh`), or in `accepted`, with its reason and its
+///   issue at the call site. That is for broken sources, where a loss is weighed.
+/// - A source that FCS accepts and `main` reads right is a hard gate: `accepted`
+///   may name a line for one only where `main` misreads it already.
+///
+/// `update` is the command that regenerates the manifest, for the failure message.
+///
+/// With `explain` naming one case, prints its source and its lines and checks
+/// nothing.
+pub fn check_sources_no_worse_than_on_main(
+    sweep: &str,
+    compared: Compared,
+    update: &str,
+    cases: &[(String, String)],
+    accepted: &[&str],
+    explain: Option<&str>,
+) {
+    use super::corpus_manifest::{base_entries, check_manifest, check_no_worse_than_base};
+    use super::par_map;
+    use borzoi_oracle_harness::manifest::Manifest;
+
+    if let Some(wanted) = explain {
+        let (_, source) = cases
+            .iter()
+            .find(|(name, _)| name == wanted)
+            .unwrap_or_else(|| panic!("no case is named {wanted:?}"));
+        println!("{source}");
+        for difference in differences_from_fcs(compared, source) {
+            println!("{}", difference.what);
+        }
+        return;
+    }
+    let differences: Vec<(String, Difference)> = par_map(cases.len(), |i| {
+        let (name, source) = &cases[i];
+        differences_from_fcs(compared, source)
+            .into_iter()
+            .map(|difference| (format!("{name} | {}", difference.what), difference))
+            .collect::<Vec<_>>()
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    let lines = |gated: bool| -> Vec<String> {
+        differences
+            .iter()
+            .filter(|(_, d)| !gated || d.gate != Gate::Pinned)
+            .map(|(line, _)| line.clone())
+            .collect()
+    };
+    let actual = Manifest::from_entries(lines(false)).expect("one line per case and finding");
+    check_manifest(sweep, &actual, update);
+    check_no_worse_than_base(sweep, &lines(true), accepted);
+    let excused: Vec<&str> = differences
+        .iter()
+        .filter(|(line, d)| d.gate == Gate::Valid && accepted.contains(&line.as_str()))
+        .map(|(line, _)| line.split(" | ").next().expect("a name"))
+        .collect();
+    if !excused.is_empty() {
+        let base = base_entries(sweep);
+        let misread: HashSet<&str> = base.iter().filter_map(|l| l.split(" | ").next()).collect();
+        let right: Vec<&str> = excused
+            .into_iter()
+            .filter(|n| !misread.contains(n))
+            .collect();
+        assert!(
+            right.is_empty(),
+            "`main` reads these valid sources of `{sweep}` right, so nothing may be accepted for \
+             them:\n{}",
+            right.join("\n")
+        );
+    }
+}
+
+/// What [`check_sources_no_worse_than_on_main`] compares of each source.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Compared {
+    /// The verdict, and the tree of a source that both accept.
+    Verdicts,
+    /// Those, and the declarations kept and what is inside them.
+    Everything,
+}
+
+/// One line of [`check_sources_no_worse_than_on_main`] for one source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Difference {
+    what: String,
+    gate: Gate,
+}
+
+/// What a [`Difference`] that `main` does not have means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gate {
+    /// A source that FCS accepts is read worse.
+    Valid,
+    /// A source that FCS rejects is read worse.
+    Broken,
+    /// Nothing: a declaration of a source that FCS rejects is kept elsewhere.
+    Pinned,
+}
+
+/// FCS's dump of `source` as an implementation file.
+pub(super) fn fcs_dump_of(source: &str) -> String {
+    use std::io::Write;
+    let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    super::fcs_ast_batch(tmp.path())
+}
+
+/// The lines of [`check_sources_no_worse_than_on_main`] for one source.
+fn differences_from_fcs(compared: Compared, source: &str) -> Vec<Difference> {
+    // A parse that panics keeps nothing.
+    let parse = catch_unwind_silent(|| borzoi_cst::parser::parse(source)).ok();
+    compare_with_fcs(compared, source, parse.as_ref(), &fcs_dump_of(source))
+}
+
+/// [`differences_from_fcs`] for a tree of ours, `None` for a panic, and a dump of
+/// FCS's.
+fn compare_with_fcs(
+    compared: Compared,
+    source: &str,
+    parse: Option<&Parse>,
+    json: &str,
+) -> Vec<Difference> {
+    let fcs_accepts = !super::fcs_parse_had_errors(json);
+    let worse = if fcs_accepts {
+        Gate::Valid
+    } else {
+        Gate::Broken
+    };
+    let elsewhere = if fcs_accepts {
+        Gate::Valid
+    } else {
+        Gate::Pinned
+    };
+    let mut out = Vec::new();
+    let mut add = |gate, what: String| out.push(Difference { what, gate });
+
+    let mut same_tree = false;
+    match parse {
+        None => add(worse, "we panic".to_string()),
+        Some(parse) => match (fcs_accepts, parse.errors.is_empty()) {
+            (true, false) => add(worse, "FCS accepts, we reject".to_string()),
+            (false, true) => add(worse, "FCS rejects, we accept".to_string()),
+            (false, false) => {}
+            (true, true) => {
+                // `Err` for a tree that its normaliser does not model.
+                let normalise = |f: &dyn Fn() -> NormalisedRoot| {
+                    catch_unwind_silent(std::panic::AssertUnwindSafe(f)).map_err(|_| ())
+                };
+                let ours = normalise(&|| normalise_parse(parse));
+                let fcs = normalise(&|| normalise_fcs_dump(json));
+                match accepted_trees_differ(&ours, &fcs) {
+                    Some(what) => add(worse, what.to_string()),
+                    None => same_tree = true,
+                }
+            }
+        },
+    }
+    if compared == Compared::Verdicts {
+        return out;
+    }
+
+    let line = |start: usize| source[start..].lines().next().unwrap_or("");
+    let ours = parse.map_or_else(Vec::new, our_units);
+    for unit in fcs_units(json, source) {
+        let UnitKey { scope, start, kind } = &unit.key;
+        if kind == "Module" && scope.is_empty() {
+            continue;
+        }
+        match ours
+            .iter()
+            .find(|o| o.key.start == *start && o.key.kind == *kind)
+        {
+            None => add(worse, format!("loses {kind}@{start} `{}`", line(*start))),
+            Some(o) if o.key.scope != *scope => add(
+                elsewhere,
+                format!(
+                    "places {kind}@{start} `{}` in {}, FCS in {}",
+                    line(*start),
+                    show_scope(&o.key.scope),
+                    show_scope(scope)
+                ),
+            ),
+            Some(_) => {}
+        }
+    }
+    let ours = parse.map_or_else(BTreeSet::new, our_items);
+    let fcs = fcs_items(json, source);
+    // Two trees that are one tree hold the same things: a difference here is in how
+    // one of the two sides is read.
+    assert!(
+        !same_tree || ours == fcs,
+        "{source}\nours: {ours:?}\nFCS: {fcs:?}"
+    );
+    for item in &fcs {
+        let same = |o: &&Item| (o.start, o.what, o.kind) == (item.start, item.what, item.kind);
+        let mut kept = ours.iter().filter(same).peekable();
+        match kept.peek().copied() {
+            None => add(worse, format!("loses {item} `{}`", line(item.start))),
+            Some(first) => {
+                if !kept.any(|o| o.holder == item.holder) {
+                    add(
+                        elsewhere,
+                        format!(
+                            "places {item} `{}` in what starts at {}, FCS at {}",
+                            line(item.start),
+                            first.holder,
+                            item.holder
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The finding for a source that both accept, given each side's tree, `Err` where
+/// its normaliser does not model it.
+fn accepted_trees_differ<T: PartialEq>(
+    ours: &Result<T, ()>,
+    fcs: &Result<T, ()>,
+) -> Option<&'static str> {
+    match (ours, fcs) {
+        (Ok(ours), Ok(fcs)) if ours == fcs => None,
+        (Ok(_), Ok(_)) => Some("both accept, with different trees"),
+        _ => Some("both accept, and a tree cannot be compared"),
+    }
+}
+
+/// A unit's enclosing modules, outermost first, as `module[0]/nested@12`.
+fn show_scope(scope: &[Scope]) -> String {
+    let parts: Vec<String> = scope
+        .iter()
+        .map(|s| match s {
+            Scope::Module(i) => format!("module[{i}]"),
+            Scope::Nested(at) => format!("nested@{at}"),
+        })
+        .collect();
+    if parts.is_empty() {
+        "the file".to_string()
+    } else {
+        parts.join("/")
+    }
+}
+
+/// A tree that cannot be compared is a finding, whichever side it is on.
+#[test]
+fn an_accepted_tree_that_cannot_be_compared_is_a_finding() {
+    let uncompared = Some("both accept, and a tree cannot be compared");
+    assert_eq!(accepted_trees_differ(&Ok(1), &Ok(1)), None);
+    assert_eq!(
+        accepted_trees_differ(&Ok(1), &Ok(2)),
+        Some("both accept, with different trees")
+    );
+    assert_eq!(accepted_trees_differ(&Err(()), &Ok(1)), uncompared);
+    assert_eq!(accepted_trees_differ(&Ok(1), &Err(())), uncompared);
+    assert_eq!(accepted_trees_differ::<u8>(&Err(()), &Err(())), uncompared);
+}
+
+/// The differences of `source` where our parser reads it with each of `hidden`, which
+/// is one text of it, blanked out: a tree of ours that has lost that.
+fn differences_without(source: &str, hidden: &[&str]) -> Vec<Difference> {
+    let mut read = source.to_string();
+    for text in hidden {
+        assert_eq!(read.matches(text).count(), 1, "{text:?} in {read:?}");
+        read = read.replace(text, &" ".repeat(text.len()));
+    }
+    let parse = borzoi_cst::parser::parse(&read);
+    compare_with_fcs(
+        Compared::Everything,
+        source,
+        Some(&parse),
+        &fcs_dump_of(source),
+    )
+}
+
+/// Two members are told apart by where they start: where FCS keeps one and we keep
+/// the other, that is a loss. (Case 10598 of the random edits.)
+#[test]
+fn another_member_does_not_make_up_for_a_lost_one() {
+    let source = "module A = begin
+    type T with
+        member _.M = 1
+       static member N x = x
+    let y = 1
+end
+let z = 3
+";
+    let lost = Difference {
+        what: "loses member Member@63 `static member N x = x`".to_string(),
+        gate: Gate::Broken,
+    };
+    let without_n = differences_without(source, &["static member N x = x"]);
+    assert!(without_n.contains(&lost), "{without_n:?}");
+    let without_m = differences_without(source, &["member _.M = 1"]);
+    assert!(!without_m.contains(&lost), "{without_m:?}");
+}
+
+/// A construct that a normaliser does not model hides no loss beside it. (Case 2246
+/// of the random edits: the `[<A` that is not closed is the construct.)
+#[test]
+fn a_loss_shows_beside_what_no_normaliser_models() {
+    let source = "namespace N
+type U = { X: int } with member _.P = 1; member _.Q = 2
+exception E of int with
+    override _.Message = \"\"
+module B =
+    let f a =
+        match a with
+        | 1 -> 2
+    [<A
+    let g = { new I with member _.M = 1 }
+";
+    let parse = borzoi_cst::parser::parse(source);
+    assert!(
+        catch_unwind_silent(|| normalise_parse(&parse)).is_err(),
+        "our tree is modelled now: use another construct"
+    );
+    let lost = |member: &str| {
+        differences_without(source, &[member])
+            .into_iter()
+            .filter(|d| d.what.starts_with("loses") && d.what.contains(member))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(lost("member _.M = 1").len(), 1);
+    assert_eq!(lost("member _.Q = 2").len(), 1);
+    assert_eq!(
+        differences_without(source, &[])
+            .iter()
+            .filter(|d| d.what.contains("_.M ="))
+            .count(),
+        0
+    );
+}
+
+/// A declaration kept in another module, and a member kept in another type, are
+/// recorded only where FCS rejects the source.
+#[test]
+fn a_place_is_gated_only_in_valid_code() {
+    let cases: [(&str, &[&str], &str); 2] = [
+        (
+            "module A = begin\n    let x = 1\nend\n",
+            &["module A = begin", "end"],
+            "places Let@21 `let x = 1` in module[0], FCS in module[0]/nested@0",
+        ),
+        (
+            "type T() =\n    let a = 1\ntype U() =\n    member _.M = 1\n",
+            &["type U() ="],
+            "places member Member@40 `member _.M = 1` in what starts at 5, FCS at 30",
+        ),
+    ];
+    for (source, hidden, what) in cases {
+        for (end, gate) in [("", Gate::Valid), ("    )\n", Gate::Pinned)] {
+            let source = format!("{source}{end}");
+            let found = differences_without(&source, hidden);
+            let wanted = Difference {
+                what: what.to_string(),
+                gate,
+            };
+            assert!(found.contains(&wanted), "{source:?}: {found:?}");
+        }
+    }
 }

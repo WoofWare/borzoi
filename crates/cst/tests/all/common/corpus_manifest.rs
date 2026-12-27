@@ -62,6 +62,20 @@ fn base_path(name: &str) -> PathBuf {
         .join(format!("{name}.base.txt"))
 }
 
+/// The lines of recovery grid `name`'s base file.
+pub fn base_entries(name: &str) -> std::collections::BTreeSet<String> {
+    let path = base_path(name);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!(
+            "no base file at {} ({e}). Generate it with: bash tools/cst-grid-base.sh",
+            path.display()
+        )
+    });
+    let base = Manifest::parse(&text)
+        .unwrap_or_else(|(line, e)| panic!("{} is malformed at line {line}: {e}", path.display()));
+    base.entries().iter().cloned().collect()
+}
+
 /// A recovery grid must not diverge from FCS on any cell where the base
 /// parser agrees with it: every key in `divergent` (a cell, or a cell and the
 /// declaration it grades, spelled the same under any parser) must be in the
@@ -92,17 +106,7 @@ pub fn check_no_worse_than_base(name: &str, divergent: &[String], accepted: &[&s
         .unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
         return;
     }
-    let path = base_path(name);
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
-        panic!(
-            "no base file at {} ({e}). Generate it with: bash tools/cst-grid-base.sh",
-            path.display()
-        )
-    });
-    let base = Manifest::parse(&text)
-        .unwrap_or_else(|(line, e)| panic!("{} is malformed at line {line}: {e}", path.display()));
-    let base: std::collections::BTreeSet<&str> =
-        base.entries().iter().map(String::as_str).collect();
+    let base = base_entries(name);
     let stale: Vec<&str> = accepted
         .iter()
         .copied()
@@ -117,7 +121,7 @@ pub fn check_no_worse_than_base(name: &str, divergent: &[String], accepted: &[&s
         .entries()
         .iter()
         .map(String::as_str)
-        .filter(|k| !base.contains(k) && !accepted.contains(k))
+        .filter(|k| !base.contains(*k) && !accepted.contains(k))
         .collect();
     assert!(
         worse.is_empty(),
