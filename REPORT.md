@@ -2,8 +2,28 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its third review.** Branch `claude/swallowed-closer-2124g`, one commit, `432c01831`, on the test branch's reviewed head
+**Ready for its fourth review.** Branch `claude/swallowed-closer-2124g`, one commit, `3b1c16425`, on the test branch's reviewed head
 `1f35a1a77` (#2268), which lands first. No file is accepted, rejected or given another tree than on `main`.
+
+## Since its third review: the wider grid
+
+`recover_mismatched_closer_grid` has 13,704 sources now. Nine kinds of opener go before eight kinds of closer, empty and not, in **eight
+places**: the top level, an application, a `do`, a `let`'s right-hand side, an argument there, a type's member, and an application and a `let`
+in a nested module. There are **four layouts**: all on one line, the closer on its own line, and both on their own, aligned or
+indented. The two losses of the review are among them.
+
+**The balance against `main`: 642 declarations come back, and 444 are lost.** All of it is code that F# rejects. The parser hasn't changed since the
+third review: neither new class has a small and certain fix in its condition.
+
+| class | cells | smallest example | to file |
+|---|---|---|---|
+| one expression in F#, two `let`s for us | 126 | `let x = (] let y =⏎        a` | #2273. It is the same after an argument (`let x = f a (]`), and with the closer on its own line |
+| the declaration after a nested module | 288 | `module M =⏎    f (] let y = 2⏎let z = 3` loses `z` | **New.** `main` loses `z` too after a bracket that nothing closes: `f (a let y = 2`. The module ends with no separator before `z`, and our declaration loop refuses it. The change to module declarations is meant for this |
+| the `let` that the bracket is in | 30 | `let x = [⏎    )⏎    let y = 2⏎let z = 3`: `x` becomes an expression | **New.** `main` does the same after a stray bar: `let x = [⏎    \|⏎    let y = 2`. The end of `y` is taken for the end of `x` |
+
+The 642 are all a `let` that `main` reads as an expression, in the three places that have one.
+
+The accepted file has the 444 by class. The two new ones cite #2124 until they have numbers.
 
 ## Since its second review
 
@@ -13,22 +33,7 @@ smaller for it: one line in the condition, and nothing else in that function dif
 `recover_a_let_that_a_stray_closer_ended_is_a_declaration` now has 1,280 sources: none, one or two closers on the `let`'s own line, then one,
 two or three on one line or on several, then five things that may follow.
 
-**2. Mismatched closers: one class, recorded.** A new grid, `recover_mismatched_closer_grid`, puts nine kinds of opener before eight kinds of
-closer, empty and not, with five things after them. Against `main`, **86 lost `let`s come back and 58 expressions become `let`s**, all in one
-form:
-
-```fsharp
-let x = (] let y =
-    a
-let z = 3
-```
-
-F# reads `x` and `y` as one expression here. We have two declarations. With `y`'s body on its own line F# has two as well, and there `main`
-has one expression: those are the 86. The tokens are F#'s in both, and no condition that I can see tells the two apart. The 58 are in
-`mismatched_closer_grid.accepted.txt`.
-
-**What to file:** "In broken code, after an empty bracket that a closer of another kind follows, a `let` with its body on the next line: F# has one
-expression, we have two declarations." The accepted file cites #2124 until it has a number.
+**2. Mismatched closers:** see above.
 
 **The aimed search,** 13 minutes. Three edits in four put in a closer that closes nothing or the wrong thing, or an empty pair that
 doesn't match:
@@ -43,7 +48,7 @@ I shrank a sample of the 425. Of 67 results:
 - **45 are #1493,** which more files now reach: after a `let` on a closer's line, the next declaration has no separator before
   it, and our declaration loop refuses it. The smallest is `module A =⏎ }let x=⏎    let`. The change to module declarations is for
   this.
-- **14 are the class above.**
+- **14 are #2273.**
 - 8 are neither, and I didn't trace them. The smallest is `let a=end let=⏎*`.
 
 33 of the 425 are #2263.
@@ -133,6 +138,8 @@ All on this commit's code:
 - `borzoi-cst`: 1,369 unit tests and all 4,246 integration tests
 - the sweeps `recovery` (with the three new sets), `parser-corpus`, `parser-corpus-diff`, `decl-sequence-streams` and `layout-perturbation`
 - `borzoi-oracle-harness` (290 tests)
+
+The third round changed that grid alone. For it I ran the grid, the others of its group, `fmt` and clippy again.
 
 Without the parser's condition, `recover_a_let_that_a_stray_closer_ended_is_a_declaration` fails.
 
