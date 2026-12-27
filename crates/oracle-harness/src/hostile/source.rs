@@ -33,6 +33,9 @@ pub enum Mutation {
     LineEnds(&'static str),
     /// These bytes this many times, after the file.
     AppendRepeated(&'static [u8], usize),
+    /// After the file, the first bytes, the second this many times, then the
+    /// third: a long run inside a construct (a comment, a backticked name).
+    AppendRun(&'static [u8], &'static [u8], usize, &'static [u8]),
 }
 
 impl Mutation {
@@ -76,12 +79,23 @@ impl Mutation {
                     out.extend(*bytes);
                 }
             }
+            Mutation::AppendRun(before, run, n, after) => {
+                out.extend(source.as_bytes());
+                if !source.ends_with('\n') {
+                    out.push(b'\n');
+                }
+                out.extend(*before);
+                for _ in 0..*n {
+                    out.extend(*run);
+                }
+                out.extend(*after);
+            }
         }
         out
     }
 }
 
-use Mutation::{Append, AppendRepeated, LineEnds, Prepend};
+use Mutation::{Append, AppendRepeated, AppendRun, LineEnds, Prepend};
 
 const TABLE: &[(Dimension, Mutation, &str)] = &[
     (
@@ -165,6 +179,37 @@ const TABLE: &[(Dimension, Mutation, &str)] = &[
         "a hundred thousand empty lines",
     ),
     (
+        Dimension::LongRun,
+        AppendRun(b"", b"a", 100_000, b"\n"),
+        "an identifier of a hundred thousand ASCII letters",
+    ),
+    (
+        Dimension::LongRun,
+        AppendRun(b"", "\u{e9}".as_bytes(), 100_000, b"\n"),
+        "an identifier of a hundred thousand two-byte letters: a lexer that matches a run of a \
+         Unicode class by recursion overflows its stack",
+    ),
+    (
+        Dimension::LongRun,
+        AppendRun(b"", "\u{4e2d}".as_bytes(), 100_000, b"\n"),
+        "an identifier of a hundred thousand three-byte letters",
+    ),
+    (
+        Dimension::LongRun,
+        AppendRun(b"x", "a\u{e9}\u{4e2d}_'1".as_bytes(), 20_000, b"\n"),
+        "an identifier of a hundred and twenty thousand mixed identifier characters",
+    ),
+    (
+        Dimension::LongRun,
+        AppendRun(b"// ", "\u{e9}".as_bytes(), 100_000, b"\n"),
+        "a line comment of a hundred thousand two-byte characters",
+    ),
+    (
+        Dimension::LongRun,
+        AppendRun(b"module ``", "\u{e9}".as_bytes(), 100_000, b"`` =\n    let x = 1\n"),
+        "a backticked module name of a hundred thousand two-byte characters",
+    ),
+    (
         Dimension::ByteOrderMark,
         Prepend("\u{feff}".as_bytes()),
         "a UTF-8 byte order mark, which is no part of the first token",
@@ -212,6 +257,30 @@ pub fn alphabet() -> &'static Alphabet<Mutation> {
                 .collect(),
         )
     })
+}
+
+/// An entry of the alphabet chosen by `entropy` at [`RATE`](super::RATE), as
+/// [`Alphabet::sample`](super::Alphabet::sample) chooses, but a dimension
+/// first and then one of its entries: a dimension of many entries (the long
+/// runs) is drawn no more often than one of a single entry (the byte order
+/// mark), so that a harness's generated pass reaches every dimension
+/// whatever their sizes. Every harness that draws source mutations at random
+/// draws them here.
+pub fn draw(entropy: u64) -> Option<&'static Entry<Mutation>> {
+    if !entropy.is_multiple_of(super::RATE) {
+        return None;
+    }
+    let entries = alphabet().entries();
+    let dimensions: std::collections::BTreeSet<Dimension> =
+        entries.iter().map(|e| e.dimension).collect();
+    let n = entropy / super::RATE;
+    let count = dimensions.len() as u64;
+    let dimension = *dimensions.iter().nth((n % count) as usize)?;
+    let of: Vec<&Entry<Mutation>> = entries
+        .iter()
+        .filter(|e| e.dimension == dimension)
+        .collect();
+    of.get(((n / count) % of.len() as u64) as usize).copied()
 }
 
 /// How many texts of a harness's own generator [`sweep`] draws.
@@ -362,8 +431,8 @@ fn sweep_pieces(
             .expect("a generated text")
             .current();
         let entropy = runner.rng().next_u64();
-        let drawn = super::sample(entries, entropy)
-            .and_then(|entry| Some((entry.dimension, mutated(&entry.value, &base)?)));
+        let drawn =
+            draw(entropy).and_then(|entry| Some((entry.dimension, mutated(&entry.value, &base)?)));
         let drawn = drawn.as_ref().map(|(d, text)| (*d, text.as_str()));
         if hand(&base, drawn) {
             mixed.extend(drawn.map(|(dimension, _)| dimension));
@@ -510,6 +579,9 @@ mod tests {
             Prepend(bytes) => [bytes, source.as_bytes()].concat(),
             Append(bytes) => [ended.as_bytes(), bytes].concat(),
             AppendRepeated(bytes, n) => [ended.as_bytes(), bytes.repeat(n).as_slice()].concat(),
+            AppendRun(before, run, n, after) => {
+                [ended.as_bytes(), before, run.repeat(n).as_slice(), after].concat()
+            }
             LineEnds(end) => {
                 let mut out = String::new();
                 let mut last_was_end = false;
@@ -551,6 +623,10 @@ mod tests {
             AppendRepeated(b"ab", 1),
             AppendRepeated(b"ab", 2),
             AppendRepeated(b"ab", 3),
+            AppendRun(b"", b"", 0, b""),
+            AppendRun(b"(", b"ab", 0, b")"),
+            AppendRun(b"(", b"ab", 2, b")"),
+            AppendRun(b"", b"a", 3, b""),
             LineEnds("\n"),
             LineEnds("\r"),
             LineEnds("\r\n"),
@@ -652,7 +728,16 @@ mod tests {
         );
         assert_eq!(
             appended(Dimension::LongRun),
-            BTreeSet::from([vec![b' '; 32_768], vec![b'\n'; 100_000]])
+            BTreeSet::from([
+                vec![b' '; 32_768],
+                vec![b'\n'; 100_000],
+                format!("{}\n", "a".repeat(100_000)).into_bytes(),
+                format!("{}\n", "\u{e9}".repeat(100_000)).into_bytes(),
+                format!("{}\n", "\u{4e2d}".repeat(100_000)).into_bytes(),
+                format!("x{}\n", "a\u{e9}\u{4e2d}_'1".repeat(20_000)).into_bytes(),
+                format!("// {}\n", "\u{e9}".repeat(100_000)).into_bytes(),
+                format!("module ``{}`` =\n    let x = 1\n", "\u{e9}".repeat(100_000)).into_bytes(),
+            ])
         );
         let line_ends: BTreeSet<_> = alphabet()
             .of(Dimension::LineEnds)
@@ -709,7 +794,7 @@ mod tests {
             assert!(entry.value.varies(source), "{}", entry.why);
             match entry.value {
                 Mutation::Prepend(_) => assert!(mutated.ends_with(source.as_bytes())),
-                Mutation::Append(_) | Mutation::AppendRepeated(..) => {
+                Mutation::Append(_) | Mutation::AppendRepeated(..) | Mutation::AppendRun(..) => {
                     assert!(
                         mutated.starts_with(b"module M\nlet x = 1\n"),
                         "{}",

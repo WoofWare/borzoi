@@ -26,6 +26,8 @@ pub(crate) mod ident;
 pub mod interp;
 mod kind;
 mod numeric;
+#[cfg(test)]
+pub(crate) mod work;
 pub use numeric::is_malformed_numeric;
 #[cfg(test)]
 mod tests;
