@@ -513,6 +513,7 @@ fn an_extension_namespace_is_compared_segment_by_segment() {
             names: strings(&["f"]),
             instance: Some(false),
         }],
+        pickle_strings: Vec::new(),
     };
     let fcs = [crate::common::assembly_entities::FcsExtensionMember {
         namespace: strings(&["N", "a.b"]),

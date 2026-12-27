@@ -173,6 +173,98 @@ pub fn surface_file(
     walk_file(file, preceding, assemblies, recovery, Walk::Surface).surface
 }
 
+/// Withdraw every dotted reference the walk committed to a member or case of a
+/// type of this file (`T.M`, `T.Case`, `M.T.Case`) in an expression, where a
+/// referenced module may take the path first (#1996): at an expression's
+/// written head FCS searches the modules in scope before any type, and
+/// [`ExistenceSet::a_module_may_take_the_path`](crate::assembly_env::existence::ExistenceSet)
+/// says, from the path's written segments alone, where one may.
+///
+/// A pattern is not asked: it searches the type first. An active pattern's
+/// arguments are, being expressions to FCS.
+///
+/// Asked once, over the file's whole record, so that no place that commits
+/// such a reference can leave it unasked: the walk has many, and a new one
+/// is covered as it lands. An earlier file's declaration is not in this
+/// file's arena, so its kind is unknown here; the walk asks the question
+/// where it commits one of those (an earlier file's case read through a
+/// type, and past an opened project module).
+fn withdraw_dotted_type_paths(
+    rf: &mut ResolvedFile,
+    root: &borzoi_cst::syntax::SyntaxNode,
+    assemblies: &AssemblyEnv,
+) {
+    use borzoi_cst::syntax::{NodeOrToken, SyntaxKind};
+    let existence = assemblies.existence();
+    let file = root.text_range();
+    let withdrawn: Vec<TextRange> = rf
+        .resolutions()
+        .iter()
+        .filter_map(|(&range, &res)| {
+            let def = rf.resolved_def(res)?;
+            if !matches!(
+                def.kind,
+                crate::def::DefKind::Member
+                    | crate::def::DefKind::UnionCase
+                    | crate::def::DefKind::EnumCase
+            ) || !file.contains_range(range)
+            {
+                return None;
+            }
+            let node = match root.covering_element(range) {
+                NodeOrToken::Node(node) => node,
+                NodeOrToken::Token(token) => token.parent()?,
+            };
+            // A pattern searches the type first: FCS's
+            // `ResolvePatternLongIdentPrim` takes `tyconSearch +++
+            // moduleSearch`, where an expression's `ResolveExprLongIdentPrim`
+            // takes `moduleSearch +++ tyconSearch` (`NameResolution.fs`). But
+            // an active pattern's arguments are expressions to FCS
+            // (`TcPatLongIdentActivePatternCase` converts them), so a path
+            // among an applied pattern head's arguments is asked, as any
+            // expression is: the walk cannot always tell an active pattern's
+            // arguments from a union case's nested patterns, and asking only
+            // declines.
+            let mut enclosing = node.ancestors().map(|n| n.kind()).filter(|&kind| {
+                kind == SyntaxKind::LONG_IDENT_PAT || format!("{kind:?}").ends_with("_EXPR")
+            });
+            let in_pattern = enclosing.next() == Some(SyntaxKind::LONG_IDENT_PAT)
+                && enclosing.next() != Some(SyntaxKind::LONG_IDENT_PAT);
+            if in_pattern {
+                return None;
+            }
+            let segments: Vec<String> = node
+                .descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+                .filter(|token| {
+                    token.kind() == SyntaxKind::IDENT_TOK
+                        && token.fcs_range().start() >= range.start()
+                        && token.fcs_range().start() < range.end()
+                })
+                .map(|token| crate::def::id_text(&token).into_owned())
+                .collect();
+            let path: Vec<&str> = segments.iter().map(String::as_str).collect();
+            (path.len() > 1 && existence.a_module_may_take_the_path(&path)).then_some(range)
+        })
+        .collect();
+    // The path's own segments go too: a qualifier committed as the type
+    // names the type where the module is FCS's.
+    let inner: Vec<TextRange> = rf
+        .resolutions()
+        .iter()
+        .filter(|(range, res)| {
+            !matches!(res, Resolution::Deferred(_))
+                && withdrawn
+                    .iter()
+                    .any(|w| w != *range && w.contains_range(**range))
+        })
+        .map(|(range, _)| *range)
+        .collect();
+    for range in withdrawn.into_iter().chain(inner) {
+        rf.withdraw_for_a_module_head(range);
+    }
+}
+
 /// Whether a walk descends into expressions ([`Resolver::walk`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Walk {
@@ -481,6 +573,7 @@ fn walk_file(
     let mut rf = r
         .finish()
         .into_resolved_file(prescan, item_base, recovery, walk);
+    withdraw_dotted_type_paths(&mut rf, file.syntax(), assemblies);
     rf.surface.extension_names = rf.syntactic_extension_names(file.syntax(), assemblies);
     rf.surface.damage = extension_names::damage(file.syntax(), recovery);
     rf.debug_assert_no_range_splits_a_glued_star(file.syntax());

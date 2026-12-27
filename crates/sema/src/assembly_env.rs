@@ -2065,7 +2065,7 @@ impl AssemblyEnv {
             let (roots, skips) = view.enumerate_type_defs_with_skips()?;
             match view.existence_index() {
                 Ok(index) => env.existence.add(&ExistenceInput::Read(index), &[]),
-                Err(_) => env.existence.mark_unknowable(),
+                Err(_) => env.existence.add(&ExistenceInput::Unread, &[]),
             }
             let visibility = if skips.fsharp_abbreviations_unknowable {
                 AbbreviationVisibility::Unknowable
@@ -8749,14 +8749,22 @@ pub(crate) mod from_views_tests {
     struct FakeView {
         identity: AssemblyIdentity,
         dropped_fqn: String,
+        /// Its existence index fails to read.
+        index_fails: bool,
     }
 
     impl EcmaView for FakeView {
         fn existence_index(&self) -> Result<borzoi_assembly::ExistenceIndex, ImportError> {
+            if self.index_fails {
+                return Err(ImportError::UnsupportedEcmaLayout {
+                    detail: "a synthetic view's unreadable index".to_string(),
+                });
+            }
             Ok(borzoi_assembly::ExistenceIndex {
                 il: Vec::new(),
                 pickle: borzoi_assembly::PickleLayer::Unreadable("a synthetic view".to_string()),
                 extensions: Vec::new(),
+                pickle_strings: Vec::new(),
             })
         }
         fn identity(&self) -> &AssemblyIdentity {
@@ -8793,6 +8801,56 @@ pub(crate) mod from_views_tests {
         fn fsharp_resources(&self) -> Result<Vec<FSharpResource>, ImportError> {
             Ok(vec![])
         }
+    }
+
+    /// A module whose name already ends in `Module` (`[<ModuleSuffix>]
+    /// module DemoModule`, which the pickle records as `DemoModuleModule`) is
+    /// found by the name source writes, `DemoModule`: the set keeps each
+    /// name with and without one suffix, and the written segment is looked up
+    /// as it is (#1996).
+    #[test]
+    fn a_module_named_with_its_suffix_is_found_as_written() {
+        let mut module = module_entity("A", &["Ns"], "DemoModuleModule");
+        module.nested_types = vec![module_entity("A", &[], "Leaf")];
+        let env = AssemblyEnv::from_entities(vec![module]);
+        assert!(
+            env.existence()
+                .a_module_may_take_the_path(&["DemoModule", "Leaf"])
+        );
+        assert!(
+            env.existence()
+                .a_module_may_take_the_path(&["DemoModuleModule", "Leaf"])
+        );
+        assert!(
+            !env.existence()
+                .a_module_may_take_the_path(&["Demo", "Leaf"])
+        );
+    }
+
+    /// An assembly whose existence index fails to read may hold a module of
+    /// any name (#1996): `from_views` records it as an unread index, which
+    /// the module question counts, and not as the other unknowns a stale
+    /// auto-open also raises.
+    #[test]
+    fn a_failed_existence_index_may_hold_any_module() {
+        let failed = AssemblyEnv::from_views(&[FakeView {
+            identity: ident("A"),
+            dropped_fqn: "Ns.Dropped".to_string(),
+            index_fails: true,
+        }])
+        .expect("an env");
+        assert!(
+            failed
+                .existence()
+                .a_module_may_take_the_path(&["Anything", "Leaf"])
+        );
+        // With no assembly at all, no module may.
+        let none = AssemblyEnv::from_views::<FakeView>(&[]).expect("an env");
+        assert!(
+            !none
+                .existence()
+                .a_module_may_take_the_path(&["Anything", "Leaf"])
+        );
     }
 
     /// A configurable [`EcmaView`] used to reproduce the two ways an
@@ -8840,6 +8898,7 @@ pub(crate) mod from_views_tests {
                 il: Vec::new(),
                 pickle: borzoi_assembly::PickleLayer::Unreadable("a synthetic view".to_string()),
                 extensions: Vec::new(),
+                pickle_strings: Vec::new(),
             })
         }
         fn identity(&self) -> &AssemblyIdentity {
@@ -10203,6 +10262,7 @@ pub(crate) mod from_views_tests {
             il: Vec::new(),
             pickle: borzoi_assembly::PickleLayer::NotFSharp,
             extensions: Vec::new(),
+            pickle_strings: Vec::new(),
         });
         input.manifest_identity = None;
         input.auto_opens = vec!["N.M".to_string()];
@@ -11640,6 +11700,7 @@ pub(crate) mod from_views_tests {
         // constructor now does too). A `Demo.Ext` drop marks `Demo`; an unrelated
         // namespace is untouched.
         let view = FakeView {
+            index_fails: false,
             identity: AssemblyIdentity {
                 name: "Test".to_string(),
                 version: Version {
@@ -12484,6 +12545,34 @@ mod extension_view_guard {
             assert!(
                 !certify.contains(&format!("{bad}(")),
                 "the open certification reads `{bad}`"
+            );
+        }
+    }
+
+    /// The module-head question (#1996) is the existence set's alone: the
+    /// resolver's side hands it the written path and reads nothing else of
+    /// the env, so no view of what is in scope can enter the answer
+    /// (`ExistenceSet::a_module_may_take_the_path`, which the test below
+    /// keeps from naming the env).
+    #[test]
+    fn the_module_head_question_reads_only_the_existence_set() {
+        let resolver = include_str!("resolve/assembly.rs");
+        let start = resolver
+            .find("fn assembly_module_may_own_head")
+            .expect("the question");
+        let body = &resolver[start..];
+        let body: String = body[..body.find("\n    }\n").expect("its end")]
+            .split_whitespace()
+            .collect();
+        let uses: Vec<&str> = body
+            .match_indices("self.")
+            .map(|(i, _)| &body[i..])
+            .collect();
+        assert!(!uses.is_empty(), "the question reads nothing: {body}");
+        for used in uses {
+            assert!(
+                used.starts_with("self.assemblies.existence()."),
+                "the question reads more than the existence set: {used}"
             );
         }
     }

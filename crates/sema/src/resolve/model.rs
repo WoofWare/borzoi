@@ -3398,6 +3398,13 @@ pub enum DeclineCause {
     /// otherwise bind — so the project reading may not be committed and the
     /// assembly one is an entity we decline to resolve through.
     AssemblyCaseHeadContends,
+    /// A referenced assembly's module of the head's name is in scope (by an
+    /// `open`, an implicit or assembly-level auto-open, the enclosing
+    /// namespace or the root) and may hold the rest of the path. At an
+    /// expression's written head FCS searches every module in scope before
+    /// any type, so the module takes the path from a type of the project's,
+    /// wherever either is written.
+    AssemblyModuleHeadContends,
     /// The env's projection is incomplete — some DLL is present that could not
     /// be read at all — so every assembly-rooted reading in the file was
     /// withdrawn (`Resolution::sealed_under_incomplete_projection`), and so was
@@ -3557,6 +3564,7 @@ impl DeclineCause {
         DeclineCause::SignatureScreened,
         DeclineCause::SameFileCaseShadow,
         DeclineCause::AssemblyCaseHeadContends,
+        DeclineCause::AssemblyModuleHeadContends,
         DeclineCause::IncompleteAssemblies,
         DeclineCause::OpenBarrierStaled,
         DeclineCause::AssemblyCaseUntargeted,
@@ -3629,6 +3637,7 @@ impl DeclineCause {
             DeclineCause::SignatureScreened => "signature_screened",
             DeclineCause::SameFileCaseShadow => "same_file_case_shadow",
             DeclineCause::AssemblyCaseHeadContends => "assembly_case_head_contends",
+            DeclineCause::AssemblyModuleHeadContends => "assembly_module_head_contends",
             DeclineCause::IncompleteAssemblies => "incomplete_assemblies",
             DeclineCause::OpenBarrierStaled => "open_barrier_staled",
             DeclineCause::AssemblyCaseUntargeted => "assembly_case_untargeted",
@@ -5150,6 +5159,20 @@ impl ResolvedFile {
     /// Compile-order file (empty for a single-file caller).
     pub fn preceding_extension_names(&self) -> &ExtensionNames {
         &self.preceding_extension_names
+    }
+
+    /// Withdraw the reference at `range`: a referenced module may take its
+    /// path from the file's type it names (`resolve::withdraw_dotted_type_paths`).
+    pub(super) fn withdraw_for_a_module_head(&mut self, range: TextRange) {
+        self.resolutions
+            .insert(range, Resolution::Deferred(DeferredReason::QualifiedAccess));
+        self.decline_sites.insert(
+            range,
+            DeclineSite {
+                cause: DeclineCause::AssemblyModuleHeadContends,
+                tier: ContributorKind::WholeWalk,
+            },
+        );
     }
 
     /// [`super::extension_names::file_extension_names`] of `root`, this
