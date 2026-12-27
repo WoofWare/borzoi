@@ -283,6 +283,7 @@ crates/msbuild/src/glob_resolver.rs	pending	2
 crates/msbuild/src/glob_resolver/symlink_tests.rs	pending	2
 crates/msbuild/src/imports/tests.rs	pending	2
 crates/msbuild/src/nuget_guard_tests.rs	draws	nuget_guards=value
+crates/msbuild/src/observed/link_limit.rs	not-applicable	every path of up to four names of a closed alphabet (a directory, a file, a link to each, a missing name, .., . and an empty name) in a tree of the test's own, each held to the kernel's stat and lstat: the rule counts the links a path leads through, which a name decides only by what stands there, and .., . and an empty name are the only names a walk reads otherwise, so no other name, however hostile, is another case
 crates/msbuild/src/observed/soundness.rs	pending	2
 crates/msbuild/src/properties/escaping.rs	pending	2
 crates/msbuild/src/properties/expr.rs	pending	2
