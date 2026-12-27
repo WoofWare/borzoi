@@ -116,8 +116,8 @@ broken files: no verdict, tree or declaration is worse. In the filter's stream, 
 
 - **Two leave `random_edits_recovery`** (2428 and 8968), each a `let` that had become an expression.
 
-- **`operator_field_grid`, from #2260:** nothing moves in it. I tried that with the condition as it was before the second
-  review, in a scratch merge.
+- **`operator_field_grid`, from #2260:** nothing moves in it, with this commit merged into `main` at `265d09cfd` in a scratch
+  worktree.
 
 None of the three new sets has anything worse than `main`, with a loss in valid code counted too.
 
