@@ -16,6 +16,34 @@
 pub use crate::condition::{Decision, Eval, MAX_CONDITION_NESTING, Outcome, evaluate};
 pub use crate::cost::WalkCosts;
 
+std::thread_local! {
+    static RACY_WINDOW: std::cell::Cell<Option<std::time::Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` with the racy window this thread's stamps are judged by set to
+/// `window`, in place of [`crate::observed::STAMP_RACY_WINDOW`]: a test that
+/// asks for racy or settled stamps gets them by construction, whatever the
+/// clock or the load. `Duration::MAX` makes every stamp racy, and
+/// `Duration::ZERO` none that the clock has reached. A thread the product
+/// starts to read for this one takes the window on
+/// ([`crate::observed::ReaderContext`]); no other thread is touched.
+pub fn with_racy_window<T>(window: std::time::Duration, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<std::time::Duration>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            RACY_WINDOW.set(self.0);
+        }
+    }
+    let _restore = Restore(RACY_WINDOW.replace(Some(window)));
+    f()
+}
+
+/// The window [`with_racy_window`] chose for this thread, if any.
+pub(crate) fn chosen_racy_window() -> Option<std::time::Duration> {
+    RACY_WINDOW.get()
+}
+
 /// Run `walk` and count the work it did on this thread ([`WalkCosts`]), so
 /// that a test holds the walk's cost to a bound by counts, which no load on
 /// the machine moves.
