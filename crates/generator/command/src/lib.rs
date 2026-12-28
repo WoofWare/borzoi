@@ -11,4 +11,4 @@ mod path;
 
 pub use generate::{Contents, Failure, Why, generate};
 pub use manifest::{Input, Malformed, Manifest, Output};
-pub use path::{BadPath, OutputPath, SourcePath};
+pub use path::{BadPath, OutputName, SourcePath};

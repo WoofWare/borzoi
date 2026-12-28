@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
-use borzoi_generate::{BadPath, Input, Malformed, Manifest, OutputPath, SourcePath};
+use borzoi_generate::{BadPath, Input, Malformed, Manifest, OutputName, SourcePath};
 use proptest::prelude::*;
 
 const DOCUMENT: &str = include_str!("../../../../../docs/generator-manifest.md");
@@ -71,12 +71,12 @@ fn the_documents_example_is_read() {
     );
 }
 
-const DIRECTORIES: &[&str] = &["Generated", "src/gen", "a.b-c_d/0"];
+const DIRECTORIES: &[&str] = &["Generated", "src", "a.b-c_d", "_"];
 const FILES: &[&str] = &[
     "A.fs",
     "B.fs",
-    "sub/A.fs",
-    "sub/deep-er/C.FS",
+    "sub-A.fs",
+    "deep-er.C.FS",
     "x.y.fs",
     "_1.fs",
 ];
@@ -87,7 +87,7 @@ const SOURCES: &[&str] = &[
     "../../swagger gitea.json",
     "GeneratedNot/A.fs",
     "Generated.fs",
-    "src/A.fs",
+    "src2/A.fs",
     "é/名.fs",
     "..a/...",
 ];
@@ -253,27 +253,23 @@ fn a_text_is_a_path_as_the_document_says() {
             && components[ups..].iter().all(names)
             && !text.contains(['\\', '\n']);
         assert_eq!(SourcePath::new(&text).is_ok(), is_source, "{text:?}");
-        let is_directory = is_source
-            && ups == 0
+        let is_name = is_source
+            && parts.len() == 1
             && !text.contains('é')
             && parts.iter().all(|part| !part.starts_with(['.', '-']));
-        assert_eq!(
-            OutputPath::directory(&text).is_ok(),
-            is_directory,
-            "{text:?}"
-        );
-        // The same text as the name of a file, and as that of a file's directory.
+        assert_eq!(OutputName::directory(&text).is_ok(), is_name, "{text:?}");
+        // The same text as the name of a file, and as that of a directory it is in.
         for (file, is_file) in [
-            (format!("{text}.fs"), is_directory),
-            (format!("{text}.fs/a.fs"), false),
+            (format!("{text}.fs"), is_name),
+            (format!("{text}/a.fs"), false),
             (text.clone(), false),
         ] {
-            assert_eq!(OutputPath::file(&file).is_ok(), is_file, "{file:?}");
+            assert_eq!(OutputName::file(&file).is_ok(), is_file, "{file:?}");
         }
         taken[0] += usize::from(is_source);
-        taken[1] += usize::from(is_directory);
+        taken[1] += usize::from(is_name);
     }
-    assert!(taken[0] > 1000 && taken[1] > 50, "{taken:?}");
+    assert!(taken[0] > 1000 && taken[1] > 20, "{taken:?}");
 }
 
 /// The value of each key is of the key's own kind, and one of any other is refused.
@@ -325,7 +321,7 @@ fn a_value_of_another_kind_is_refused() {
     }
 }
 
-/// A path of 1024 bytes is taken, and a longer one is not.
+/// A path of 1024 bytes is taken, and a name of 255, and no longer one.
 #[test]
 fn a_path_is_of_a_bounded_length() {
     for (bytes, is_one) in [(1023, true), (1024, true), (1025, false), (100_001, false)] {
@@ -333,7 +329,12 @@ fn a_path_is_of_a_bounded_length() {
         let text = format!("{}{}", "a/".repeat(500), "a".repeat(bytes - 1000));
         assert_eq!(text.len(), bytes);
         assert_eq!(SourcePath::new(&text).is_ok(), is_one, "{bytes}");
-        assert_eq!(OutputPath::directory(&text).is_ok(), is_one, "{bytes}");
+    }
+    for (bytes, is_one) in [(254, true), (255, true), (256, false), (100_001, false)] {
+        let directory = "a".repeat(bytes);
+        assert_eq!(OutputName::directory(&directory).is_ok(), is_one, "{bytes}");
+        let file = format!("{}.fs", "a".repeat(bytes - 3));
+        assert_eq!(OutputName::file(&file).is_ok(), is_one, "{bytes}");
     }
 }
 
@@ -387,12 +388,22 @@ fn what_is_no_manifest_is_refused() {
         (
             "version = 1\ndirectory = \"../Gen\"\n".to_owned(),
             "directory",
+            BadPath::Character('/'),
+        ),
+        (
+            format!("{head}{}", output(".A.fs", "B.fs")),
+            "file",
             BadPath::Start('.'),
         ),
         (
-            format!("{head}{}", output("../A.fs", "B.fs")),
+            "version = 1\ndirectory = \"src/Gen\"\n".to_owned(),
+            "directory",
+            BadPath::Character('/'),
+        ),
+        (
+            format!("{head}{}", output("sub/A.fs", "B.fs")),
             "file",
-            BadPath::Start('.'),
+            BadPath::Character('/'),
         ),
         (
             format!("{head}{}", output("A.fsi", "B.fs")),
@@ -425,7 +436,7 @@ fn what_is_no_manifest_is_refused() {
     assert!(matches!(refused(&twice, &["A.fs"]), Malformed::Twice(_)));
     for (one, other, says) in [
         ("A.fs", "a.fs", ["\"A.fs\"", "\"a.fs\""]),
-        ("Sub/A.fs", "sub/B.fs", ["\"Sub\"", "\"sub\""]),
+        ("Sub.fs", "sub.FS", ["\"Sub.fs\"", "\"sub.FS\""]),
     ] {
         let text = format!("{head}{}{}", output(one, "B.fs"), output(other, "C.fs"));
         assert!(matches!(refused(&text, &says), Malformed::CaseAlone(..)));
