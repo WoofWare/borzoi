@@ -8,7 +8,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
-use borzoi_generate::{BadPath, Input, Malformed, Manifest, OutputName, SourcePath};
+use borzoi_generate::{
+    BadPath, Input, Malformed, Manifest, OutputName, PackageName, Source, SourcePath,
+};
 use proptest::prelude::*;
 
 const DOCUMENT: &str = include_str!("../../../../../docs/generator-manifest.md");
@@ -17,7 +19,7 @@ const DOCUMENT: &str = include_str!("../../../../../docs/generator-manifest.md")
 #[derive(Debug, Clone)]
 struct Entry {
     file: String,
-    generator: String,
+    generator: Source,
     inputs: BTreeMap<String, String>,
     parameters: Option<String>,
 }
@@ -36,7 +38,11 @@ fn written(directory: &str, symbols: &BTreeMap<String, bool>, entries: &[Entry])
         out += &format!("{} = {value}\n", quoted(name));
     }
     for entry in entries {
-        let (file, generator) = (quoted(&entry.file), quoted(&entry.generator));
+        let file = quoted(&entry.file);
+        let generator = match &entry.generator {
+            Source::Path(path) => quoted(path.as_str()),
+            Source::Package(name) => format!("{{ package = {} }}", quoted(name.as_str())),
+        };
         out += &format!("[[output]]\nfile = {file}\ngenerator = {generator}\n");
         if let Some(parameters) = &entry.parameters {
             out += &format!("parameters = {}\n", quoted(parameters));
@@ -62,7 +68,8 @@ fn the_documents_example_is_read() {
         panic!("one output");
     };
     assert_eq!(output.file.as_str(), "Record.fs");
-    assert_eq!(output.generator.as_str(), "generators/remove-options.wasm");
+    let generator = SourcePath::new("generators/remove-options.wasm").unwrap();
+    assert_eq!(output.generator, Source::Path(generator));
     assert_eq!(output.parameters, "");
     let source = Input::Source(SourcePath::new("RecordFile.fs").unwrap());
     assert_eq!(
@@ -116,10 +123,16 @@ fn entries(directory: &'static str, cyclic: bool) -> impl Strategy<Value = Vec<E
             let inputs = prop::collection::btree_map(names.prop_map(str::to_owned), inputs, 0..4);
             let parameters = prop::option::of(prop::sample::select(vec!["", "a = 1\n", "\"\\é"]));
             let file = files[i].to_owned();
-            let generator = prop::sample::select(vec!["g.wasm", "../tools/g h.wasm"]);
+            let path = |path| Source::Path(SourcePath::new(path).unwrap());
+            let package = |name| Source::Package(PackageName::new(name).unwrap());
+            let generator = prop::sample::select(vec![
+                path("g.wasm"),
+                path("../tools/g h.wasm"),
+                package("Some.Plugin-2_x"),
+            ]);
             (inputs, parameters, generator).prop_map(move |(inputs, parameters, generator)| Entry {
                 file: file.clone(),
-                generator: generator.to_owned(),
+                generator,
                 inputs,
                 parameters: parameters.map(str::to_owned),
             })
@@ -160,7 +173,7 @@ proptest! {
         for output in manifest.outputs() {
             let is_it = |entry: &&Entry| entry.file == output.file.as_str();
             let entry = entries.iter().find(is_it).expect("one that was written");
-            prop_assert_eq!(output.generator.as_str(), &entry.generator);
+            prop_assert_eq!(&output.generator, &entry.generator);
             prop_assert_eq!(&output.parameters, entry.parameters.as_deref().unwrap_or(""));
             let made_from = output.inputs.iter().map(|(name, input)| {
                 let input = match input {
@@ -270,6 +283,51 @@ fn a_text_is_a_path_as_the_document_says() {
         taken[1] += usize::from(is_name);
     }
     assert!(taken[0] > 1000 && taken[1] > 20, "{taken:?}");
+}
+
+/// A package's name is words with one `.` or `-` between each two, over every short text, and
+/// is of at most 100 bytes.
+#[test]
+fn a_text_is_a_packages_name_as_the_document_says() {
+    let mut taken = 0;
+    for text in short_texts() {
+        let is_name = text.starts_with('a')
+            && text.ends_with('a')
+            && text.chars().all(|c| matches!(c, 'a' | '.' | '-'))
+            && !["..", ".-", "-.", "--"]
+                .iter()
+                .any(|two| text.contains(two));
+        assert_eq!(PackageName::new(&text).is_ok(), is_name, "{text:?}");
+        taken += usize::from(is_name);
+    }
+    assert!(taken > 10, "{taken}");
+    assert!(PackageName::new("Az_9.x").is_ok());
+    for (bytes, is_name) in [(100, true), (101, false)] {
+        assert_eq!(PackageName::new(&"a".repeat(bytes)).is_ok(), is_name);
+    }
+}
+
+/// A generator is a path, or a table of a package and nothing more.
+#[test]
+fn a_generator_is_a_path_or_a_package() {
+    let read = |generator: &str| {
+        let text = format!(
+            "version = 1\ndirectory = \"G\"\n[[output]]\nfile = \"A.fs\"\ngenerator = {generator}\n"
+        );
+        Manifest::read(&text).map_err(|error| error.to_string())
+    };
+    assert!(read("{ package = \"A.B\" }").is_ok());
+    for generator in [
+        "{}",
+        "{ package = 1 }",
+        "{ package = \"A\", version = \"1\" }",
+        "[]",
+    ] {
+        let error = read(generator).unwrap_err();
+        assert!(error.contains("a table with the key `package`"), "{error}");
+    }
+    let error = read("{ package = \"A..B\" }").unwrap_err();
+    assert!(error.contains("`package` is \"A..B\""), "{error}");
 }
 
 /// The value of each key is of the key's own kind, and one of any other is refused.

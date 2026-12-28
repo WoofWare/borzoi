@@ -7,7 +7,7 @@ use serde::Deserialize;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
-use crate::path::{BadPath, OutputName, SourcePath};
+use crate::path::{BadPath, OutputName, PackageName, Source, SourcePath};
 
 /// The version of the format that this reads.
 const VERSION: i64 = 1;
@@ -29,7 +29,7 @@ pub struct Output {
     /// What it is called, in the manifest's directory.
     pub file: OutputName,
     /// The generator, a WebAssembly module.
-    pub generator: SourcePath,
+    pub generator: Source,
     /// Each file that the generator may ask for, by the name it has for it.
     pub inputs: BTreeMap<String, Input>,
     /// What the generator is told, which is its own to read.
@@ -167,11 +167,38 @@ struct Written {
 #[serde(deny_unknown_fields)]
 struct WrittenOutput {
     file: String,
-    generator: String,
+    generator: WrittenGenerator,
     #[serde(default)]
     inputs: BTreeMap<String, String>,
     #[serde(default)]
     parameters: String,
+}
+
+/// A path, or a table that names a package.
+#[derive(Deserialize)]
+#[serde(untagged, expecting = "a path, or a table with the key `package`")]
+enum WrittenGenerator {
+    Path(String),
+    Package(WrittenPackage),
+}
+
+/// It is read as a map, since Serde takes an array for a table of known keys.
+#[derive(Deserialize)]
+#[serde(try_from = "BTreeMap<String, String>")]
+struct WrittenPackage {
+    package: String,
+}
+
+impl TryFrom<BTreeMap<String, String>> for WrittenPackage {
+    type Error = &'static str;
+
+    fn try_from(mut table: BTreeMap<String, String>) -> Result<Self, Self::Error> {
+        match (table.remove("package"), table.is_empty()) {
+            (Some(package), true) => Ok(WrittenPackage { package }),
+            // Whoever reads this says what is taken.
+            _ => Err("not a table with the key `package` alone"),
+        }
+    }
 }
 
 /// `text`, which `key` holds, as the path that `new` makes.
@@ -204,7 +231,14 @@ impl Manifest {
         let mut outputs = BTreeMap::new();
         for output in written.output {
             let file = path("file", output.file, OutputName::file)?;
-            let generator = path("generator", output.generator, SourcePath::new)?;
+            let generator = match output.generator {
+                WrittenGenerator::Path(text) => {
+                    Source::Path(path("generator", text, SourcePath::new)?)
+                }
+                WrittenGenerator::Package(WrittenPackage { package }) => {
+                    Source::Package(path("package", package, PackageName::new)?)
+                }
+            };
             let inputs = output.inputs.into_iter();
             let inputs = inputs
                 .map(|(name, input)| Ok((name, path("inputs", input, SourcePath::new)?)))
@@ -223,11 +257,11 @@ impl Manifest {
                 file: file.clone(),
                 path: path.clone(),
             };
-            if inside(&directory, &generator).is_some() {
-                return Err(Malformed::GeneratorInside {
-                    file,
-                    path: generator,
-                });
+            if let Source::Path(path) = &generator
+                && inside(&directory, path).is_some()
+            {
+                let path = path.clone();
+                return Err(Malformed::GeneratorInside { file, path });
             }
             let inputs = inputs.into_iter().map(|(name, input)| {
                 let input = match inside(&directory, &input) {

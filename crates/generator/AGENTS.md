@@ -103,6 +103,8 @@ crates keep its name, which no project sees.
 - **An output is a function of the manifest and of what is in the files it names.**
   `generate` is given those, as `Contents`, and has no way to another. An input that is an
   output is what was just generated for it.
+- **A generator is a file, or a package's** (`packages.rs`), which is found by what a restore
+  wrote beside the project and by nothing else. That says the version, so the manifest does not.
 - **Each failure is told, once**: by the output, the generator, the input's file and the line,
   and not for an output that only lacks another.
 - **What to do is decided first.** `Plan::of` changes nothing, and only `Plan::write` writes.

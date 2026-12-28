@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
-use borzoi_generate::{Contents, Manifest, Why, generate};
+use borzoi_generate::{Contents, Manifest, Source, Why, generate};
 use borzoi_generator::{Language, Refusal, Request};
 use borzoi_generator_fixture::{Plan, file_of};
 use borzoi_print::print_impl_file;
@@ -140,9 +140,9 @@ pub fn project() -> impl Strategy<Value = Project> {
 /// What a project's files hold, by their paths.
 fn read_from<'a>(
     files: &'a BTreeMap<&str, Vec<u8>>,
-) -> impl FnMut(&borzoi_generate::SourcePath) -> Result<Vec<u8>, String> + 'a {
+) -> impl FnMut(&Source) -> Result<Vec<u8>, String> + 'a {
     |path| {
-        let contents = files.get(path.as_str());
+        let contents = files.get(&*path.to_string());
         contents.cloned().ok_or_else(|| format!("no {path}"))
     }
 }
@@ -168,7 +168,7 @@ proptest! {
         let mut read = Vec::new();
         let mut from_files = read_from(&files);
         let contents = Contents::read(&manifest, |path| {
-            read.push(path.as_str().to_owned());
+            read.push(path.to_string());
             from_files(path)
         });
         let named = project.made_from.iter().flatten().filter(|path| !path.starts_with("Gen/"));
@@ -332,11 +332,12 @@ fn each_file_that_cannot_be_read_is_told() {
     let errors = Contents::read(&manifest, read_from(&files)).expect_err("two errors");
     let errors: Vec<_> = errors
         .iter()
-        .map(|(path, error)| (path.as_str(), error.as_str()))
+        .map(|(path, error)| (path.to_string(), error.as_str()))
         .collect();
     assert_eq!(
         errors,
         [("../nor.fs", "no ../nor.fs"), ("no.fs", "no no.fs")]
+            .map(|(path, error)| (path.to_owned(), error))
     );
 }
 

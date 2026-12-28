@@ -42,7 +42,7 @@ Of each `output`:
 | Key | What it is |
 | --- | --- |
 | `file` | What it is called, in `directory`. No two outputs are one file |
-| `generator` | The WebAssembly module that makes it (`docs/generator-protocol.md`) |
+| `generator` | The WebAssembly module that makes it (`docs/generator-protocol.md`): its path, or `{ package = "…" }`, the NuGet package that has it |
 | `inputs` | Optional. Each file that the generator may ask for, by the name that the generator has for it |
 | `parameters` | Optional. Text that the generator is given as it is. It is empty if it is not here |
 
@@ -58,6 +58,24 @@ beside the manifest, and in none within it.** A name is made of ASCII letters an
 `-` and `.`, does not start with `-` or `.`, and is of at most 255 bytes. A `file` ends in
 `.fs`. The names of two outputs differ by more than the case of a letter, since some systems
 take those to be one.
+
+## A generator from a package
+
+`generator = { package = "Some.Plugin" }` is the generator of a NuGet package that the project
+has restored. A package has one, at `doggerel/generator.wasm`.
+
+It is found by `obj/project.assets.json`, beside the manifest, which `dotnet restore` writes.
+So its version is that of the project's `PackageReference`, as it was last restored, and is
+nowhere in the manifest; and nothing is asked of MSBuild. The manifest of `Foo.fsproj` has to
+be named `Foo.fsproj.doggerel.toml`, and that file has to be of a restore of `Foo.fsproj`: two
+projects in one directory write over each other's.
+
+It is an error if the project is not restored, or if the package is not among those that it
+has, directly or by another; is there at two versions, for two frameworks; or has no generator.
+A project that keeps `obj` elsewhere is not read.
+
+The name is words of ASCII letters, digits and `_`, with a `.` or a `-` between each two, and is
+of at most 100 bytes, as NuGet has it. The case of its letters does not count.
 
 ## An output made from another
 

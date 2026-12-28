@@ -94,6 +94,65 @@ impl fmt::Display for SourcePath {
     }
 }
 
+/// The longest name of a package that NuGet takes.
+const MAX_PACKAGE_BYTES: usize = 100;
+
+/// The name of a NuGet package. NuGet does not tell a small letter in one from a capital.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PackageName(String);
+
+impl PackageName {
+    /// The name that `text` is: words of ASCII letters, digits and `_`, with a `.` or a `-`
+    /// between each two.
+    ///
+    /// # Errors
+    ///
+    /// If it is none.
+    pub fn new(text: &str) -> Result<PackageName, BadPath> {
+        if text.len() > MAX_PACKAGE_BYTES {
+            return Err(BadPath::Long(MAX_PACKAGE_BYTES));
+        }
+        let is_between = |c: char| matches!(c, '.' | '-');
+        let allowed = |c: char| c.is_ascii_alphanumeric() || c == '_' || is_between(c);
+        if let Some(c) = text.chars().find(|c| !allowed(*c)) {
+            return Err(BadPath::Character(c));
+        }
+        if text.split(is_between).any(str::is_empty) {
+            return Err(BadPath::EmptyPart);
+        }
+        Ok(PackageName(text.to_owned()))
+    }
+
+    /// The name's text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for PackageName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Where a file that is read is.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Source {
+    /// At this path.
+    Path(SourcePath),
+    /// It is the generator that this package has.
+    Package(PackageName),
+}
+
+impl fmt::Display for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Source::Path(path) => write!(f, "{path}"),
+            Source::Package(name) => write!(f, "the package {name}"),
+        }
+    }
+}
+
 /// The name of a file that is written, in the directory of the generated files, or of that
 /// directory, which is beside the manifest.
 ///

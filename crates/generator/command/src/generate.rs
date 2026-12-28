@@ -7,13 +7,13 @@ use borzoi_cst::parser::FileKind;
 use borzoi_generator::{Declared, Module, NotAGenerator, Refusal, SourceFile, run};
 
 use crate::manifest::{Input, Manifest, Output};
-use crate::path::{OutputName, SourcePath};
+use crate::path::{OutputName, Source, SourcePath};
 
 /// What is in each file that a manifest names and does not generate.
 #[derive(Debug)]
 pub struct Contents<'m> {
     manifest: &'m Manifest,
-    files: BTreeMap<&'m SourcePath, Vec<u8>>,
+    files: BTreeMap<Source, Vec<u8>>,
 }
 
 impl<'m> Contents<'m> {
@@ -25,14 +25,14 @@ impl<'m> Contents<'m> {
     /// Each file that `read` has an error for, and the error.
     pub fn read<E>(
         manifest: &'m Manifest,
-        mut read: impl FnMut(&SourcePath) -> Result<Vec<u8>, E>,
-    ) -> Result<Contents<'m>, Vec<(&'m SourcePath, E)>> {
+        mut read: impl FnMut(&Source) -> Result<Vec<u8>, E>,
+    ) -> Result<Contents<'m>, Vec<(Source, E)>> {
         let mut files = BTreeMap::new();
         for output in manifest.outputs() {
-            files.insert(&output.generator, Vec::new());
+            files.insert(output.generator.clone(), Vec::new());
             for input in output.inputs.values() {
                 if let Input::Source(path) = input {
-                    files.insert(path, Vec::new());
+                    files.insert(Source::Path(path.clone()), Vec::new());
                 }
             }
         }
@@ -40,7 +40,7 @@ impl<'m> Contents<'m> {
         for (path, contents) in &mut files {
             match read(path) {
                 Ok(read) => *contents = read,
-                Err(error) => errors.push((*path, error)),
+                Err(error) => errors.push((path.clone(), error)),
             }
         }
         if errors.is_empty() {
@@ -57,7 +57,7 @@ pub struct Failure {
     /// The output.
     pub file: OutputName,
     /// What generates it.
-    pub generator: SourcePath,
+    pub generator: Source,
     /// Why there is none.
     pub why: Why,
 }
@@ -203,7 +203,7 @@ fn declared(
             Input::Source(path) => {
                 let kind = kind_of(path);
                 let kind = kind.ok_or_else(|| Why::NotFSharp(name.clone(), path.clone()))?;
-                let text = String::from_utf8(contents.files[path].clone());
+                let text = String::from_utf8(contents.files[&Source::Path(path.clone())].clone());
                 let text = text.map_err(|_| Why::NotUtf8(name.clone(), path.clone()))?;
                 SourceFile { text, kind }
             }

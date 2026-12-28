@@ -56,6 +56,24 @@ static PACKED: LazyLock<(TempDir, PathBuf)> = LazyLock::new(|| {
     ];
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     succeeds("pack", &project, &arguments);
+    // One that has a generator, as whoever writes one would pack it.
+    let plugin = root.join("plugin");
+    fs::create_dir_all(plugin.join("doggerel")).unwrap();
+    fs::write(plugin.join("doggerel/generator.wasm"), &*GENERATOR).unwrap();
+    let project = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>\
+                   <TargetFramework>netstandard2.0</TargetFramework>\
+                   <IncludeBuildOutput>false</IncludeBuildOutput>\
+                   <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>\
+                   <NoWarn>NU5128</NoWarn></PropertyGroup><ItemGroup>\
+                   <None Include=\"doggerel/generator.wasm\" Pack=\"true\" PackagePath=\"doggerel/\" />\
+                   </ItemGroup></Project>";
+    fs::write(plugin.join("Some.Plugin.csproj"), project).unwrap();
+    let arguments = [
+        set("PackageOutputPath", "packages"),
+        format!("-p:Version={VERSION}"),
+    ];
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    succeeds("pack", &plugin.join("Some.Plugin.csproj"), &arguments);
     let there = std::env::var_os("NUGET_PACKAGES").expect("run under `nix develop`");
     for package in fs::read_dir(there).unwrap() {
         let package = package.unwrap();
@@ -192,6 +210,50 @@ fn a_system_with_no_program_is_an_error() {
         &consumer.project(),
         &["--no-restore", elsewhere, &own],
     );
+}
+
+/// A generator may come from a package too: a clean checkout builds, for one framework and for
+/// several, and the command by hand agrees.
+#[test]
+fn a_projects_generator_may_be_a_package() {
+    for frameworks in [ONE, THREE] {
+        let consumer = Consumer::new(frameworks);
+        let expected = {
+            succeeds("build", &consumer.project(), &[]);
+            fs::read(consumer.path("Generated/Record.fs")).unwrap()
+        };
+        let consumer = Consumer::new(frameworks);
+        fs::remove_file(consumer.path("g.wasm")).unwrap();
+        let manifest = fs::read_to_string(consumer.path("P.fsproj.doggerel.toml")).unwrap();
+        let of_a_package = manifest.replace("\"g.wasm\"", "{ package = \"Some.Plugin\" }");
+        assert_ne!(manifest, of_a_package);
+        consumer.put("P.fsproj.doggerel.toml", of_a_package.as_bytes());
+        let said = consumer.refused(&[]);
+        assert!(
+            said.contains("has not restored the package Some.Plugin"),
+            "{said}"
+        );
+        let project = fs::read_to_string(consumer.project()).unwrap();
+        let reference = format!(
+            "<ItemGroup><PackageReference Include=\"Some.Plugin\" Version=\"{VERSION}\" \
+             PrivateAssets=\"all\" /></ItemGroup></Project>"
+        );
+        let project = project.replace("</Project>", &reference);
+        consumer.put("P.fsproj", project.as_bytes());
+        succeeds("build", &consumer.project(), &[]);
+        assert_eq!(
+            fs::read(consumer.path("Generated/Record.fs")).unwrap(),
+            expected
+        );
+        let run = borzoi_generate::Run {
+            check: true,
+            manifest: consumer.path("P.fsproj.doggerel.toml"),
+        };
+        assert_eq!(
+            borzoi_generate::execute(&run),
+            borzoi_generate::Done::default()
+        );
+    }
 }
 
 /// A project that says which program it has is not given the package's.

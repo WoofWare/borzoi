@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use crate::disk::{Disk, Kind};
 use crate::generate::{Contents, Failure, generate};
 use crate::manifest::{Malformed, Manifest};
-use crate::path::{OutputName, Shown, SourcePath};
+use crate::packages::{Packages, Unfound};
+use crate::path::{OutputName, Shown, Source};
 
 /// What is wrong with a project's generated files, or keeps them from being known.
 #[derive(Debug)]
@@ -28,7 +29,9 @@ pub enum Error {
     ManifestInside(PathBuf),
     /// This input or generator is, by a link or another spelling, this file in the directory of
     /// the outputs. What is there may be old.
-    Inside(SourcePath, PathBuf),
+    Inside(Source, PathBuf),
+    /// A generator's package is not to be found.
+    Unfound(Unfound),
     /// An output cannot be generated.
     Failure(Box<Failure>),
     /// This is to be an output, and is a directory, a link or the like.
@@ -70,6 +73,7 @@ impl fmt::Display for Error {
                  generated is written as the directory is",
                 Shown(file)
             ),
+            Error::Unfound(why) => write!(f, "{why}"),
             Error::Failure(failure) => write!(f, "{failure}"),
             Error::NoFile(path) => write!(
                 f,
@@ -139,8 +143,19 @@ impl Plan {
             Ok(Some(real)) => return Err(vec![Error::ManifestInside(real)]),
             Err(error) => return Err(vec![Error::Read(path.to_owned(), error)]),
         }
+        let mut packages = None;
         let contents = Contents::read(&manifest, |source| {
-            let path = root.join(source.as_str());
+            let path = match source {
+                Source::Path(source) => root.join(source.as_str()),
+                Source::Package(name) => {
+                    // They are looked for once, and only if there is one to find.
+                    let packages = packages.get_or_insert_with(|| Packages::of(disk, path));
+                    let packages = packages
+                        .as_ref()
+                        .map_err(|why| Error::Unfound(why.clone()))?;
+                    packages.generator(disk, name).map_err(Error::Unfound)?
+                }
+            };
             let cannot = |error| Error::Read(path.clone(), error);
             if let Some(real) = disk.inside(&path, &directory).map_err(cannot)? {
                 return Err(Error::Inside(source.clone(), real));

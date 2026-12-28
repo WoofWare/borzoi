@@ -9,10 +9,11 @@ mod command;
 mod disk;
 mod generate;
 mod manifest;
+mod packages;
 mod path;
 mod project;
 
 pub use command::{Arguments, BadArguments, Done, Run, USAGE, execute, execute_among_others};
 pub use generate::{Contents, Failure, Why, generate};
 pub use manifest::{Input, Malformed, Manifest, Output};
-pub use path::{BadPath, OutputName, SourcePath};
+pub use path::{BadPath, OutputName, PackageName, Source, SourcePath};
