@@ -290,21 +290,20 @@ fn read(path: &Path) -> io::Result<Vec<u8>> {
 fn real_directories(root: &Path, directory: &OutputPath) -> Result<(), Error> {
     let mut path = root.to_owned();
     for part in directory.as_str().split('/') {
-        let above = path.clone();
+        // Listed whether or not it is there: what is made now is looked for by its spelling
+        // the next time.
+        let mut is_listed = false;
+        let cannot = |error| Error::Read(path.clone(), error);
+        for entry in fs::read_dir(&path).map_err(cannot)? {
+            is_listed |= entry.map_err(cannot)?.file_name() == part;
+        }
         path.push(part);
         match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) => return Err(Error::NoDirectory(path)),
+            Ok(metadata) if !metadata.is_dir() => return Err(Error::NoDirectory(path)),
+            Ok(_) if !is_listed => return Err(Error::OtherSpelling(path)),
+            Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(Error::Read(path, error)),
-        }
-        let mut is_there = false;
-        let cannot = |error| Error::Read(above.clone(), error);
-        for entry in fs::read_dir(&above).map_err(cannot)? {
-            is_there |= entry.map_err(cannot)?.file_name() == part;
-        }
-        if !is_there {
-            return Err(Error::OtherSpelling(path));
         }
     }
     Ok(())

@@ -7,7 +7,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::SystemTime;
 
 use borzoi_generate::{Arguments, BadArguments, Done, Error, Outdated, Run, execute};
@@ -49,13 +49,13 @@ impl OnDisk {
         execute(&Run { check, manifest })
     }
 
-    /// The errors of a run that has some, each without the manifest that starts it, and
-    /// nothing written.
+    /// The errors of a run that has some, each without the manifest that starts it. Nothing on
+    /// disk is changed by it, nor made and removed again.
     fn refused(&self, check: bool) -> Vec<String> {
-        let before = self.files();
+        let before = self.everything();
         let done = self.run(check);
         assert_eq!(done.said, "", "{}", done.errors);
-        assert!(self.files() == before, "written, after {}", done.errors);
+        assert!(self.everything() == before, "changed: {}", done.errors);
         let start = format!("{}: error: ", self.path("P.fsproj.borzoi.toml").display());
         let errors = done
             .errors
@@ -66,26 +66,49 @@ impl OnDisk {
         errors
     }
 
-    /// Everything in the directory, but for what is a link: its contents, which file it is
-    /// and when it was written.
-    fn files(&self) -> BTreeMap<PathBuf, (Vec<u8>, u64, SystemTime)> {
-        fn add(directory: &Path, files: &mut BTreeMap<PathBuf, (Vec<u8>, u64, SystemTime)>) {
+    /// Everything in the directory, following no link.
+    fn everything(&self) -> BTreeMap<PathBuf, Entry> {
+        let mut all = BTreeMap::new();
+        let mut left = vec![self.root.path().to_owned()];
+        while let Some(directory) = left.pop() {
             for entry in fs::read_dir(directory).unwrap() {
                 let path = entry.unwrap().path();
                 let metadata = fs::symlink_metadata(&path).unwrap();
-                if metadata.is_dir() {
-                    add(&path, files);
+                let modified = metadata.modified().unwrap();
+                let entry = if metadata.is_dir() {
+                    left.push(path.clone());
+                    Entry::Directory(modified)
                 } else if metadata.is_file() {
-                    let modified = metadata.modified().unwrap();
-                    let contents = fs::read(&path).unwrap();
-                    files.insert(path, (contents, metadata.ino(), modified));
-                }
+                    Entry::File(fs::read(&path).unwrap(), metadata.ino(), modified)
+                } else {
+                    Entry::Link(fs::read_link(&path).unwrap())
+                };
+                all.insert(path, entry);
             }
         }
-        let mut files = BTreeMap::new();
-        add(self.root.path(), &mut files);
-        files
+        all
     }
+
+    /// Each file in the directory: its contents, which file it is and when it was written.
+    fn files(&self) -> BTreeMap<PathBuf, (Vec<u8>, u64, SystemTime)> {
+        let all = self.everything().into_iter();
+        all.filter_map(|(path, entry)| match entry {
+            Entry::File(contents, inode, modified) => Some((path, (contents, inode, modified))),
+            Entry::Directory(_) | Entry::Link(_) => None,
+        })
+        .collect()
+    }
+}
+
+/// What something on disk is.
+#[derive(PartialEq, Eq)]
+enum Entry {
+    /// What it holds, which file it is and when it was written.
+    File(Vec<u8>, u64, SystemTime),
+    /// When something in it was last made, renamed or removed.
+    Directory(SystemTime),
+    /// Where it leads.
+    Link(PathBuf),
 }
 
 /// What an output is before the command is run.
@@ -353,6 +376,32 @@ fn the_directory_is_there_by_its_own_spelling() {
             }
         } else {
             assert_eq!(on_disk.run(false).errors, "");
+        }
+    }
+}
+
+/// How a directory is spelt cannot be known where its parent cannot be listed, so nothing is
+/// written there that a check would then refuse.
+#[test]
+fn a_directory_whose_parent_cannot_be_listed_is_refused() {
+    for directory in ["stage/Gen", "stage/deep/Gen"] {
+        let outputs = output("A.fs", &[]);
+        let on_disk = OnDisk::new(&format!(
+            "version = 1\ndirectory = {directory:?}\n{outputs}"
+        ));
+        let stage = on_disk.path("stage");
+        fs::create_dir(&stage).unwrap();
+        let allow = |mode| fs::set_permissions(&stage, fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o311);
+        // Who runs the tests may list anything, as in some containers.
+        let is_listed = fs::read_dir(&stage).is_ok();
+        let done = on_disk.run(false);
+        allow(0o755);
+        if !is_listed {
+            let cannot = format!("cannot read {}", stage.display());
+            assert!(done.errors.contains(&cannot), "{done:?}");
+            assert_eq!(done.said, "");
+            assert_eq!(fs::read_dir(&stage).unwrap().count(), 0);
         }
     }
 }
