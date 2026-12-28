@@ -8,10 +8,12 @@
      would read them again in the command. A `;` that a project writes in a property would end
      it there, and so is escaped; MSBuild has the project's own path escaped. MSBuild takes a
      space from the end of a variable, so the command's is given a `:` after it, which the
-     shell takes away.
+     shell takes away. A shell says of a locale that is not installed that it is not, which
+     MSBuild takes for a warning of the build; so it is told of none.
 
      What the command says is wrong it says as a compiler does, so that MSBuild takes it for an
-     error of the build. -->
+     error of the build. Its exit code is an error too, which names the command, as nothing else
+     may: what a shell says of one that it cannot run is no error to MSBuild. -->
 <Project>
 
   <!-- Before the compiler, and before MSBuild looks whether there is anything to compile. A
@@ -22,9 +24,17 @@
   <Target Name="BorzoiGenerate" BeforeTargets="CoreCompile">
     <Error Condition="'$(BorzoiGenerateCommand)' == ''"
            Text="BorzoiGenerateCommand is not set: it is the path of borzoi-generate" />
+    <PropertyGroup>
+      <_BorzoiCommand>$([MSBuild]::Escape($([MSBuild]::NormalizePath($(MSBuildProjectDirectory), $(BorzoiGenerateCommand)))))</_BorzoiCommand>
+    </PropertyGroup>
     <Exec Command="&quot;${BORZOI_COMMAND%:}&quot; &quot;$BORZOI_MANIFEST&quot;"
-          EnvironmentVariables="BORZOI_COMMAND=$([MSBuild]::Escape($([MSBuild]::NormalizePath($(MSBuildProjectDirectory), $(BorzoiGenerateCommand))))):;BORZOI_MANIFEST=$(MSBuildProjectFullPath).borzoi.toml"
-          StandardOutputImportance="high" />
+          EnvironmentVariables="LC_ALL=C;BORZOI_COMMAND=$(_BorzoiCommand):;BORZOI_MANIFEST=$(MSBuildProjectFullPath).borzoi.toml"
+          StandardOutputImportance="high"
+          IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="_BorzoiExitCode" />
+    </Exec>
+    <Error Condition="'$(_BorzoiExitCode)' != '0'"
+           Text="the project's files are not generated: $(_BorzoiCommand) ended with exit code $(_BorzoiExitCode)" />
   </Target>
 
   <!-- For `dotnet build -t:BorzoiCheck`: writes nothing, and fails if a generated file is
@@ -32,8 +42,16 @@
   <Target Name="BorzoiCheck">
     <Error Condition="'$(BorzoiGenerateCommand)' == ''"
            Text="BorzoiGenerateCommand is not set: it is the path of borzoi-generate" />
+    <PropertyGroup>
+      <_BorzoiCommand>$([MSBuild]::Escape($([MSBuild]::NormalizePath($(MSBuildProjectDirectory), $(BorzoiGenerateCommand)))))</_BorzoiCommand>
+    </PropertyGroup>
     <Exec Command="&quot;${BORZOI_COMMAND%:}&quot; --check &quot;$BORZOI_MANIFEST&quot;"
-          EnvironmentVariables="BORZOI_COMMAND=$([MSBuild]::Escape($([MSBuild]::NormalizePath($(MSBuildProjectDirectory), $(BorzoiGenerateCommand))))):;BORZOI_MANIFEST=$(MSBuildProjectFullPath).borzoi.toml" />
+          EnvironmentVariables="LC_ALL=C;BORZOI_COMMAND=$(_BorzoiCommand):;BORZOI_MANIFEST=$(MSBuildProjectFullPath).borzoi.toml"
+          IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="_BorzoiExitCode" />
+    </Exec>
+    <Error Condition="'$(_BorzoiExitCode)' != '0'"
+           Text="the check has failed: $(_BorzoiCommand) ended with exit code $(_BorzoiExitCode)" />
   </Target>
 
 </Project>
