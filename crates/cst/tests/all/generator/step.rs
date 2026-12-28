@@ -169,8 +169,11 @@ fn builds(frameworks: &str, arguments: &[&str], assemblies: usize) {
     succeeds("build", &library.project(), arguments);
     let second = library.generated().unwrap();
     assert!(!first.contains("Y :") && second.contains("Y :"), "{second}");
-    for ((path, before), (_, after)) in compiled.iter().zip(library.compiled()) {
-        assert!(after > *before, "{path:?}");
+    let again = library.compiled();
+    assert_eq!(again.len(), assemblies, "{again:?}");
+    for ((path, before), (same, after)) in compiled.iter().zip(&again) {
+        assert_eq!(path, same);
+        assert!(after > before, "{path:?}");
     }
 }
 
@@ -301,24 +304,78 @@ fn the_check_is_a_target() {
     assert_eq!((library.runs(), library.compiled()), (1, compiled));
 }
 
-/// Where the command is may go by what is built, and is as the build has it.
+/// The step asks nothing of how the project imports it, nor builds more of the project: here it
+/// is imported only where there is a framework, by a project with a target that may run once.
 #[test]
-fn the_command_may_go_by_the_framework() {
+fn the_step_is_all_that_runs() {
+    for arguments in [&[][..], &["-f", "net8.0"]] {
+        let library = Library::new(THREE);
+        let project = fs::read_to_string(library.project()).unwrap();
+        let import = format!("<Import Project=\"{STEP}\" />");
+        assert!(project.contains(&import));
+        let conditional = format!(
+            "<Import Condition=\"'$(TargetFramework)' != ''\" Project=\"{STEP}\" />\n\
+             <Target Name=\"First\"><Exec Command=\"echo first >> ../first\" /></Target>"
+        );
+        let project = project.replace(&import, &conditional);
+        let project = project.replace("<Project Sdk", "<Project InitialTargets=\"First\" Sdk");
+        // And the command is said after it.
+        let command = library.path("command");
+        let command = format!(
+            "<BorzoiGenerateCommand>{}</BorzoiGenerateCommand>",
+            command.display()
+        );
+        let project = project.replace(&command, "").replace(
+            "</Project>",
+            &format!("<PropertyGroup>{command}</PropertyGroup></Project>"),
+        );
+        library.put("P/P.fsproj", project.as_bytes());
+        succeeds("restore", &library.project(), &[]);
+        let first = || {
+            let first = fs::read_to_string(library.path("first")).unwrap_or_default();
+            let _ = fs::remove_file(library.path("first"));
+            first.lines().count()
+        };
+        first();
+        let arguments = [&["--no-restore"], arguments].concat();
+        succeeds("build", &library.project(), &arguments);
+        assert_eq!(library.runs(), 1);
+        let with = first();
+        // As often as it runs in a build that does not generate.
+        let project = project.replace(STEP, "");
+        library.put(
+            "P/P.fsproj",
+            project
+                .replace(
+                    "<Import Condition=\"'$(TargetFramework)' != ''\" Project=\"\" />",
+                    "",
+                )
+                .as_bytes(),
+        );
+        succeeds("build", &library.project(), &arguments);
+        assert_eq!((library.runs(), first()), (0, with));
+    }
+}
+
+/// The command may be at any path, which a shell and MSBuild read once.
+#[test]
+fn the_command_may_be_anywhere() {
     let library = Library::new(THREE);
-    let directory = library.path("of net8.0;a%41");
+    let directory = library.path("a $HOME `id` 'b' & c;d%41=e");
     fs::create_dir(&directory).unwrap();
     fs::rename(library.path("command"), directory.join("command")).unwrap();
     let project = fs::read_to_string(library.project()).unwrap();
-    let by_framework = library.path("of $(TargetFramework)%3ba%2541/command");
     let project = project.replace(
         library.path("command").to_str().unwrap(),
-        by_framework.to_str().unwrap(),
+        library
+            .path("a $HOME `id` 'b' &amp; c;d%2541=e/command")
+            .to_str()
+            .unwrap(),
     );
     library.put("P/P.fsproj", project.as_bytes());
-    succeeds("build", &library.project(), &["-f", "net8.0"]);
+    succeeds("build", &library.project(), &[]);
     assert_eq!(library.runs(), 1);
-    let check = ["-f", "net8.0", "-t:BorzoiCheck"];
-    succeeds("build", &library.project(), &check);
+    succeeds("build", &library.project(), &["-t:BorzoiCheck"]);
     assert_eq!(library.runs(), 1);
 }
 

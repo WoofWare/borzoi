@@ -125,17 +125,17 @@ shown as it is.
 
 A project that commits its generated files needs nothing more: they are `Compile` items as any
 other file is. One that does not commit them, or would have them brought up to date as it is
-built, may import `crates/generator/command/msbuild/Borzoi.Generate.targets`, with the property
-`BorzoiGenerateCommand` set to the path of `borzoi-generate`. Each generated file is a
-`Compile` item still, which the project lists.
+built, may import `Borzoi.Generate.targets`, which is in `crates/generator/command/msbuild` with a
+project that it uses, and set the property `BorzoiGenerateCommand` to the path of
+`borzoi-generate`. Each generated file is a `Compile` item still, which the project lists.
 
 - **It runs the command before the compiler, and does nothing else.** The command is given the
   project's manifest, and no property, item or symbol of the project; so a file is the same
   whether the build made it or a person did.
 - **What the command says is wrong is an error of the build**, and the compiler is not run.
-- **It runs once in a build**, of however many frameworks, and in each build. (If the path of
-  the command goes by the framework, it runs once for each.) Nothing is
-  compiled again if nothing changed.
+- **It runs once in a build**, of however many frameworks, and in each build. Nothing is
+  compiled again if nothing changed. `BorzoiGenerateCommand` is one path for the whole build,
+  and does not go by the framework.
 - **An editor's build runs it too**, that asks what the compiler would be told and does not run
   it. So a clean checkout has its files once an editor has opened the project.
 - `dotnet build -t:BorzoiCheck` runs the command with `--check`.

@@ -1,0 +1,25 @@
+<!-- Runs `borzoi-generate` once: $(Command) is its path, $(Manifest) that of a manifest, and
+     $(Check) is the option to check or nothing. Borzoi.Generate.targets builds this, and it is a project
+     of its own so that no more of the one that is built takes part. -->
+<Project DefaultTargets="Run">
+
+  <!-- The paths go by the environment, since a shell would read them again in the command. What
+       the command says is wrong it says as a compiler does, so that MSBuild takes it for an
+       error of the build. That alone fails no target, so its exit code does: it is 1 if it has
+       said what is wrong. -->
+  <Target Name="Run">
+    <Error Condition="'$(Command)' == ''"
+           Text="BorzoiGenerateCommand is not set: it is the path of borzoi-generate" />
+    <Exec Command="&quot;$BORZOI_COMMAND&quot; $(Check) -- &quot;$BORZOI_MANIFEST&quot;"
+          EnvironmentVariables="BORZOI_COMMAND=$(Command);BORZOI_MANIFEST=$(Manifest)"
+          StandardOutputImportance="high"
+          IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="_ExitCode" />
+    </Exec>
+    <Error Condition="'$(_ExitCode)' == '1'"
+           Text="The generated files are not as $(Manifest) has them: borzoi-generate has said why" />
+    <Error Condition="'$(_ExitCode)' != '0'"
+           Text="$(Command) could not be run (exit code $(_ExitCode))" />
+  </Target>
+
+</Project>
