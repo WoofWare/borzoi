@@ -1,4 +1,4 @@
-//! What `borzoi-generate` is told on its command line, and what it says.
+//! What `doggerel` is told on its command line, and what it says.
 
 use std::ffi::OsString;
 use std::fmt::{self, Write as _};
@@ -10,10 +10,10 @@ use crate::project::{Error, Plan};
 
 /// How the command is used.
 pub const USAGE: &str = "\
-Usage: borzoi-generate [--check] MANIFEST
+Usage: doggerel [--check] MANIFEST
 
 Writes the files that a project's manifest says are generated, where they are not on disk as
-they are to be. The manifest of Foo.fsproj is Foo.fsproj.borzoi.toml.
+they are to be. The manifest of Foo.fsproj is Foo.fsproj.doggerel.toml.
 
   --check   Write nothing, and fail if a file is missing, differs or should not be there
   --help    Say this

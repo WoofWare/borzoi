@@ -1,4 +1,4 @@
-//! `borzoi-generate`: writes the files that projects generate, or checks that they are
+//! `doggerel`: writes the files that projects generate, or checks that they are
 //! written.
 
 use std::io::Write as _;
@@ -19,7 +19,7 @@ fn main() -> ExitCode {
             (done.said, done.errors, code)
         }
         Err(error) => {
-            let errors = format!("borzoi-generate: {error}\n\n{USAGE}");
+            let errors = format!("doggerel: {error}\n\n{USAGE}");
             (String::new(), errors, ExitCode::from(2))
         }
     };
