@@ -84,9 +84,9 @@ generator for a plugin is another crate beside it.
 
 ## What a project generates
 
-`command/` (`borzoi-generate`) is what runs the generators of a project. So far it reads the
-project's `Manifest`, whose format is `docs/generator-manifest.md`, and gives the text of
-every output (`generate`), writing nothing.
+`command/` (`borzoi-generate`) is what runs the generators of a project, and the program of
+the name. It reads the project's `Manifest`, whose format is `docs/generator-manifest.md`,
+gives the text of every output (`generate`), and brings the disk to them (`project.rs`).
 
 - **A `Manifest` is one that can be run.** Its outputs are in an order in which each comes
   after those that it is made from, and an input that is generated is an `Input::Output`,
@@ -101,7 +101,17 @@ every output (`generate`), writing nothing.
   output is what was just generated for it.
 - **Each failure is told, once**: by the output, the generator, the input's file and the line,
   and not for an output that only lacks another.
-- **It reads text and opens nothing.**
+- **What to do is decided first.** `Plan::of` changes nothing, and only `Plan::write` writes.
+  So `--check` is the first without the second, and a refusal leaves everything as it was.
+- **Each fact about the disk is learned once**, by `Present::look`, and all that touches the
+  disk is in `disk.rs`. What is seen there is still true when it is used if nothing but
+  another run is at work, since a run takes nothing away; so it needs no lock and no second
+  look. The order of its first two looks is what makes that so, and is said there.
+- **A run that succeeds is one that a check then passes**, here and on a system that tells
+  `Gen` from `gen`. What would keep a check from seeing its answer is an error before
+  anything is written.
+- **It stops at the first step that finds something wrong**, so nothing is owed about what a
+  later one would have found (#2299).
 
 ## Changing the format
 
@@ -126,7 +136,9 @@ text for drawn files; and to F#'s checker, which takes what is generated beside 
 
 `manifest.rs` writes out drawn manifests and reads them back, and holds paths to the standard
 library's reading of every short text. `generate.rs` holds every output of drawn projects,
-whose generator is the fixture as a module, to a recursion that knows no order.
+whose generator is the fixture as a module, to a recursion that knows no order. `command.rs`
+runs the command on a disk that has each file and directory it looks at in every state of
+`hostile::fs`, and makes another run between any two times that one touches the disk.
 
 ```sh
 nix develop -c cargo test -p borzoi-cst --test all generator::

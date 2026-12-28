@@ -72,3 +72,43 @@ directory's, is refused when it is read.
 
 The order of the outputs means nothing. One that is made from itself, through any number of
 others, is refused.
+
+## The command
+
+`borzoi-generate MANIFEST` generates every output of the manifest, and writes those that are
+not on disk as they are to be. `borzoi-generate --check MANIFEST` writes nothing, and fails
+naming each output that is missing or differs.
+
+It works in steps: the manifest, what is on disk, the inputs and generators, generating, and
+comparing. **It stops at the first step that finds something wrong**, and nothing is written
+unless every step finds nothing. Comparing names every file in `directory` that is unexpected
+or no ordinary file, and then, with `--check`, every output that is missing or differs. The
+inputs and generators that cannot be read are told together, and so are the outputs that
+cannot be generated. Any other step tells the first thing that it finds.
+
+- **What is in `directory` and is no output is an error**, with `--check` and without, and is
+  not removed. An output that is renamed leaves its old file, which the project may still
+  compile. Any directory in it is an error, and so is a link in an output's place. What has a
+  name that starts with `.` is not looked at.
+- **`directory` is a directory beside the manifest, and no link to one**, and is spelt on disk
+  as in the manifest. Another spelling, which macOS takes for it and Linux does not, is an
+  error. The one that holds the manifest has to be one that can be listed, to see that.
+- **A directory is one manifest's.** Two that name one directory each find the other's
+  outputs there, or write over them.
+- **What is as it is to be is not touched**, so a build after it has nothing to redo. What is
+  written is written whole: another file beside it takes its name. So it has the permissions
+  of a new file, and is no longer a hard link of another. A run that is killed may leave that
+  file, whose name starts with `.borzoi-`, and it may be deleted. A loss of power soon after a
+  run may undo some of what it wrote, which a check then says.
+- **If one cannot be written, those before it are**, and are said, and running again writes
+  the rest.
+- **Two runs of one manifest at once, over the same inputs, both succeed.** A check meanwhile
+  may fail. Nothing else is to move or change the project's directories during a run.
+- **An output is UTF-8** with no byte-order mark, and its lines end in a line feed. A
+  repository that commits outputs, and has Git change the ends of lines, says `eol=lf` of
+  `directory` in `.gitattributes`.
+- An input or a generator that leads into `directory` is refused, however its path is spelt,
+  and so is a manifest that is a link into it.
+
+It ends with 0 if all is done, 1 if anything is an error, and 2 if it is not told what to do.
+What it writes is said on standard output, and errors on standard error.
