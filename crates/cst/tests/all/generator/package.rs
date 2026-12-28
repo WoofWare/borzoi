@@ -63,6 +63,10 @@ static PACKED: LazyLock<(TempDir, PathBuf)> = LazyLock::new(|| {
         fs::create_dir_all(&here).unwrap();
         for version in fs::read_dir(package.path()).into_iter().flatten() {
             let version = version.unwrap();
+            if version.file_name() == VERSION {
+                // One of an earlier run, which NuGet would take for the one just packed.
+                continue;
+            }
             symlink(version.path(), here.join(version.file_name())).unwrap();
         }
     }

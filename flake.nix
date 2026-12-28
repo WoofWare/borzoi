@@ -441,16 +441,20 @@
         };
       in
       {
-        packages.default = borzoi;
-        packages.otel = borzoi-otel;
-        packages.nugetDeps = nugetDeps;
-        # Exposed for isolated verification (`nix build .#csharp-sidecar`) — a
-        # faster, narrower check than the full wrapped LSP when iterating on the
-        # sidecar's .NET build.
-        packages.csharp-sidecar = csharp-sidecar;
-        packages.doggerel-linux-x64 = mkDoggerel "x86_64-unknown-linux-musl";
-        packages.doggerel-linux-arm64 = mkDoggerel "aarch64-unknown-linux-musl";
-        packages.doggerel-osx-arm64 = mkDoggerel "aarch64-apple-darwin";
+        packages = {
+          default = borzoi;
+          otel = borzoi-otel;
+          nugetDeps = nugetDeps;
+          # Exposed for isolated verification (`nix build .#csharp-sidecar`) — a
+          # faster, narrower check than the full wrapped LSP when iterating on the
+          # sidecar's .NET build.
+          csharp-sidecar = csharp-sidecar;
+          doggerel-linux-x64 = mkDoggerel "x86_64-unknown-linux-musl";
+          doggerel-linux-arm64 = mkDoggerel "aarch64-unknown-linux-musl";
+        } // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+          # Apple's linker and SDK are there alone.
+          doggerel-osx-arm64 = mkDoggerel "aarch64-apple-darwin";
+        };
 
         apps.fetch-deps = {
           type = "app";
