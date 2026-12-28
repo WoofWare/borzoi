@@ -85,6 +85,9 @@ source rewritten with no watch event is still seen
 everywhere else; test code reaches them through `host_fs` (the lib's
 `observed::host_fs`, `tests/all/common/host_fs.rs`), never through a
 wholesale allow, which would also lift the spawn ban.
+On Linux no test may need a real path of more than 20 links to resolve: any mount
+on the machine can fail it with `ELOOP`. A test that nears the limit sets its own,
+`borzoi_msbuild::observed::link_limit` (#2284).
 A read set the server makes checks of is a `DatedReads`
 (`crates/lsp/src/dated_reads.rs`), which carries the date of the observer
 `Workspace::reads_begin` returned: the functions that make the checks take no

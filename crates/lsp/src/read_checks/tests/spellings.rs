@@ -5,11 +5,22 @@
 //! The same tree is laid down in the model and on the host, and every call a
 //! checker makes of a disk is made of both, with the same spelling. The
 //! model's working directory is one in the tree, or whatever else is there.
+//!
+//! How many links one path may lead through is the kernel's to say on macOS, and
+//! the test's own on Linux ([`LINKS`]).
 
 use std::fmt;
 
+use borzoi_msbuild::observed::link_limit;
+
 use super::*;
 use crate::observed::{HostDisk, host_fs};
+
+/// The most links the host leads one path through: what macOS's kernel follows,
+/// and on Linux a limit held here, below half its kernel's. There a mount
+/// anywhere on the machine can have a walk begin again and go on counting, so a
+/// path of more than half as many can fail though it resolves (#2284).
+const LINKS: usize = if cfg!(target_os = "macos") { 32 } else { 16 };
 
 /// How many directories lie above a tree, each alone in the one above it: more
 /// than the `..` of a path can climb, so that no path leaves the host's copy of
@@ -290,6 +301,9 @@ fn assert_as_on_the_host(case: &Case) -> Result<(), TestCaseError> {
     let tmp = tempfile::TempDir::new().unwrap();
     let root = host_fs::canonicalize(tmp.path()).unwrap();
     let mut model = lay(&case.slots, &root);
+    let _limit =
+        cfg!(not(target_os = "macos")).then(|| link_limit::limit_links_below(&root, LINKS));
+    model.links = LINKS;
     let working = format!("{}{}", base(), case.working);
     model.working = PathBuf::from(&working);
     let own = |ino: &dyn Fn(&Path, &Entry) -> u64| -> BTreeMap<u64, PathBuf> {
@@ -383,7 +397,8 @@ fn the_model_follows_every_short_target_as_the_host_does() {
     }
 }
 
-/// Up to as many links as the host follows in one walk, and past it.
+/// Up to as many links as the host leads one path through ([`LINKS`]), and past
+/// it.
 #[test]
 fn the_model_follows_as_many_links_as_the_host_does() {
     let spelt = |names: Vec<&'static str>| Spelt {

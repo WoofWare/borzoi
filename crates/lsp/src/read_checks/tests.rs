@@ -23,8 +23,6 @@ mod mounts;
 mod spellings;
 
 const SECOND: i128 = 1_000_000_000;
-/// How many symlinks the host's kernel follows in one walk.
-const LINKS: usize = if cfg!(target_os = "macos") { 32 } else { 40 };
 const WINDOW: i128 = RACY_WINDOW.as_nanos() as i128;
 
 #[derive(Clone, Debug)]
@@ -54,6 +52,8 @@ struct Entry {
 #[derive(Debug)]
 struct Model {
     entries: BTreeMap<PathBuf, Entry>,
+    /// The most symlinks one walk follows.
+    links: usize,
     /// Where a relative path starts: a path itself, walked before it, so whatever
     /// that leads to.
     working: PathBuf,
@@ -127,6 +127,7 @@ impl Model {
     fn new(granularity: i128) -> Model {
         let mut model = Model {
             entries: BTreeMap::new(),
+            links: MAX_LINKS,
             working: PathBuf::from("/w"),
             clock: 100 * SECOND,
             granularity,
@@ -481,7 +482,7 @@ impl Model {
                         return Err(io::ErrorKind::PermissionDenied);
                     }
                     hops += 1;
-                    if hops > LINKS + usize::from(as_macos) {
+                    if hops > self.links + usize::from(as_macos) {
                         return Err(io::ErrorKind::InvalidInput);
                     }
                     rest.extend(names_of(target));
