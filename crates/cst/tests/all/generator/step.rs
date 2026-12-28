@@ -5,6 +5,8 @@
 //! it, so it does not compile without it. Each test starts with that file not there, as in a
 //! clean checkout of a project that does not commit it.
 
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -13,6 +15,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
 use borzoi_oracle_harness::BoundedCommand;
+use borzoi_oracle_harness::hostile::{Dimension, coverage, name};
 use tempfile::TempDir;
 
 use super::module::{bytes_of, program};
@@ -137,7 +140,7 @@ fn dotnet(verb: &str, project: &Path, arguments: &[&str]) -> Output {
         .unwrap_or_else(|error| panic!("dotnet {verb}: {error}"))
 }
 
-fn text(output: &Output) -> String {
+fn text_of(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr)
 }
 
@@ -146,7 +149,7 @@ fn succeeds(verb: &str, project: &Path, arguments: &[&str]) {
     assert!(
         output.status.success(),
         "{verb} {arguments:?}: {}",
-        text(&output)
+        text_of(&output)
     );
 }
 
@@ -273,7 +276,7 @@ fn a_refusal_is_an_error_of_the_build() {
     let refused = |arguments: &[&str], says: &str| {
         let arguments = [&["--no-restore"], arguments].concat();
         let output = dotnet("build", &library.project(), &arguments);
-        let text = text(&output);
+        let text = text_of(&output);
         assert!(!output.status.success(), "{says}: {text}");
         assert!(text.contains("error"), "{says}: {text}");
         assert!(text.contains(says), "{says}: {text}");
@@ -304,7 +307,7 @@ fn a_refusal_is_an_error_of_the_build() {
 fn the_check_is_a_target() {
     let library = Library::new(THREE);
     let output = dotnet("build", &library.project(), &["-t:BorzoiCheck"]);
-    let said = text(&output);
+    let said = text_of(&output);
     assert!(!output.status.success(), "{said}");
     assert!(
         said.contains("Generated/Record.fs is not generated yet"),
@@ -343,6 +346,113 @@ fn the_command_may_be_anywhere() {
             assert_eq!(library.runs(), 1, "{written}");
         }
     }
+}
+
+/// `text` as MSBuild reads it back, whatever it holds, where XML is written.
+fn written(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if c.is_ascii() && !c.is_ascii_alphanumeric() && !matches!(c, '/' | '.') {
+            write!(out, "%{:02x}", c as u32).unwrap();
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The command and the manifest are handed over byte for byte: for each hostile name, a program
+/// of that name that says what it was run as, and a project of that name.
+///
+/// The projects have no SDK, and one build builds them all.
+#[test]
+fn every_name_is_handed_over_as_it_is() {
+    let census = coverage::open(
+        file!(),
+        "generate_step",
+        &[
+            (Dimension::NonUtf8, "a path of MSBuild's is text"),
+            (Dimension::Backslash, "MSBuild takes it for a separator"),
+        ],
+    );
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let said = root.join("said");
+    let hostile = name::as_text("P", "").into_iter();
+    let hostile = hostile.map(|entry| (Some(entry.dimension), entry.value));
+    let names = std::iter::once((None, "P".to_owned())).chain(hostile);
+    let mut projects = String::new();
+    let mut expected = Vec::new();
+    for (i, (dimension, name)) in names.enumerate() {
+        let is_component = !name.contains(['/', '\0']) && name != "." && name != "..";
+        if dimension == Some(Dimension::Backslash) || !is_component {
+            continue;
+        }
+        let directory = root.join(i.to_string());
+        let command = directory.join("bin").join(&name);
+        fs::create_dir_all(command.parent().unwrap()).unwrap();
+        let program = format!(
+            "#!/bin/sh\nprintf '%s\\0%s\\0' \"$0\" \"$*\" >> '{}'\n",
+            said.display()
+        );
+        // One that is too long for the system, say, is of no program.
+        if fs::write(&command, program).is_err() {
+            continue;
+        }
+        fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
+        let text = format!(
+            "<Project><PropertyGroup><BorzoiGenerateCommand>{}</BorzoiGenerateCommand>\
+             </PropertyGroup><Import Project=\"{STEP}\" /></Project>",
+            written(command.to_str().unwrap())
+        );
+        // The name of an F# project ends so, whatever it is before, if it is not too long then.
+        let mut project = directory.join(format!("{name}.fsproj"));
+        if fs::write(&project, &text).is_err() {
+            project = directory.join("P.fsproj");
+            fs::write(&project, &text).unwrap();
+        }
+        writeln!(
+            projects,
+            "<MSBuild Projects=\"{}\" Targets=\"BorzoiGenerate;BorzoiCheck\" \
+             ContinueOnError=\"true\" />",
+            written(project.to_str().unwrap())
+        )
+        .unwrap();
+        expected.push((dimension, command, project));
+    }
+    let all = root.join("All.proj");
+    let text = format!("<Project><Target Name=\"All\">{projects}</Target></Project>");
+    fs::write(&all, text).unwrap();
+    let output = dotnet("msbuild", &all, &["-m:1"]);
+
+    let said = fs::read(&said).unwrap();
+    let mut said = said.split(|byte| *byte == 0).map(String::from_utf8_lossy);
+    let mut wrong = Vec::new();
+    let mut runs: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    while let (Some(program), Some(arguments)) = (said.next(), said.next()) {
+        runs.entry(program.into_owned())
+            .or_default()
+            .push(arguments.into_owned());
+    }
+    for (dimension, command, project) in expected {
+        let manifest = format!("{}.borzoi.toml", project.display());
+        let wanted = vec![manifest.clone(), format!("--check {manifest}")];
+        let ran = runs.remove(command.to_str().unwrap());
+        if ran.as_ref() != Some(&wanted) {
+            wrong.push(format!("{command:?}: {ran:?}"));
+        }
+        census.reached(&dimension.into_iter().collect(), "handed over");
+    }
+    assert!(
+        wrong.is_empty(),
+        "{wrong:#?}\nand {runs:?}\n{}",
+        text_of(&output)
+    );
+    assert!(runs.is_empty(), "{runs:?}");
+    census.finish(
+        "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all \
+         generator::step::",
+    );
 }
 
 /// A project of any name that MSBuild builds: a shell reads none of it.
