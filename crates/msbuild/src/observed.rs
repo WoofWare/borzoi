@@ -999,15 +999,26 @@ fn read_text(path: &Path) -> Result<String, Failure> {
     text_of(stamped_bytes(path).1)
 }
 
+/// [`std::fs::metadata`], which a test can have refuse a path for its links
+/// (`link_limit`).
+#[allow(clippy::disallowed_methods)]
+fn metadata(path: &Path) -> std::io::Result<std::fs::Metadata> {
+    #[cfg(any(test, feature = "test-support"))]
+    link_limit::check(path)?;
+    std::fs::metadata(path)
+}
+
 #[allow(clippy::disallowed_methods)]
 fn kind_of(path: &Path) -> Result<EntryKind, Failure> {
-    std::fs::metadata(path)
+    metadata(path)
         .map(|meta| EntryKind::of(meta.file_type()))
         .map_err(|e| Failure::of(&e))
 }
 
 #[allow(clippy::disallowed_methods)]
 fn link_kind_of(path: &Path) -> Result<EntryKind, Failure> {
+    #[cfg(any(test, feature = "test-support"))]
+    link_limit::check_entry(path).map_err(|e| Failure::of(&e))?;
     std::fs::symlink_metadata(path)
         .map(|meta| EntryKind::of(meta.file_type()))
         .map_err(|e| Failure::of(&e))
@@ -1015,6 +1026,8 @@ fn link_kind_of(path: &Path) -> Result<EntryKind, Failure> {
 
 #[allow(clippy::disallowed_methods)]
 fn listing_of(path: &Path) -> Result<Vec<Result<DirEntry, Failure>>, Failure> {
+    #[cfg(any(test, feature = "test-support"))]
+    link_limit::check(path).map_err(|e| Failure::of(&e))?;
     std::fs::read_dir(path)
         .map_err(|e| Failure::of(&e))
         .map(|entries| {
@@ -1079,6 +1092,8 @@ fn canonical_of(path: &Path) -> Result<PathBuf, Failure> {
     if has_dot_or_empty_component(path) {
         kind_of(path)?;
     }
+    #[cfg(any(test, feature = "test-support"))]
+    link_limit::check(path).map_err(|e| Failure::of(&e))?;
     std::fs::canonicalize(path).map_err(|e| Failure::of(&e))
 }
 
@@ -1095,7 +1110,7 @@ fn has_dot_or_empty_component(path: &Path) -> bool {
 
 #[allow(clippy::disallowed_methods)]
 fn stamp_of(path: &Path) -> Result<FileStamp, Failure> {
-    std::fs::metadata(path)
+    metadata(path)
         .map(|meta| FileStamp::of(&meta))
         .map_err(|e| Failure::of(&e))
 }
@@ -1107,7 +1122,7 @@ fn stamp_of(path: &Path) -> Result<FileStamp, Failure> {
 #[allow(clippy::disallowed_methods)]
 fn modified_now(path: &Path) -> Result<i128, Failure> {
     let time = || {
-        let meta = std::fs::metadata(path)?;
+        let meta = metadata(path)?;
         if !meta.is_file() {
             return Err(std::io::Error::new(
                 ErrorKind::InvalidInput,
@@ -1152,7 +1167,7 @@ fn modified_now(path: &Path) -> Result<i128, Failure> {
 #[allow(clippy::disallowed_methods)]
 pub fn open_regular(path: &Path) -> std::io::Result<(std::fs::File, std::fs::Metadata)> {
     let not_regular = || std::io::Error::new(ErrorKind::InvalidInput, "not a regular file");
-    if !std::fs::metadata(path)?.is_file() {
+    if !metadata(path)?.is_file() {
         return Err(not_regular());
     }
     let file = std::fs::File::open(path)?;
@@ -1669,6 +1684,9 @@ pub mod soundness;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod reuse;
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod link_limit;
 
 /// The file-system reads of the crate's inline test modules, which set up and
 /// inspect fixtures rather than observe a project. The crate's `clippy.toml`

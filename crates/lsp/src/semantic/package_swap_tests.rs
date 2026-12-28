@@ -30,9 +30,13 @@
 //!
 //! Beside a swap, a cell can finish the extraction of a version in place, or
 //! lead the same directory's path by a way so long that the kernel finds no DLL
-//! by it: none at all, so that one DLL there speaks for the rest. A finish is made at one point only. So is a way too long by its length, which only
-//! macOS has: its cells share the names of those too long by links, and must be
-//! served alike in each generation, so the manifests are the ones Linux runs.
+//! by it: none at all, so that one DLL there speaks for the rest. How many links
+//! are too many is the kernel's to say on macOS, and the test's own on Linux,
+//! where no path near the kernel's limit resolves every time ([`Means`]). A
+//! finish is made at one point only. On macOS, so are a way too long by its
+//! length, which Linux has not, and one too long by the test's own limit: their
+//! cells share the names of those too long by the kernel's, and must be served
+//! alike in each generation, so the manifests are the ones Linux runs.
 //! These cells, and those of a framework package whose list of DLLs alone changes,
 //! are the ones [`vouching_cells`] names, and are crossed with no more than it says.
 //!
@@ -51,7 +55,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use borzoi_msbuild::observed::Observation;
+use borzoi_msbuild::observed::{Observation, link_limit};
 use borzoi_oracle_harness::manifest::{self, Manifest};
 use borzoi_sema::AssemblyEnv;
 use tempfile::TempDir;
@@ -112,6 +116,28 @@ pub(super) enum Op {
     Longer(Above),
 }
 
+impl Means {
+    /// The most links in one path, where that is not the kernel's to say.
+    fn limit(self) -> Option<usize> {
+        let own = match self {
+            Means::Links => cfg!(target_os = "linux"),
+            Means::OwnLimit => true,
+            Means::Length => false,
+        };
+        own.then_some(OWN_LIMIT)
+    }
+}
+
+/// The most links one path leads through where the limit is the test's own:
+/// under half the kernel's, so that what is within it always resolves.
+const OWN_LIMIT: usize = 16;
+
+/// [`std::fs::read`], under the test's own limit where there is one.
+fn read(path: &Path) -> std::io::Result<Vec<u8>> {
+    link_limit::check(path)?;
+    crate::observed::host_fs::read(path)
+}
+
 /// Where the package folder is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Place {
@@ -147,8 +173,12 @@ pub(super) enum Above {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Means {
     /// More links than the kernel follows in one path, with those the DLLs are
-    /// behind.
+    /// behind. On Linux the limit is the test's own, below the kernel's: no path
+    /// near that one resolves every time ([`link_limit`]).
     Links,
+    /// The same with the test's own limit, where [`Means::Links`] is the
+    /// kernel's: so that what the two refuse is held to be the same.
+    OwnLimit,
     /// A link's target and what follows it longer together than a path may be:
     /// macOS alone holds them to one limit.
     Length,
@@ -410,6 +440,7 @@ fn vouching_cells(most: usize) -> Vec<Cell> {
         add(kind, Op::Longer(above), true, Means::Links, most);
         if cfg!(target_os = "macos") {
             add(kind, Op::Longer(above), true, Means::Length, most.min(1));
+            add(kind, Op::Longer(above), true, Means::OwnLimit, most.min(1));
         }
     }
     cells
@@ -451,7 +482,7 @@ pub(super) fn template() -> Vec<u8> {
 
 /// The tag of the assembly at `path` now, or `None` where there is none.
 fn tag_at(path: &Path) -> Option<String> {
-    let bytes = crate::observed::host_fs::read(path).ok()?;
+    let bytes = read(path).ok()?;
     let name = b"System.Diagnostics.FileVersion";
     let at = bytes
         .windows(name.len())
@@ -538,6 +569,9 @@ pub(super) struct Fixture {
     /// The project's other package folders, and whether it names each before the
     /// one its packages are in.
     others: Vec<(PathBuf, bool)>,
+    /// How many links a path below its root may lead through, where that is the
+    /// test's to say ([`Means::limit`]).
+    limit: Option<Arc<link_limit::LinkLimit>>,
 }
 
 /// The package a swap below the folder is of: the last the build reads.
@@ -724,6 +758,7 @@ impl Fixture {
             sides,
             unwritten,
             others,
+            limit: None,
         };
         fixture.lay_project(cell.kind, template);
         if let Op::Longer(above) = cell.op {
@@ -743,7 +778,7 @@ impl Fixture {
             .map(|path| path.strip_prefix(&real).unwrap().to_path_buf())
             .partition(|path| path.extension().is_some_and(|extension| extension == "dll"));
         assert!(!dlls.is_empty());
-        if means == Means::Links {
+        if means != Means::Length {
             let aside = self.root.join("behind-links");
             std::fs::create_dir(&aside).unwrap();
             for (i, dll) in dlls.iter().enumerate() {
@@ -757,35 +792,44 @@ impl Fixture {
         let ways = self.root.join("ways");
         std::fs::create_dir(&ways).unwrap();
         let way = |length: usize| match means {
-            Means::Links => ways.join(length.to_string()),
+            Means::Links | Means::OwnLimit => ways.join(length.to_string()),
             Means::Length => PathBuf::from(format!("{}{}", real.display(), "/.".repeat(length))),
         };
-        if means == Means::Links {
+        if means != Means::Length {
             link(&real, &way(0));
             for length in 1..64 {
                 link(&way(length - 1), &way(length));
             }
         }
+        self.limit = means
+            .limit()
+            .map(|most| Arc::new(link_limit::limit_links_below(&self.root, most)));
         let resolves = |length: usize| {
             use crate::observed::host_fs::HostPath as _;
             link(&way(length), &self.live);
-            others.iter().all(|path| self.live.join(path).host_exists())
+            others.iter().all(|path| {
+                let path = self.live.join(path);
+                link_limit::check(&path).is_ok() && path.host_exists()
+            })
         };
         let longest = match means {
-            Means::Links => (0..64).rev().find(|length| resolves(*length)),
+            Means::Links | Means::OwnLimit => (0..64).rev().find(|length| resolves(*length)),
             Means::Length => (0..512)
                 .rev()
                 .find(|length| way(*length).as_os_str().len() < 1024 && resolves(*length)),
         }
         .expect("it is all there by the shortest way");
         assert!(resolves(longest));
+        let kernels = cfg!(target_os = "macos") && means != Means::OwnLimit;
+        assert!(
+            kernels || longest <= OWN_LIMIT,
+            "the longer way, of {longest} links, resolves every time"
+        );
         for dll in &dlls {
             let dll = self.live.join(dll);
-            let error = crate::observed::host_fs::read(&dll)
-                .unwrap_err()
-                .raw_os_error();
+            let error = read(&dll).unwrap_err().raw_os_error();
             let expected = match means {
-                Means::Links => libc::ELOOP,
+                Means::Links | Means::OwnLimit => libc::ELOOP,
                 Means::Length => libc::ENAMETOOLONG,
             };
             assert_eq!(error, Some(expected), "{}", dll.display());
@@ -1541,6 +1585,33 @@ fn served_apart<'a>(cold: &'a Served, warm: &Served) -> Vec<&'a String> {
     cold.keys().filter(apart).collect()
 }
 
+/// All that differs between `cold` and `warm`, what one cell was served with no
+/// assembly cache and with one.
+fn spelt_apart(cold: &AllServed, warm: Option<&AllServed>) -> String {
+    let Some(warm) = warm else {
+        return "not run with the cache".to_string();
+    };
+    let parts = |all: &AllServed| {
+        let AllServed { returned, later } = all;
+        let mut parts = vec![("the build served".to_string(), returned.clone())];
+        for (generation, Later { served, fresh }) in LATER.into_iter().zip(later) {
+            parts.push((format!("generation-{generation} served"), served.clone()));
+            parts.push((
+                format!("generation-{generation}'s fresh server served"),
+                fresh.clone(),
+            ));
+        }
+        parts
+    };
+    let differing: Vec<String> = parts(cold)
+        .into_iter()
+        .zip(parts(warm))
+        .filter(|(cold, warm)| cold != warm)
+        .map(|((what, cold), (_, warm))| format!("{what} {cold} with none; {warm} with the cache"))
+        .collect();
+    differing.join(" | ")
+}
+
 /// The kinds and ops with a cell served wrongly today. A cell of any other pair
 /// served wrongly fails, whatever the manifest says. So does a pair here with
 /// cells among those run and none of them served wrongly: a fix takes its pair
@@ -1616,10 +1687,14 @@ fn assert_cells_are_pinned(cells: &[Cell], name: &str, test: &str) {
     );
     for warm in [Warm::WithA, Warm::WithB] {
         let warmed = served(cells, warm);
-        let apart = served_apart(&cold, &warmed);
+        let apart: Vec<String> = served_apart(&cold, &warmed)
+            .into_iter()
+            .map(|cell| format!("{cell}: {}", spelt_apart(&cold[cell], warmed.get(cell))))
+            .collect();
         assert!(
             apart.is_empty(),
-            "served otherwise with {warm:?}: {apart:?}"
+            "served otherwise with {warm:?}:\n{}",
+            apart.join("\n")
         );
     }
 }
@@ -2123,8 +2198,13 @@ fn a_dll_spelt_through_dotdot_is_confirmed_by_its_contents() {
     }
 }
 
-/// The most links the kernel follows in one path.
-const MOST_LINKS: usize = if cfg!(target_os = "macos") { 32 } else { 40 };
+/// The most links one path leads through: what the kernel follows, but on Linux
+/// the test's own limit ([`Means::limit`]).
+const MOST_LINKS: usize = if cfg!(target_os = "macos") {
+    32
+} else {
+    OWN_LIMIT
+};
 
 /// `at` led to `target` through `links` links, itself one.
 fn chain(target: &Path, at: &Path, links: usize) {
@@ -2146,8 +2226,12 @@ fn chain(target: &Path, at: &Path, links: usize) {
 fn a_dll_is_confirmed_by_its_contents_where_its_versions_marker_is_out_of_reach() {
     // As many links to the folder at first and then, from a DLL and from a
     // marker: a DLL is in reach at first and not then, a marker never.
-    let (first, then, dll_links, marker_links) = (20, MOST_LINKS - 5, 10, 25);
+    let (first, then) = (MOST_LINKS / 2, MOST_LINKS - 2);
+    let (dll_links, marker_links) = (MOST_LINKS / 4, MOST_LINKS / 2 + 2);
     let (_tmp, root) = temporary();
+    let limit = Means::Links
+        .limit()
+        .map(|most| Arc::new(link_limit::limit_links_below(&root, most)));
     let (real, folder) = (root.join("real/nuget"), root.join("folder"));
     lay_folder(&real, Kind::Packages, 'A', true, &template());
     let aside = root.join("aside");
@@ -2177,6 +2261,7 @@ fn a_dll_is_confirmed_by_its_contents_where_its_versions_marker_is_out_of_reach(
         sides: [real.clone(), real.clone()],
         unwritten: Vec::new(),
         others: Vec::new(),
+        limit,
     };
     fixture.lay_project(Kind::Packages, &template());
     std::thread::sleep(crate::vfs::RACY_WINDOW + std::time::Duration::from_millis(200));
