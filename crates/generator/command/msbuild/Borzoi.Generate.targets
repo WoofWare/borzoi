@@ -1,0 +1,34 @@
+<!-- Generates a project's files before it is compiled (docs/generator-manifest.md, "In a
+     build"). A project imports this if it wants it, with $(BorzoiGenerateCommand) the path of
+     `borzoi-generate`. The command is given the project's manifest, and nothing else of the
+     project.
+
+     The paths go by the environment, since a shell would read them again in the command. A `;`
+     that a project writes in a property would end it there, and so is escaped; MSBuild has the
+     project's own path escaped. What the command says is wrong it says as a compiler does, so
+     that MSBuild takes it for an error of the build. -->
+<Project>
+
+  <!-- Before the compiler, and before MSBuild looks whether there is anything to compile. A
+       build that only asks what the compiler would be told comes here too, as an editor's does.
+
+       A build of several frameworks comes here for each of them, which may be at once: the
+       command allows that, and does not touch what is right already. -->
+  <Target Name="BorzoiGenerate" BeforeTargets="CoreCompile">
+    <Error Condition="'$(BorzoiGenerateCommand)' == ''"
+           Text="BorzoiGenerateCommand is not set: it is the path of borzoi-generate" />
+    <Exec Command="&quot;$BORZOI_COMMAND&quot; &quot;$BORZOI_MANIFEST&quot;"
+          EnvironmentVariables="BORZOI_COMMAND=$([MSBuild]::Escape($(BorzoiGenerateCommand)));BORZOI_MANIFEST=$(MSBuildProjectFullPath).borzoi.toml"
+          StandardOutputImportance="high" />
+  </Target>
+
+  <!-- For `dotnet build -t:BorzoiCheck`: writes nothing, and fails if a generated file is
+       missing or out of date, or something else is among them. -->
+  <Target Name="BorzoiCheck">
+    <Error Condition="'$(BorzoiGenerateCommand)' == ''"
+           Text="BorzoiGenerateCommand is not set: it is the path of borzoi-generate" />
+    <Exec Command="&quot;$BORZOI_COMMAND&quot; --check &quot;$BORZOI_MANIFEST&quot;"
+          EnvironmentVariables="BORZOI_COMMAND=$([MSBuild]::Escape($(BorzoiGenerateCommand)));BORZOI_MANIFEST=$(MSBuildProjectFullPath).borzoi.toml" />
+  </Target>
+
+</Project>

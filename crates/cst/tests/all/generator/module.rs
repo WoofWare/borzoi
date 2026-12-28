@@ -5,7 +5,7 @@
 //! natively. The modules that are refused, and those that meet a bound, are written out
 //! in WebAssembly's text form.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -44,6 +44,21 @@ pub fn bytes_of(package: &str) -> Vec<u8> {
     let name = package.replace('-', "_");
     let module = format!("wasm32-unknown-unknown/release/{name}.wasm");
     std::fs::read(target.join(module)).unwrap()
+}
+
+/// The program that the crate `package` is, built.
+pub fn program(package: &str) -> PathBuf {
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("generator-modules");
+    let mut cargo = Command::new(env!("CARGO"));
+    cargo
+        .args(["build", "--locked", "-p", package, "--bin", package])
+        .arg("--target-dir")
+        .arg(&target)
+        .current_dir(env!("CARGO_MANIFEST_DIR"));
+    BoundedCommand::new(cargo)
+        .timeout(Duration::from_secs(900))
+        .run_ok("building the program");
+    target.join("debug").join(package)
 }
 
 proptest! {
