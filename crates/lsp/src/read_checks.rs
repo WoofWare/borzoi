@@ -1908,6 +1908,34 @@ mod host_tests {
         );
     }
 
+    /// A relative path is asked in every generation, and never walked.
+    #[test]
+    fn a_relative_path_is_never_walked() {
+        // From the crate's directory, where its tests run.
+        for path in ["src", "Cargo.toml", "./src/", "../lsp", "none"].map(Path::new) {
+            for query in [
+                Observation::Kind(Ok(EntryKind::Dir)),
+                Observation::LinkKind(Ok(EntryKind::Dir)),
+                Observation::Canonical(Ok(PathBuf::new())),
+                Observation::Listing(Ok(Vec::new())),
+            ] {
+                let mut checker = ReadChecks::<HostDisk>::default();
+                let read = Read {
+                    path: path.to_path_buf(),
+                    observation: HostDisk.answer(path, &query),
+                };
+                let check = checker.check(&read, checker.epoch(), Basis::Content);
+                for generation in 1..=2 {
+                    checker.begin_generation(Nanos(i128::MAX / 2 + generation));
+                    assert!(checker.holds(&check), "{read:?}");
+                    assert!(checker.entries.borrow().is_empty(), "{read:?} is walked");
+                    assert_eq!(checker.asked(), generation as u64, "{read:?}");
+                    checker.end_generation();
+                }
+            }
+        }
+    }
+
     /// A path the kernel resolves differently from its components (a
     /// trailing separator follows a final symlink, `..` is taken from the
     /// directory reached) has no witness: it is asked in every generation.
