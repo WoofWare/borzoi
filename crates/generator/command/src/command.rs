@@ -5,7 +5,8 @@ use std::fmt::{self, Write as _};
 use std::path::PathBuf;
 
 use crate::disk::Disk;
-use crate::project::{Error, Plan, Shown};
+use crate::path::Shown;
+use crate::project::{Error, Plan};
 
 /// How the command is used.
 pub const USAGE: &str = "\

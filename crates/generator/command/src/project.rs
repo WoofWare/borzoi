@@ -3,13 +3,12 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
-use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 use crate::disk::{Disk, Kind};
 use crate::generate::{Contents, Failure, generate};
 use crate::manifest::{Malformed, Manifest};
-use crate::path::{OutputName, SourcePath};
+use crate::path::{OutputName, Shown, SourcePath};
 
 /// What is wrong with a project's generated files, or keeps them from being known.
 #[derive(Debug)]
@@ -87,28 +86,6 @@ impl fmt::Display for Error {
             Error::Differs(file) => write!(f, "{file} is out of date"),
             Error::Write(path, error) => write!(f, "cannot write {}: {error}", Shown(path)),
         }
-    }
-}
-
-/// A path as it is said, which is as no other path is, and on one line: a character that is not
-/// seen, or would move or colour what is printed, is escaped as Rust escapes it. So are a
-/// backslash, and a byte that is of no character.
-pub struct Shown<'a>(pub &'a Path);
-
-impl fmt::Display for Shown<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for chunk in self.0.as_os_str().as_bytes().utf8_chunks() {
-            for c in chunk.valid().chars() {
-                match c {
-                    '\'' | '"' => write!(f, "{c}")?,
-                    _ => write!(f, "{}", c.escape_debug())?,
-                }
-            }
-            for byte in chunk.invalid() {
-                write!(f, "\\x{byte:02x}")?;
-            }
-        }
-        Ok(())
     }
 }
 
