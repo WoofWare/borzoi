@@ -136,8 +136,8 @@ item still, which the project lists.
 - **It runs for each framework that is built**, perhaps at once, and in each build. A run that
   finds all as it is to be touches nothing, and so nothing is compiled again. (Where two first
   write a file at once, the next build may compile one framework again.)
-- **`BorzoiGenerateCommand` is found as a shell finds a command**: a path is relative to the
-  project's directory, and a bare name is looked for on `PATH`.
+- **`BorzoiGenerateCommand` is a path**, relative to the project's directory. A name alone is a
+  file there, and is not looked for on `PATH`.
 - **An editor's build runs it too**, that asks what the compiler would be told and does not run
   it. So a clean checkout has its files once an editor has opened the project; and what the
   command refuses is an error there, and the editor is not told.

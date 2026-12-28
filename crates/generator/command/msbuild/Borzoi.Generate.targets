@@ -3,10 +3,12 @@
      `borzoi-generate`. The command is given the project's manifest, and nothing else of the
      project.
 
-     The paths go by the environment, since a shell would read them again in the command. A `;`
-     that a project writes in a property would end it there, and so is escaped; MSBuild has the
-     project's own path escaped. MSBuild takes a space from the end of a variable, so the
-     command's is given a `:` after it, which the shell takes away.
+     The command's path is made whole, from the project's directory: a shell takes a name alone
+     for a command of its own, if it has one. Both paths go by the environment, since a shell
+     would read them again in the command. A `;` that a project writes in a property would end
+     it there, and so is escaped; MSBuild has the project's own path escaped. MSBuild takes a
+     space from the end of a variable, so the command's is given a `:` after it, which the
+     shell takes away.
 
      What the command says is wrong it says as a compiler does, so that MSBuild takes it for an
      error of the build. -->
@@ -21,7 +23,7 @@
     <Error Condition="'$(BorzoiGenerateCommand)' == ''"
            Text="BorzoiGenerateCommand is not set: it is the path of borzoi-generate" />
     <Exec Command="&quot;${BORZOI_COMMAND%:}&quot; &quot;$BORZOI_MANIFEST&quot;"
-          EnvironmentVariables="BORZOI_COMMAND=$([MSBuild]::Escape($(BorzoiGenerateCommand))):;BORZOI_MANIFEST=$(MSBuildProjectFullPath).borzoi.toml"
+          EnvironmentVariables="BORZOI_COMMAND=$([MSBuild]::Escape($([MSBuild]::NormalizePath($(MSBuildProjectDirectory), $(BorzoiGenerateCommand))))):;BORZOI_MANIFEST=$(MSBuildProjectFullPath).borzoi.toml"
           StandardOutputImportance="high" />
   </Target>
 
@@ -31,7 +33,7 @@
     <Error Condition="'$(BorzoiGenerateCommand)' == ''"
            Text="BorzoiGenerateCommand is not set: it is the path of borzoi-generate" />
     <Exec Command="&quot;${BORZOI_COMMAND%:}&quot; --check &quot;$BORZOI_MANIFEST&quot;"
-          EnvironmentVariables="BORZOI_COMMAND=$([MSBuild]::Escape($(BorzoiGenerateCommand))):;BORZOI_MANIFEST=$(MSBuildProjectFullPath).borzoi.toml" />
+          EnvironmentVariables="BORZOI_COMMAND=$([MSBuild]::Escape($([MSBuild]::NormalizePath($(MSBuildProjectDirectory), $(BorzoiGenerateCommand))))):;BORZOI_MANIFEST=$(MSBuildProjectFullPath).borzoi.toml" />
   </Target>
 
 </Project>
