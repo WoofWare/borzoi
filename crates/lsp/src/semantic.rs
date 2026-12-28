@@ -16,6 +16,7 @@ use crate::parses::{ParseMemo, SourceParse};
 use crate::vfs::Vfs;
 use borzoi_cst::parser::FileKind;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -612,8 +613,8 @@ pub struct SemanticState {
     /// from an evaluation records the evaluation it was derived from.
     evaluations_seen: Option<ProjectsGeneration>,
     /// The portable-PDB *metadata image* (embedded, or a validated sidecar) for
-    /// each referenced DLL go-to-definition has navigated into, keyed by DLL
-    /// path, beside the DLL's stamp when the image was read. `None` caches the
+    /// each referenced DLL go-to-definition has navigated into, keyed by the DLL's
+    /// path as it is spelt, beside the DLL's stamp when the image was read. `None` caches the
     /// negative result (a DLL with no usable PDB) so a repeat lookup doesn't
     /// re-read it. Wrapped in [`Arc`] so a cache hit is a refcount bump, not a
     /// copy of the (multi-hundred-KB) image.
@@ -623,7 +624,7 @@ pub struct SemanticState {
     /// An entry answers only while what finding it read still holds,
     /// confirmed through the workspace's checker ([`Self::pdb_image`]): the
     /// DLL's bytes, and the sidecar `.pdb` beside it, present or absent.
-    pdb_images: HashMap<PathBuf, PdbImage>,
+    pdb_images: HashMap<OsString, PdbImage>,
     /// What XML-documentation lookup caches: the parsed sidecar `.xml` files
     /// hover has read, each validated against the file's `(size, mtime)` on
     /// every use (see [`DocFileCache`](crate::xml_doc::lookup::DocFileCache)),
@@ -1003,20 +1004,20 @@ impl SemanticState {
         workspace: &Workspace,
         compute: impl FnOnce(&[u8], &Observer) -> Option<Arc<[u8]>>,
     ) -> Option<Arc<[u8]>> {
-        if let Some((checks, image)) = self.pdb_images.get(dll)
+        if let Some((checks, image)) = self.pdb_images.get(dll.as_os_str())
             && workspace.confirm_cache(checks)
         {
             return image.clone();
         }
         let reads = workspace.reads_begin();
         let Ok(bytes) = msbuild_observed::read_stamped(reads.observer(), dll) else {
-            self.pdb_images.remove(dll);
+            self.pdb_images.remove(dll.as_os_str());
             return None;
         };
         let image = compute(&bytes, reads.observer());
         let (reads, _) = reads.finish();
         self.pdb_images.insert(
-            dll.to_path_buf(),
+            dll.as_os_str().to_owned(),
             (workspace.cache_checks(&reads), image.clone()),
         );
         image
@@ -12635,6 +12636,23 @@ mod tests {
             s.pdb_image(&other, &ws, |_, _| panic!("still cached"))
                 .is_none()
         );
+    }
+
+    /// A DLL's image is found under the path as it is spelt: `A.dll/` is no file,
+    /// and has none, though `A.dll` was read.
+    #[test]
+    fn pdb_image_cache_takes_a_path_as_it_is_spelt() {
+        let tmp = TempDir::new().unwrap();
+        let dll = tmp.path().join("A.dll");
+        write(&dll, "a");
+        let mut ws = Workspace::default();
+        let mut s = SemanticState::default();
+        ws.begin_generation(crate::vfs::Nanos(i128::MAX / 2));
+        let mut image = |path: &Path| s.pdb_image(path, &ws, |_, _| Some(Arc::from([1u8])));
+        assert!(image(&dll).is_some());
+        let slash = format!("{}/", dll.display());
+        assert!(image(Path::new(&slash)).is_none());
+        assert!(image(&dll).is_some());
     }
 
     /// The PDB image cache confirms what finding an image read through the
