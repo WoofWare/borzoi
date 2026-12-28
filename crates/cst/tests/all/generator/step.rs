@@ -362,7 +362,8 @@ fn written(text: &str) -> String {
 }
 
 /// The command and the manifest are handed over byte for byte: for each hostile name, a program
-/// of that name that says what it was run as, and a project of that name.
+/// of that name that says what it was run as, and a project of that name beside it. The program
+/// is written by its whole path, and by its name alone, which is no less a path.
 ///
 /// The projects have no SDK, and one build builds them all.
 #[test]
@@ -380,17 +381,20 @@ fn every_name_is_handed_over_as_it_is() {
     let said = root.join("said");
     let hostile = name::as_text("P", "").into_iter();
     let hostile = hostile.map(|entry| (Some(entry.dimension), entry.value));
-    let names = std::iter::once((None, "P".to_owned())).chain(hostile);
+    // These are commands of a shell's own too.
+    let own = ["P", "echo", "true", "exit", "%1"].map(|name| (None, name.to_owned()));
+    let names = own.into_iter().chain(hostile);
     let mut projects = String::new();
-    let mut expected = Vec::new();
+    // What each program is to be run with, in order.
+    let mut expected: BTreeMap<String, (Option<Dimension>, Vec<Vec<String>>)> = BTreeMap::new();
     for (i, (dimension, name)) in names.enumerate() {
         let is_component = !name.contains(['/', '\0']) && name != "." && name != "..";
         if dimension == Some(Dimension::Backslash) || !is_component {
             continue;
         }
         let directory = root.join(i.to_string());
-        let command = directory.join("bin").join(&name);
-        fs::create_dir_all(command.parent().unwrap()).unwrap();
+        let command = directory.join(&name);
+        fs::create_dir(&directory).unwrap();
         let program = format!(
             "#!/bin/sh\nprintf '%s\\0' \"$0\" \"$#\" \"$@\" >> '{}'\n",
             said.display()
@@ -400,25 +404,32 @@ fn every_name_is_handed_over_as_it_is() {
             continue;
         }
         fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
-        let text = format!(
-            "<Project><PropertyGroup><BorzoiGenerateCommand>{}</BorzoiGenerateCommand>\
-             </PropertyGroup><Import Project=\"{STEP}\" /></Project>",
-            written(command.to_str().unwrap())
-        );
-        // The name of an F# project ends so, whatever it is before, if it is not too long then.
-        let mut project = directory.join(format!("{name}.fsproj"));
-        if fs::write(&project, &text).is_err() {
-            project = directory.join("P.fsproj");
-            fs::write(&project, &text).unwrap();
+        for (way, path) in [("whole", command.to_str().unwrap()), ("alone", &name)] {
+            let text = format!(
+                "<Project><PropertyGroup><BorzoiGenerateCommand>{}</BorzoiGenerateCommand>\
+                 </PropertyGroup><Import Project=\"{STEP}\" /></Project>",
+                written(path)
+            );
+            // The name of an F# project ends so, whatever it is before, if it is not too long
+            // then.
+            let mut project = directory.join(format!("{name}.{way}.fsproj"));
+            if fs::write(&project, &text).is_err() {
+                project = directory.join(format!("{way}.fsproj"));
+                fs::write(&project, &text).unwrap();
+            }
+            writeln!(
+                projects,
+                "<MSBuild Projects=\"{}\" Targets=\"BorzoiGenerate;BorzoiCheck\" \
+                 ContinueOnError=\"true\" />",
+                written(project.to_str().unwrap())
+            )
+            .unwrap();
+            let manifest = format!("{}.borzoi.toml", project.display());
+            let of = command.to_str().unwrap().to_owned();
+            let (_, wanted) = expected.entry(of).or_insert((dimension, Vec::new()));
+            wanted.push(vec![manifest.clone()]);
+            wanted.push(vec!["--check".to_owned(), manifest]);
         }
-        writeln!(
-            projects,
-            "<MSBuild Projects=\"{}\" Targets=\"BorzoiGenerate;BorzoiCheck\" \
-             ContinueOnError=\"true\" />",
-            written(project.to_str().unwrap())
-        )
-        .unwrap();
-        expected.push((dimension, command, project));
     }
     let all = root.join("All.proj");
     let text = format!("<Project><Target Name=\"All\">{projects}</Target></Project>");
@@ -437,10 +448,8 @@ fn every_name_is_handed_over_as_it_is() {
             .or_default()
             .push(arguments);
     }
-    for (dimension, command, project) in expected {
-        let manifest = format!("{}.borzoi.toml", project.display());
-        let wanted = vec![vec![manifest.clone()], vec!["--check".to_owned(), manifest]];
-        let ran = runs.remove(command.to_str().unwrap());
+    for (command, (dimension, wanted)) in expected {
+        let ran = runs.remove(&command);
         if ran.as_ref() != Some(&wanted) {
             wrong.push(format!("{command:?}: {ran:?}"));
         }
