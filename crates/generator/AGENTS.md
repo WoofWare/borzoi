@@ -84,9 +84,13 @@ generator for a plugin is another crate beside it.
 
 ## What a project generates
 
-`command/` (`borzoi-generate`) is what runs the generators of a project, and the program of
-the name. It reads the project's `Manifest`, whose format is `docs/generator-manifest.md`,
+`command/` (`borzoi-generate`) is what runs the generators of a project, and the program
+`doggerel`. It reads the project's `Manifest`, whose format is `docs/generator-manifest.md`,
 gives the text of every output (`generate`), and brings the disk to them (`project.rs`).
+
+**What a project sees of source generation is called Doggerel**: the program, the manifest's
+name, and the properties and targets of the MSBuild step. `borzoi` is the language server. The
+crates keep its name, which no project sees.
 
 - **A `Manifest` is one that can be run.** Its outputs are in an order in which each comes
   after those that it is made from, and an input that is generated is an `Input::Output`,
@@ -113,7 +117,7 @@ gives the text of every output (`generate`), and brings the disk to them (`proje
   anything is written, or is put right.
 - **It stops at the first step that finds something wrong**, so nothing is owed about what a
   later one would have found (#2299).
-- **A build adds nothing.** `msbuild/Borzoi.Generate.targets` is a step that a project may
+- **A build adds nothing.** `msbuild/WoofWare.Doggerel.targets` is a step that a project may
   import, and runs the command with the manifest alone. What it says of a project is what the
   command says.
 

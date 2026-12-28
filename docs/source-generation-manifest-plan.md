@@ -73,7 +73,7 @@ several inputs, including ones that are not F#.
 
 ### The manifest
 
-`Foo.fsproj.borzoi.toml`, beside `Foo.fsproj`, whose name says which project it is for:
+`Foo.fsproj.doggerel.toml`, beside `Foo.fsproj`, whose name says which project it is for:
 
 ```toml
 version = 1

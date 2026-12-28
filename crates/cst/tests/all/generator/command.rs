@@ -24,7 +24,7 @@ use proptest::prelude::*;
 
 use super::generate::{FILES, FIXTURE, SOURCES, output, project};
 
-const MANIFEST: &str = "P.fsproj.borzoi.toml";
+const MANIFEST: &str = "P.fsproj.doggerel.toml";
 
 /// A project on disk, in `project` of a tree of its own.
 struct OnDisk {
@@ -679,7 +679,7 @@ fn its_owner_may_use_what_is_made() {
                 }
                 let names = fs::read_dir(on_disk.path("Gen")).into_iter().flatten();
                 for name in names.map(|entry| entry.unwrap().file_name()) {
-                    if name.as_encoded_bytes().starts_with(b".borzoi-") && !beside.replace(true) {
+                    if name.as_encoded_bytes().starts_with(b".doggerel-") && !beside.replace(true) {
                         on_disk.allow(&format!("Gen/{}", name.to_str().unwrap()), file << 6);
                     }
                 }

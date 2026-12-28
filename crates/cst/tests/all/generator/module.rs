@@ -46,19 +46,19 @@ pub fn bytes_of(package: &str) -> Vec<u8> {
     std::fs::read(target.join(module)).unwrap()
 }
 
-/// The program that the crate `package` is, built.
-pub fn program(package: &str) -> PathBuf {
+/// The program `name` of the crate `package`, built.
+pub fn program(package: &str, name: &str) -> PathBuf {
     let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("generator-modules");
     let mut cargo = Command::new(env!("CARGO"));
     cargo
-        .args(["build", "--locked", "-p", package, "--bin", package])
+        .args(["build", "--locked", "-p", package, "--bin", name])
         .arg("--target-dir")
         .arg(&target)
         .current_dir(env!("CARGO_MANIFEST_DIR"));
     BoundedCommand::new(cargo)
         .timeout(Duration::from_secs(900))
         .run_ok("building the program");
-    target.join("debug").join(package)
+    target.join("debug").join(name)
 }
 
 proptest! {

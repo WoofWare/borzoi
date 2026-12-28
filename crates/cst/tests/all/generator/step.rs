@@ -1,5 +1,5 @@
-//! The MSBuild step that runs `borzoi-generate`
-//! (`crates/generator/command/msbuild/Borzoi.Generate.targets`), in real builds.
+//! The MSBuild step that runs `doggerel`
+//! (`crates/generator/command/msbuild/WoofWare.Doggerel.targets`), in real builds.
 //!
 //! A library has a file that `borzoi-remove-options` makes from another, and one that uses
 //! it, so it does not compile without it. Each test starts with that file not there, as in a
@@ -20,13 +20,13 @@ use tempfile::TempDir;
 
 use super::module::{bytes_of, program};
 
-const STEP: &str = include_str!("../../../../generator/command/msbuild/Borzoi.Generate.targets");
+const STEP: &str = include_str!("../../../../generator/command/msbuild/WoofWare.Doggerel.targets");
 
 /// Where a test has the step, and the command: a checkout may be at a path like this.
 const STEP_FILE: &str = "R&D's step.targets";
 const COMMAND_FILE: &str = "R&D's command";
 
-static COMMAND: LazyLock<PathBuf> = LazyLock::new(|| program("borzoi-generate"));
+static COMMAND: LazyLock<PathBuf> = LazyLock::new(|| program("borzoi-generate", "doggerel"));
 static GENERATOR: LazyLock<Vec<u8>> = LazyLock::new(|| bytes_of("borzoi-remove-options"));
 
 const ONE: &str = "<TargetFramework>net10.0</TargetFramework>";
@@ -72,7 +72,7 @@ impl Library {
         fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
         let project = format!(
             "<Project Sdk=\"Microsoft.NET.Sdk\">\n<PropertyGroup>{frameworks}\
-             <BorzoiGenerateCommand>{}</BorzoiGenerateCommand></PropertyGroup>\n<ItemGroup>\
+             <DoggerelCommand>{}</DoggerelCommand></PropertyGroup>\n<ItemGroup>\
              <Compile Include=\"R.fs\" /><Compile Include=\"Generated/Record.fs\" />\
              <Compile Include=\"Use.fs\" /></ItemGroup>\n<Import Project=\"{}\" />\n</Project>\n",
             command.display(),
@@ -80,7 +80,7 @@ impl Library {
         );
         library.put(&format!("P/{name}.fsproj"), project.as_bytes());
         library.put(
-            &format!("P/{name}.fsproj.borzoi.toml"),
+            &format!("P/{name}.fsproj.doggerel.toml"),
             b"version = 1\ndirectory = \"Generated\"\n\n[[output]]\nfile = \"Record.fs\"\n\
               generator = \"g.wasm\"\n\n[output.inputs]\nsource = \"R.fs\"\n",
         );
@@ -300,13 +300,10 @@ fn a_refusal_is_an_error_of_the_build() {
     library.put("P/Generated/Old.fs", b"");
     refused(&[], "Old.fs is in the directory of the generated files");
     fs::remove_dir_all(library.path("P/Generated")).unwrap();
-    refused(
-        &["-p:BorzoiGenerateCommand="],
-        "BorzoiGenerateCommand is not set",
-    );
+    refused(&["-p:DoggerelCommand="], "DoggerelCommand is not set");
     let missing = library.path("no such program");
     let missing = missing.to_str().unwrap();
-    let set = format!("-p:BorzoiGenerateCommand={missing}");
+    let set = format!("-p:DoggerelCommand={missing}");
     refused(&[&set], &format!("{missing} ended with exit code 127"));
     library.put("no such program", COMMAND_THAT_MAY_NOT_BE_RUN);
     refused(&[&set], &format!("{missing} ended with exit code 126"));
@@ -314,9 +311,9 @@ fn a_refusal_is_an_error_of_the_build() {
     library.put("no such program", b"");
     fs::set_permissions(missing, fs::Permissions::from_mode(0o755)).unwrap();
     refused(&[&set], &format!("{missing} ended with exit code 126"));
-    let check = dotnet("build", &library.project(), &[&set, "-t:BorzoiCheck"]);
+    let check = dotnet("build", &library.project(), &[&set, "-t:DoggerelCheck"]);
     assert!(!check.status.success(), "{}", text_of(&check));
-    fs::remove_file(library.path("P/P.fsproj.borzoi.toml")).unwrap();
+    fs::remove_file(library.path("P/P.fsproj.doggerel.toml")).unwrap();
     refused(&[], "cannot read ");
 }
 
@@ -344,7 +341,7 @@ fn a_shell_warns_of_nothing() {
 #[test]
 fn the_check_is_a_target() {
     let library = Library::new(THREE);
-    let output = dotnet("build", &library.project(), &["-t:BorzoiCheck"]);
+    let output = dotnet("build", &library.project(), &["-t:DoggerelCheck"]);
     let said = text_of(&output);
     assert!(!output.status.success(), "{said}");
     assert!(
@@ -355,11 +352,11 @@ fn the_check_is_a_target() {
     succeeds("build", &library.project(), &["-f", "net6.0"]);
     library.runs();
     let compiled = library.compiled();
-    succeeds("build", &library.project(), &["-t:BorzoiCheck"]);
+    succeeds("build", &library.project(), &["-t:DoggerelCheck"]);
     assert_eq!((library.runs(), library.compiled()), (1, compiled));
     // One that is not made has not passed.
-    let set = "-p:BorzoiGenerateCommand=no such program";
-    let output = dotnet("build", &library.project(), &["-t:BorzoiCheck", set]);
+    let set = "-p:DoggerelCommand=no such program";
+    let output = dotnet("build", &library.project(), &["-t:DoggerelCheck", set]);
     let said = text_of(&output);
     assert!(!output.status.success(), "{said}");
     assert!(
@@ -389,7 +386,7 @@ fn the_command_may_be_anywhere() {
             library.put("P/P.fsproj", project.as_bytes());
             succeeds("build", &library.project(), &[]);
             assert_eq!(library.runs(), 3, "{written}");
-            succeeds("build", &library.project(), &["-t:BorzoiCheck"]);
+            succeeds("build", &library.project(), &["-t:DoggerelCheck"]);
             assert_eq!(library.runs(), 1, "{written}");
         }
     }
@@ -407,13 +404,13 @@ fn the_command_is_the_one_that_the_system_finds() {
     fs::write(&wrong, "#!/bin/sh\necho the wrong one\n").unwrap();
     fs::set_permissions(&wrong, fs::Permissions::from_mode(0o755)).unwrap();
     fs::rename(library.path("command"), library.path("P/other/command")).unwrap();
-    let set = "-p:BorzoiGenerateCommand=linked/../command";
+    let set = "-p:DoggerelCommand=linked/../command";
     succeeds("build", &library.project(), &[set]);
     assert_eq!(library.runs(), 1);
-    succeeds("build", &library.project(), &[set, "-t:BorzoiCheck"]);
+    succeeds("build", &library.project(), &[set, "-t:DoggerelCheck"]);
     assert_eq!(library.runs(), 1);
-    for target in ["-t:Build", "-t:BorzoiCheck"] {
-        let set = "-p:BorzoiGenerateCommand=nothing/../command";
+    for target in ["-t:Build", "-t:DoggerelCheck"] {
+        let set = "-p:DoggerelCommand=nothing/../command";
         let output = dotnet("build", &library.project(), &[set, target]);
         let said = text_of(&output);
         assert!(!output.status.success(), "{said}");
@@ -484,7 +481,7 @@ fn every_name_is_handed_over_as_it_is() {
         fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
         for (way, path) in [("whole", command.to_str().unwrap()), ("alone", &name)] {
             let text = format!(
-                "<Project><PropertyGroup><BorzoiGenerateCommand>{}</BorzoiGenerateCommand>\
+                "<Project><PropertyGroup><DoggerelCommand>{}</DoggerelCommand>\
                  </PropertyGroup><Import Project=\"{}\" /></Project>",
                 written(path),
                 written(step.to_str().unwrap())
@@ -498,12 +495,12 @@ fn every_name_is_handed_over_as_it_is() {
             }
             writeln!(
                 projects,
-                "<MSBuild Projects=\"{}\" Targets=\"BorzoiGenerate;BorzoiCheck\" \
+                "<MSBuild Projects=\"{}\" Targets=\"DoggerelGenerate;DoggerelCheck\" \
                  ContinueOnError=\"true\" />",
                 written(project.to_str().unwrap())
             )
             .unwrap();
-            let manifest = format!("{}.borzoi.toml", project.display());
+            let manifest = format!("{}.doggerel.toml", project.display());
             let of = command.to_str().unwrap().to_owned();
             let (_, wanted) = expected.entry(of).or_insert((dimension, Vec::new()));
             wanted.push(vec![manifest.clone()]);

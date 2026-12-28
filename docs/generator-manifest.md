@@ -1,9 +1,9 @@
 # The manifest of a project's generated files
 
 A project says which files are generated, and how, in a manifest beside it. That of
-`Foo.fsproj` is `Foo.fsproj.borzoi.toml`. It is [TOML](https://toml.io), and what it means
+`Foo.fsproj` is `Foo.fsproj.doggerel.toml`. It is [TOML](https://toml.io), and what it means
 needs no evaluation of the project. `docs/source-generation-manifest-plan.md` is the design,
-and says why it is so.
+and says why it is so. What a project sees of source generation is called Doggerel.
 
 **The format is not promised yet**, as the formats that generators speak are not
 (`docs/generator-protocol.md`).
@@ -75,8 +75,8 @@ others, is refused.
 
 ## The command
 
-`borzoi-generate MANIFEST` generates every output of the manifest, and writes those that are
-not on disk as they are to be. `borzoi-generate --check MANIFEST` writes nothing, and fails
+`doggerel MANIFEST` generates every output of the manifest, and writes those that are
+not on disk as they are to be. `doggerel --check MANIFEST` writes nothing, and fails
 naming each output that is missing or differs.
 
 It works in steps: the manifest, what is on disk, the inputs and generators, generating, and
@@ -101,7 +101,7 @@ cannot be generated. Any other step tells the first thing that it finds.
   of a new file, and is no longer a hard link of another. Its owner may read and write it, and
   use `directory`, whatever the umask is; access control lists are not looked at.
   A run that is killed may leave the file that it was writing beside an output, whose name
-  starts with `.borzoi-`, and it may be deleted. A loss of power soon after a run may undo
+  starts with `.doggerel-`, and it may be deleted. A loss of power soon after a run may undo
   some of what it wrote, which a check then says.
 - **If one cannot be written, those before it are**, and are said, and running again writes
   the rest. `directory` may have been made, and that is not said.
@@ -125,9 +125,9 @@ shown as it is.
 
 A project that commits its generated files needs nothing more: they are `Compile` items as any
 other file is. One that does not commit them, or would have them brought up to date as it is
-built, may import `crates/generator/command/msbuild/Borzoi.Generate.targets`, and set the property
-`BorzoiGenerateCommand` to the path of `borzoi-generate`. Each generated file is a `Compile`
-item still, which the project lists.
+built, may import `WoofWare.Doggerel.targets`, which is in `crates/generator/command/msbuild`,
+and set the property `DoggerelCommand` to the path of `doggerel`. Each generated file is a
+`Compile` item still, which the project lists.
 
 - **It runs the command before the compiler, and does nothing else.** The command is given the
   project's manifest, and no property, item or symbol of the project; so a file is the same
@@ -140,14 +140,14 @@ item still, which the project lists.
 - **It runs for each framework that is built**, perhaps at once, and in each build. A run that
   finds all as it is to be touches nothing, and so nothing is compiled again. (Where two first
   write a file at once, the next build may compile some frameworks again.)
-- **`BorzoiGenerateCommand` is a path**, relative to the project's directory. A name alone is a
+- **`DoggerelCommand` is a path**, relative to the project's directory. A name alone is a
   file there, and is not looked for on `PATH`. What is there is taken to be
-  `borzoi-generate`: an empty file is refused, and nothing is claimed of one that is damaged in
+  `doggerel`: an empty file is refused, and nothing is claimed of one that is damaged in
   another way.
 - **An editor's build runs it too**, that asks what the compiler would be told and does not run
   it. So a clean checkout has its files once an editor has opened the project. If the command
   refuses, the editor is not told what the compiler would be, until that is mended.
-- `dotnet build -t:BorzoiCheck` runs the command of a project once, with `--check`. A project
+- `dotnet build -t:DoggerelCheck` runs the command of a project once, with `--check`. A project
   of several frameworks has none there, unless one is given with `-f`.
 - MSBuild runs no command, and so not this one, where `TMPDIR` has a space or another character
   of a shell's in it.

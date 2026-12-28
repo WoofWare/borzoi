@@ -132,7 +132,7 @@ impl<'a> Disk<'a> {
         let mut n = 0;
         loop {
             (self.before_each)();
-            let path = directory.join(format!(".borzoi-{}-{n}", std::process::id()));
+            let path = directory.join(format!(".doggerel-{}-{n}", std::process::id()));
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(file) => return Ok((file, path)),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
