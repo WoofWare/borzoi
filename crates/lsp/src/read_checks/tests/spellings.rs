@@ -302,7 +302,7 @@ fn assert_as_on_the_host(case: &Case) -> Result<(), TestCaseError> {
         // The host's path spells the working directory before a relative one, so
         // the first name of the model's is not its first.
         let on_the_host_s = on_host(&root, &path);
-        model.borrow_mut().canonical_through_files = cfg!(target_os = "macos")
+        model.borrow_mut().canonical_as_macos = cfg!(target_os = "macos")
             && (path.starts_with('/') || spelt_as_components(&on_the_host_s));
         let ours = said(&model, Path::new(&path), "", &in_model);
         let theirs = said(
@@ -334,7 +334,7 @@ proptest! {
 
 /// For a link at `a` to a file, a directory or nothing at `b`, by every target of
 /// up to two names, spelt either way: where one host's `realpath` differs from
-/// its kernel ([`Model::canonical_through_files`]).
+/// its kernel ([`Model::canonical_as_macos`]).
 #[test]
 fn the_model_follows_every_short_target_as_the_host_does() {
     let names = ["b", ".", "..", ""];
@@ -370,6 +370,32 @@ fn the_model_follows_every_short_target_as_the_host_does() {
             }
         }
     }
+}
+
+/// Up to as many links as the host follows in one walk, and past it.
+#[test]
+fn the_model_follows_as_many_links_as_the_host_does() {
+    let spelt = |names: Vec<&'static str>| Spelt {
+        lead: Lead::Absolute,
+        names,
+        trailing: false,
+    };
+    // Each `a` is a link to its own directory.
+    let through = |links: usize, last: Option<&'static str>| {
+        spelt(std::iter::repeat_n("a", links).chain(last).collect())
+    };
+    let here = Spelt {
+        lead: Lead::Relative,
+        names: vec!["."],
+        trailing: false,
+    };
+    let case = Case {
+        slots: vec![Slot::Link(here), Slot::File],
+        paths: (LINKS - 2..LINKS + 4)
+            .flat_map(|links| [through(links, None), through(links, Some("b"))])
+            .collect(),
+    };
+    assert_as_on_the_host(&case).unwrap();
 }
 
 /// The root, by each of its spellings, and nothing at all.

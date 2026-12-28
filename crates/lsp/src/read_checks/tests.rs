@@ -23,6 +23,8 @@ mod mounts;
 mod spellings;
 
 const SECOND: i128 = 1_000_000_000;
+/// How many symlinks the host's kernel follows in one walk.
+const LINKS: usize = if cfg!(target_os = "macos") { 32 } else { 40 };
 const WINDOW: i128 = RACY_WINDOW.as_nanos() as i128;
 
 #[derive(Clone, Debug)]
@@ -85,12 +87,13 @@ struct Model {
     /// ([`Probe::canonical_spells_as_asked`]); the model's does, wherever it
     /// runs.
     canonical_spells_as_asked: bool,
-    /// Whether a canonicalisation takes a `.`, a `..` or a trailing separator
-    /// after a file as after a directory where a symlink's target spells it, as
-    /// macOS's `realpath` does, and no other call (#2296). (Where the path asked
-    /// spells it, `borzoi_msbuild::observed` asks a `stat` first.) A new model's does
-    /// where the host's does.
-    canonical_through_files: bool,
+    /// Whether a canonicalisation differs from the kernel's walk as macOS's
+    /// `realpath` does, and no other call (#2296): it takes a `.`, a `..` or a
+    /// trailing separator after a file as after a directory where a symlink's
+    /// target spells it, and follows one symlink more. (Where the path asked
+    /// spells one, `borzoi_msbuild::observed` asks a `stat` first.) A new model's
+    /// does where the host's does.
+    canonical_as_macos: bool,
 }
 
 /// The names a walk of `path` looks up, last first: a trailing separator's as `.`.
@@ -135,7 +138,7 @@ impl Model {
             failing: None,
             unreadable_entry: false,
             canonical_spells_as_asked: true,
-            canonical_through_files: cfg!(target_os = "macos"),
+            canonical_as_macos: cfg!(target_os = "macos"),
         };
         model.entries.insert(
             PathBuf::from("/"),
@@ -401,7 +404,7 @@ impl Model {
                 self.replace(&p, Path::new(SWAP));
                 self.rewrite(&file);
             }
-            Op::CanonicalThroughFiles(on) => self.canonical_through_files = *on,
+            Op::CanonicalAsMacos(on) => self.canonical_as_macos = *on,
             Op::ReuseInodes => self.reuse = true,
             Op::Interleave(after, change) | Op::InterleaveAtStat(after, change) => {
                 self.interleaved = Some(Interleaved {
@@ -444,14 +447,9 @@ impl Model {
         self.walked(path, follow, false)
     }
 
-    /// [`Model::resolve`], taking a `.` and a `..` after a file as after a
-    /// directory if `through_files`.
-    fn walked(
-        &self,
-        path: &Path,
-        follow: bool,
-        through_files: bool,
-    ) -> Result<PathBuf, io::ErrorKind> {
+    /// [`Model::resolve`], or if `as_macos` the walk of macOS's `realpath`
+    /// ([`Model::canonical_as_macos`]).
+    fn walked(&self, path: &Path, follow: bool, as_macos: bool) -> Result<PathBuf, io::ErrorKind> {
         if path.as_os_str().is_empty() {
             return Err(io::ErrorKind::NotFound);
         }
@@ -466,7 +464,7 @@ impl Model {
             match self.entries.get(&current).map(|entry| &entry.node) {
                 None => return Err(io::ErrorKind::NotFound),
                 Some(Node::Dir) => {}
-                Some(_) if through_files && to_a_directory => {}
+                Some(_) if as_macos && to_a_directory => {}
                 Some(_) => return Err(io::ErrorKind::NotADirectory),
             }
             if name == "." {
@@ -485,7 +483,7 @@ impl Model {
                         return Err(io::ErrorKind::PermissionDenied);
                     }
                     hops += 1;
-                    if hops > MAX_LINKS {
+                    if hops > LINKS + usize::from(as_macos) {
                         return Err(io::ErrorKind::InvalidInput);
                     }
                     rest.extend(names_of(target));
@@ -538,8 +536,8 @@ impl Model {
                 Observation::LinkKind(at(false).map(|p| Model::kind_of(&self.entries[&p].node)))
             }
             Observation::Canonical(_) => {
-                let through_files = self.canonical_through_files && spelt_as_components(path);
-                Observation::Canonical(self.walked(path, true, through_files).map_err(failure))
+                let as_macos = self.canonical_as_macos && spelt_as_components(path);
+                Observation::Canonical(self.walked(path, true, as_macos).map_err(failure))
             }
             Observation::Listing(_) => Observation::Listing(at(true).and_then(|dir| {
                 if !matches!(self.entries[&dir].node, Node::Dir) {
@@ -797,8 +795,8 @@ enum Op {
     /// mode changes, and none of its entries.
     Protect(usize, bool),
     /// From now on, canonicalise as macOS does, or as Linux does
-    /// ([`Model::canonical_through_files`]).
-    CanonicalThroughFiles(bool),
+    /// ([`Model::canonical_as_macos`]).
+    CanonicalAsMacos(bool),
     /// From now on, give a new entry an inode a removal freed
     /// ([`Model::reuse`]).
     ReuseInodes,
@@ -1216,11 +1214,11 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
 fn setup() -> impl Strategy<Value = Vec<Op>> {
     // Most of the vocabulary exists, so most reads start answered; in half
     // the runs, a removal's inodes are given out again.
-    (any::<bool>(), any::<bool>()).prop_map(|(reuse, through_files)| {
+    (any::<bool>(), any::<bool>()).prop_map(|(reuse, as_macos)| {
         reuse
             .then_some(Op::ReuseInodes)
             .into_iter()
-            .chain([Op::CanonicalThroughFiles(through_files)])
+            .chain([Op::CanonicalAsMacos(as_macos)])
             .chain(base_tree())
             .collect()
     })
