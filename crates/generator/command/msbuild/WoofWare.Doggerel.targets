@@ -1,6 +1,7 @@
 <!-- Generates a project's files before it is compiled (docs/generator-manifest.md, "In a
-     build"). A project imports this if it wants it, with $(DoggerelCommand) the path of
-     `doggerel`. The command is given the project's manifest, and nothing else of the project.
+     build"). The package WoofWare.Doggerel has this, with `doggerel` for each platform. It can
+     be imported without it, with $(DoggerelCommand) the path of a `doggerel`. The command is
+     given the project's manifest, and nothing else of the project.
 
      The command's path is made whole, from the project's directory: a shell takes a name alone
      for a command of its own, if it has one. A `..` in it is left to the system, since one
@@ -19,12 +20,29 @@
      may: what a shell says of one that it cannot run is no error to MSBuild. -->
 <Project>
 
+  <!-- The package's own program, for the system that the build runs on, and not the one that it
+       is for. -->
+  <PropertyGroup Condition="'$(DoggerelCommand)' == '' and Exists('$(MSBuildThisFileDirectory)../tools')">
+    <_DoggerelSystem Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux</_DoggerelSystem>
+    <_DoggerelSystem Condition="$([MSBuild]::IsOSPlatform('OSX'))">osx</_DoggerelSystem>
+    <_DoggerelSystem>$(_DoggerelSystem)-$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</_DoggerelSystem>
+    <DoggerelCommand Condition="Exists('$(MSBuildThisFileDirectory)../tools/$(_DoggerelSystem)/doggerel')">$(MSBuildThisFileDirectory)../tools/$(_DoggerelSystem)/doggerel</DoggerelCommand>
+  </PropertyGroup>
+
   <!-- Before the compiler, and before MSBuild looks whether there is anything to compile. A
        build that only asks what the compiler would be told comes here too, as an editor's does.
 
        A build of several frameworks comes here for each of them, which may be at once: the
        command allows that, and does not touch what is right already. -->
-  <Target Name="DoggerelGenerate" BeforeTargets="CoreCompile">
+  <Target Name="_DoggerelBeforeCompile"
+          BeforeTargets="CoreCompile"
+          DependsOnTargets="DoggerelGenerate"
+          Condition="'$(DoggerelGenerateOnBuild)' != 'false'" />
+
+  <!-- `dotnet build -t:DoggerelGenerate` generates and compiles nothing. -->
+  <Target Name="DoggerelGenerate">
+    <Error Condition="'$(DoggerelCommand)' == '' and '$(_DoggerelSystem)' != ''"
+           Text="WoofWare.Doggerel has no program for $(_DoggerelSystem): set DoggerelCommand to the path of one" />
     <Error Condition="'$(DoggerelCommand)' == ''"
            Text="DoggerelCommand is not set: it is the path of doggerel" />
     <PropertyGroup>
@@ -43,6 +61,8 @@
   <!-- For `dotnet build -t:DoggerelCheck`: writes nothing, and fails if a generated file is
        missing or out of date, or something else is among them. -->
   <Target Name="DoggerelCheck">
+    <Error Condition="'$(DoggerelCommand)' == '' and '$(_DoggerelSystem)' != ''"
+           Text="WoofWare.Doggerel has no program for $(_DoggerelSystem): set DoggerelCommand to the path of one" />
     <Error Condition="'$(DoggerelCommand)' == ''"
            Text="DoggerelCommand is not set: it is the path of doggerel" />
     <PropertyGroup>

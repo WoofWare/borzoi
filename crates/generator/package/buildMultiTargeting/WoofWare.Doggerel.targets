@@ -1,0 +1,4 @@
+<!-- For the build of a project of several frameworks that builds each of them: it has the check. -->
+<Project>
+  <Import Project="$(MSBuildThisFileDirectory)../build/WoofWare.Doggerel.targets" />
+</Project>

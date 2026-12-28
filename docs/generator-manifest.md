@@ -123,12 +123,18 @@ shown as it is.
 
 ## In a build
 
-A project that commits its generated files needs nothing more: they are `Compile` items as any
-other file is. One that does not commit them, or would have them brought up to date as it is
-built, may import `WoofWare.Doggerel.targets`, which is in `crates/generator/command/msbuild`,
-and set the property `DoggerelCommand` to the path of `doggerel`. Each generated file is a
-`Compile` item still, which the project lists.
+Each generated file is a `Compile` item, which the project lists as any other. A project that
+commits them needs nothing more. The package `WoofWare.Doggerel` (`crates/generator/package`)
+has `doggerel` for Linux (x64 and arm64) and macOS (arm64), and an MSBuild step that runs it. A
+project that refers to the package has its files brought up to date as it is built, so it need
+not commit them.
 
+- **The program is the package's**, for the system that the build runs on, unless the property
+  `DoggerelCommand` is the path of another. On a system that the package has none for, that is
+  an error. NuGet lets only the user who restored a package run what is in it: a build by
+  another is an error that names the program.
+- **A project may keep its builds from it**, with `DoggerelGenerateOnBuild` set to `false`.
+  `dotnet build -t:DoggerelGenerate` generates then, and compiles nothing.
 - **It runs the command before the compiler, and does nothing else.** The command is given the
   project's manifest, and no property, item or symbol of the project; so a file is the same
   whether the build made it or a person did.
@@ -140,8 +146,8 @@ and set the property `DoggerelCommand` to the path of `doggerel`. Each generated
 - **It runs for each framework that is built**, perhaps at once, and in each build. A run that
   finds all as it is to be touches nothing, and so nothing is compiled again. (Where two first
   write a file at once, the next build may compile some frameworks again.)
-- **`DoggerelCommand` is a path**, relative to the project's directory. A name alone is a
-  file there, and is not looked for on `PATH`. What is there is taken to be
+- **`DoggerelCommand`, if it is set, is a path**, relative to the project's directory. A name
+  alone is a file there, and is not looked for on `PATH`. What is there is taken to be
   `doggerel`: an empty file is refused, and nothing is claimed of one that is damaged in
   another way.
 - **An editor's build runs it too**, that asks what the compiler would be told and does not run

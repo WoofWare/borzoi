@@ -220,6 +220,34 @@
           cargoExtraArgs = "--locked --features otel";
         } (sidecarWrap csharp-sidecar);
 
+        # `doggerel`, the program that a project's generators are run by, for one
+        # platform of the package `WoofWare.Doggerel`. Linux's is linked by
+        # Rust's own linker against the musl that comes with its target, so it is
+        # static and is built on any system. macOS's is built on macOS, and
+        # links nothing but libSystem.
+        mkDoggerel = target:
+          let
+            toolchain = pkgs.rust-bin.stable.latest.minimal.override { targets = [ target ]; };
+            doggerelLib = (crane.mkLib pkgs).overrideToolchain (_: toolchain);
+            variable = lib.toUpper (lib.replaceStrings [ "-" ] [ "_" ] target);
+            args = {
+              src = mkRustSource pkgs doggerelLib;
+              pname = "doggerel-${target}";
+              version = "0.1.0";
+              strictDeps = true;
+              doCheck = false;
+              cargoExtraArgs = "--locked -p borzoi-generate --bin doggerel";
+              CARGO_BUILD_TARGET = target;
+              CARGO_PROFILE_RELEASE_STRIP = "true";
+            } // lib.optionalAttrs (lib.hasSuffix "-musl" target) {
+              "CARGO_TARGET_${variable}_LINKER" = "rust-lld";
+              "CARGO_TARGET_${variable}_RUSTFLAGS" = "-C link-self-contained=yes";
+            };
+          in
+          doggerelLib.buildPackage (args // {
+            cargoArtifacts = doggerelLib.buildDepsOnly args;
+          });
+
         # The .NET SDK every dotnet-driven test shells out to. Pinned once
         # here and reused for the devShell, the fetch-deps app, and any future
         # build-sandbox use. `nix/deps.json` must cover every package a restore
@@ -420,6 +448,9 @@
         # faster, narrower check than the full wrapped LSP when iterating on the
         # sidecar's .NET build.
         packages.csharp-sidecar = csharp-sidecar;
+        packages.doggerel-linux-x64 = mkDoggerel "x86_64-unknown-linux-musl";
+        packages.doggerel-linux-arm64 = mkDoggerel "aarch64-unknown-linux-musl";
+        packages.doggerel-osx-arm64 = mkDoggerel "aarch64-apple-darwin";
 
         apps.fetch-deps = {
           type = "app";
