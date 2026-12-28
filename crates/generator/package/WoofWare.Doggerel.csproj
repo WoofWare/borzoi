@@ -25,6 +25,10 @@
 
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="/" />
+    <!-- The programs hold a port of a part of F#'s compiler, whose licence asks for its notice. -->
+    <None Include="../../../LICENCE_fsharp.md" Pack="true" PackagePath="/" />
+    <None Include="../../../LICENSE-MIT" Pack="true" PackagePath="/" />
+    <None Include="../../../LICENSE-APACHE" Pack="true" PackagePath="/" />
     <None Include="../command/msbuild/WoofWare.Doggerel.targets" Pack="true" PackagePath="build/" />
     <None Include="buildMultiTargeting/WoofWare.Doggerel.targets" Pack="true" PackagePath="buildMultiTargeting/" />
     <None Include="$(DoggerelPrograms)/linux-x64/doggerel" Pack="true" PackagePath="tools/linux-x64/" />

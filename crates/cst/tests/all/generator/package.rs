@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{Arc, Mutex, Weak};
 
 use tempfile::TempDir;
 
@@ -27,10 +27,29 @@ fn here() -> &'static str {
     }
 }
 
-/// A directory that has the package in `packages`, and in `restored` whatever is restored. That
-/// starts as links to what the devshell has, which is all that can be restored offline; and it
-/// is not the devshell's own, which would keep this package for the next run.
-static PACKED: LazyLock<(TempDir, PathBuf)> = LazyLock::new(|| {
+/// The package, packed, and what is restored with it.
+struct Packed {
+    /// It has the package in `packages`, and in `restored` whatever is restored. That starts as
+    /// links to what the devshell has, which is all that can be restored offline; and it is not
+    /// the devshell's own, which would keep this package for the next run.
+    root: PathBuf,
+    _directory: TempDir,
+}
+
+/// The package, packed once for the tests that run at one time, and gone after the last.
+fn packed() -> Arc<Packed> {
+    static PACKED: Mutex<Weak<Packed>> = Mutex::new(Weak::new());
+    let mut packed = PACKED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    packed.upgrade().unwrap_or_else(|| {
+        let new = Arc::new(pack());
+        *packed = Arc::downgrade(&new);
+        new
+    })
+}
+
+fn pack() -> Packed {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
     for system in SYSTEMS {
@@ -70,19 +89,24 @@ static PACKED: LazyLock<(TempDir, PathBuf)> = LazyLock::new(|| {
             symlink(version.path(), here.join(version.file_name())).unwrap();
         }
     }
-    (directory, root)
-});
+    Packed {
+        root,
+        _directory: directory,
+    }
+}
 
 struct Consumer {
     root: TempDir,
+    packed: Arc<Packed>,
 }
 
 impl Consumer {
     fn new(properties: &str) -> Consumer {
         let consumer = Consumer {
             root: tempfile::tempdir().unwrap(),
+            packed: packed(),
         };
-        let packed = &PACKED.1;
+        let packed = &consumer.packed.root;
         let project = format!(
             "<Project Sdk=\"Microsoft.NET.Sdk\">\n<PropertyGroup>{properties}\
              <RestoreAdditionalProjectSources>{}</RestoreAdditionalProjectSources>\
@@ -214,7 +238,11 @@ fn a_program_of_the_projects_own_is_run() {
 fn the_package_is_what_it_should_be() {
     let consumer = Consumer::new(ONE);
     succeeds("restore", &consumer.project(), &[]);
-    let package = PACKED.1.join("restored/woofware.doggerel").join(VERSION);
+    let package = consumer
+        .packed
+        .root
+        .join("restored/woofware.doggerel")
+        .join(VERSION);
     let mut files = BTreeSet::new();
     let mut left = vec![package.clone()];
     while let Some(directory) = left.pop() {
@@ -232,6 +260,9 @@ fn the_package_is_what_it_should_be() {
     let own = |file: &String| file.starts_with("woofware.doggerel.") || file == ".nupkg.metadata";
     files.retain(|file| !own(file));
     let expected = [
+        "LICENCE_fsharp.md",
+        "LICENSE-APACHE",
+        "LICENSE-MIT",
         "README.md",
         "build/WoofWare.Doggerel.targets",
         "buildMultiTargeting/WoofWare.Doggerel.targets",
@@ -240,6 +271,11 @@ fn the_package_is_what_it_should_be() {
         "tools/osx-arm64/doggerel",
     ];
     assert_eq!(files, expected.map(str::to_owned).into());
+    for system in SYSTEMS {
+        let program = |root: PathBuf| fs::read(root.join(system).join("doggerel")).unwrap();
+        let staged = program(consumer.packed.root.join("programs"));
+        assert!(program(package.join("tools")) == staged, "{system}");
+    }
     let program = package.join("tools").join(here()).join("doggerel");
     let mode = fs::metadata(program).unwrap().permissions().mode();
     assert_eq!(mode & 0o500, 0o500, "{mode:o}");
