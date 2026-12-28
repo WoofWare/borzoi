@@ -20,10 +20,11 @@ use tempfile::TempDir;
 
 use super::module::{bytes_of, program};
 
-const STEP: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../generator/command/msbuild/Borzoi.Generate.targets"
-);
+const STEP: &str = include_str!("../../../../generator/command/msbuild/Borzoi.Generate.targets");
+
+/// Where a test has the step, and the command: a checkout may be at a path like this.
+const STEP_FILE: &str = "R&D's step.targets";
+const COMMAND_FILE: &str = "R&D's command";
 
 static COMMAND: LazyLock<PathBuf> = LazyLock::new(|| program("borzoi-generate"));
 static GENERATOR: LazyLock<Vec<u8>> = LazyLock::new(|| bytes_of("borzoi-remove-options"));
@@ -58,17 +59,24 @@ impl Library {
         let command = format!(
             "#!/bin/sh\necho run >> '{}'\nexec '{}' \"$@\"\n",
             library.path("runs").display(),
-            COMMAND.display()
+            library
+                .path(COMMAND_FILE)
+                .display()
+                .to_string()
+                .replace('\'', r"'\''"),
         );
         library.put("command", command.as_bytes());
+        library.put(STEP_FILE, STEP.as_bytes());
+        symlink(&*COMMAND, library.path(COMMAND_FILE)).unwrap();
         let command = library.path("command");
         fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
         let project = format!(
             "<Project Sdk=\"Microsoft.NET.Sdk\">\n<PropertyGroup>{frameworks}\
              <BorzoiGenerateCommand>{}</BorzoiGenerateCommand></PropertyGroup>\n<ItemGroup>\
              <Compile Include=\"R.fs\" /><Compile Include=\"Generated/Record.fs\" />\
-             <Compile Include=\"Use.fs\" /></ItemGroup>\n<Import Project=\"{STEP}\" />\n</Project>\n",
-            command.display()
+             <Compile Include=\"Use.fs\" /></ItemGroup>\n<Import Project=\"{}\" />\n</Project>\n",
+            command.display(),
+            written(library.path(STEP_FILE).to_str().unwrap())
         );
         library.put(&format!("P/{name}.fsproj"), project.as_bytes());
         library.put(
@@ -302,6 +310,12 @@ fn a_refusal_is_an_error_of_the_build() {
     refused(&[&set], &format!("{missing} ended with exit code 127"));
     library.put("no such program", COMMAND_THAT_MAY_NOT_BE_RUN);
     refused(&[&set], &format!("{missing} ended with exit code 126"));
+    // A shell runs a file with nothing in it, and is content.
+    library.put("no such program", b"");
+    fs::set_permissions(missing, fs::Permissions::from_mode(0o755)).unwrap();
+    refused(&[&set], &format!("{missing} ended with exit code 126"));
+    let check = dotnet("build", &library.project(), &[&set, "-t:BorzoiCheck"]);
+    assert!(!check.status.success(), "{}", text_of(&check));
     fs::remove_file(library.path("P/P.fsproj.borzoi.toml")).unwrap();
     refused(&[], "cannot read ");
 }
@@ -441,6 +455,8 @@ fn every_name_is_handed_over_as_it_is() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path().canonicalize().unwrap();
     let said = root.join("said");
+    let step = root.join(STEP_FILE);
+    fs::write(&step, STEP).unwrap();
     let hostile = name::as_text("P", "").into_iter();
     let hostile = hostile.map(|entry| (Some(entry.dimension), entry.value));
     // These are commands of a shell's own too.
@@ -469,8 +485,9 @@ fn every_name_is_handed_over_as_it_is() {
         for (way, path) in [("whole", command.to_str().unwrap()), ("alone", &name)] {
             let text = format!(
                 "<Project><PropertyGroup><BorzoiGenerateCommand>{}</BorzoiGenerateCommand>\
-                 </PropertyGroup><Import Project=\"{STEP}\" /></Project>",
-                written(path)
+                 </PropertyGroup><Import Project=\"{}\" /></Project>",
+                written(path),
+                written(step.to_str().unwrap())
             );
             // The name of an F# project ends so, whatever it is before, if it is not too long
             // then.

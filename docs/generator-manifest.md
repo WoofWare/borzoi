@@ -141,7 +141,9 @@ item still, which the project lists.
   finds all as it is to be touches nothing, and so nothing is compiled again. (Where two first
   write a file at once, the next build may compile some frameworks again.)
 - **`BorzoiGenerateCommand` is a path**, relative to the project's directory. A name alone is a
-  file there, and is not looked for on `PATH`.
+  file there, and is not looked for on `PATH`. What is there is taken to be
+  `borzoi-generate`: an empty file is refused, and nothing is claimed of one that is damaged in
+  another way.
 - **An editor's build runs it too**, that asks what the compiler would be told and does not run
   it. So a clean checkout has its files once an editor has opened the project. If the command
   refuses, the editor is not told what the compiler would be, until that is mended.

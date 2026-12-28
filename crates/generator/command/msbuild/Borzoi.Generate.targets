@@ -12,7 +12,8 @@
      project's own path escaped. MSBuild takes a space from the end of a variable, so the
      command's is given a `:` after it, which the shell takes away. A shell says of a locale
      that is not installed that it is not, which MSBuild takes for a warning of the build; so it
-     is told of none.
+     is told of none. A shell runs an empty file as a script that has nothing to do, and so it is
+     seen that the command's is not empty: 126 is what a shell says of one that it cannot run.
 
      What the command says is wrong it says as a compiler does, so that MSBuild takes it for an
      error of the build. Its exit code is an error too, which names the command, as nothing else
@@ -30,7 +31,7 @@
     <PropertyGroup>
       <_BorzoiCommand>$([MSBuild]::Escape($([System.IO.Path]::Combine($(MSBuildProjectDirectory), $(BorzoiGenerateCommand)))))</_BorzoiCommand>
     </PropertyGroup>
-    <Exec Command="&quot;${BORZOI_COMMAND%:}&quot; &quot;$BORZOI_MANIFEST&quot;"
+    <Exec Command="test -e &quot;${BORZOI_COMMAND%:}&quot; &amp;&amp; ! test -s &quot;${BORZOI_COMMAND%:}&quot; &amp;&amp; exit 126; &quot;${BORZOI_COMMAND%:}&quot; &quot;$BORZOI_MANIFEST&quot;"
           EnvironmentVariables="LC_ALL=C;BORZOI_COMMAND=$(_BorzoiCommand):;BORZOI_MANIFEST=$(MSBuildProjectFullPath).borzoi.toml"
           StandardOutputImportance="high"
           IgnoreExitCode="true">
@@ -48,7 +49,7 @@
     <PropertyGroup>
       <_BorzoiCommand>$([MSBuild]::Escape($([System.IO.Path]::Combine($(MSBuildProjectDirectory), $(BorzoiGenerateCommand)))))</_BorzoiCommand>
     </PropertyGroup>
-    <Exec Command="&quot;${BORZOI_COMMAND%:}&quot; --check &quot;$BORZOI_MANIFEST&quot;"
+    <Exec Command="test -e &quot;${BORZOI_COMMAND%:}&quot; &amp;&amp; ! test -s &quot;${BORZOI_COMMAND%:}&quot; &amp;&amp; exit 126; &quot;${BORZOI_COMMAND%:}&quot; --check &quot;$BORZOI_MANIFEST&quot;"
           EnvironmentVariables="LC_ALL=C;BORZOI_COMMAND=$(_BorzoiCommand):;BORZOI_MANIFEST=$(MSBuildProjectFullPath).borzoi.toml"
           IgnoreExitCode="true">
       <Output TaskParameter="ExitCode" PropertyName="_BorzoiExitCode" />
