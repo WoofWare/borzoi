@@ -113,6 +113,9 @@ gives the text of every output (`generate`), and brings the disk to them (`proje
   anything is written, or is put right.
 - **It stops at the first step that finds something wrong**, so nothing is owed about what a
   later one would have found (#2299).
+- **A build adds nothing.** `msbuild/Borzoi.Generate.targets` is a step that a project may
+  import, and runs the command with the manifest alone. What it says of a project is what the
+  command says.
 
 ## Changing the format
 
@@ -139,7 +142,8 @@ text for drawn files; and to F#'s checker, which takes what is generated beside 
 library's reading of every short text. `generate.rs` holds every output of drawn projects,
 whose generator is the fixture as a module, to a recursion that knows no order. `command.rs`
 runs the command on a disk that has each file and directory it looks at in every state of
-`hostile::fs`, and makes another run between any two times that one touches the disk.
+`hostile::fs`, and makes another run between any two times that one touches the disk. `step.rs`
+builds projects that have the MSBuild step with `dotnet`, from a clean checkout.
 
 ```sh
 nix develop -c cargo test -p borzoi-cst --test all generator::

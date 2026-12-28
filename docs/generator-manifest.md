@@ -120,3 +120,36 @@ What it writes is said on standard output, and errors on standard error. A path 
 has its unusual characters escaped as Rust escapes them, and `\` as `\\`, so no two are said
 alike; but where the manifest is no TOML, or has a value of another kind, its own line is
 shown as it is.
+
+## In a build
+
+A project that commits its generated files needs nothing more: they are `Compile` items as any
+other file is. One that does not commit them, or would have them brought up to date as it is
+built, may import `crates/generator/command/msbuild/Borzoi.Generate.targets`, and set the property
+`BorzoiGenerateCommand` to the path of `borzoi-generate`. Each generated file is a `Compile`
+item still, which the project lists.
+
+- **It runs the command before the compiler, and does nothing else.** The command is given the
+  project's manifest, and no property, item or symbol of the project; so a file is the same
+  whether the build made it or a person did.
+- **What the command says is wrong is an error of the build**, and the compiler is not run. It
+  is an error by its first line, where it has several: the others are in the log. A command
+  that cannot be run is an error that names it. Where the project's path has a `:` in it,
+  MSBuild may not take what the command says for an error: the build fails all the same, by an
+  error that says only that the command did, and the rest is in the log.
+- **It runs for each framework that is built**, perhaps at once, and in each build. A run that
+  finds all as it is to be touches nothing, and so nothing is compiled again. (Where two first
+  write a file at once, the next build may compile some frameworks again.)
+- **`BorzoiGenerateCommand` is a path**, relative to the project's directory. A name alone is a
+  file there, and is not looked for on `PATH`. What is there is taken to be
+  `borzoi-generate`: an empty file is refused, and nothing is claimed of one that is damaged in
+  another way.
+- **An editor's build runs it too**, that asks what the compiler would be told and does not run
+  it. So a clean checkout has its files once an editor has opened the project. If the command
+  refuses, the editor is not told what the compiler would be, until that is mended.
+- `dotnet build -t:BorzoiCheck` runs the command of a project once, with `--check`. A project
+  of several frameworks has none there, unless one is given with `-f`.
+- MSBuild runs no command, and so not this one, where `TMPDIR` has a space or another character
+  of a shell's in it.
+- Two builds started together both generate. The SDK's own targets may fail when two builds of
+  one framework of one project are, with this step and without.
