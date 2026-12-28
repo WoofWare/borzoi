@@ -59,7 +59,7 @@ impl fmt::Display for BadArguments {
                 )
             }
             BadArguments::NoOption(option) => {
-                write!(f, "there is no option {}", option.to_string_lossy())
+                write!(f, "there is no option {}", Shown(option.as_ref()))
             }
         }
     }

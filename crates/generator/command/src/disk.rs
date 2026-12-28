@@ -84,17 +84,20 @@ impl<'a> Disk<'a> {
         }
     }
 
-    /// Makes the directory `path`, if nothing is there.
+    /// Makes the directory `path`, if nothing is there. It is an error if it cannot be listed,
+    /// as one cannot that is made with some umasks.
     pub fn make_directory(&self, path: &Path) -> io::Result<()> {
         (self.before_each)();
         match fs::create_dir(path) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-            made => made,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            made => made?,
         }
+        self.names(path).map(drop)
     }
 
     /// Makes `text` what the file `name` in `directory` holds, whole or not at all: it is
     /// written beside it, and takes its name. Two that do so at once each leave a whole file.
+    /// One that cannot be read, as with some umasks, does not take the name.
     ///
     /// It is not made sure to be on the disk itself, which takes longer than all the rest: what
     /// a loss of power undoes is generated again.
@@ -102,6 +105,8 @@ impl<'a> Disk<'a> {
         let (mut file, beside) = self.beside(directory)?;
         (self.before_each)();
         let written = file.write_all(text.as_bytes()).and_then(|()| {
+            (self.before_each)();
+            File::open(&beside)?;
             (self.before_each)();
             fs::rename(&beside, directory.join(name))
         });

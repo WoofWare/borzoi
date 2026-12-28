@@ -7,7 +7,9 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -397,6 +399,8 @@ fn every_state_of_every_file_is_answered() {
         }
     }
 
+    // What is said of each name, but for where the project is.
+    let mut said: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for entry in name::alphabet().entries() {
         if !entry.value.varies("A", ".fs") {
             continue;
@@ -417,6 +421,12 @@ fn every_state_of_every_file_is_answered() {
                         let is_said = errors[0].contains("is in the directory");
                         assert!(is_said, "{placed:?}: {errors:?}");
                         assert_eq!(errors.len(), 1 + usize::from(check), "{errors:?}");
+                        let (_, of) = errors[0].split_once("project/Gen/").unwrap();
+                        let other = said.insert(of.to_owned(), name.bytes().to_owned());
+                        assert!(
+                            other.is_none_or(|other| other == name.bytes()),
+                            "{errors:?}"
+                        );
                     }
                 }
                 census.reached(&dimension, if is_hidden { "ignored" } else { "refused" });
@@ -643,6 +653,57 @@ fn what_is_written_before_an_error_is_said() {
     assert!(partial > 2, "{partial}");
 }
 
+/// A file or a directory that a program makes has the mode that its umask leaves it, which may
+/// be any. What a check could not read is not given an output's name.
+///
+/// A umask is the whole test binary's, so the mode is taken from each as it is made.
+#[test]
+fn what_is_made_can_be_read() {
+    let mut succeeded = 0;
+    let modes = (0..8).flat_map(|file| (0..8).map(move |directory| (file, directory)));
+    for (file, directory) in modes {
+        for is_there in [false, true] {
+            let on_disk = OnDisk::new(&one_output());
+            if is_there {
+                fs::create_dir(on_disk.path("Gen")).unwrap();
+            }
+            let made = Cell::new(is_there);
+            let beside = Cell::new(false);
+            let umask = || {
+                if !made.get() && on_disk.path("Gen").exists() {
+                    made.set(true);
+                    on_disk.allow("Gen", directory << 6);
+                }
+                let names = fs::read_dir(on_disk.path("Gen")).into_iter().flatten();
+                for name in names.map(|entry| entry.unwrap().file_name()) {
+                    if name.as_encoded_bytes().starts_with(b".borzoi-") && !beside.replace(true) {
+                        on_disk.allow(&format!("Gen/{}", name.to_str().unwrap()), file << 6);
+                    }
+                }
+            };
+            let manifest = on_disk.manifest.clone();
+            let done = execute_among_others(
+                &Run {
+                    check: false,
+                    manifest,
+                },
+                &umask,
+            );
+            if done.errors.is_empty() {
+                succeeded += 1;
+                on_disk.is_done();
+            } else {
+                assert_eq!(done.said, "");
+                assert_eq!(on_disk.errors(&done).len(), 1);
+                on_disk.allow("Gen", 0o755);
+                assert!(!on_disk.path("Gen/A.fs").exists(), "{done:?}");
+            }
+        }
+    }
+    // Any that the owner may read, in a directory that was there or that has every permission.
+    assert!((36..=128).contains(&succeeded), "{succeeded}");
+}
+
 /// An output that cannot take its place leaves nothing beside it.
 #[test]
 fn a_failed_write_leaves_nothing_beside_it() {
@@ -736,7 +797,7 @@ fn a_manifest_is_found_by_a_relative_path() {
     assert_eq!(on_disk.done(), ["wrote Gen/A.fs"]);
 }
 
-/// A name is said on one line, whatever is in it.
+/// A name is said on one line, whatever is in it, and as no other is.
 #[test]
 fn a_name_starts_no_line() {
     let on_disk = OnDisk::new(&one_output());
@@ -748,6 +809,19 @@ fn a_name_starts_no_line() {
         errors[0].contains(r"Gen/x\n\u{1b}[31my is in the"),
         "{errors:?}"
     );
+    on_disk.put(r"Gen/x\n\u{1b}[31my", b"");
+    let errors = on_disk.refused(true);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert_ne!(errors[0], errors[1]);
+    // Not every system has a file of such a name, but any program may be given one.
+    for (name, said) in [(b"\xff", r"\xff: error: "), (b"\xfe", r"\xfe: error: ")] {
+        let manifest = PathBuf::from(OsStr::from_bytes(name));
+        let done = execute(&Run {
+            check: true,
+            manifest,
+        });
+        assert!(done.errors.starts_with(said), "{done:?}");
+    }
 }
 
 /// An input that leads into the directory by another way than its path says is refused: what

@@ -101,7 +101,7 @@ cannot be generated. Any other step tells the first thing that it finds.
   file, whose name starts with `.borzoi-`, and it may be deleted. A loss of power soon after a
   run may undo some of what it wrote, which a check then says.
 - **If one cannot be written, those before it are**, and are said, and running again writes
-  the rest.
+  the rest. One that could not be read again, because of the umask, is not written.
 - **Two runs of one manifest at once, over the same inputs, both succeed.** A check meanwhile
   may fail. Nothing else is to move or change the project's directories during a run.
 - **An output is UTF-8** with no byte-order mark, and its lines end in a line feed. A
@@ -111,4 +111,6 @@ cannot be generated. Any other step tells the first thing that it finds.
   and so is a manifest that is a link into it.
 
 It ends with 0 if all is done, 1 if anything is an error, and 2 if it is not told what to do.
-What it writes is said on standard output, and errors on standard error.
+What it writes is said on standard output, and errors on standard error. A path in an error
+has its unusual characters escaped as Rust escapes them, and `\` as `\\`, so no two are said
+alike.

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 use crate::disk::{Disk, Kind};
@@ -89,17 +90,22 @@ impl fmt::Display for Error {
     }
 }
 
-/// A path as it is said: a character that would move or colour what is printed, or start
-/// another line of it, is escaped.
+/// A path as it is said, which is as no other path is, and on one line: a character that is not
+/// seen, or would move or colour what is printed, is escaped as Rust escapes it. So are a
+/// backslash, and a byte that is of no character.
 pub struct Shown<'a>(pub &'a Path);
 
 impl fmt::Display for Shown<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for c in self.0.to_string_lossy().chars() {
-            if c.is_control() {
-                write!(f, "{}", c.escape_default())?;
-            } else {
-                write!(f, "{c}")?;
+        for chunk in self.0.as_os_str().as_bytes().utf8_chunks() {
+            for c in chunk.valid().chars() {
+                match c {
+                    '\'' | '"' => write!(f, "{c}")?,
+                    _ => write!(f, "{}", c.escape_debug())?,
+                }
+            }
+            for byte in chunk.invalid() {
+                write!(f, "\\x{byte:02x}")?;
             }
         }
         Ok(())
@@ -206,14 +212,17 @@ impl Plan {
     pub fn write(&self, disk: &Disk<'_>) -> (Vec<&str>, Option<Error>) {
         assert!(self.in_the_way.is_empty(), "{:?}", self.in_the_way);
         let mut written = Vec::new();
+        if self.changes.is_empty() {
+            return (written, None);
+        }
+        if let Err(error) = disk.make_directory(&self.directory) {
+            return (written, Some(Error::Write(self.directory.clone(), error)));
+        }
         for Change {
             name, shown, text, ..
         } in &self.changes
         {
-            let made = disk
-                .make_directory(&self.directory)
-                .and_then(|()| disk.replace(&self.directory, name.as_str(), text));
-            if let Err(error) = made {
+            if let Err(error) = disk.replace(&self.directory, name.as_str(), text) {
                 let path = self.directory.join(name.as_str());
                 return (written, Some(Error::Write(path, error)));
             }
