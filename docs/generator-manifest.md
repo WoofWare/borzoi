@@ -132,16 +132,20 @@ item still, which the project lists.
 - **It runs the command before the compiler, and does nothing else.** The command is given the
   project's manifest, and no property, item or symbol of the project; so a file is the same
   whether the build made it or a person did.
-- **What the command says is wrong is an error of the build**, and the compiler is not run.
+- **What the command says is wrong is an error of the build**, and the compiler is not run. It
+  is an error by its first line, where it has several: the others are in the log. A command
+  that cannot be run is an error that names it.
 - **It runs for each framework that is built**, perhaps at once, and in each build. A run that
   finds all as it is to be touches nothing, and so nothing is compiled again. (Where two first
-  write a file at once, the next build may compile one framework again.)
+  write a file at once, the next build may compile some frameworks again.)
 - **`BorzoiGenerateCommand` is a path**, relative to the project's directory. A name alone is a
   file there, and is not looked for on `PATH`.
 - **An editor's build runs it too**, that asks what the compiler would be told and does not run
-  it. So a clean checkout has its files once an editor has opened the project; and what the
-  command refuses is an error there, and the editor is not told.
-- `dotnet build -t:BorzoiCheck` runs the command once, with `--check`. A project of several
-  frameworks has none there, unless one is given with `-f`.
+  it. So a clean checkout has its files once an editor has opened the project. If the command
+  refuses, the editor is not told what the compiler would be, until that is mended.
+- `dotnet build -t:BorzoiCheck` runs the command of a project once, with `--check`. A project
+  of several frameworks has none there, unless one is given with `-f`.
+- MSBuild runs no command, and so not this one, where `TMPDIR` has a space or another character
+  of a shell's in it.
 - Two builds started together both generate. The SDK's own targets may fail when two builds of
   one framework of one project are, with this step and without.

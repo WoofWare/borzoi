@@ -35,6 +35,9 @@ const INPUT: &str = "namespace P\n\ntype RemoveOptionsAttribute () =\n    inheri
                      [<RemoveOptions>]\ntype R =\n    { X : int option }\n    static member DefaultX () = 3\n";
 const USE: &str = "namespace P\n\nmodule Use =\n    let f (r : R) : int = (R.shorten r).X\n";
 
+/// It has no execute bit.
+const COMMAND_THAT_MAY_NOT_BE_RUN: &[u8] = b"#!/bin/sh\nexit 0\n";
+
 struct Library {
     root: TempDir,
     name: String,
@@ -278,8 +281,8 @@ fn a_refusal_is_an_error_of_the_build() {
         let output = dotnet("build", &library.project(), &arguments);
         let text = text_of(&output);
         assert!(!output.status.success(), "{says}: {text}");
-        assert!(text.contains("error"), "{says}: {text}");
-        assert!(text.contains(says), "{says}: {text}");
+        let mut errors = text.lines().filter(|line| line.contains(": error : "));
+        assert!(errors.any(|error| error.contains(says)), "{says}: {text}");
         assert!(!text.contains("FS0"), "the compiler is run: {text}");
         assert_eq!(library.compiled(), [], "{says}");
     };
@@ -296,10 +299,31 @@ fn a_refusal_is_an_error_of_the_build() {
     let missing = library.path("no such program");
     let missing = missing.to_str().unwrap();
     let set = format!("-p:BorzoiGenerateCommand={missing}");
-    // In the words of whichever shell it is.
-    refused(&[&set], missing);
+    refused(&[&set], &format!("{missing} ended with exit code 127"));
+    library.put("no such program", COMMAND_THAT_MAY_NOT_BE_RUN);
+    refused(&[&set], &format!("{missing} ended with exit code 126"));
     fs::remove_file(library.path("P/P.fsproj.borzoi.toml")).unwrap();
     refused(&[], "cannot read ");
+}
+
+/// What a shell says of its own is no warning of the build, where a warning may fail it: here,
+/// that a locale is not installed.
+#[test]
+fn a_shell_warns_of_nothing() {
+    let library = Library::new(ONE);
+    succeeds("restore", &library.project(), &[]);
+    let mut command = Command::new("dotnet");
+    command
+        .args(["build", "-nologo", "-v:m", "-nodeReuse:false"])
+        .args(["--no-restore", "-warnaserror"])
+        .arg(library.project())
+        .env("LC_ALL", "en_XX.UTF-8");
+    let output = BoundedCommand::new(command)
+        .timeout(Duration::from_secs(1800))
+        .run()
+        .unwrap();
+    assert!(output.status.success(), "{}", text_of(&output));
+    assert_eq!(library.runs(), 1);
 }
 
 /// The check, as a target: it writes nothing, and fails unless all is right.
@@ -319,6 +343,15 @@ fn the_check_is_a_target() {
     let compiled = library.compiled();
     succeeds("build", &library.project(), &["-t:BorzoiCheck"]);
     assert_eq!((library.runs(), library.compiled()), (1, compiled));
+    // One that is not made has not passed.
+    let set = "-p:BorzoiGenerateCommand=no such program";
+    let output = dotnet("build", &library.project(), &["-t:BorzoiCheck", set]);
+    let said = text_of(&output);
+    assert!(!output.status.success(), "{said}");
+    assert!(
+        said.contains("P/no such program ended with exit code 127"),
+        "{said}"
+    );
 }
 
 /// The command may be at any path, which a shell and MSBuild read once: one that is relative to
