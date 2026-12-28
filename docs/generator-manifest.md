@@ -97,13 +97,15 @@ cannot be generated. Any other step tells the first thing that it finds.
   outputs there, or write over them.
 - **What is as it is to be is not touched**, so a build after it has nothing to redo. What is
   written is written whole: another file beside it takes its name. So it has the permissions
-  of a new file, and is no longer a hard link of another. A run that is killed may leave that
+  of a new file, and is no longer a hard link of another. Its owner may read and write it, and
+  use `directory`, whatever the umask is. A run that is killed may leave that
   file, whose name starts with `.borzoi-`, and it may be deleted. A loss of power soon after a
   run may undo some of what it wrote, which a check then says.
 - **If one cannot be written, those before it are**, and are said, and running again writes
-  the rest. One that could not be read again, because of the umask, is not written.
+  the rest.
 - **Two runs of one manifest at once, over the same inputs, both succeed.** A check meanwhile
-  may fail. Nothing else is to move or change the project's directories during a run.
+  may fail, and so may a run whose other makes `directory` with a umask that keeps it from its
+  own owner. Nothing else is to move or change the project's directories during a run.
 - **An output is UTF-8** with no byte-order mark, and its lines end in a line feed. A
   repository that commits outputs, and has Git change the ends of lines, says `eol=lf` of
   `directory` in `.gitattributes`.

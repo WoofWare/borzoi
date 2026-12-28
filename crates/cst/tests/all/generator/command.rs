@@ -656,12 +656,11 @@ fn what_is_written_before_an_error_is_said() {
 }
 
 /// A file or a directory that a program makes has the mode that its umask leaves it, which may
-/// be any. What a check could not read is not given an output's name.
+/// be any. Its owner may use what the command makes all the same, and no one else is let.
 ///
 /// A umask is the whole test binary's, so the mode is taken from each as it is made.
 #[test]
-fn what_is_made_can_be_read() {
-    let mut succeeded = 0;
+fn its_owner_may_use_what_is_made() {
     let modes = (0..8).flat_map(|file| (0..8).map(move |directory| (file, directory)));
     for (file, directory) in modes {
         for is_there in [false, true] {
@@ -691,19 +690,19 @@ fn what_is_made_can_be_read() {
                 },
                 &umask,
             );
-            if done.errors.is_empty() {
-                succeeded += 1;
-                on_disk.is_done();
-            } else {
-                assert_eq!(done.said, "");
-                assert_eq!(on_disk.errors(&done).len(), 1);
-                on_disk.allow("Gen", 0o755);
-                assert!(!on_disk.path("Gen/A.fs").exists(), "{done:?}");
+            assert_eq!(done.errors, "");
+            on_disk.is_done();
+            assert!(beside.get());
+            let mode = |path: &str| {
+                let metadata = fs::metadata(on_disk.path(path)).unwrap();
+                metadata.permissions().mode() & 0o777
+            };
+            assert_eq!(mode("Gen/A.fs"), 0o600 | file << 6);
+            if !is_there {
+                assert_eq!(mode("Gen"), 0o700);
             }
         }
     }
-    // Any that the owner may read, in a directory that was there or that has every permission.
-    assert!((36..=128).contains(&succeeded), "{succeeded}");
 }
 
 /// Whatever is wrong with a generator or an input, its path is said as no other's is, with
