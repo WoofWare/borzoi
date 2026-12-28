@@ -82,8 +82,10 @@ not on disk as they are to be. `borzoi-generate --check MANIFEST` writes nothing
 naming each output that is missing or differs.
 
 - **Everything is generated before anything is written.** If an output cannot be, none is
-  written, and every reason that can be told is. A disk that fails half way leaves some
-  written, which are said, and running again writes the rest.
+  written, and every reason that is known is told: an input or a generator that cannot be
+  read is told before any is run. If one cannot be written, those before it are, and are
+  said, and running again writes the rest. A name that is too long for the system is found
+  only then.
 - **What is in `directory` and is no output is an error**, with `--check` and without, and is
   not removed. An output that is renamed leaves its old file, which the project may still
   compile. A link is an error, and so is a directory that no output is in. A check says which
@@ -93,7 +95,10 @@ naming each output that is missing or differs.
 - **A directory is one manifest's.** Two that name one directory each find the other's
   outputs there, or write over them.
 - **What is as it is to be is not touched**, so a build after it has nothing to redo. What is
-  written is written whole: another file beside it takes its name.
+  written is written whole: another file beside it takes its name. So it has the permissions
+  of a new file, and is no longer a hard link of another. A run that is killed may leave that
+  file, whose name starts with `.borzoi-`, and it may be deleted. A loss of power soon
+  after a run may undo some of what it wrote, which a check then says.
 - **An output is UTF-8** with no byte-order mark, and its lines end in a line feed. A
   repository that commits outputs, and has Git change the ends of lines, says `eol=lf` of
   `directory` in `.gitattributes`.

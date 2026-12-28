@@ -226,6 +226,74 @@ fn a_stray_directory_hides_nothing() {
     );
 }
 
+/// One thing that cannot be read hides nothing else that is wrong: not an output, nor a
+/// directory that one is in, nor an input.
+#[test]
+fn everything_that_is_wrong_is_told() {
+    let files = ["A.fs", "B.fs", "C.fs", "sub/D.fs"];
+    let outputs = files.map(|file| output(file, &[("a", "one.fs")])).concat();
+    let on_disk = OnDisk::new(&format!("version = 1\ndirectory = \"Gen\"\n{outputs}"));
+    assert_eq!(on_disk.run(false).errors, "");
+    fs::remove_file(on_disk.path("Gen/B.fs")).unwrap();
+    on_disk.put("Gen/C.fs", b"x");
+    on_disk.put("Gen/Stray.fs", b"");
+    let allow = |path: &str, mode| {
+        fs::set_permissions(on_disk.path(path), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow("Gen/A.fs", 0o000);
+    if fs::read(on_disk.path("Gen/A.fs")).is_ok() {
+        // Who runs the tests may read anything, as in some containers.
+        return;
+    }
+    allow("Gen/sub", 0o000);
+    let check = on_disk.run(true);
+    let write = on_disk.run(false);
+    fs::remove_file(on_disk.path("one.fs")).unwrap();
+    let no_input = on_disk.run(true);
+    allow("Gen/A.fs", 0o644);
+    allow("Gen/sub", 0o755);
+
+    let cannot_read = |path: &str| format!("cannot read {}", on_disk.path(path).display());
+    let stray = format!(
+        "{} is in the directory",
+        on_disk.path("Gen/Stray.fs").display()
+    );
+    let in_the_way = [cannot_read("Gen/A.fs"), stray, cannot_read("Gen/sub")];
+    let differ = ["Gen/B.fs is not generated yet", "Gen/C.fs is out of date"].map(String::from);
+    let checked = [&in_the_way[..], &differ[..]].concat();
+    let without_input = [&[cannot_read("one.fs")][..], &in_the_way[..]].concat();
+    for (done, wanted) in [
+        (check, checked),
+        (write, in_the_way.to_vec()),
+        (no_input, without_input),
+    ] {
+        assert_eq!(done.said, "");
+        assert_eq!(done.errors.lines().count(), wanted.len(), "{}", done.errors);
+        for (line, wanted) in done.errors.lines().zip(wanted) {
+            assert!(
+                line.contains(&format!(": error: {wanted}")),
+                "{}",
+                done.errors
+            );
+        }
+    }
+    assert_eq!(fs::read(on_disk.path("Gen/C.fs")).unwrap(), b"x");
+}
+
+/// A name is said on one line, whatever is in it.
+#[test]
+fn a_name_starts_no_line() {
+    let on_disk = OnDisk::new(&one_output());
+    assert_eq!(on_disk.run(false).errors, "");
+    on_disk.put("Gen/x\n\u{1b}[31my", b"");
+    let errors = on_disk.refused(true);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains(r"Gen/x\n\u{1b}[31my is in the"),
+        "{errors:?}"
+    );
+}
+
 /// A manifest that is a link to an output is refused, and not written over.
 #[test]
 fn a_manifest_that_is_an_output_is_refused() {

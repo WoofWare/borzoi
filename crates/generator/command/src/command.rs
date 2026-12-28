@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::fmt::{self, Write as _};
 use std::path::PathBuf;
 
-use crate::project::{Change, Difference, Outdated};
+use crate::project::{Change, Difference, Outdated, Shown};
 
 /// How the command is used.
 pub const USAGE: &str = "\
@@ -54,7 +54,7 @@ impl fmt::Display for BadArguments {
                 write!(
                     f,
                     "one manifest is taken at a time, and {} is another",
-                    path.display()
+                    Shown(path)
                 )
             }
             BadArguments::NoOption(option) => {
@@ -111,7 +111,7 @@ pub struct Done {
 pub fn execute(run: &Run) -> Done {
     let mut done = Done::default();
     let mut error = |what: &dyn fmt::Display| {
-        writeln!(done.errors, "{}: error: {what}", run.manifest.display()).expect("a string");
+        writeln!(done.errors, "{}: error: {what}", Shown(&run.manifest)).expect("a string");
     };
     let outdated = match Outdated::of(&run.manifest) {
         Ok(outdated) => outdated,
