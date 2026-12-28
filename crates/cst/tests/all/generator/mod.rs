@@ -19,6 +19,7 @@ mod module;
 mod remove_options;
 mod run;
 mod schema;
+mod step;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
