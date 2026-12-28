@@ -291,7 +291,7 @@ fn a_refusal_is_an_error_of_the_build() {
         assert!(!output.status.success(), "{says}: {text}");
         let mut errors = text.lines().filter(|line| line.contains(": error : "));
         assert!(errors.any(|error| error.contains(says)), "{says}: {text}");
-        assert!(!text.contains("FS0"), "the compiler is run: {text}");
+        assert!(!text.contains("error FS"), "the compiler is run: {text}");
         assert_eq!(library.compiled(), [], "{says}");
     };
     library.put("P/R.fs", b"namespace P\ntype = \n");
