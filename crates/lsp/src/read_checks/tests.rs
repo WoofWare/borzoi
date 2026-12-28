@@ -17,8 +17,11 @@ use proptest::strategy::ValueTree as _;
 
 use super::*;
 use crate::vfs::{RACY_WINDOW, Vfs};
+use borzoi_msbuild::observed::link_limit::ELOOP;
 
 mod mounts;
+#[cfg(unix)]
+mod spellings;
 
 const SECOND: i128 = 1_000_000_000;
 const WINDOW: i128 = RACY_WINDOW.as_nanos() as i128;
@@ -81,6 +84,28 @@ struct Model {
     /// ([`Probe::canonical_spells_as_asked`]); the model's does, wherever it
     /// runs.
     canonical_spells_as_asked: bool,
+}
+
+/// The names a walk of `path` looks up, last first: a trailing separator's as `.`.
+fn names_of(path: &Path) -> Vec<std::ffi::OsString> {
+    let spelt = path.to_str().expect("the model's paths are text");
+    let mut names: Vec<std::ffi::OsString> = spelt
+        .split('/')
+        .filter(|name| !name.is_empty())
+        .map(Into::into)
+        .collect();
+    if spelt.ends_with('/') {
+        names.push(".".into());
+    }
+    names.reverse();
+    names
+}
+
+/// Whether `path` has no `.`, no `..`, and no empty name after the first.
+fn spelt_as_components(path: &Path) -> bool {
+    let spelt = path.to_str().expect("the model's paths are text");
+    let mut names = spelt.split('/').skip(1);
+    !names.any(|name| matches!(name, "" | "." | ".."))
 }
 
 fn failure(kind: io::ErrorKind) -> Failure {
@@ -319,7 +344,7 @@ impl Model {
                 self.create(&path(*p), Node::Dir);
             }
             Op::Link(p, target) => {
-                self.create(&path(*p), Node::Link(path(*target)));
+                self.create(&path(*p), Node::Link(target_at(*target)));
             }
             Op::Remove(p) => self.remove(&path(*p)),
             Op::Write(p) => self.rewrite(&path(*p)),
@@ -354,7 +379,7 @@ impl Model {
                     })
                 ) {
                     self.remove(&p);
-                    self.create(&p, Node::Link(path(*target)));
+                    self.create(&p, Node::Link(target_at(*target)));
                 }
             }
             Op::Replace(p, without) => self.replace(&path(*p), &path(*without)),
@@ -399,48 +424,53 @@ impl Model {
     }
 
     /// Where `path` leads, following symlinks (the last one too, if
-    /// `follow`): the path of the entry it names, or why it names none.
+    /// `follow`): the path of the entry it names, or why it names none. As the
+    /// kernel walks it: a name is looked up in the directory reached, a `.` and a
+    /// `..` as any other; a trailing separator is a `.` after the last name, so
+    /// that a symlink there is followed and a file is no directory; and other
+    /// empty names are none. A relative target is walked from its link's
+    /// directory, and a loop of links leads nowhere.
+    ///
+    /// Not modelled: how many links the host follows (a walk gives up after as
+    /// many as the checker's does, which only a loop reaches), and how macOS's
+    /// `realpath` takes a symlink's target spelt with a `.`, a `..` or a trailing
+    /// separator after a file (#2296). A relative path is refused: a walk of one
+    /// begins where the process is, and no reader the model grades walks one.
     fn resolve(&self, path: &Path, follow: bool) -> Result<PathBuf, io::ErrorKind> {
+        assert!(
+            path.is_absolute(),
+            "the model walks no relative path: {path:?}"
+        );
         let mut current = PathBuf::from("/");
-        let mut rest: Vec<std::ffi::OsString> = path
-            .components()
-            .skip(1)
-            .map(|c| c.as_os_str().to_os_string())
-            .collect();
-        rest.reverse();
+        let mut rest = names_of(path);
         let mut hops = 0;
         while let Some(name) = rest.pop() {
+            if !matches!(self.entries[&current].node, Node::Dir) {
+                return Err(io::ErrorKind::NotADirectory);
+            }
+            if name == "." {
+                continue;
+            }
             if name == ".." {
+                // The root's is itself.
                 current.pop();
                 continue;
             }
             let next = current.join(&name);
-            match self.entries.get(&next).map(|e| &e.node) {
-                None => {
-                    return Err(match self.entries.get(&current).map(|e| &e.node) {
-                        Some(Node::File(_)) => io::ErrorKind::NotADirectory,
-                        _ => io::ErrorKind::NotFound,
-                    });
-                }
+            match self.entries.get(&next).map(|entry| &entry.node) {
+                None => return Err(io::ErrorKind::NotFound),
                 Some(Node::Link(target)) if follow || !rest.is_empty() => {
-                    if self.entries.get(&current).is_some_and(|e| e.protected) {
+                    if self.entries[&current].protected {
                         return Err(io::ErrorKind::PermissionDenied);
                     }
                     hops += 1;
-                    if hops > 8 {
-                        return Err(io::ErrorKind::InvalidInput);
+                    if hops > MAX_LINKS {
+                        return Err(io::Error::from_raw_os_error(ELOOP).kind());
                     }
-                    let mut target: Vec<std::ffi::OsString> = target
-                        .components()
-                        .skip(1)
-                        .map(|c| c.as_os_str().to_os_string())
-                        .collect();
-                    target.reverse();
-                    rest.extend(target);
-                    current = PathBuf::from("/");
-                }
-                Some(Node::File(_)) if !rest.is_empty() => {
-                    return Err(io::ErrorKind::NotADirectory);
+                    rest.extend(names_of(target));
+                    if target.is_absolute() {
+                        current = PathBuf::from("/");
+                    }
                 }
                 Some(_) => current = next,
             }
@@ -513,7 +543,8 @@ impl Model {
         let target = self.resolve(path, true).map_err(io::Error::from)?;
         match &self.entries[&target].node {
             Node::File(bytes) => Ok(bytes.clone()),
-            _ => Err(io::Error::from(io::ErrorKind::IsADirectory)),
+            // As `borzoi_msbuild::observed` refuses what is no regular file.
+            _ => Err(io::Error::from(io::ErrorKind::InvalidInput)),
         }
     }
 
@@ -590,13 +621,6 @@ impl Disk for Rc<RefCell<Model>> {
     }
 }
 
-/// Whether `path` ends with a separator, which makes the kernel resolve its
-/// last name as a directory: following a final symlink, and failing at a
-/// file.
-fn spelt_as_a_directory(path: &Path) -> bool {
-    path.as_os_str().len() > 1 && path.as_os_str().as_encoded_bytes().ends_with(b"/")
-}
-
 impl Probe for Rc<RefCell<Model>> {
     fn file_stamp(&self, _path: &Path) -> Result<FileStamp, Failure> {
         unreachable!("the model's evaluations record no stamps")
@@ -613,12 +637,8 @@ impl Probe for Rc<RefCell<Model>> {
             self.borrow_mut().apply(&op);
         }
         let model = self.borrow();
-        let as_dir = spelt_as_a_directory(path);
-        let at = model.resolve(path, as_dir).map_err(io::Error::from)?;
+        let at = model.resolve(path, false).map_err(io::Error::from)?;
         let entry = &model.entries[&at];
-        if as_dir && matches!(entry.node, Node::File(_)) {
-            return Err(io::Error::from(io::ErrorKind::NotADirectory));
-        }
         Ok(Lstat {
             stamp: model.stamp_of(entry),
             kind: match &entry.node {
@@ -636,9 +656,7 @@ impl Probe for Rc<RefCell<Model>> {
 
     fn read_link(&self, path: &Path) -> io::Result<PathBuf> {
         let model = self.borrow();
-        let at = model
-            .resolve(path, spelt_as_a_directory(path))
-            .map_err(io::Error::from)?;
+        let at = model.resolve(path, false).map_err(io::Error::from)?;
         match &model.entries[&at].node {
             Node::Link(target) => Ok(target.clone()),
             _ => Err(io::Error::from(io::ErrorKind::InvalidInput)),
@@ -675,6 +693,42 @@ const PATHS: [&str; 15] = [
     "/l/b/x",
 ];
 
+/// Paths read beside [`PATHS`], whose spelling matters: the root, by some of its
+/// spellings; a trailing separator, a `.` and a `..` after a symlink to a
+/// directory, a directory and a file; and empty names.
+const SPELT: [&str; 14] = [
+    "/",
+    "//",
+    "/..",
+    "/l/",
+    "/l/..",
+    "/w/a/",
+    "/w/a/.",
+    "/w/c/a/",
+    "/w/c/a/.",
+    "/w/c/a/../x",
+    "/w/x/",
+    "/w/a/y/../x",
+    "//w//c//a//b/x",
+    "/w/a/b/x/..",
+];
+
+/// Every path read.
+fn reads() -> impl Iterator<Item = &'static str> + Clone {
+    PATHS.into_iter().chain(SPELT)
+}
+
+/// Targets of symlinks beside the [`PATHS`]: from the link's own directory.
+const RELATIVE: [&str; 5] = ["a", "x", "b/x", "../a", "../x"];
+
+/// How many targets [`target_at`] has.
+const TARGETS: usize = PATHS.len() + RELATIVE.len();
+
+/// The target of a symlink, by its index: the [`PATHS`]' are theirs.
+fn target_at(i: usize) -> PathBuf {
+    PATHS.into_iter().chain(RELATIVE).nth(i).unwrap().into()
+}
+
 fn path(i: usize) -> PathBuf {
     PathBuf::from(PATHS[i])
 }
@@ -688,6 +742,7 @@ enum Op {
     Advance(u32),
     File(usize),
     Dir(usize),
+    /// A symlink at the first path, to the target given ([`target_at`]).
     Link(usize, usize),
     Remove(usize),
     Write(usize),
@@ -837,13 +892,13 @@ fn change() -> impl Strategy<Value = Op> {
     prop_oneof![
         2 => p.clone().prop_map(Op::File),
         2 => p.clone().prop_map(Op::Dir),
-        1 => (p.clone(), p.clone()).prop_map(|(a, b)| Op::Link(a, b)),
+        1 => (p.clone(), 0..TARGETS).prop_map(|(a, b)| Op::Link(a, b)),
         2 => p.clone().prop_map(Op::Remove),
         1 => p.clone().prop_map(Op::Write),
         2 => (p.clone(), p.clone()).prop_map(|(a, b)| Op::Rename(a, b)),
         2 => (1usize..4).prop_map(Op::MoveAndLink),
         1 => (p.clone(), p.clone()).prop_map(|(a, b)| Op::Swap(a, b)),
-        1 => (p.clone(), p.clone()).prop_map(|(a, b)| Op::Relink(a, b)),
+        1 => (p.clone(), 0..TARGETS).prop_map(|(a, b)| Op::Relink(a, b)),
         1 => (0..CHURNED.len(), any::<bool>()).prop_map(|(dir, on)| Op::Protect(dir, on)),
         1 => (p.clone(), p).prop_map(|(a, b)| Op::Replace(a, b)),
         2 => prop::sample::select(below()).prop_map(|(a, b)| Op::Replace(a, b)),
@@ -952,8 +1007,7 @@ fn queries() -> [Observation; 5] {
 /// Every query at every path, recorded against the model as it is.
 fn checks(model: &Model) -> Vec<Check> {
     let queries = queries();
-    PATHS
-        .iter()
+    reads()
         .flat_map(|p| {
             queries.iter().map(move |query| {
                 let path = PathBuf::from(p);
@@ -1039,7 +1093,9 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
                     .answer(&check.read().path, &check.read().observation)
             })
             .collect();
-        let texts = |model: &Model| PATHS.map(|p| model.text(Path::new(p)).ok());
+        let texts = |model: &Model| -> Vec<Option<String>> {
+            reads().map(|p| model.text(Path::new(p)).ok()).collect()
+        };
         let texts_before = texts(&model.borrow());
         checker.begin_generation(Nanos(now));
         // First in the generation, so that an interleaved change due at once
@@ -1080,7 +1136,7 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
             }
         }
         sources.begin_generation(Nanos(now));
-        for (p, before) in PATHS.iter().zip(&texts_before) {
+        for (p, before) in reads().zip(&texts_before) {
             let text = sources.disk_text(Path::new(p));
             let truth = model.borrow().text(Path::new(p)).ok();
             prop_assert!(
@@ -1095,7 +1151,7 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
         }
         sources.end_generation();
         let counts = checker.end_generation();
-        if counts.listings + counts.canonicalizations < 2 * PATHS.len() as u64 {
+        if counts.listings + counts.canonicalizations < 2 * reads().count() as u64 {
             seen.witnessed += 1;
         }
         // The born listings, each alone in a generation of its own, so
@@ -1235,8 +1291,7 @@ struct Recorded {
 /// check shared with another read would confirm the other's answer.
 fn recorded(model: &Model, checker: &ReadChecks<Rc<RefCell<Model>>>) -> Vec<Check> {
     let queries = queries();
-    PATHS
-        .iter()
+    reads()
         .flat_map(|p| {
             queries.iter().map(move |query| {
                 let path = PathBuf::from(p);
@@ -1818,7 +1873,7 @@ fn run_rereading(granularity: i128, setup: &[Op], spells: &[Spell]) -> Result<()
     let checker = ReadChecks::with_disk(Rc::clone(&model));
     let mut vfs = Vfs::with_disk(Rc::clone(&model));
     let read = |vfs: &Vfs<_>, after: &dyn std::fmt::Debug| {
-        for p in PATHS.map(Path::new) {
+        for p in reads().map(Path::new) {
             let text = vfs.disk_text(p);
             let truth = model.borrow().text(p).ok();
             prop_assert_eq!(
@@ -2348,7 +2403,7 @@ struct Churn {
 enum Sibling {
     File(usize),
     Dir(usize),
-    /// A symlink, to the path of [`PATHS`] given.
+    /// A symlink, to the target given ([`target_at`]).
     Link(usize, usize),
     Remove(usize),
     Write(usize),
@@ -2373,7 +2428,7 @@ impl Churn {
                 vec![self.at(n)]
             }
             Sibling::Link(n, target) => {
-                model.create(&self.at(n), Node::Link(path(target)));
+                model.create(&self.at(n), Node::Link(target_at(target)));
                 vec![self.at(n)]
             }
             Sibling::Remove(n) => {
@@ -2404,7 +2459,7 @@ fn churn() -> impl Strategy<Value = Churn> {
     let sibling = prop_oneof![
         n.clone().prop_map(Sibling::File),
         n.clone().prop_map(Sibling::Dir),
-        (n.clone(), 0..PATHS.len()).prop_map(|(n, t)| Sibling::Link(n, t)),
+        (n.clone(), 0..TARGETS).prop_map(|(n, t)| Sibling::Link(n, t)),
         n.clone().prop_map(Sibling::Remove),
         n.clone().prop_map(Sibling::Write),
         (n.clone(), n).prop_map(|(a, b)| Sibling::Rename(a, b)),
@@ -2518,7 +2573,7 @@ fn component() -> impl Strategy<Value = Change> {
         (dir.clone(), dir.clone()).prop_map(|(p, q)| (Component::Swapped, vec![Op::Swap(p, q)])),
         (dir.clone(), 0..PATHS.len())
             .prop_map(|(p, without)| (Component::Replaced, vec![Op::Replace(p, without)])),
-        (0..PATHS.len()).prop_map(|t| (Component::Relinked, vec![Op::Relink(9, t)])),
+        (0..TARGETS).prop_map(|t| (Component::Relinked, vec![Op::Relink(9, t)])),
         dir.prop_map(|p| (Component::Recreated, vec![Op::Rename(p, 12), Op::Dir(p)])),
         (0..CHURNED.len()).prop_map(|dir| (Component::Protected, vec![Op::Protect(dir, true)])),
     ];
@@ -2656,6 +2711,10 @@ fn run_ancestor_changes(
             && truth != check.read().observation
         {
             *seen.caught.entry(*kind).or_default() += 1;
+        }
+        // What decides a path spelt otherwise is not modelled.
+        if !spelt_as_components(&check.read().path) {
+            continue;
         }
         let Some(deciding) = deciding else { continue };
         if !kinds.is_empty() || looked_in_vain {

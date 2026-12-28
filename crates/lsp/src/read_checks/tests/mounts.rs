@@ -99,6 +99,34 @@ impl Tree {
         }
     }
 
+    /// Paths read beside those, whose spelling matters: a trailing separator, a
+    /// `.` and a `..` after a symlink, a directory and a file; and empty names.
+    fn spelt(self) -> &'static [At] {
+        match self.with {
+            With::Depth => &[
+                "/l/",
+                "/l/b/",
+                "/l/b/.",
+                "/l/b/..",
+                "/l/b/../b/d/x",
+                "/a/b/d/x/",
+                "//l//b//d/x",
+            ],
+            With::SecondLink => &["/x/", "/x/b/..", "/l/b/x/", "//l//b/x"],
+            _ => &[
+                "/l/",
+                "/l/.",
+                "/l/..",
+                "/l/../c/x",
+                "/x/",
+                "/x/.",
+                "/c/",
+                "/l/x/",
+                "//l//x",
+            ],
+        }
+    }
+
     /// The mount an entry at `at`, by its own path, is on.
     fn mount(self, at: At) -> u64 {
         if p(at).starts_with("/c") { MOUNT } else { 1 }
@@ -537,7 +565,10 @@ fn queries(tree: Tree) -> Vec<Query> {
     let every = [Source, Text, Kind, LinkKind, Canonical, Listing];
     every
         .into_iter()
-        .flat_map(|asked| tree.paths().iter().map(move |at| (asked, *at)))
+        .flat_map(|asked| {
+            let paths = tree.paths().iter().chain(tree.spelt());
+            paths.map(move |at| (asked, *at))
+        })
         .chain([(Listing, "/")])
         .collect()
 }
