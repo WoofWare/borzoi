@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::LazyLock;
@@ -378,6 +378,35 @@ fn the_command_may_be_anywhere() {
             succeeds("build", &library.project(), &["-t:BorzoiCheck"]);
             assert_eq!(library.runs(), 1, "{written}");
         }
+    }
+}
+
+/// A path is the one that the system would run: a `..` after a link leads out of where the link
+/// does, and not back to where it is; and one after nothing leads nowhere.
+#[test]
+fn the_command_is_the_one_that_the_system_finds() {
+    let library = Library::new(ONE);
+    library.put("P/other/sub/.keep", b"");
+    symlink("other/sub", library.path("P/linked")).unwrap();
+    // Where the text of each path would lead.
+    let wrong = library.path("P/command");
+    fs::write(&wrong, "#!/bin/sh\necho the wrong one\n").unwrap();
+    fs::set_permissions(&wrong, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::rename(library.path("command"), library.path("P/other/command")).unwrap();
+    let set = "-p:BorzoiGenerateCommand=linked/../command";
+    succeeds("build", &library.project(), &[set]);
+    assert_eq!(library.runs(), 1);
+    succeeds("build", &library.project(), &[set, "-t:BorzoiCheck"]);
+    assert_eq!(library.runs(), 1);
+    for target in ["-t:Build", "-t:BorzoiCheck"] {
+        let set = "-p:BorzoiGenerateCommand=nothing/../command";
+        let output = dotnet("build", &library.project(), &[set, target]);
+        let said = text_of(&output);
+        assert!(!output.status.success(), "{said}");
+        assert!(
+            said.contains("nothing/../command ended with exit code 127"),
+            "{said}"
+        );
     }
 }
 
