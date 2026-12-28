@@ -54,7 +54,8 @@ struct Entry {
 #[derive(Debug)]
 struct Model {
     entries: BTreeMap<PathBuf, Entry>,
-    /// Where a relative path starts: by its path, so whatever is there.
+    /// Where a relative path starts: a path itself, walked before it, so whatever
+    /// that leads to.
     working: PathBuf,
     clock: i128,
     granularity: i128,
@@ -441,8 +442,8 @@ impl Model {
     /// kernel walks it: a name is looked up in the directory reached, a `.` and a
     /// `..` as any other; a trailing separator is a `.` after the last name, so
     /// that a symlink there is followed and a file is no directory; and other
-    /// empty names are none. A relative path starts at the working directory, and
-    /// a relative target at its link's directory.
+    /// empty names are none. A relative path is walked after the working
+    /// directory's, and a relative target from its link's directory.
     fn resolve(&self, path: &Path, follow: bool) -> Result<PathBuf, io::ErrorKind> {
         self.walked(path, follow, false)
     }
@@ -453,19 +454,16 @@ impl Model {
         if path.as_os_str().is_empty() {
             return Err(io::ErrorKind::NotFound);
         }
-        let mut current = match path.is_absolute() {
-            true => PathBuf::from("/"),
-            false => self.working.clone(),
-        };
+        let mut current = PathBuf::from("/");
         let mut rest = names_of(path);
+        if !path.is_absolute() {
+            rest.extend(names_of(&self.working));
+        }
         let mut hops = 0;
         while let Some(name) = rest.pop() {
             let to_a_directory = name == "." || name == "..";
-            match self.entries.get(&current).map(|entry| &entry.node) {
-                None => return Err(io::ErrorKind::NotFound),
-                Some(Node::Dir) => {}
-                Some(_) if as_macos && to_a_directory => {}
-                Some(_) => return Err(io::ErrorKind::NotADirectory),
+            if !matches!(self.entries[&current].node, Node::Dir) && !(as_macos && to_a_directory) {
+                return Err(io::ErrorKind::NotADirectory);
             }
             if name == "." {
                 continue;

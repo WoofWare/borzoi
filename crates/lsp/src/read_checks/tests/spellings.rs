@@ -4,7 +4,7 @@
 //!
 //! The same tree is laid down in the model and on the host, and every call a
 //! checker makes of a disk is made of both, with the same spelling. The
-//! model's working directory is the tree's.
+//! model's working directory is one in the tree, or whatever else is there.
 
 use std::fmt;
 
@@ -101,7 +101,6 @@ fn slot() -> impl Strategy<Value = Slot> {
 /// The tree in the model, and on the host at `root`, which is the model's `/`.
 fn lay(slots: &[Slot], root: &Path) -> Model {
     let mut model = Model::new(1);
-    model.working = PathBuf::from(base());
     let mut put = |at: String, node: Node| {
         let host = on_host(root, &at);
         match &node {
@@ -136,13 +135,11 @@ fn lay(slots: &[Slot], root: &Path) -> Model {
     model
 }
 
-/// `path` of the model, on the host: its spelling, after the root's.
+/// `path` of the model's, an absolute one, on the host: its spelling, after the
+/// root's.
 fn on_host(root: &Path, path: &str) -> PathBuf {
-    let root = root.to_str().unwrap();
-    match path.starts_with('/') {
-        true => PathBuf::from(format!("{root}{path}")),
-        false => PathBuf::from(format!("{root}{}/{path}", base())),
-    }
+    assert!(path.starts_with('/'), "{path:?}");
+    PathBuf::from(format!("{}{path}", root.to_str().unwrap()))
 }
 
 /// Why a call failed, as far as a checker tells one failure from another.
@@ -246,6 +243,8 @@ fn said(disk: &impl Probe, path: &Path, root: &str, own: &BTreeMap<u64, PathBuf>
 #[derive(Clone)]
 struct Case {
     slots: Vec<Slot>,
+    /// The working directory, below the tree.
+    working: &'static str,
     paths: Vec<Spelt>,
 }
 
@@ -259,7 +258,7 @@ impl fmt::Debug for Case {
                 Slot::Link(to) => write!(f, "{at} -> {}; ", short(&to.path()))?,
             }
         }
-        write!(f, "asked ")?;
+        write!(f, "asked from ~{} ", self.working)?;
         f.debug_list()
             .entries(self.paths.iter().map(|path| short(&path.path())))
             .finish()
@@ -269,9 +268,14 @@ impl fmt::Debug for Case {
 fn case() -> impl Strategy<Value = Case> {
     (
         prop::collection::vec(slot(), SLOTS.len()),
+        prop::sample::select(vec!["", "/d", "/a", "/d/a"]),
         prop::collection::vec(spelt(), 48),
     )
-        .prop_map(|(slots, paths)| Case { slots, paths })
+        .prop_map(|(slots, working, paths)| Case {
+            slots,
+            working,
+            paths,
+        })
 }
 
 /// `path` with the directories above the tree written `~`.
@@ -285,7 +289,9 @@ fn short(path: &str) -> String {
 fn assert_as_on_the_host(case: &Case) -> Result<(), TestCaseError> {
     let tmp = tempfile::TempDir::new().unwrap();
     let root = host_fs::canonicalize(tmp.path()).unwrap();
-    let model = lay(&case.slots, &root);
+    let mut model = lay(&case.slots, &root);
+    let working = format!("{}{}", base(), case.working);
+    model.working = PathBuf::from(&working);
     let own = |ino: &dyn Fn(&Path, &Entry) -> u64| -> BTreeMap<u64, PathBuf> {
         let entries = model.entries.iter();
         entries
@@ -299,11 +305,15 @@ fn assert_as_on_the_host(case: &Case) -> Result<(), TestCaseError> {
     });
     let model = Rc::new(RefCell::new(model));
     for path in case.paths.iter().map(Spelt::path) {
-        // The host's path spells the working directory before a relative one, so
-        // the first name of the model's is not its first.
-        let on_the_host_s = on_host(&root, &path);
-        model.borrow_mut().canonical_as_macos = cfg!(target_os = "macos")
-            && (path.starts_with('/') || spelt_as_components(&on_the_host_s));
+        // The host is asked for a relative path by an absolute one, whose first
+        // name is another.
+        let relative = !path.starts_with('/');
+        let on_the_host_s = match relative {
+            true => on_host(&root, &format!("{working}/{path}")),
+            false => on_host(&root, &path),
+        };
+        model.borrow_mut().canonical_as_macos =
+            cfg!(target_os = "macos") && (!relative || spelt_as_components(&on_the_host_s));
         let ours = said(&model, Path::new(&path), "", &in_model);
         let theirs = said(
             &HostDisk,
@@ -364,6 +374,7 @@ fn the_model_follows_every_short_target_as_the_host_does() {
                 let link = Slot::Link(spelt(Lead::Relative, target.clone(), trailing));
                 let case = Case {
                     slots: vec![link, there],
+                    working: "",
                     paths: paths.clone(),
                 };
                 assert_as_on_the_host(&case).unwrap();
@@ -391,6 +402,7 @@ fn the_model_follows_as_many_links_as_the_host_does() {
     };
     let case = Case {
         slots: vec![Slot::Link(here), Slot::File],
+        working: "",
         paths: (LINKS - 2..LINKS + 4)
             .flat_map(|links| [through(links, None), through(links, Some("b"))])
             .collect(),
