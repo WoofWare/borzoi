@@ -392,7 +392,7 @@ fn every_name_is_handed_over_as_it_is() {
         let command = directory.join("bin").join(&name);
         fs::create_dir_all(command.parent().unwrap()).unwrap();
         let program = format!(
-            "#!/bin/sh\nprintf '%s\\0%s\\0' \"$0\" \"$*\" >> '{}'\n",
+            "#!/bin/sh\nprintf '%s\\0' \"$0\" \"$#\" \"$@\" >> '{}'\n",
             said.display()
         );
         // One that is too long for the system, say, is of no program.
@@ -428,15 +428,18 @@ fn every_name_is_handed_over_as_it_is() {
     let said = fs::read(&said).unwrap();
     let mut said = said.split(|byte| *byte == 0).map(String::from_utf8_lossy);
     let mut wrong = Vec::new();
-    let mut runs: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    while let (Some(program), Some(arguments)) = (said.next(), said.next()) {
+    // Each run's program, how many arguments it has, and each of them.
+    let mut runs: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
+    while let (Some(program), Some(count)) = (said.next(), said.next()) {
+        let arguments = said.by_ref().take(count.parse().unwrap());
+        let arguments = arguments.map(|argument| argument.into_owned()).collect();
         runs.entry(program.into_owned())
             .or_default()
-            .push(arguments.into_owned());
+            .push(arguments);
     }
     for (dimension, command, project) in expected {
         let manifest = format!("{}.borzoi.toml", project.display());
-        let wanted = vec![manifest.clone(), format!("--check {manifest}")];
+        let wanted = vec![vec![manifest.clone()], vec!["--check".to_owned(), manifest]];
         let ran = runs.remove(command.to_str().unwrap());
         if ran.as_ref() != Some(&wanted) {
             wrong.push(format!("{command:?}: {ran:?}"));
