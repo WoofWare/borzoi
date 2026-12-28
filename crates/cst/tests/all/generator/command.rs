@@ -1,0 +1,1026 @@
+//! The command that generates a project's files (`borzoi_generate::execute`), on a disk.
+//!
+//! A project's generated files are there or not, right or wrong, before the command is run; and
+//! each file and directory that it looks at is in every state of `hostile::fs`. Whatever is
+//! there, a run is held to the same few laws ([`OnDisk::refused`], [`OnDisk::done`]). Another
+//! run is made between any two times that one touches the disk.
+
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::fs;
+use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use borzoi_generate::{
+    Arguments, BadArguments, Done, Run, SourcePath, execute, execute_among_others,
+};
+use borzoi_oracle_harness::hostile::fs::{HostileFs, State};
+use borzoi_oracle_harness::hostile::name::Rendered;
+use borzoi_oracle_harness::hostile::{coverage, name};
+use proptest::prelude::*;
+
+use super::generate::{FILES, FIXTURE, SOURCES, output, project};
+
+const MANIFEST: &str = "P.fsproj.borzoi.toml";
+
+/// A project on disk, in `project` of a tree of its own.
+struct OnDisk {
+    fs: HostileFs,
+    manifest: PathBuf,
+}
+
+impl OnDisk {
+    /// A project of the manifest `text`, with what it is generated from, and nothing generated.
+    fn new(text: &str) -> OnDisk {
+        let on_disk = OnDisk::without(text, None);
+        on_disk.expect("nothing is hostile")
+    }
+
+    /// The same, with one of its files in a state of its own. `None` if the platform has none.
+    fn without(
+        text: &str,
+        hostile: Option<(&str, State)>,
+    ) -> Result<OnDisk, borzoi_oracle_harness::hostile::fs::Unmakeable> {
+        let fs = HostileFs::new();
+        fs::create_dir(fs.tree().join("project")).unwrap();
+        let manifest = fs.tree().join("project").join(MANIFEST);
+        let on_disk = OnDisk { fs, manifest };
+        let own = [(MANIFEST, text.as_bytes()), ("g.wasm", &FIXTURE[..])];
+        let sources = SOURCES.iter().map(|(path, text)| (*path, text.as_bytes()));
+        for (path, contents) in own.into_iter().chain(sources) {
+            match hostile {
+                Some((name, state)) if name == path => {
+                    on_disk.place(name, state, contents)?;
+                }
+                _ => on_disk.put(path, contents),
+            }
+        }
+        Ok(on_disk)
+    }
+
+    fn place(
+        &self,
+        path: &str,
+        state: State,
+        contents: &[u8],
+    ) -> Result<(), borzoi_oracle_harness::hostile::fs::Unmakeable> {
+        let path = Path::new("project").join(path);
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let name = Rendered::from_bytes(name);
+        self.fs
+            .place(path.parent().unwrap(), &name, state, contents)?;
+        Ok(())
+    }
+
+    fn path(&self, path: &str) -> PathBuf {
+        self.fs.tree().join("project").join(path)
+    }
+
+    fn put(&self, path: &str, contents: &[u8]) {
+        let path = self.path(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+
+    fn allow(&self, path: &str, mode: u32) {
+        fs::set_permissions(self.path(path), fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn run(&self, check: bool) -> Done {
+        let manifest = self.manifest.clone();
+        execute(&Run { check, manifest })
+    }
+
+    /// The errors of a run, each without the manifest that starts it.
+    fn errors(&self, done: &Done) -> Vec<String> {
+        let start = format!("{}: error: ", self.manifest.display());
+        let mut errors: Vec<String> = Vec::new();
+        for line in done.errors.lines() {
+            match line.strip_prefix(&start) {
+                Some(error) => errors.push(error.to_owned()),
+                // What is no TOML is shown beneath its error.
+                None => {
+                    let error = errors.last_mut().expect(line);
+                    error.push('\n');
+                    error.push_str(line);
+                }
+            }
+        }
+        errors
+    }
+
+    /// The errors of a run that has some, each without the manifest that starts it. Nothing on
+    /// disk is changed by it, nor made and removed again.
+    fn refused(&self, check: bool) -> Vec<String> {
+        let before = self.everything();
+        let done = self.run(check);
+        assert_eq!(done.said, "", "{}", done.errors);
+        assert!(self.everything() == before, "changed: {}", done.errors);
+        let errors = self.errors(&done);
+        assert!(!errors.is_empty());
+        errors
+    }
+
+    /// Generates, which is to succeed. What is said to be written is what was, and all is as
+    /// [`is_done`](Self::is_done) has it. Gives what was said.
+    fn done(&self) -> Vec<String> {
+        let before = self.everything();
+        let done = self.run(false);
+        assert_eq!(done.errors, "");
+        let after = self.everything();
+        let mut said = BTreeSet::new();
+        for line in done.said.lines() {
+            let file = self.path(line.strip_prefix("wrote ").expect(line));
+            assert!(said.insert(file), "{line} twice");
+        }
+        let changed = after
+            .iter()
+            .filter(|(path, now)| before.get(*path) != Some(*now));
+        let changed = changed.filter(|(_, now)| now.kind != Kind::Directory);
+        assert_eq!(
+            changed
+                .map(|(path, _)| path.clone())
+                .collect::<BTreeSet<_>>(),
+            said
+        );
+        assert!(
+            before.keys().all(|path| after.contains_key(path)),
+            "something is gone"
+        );
+        self.is_done();
+        done.said.lines().map(str::to_owned).collect()
+    }
+
+    /// There is nothing to do: a check passes, and generating changes nothing. And the names on
+    /// disk are the manifest's, letter for letter, with nothing beside them.
+    fn is_done(&self) {
+        let before = self.everything();
+        for check in [true, false] {
+            assert_eq!(self.run(check), Done::default());
+        }
+        assert!(self.everything() == before, "written again");
+        let Ok(manifest) =
+            borzoi_generate::Manifest::read(&fs::read_to_string(&self.manifest).unwrap())
+        else {
+            panic!("it was read");
+        };
+        let directory = manifest.directory().as_str();
+        let names = |path: &Path| -> BTreeSet<String> {
+            let names = fs::read_dir(path)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name());
+            let names = names.filter(|name| !name.as_encoded_bytes().starts_with(b"."));
+            names
+                .map(|name| name.to_string_lossy().into_owned())
+                .collect()
+        };
+        let outputs = manifest
+            .outputs()
+            .iter()
+            .map(|output| output.file.as_str().to_owned());
+        let outputs: BTreeSet<String> = outputs.collect();
+        if !outputs.is_empty() {
+            assert!(names(&self.path("")).contains(directory));
+            assert_eq!(names(&self.path(directory)), outputs);
+        }
+    }
+
+    /// Everything in the tree and beside it, following no link and reading what can be.
+    fn everything(&self) -> BTreeMap<PathBuf, Entry> {
+        let mut all = BTreeMap::new();
+        let mut left = vec![self.fs.tree().to_owned(), self.fs.aside().to_owned()];
+        while let Some(directory) = left.pop() {
+            // One that cannot be listed is still an entry of the one above it.
+            for entry in fs::read_dir(directory).into_iter().flatten() {
+                let path = entry.unwrap().path();
+                // In a directory that can only be listed, nothing more is known.
+                let Ok(metadata) = fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                let kind = if metadata.is_dir() {
+                    left.push(path.clone());
+                    Kind::Directory
+                } else if metadata.is_file() {
+                    Kind::File(fs::read(&path).ok())
+                } else if metadata.is_symlink() {
+                    Kind::Link(fs::read_link(&path).unwrap())
+                } else {
+                    Kind::Other
+                };
+                let entry = Entry {
+                    kind,
+                    inode: metadata.ino(),
+                    mode: metadata.mode(),
+                    modified: metadata.modified().unwrap(),
+                };
+                all.insert(path, entry);
+            }
+        }
+        all
+    }
+}
+
+/// What is at a path. That of a directory is modified when something in it is made, renamed or
+/// removed.
+#[derive(Debug, PartialEq, Eq)]
+struct Entry {
+    kind: Kind,
+    inode: u64,
+    mode: u32,
+    modified: SystemTime,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Kind {
+    /// With what it holds, if it can be read.
+    File(Option<Vec<u8>>),
+    Directory,
+    /// With where it leads.
+    Link(PathBuf),
+    Other,
+}
+
+/// What an output is before the command is run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Before {
+    Missing,
+    /// It has a line more.
+    Longer,
+    /// It has another first character, and the length that it is to have.
+    Another,
+    Right,
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// The command's life. A check says which outputs are not as they are to be, and writes
+    /// nothing; generating writes those and touches no other file; and then a check passes
+    /// and generating again does nothing.
+    #[test]
+    fn what_is_written_is_what_differed(
+        project in project(),
+        before in prop::array::uniform4(prop::sample::select(vec![
+            Before::Missing,
+            Before::Longer,
+            Before::Another,
+            Before::Right,
+        ])),
+    ) {
+        let on_disk = OnDisk::new(&project.manifest(0));
+        let count = project.made_from.len();
+        let mut wanted = BTreeMap::new();
+        let mut differ = Vec::new();
+        for i in 0..count {
+            let (file, text) = (format!("Gen/{}", FILES[i]), project.expected(i));
+            match before[i] {
+                Before::Missing => differ.push(format!("{file} is not generated yet")),
+                Before::Longer | Before::Another => {
+                    let wrong = if before[i] == Before::Longer {
+                        format!("{text}\n")
+                    } else {
+                        format!("?{}", &text[1..])
+                    };
+                    on_disk.put(&file, wrong.as_bytes());
+                    differ.push(format!("{file} is out of date"));
+                }
+                Before::Right => on_disk.put(&file, text.as_bytes()),
+            }
+            wanted.insert(on_disk.path(&file), text);
+        }
+        differ.sort();
+        if !differ.is_empty() {
+            prop_assert_eq!(&on_disk.refused(true), &differ);
+        }
+
+        let written = differ.iter().map(|line| format!("wrote {}", line.split(' ').next().unwrap()));
+        prop_assert_eq!(on_disk.done(), written.collect::<Vec<_>>());
+        for (path, text) in wanted {
+            prop_assert_eq!(fs::read_to_string(path).unwrap(), text);
+        }
+    }
+}
+
+fn one_output() -> String {
+    format!(
+        "version = 1\ndirectory = \"Gen\"\n{}",
+        output("A.fs", &[("a", "one.fs")])
+    )
+}
+
+/// Whether `error` is about `path`, and says `why`.
+fn is_of(on_disk: &OnDisk, error: &str, path: &str, why: &str) -> bool {
+    let path = on_disk.path(path);
+    error.contains(path.to_str().unwrap()) && error.contains(why)
+}
+
+/// Every file and directory that the command looks at, in every state that one can be in: the
+/// command does what the document says, or refuses it by name and changes nothing. And the
+/// directory of the outputs may hold something of any name, and the manifest be of any.
+#[test]
+fn every_state_of_every_file_is_answered() {
+    const REMOVED: &str = "";
+    let census = coverage::open(file!(), "generate_command", &[]);
+    let text = one_output();
+    let right = OnDisk::new(&text);
+    assert_eq!(right.done(), ["wrote Gen/A.fs"]);
+    let right = fs::read(right.path("Gen/A.fs")).unwrap();
+    census.reached(&BTreeSet::new(), "written");
+
+    for place in [MANIFEST, "g.wasm", "one.fs", "Gen", "Gen/A.fs"] {
+        for &state in State::ALL {
+            let is_ours = !place.starts_with("Gen");
+            let on_disk = OnDisk::without(&text, is_ours.then_some((place, state)));
+            let on_disk = on_disk.and_then(|on_disk| {
+                if !is_ours {
+                    on_disk.place(place, state, &right)?;
+                }
+                Ok(on_disk)
+            });
+            let on_disk = match on_disk {
+                Ok(on_disk) => on_disk,
+                Err(why) => {
+                    census.unmakeable(&why);
+                    continue;
+                }
+            };
+            // What is said of it, or that it is no error.
+            let leads_to_it = matches!(
+                state,
+                State::Regular | State::ReadOnly | State::Symlink | State::SymlinkOutOfTree
+            );
+            let wrong = match (place, state) {
+                ("Gen", State::Directory | State::Missing) => None,
+                ("Gen", _) => Some("is no directory"),
+                ("Gen/A.fs", State::Regular | State::ReadOnly) => Some(REMOVED),
+                ("Gen/A.fs", State::Empty | State::Missing) => None,
+                ("Gen/A.fs", State::Unreadable) => Some("cannot read"),
+                ("Gen/A.fs", _) => Some("is no ordinary file"),
+                (_, _) if leads_to_it => None,
+                (MANIFEST, State::Empty) => Some("missing field `version`"),
+                ("g.wasm", State::Empty) => Some("is not generated by g.wasm"),
+                // An empty file is one of F#.
+                ("one.fs", State::Empty) => None,
+                (_, _) => Some("cannot read"),
+            };
+            let outcome = match wrong {
+                Some(REMOVED) => {
+                    on_disk.is_done();
+                    "right"
+                }
+                None => {
+                    let differs = if (place, state) == ("Gen/A.fs", State::Empty) {
+                        "Gen/A.fs is out of date"
+                    } else {
+                        "Gen/A.fs is not generated yet"
+                    };
+                    assert_eq!(on_disk.refused(true), [differs], "{place} {state:?}");
+                    assert_eq!(on_disk.done(), ["wrote Gen/A.fs"], "{place} {state:?}");
+                    let is_right = fs::read(on_disk.path("Gen/A.fs")).unwrap() == right;
+                    assert!(is_right || (place, state) == ("one.fs", State::Empty));
+                    "written"
+                }
+                Some(why) => {
+                    for check in [true, false] {
+                        let errors = on_disk.refused(check);
+                        assert_eq!(errors.len(), 1, "{place} {state:?}: {errors:?}");
+                        let is_said = errors[0].contains(why);
+                        assert!(is_said, "{place} {state:?}: {errors:?}");
+                        if why.starts_with("is no") || why == "cannot read" {
+                            let is_named = is_of(&on_disk, &errors[0], place, why);
+                            assert!(is_named || why.starts_with("is not"), "{errors:?}");
+                        }
+                    }
+                    "refused"
+                }
+            };
+            census.reached(&BTreeSet::from([state.dimension()]), outcome);
+        }
+    }
+
+    // What is said of each name, but for where the project is.
+    let mut said: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for entry in name::alphabet().entries() {
+        if !entry.value.varies("A", ".fs") {
+            continue;
+        }
+        let dimension = BTreeSet::from([entry.dimension]);
+        let name = entry.value.render("A", ".fs");
+        // As something in the directory.
+        let on_disk = OnDisk::new(&text);
+        match on_disk.fs.place("project/Gen", &name, State::Regular, b"") {
+            Err(why) => census.unmakeable(&why),
+            Ok(placed) => {
+                let is_hidden = name.bytes().starts_with(b".");
+                if is_hidden {
+                    on_disk.done();
+                } else {
+                    for check in [true, false] {
+                        let errors = on_disk.refused(check);
+                        let is_said = errors[0].contains("is in the directory");
+                        assert!(is_said, "{placed:?}: {errors:?}");
+                        assert_eq!(errors.len(), 1 + usize::from(check), "{errors:?}");
+                        let (_, of) = errors[0].split_once("project/Gen/").unwrap();
+                        let other = said.insert(of.to_owned(), name.bytes().to_owned());
+                        assert!(
+                            other.is_none_or(|other| other == name.bytes()),
+                            "{errors:?}"
+                        );
+                    }
+                }
+                census.reached(&dimension, if is_hidden { "ignored" } else { "refused" });
+            }
+        }
+        // As the manifest.
+        let mut on_disk = OnDisk::new(&text);
+        fs::remove_file(&on_disk.manifest).unwrap();
+        let name = entry.value.render("P", ".toml");
+        match on_disk
+            .fs
+            .place("project", &name, State::Regular, text.as_bytes())
+        {
+            Err(why) => census.unmakeable(&why),
+            Ok(placed) => {
+                on_disk.manifest = placed.path;
+                assert_eq!(on_disk.done(), ["wrote Gen/A.fs"]);
+                census.reached(&dimension, "written");
+            }
+        }
+    }
+    census.finish(
+        "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all \
+         generator::command::",
+    );
+}
+
+/// Two outputs, each in any state, and something else beside them: a check names each that is
+/// wrong, and generating names what is in the way or puts all right.
+#[test]
+fn each_output_that_is_wrong_is_told() {
+    let outputs = [output("A.fs", &[]), output("B.fs", &[])].concat();
+    let text = format!("version = 1\ndirectory = \"Gen\"\n{outputs}");
+    let right = OnDisk::new(&text);
+    right.done();
+    let right = ["Gen/A.fs", "Gen/B.fs"].map(|file| fs::read(right.path(file)).unwrap());
+    for &a in State::ALL {
+        for &b in State::ALL {
+            for stray in [None, Some("Gen/0.fs"), Some("Gen/a.txt")] {
+                let on_disk = OnDisk::new(&text);
+                let states = [("Gen/A.fs", a, &right[0]), ("Gen/B.fs", b, &right[1])];
+                let made = states.map(|(file, state, right)| on_disk.place(file, state, right));
+                if made.iter().any(Result::is_err) {
+                    // The test of one state at a time says so.
+                    continue;
+                }
+                if let Some(stray) = stray {
+                    on_disk.put(stray, b"");
+                }
+                let mut in_the_way: Vec<(&str, &str)> = Vec::new();
+                in_the_way.extend(stray.map(|stray| (stray, "is not one of them")));
+                let mut differ = Vec::new();
+                let mut unreadable = None;
+                for (file, state, _) in states {
+                    match state {
+                        State::Regular | State::ReadOnly => {}
+                        State::Empty => differ.push(format!("{file} is out of date")),
+                        State::Missing => differ.push(format!("{file} is not generated yet")),
+                        State::Unreadable => unreadable = unreadable.or(Some(file)),
+                        _ => in_the_way.push((file, "is no ordinary file")),
+                    }
+                }
+                in_the_way.sort();
+                if let Some(file) = unreadable {
+                    for check in [true, false] {
+                        let errors = on_disk.refused(check);
+                        assert_eq!(errors.len(), 1, "{errors:?}");
+                        assert!(
+                            is_of(&on_disk, &errors[0], file, "cannot read"),
+                            "{errors:?}"
+                        );
+                    }
+                    continue;
+                }
+                if in_the_way.is_empty() && differ.is_empty() {
+                    on_disk.is_done();
+                    continue;
+                }
+                let errors = on_disk.refused(true);
+                assert_eq!(errors.len(), in_the_way.len() + differ.len(), "{errors:?}");
+                for (error, (file, why)) in errors.iter().zip(&in_the_way) {
+                    assert!(is_of(&on_disk, error, file, why), "{errors:?}");
+                }
+                assert_eq!(errors[in_the_way.len()..], differ);
+                if in_the_way.is_empty() {
+                    assert_eq!(on_disk.done().len(), differ.len());
+                } else {
+                    assert_eq!(on_disk.refused(false), errors[..in_the_way.len()]);
+                }
+            }
+        }
+    }
+}
+
+/// Directories with every mode of their owner's, and by another spelling: a run that succeeds
+/// is one that a check then passes, and any other changes nothing but what it says.
+#[test]
+fn a_run_that_succeeds_is_one_that_a_check_passes() {
+    let text = one_output();
+    let mut refused = 0;
+    for is_there in [None, Some("Gen"), Some("GEN"), Some("gen")] {
+        for (place, bits) in (0..8).flat_map(|bits| [("", bits), ("Gen", bits)]) {
+            let on_disk = OnDisk::new(&text);
+            if let Some(directory) = is_there {
+                fs::create_dir(on_disk.path(directory)).unwrap();
+            }
+            if !on_disk.path(place).exists() {
+                continue;
+            }
+            on_disk.allow(place, bits << 6);
+            let done = on_disk.run(false);
+            let check = on_disk.run(true);
+            on_disk.allow(place, 0o755);
+            if done.errors.is_empty() {
+                assert_eq!(check, Done::default(), "{is_there:?} {place:?} {bits}");
+                on_disk.is_done();
+            } else {
+                refused += 1;
+                assert_eq!(done.said, "", "{is_there:?} {place:?} {bits}");
+                assert!(!on_disk.path("Gen/A.fs").exists());
+                assert_eq!(on_disk.errors(&done).len(), 1);
+                let is_listed = fs::read_dir(on_disk.path("")).unwrap();
+                let made = is_listed.filter(|entry| entry.as_ref().unwrap().file_name() == "Gen");
+                assert_eq!(made.count(), usize::from(is_there == Some("Gen")));
+            }
+        }
+    }
+    assert!(refused > 10, "{refused}");
+}
+
+/// Another run between any two times that one touches the disk, from the start and with some of
+/// the outputs there: both succeed, and all is right after. A check that starts after it
+/// passes, and one that ends before it fails, and in between it is either.
+#[test]
+fn another_run_at_any_moment_is_no_error() {
+    let outputs = ["A.fs", "B.fs"]
+        .map(|file| output(file, &[("a", "one.fs")]))
+        .concat();
+    let text = format!("version = 1\ndirectory = \"Gen\"\n{outputs}");
+    let mut most = 0;
+    for check in [true, false] {
+        for before in [None, Some("Gen/A.fs")] {
+            for at in 0.. {
+                let on_disk = OnDisk::new(&text);
+                if let Some(file) = before {
+                    on_disk.put(file, b"old");
+                }
+                let times = Cell::new(0);
+                let other = || {
+                    if times.replace(times.get() + 1) == at {
+                        assert_eq!(on_disk.run(false).errors, "");
+                    }
+                };
+                let manifest = on_disk.manifest.clone();
+                let done = execute_among_others(&Run { check, manifest }, &other);
+                let is_over = times.get() <= at;
+                if !check || at == 0 {
+                    assert_eq!(done.errors, "", "at {at} from {before:?}");
+                } else if is_over {
+                    assert_eq!(on_disk.errors(&done).len(), 2, "{done:?}");
+                }
+                if is_over {
+                    most = most.max(at);
+                    break;
+                }
+                on_disk.is_done();
+            }
+        }
+    }
+    assert!(most > 20, "{most}");
+}
+
+/// A disk that fails at any moment leaves each output whole, old or new; those said to be
+/// written are; and running again writes the rest.
+#[test]
+fn what_is_written_before_an_error_is_said() {
+    let outputs = ["A.fs", "B.fs", "C.fs"]
+        .map(|file| output(file, &[]))
+        .concat();
+    let text = format!("version = 1\ndirectory = \"Gen\"\n{outputs}");
+    let mut partial = 0;
+    for at in 0.. {
+        let on_disk = OnDisk::new(&text);
+        for file in ["Gen/A.fs", "Gen/B.fs", "Gen/C.fs"] {
+            on_disk.put(file, b"old");
+        }
+        let times = Cell::new(0);
+        let fail = || {
+            if times.replace(times.get() + 1) == at {
+                on_disk.allow("Gen", 0o555);
+            }
+        };
+        let manifest = on_disk.manifest.clone();
+        let done = execute_among_others(
+            &Run {
+                check: false,
+                manifest,
+            },
+            &fail,
+        );
+        if times.get() <= at {
+            break;
+        }
+        if fs::write(on_disk.path("Gen/.probe"), "").is_ok() {
+            eprintln!("not tested: who runs this may write anywhere, as in some containers");
+            return;
+        }
+        on_disk.allow("Gen", 0o755);
+        let mut written = Vec::new();
+        for file in ["Gen/A.fs", "Gen/B.fs", "Gen/C.fs"] {
+            if fs::read(on_disk.path(file)).unwrap() != b"old" {
+                written.push(format!("wrote {file}"));
+            }
+        }
+        assert_eq!(done.said.lines().collect::<Vec<_>>(), written);
+        if written.len() < 3 {
+            let errors = on_disk.errors(&done);
+            assert_eq!(errors.len(), 1);
+            assert!(errors[0].starts_with("cannot write "), "{errors:?}");
+            partial += usize::from(!written.is_empty());
+            assert_eq!(on_disk.run(false).said.lines().count(), 3 - written.len());
+        }
+        // A temporary file may be left, since nothing in the directory could be removed.
+        on_disk.is_done();
+    }
+    assert!(partial > 2, "{partial}");
+}
+
+/// A file or a directory that a program makes has the mode that its umask leaves it, which may
+/// be any. Its owner may use what the command makes all the same, and no one else is let.
+///
+/// A umask is the whole test binary's, so the mode is taken from each as it is made.
+#[test]
+fn its_owner_may_use_what_is_made() {
+    let modes = (0..8).flat_map(|file| (0..8).map(move |directory| (file, directory)));
+    for (file, directory) in modes {
+        for is_there in [false, true] {
+            let on_disk = OnDisk::new(&one_output());
+            if is_there {
+                fs::create_dir(on_disk.path("Gen")).unwrap();
+            }
+            let made = Cell::new(is_there);
+            let beside = Cell::new(false);
+            let umask = || {
+                if !made.get() && on_disk.path("Gen").exists() {
+                    made.set(true);
+                    on_disk.allow("Gen", directory << 6);
+                }
+                let names = fs::read_dir(on_disk.path("Gen")).into_iter().flatten();
+                for name in names.map(|entry| entry.unwrap().file_name()) {
+                    if name.as_encoded_bytes().starts_with(b".borzoi-") && !beside.replace(true) {
+                        on_disk.allow(&format!("Gen/{}", name.to_str().unwrap()), file << 6);
+                    }
+                }
+            };
+            let manifest = on_disk.manifest.clone();
+            let done = execute_among_others(
+                &Run {
+                    check: false,
+                    manifest,
+                },
+                &umask,
+            );
+            assert_eq!(done.errors, "");
+            on_disk.is_done();
+            assert!(beside.get());
+            let mode = |path: &str| {
+                let metadata = fs::metadata(on_disk.path(path)).unwrap();
+                metadata.permissions().mode() & 0o777
+            };
+            assert_eq!(mode("Gen/A.fs"), 0o600 | file << 6);
+            if !is_there {
+                assert_eq!(mode("Gen"), 0o700);
+            }
+        }
+    }
+}
+
+/// Whatever is wrong with a generator or an input, its path is said as no other's is, with
+/// nothing in it that is not seen: over the names of the hostile alphabet that a manifest may
+/// write, each at every error that says such a path.
+#[test]
+fn a_path_of_the_manifest_is_said_as_no_other_is() {
+    // What is at the path, whether as a generator, and what is said.
+    let not_utf8: &[u8] = b"\xff";
+    let cases: [(&str, &str, Option<&[u8]>, &str); 7] = [
+        ("generator", ".wasm", None, "cannot read "),
+        (
+            "generator",
+            ".wasm",
+            Some(b"no module"),
+            "is not generated by ",
+        ),
+        ("input", ".fs", None, "cannot read "),
+        ("input", ".json", Some(b"{}"), "which is no F# file"),
+        ("input", ".fs", Some(not_utf8), "which is not UTF-8"),
+        ("input", ".fs", Some(b"let = 1\n"), "(it is "),
+        (
+            "link",
+            ".fs",
+            Some(b""),
+            "in the directory of the generated files",
+        ),
+    ];
+    for (kind, ext, contents, says) in cases {
+        let mut said: BTreeMap<String, String> = BTreeMap::new();
+        let on_disk = OnDisk::new("");
+        on_disk.put("Gen/A.fs", b"");
+        let plain = [("A".to_owned() + ext, true)];
+        let hostile = name::as_text("A", ext).into_iter();
+        // Only a name that ends as an F# file's does is one, and only then is it read as one.
+        let hostile = hostile.map(|entry| (entry.value.clone(), entry.value.ends_with(ext)));
+        for (name, is_of_the_kind) in plain.into_iter().chain(hostile) {
+            let is_path = SourcePath::new(&name).is_ok() && !name.contains('/');
+            if !is_path || !is_of_the_kind {
+                continue;
+            }
+            // Not every name can be made, and then it is not there.
+            let path = on_disk.path(&name);
+            let is_made = match (kind, contents) {
+                (_, None) => true,
+                ("link", _) => symlink(on_disk.path("Gen/A.fs"), &path).is_ok(),
+                (_, Some(contents)) => !path.exists() && fs::write(&path, contents).is_ok(),
+            };
+            if !is_made {
+                continue;
+            }
+            let outputs = if kind == "generator" {
+                let generator = serde_json::to_string(&name).unwrap();
+                format!("[[output]]\nfile = \"A.fs\"\ngenerator = {generator}\n")
+            } else {
+                // Written as TOML escapes it, which is not as Rust does.
+                let input = serde_json::to_string(&name).unwrap();
+                output("A.fs", &[("a", "INPUT")]).replace("\"INPUT\"", &input)
+            };
+            let manifest = format!("version = 1\ndirectory = \"Gen\"\n{outputs}");
+            on_disk.put(MANIFEST, manifest.as_bytes());
+            let errors = on_disk.refused(true);
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert!(errors[0].contains(says), "{says}: {errors:?}");
+            // A path has no end of a line, and what a library says of a module may.
+            let is_seen = errors[0].chars().all(|c| {
+                let escaped = c.escape_debug().count();
+                escaped == 1 || matches!(c, '\\' | '\'' | '"' | '\n')
+            });
+            assert!(is_seen, "{errors:?}");
+            let other = said.insert(errors[0].clone(), name.clone());
+            assert!(other.is_none_or(|other| other == name), "{errors:?}");
+            if contents.is_some() {
+                fs::remove_file(&path).unwrap();
+            }
+        }
+        assert!(said.len() > 20, "{kind} {says}: {}", said.len());
+    }
+}
+
+/// An output is given to a new file, and what was there is let go and not written to: its other
+/// names keep what it held, and that no one may write to it does not matter.
+#[test]
+fn what_was_there_is_not_written_to() {
+    let on_disk = OnDisk::new(&one_output());
+    on_disk.put("Gen/A.fs", b"old");
+    on_disk.put("../elsewhere/.keep", b"");
+    let other = on_disk.path("../elsewhere/Other.fs");
+    fs::hard_link(on_disk.path("Gen/A.fs"), &other).unwrap();
+    on_disk.allow("Gen/A.fs", 0o444);
+    // That no other file is changed is held there.
+    assert_eq!(on_disk.done(), ["wrote Gen/A.fs"]);
+    assert_eq!(fs::read(&other).unwrap(), b"old");
+}
+
+/// An output that cannot take its place leaves nothing beside it.
+#[test]
+fn a_failed_write_leaves_nothing_beside_it() {
+    let mut failed = 0;
+    for at in 0.. {
+        let on_disk = OnDisk::new(&one_output());
+        fs::create_dir(on_disk.path("Gen")).unwrap();
+        let times = Cell::new(0);
+        let in_its_place = || {
+            if times.replace(times.get() + 1) == at {
+                // If it is not there already.
+                let _ = fs::create_dir(on_disk.path("Gen/A.fs"));
+            }
+        };
+        let manifest = on_disk.manifest.clone();
+        let done = execute_among_others(
+            &Run {
+                check: false,
+                manifest,
+            },
+            &in_its_place,
+        );
+        if times.get() <= at {
+            break;
+        }
+        let names = fs::read_dir(on_disk.path("Gen")).unwrap();
+        let names: Vec<_> = names.map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(names, ["A.fs"], "{done:?}");
+        failed += usize::from(done.errors.contains("cannot write "));
+    }
+    assert!(failed > 0);
+}
+
+/// The steps, in order: the errors of the first that has any are those that are told, and all
+/// of an input's or a generator's are.
+#[test]
+fn the_first_step_that_fails_is_told() {
+    let outputs = [
+        output("A.fs", &[("a", "one.fs")]),
+        output("B.fs", &[("a", "bad.fs")]),
+        output("C.fs", &[("a", "x.json"), ("b", "y.fs")]),
+    ];
+    let manifest = format!("version = 1\ndirectory = \"Gen\"\n{}", outputs.concat());
+    let on_disk = OnDisk::new("version = 2");
+    // What is wrong at every step but the last, put right one step at a time.
+    on_disk.put("bad.fs", b"let = 1\n");
+    on_disk.put("Gen", b"");
+    let told = |says: &[&str]| {
+        for check in [true, false] {
+            let errors = on_disk.refused(check);
+            assert_eq!(errors.len(), says.len(), "{errors:?}");
+            for (error, say) in errors.iter().zip(says) {
+                assert!(error.contains(say), "{errors:?}");
+            }
+        }
+    };
+    told(&["version 2"]);
+    on_disk.put(MANIFEST, b"\xff");
+    told(&["not UTF-8"]);
+    on_disk.put(MANIFEST, manifest.as_bytes());
+    told(&["is no directory"]);
+    fs::remove_file(on_disk.path("Gen")).unwrap();
+    on_disk.put("Gen/Stray.fs", b"");
+    told(&["x.json", "y.fs"]);
+    on_disk.put("x.json", b"{}");
+    on_disk.put("y.fs", b"");
+    told(&["B.fs is not generated", "C.fs is not generated"]);
+}
+
+/// A manifest that is a link to an output is refused, and not written over.
+#[test]
+fn a_manifest_that_is_an_output_is_refused() {
+    let on_disk = OnDisk::new("");
+    on_disk.put("Gen/A.fs", one_output().as_bytes());
+    fs::remove_file(&on_disk.manifest).unwrap();
+    symlink(on_disk.path("Gen/A.fs"), &on_disk.manifest).unwrap();
+    let errors = on_disk.refused(false);
+    let is_said = errors[0].ends_with("in the directory of the generated files");
+    assert!(is_said, "{errors:?}");
+}
+
+/// A manifest is found by a path of any kind, and what it names from where it is.
+#[test]
+fn a_manifest_is_found_by_a_relative_path() {
+    let mut on_disk = OnDisk::new(&one_output());
+    // As far as the root, and back down.
+    let here = std::env::current_dir().unwrap();
+    let up = "../".repeat(here.components().count());
+    let whole = on_disk.manifest.to_str().unwrap().trim_start_matches('/');
+    on_disk.manifest = PathBuf::from(format!("{up}{whole}"));
+    assert_eq!(on_disk.done(), ["wrote Gen/A.fs"]);
+}
+
+/// A name is said on one line, whatever is in it, and as no other is.
+#[test]
+fn a_name_starts_no_line() {
+    let on_disk = OnDisk::new(&one_output());
+    on_disk.done();
+    on_disk.put("Gen/x\n\u{1b}[31my", b"");
+    let errors = on_disk.refused(true);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains(r"Gen/x\n\u{1b}[31my is in the"),
+        "{errors:?}"
+    );
+    on_disk.put(r"Gen/x\n\u{1b}[31my", b"");
+    let errors = on_disk.refused(true);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert_ne!(errors[0], errors[1]);
+    // Not every system has a file of such a name, but any program may be given one.
+    for (name, said) in [(b"\xff", r"\xff: error: "), (b"\xfe", r"\xfe: error: ")] {
+        let manifest = PathBuf::from(OsStr::from_bytes(name));
+        let done = execute(&Run {
+            check: true,
+            manifest,
+        });
+        assert!(done.errors.starts_with(said), "{done:?}");
+    }
+}
+
+/// An input that leads into the directory by another way than its path says is refused: what
+/// is there may be old. So is a generator that does.
+#[test]
+fn an_input_that_leads_into_the_directory_is_refused() {
+    // The last two are the directory itself where the system takes them for its name.
+    for input in [
+        "../project/Gen/A.fs",
+        "link.fs",
+        "links/A.fs",
+        "gen/A.fs",
+        "GEN/A.fs",
+    ] {
+        let of_an_input = [output("A.fs", &[]), output("B.fs", &[("a", input)])].concat();
+        let of_a_generator = format!("[[output]]\nfile = \"A.fs\"\ngenerator = {input:?}\n");
+        for outputs in [of_an_input, of_a_generator] {
+            let on_disk = OnDisk::new(&format!("version = 1\ndirectory = \"Gen\"\n{outputs}"));
+            on_disk.put("Gen/A.fs", b"module Old\n");
+            symlink(on_disk.path("Gen/A.fs"), on_disk.path("link.fs")).unwrap();
+            symlink(on_disk.path("Gen"), on_disk.path("links")).unwrap();
+            let errors = on_disk.refused(false);
+            let start = if on_disk.path(input).exists() {
+                format!("{input} is ")
+            } else {
+                "cannot read ".to_owned()
+            };
+            assert!(errors[0].starts_with(&start), "{errors:?}");
+        }
+    }
+}
+
+/// An input in a directory that this system takes for that of the outputs, by a character
+/// that is not ASCII, is refused: over every character of the basic plane, and directories
+/// named by a letter or by a few that one character may be written for.
+///
+/// The system is asked, so this says little on Linux, where each name is its own.
+#[test]
+fn a_directory_by_another_spelling_is_the_directory() {
+    let probe = tempfile::tempdir().unwrap();
+    let letters = ('a'..='z').map(String::from);
+    let several = [
+        "ff", "fi", "fl", "ffi", "ffl", "st", "ss", "ij", "dz", "lj", "nj",
+    ];
+    for name in letters.chain(several.map(str::to_owned)) {
+        fs::create_dir(probe.path().join(&name)).unwrap();
+        fs::write(probe.path().join(&name).join("name"), name).unwrap();
+    }
+    let mut found = 0;
+    for c in ('\u{80}'..='\u{ffff}').map(String::from) {
+        // Most are the name of nothing here.
+        let Ok(name) = fs::read_to_string(probe.path().join(&c).join("name")) else {
+            continue;
+        };
+        found += 1;
+        let input = format!("{c}/A.fs");
+        let outputs = [output("A.fs", &[]), output("B.fs", &[("a", &input)])].concat();
+        let on_disk = OnDisk::new(&format!("version = 1\ndirectory = {name:?}\n{outputs}"));
+        on_disk.put(&format!("{name}/A.fs"), b"module Old\n");
+        let errors = on_disk.refused(false);
+        assert!(errors[0].starts_with(&format!("{input} is ")), "{errors:?}");
+    }
+    // A volume of macOS may tell a letter from its capital, and then has none of these.
+    if cfg!(target_os = "macos") && probe.path().join("SS").exists() {
+        assert!(found > 5, "{found}");
+    }
+}
+
+/// An output is a file as any other that a program makes, and nothing is left beside it.
+#[test]
+fn an_output_is_an_ordinary_file() {
+    let on_disk = OnDisk::new(&one_output());
+    assert_eq!(on_disk.run(false).errors, "");
+    let mode = |path: &str| {
+        fs::metadata(on_disk.path(path))
+            .unwrap()
+            .permissions()
+            .mode()
+    };
+    assert_eq!(mode("Gen/A.fs"), mode("one.fs"));
+    assert_eq!(fs::read_dir(on_disk.path("Gen")).unwrap().count(), 1);
+}
+
+#[test]
+fn arguments_are_read() {
+    let parse = |arguments: &[&str]| Arguments::parse(arguments.iter().map(Into::into));
+    let run = |check, manifest: &str| {
+        let manifest = PathBuf::from(manifest);
+        Ok(Arguments::Run(Run { check, manifest }))
+    };
+    assert_eq!(parse(&["a"]), run(false, "a"));
+    assert_eq!(parse(&["a", "--check"]), run(true, "a"));
+    assert_eq!(parse(&["--check", "a"]), run(true, "a"));
+    assert_eq!(parse(&["--", "--check"]), run(false, "--check"));
+    assert_eq!(parse(&["--help", "--no"]), Ok(Arguments::Help));
+    assert_eq!(parse(&[]), Err(BadArguments::NoManifest));
+    assert_eq!(parse(&["--check"]), Err(BadArguments::NoManifest));
+    assert_eq!(
+        parse(&["a", "b"]),
+        Err(BadArguments::AnotherManifest("b".into()))
+    );
+    assert_eq!(
+        parse(&["--chekc", "a"]),
+        Err(BadArguments::NoOption("--chekc".into()))
+    );
+}

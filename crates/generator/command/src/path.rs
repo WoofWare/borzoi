@@ -4,6 +4,8 @@
 //! system is of Linux and macOS, which are the ones that borzoi is for.
 
 use std::fmt;
+use std::os::unix::ffi::OsStrExt as _;
+use std::path::Path;
 
 /// The longest path that is taken, in bytes, so that reading a manifest takes memory in
 /// proportion to it. It is no claim that a system opens one as long: that depends on where
@@ -84,9 +86,11 @@ impl SourcePath {
     }
 }
 
+/// As an error says it: with its unusual characters escaped, so that it is said as no other path
+/// is. Its text is [`as_str`](SourcePath::as_str).
 impl fmt::Display for SourcePath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        write!(f, "{}", Shown(Path::new(&self.0)))
     }
 }
 
@@ -147,5 +151,27 @@ fn is_fsharp(name: &str) -> bool {
 impl fmt::Display for OutputName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+/// A path as it is said, which is as no other path is, and on one line: a character that is not
+/// seen, or would move or colour what is printed, is escaped as Rust escapes it. So are a
+/// backslash, and a byte that is of no character.
+pub struct Shown<'a>(pub &'a Path);
+
+impl fmt::Display for Shown<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for chunk in self.0.as_os_str().as_bytes().utf8_chunks() {
+            for c in chunk.valid().chars() {
+                match c {
+                    '\'' | '"' => write!(f, "{c}")?,
+                    _ => write!(f, "{}", c.escape_debug())?,
+                }
+            }
+            for byte in chunk.invalid() {
+                write!(f, "\\x{byte:02x}")?;
+            }
+        }
+        Ok(())
     }
 }
