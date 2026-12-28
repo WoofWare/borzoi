@@ -560,8 +560,8 @@ fn a_run_that_succeeds_is_one_that_a_check_passes() {
 }
 
 /// Another run between any two times that one touches the disk, from the start and with some of
-/// the outputs there: both succeed, and all is right after. A check says that all is right only
-/// if it is.
+/// the outputs there: both succeed, and all is right after. A check that starts after it
+/// passes, and one that ends before it fails, and in between it is either.
 #[test]
 fn another_run_at_any_moment_is_no_error() {
     let outputs = ["A.fs", "B.fs"]
@@ -584,11 +584,13 @@ fn another_run_at_any_moment_is_no_error() {
                 };
                 let manifest = on_disk.manifest.clone();
                 let done = execute_among_others(&Run { check, manifest }, &other);
-                if !check {
+                let is_over = times.get() <= at;
+                if !check || at == 0 {
                     assert_eq!(done.errors, "", "at {at} from {before:?}");
+                } else if is_over {
+                    assert_eq!(on_disk.errors(&done).len(), 2, "{done:?}");
                 }
-                if times.get() <= at {
-                    // It had ended by then.
+                if is_over {
                     most = most.max(at);
                     break;
                 }
@@ -631,7 +633,7 @@ fn what_is_written_before_an_error_is_said() {
             break;
         }
         if fs::write(on_disk.path("Gen/.probe"), "").is_ok() {
-            // Who runs the tests may write anywhere, as in some containers.
+            eprintln!("not tested: who runs this may write anywhere, as in some containers");
             return;
         }
         on_disk.allow("Gen", 0o755);
@@ -781,6 +783,21 @@ fn a_path_of_the_manifest_is_said_as_no_other_is() {
         }
         assert!(said.len() > 20, "{kind} {says}: {}", said.len());
     }
+}
+
+/// An output is given to a new file, and what was there is let go and not written to: its other
+/// names keep what it held, and that no one may write to it does not matter.
+#[test]
+fn what_was_there_is_not_written_to() {
+    let on_disk = OnDisk::new(&one_output());
+    on_disk.put("Gen/A.fs", b"old");
+    on_disk.put("../elsewhere/.keep", b"");
+    let other = on_disk.path("../elsewhere/Other.fs");
+    fs::hard_link(on_disk.path("Gen/A.fs"), &other).unwrap();
+    on_disk.allow("Gen/A.fs", 0o444);
+    // That no other file is changed is held there.
+    assert_eq!(on_disk.done(), ["wrote Gen/A.fs"]);
+    assert_eq!(fs::read(&other).unwrap(), b"old");
 }
 
 /// An output that cannot take its place leaves nothing beside it.

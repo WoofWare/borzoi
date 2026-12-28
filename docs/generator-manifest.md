@@ -89,7 +89,8 @@ cannot be generated. Any other step tells the first thing that it finds.
 - **What is in `directory` and is no output is an error**, with `--check` and without, and is
   not removed. An output that is renamed leaves its old file, which the project may still
   compile. Any directory in it is an error, and so is a link in an output's place. What has a
-  name that starts with `.` is not looked at.
+  name that starts with `.` is not looked at. **A file there that has an output's name is taken
+  for an older one, and is written over**, whoever wrote it.
 - **`directory` is a directory beside the manifest, and no link to one**, and is spelt on disk
   as in the manifest. Another spelling, which macOS takes for it and Linux does not, is an
   error. The one that holds the manifest has to be one that can be listed, to see that.
@@ -98,11 +99,12 @@ cannot be generated. Any other step tells the first thing that it finds.
 - **What is as it is to be is not touched**, so a build after it has nothing to redo. What is
   written is written whole: another file beside it takes its name. So it has the permissions
   of a new file, and is no longer a hard link of another. Its owner may read and write it, and
-  use `directory`, whatever the umask is. A run that is killed may leave that
-  file, whose name starts with `.borzoi-`, and it may be deleted. A loss of power soon after a
-  run may undo some of what it wrote, which a check then says.
+  use `directory`, whatever the umask is; access control lists are not looked at.
+  A run that is killed may leave the file that it was writing beside an output, whose name
+  starts with `.borzoi-`, and it may be deleted. A loss of power soon after a run may undo
+  some of what it wrote, which a check then says.
 - **If one cannot be written, those before it are**, and are said, and running again writes
-  the rest.
+  the rest. `directory` may have been made, and that is not said.
 - **Two runs of one manifest at once, over the same inputs, both succeed.** A check meanwhile
   may fail, and so may a run whose other makes `directory` with a umask that keeps it from its
   own owner. Nothing else is to move or change the project's directories during a run.
@@ -110,9 +112,11 @@ cannot be generated. Any other step tells the first thing that it finds.
   repository that commits outputs, and has Git change the ends of lines, says `eol=lf` of
   `directory` in `.gitattributes`.
 - An input or a generator that leads into `directory` is refused, however its path is spelt,
-  and so is a manifest that is a link into it.
+  and so is a manifest that is a link into it. Any other is found as the system finds it:
+  macOS takes `r.fs` for a file `R.fs`, and on Linux there is none.
 
 It ends with 0 if all is done, 1 if anything is an error, and 2 if it is not told what to do.
 What it writes is said on standard output, and errors on standard error. A path in an error
 has its unusual characters escaped as Rust escapes them, and `\` as `\\`, so no two are said
-alike.
+alike; but where the manifest is no TOML, or has a value of another kind, its own line is
+shown as it is.

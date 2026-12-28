@@ -108,8 +108,9 @@ gives the text of every output (`generate`), and brings the disk to them (`proje
   another run is at work, since a run takes nothing away; so it needs no lock and no second
   look. The order of its first two looks is what makes that so, and is said there.
 - **A run that succeeds is one that a check then passes**, here and on a system that tells
-  `Gen` from `gen`. What would keep a check from seeing its answer is an error before
-  anything is written.
+  `Gen` from `gen`, as far as the spelling of the directory and the outputs goes, and
+  permission bits. What of these would keep a check from seeing its answer is an error before
+  anything is written, or is put right.
 - **It stops at the first step that finds something wrong**, so nothing is owed about what a
   later one would have found (#2299).
 
