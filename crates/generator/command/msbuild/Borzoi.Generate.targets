@@ -1,0 +1,48 @@
+<!-- Generates a project's files before it is compiled (docs/generator-manifest.md, "In a
+     build"). A project imports this if it wants it, with $(BorzoiGenerateCommand) the path of
+     `borzoi-generate`. The command is given the project's manifest, and nothing else of the
+     project. -->
+<Project>
+
+  <!-- Before the compiler, and before MSBuild looks whether there is anything to compile. A
+       build that only asks what the compiler would be told comes here too, as an editor's does.
+
+       A build of several frameworks comes here for each of them, and one of a single framework
+       (`-f`) only here. Each asks for one target of one project, that with no framework of its
+       own, and MSBuild builds such a target once. That is for speed: two runs of the command
+       at once both succeed. -->
+  <Target Name="BorzoiGenerate" BeforeTargets="CoreCompile">
+    <MSBuild Projects="$(MSBuildProjectFullPath)"
+             Targets="_BorzoiRun"
+             RemoveProperties="TargetFramework;RuntimeIdentifier;SelfContained" />
+  </Target>
+
+  <!-- For `dotnet build -t:BorzoiCheck`: writes nothing, and fails if a generated file is
+       missing or out of date, or something else is among them. -->
+  <Target Name="BorzoiCheck">
+    <MSBuild Projects="$(MSBuildProjectFullPath)"
+             Targets="_BorzoiRun"
+             Properties="_BorzoiCheck=--check"
+             RemoveProperties="TargetFramework;RuntimeIdentifier;SelfContained" />
+  </Target>
+
+  <!-- The paths go by the environment, since a shell would read them again in the command. What
+       the command says is wrong it says as a compiler does, so that MSBuild takes it for an
+       error of the build. That alone fails no target, so its exit code does: it is 1 if it has
+       said what is wrong. -->
+  <Target Name="_BorzoiRun">
+    <Error Condition="'$(BorzoiGenerateCommand)' == ''"
+           Text="BorzoiGenerateCommand is not set: it is the path of borzoi-generate" />
+    <Exec Command="&quot;$BORZOI_COMMAND&quot; $(_BorzoiCheck) -- &quot;$BORZOI_MANIFEST&quot;"
+          EnvironmentVariables="BORZOI_COMMAND=$(BorzoiGenerateCommand);BORZOI_MANIFEST=$(MSBuildProjectFullPath).borzoi.toml"
+          StandardOutputImportance="high"
+          IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="_BorzoiExitCode" />
+    </Exec>
+    <Error Condition="'$(_BorzoiExitCode)' == '1'"
+           Text="The generated files of this project are not as its manifest has them: borzoi-generate has said why" />
+    <Error Condition="'$(_BorzoiExitCode)' != '0'"
+           Text="$(BorzoiGenerateCommand) could not be run (exit code $(_BorzoiExitCode))" />
+  </Target>
+
+</Project>

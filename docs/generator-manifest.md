@@ -120,3 +120,23 @@ What it writes is said on standard output, and errors on standard error. A path 
 has its unusual characters escaped as Rust escapes them, and `\` as `\\`, so no two are said
 alike; but where the manifest is no TOML, or has a value of another kind, its own line is
 shown as it is.
+
+## In a build
+
+A project that commits its generated files needs nothing more: they are `Compile` items as any
+other file is. One that does not commit them, or would have them brought up to date as it is
+built, may import `crates/generator/command/msbuild/Borzoi.Generate.targets`, with the property
+`BorzoiGenerateCommand` set to the path of `borzoi-generate`. Each generated file is a
+`Compile` item still, which the project lists.
+
+- **It runs the command before the compiler, and does nothing else.** The command is given the
+  project's manifest, and no property, item or symbol of the project; so a file is the same
+  whether the build made it or a person did.
+- **What the command says is wrong is an error of the build**, and the compiler is not run.
+- **It runs once in a build**, of however many frameworks, and in each build. Nothing is
+  compiled again if nothing changed.
+- **An editor's build runs it too**, that asks what the compiler would be told and does not run
+  it. So a clean checkout has its files once an editor has opened the project.
+- `dotnet build -t:BorzoiCheck` runs the command with `--check`.
+- Two builds started together both generate. The SDK's own targets may fail when two builds of
+  one framework of one project are, with this step and without.
