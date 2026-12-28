@@ -26,7 +26,7 @@ static COMMAND: LazyLock<PathBuf> = LazyLock::new(|| program("borzoi-generate"))
 static GENERATOR: LazyLock<Vec<u8>> = LazyLock::new(|| bytes_of("borzoi-remove-options"));
 
 const ONE: &str = "<TargetFramework>net10.0</TargetFramework>";
-const THREE: &str = "<TargetFrameworks>net8.0;net10.0;netstandard2.0</TargetFrameworks>";
+const THREE: &str = "<TargetFrameworks>net6.0;net10.0;netstandard2.0</TargetFrameworks>";
 
 const INPUT: &str = "namespace P\n\ntype RemoveOptionsAttribute () =\n    inherit System.Attribute ()\n\n\
                      [<RemoveOptions>]\ntype R =\n    { X : int option }\n    static member DefaultX () = 3\n";
@@ -197,7 +197,7 @@ fn several_frameworks_build() {
 /// This does not go by the build of them all.
 #[test]
 fn one_of_several_frameworks_builds() {
-    builds(THREE, &["-f", "net8.0"], 1);
+    builds(THREE, &["-f", "net6.0"], 1);
 }
 
 /// MSBuild may be told to refuse a project that builds another which it does not refer to.
@@ -238,7 +238,7 @@ fn two_builds_at_once_both_generate() {
     let library = Library::new(THREE);
     succeeds("restore", &library.project(), &[]);
     std::thread::scope(|scope| {
-        for framework in ["net8.0", "net10.0"] {
+        for framework in ["net6.0", "net10.0"] {
             let project = library.project();
             scope.spawn(move || succeeds("build", &project, &["--no-restore", "-f", framework]));
         }
@@ -311,7 +311,7 @@ fn the_check_is_a_target() {
         "{said}"
     );
     assert_eq!((library.runs(), library.generated()), (1, None));
-    succeeds("build", &library.project(), &["-f", "net8.0"]);
+    succeeds("build", &library.project(), &["-f", "net6.0"]);
     library.runs();
     let compiled = library.compiled();
     succeeds("build", &library.project(), &["-t:BorzoiCheck"]);
