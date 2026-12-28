@@ -26,15 +26,15 @@ const STEP: &str = include_str!("../../../../generator/command/msbuild/WoofWare.
 const STEP_FILE: &str = "R&D's step.targets";
 const COMMAND_FILE: &str = "R&D's command";
 
-static COMMAND: LazyLock<PathBuf> = LazyLock::new(|| program("borzoi-generate", "doggerel"));
-static GENERATOR: LazyLock<Vec<u8>> = LazyLock::new(|| bytes_of("borzoi-remove-options"));
+pub static COMMAND: LazyLock<PathBuf> = LazyLock::new(|| program("borzoi-generate", "doggerel"));
+pub static GENERATOR: LazyLock<Vec<u8>> = LazyLock::new(|| bytes_of("borzoi-remove-options"));
 
-const ONE: &str = "<TargetFramework>net10.0</TargetFramework>";
-const THREE: &str = "<TargetFrameworks>net6.0;net10.0;netstandard2.0</TargetFrameworks>";
+pub const ONE: &str = "<TargetFramework>net10.0</TargetFramework>";
+pub const THREE: &str = "<TargetFrameworks>net6.0;net10.0;netstandard2.0</TargetFrameworks>";
 
-const INPUT: &str = "namespace P\n\ntype RemoveOptionsAttribute () =\n    inherit System.Attribute ()\n\n\
+pub const INPUT: &str = "namespace P\n\ntype RemoveOptionsAttribute () =\n    inherit System.Attribute ()\n\n\
                      [<RemoveOptions>]\ntype R =\n    { X : int option }\n    static member DefaultX () = 3\n";
-const USE: &str = "namespace P\n\nmodule Use =\n    let f (r : R) : int = (R.shorten r).X\n";
+pub const USE: &str = "namespace P\n\nmodule Use =\n    let f (r : R) : int = (R.shorten r).X\n";
 
 /// It has no execute bit.
 const COMMAND_THAT_MAY_NOT_BE_RUN: &[u8] = b"#!/bin/sh\nexit 0\n";
@@ -139,7 +139,7 @@ impl Library {
     }
 }
 
-fn dotnet(verb: &str, project: &Path, arguments: &[&str]) -> Output {
+pub fn dotnet(verb: &str, project: &Path, arguments: &[&str]) -> Output {
     let mut command = Command::new("dotnet");
     command
         .args([verb, "-nologo", "-v:m", "-nodeReuse:false"])
@@ -151,11 +151,11 @@ fn dotnet(verb: &str, project: &Path, arguments: &[&str]) -> Output {
         .unwrap_or_else(|error| panic!("dotnet {verb}: {error}"))
 }
 
-fn text_of(output: &Output) -> String {
+pub fn text_of(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr)
 }
 
-fn succeeds(verb: &str, project: &Path, arguments: &[&str]) {
+pub fn succeeds(verb: &str, project: &Path, arguments: &[&str]) {
     let output = dotnet(verb, project, arguments);
     assert!(
         output.status.success(),

@@ -48,7 +48,8 @@ A Cargo workspace of these crates under `crates/`, and two tools:
   `fixture/` is the generator its tests run, `author/` (`borzoi-generator-author`) is the
   library a generator is written with, `remove-options/` (`borzoi-remove-options`) is one,
   and `command/` (`borzoi-generate`) is `doggerel`, the program that generates a project's
-  files (`docs/generator-manifest.md`).
+  files (`docs/generator-manifest.md`); `package/` is `WoofWare.Doggerel`, the NuGet package
+  that has it.
 - `crates/sema/` — `borzoi-sema`: name resolution and type inference over the
   `borzoi-cst` AST, held to FCS.
 - `crates/lsp/` — `borzoi` (the package id is just `borzoi`, *not*

@@ -1,0 +1,35 @@
+<!-- The package `WoofWare.Doggerel`: `doggerel` for each platform, and the MSBuild step that
+     runs it. It has no assembly.
+
+     $(DoggerelPrograms) is a directory that has each program as `<platform>/doggerel`. -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <PackageId>WoofWare.Doggerel</PackageId>
+    <Authors>Patrick Stevens</Authors>
+    <Description>Generates F# source files from others, before a build or by hand, with generators that are WebAssembly modules.</Description>
+    <PackageTags>fsharp;source-generation;codegen</PackageTags>
+    <PackageLicenseExpression>MIT OR Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryType>git</RepositoryType>
+    <RepositoryUrl>https://github.com/WoofWare/borzoi</RepositoryUrl>
+    <!-- What a project that has this refers to when it is built, and not what it depends on. -->
+    <DevelopmentDependency>true</DevelopmentDependency>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <!-- That there is no assembly for the framework above, and that a program has no extension. -->
+    <NoWarn>$(NoWarn);NU5128;NU5100</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../command/msbuild/WoofWare.Doggerel.targets" Pack="true" PackagePath="build/" />
+    <None Include="buildMultiTargeting/WoofWare.Doggerel.targets" Pack="true" PackagePath="buildMultiTargeting/" />
+    <None Include="$(DoggerelPrograms)/linux-x64/doggerel" Pack="true" PackagePath="tools/linux-x64/" />
+    <None Include="$(DoggerelPrograms)/linux-arm64/doggerel" Pack="true" PackagePath="tools/linux-arm64/" />
+    <None Include="$(DoggerelPrograms)/osx-arm64/doggerel" Pack="true" PackagePath="tools/osx-arm64/" />
+  </ItemGroup>
+
+</Project>
