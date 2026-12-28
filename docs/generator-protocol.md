@@ -43,6 +43,7 @@ as its parts in order, with nothing between or around them:
 | --- | --- |
 | `digest` | 8 bytes, the lowest first |
 | `uint` | an unsigned number of at most 64 bits: seven bits a byte, the lowest first, with the top bit set on every byte but the last (LEB128), in the fewest bytes that hold it |
+| `int` | a signed number of 64 bits: the `uint` of twice it, or, if it is less than 0, of one less than twice its distance from 0 |
 | `bytes` | how many there are, a `uint`, then those bytes |
 | `string` | a `bytes` that is UTF-8 |
 | `[T]` | the number of its elements, a `uint`, then each `T` |
@@ -56,7 +57,17 @@ The grammar gives a record as `Name = field:type …` and a union as `Name =` an
 line for each variant. What follows `--` is a comment.
 
 ```generator-protocol
-Input = schema:digest parameters:bytes answers:[Answered]
+Input = schema:digest parameters:[Entry] answers:[Answered]
+
+Entry = key:string value:Value
+
+Value =
+  | text text:string
+  | integer integer:int
+  | true
+  | false
+  | list items:[Value]
+  | table entries:[Entry]
 
 Answered = request:Request answer:bytes
 
@@ -82,11 +93,14 @@ Language =
   | 11.0
 ```
 
-No two of an `Input`'s `answers` are of one request.
+No two of an `Input`'s `answers` are of one request. The entries of a table, and those of
+`parameters`, are in the order of their keys, by the bytes of each, and no two have one key. A
+value is inside at most 64 lists and tables, `parameters` itself not counted.
 
 ## What the parts mean
 
-- `parameters` are the generator's own. The host passes them on and does not read them.
+- `parameters` are a table of the generator's own. The host passes it on and does not read it:
+  a generator that is given a key that it does not know is the one to refuse.
 - `done`'s `file` is the file generated, as a tree: a `File` of
   [`print-wire.md`](print-wire.md).
 - `refuse` is the generator's own refusal, and `why` is for a person to read.

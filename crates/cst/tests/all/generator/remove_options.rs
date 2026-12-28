@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
-use borzoi_generator::{Declared, Module, Refusal, SourceFile, run};
+use borzoi_generator::{Declared, Module, Refusal, SourceFile, Table, Value, run};
 use borzoi_print::version::V4_6;
 use borzoi_print_wire::File;
 use borzoi_remove_options::step;
@@ -52,7 +52,7 @@ fn generated_under(
         assert_eq!(output, Ok(step(input)));
         output
     };
-    run(both, Vec::new(), &declared)
+    run(both, Table::new(), &declared)
 }
 
 /// The file that `text` is, as the printer's oracle reads it.
@@ -753,7 +753,7 @@ fn a_file_with_nothing_to_generate_is_refused() {
 
     let given = run(
         |input| Ok(step(input)),
-        b"a.fs".to_vec(),
+        Table::from([("a".to_owned(), Value::Boolean(true))]),
         &Declared::default(),
     );
     let refusal = given.expect_err("no file").to_string();

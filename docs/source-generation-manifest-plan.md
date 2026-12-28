@@ -100,7 +100,7 @@ This much is built, and `docs/generator-manifest.md` is the format.
 | `file` | An output, by its name in `directory` |
 | `generator` | The module, by path |
 | `inputs` | Every file the generator may ask for, each by the name the generator has for it |
-| `parameters` | Optional text, handed to the generator as it is |
+| `parameters` | Optional table, handed to the generator as it is |
 
 Paths are relative to the manifest and use `/`. An unknown key is refused, and so is an
 output named twice.

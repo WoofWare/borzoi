@@ -11,7 +11,11 @@ use std::path::{Component, Path};
 use borzoi_generate::{
     BadPath, Input, Malformed, Manifest, OutputName, PackageName, Source, SourcePath,
 };
+use borzoi_generator::{Table, Value};
 use proptest::prelude::*;
+
+use super::any_value;
+use super::generate::toml_of;
 
 const DOCUMENT: &str = include_str!("../../../../../docs/generator-manifest.md");
 
@@ -21,7 +25,7 @@ struct Entry {
     file: String,
     generator: Source,
     inputs: BTreeMap<String, String>,
-    parameters: Option<String>,
+    parameters: Option<Table>,
 }
 
 /// `text` as a TOML string. JSON's escapes are TOML's.
@@ -45,7 +49,8 @@ fn written(directory: &str, symbols: &BTreeMap<String, bool>, entries: &[Entry])
         };
         out += &format!("[[output]]\nfile = {file}\ngenerator = {generator}\n");
         if let Some(parameters) = &entry.parameters {
-            out += &format!("parameters = {}\n", quoted(parameters));
+            let parameters = toml_of(&Value::Table(parameters.clone()));
+            out += &format!("parameters = {parameters}\n");
         }
         out += "[output.inputs]\n";
         for (name, input) in &entry.inputs {
@@ -70,7 +75,7 @@ fn the_documents_example_is_read() {
     assert_eq!(output.file.as_str(), "Record.fs");
     let generator = SourcePath::new("generators/remove-options.wasm").unwrap();
     assert_eq!(output.generator, Source::Path(generator));
-    assert_eq!(output.parameters, "");
+    assert_eq!(output.parameters, Table::new());
     let source = Input::Source(SourcePath::new("RecordFile.fs").unwrap());
     assert_eq!(
         output.inputs,
@@ -121,7 +126,8 @@ fn entries(directory: &'static str, cyclic: bool) -> impl Strategy<Value = Vec<E
                 "$__toml_private_datetime",
             ]);
             let inputs = prop::collection::btree_map(names.prop_map(str::to_owned), inputs, 0..4);
-            let parameters = prop::option::of(prop::sample::select(vec!["", "a = 1\n", "\"\\é"]));
+            let parameters = prop::collection::btree_map("[a-z.é]{0,2}", any_value(), 0..3);
+            let parameters = prop::option::of(parameters);
             let file = files[i].to_owned();
             let path = |path| Source::Path(SourcePath::new(path).unwrap());
             let package = |name| Source::Package(PackageName::new(name).unwrap());
@@ -134,7 +140,7 @@ fn entries(directory: &'static str, cyclic: bool) -> impl Strategy<Value = Vec<E
                 file: file.clone(),
                 generator,
                 inputs,
-                parameters: parameters.map(str::to_owned),
+                parameters,
             })
         };
         (0..files.len()).map(entry).collect::<Vec<_>>()
@@ -174,7 +180,8 @@ proptest! {
             let is_it = |entry: &&Entry| entry.file == output.file.as_str();
             let entry = entries.iter().find(is_it).expect("one that was written");
             prop_assert_eq!(&output.generator, &entry.generator);
-            prop_assert_eq!(&output.parameters, entry.parameters.as_deref().unwrap_or(""));
+            let parameters = entry.parameters.clone().unwrap_or_default();
+            prop_assert_eq!(&output.parameters, &parameters);
             let made_from = output.inputs.iter().map(|(name, input)| {
                 let input = match input {
                     Input::Source(path) => {
@@ -364,7 +371,7 @@ fn a_value_of_another_kind_is_refused() {
         ("generator", "text", without("generator")),
         ("inputs", "table", output.clone()),
         ("inputs.a", "text", output.clone()),
-        ("parameters", "text", output.clone()),
+        ("parameters", "table", output.clone()),
     ] {
         for (kind, value) in kinds {
             // An array is of outputs, and a symbol's value is no text.
@@ -377,6 +384,41 @@ fn a_value_of_another_kind_is_refused() {
             assert_eq!(read.is_ok(), is_wanted, "{key} = {value}: {read:?}");
         }
     }
+}
+
+/// What TOML has and a generator is not given is refused, by where it is; and so is a table that
+/// is too deep.
+#[test]
+fn a_parameter_of_another_kind_is_refused() {
+    let read = |parameters: &str| {
+        let text = format!(
+            "version = 1\ndirectory = \"G\"\n[[output]]\nfile = \"A.fs\"\ngenerator = \"g\"\n\
+             [output.parameters]\n{parameters}\n"
+        );
+        Manifest::read(&text).map(|manifest| manifest.outputs()[0].parameters.clone())
+    };
+    for (written, at) in [
+        ("a = 1.0", "\"a\" is a number with a point"),
+        ("a = inf", "\"a\" is a number with a point"),
+        ("a.b = [1, 2026-12-28]", "\"a\".\"b\"[1] is a date"),
+        ("a = 00:00:00", "\"a\" is a date or a time"),
+        (
+            "a = 9223372036854775808",
+            "\"a\" is a number of more than 64 bits",
+        ),
+    ] {
+        let error = read(written).unwrap_err();
+        assert!(matches!(error, Malformed::Parameter(..)), "{error:?}");
+        assert!(error.to_string().contains(at), "{error}");
+    }
+    let numbers = "a = -9223372036854775808\nb = 0x1F\nc = 1_000";
+    let expected = [("a", i64::MIN), ("b", 31), ("c", 1000)];
+    let expected = expected.map(|(key, n)| (key.to_owned(), Value::Integer(n)));
+    assert_eq!(read(numbers), Ok(expected.into()));
+    let deep = |n| format!("a = {}true{}", "[".repeat(n), "]".repeat(n));
+    assert!(read(&deep(64)).is_ok());
+    assert!(read(&deep(65)).is_err());
+    assert!(read(&deep(100_000)).is_err());
 }
 
 /// A path of 1024 bytes is taken, and a name of 255, and no longer one.

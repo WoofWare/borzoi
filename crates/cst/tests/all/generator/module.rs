@@ -11,7 +11,8 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use borzoi_generator::{
-    MAX_FUEL, MAX_MEMORY, Module, NotAGenerator, Output, Refusal, Stopped, TABLE_ELEMENT_BYTES, run,
+    MAX_FUEL, MAX_MEMORY, Module, NotAGenerator, Output, Refusal, Stopped, TABLE_ELEMENT_BYTES,
+    Table, Value, run,
 };
 use borzoi_generator_fixture::{Plan, step};
 use borzoi_oracle_harness::BoundedCommand;
@@ -89,7 +90,7 @@ fn a_module_gives_a_deep_file() {
         again: false,
         // The declaration is a level, and so is the constant inside the others.
         nested: borzoi_print_wire::MAX_DEPTH - 2,
-        rest: Vec::new(),
+        rest: Value::Boolean(false),
     };
     let run_it = move || {
         let declared = declared(0);
@@ -388,7 +389,7 @@ fn a_module_that_traps_is_stopped_with_the_trap() {
 
     // The loop's refusal is of the generator, and says the trap.
     let module = stepping(MEMORY, "unreachable");
-    let refusal = run(|input| module.step(input), Vec::new(), &declared(0)).unwrap_err();
+    let refusal = run(|input| module.step(input), Table::new(), &declared(0)).unwrap_err();
     assert!(matches!(refusal, Refusal::Stopped(Stopped::Trap(_))));
     assert!(refusal.to_string().contains("unreachable"), "{refusal}");
 }
@@ -499,7 +500,7 @@ fn a_nan_is_the_same_on_every_machine() {
 #[test]
 fn what_a_module_gives_is_read_as_any_generators_is() {
     let module = stepping(MEMORY, "i64.const 1");
-    let refusal = run(|input| module.step(input), Vec::new(), &declared(0)).unwrap_err();
+    let refusal = run(|input| module.step(input), Table::new(), &declared(0)).unwrap_err();
     assert!(matches!(refusal, Refusal::Malformed(_)), "{refusal}");
 
     let output = Output::Refuse("no record".to_owned()).write();
@@ -509,6 +510,6 @@ fn what_a_module_gives_is_read_as_any_generators_is() {
         &fields,
         &format!("i64.const {}", (64_u64 << 32) | output.len() as u64),
     );
-    let refusal = run(|input| module.step(input), Vec::new(), &declared(0)).unwrap_err();
+    let refusal = run(|input| module.step(input), Table::new(), &declared(0)).unwrap_err();
     assert_eq!(refusal, Refusal::Generator("no record".to_owned()));
 }

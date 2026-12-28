@@ -12,7 +12,7 @@ use borzoi_cst::parser::{FileKind, ParseDiagnostic, ParseOptions, parse_with_opt
 use borzoi_print_wire::File;
 use borzoi_syntax_wire::WriteError;
 
-use crate::{Input, Language, Output, ReadError, Request, Stopped};
+use crate::{Input, Language, Output, ReadError, Request, Stopped, Table};
 
 /// The most times [`run`] calls a generator. A call is needed for each time that
 /// what a generator asks for depends on an answer, or, of one that asks for one
@@ -167,7 +167,7 @@ impl std::error::Error for Refusal {}
 /// answered in their order.
 pub fn run(
     mut step: impl FnMut(&[u8]) -> Result<Vec<u8>, Stopped>,
-    parameters: Vec<u8>,
+    parameters: Table,
     declared: &Declared,
 ) -> Result<File, Refusal> {
     let mut input = Input {

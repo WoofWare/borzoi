@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::fmt;
 
-use crate::{Input, Language, Output, Request, SCHEMA};
+use crate::{Input, Language, MAX_VALUE_DEPTH, Output, Request, SCHEMA, Table, Value};
 
 /// Why bytes are no message, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,11 +30,16 @@ pub enum Malformed {
     NotUtf8,
     /// A `need` of no requests.
     NoRequests,
+    /// This key of a table is not after the one before it.
+    Key(String),
+    /// A value is inside more than [`MAX_VALUE_DEPTH`] lists and tables.
+    TooDeep,
     /// Two answers are of this request.
     AnsweredTwice(Request),
     /// Nothing that this crate knows of has the name.
     Unknown {
-        /// What it would be, by the grammar's name: `Request`, `Result` or `Language`.
+        /// What it would be, by the grammar's name: `Request`, `Result`, `Value` or
+        /// `Language`.
         ty: &'static str,
         /// The name.
         name: String,
@@ -53,6 +58,7 @@ impl fmt::Display for ReadError {
                 let what = match *ty {
                     "Request" => "kind of request",
                     "Result" => "kind of result",
+                    "Value" => "kind of value",
                     _ => "version of F#",
                 };
                 write!(f, "no {what} is known by the name {name:?}")
@@ -65,7 +71,7 @@ impl fmt::Display for ReadError {
 
 impl std::error::Error for ReadError {}
 
-fn uint(mut n: usize, out: &mut Vec<u8>) {
+fn uint(mut n: u64, out: &mut Vec<u8>) {
     while n >= 0x80 {
         out.push((n & 0x7f) as u8 | 0x80);
         n >>= 7;
@@ -73,13 +79,73 @@ fn uint(mut n: usize, out: &mut Vec<u8>) {
     out.push(n as u8);
 }
 
+fn length(n: usize, out: &mut Vec<u8>) {
+    uint(n as u64, out);
+}
+
+/// Twice `n`, or one less than twice its distance from 0 if it is less than that.
+fn int(n: i64, out: &mut Vec<u8>) {
+    uint(((n << 1) ^ (n >> 63)) as u64, out);
+}
+
 fn bytes(bytes: &[u8], out: &mut Vec<u8>) {
-    uint(bytes.len(), out);
+    length(bytes.len(), out);
     out.extend(bytes);
 }
 
 fn string(text: &str, out: &mut Vec<u8>) {
     bytes(text.as_bytes(), out);
+}
+
+fn table(table: &Table, out: &mut Vec<u8>) {
+    length(table.len(), out);
+    for (key, value) in table {
+        string(key, out);
+        value.write(out);
+    }
+}
+
+impl Value {
+    fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Value::Text(text) => {
+                string("text", out);
+                string(text, out);
+            }
+            Value::Integer(n) => {
+                string("integer", out);
+                int(*n, out);
+            }
+            Value::Boolean(value) => string(if *value { "true" } else { "false" }, out),
+            Value::List(items) => {
+                string("list", out);
+                length(items.len(), out);
+                items.iter().for_each(|item| item.write(out));
+            }
+            Value::Table(entries) => {
+                string("table", out);
+                table(entries, out);
+            }
+        }
+    }
+
+    /// Whether this is inside no more lists and tables than a message has room for, where it
+    /// is inside `depth`.
+    fn fits(&self, depth: usize) -> bool {
+        let inside = |value: &Value| value.fits(depth + 1);
+        depth <= MAX_VALUE_DEPTH
+            && match self {
+                Value::Text(_) | Value::Integer(_) | Value::Boolean(_) => true,
+                Value::List(items) => items.iter().all(inside),
+                Value::Table(table) => table.values().all(inside),
+            }
+    }
+}
+
+/// Whether no value of `table`, a generator's parameters, is inside more than
+/// [`MAX_VALUE_DEPTH`] lists and tables.
+pub fn fits(table: &Table) -> bool {
+    table.values().all(|value| value.fits(0))
 }
 
 impl Request {
@@ -96,10 +162,15 @@ impl Request {
 
 impl Input {
     /// The input as the bytes a generator is given.
+    ///
+    /// # Panics
+    ///
+    /// If its parameters do not [fit](fits).
     pub fn write(&self) -> Vec<u8> {
         let mut out = SCHEMA.to_le_bytes().to_vec();
-        bytes(&self.parameters, &mut out);
-        uint(self.answers.len(), &mut out);
+        assert!(fits(&self.parameters), "parameters are too deep");
+        table(&self.parameters, &mut out);
+        length(self.answers.len(), &mut out);
         for (request, answer) in &self.answers {
             request.write(&mut out);
             bytes(answer, &mut out);
@@ -114,7 +185,7 @@ impl Input {
     /// If they are none.
     pub fn read(bytes: &[u8]) -> Result<Input, ReadError> {
         read(bytes, |reader| {
-            let parameters = reader.bytes()?.to_vec();
+            let parameters = reader.table(0)?;
             let mut answers = BTreeMap::new();
             for _ in 0..reader.length()? {
                 let request = reader.request()?;
@@ -140,7 +211,7 @@ impl Output {
         match self {
             Output::Need(first, rest) => {
                 string("need", &mut out);
-                uint(1 + rest.len(), &mut out);
+                length(1 + rest.len(), &mut out);
                 first.write(&mut out);
                 rest.iter().for_each(|request| request.write(&mut out));
             }
@@ -267,6 +338,46 @@ impl<'a> Reader<'a> {
 
     fn string(&mut self) -> Read<&'a str> {
         std::str::from_utf8(self.bytes()?).map_err(|_| Malformed::NotUtf8)
+    }
+
+    fn int(&mut self) -> Read<i64> {
+        let n = self.uint()?;
+        Ok((n >> 1) as i64 ^ -((n & 1) as i64))
+    }
+
+    /// The entries of a table, whose values are inside `depth` lists and tables.
+    fn table(&mut self, depth: usize) -> Read<Table> {
+        let mut table = Table::new();
+        for _ in 0..self.length()? {
+            let key = self.string()?;
+            if table
+                .last_key_value()
+                .is_some_and(|(last, _)| **last >= *key)
+            {
+                return Err(Malformed::Key(key.to_owned()));
+            }
+            table.insert(key.to_owned(), self.value(depth)?);
+        }
+        Ok(table)
+    }
+
+    fn value(&mut self, depth: usize) -> Read<Value> {
+        if depth > MAX_VALUE_DEPTH {
+            return Err(Malformed::TooDeep);
+        }
+        Ok(match self.string()? {
+            "text" => Value::Text(self.string()?.to_owned()),
+            "integer" => Value::Integer(self.int()?),
+            "true" => Value::Boolean(true),
+            "false" => Value::Boolean(false),
+            "list" => {
+                let items = self.length()?;
+                let items = (0..items).map(|_| self.value(depth + 1));
+                Value::List(items.collect::<Read<_>>()?)
+            }
+            "table" => Value::Table(self.table(depth + 1)?),
+            name => return Err(unknown("Value", name)),
+        })
     }
 
     fn request(&mut self) -> Read<Request> {

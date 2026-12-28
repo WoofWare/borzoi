@@ -40,12 +40,12 @@ pub use host::{
 };
 #[cfg(feature = "host")]
 pub use module::{MAX_FUEL, MAX_MEMORY, Module, NotAGenerator, Stopped, TABLE_ELEMENT_BYTES};
-pub use wire::{Malformed, ReadError};
+pub use wire::{Malformed, ReadError, fits};
 
 /// The schema this crate reads and writes: a digest of the format in
 /// `docs/generator-protocol.md`, which the tests compute, so that a changed format is
 /// another schema.
-pub const SCHEMA: u64 = 0xf827_fd7f_5852_bf94;
+pub const SCHEMA: u64 = 0x9a94_2649_4fa2_154c;
 
 /// A version of F# whose syntax tree a generator may ask for: each that has a
 /// published facade (`docs/ast-versioning-plan.md`).
@@ -106,11 +106,32 @@ pub enum Request {
     },
 }
 
+/// How many lists and tables a [`Value`] may be inside.
+pub const MAX_VALUE_DEPTH: usize = 64;
+
+/// A value that a project gives a generator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Value {
+    /// Text.
+    Text(String),
+    /// A whole number.
+    Integer(i64),
+    /// `true` or `false`.
+    Boolean(bool),
+    /// Values in an order.
+    List(Vec<Value>),
+    /// Values by their keys.
+    Table(Table),
+}
+
+/// Values by their keys.
+pub type Table = BTreeMap<String, Value>;
+
 /// What a generator is given.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Input {
     /// The generator's own, which nothing between it and the project reads.
-    pub parameters: Vec<u8>,
+    pub parameters: Table,
     /// Every answer so far, by its request.
     pub answers: BTreeMap<Request, Vec<u8>>,
 }

@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_generate::{Contents, Manifest, Source, Why, generate};
-use borzoi_generator::{Language, Refusal, Request};
+use borzoi_generator::{Language, Refusal, Request, Value};
 use borzoi_generator_fixture::{Plan, file_of};
 use borzoi_print::print_impl_file;
 use proptest::prelude::*;
@@ -58,7 +58,7 @@ impl Project {
             rounds: vec![self.rounds],
             again: false,
             nested: i,
-            rest: Vec::new(),
+            rest: Value::Boolean(false),
         }
     }
 
@@ -70,11 +70,10 @@ impl Project {
         );
         let count = self.made_from.len();
         for i in (0..count).map(|i| (i + from) % count) {
-            let parameters = String::from_utf8(self.plan(i).parameters()).unwrap();
+            let parameters = toml_of(&Value::Table(self.plan(i).parameters()));
             out += &format!(
                 "[[output]]\nfile = {:?}\ngenerator = \"g.wasm\"\nparameters = {}\n[output.inputs]\n",
-                FILES[i],
-                serde_json::to_string(&parameters).unwrap()
+                FILES[i], parameters
             );
             for path in &self.made_from[i] {
                 out += &format!("{:?} = {path:?}\n", name_of(path));
@@ -206,6 +205,26 @@ fn failures(outputs: &str, more: &[(&'static str, &[u8])]) -> Vec<(String, Why)>
         .collect()
 }
 
+/// `value` as TOML writes it on one line. JSON's text is TOML's.
+pub fn toml_of(value: &Value) -> String {
+    let text = |text: &String| serde_json::to_string(text).unwrap();
+    match value {
+        Value::Text(value) => text(value),
+        Value::Integer(value) => value.to_string(),
+        Value::Boolean(value) => value.to_string(),
+        Value::List(items) => {
+            let items: Vec<String> = items.iter().map(toml_of).collect();
+            format!("[{}]", items.join(", "))
+        }
+        Value::Table(table) => {
+            let entry =
+                |(key, value): (&String, &Value)| format!("{} = {}", text(key), toml_of(value));
+            let entries: Vec<String> = table.iter().map(entry).collect();
+            format!("{{ {} }}", entries.join(", "))
+        }
+    }
+}
+
 /// An output whose generator asks for each of `inputs`, by the names before their paths.
 pub fn output(file: &str, inputs: &[(&str, &str)]) -> String {
     let asks = inputs.iter().map(|(name, _)| Request::SyntaxTree {
@@ -217,15 +236,15 @@ pub fn output(file: &str, inputs: &[(&str, &str)]) -> String {
         rounds: vec![1],
         again: false,
         nested: 0,
-        rest: Vec::new(),
+        rest: Value::Boolean(false),
     };
-    let parameters = String::from_utf8(plan.parameters()).unwrap();
+    let parameters = toml_of(&Value::Table(plan.parameters()));
     let inputs = inputs
         .iter()
         .map(|(name, path)| format!("{name} = {path:?}\n"));
     format!(
         "[[output]]\nfile = {file:?}\ngenerator = \"g.wasm\"\nparameters = {}\n[output.inputs]\n{}",
-        serde_json::to_string(&parameters).unwrap(),
+        parameters,
         inputs.collect::<String>()
     )
 }
@@ -350,10 +369,9 @@ fn a_deep_output_needs_no_stack_of_the_callers() {
         again: false,
         // The declaration is a level, and so is the constant inside the others.
         nested: borzoi_print_wire::MAX_DEPTH - 2,
-        rest: Vec::new(),
+        rest: Value::Boolean(false),
     };
-    let parameters = String::from_utf8(plan.parameters()).unwrap();
-    let parameters = serde_json::to_string(&parameters).unwrap();
+    let parameters = toml_of(&Value::Table(plan.parameters()));
     let text = format!(
         "version = 1\ndirectory = \"Gen\"\n\
          [[output]]\nfile = \"A.fs\"\ngenerator = \"g.wasm\"\nparameters = {parameters}\n"

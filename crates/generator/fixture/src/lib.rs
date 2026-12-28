@@ -7,7 +7,7 @@
 //! The tests call [`step`] natively, and run it as the WebAssembly module that this
 //! crate is also built as, which is how the two are held to each other.
 
-use borzoi_generator::{Input, Language, Output, Request};
+use borzoi_generator::{Input, Language, Output, Request, Table, Value};
 use borzoi_print::tree::{Const, Expr, ImplFile, ModuleDecl, ModuleDecls};
 use borzoi_print::version::V9_0;
 
@@ -23,22 +23,22 @@ pub struct Plan {
     pub again: bool,
     /// How many expressions its file nests around each it is made of.
     pub nested: usize,
-    /// Any bytes, which its file is made from as well.
-    pub rest: Vec<u8>,
+    /// Any value, which its file is made from as well.
+    pub rest: Value,
 }
 
 impl Plan {
-    /// The parameters that tell [`step`] to be this generator: lines of text to an
-    /// empty one, and then `rest`. The first two say how it cuts its requests into
-    /// rounds, and the others are its [`Plan::subject`].
+    /// The parameters that tell [`step`] to be this generator: `plan`, lines of text of which
+    /// the first two say how it cuts its requests into rounds, and `rest`.
     ///
     /// # Panics
     ///
     /// If an input's name has a line break.
-    pub fn parameters(&self) -> Vec<u8> {
+    pub fn parameters(&self) -> Table {
         let numbers: Vec<_> = self.rounds.iter().map(usize::to_string).collect();
-        let rounds = format!("{}\n{}\n", numbers.join(" "), self.again);
-        [rounds.into_bytes(), self.subject()].concat()
+        let plan = format!("{}\n{}\n{}", numbers.join(" "), self.again, self.lines());
+        let entries = [("plan", Value::Text(plan)), ("rest", self.rest.clone())];
+        entries.map(|(key, value)| (key.to_owned(), value)).into()
     }
 
     /// What its file is made from beside the answers: all of it but `rounds` and `again`.
@@ -47,18 +47,24 @@ impl Plan {
     ///
     /// If an input's name has a line break.
     pub fn subject(&self) -> Vec<u8> {
-        let mut text = format!("{}\n", self.nested);
-        for Request::SyntaxTree { input, language } in &self.asks {
-            assert!(!input.contains('\n'), "{input:?} has a line break");
-            text.push_str(&format!("{} {input}\n", language.name()));
-        }
-        text.push('\n');
-        [text.as_bytes(), &self.rest].concat()
+        format!("{}\n{:?}", self.lines(), self.rest).into_bytes()
     }
 
-    fn of(parameters: &[u8]) -> Option<Plan> {
-        let end = parameters.windows(2).position(|two| two == b"\n\n")?;
-        let mut lines = std::str::from_utf8(&parameters[..end]).ok()?.split('\n');
+    /// The lines of `plan` that say what it asks for and how deep its file is.
+    fn lines(&self) -> String {
+        let mut text = self.nested.to_string();
+        for Request::SyntaxTree { input, language } in &self.asks {
+            assert!(!input.contains('\n'), "{input:?} has a line break");
+            text.push_str(&format!("\n{} {input}", language.name()));
+        }
+        text
+    }
+
+    fn of(parameters: &Table) -> Option<Plan> {
+        let Value::Text(plan) = parameters.get("plan")? else {
+            return None;
+        };
+        let mut lines = plan.split('\n');
         let rounds = lines.next()?.split(' ').map(|n| n.parse().ok());
         let rounds = rounds.collect::<Option<Vec<usize>>>()?;
         let again = lines.next()?.parse().ok()?;
@@ -74,7 +80,7 @@ impl Plan {
             rounds,
             again,
             nested,
-            rest: parameters[end + 2..].to_vec(),
+            rest: parameters.get("rest")?.clone(),
         })
     }
 }

@@ -20,6 +20,7 @@
 //! ```
 
 use borzoi_generator::{Input, Language, Output, Request};
+pub use borzoi_generator::{Table, Value};
 use borzoi_print::tree::ImplFile;
 use borzoi_print::version::Version;
 use borzoi_syntax_wire::v11;
@@ -47,8 +48,9 @@ pub struct Given {
 }
 
 impl Given {
-    /// The generator's parameters, as the project gives them.
-    pub fn parameters(&self) -> &[u8] {
+    /// The generator's parameters, as the project gives them. One that a generator does not
+    /// know is its own to refuse.
+    pub fn parameters(&self) -> &Table {
         &self.input.parameters
     }
 

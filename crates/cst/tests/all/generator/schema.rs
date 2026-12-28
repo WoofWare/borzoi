@@ -49,6 +49,7 @@ pub enum Ty {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
     Digest(u64),
+    Int(i64),
     Bytes(Vec<u8>),
     Text(String),
     List(Vec<Value>),
@@ -76,6 +77,13 @@ impl Value {
         match self {
             Value::Text(text) => text,
             other => panic!("{other:?} is no string"),
+        }
+    }
+
+    pub fn int(&self) -> i64 {
+        match self {
+            Value::Int(n) => *n,
+            other => panic!("{other:?} is no int"),
         }
     }
 
@@ -108,6 +116,11 @@ impl Value {
         };
         match self {
             Value::Digest(digest) => out.extend(digest.to_le_bytes()),
+            Value::Int(n) => {
+                let distance = 2 * u128::from(n.unsigned_abs());
+                let spelled = if *n < 0 { distance - 1 } else { distance };
+                encode_uint(usize::try_from(spelled).expect("64 bits"), out);
+            }
             Value::Bytes(bytes) => {
                 encode_uint(bytes.len(), out);
                 out.extend(bytes);
@@ -145,7 +158,7 @@ fn encode_uint(mut n: usize, out: &mut Vec<u8>) {
 }
 
 fn is_primitive(name: &str) -> bool {
-    matches!(name, "digest" | "bytes" | "string")
+    matches!(name, "digest" | "int" | "bytes" | "string")
 }
 
 fn parse_ty(text: &str) -> Ty {
@@ -212,7 +225,7 @@ impl Schema {
             .expect("the document has a table of values");
         let table = table.lines().take_while(|line| line.starts_with('|'));
         let table: Vec<Vec<&str>> = table.map(|row| row.split_whitespace().collect()).collect();
-        assert_eq!(table.len(), 8, "the rows of the table of values");
+        assert_eq!(table.len(), 9, "the rows of the table of values");
         let words = table.iter().chain(&lines).flatten();
         let digest = words
             .flat_map(|word| word.bytes().chain(*b" "))
@@ -266,7 +279,8 @@ pub fn decode(message: &str, bytes: &[u8]) -> Option<Value> {
     let mut decoder = Decoder { bytes };
     let value = decoder.ty(&Ty::Name(message.to_owned()))?;
     let whole = decoder.bytes.is_empty() && value["schema"] == Value::Digest(SCHEMA.digest);
-    (whole && !answers_twice(message, &value)).then_some(value)
+    let is_one = whole && !answers_twice(message, &value) && has_right_tables(&value, 0);
+    is_one.then_some(value)
 }
 
 /// What the document says of an `Input` beneath its grammar.
@@ -278,6 +292,30 @@ fn answers_twice(message: &str, value: &Value) -> bool {
             .map(|a| &a["request"])
             .collect();
         (1..requests.len()).any(|i| requests[..i].contains(&requests[i]))
+    }
+}
+
+/// What the document says of values beneath its grammar: `value` is in `depth` lists and
+/// tables.
+fn has_right_tables(value: &Value, depth: usize) -> bool {
+    match value {
+        Value::Digest(_) | Value::Int(_) | Value::Bytes(_) | Value::Text(_) => true,
+        Value::List(items) => {
+            let key = |item: &Value| match item {
+                Value::Record(fields) if fields[0].0 == "key" => {
+                    Some(fields[0].1.text().as_bytes().to_vec())
+                }
+                _ => None,
+            };
+            let keys: Vec<Vec<u8>> = items.iter().filter_map(key).collect();
+            keys.windows(2).all(|two| two[0] < two[1])
+                && items.iter().all(|item| has_right_tables(item, depth))
+        }
+        Value::Record(fields) => fields.iter().all(|(_, v)| has_right_tables(v, depth)),
+        Value::Variant(name, fields) => {
+            let inside = depth + usize::from(matches!(name.as_str(), "list" | "table"));
+            depth <= 64 && fields.iter().all(|(_, v)| has_right_tables(v, inside))
+        }
     }
 }
 
@@ -334,6 +372,11 @@ impl Decoder<'_> {
                 self.take(n).map(Value::Bytes)
             }
             "string" => self.text().map(Value::Text),
+            "int" => {
+                let n = self.uint()? as i128;
+                let n = if n % 2 == 0 { n / 2 } else { -(n + 1) / 2 };
+                Some(Value::Int(i64::try_from(n).expect("64 bits")))
+            }
             _ => match &SCHEMA.defs[name] {
                 Def::Record(fields) => self.fields(fields).map(Value::Record),
                 Def::Union(variants) => {
@@ -347,14 +390,15 @@ impl Decoder<'_> {
 }
 
 /// Values of the type `name`, any of the grammar's. An `Input` may have two answers
-/// of one request, which the document refuses.
+/// of one request, and a table entries in any order, which the document refuses.
 pub fn any(name: &str) -> BoxedStrategy<Value> {
-    any_of(&Ty::Name(name.to_owned()))
+    any_of(&Ty::Name(name.to_owned()), 2)
 }
 
-fn any_of(ty: &Ty) -> BoxedStrategy<Value> {
-    fn fields(fields: &[Field]) -> BoxedStrategy<Vec<(String, Value)>> {
-        let named = |f: &Field| (Just(f.name.clone()), any_of(&f.ty));
+/// Values of the type `ty`, with values inside values to `depth`.
+fn any_of(ty: &Ty, depth: usize) -> BoxedStrategy<Value> {
+    fn fields(fields: &[Field], depth: usize) -> BoxedStrategy<Vec<(String, Value)>> {
+        let named = |f: &Field| (Just(f.name.clone()), any_of(&f.ty, depth));
         fields.iter().map(named).collect::<Vec<_>>().boxed()
     }
     // A length of more than one byte, and texts that are not what they look like.
@@ -373,7 +417,18 @@ fn any_of(ty: &Ty) -> BoxedStrategy<Value> {
     const BYTES: &[&[u8]] = &[&[], &[0], &[0xff, 0x80], b"done", LONG.as_bytes()];
     let name = match ty {
         Ty::List(inner, least) => {
-            let items = prop::collection::vec(any_of(inner), *least..least + 4);
+            let items = prop::collection::vec(any_of(inner, depth), *least..least + 4);
+            if inner.name() == "Entry" {
+                // As they are to be, as often as not.
+                let in_order = |(mut entries, is_right): (Vec<Value>, bool)| {
+                    if is_right {
+                        entries.sort_by_key(|entry| entry["key"].text().to_owned());
+                        entries.dedup_by_key(|entry| entry["key"].text().to_owned());
+                    }
+                    Value::List(entries)
+                };
+                return (items, prop::bool::ANY).prop_map(in_order).boxed();
+            }
             return items.prop_map(Value::List).boxed();
         }
         Ty::Name(name) => name.as_str(),
@@ -383,18 +438,33 @@ fn any_of(ty: &Ty) -> BoxedStrategy<Value> {
         "bytes" => prop::sample::select(BYTES)
             .prop_map(|bytes| Value::Bytes(bytes.to_vec()))
             .boxed(),
+        "int" => prop::sample::select(vec![0, 1, -1, 63, 64, -64, -65, i64::MAX, i64::MIN])
+            .prop_map(Value::Int)
+            .boxed(),
         "string" => prop::sample::select(TEXTS)
             .prop_map(|text| Value::Text(text.to_owned()))
             .boxed(),
         _ => match &SCHEMA.defs[name] {
-            Def::Record(of) => fields(of).prop_map(Value::Record).boxed(),
+            Def::Record(of) => fields(of, depth).prop_map(Value::Record).boxed(),
             Def::Union(variants) => {
+                // A value inside a value is one less deep, and one that is as deep as is drawn
+                // holds none.
+                let is_value = name == "Value";
+                let depth = if is_value {
+                    depth.wrapping_sub(1)
+                } else {
+                    depth
+                };
+                let variants = variants.iter();
+                let variants = variants.filter(|(name, _)| {
+                    !is_value || depth != usize::MAX || !matches!(name.as_str(), "list" | "table")
+                });
                 let variant = |(name, of): &(String, Vec<Field>)| {
                     let name = name.clone();
                     let variant = move |fields| Value::Variant(name.clone(), fields);
-                    fields(of).prop_map(variant).boxed()
+                    fields(of, depth).prop_map(variant).boxed()
                 };
-                Union::new(variants.iter().map(variant)).boxed()
+                Union::new(variants.map(variant)).boxed()
             }
         },
     }

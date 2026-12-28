@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
+use borzoi_generator::{Table, Value, fits};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
@@ -33,7 +35,7 @@ pub struct Output {
     /// Each file that the generator may ask for, by the name it has for it.
     pub inputs: BTreeMap<String, Input>,
     /// What the generator is told, which is its own to read.
-    pub parameters: String,
+    pub parameters: Table,
 }
 
 /// A file that a generator may ask for.
@@ -65,6 +67,9 @@ pub enum Malformed {
         /// What is wrong with it.
         why: BadPath,
     },
+    /// This parameter, by the keys and places that lead to it, is of a kind that a generator
+    /// is not given: this.
+    Parameter(String, &'static str),
     /// It gives a value to `COMPILED`, which is defined in every file that is compiled.
     GivesCompiled,
     /// Two outputs are this one.
@@ -105,6 +110,12 @@ impl fmt::Display for Malformed {
                 write!(
                     f,
                     "`{key}` is {text:?}, which is no path of its kind: {why}"
+                )
+            }
+            Malformed::Parameter(at, kind) => {
+                write!(
+                    f,
+                    "the parameter {at} is {kind}, which no generator is given"
                 )
             }
             Malformed::GivesCompiled => write!(
@@ -170,8 +181,9 @@ struct WrittenOutput {
     generator: WrittenGenerator,
     #[serde(default)]
     inputs: BTreeMap<String, String>,
-    #[serde(default)]
-    parameters: String,
+    /// See [`tables`], which reads them.
+    #[serde(default, rename = "parameters")]
+    _parameters: IgnoredAny,
 }
 
 /// A path, or a table that names a package.
@@ -222,7 +234,7 @@ impl Manifest {
         if version != VERSION {
             return Err(Malformed::Version(version));
         }
-        tables(text)?;
+        let mut parameters = tables(text)?.into_iter();
         let written: Written = toml::from_str(text).map_err(toml)?;
         let directory = path("directory", written.directory, OutputName::directory)?;
         if written.symbols.contains_key(COMPILED) {
@@ -243,7 +255,8 @@ impl Manifest {
             let inputs = inputs
                 .map(|(name, input)| Ok((name, path("inputs", input, SourcePath::new)?)))
                 .collect::<Result<BTreeMap<_, _>, Malformed>>()?;
-            let known = (generator, inputs, output.parameters);
+            let parameters = parameters.next().expect("those of each output");
+            let known = (generator, inputs, parameters);
             if outputs.insert(file.clone(), known).is_some() {
                 return Err(Malformed::Twice(file));
             }
@@ -307,7 +320,10 @@ impl Manifest {
 
 /// Refuses the manifest `text` if it has something else where a manifest has tables. Serde
 /// takes an array for one, by the order of the fields, and a date too.
-fn tables(text: &str) -> Result<(), Malformed> {
+///
+/// Gives the parameters of each output, in order, which Serde would read as another value if
+/// one of their keys is that by which its TOML says a date.
+fn tables(text: &str) -> Result<Vec<Table>, Malformed> {
     let manifest = DeTable::parse(text).map_err(|error| Malformed::Toml(error.to_string()))?;
     let is_table = |table: &DeTable<'_>, key| {
         let value = table.get(key).map(Spanned::get_ref);
@@ -319,8 +335,9 @@ fn tables(text: &str) -> Result<(), Malformed> {
     }
     let Some(DeValue::Array(outputs)) = manifest.get("output").map(Spanned::get_ref) else {
         // It is not there, or is of a kind that Serde refuses.
-        return Ok(());
+        return Ok(Vec::new());
     };
+    let mut all = Vec::new();
     for output in outputs.iter() {
         let DeValue::Table(output) = output.get_ref() else {
             return Err(Malformed::NoTable("output"));
@@ -328,8 +345,54 @@ fn tables(text: &str) -> Result<(), Malformed> {
         if !is_table(output, "inputs") {
             return Err(Malformed::NoTable("inputs"));
         }
+        let parameters = match output.get("parameters").map(Spanned::get_ref) {
+            None => Table::new(),
+            Some(DeValue::Table(table)) => table_of(table, "")?,
+            Some(_) => return Err(Malformed::NoTable("parameters")),
+        };
+        if !fits(&parameters) {
+            let deep = format!("of {}", quoted(output, "file"));
+            return Err(Malformed::Parameter(deep, "too many lists and tables deep"));
+        }
+        all.push(parameters);
     }
-    Ok(())
+    Ok(all)
+}
+
+/// The text that `table` has at `key`, to say in an error.
+fn quoted(table: &DeTable<'_>, key: &str) -> String {
+    let value = table.get(key).map(Spanned::get_ref);
+    format!("{:?}", value.and_then(DeValue::as_str).unwrap_or_default())
+}
+
+/// The table that `written` is, which is at `at`.
+fn table_of(written: &DeTable<'_>, at: &str) -> Result<Table, Malformed> {
+    let entries = written.iter().map(|(key, value)| {
+        let key = key.get_ref();
+        let value = value_of(value.get_ref(), &format!("{at}{key:?}"))?;
+        Ok((key.to_string(), value))
+    });
+    entries.collect()
+}
+
+fn value_of(written: &DeValue<'_>, at: &str) -> Result<Value, Malformed> {
+    let not_given = |kind| Err(Malformed::Parameter(at.to_owned(), kind));
+    Ok(match written {
+        DeValue::String(text) => Value::Text(text.to_string()),
+        DeValue::Boolean(value) => Value::Boolean(*value),
+        DeValue::Integer(number) => match i64::from_str_radix(number.as_str(), number.radix()) {
+            Ok(number) => Value::Integer(number),
+            Err(_) => return not_given("a number of more than 64 bits"),
+        },
+        DeValue::Array(items) => {
+            let items = items.iter().enumerate();
+            let items = items.map(|(i, item)| value_of(item.get_ref(), &format!("{at}[{i}]")));
+            Value::List(items.collect::<Result<_, _>>()?)
+        }
+        DeValue::Table(table) => Value::Table(table_of(table, &format!("{at}."))?),
+        DeValue::Float(_) => return not_given("a number with a point, or one that is no number"),
+        DeValue::Datetime(_) => return not_given("a date or a time"),
+    })
 }
 
 /// What is after `directory` in what `path` is written as being in it.

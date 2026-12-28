@@ -153,7 +153,7 @@ fn all(contents: &Contents<'_>) -> Result<BTreeMap<OutputName, String>, Vec<Fail
             Err(why) => Err(why),
         };
         let text = ready.and_then(|(module, declared)| {
-            let parameters = output.parameters.clone().into_bytes();
+            let parameters = output.parameters.clone();
             let file = run(|input| module.step(input), parameters, &declared);
             let file = file.map_err(|refusal| Why::Refused {
                 about: about(contents, output, &declared, &refusal),

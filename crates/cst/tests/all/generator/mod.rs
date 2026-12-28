@@ -25,7 +25,7 @@ mod step;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 
-use borzoi_generator::{Input, Language, Malformed, Output, ReadError, Request};
+use borzoi_generator::{Input, Language, Malformed, Output, ReadError, Request, Table};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
@@ -53,6 +53,44 @@ fn request_of(value: &Value) -> Request {
     }
 }
 
+/// The table that `entries`, a list of the grammar's `Entry`, is.
+fn table_of(entries: &Value) -> Table {
+    let entry = |entry: &Value| (entry["key"].text().to_owned(), value_of(&entry["value"]));
+    entries.items().iter().map(entry).collect()
+}
+
+/// The value that `value`, a `Value` of the grammar, is.
+fn value_of(value: &Value) -> borzoi_generator::Value {
+    use borzoi_generator::Value as Given;
+    match value.variant() {
+        "text" => Given::Text(value["text"].text().to_owned()),
+        "integer" => Given::Integer(value["integer"].int()),
+        "true" => Given::Boolean(true),
+        "false" => Given::Boolean(false),
+        "list" => Given::List(value["items"].items().iter().map(value_of).collect()),
+        "table" => Given::Table(table_of(&value["entries"])),
+        other => panic!("the crate has no value {other}"),
+    }
+}
+
+/// Values to give a generator.
+pub fn any_value() -> impl Strategy<Value = borzoi_generator::Value> {
+    use borzoi_generator::Value as Given;
+    const TEXTS: &[&str] = &["", "a", "é\"\\\n", "$__toml_private_datetime", "2026-12-28"];
+    let text = || prop::sample::select(TEXTS).prop_map(str::to_owned);
+    let leaf = prop_oneof![
+        text().prop_map(Given::Text),
+        prop_oneof![any::<i64>(), Just(i64::MIN), -2..3_i64].prop_map(Given::Integer),
+        any::<bool>().prop_map(Given::Boolean),
+    ];
+    leaf.prop_recursive(3, 12, 3, move |inner| {
+        prop_oneof![
+            prop::collection::vec(inner.clone(), 0..3).prop_map(Given::List),
+            prop::collection::btree_map(text(), inner, 0..3).prop_map(Given::Table),
+        ]
+    })
+}
+
 /// The input that `value`, an `Input` of the grammar, is.
 fn input_of(value: &Value) -> Input {
     let answered = |answered: &Value| {
@@ -60,7 +98,7 @@ fn input_of(value: &Value) -> Input {
         (request_of(&answered["request"]), answer)
     };
     Input {
-        parameters: value["parameters"].bytes().to_vec(),
+        parameters: table_of(&value["parameters"]),
         answers: value["answers"].items().iter().map(answered).collect(),
     }
 }
@@ -175,7 +213,7 @@ proptest! {
 fn the_messages_drawn_reach_every_variant_of_the_grammar() {
     fn variants_in(value: &Value, seen: &mut BTreeSet<String>) {
         match value {
-            Value::Digest(_) | Value::Bytes(_) | Value::Text(_) => {}
+            Value::Digest(_) | Value::Int(_) | Value::Bytes(_) | Value::Text(_) => {}
             Value::List(items) => items.iter().for_each(|v| variants_in(v, seen)),
             Value::Record(fields) => fields.iter().for_each(|(_, v)| variants_in(v, seen)),
             Value::Variant(name, fields) => {
@@ -201,10 +239,11 @@ fn the_messages_drawn_reach_every_variant_of_the_grammar() {
                 variants_in(&value, &mut seen);
             }
         }
-        // An `Input` holds no result.
+        // An `Input` holds no result, and an `Output` no value.
         let missed: Vec<_> = wanted.difference(&seen).map(String::as_str).collect();
         let results: &[&str] = &["done", "need", "refuse"];
-        assert_eq!(missed, if name == "Input" { results } else { &[] });
+        let values: &[&str] = &["false", "integer", "list", "table", "text", "true"];
+        assert_eq!(missed, if name == "Input" { results } else { values });
     }
 }
 
@@ -311,6 +350,33 @@ fn each_malformed_message_is_refused_for_its_own_reason() {
     );
 }
 
+/// A table's keys are in order and are each there once; and a value is no deeper than the
+/// document says, and may be as deep.
+#[test]
+fn a_table_is_in_one_form() {
+    let input = |entries: &[u8]| message_of(&[entries, b"\x00"]);
+    let refused = |bytes: &[u8]| check(bytes).unwrap()[0].clone().map(|error| error.why);
+    let (a, b): (&[u8], &[u8]) = (b"\x01a\x04true", b"\x01b\x05false");
+    assert_eq!(refused(&input(&[b"\x02", a, b].concat())), None);
+    for (first, second, key) in [(b, a, "a"), (a, a, "a")] {
+        let entries = [b"\x02", first, second].concat();
+        assert_eq!(
+            refused(&input(&entries)),
+            Some(Malformed::Key(key.to_owned()))
+        );
+    }
+    let unknown = refused(&input(b"\x01\x01a\x05float"));
+    let name = "float".to_owned();
+    assert_eq!(unknown, Some(Malformed::Unknown { ty: "Value", name }));
+    for (deep, is_right) in [(64, true), (65, false)] {
+        let mut entries = b"\x01\x01a".to_vec();
+        (0..deep).for_each(|_| entries.extend(b"\x04list\x01"));
+        entries.extend(b"\x04true");
+        let why = (!is_right).then_some(Malformed::TooDeep);
+        assert_eq!(refused(&input(&entries)), why, "{deep}");
+    }
+}
+
 /// The language versions are in order, and are those of the grammar.
 #[test]
 fn every_language_has_its_name() {
@@ -330,7 +396,7 @@ fn the_order_of_answers_is_not_read() {
         language: Language::V9_0,
     };
     let input = Input {
-        parameters: b"p".to_vec(),
+        parameters: Table::new(),
         answers: BTreeMap::from([
             (request("a.fs"), b"1".to_vec()),
             (request("b.fs"), b"2".to_vec()),

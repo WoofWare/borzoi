@@ -44,7 +44,17 @@ Of each `output`:
 | `file` | What it is called, in `directory`. No two outputs are one file |
 | `generator` | The WebAssembly module that makes it (`docs/generator-protocol.md`): its path, or `{ package = "…" }`, the NuGet package that has it |
 | `inputs` | Optional. Each file that the generator may ask for, by the name that the generator has for it |
-| `parameters` | Optional. Text that the generator is given as it is. It is empty if it is not here |
+| `parameters` | Optional. A table that the generator is given, whose keys are its own. It is empty if it is not here |
+
+`parameters` holds text, whole numbers of 64 bits, `true` and `false`, lists and tables, at most
+64 deep. A number with a point, `inf`, `nan`, and a date or a time are refused: a generator that
+needs one takes text. The order of keys means nothing, and what a key means is the generator's
+to say. For example:
+
+```toml
+[output.parameters]
+types = ["InnerType", "JsonRecordType"]
+```
 
 ## Paths
 

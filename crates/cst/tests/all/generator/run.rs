@@ -16,7 +16,7 @@ use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_generator::{
     COMPILED, Declared, Input, Language, MAX_ROUNDS, MAX_SOURCE_BYTES, Malformed, Output, Refusal,
-    Request, SourceFile, Stopped, run,
+    Request, SourceFile, Stopped, Table, Value, run,
 };
 use borzoi_generator_fixture::{Plan, file_of, step};
 use borzoi_print::names::{Ident, LongIdent};
@@ -26,7 +26,7 @@ use borzoi_print_wire::File;
 use proptest::prelude::*;
 
 use super::message_of;
-use super::schema::{DOCUMENT, Value, decode};
+use super::schema::{self, DOCUMENT, decode};
 
 fn tree_of(input: &str, language: Language) -> Request {
     let input = input.to_owned();
@@ -114,11 +114,11 @@ fn once_and<'a>(first: &'a [u8], rest: &'a [Vec<u8>]) -> impl Iterator<Item = &'
 /// the other way about if `by` is odd.
 fn relisted(input: &[u8], by: usize) -> Vec<u8> {
     let mut value = decode("Input", input).expect("the host gives an input");
-    let Value::Record(fields) = &mut value else {
+    let schema::Value::Record(fields) = &mut value else {
         panic!("an `Input` is a record");
     };
     let answers = fields.iter_mut().find(|(name, _)| name == "answers");
-    let Some((_, Value::List(answers))) = answers else {
+    let Some((_, schema::Value::List(answers))) = answers else {
         panic!("`answers` is a list");
     };
     let by_length = by % answers.len().max(1);
@@ -143,7 +143,7 @@ pub fn plan() -> impl Strategy<Value = Plan> {
         prop::collection::vec(ask, 0..8),
     ];
     let rounds = prop::collection::vec(1..5_usize, 1..4);
-    let rest = prop::collection::vec(any::<u8>(), 0..4);
+    let rest = super::any_value();
     (asks, rounds, any::<bool>(), 0..4_usize, rest).prop_map(
         |(asks, rounds, again, nested, rest)| Plan {
             asks: asks
@@ -233,7 +233,7 @@ proptest! {
         let mut bytes = borzoi_print_wire::write(&good).unwrap();
         let at = at % bytes.len();
         bytes[at] = byte;
-        let given = run(|_| Ok(Output::Done(bytes.clone()).write()), Vec::new(), &declared(0));
+        let given = run(|_| Ok(Output::Done(bytes.clone()).write()), Table::new(), &declared(0));
         prop_assert_eq!(given, borzoi_print_wire::read(&bytes).map_err(Refusal::File));
     }
 }
@@ -302,7 +302,7 @@ proptest! {
                 rounds: vec![1],
                 again: false,
                 nested: 0,
-                rest: Vec::new(),
+                rest: Value::Boolean(false),
             };
             run(native, plan.parameters(), &declared)
         };
@@ -414,7 +414,7 @@ fn refused(mut step: impl FnMut(usize, &Input) -> Output, declared: &Declared) -
         calls += 1;
         Ok(step(calls, &Input::read(input).unwrap()).write())
     };
-    let refusal = run(counted, Vec::new(), declared).expect_err("no file");
+    let refusal = run(counted, Table::new(), declared).expect_err("no file");
     (refusal, calls)
 }
 
@@ -459,7 +459,7 @@ fn a_generator_that_never_finishes_is_refused() {
         rounds: vec![1],
         again: false,
         nested: 0,
-        rest: Vec::new(),
+        rest: Value::Boolean(false),
     };
     let most = one_at_a_time(MAX_ROUNDS - 1).parameters();
     assert!(run(native, most, &declared).is_ok());
@@ -481,7 +481,8 @@ fn an_unknown_kind_ends_the_run() {
         ),
         (message_of(&[b"\x05defer\x00"]), "Result", "defer"),
     ] {
-        let refusal = run(|_| Ok(bytes.clone()), Vec::new(), &declared(0)).expect_err("a refusal");
+        let refusal =
+            run(|_| Ok(bytes.clone()), Table::new(), &declared(0)).expect_err("a refusal");
         let Refusal::Malformed(error) = &refusal else {
             panic!("{refusal}");
         };
@@ -588,7 +589,7 @@ fn a_deep_file_is_given_on_the_stack_the_loop_asks_for() {
         let bytes = borzoi_print_wire::write(&file).unwrap();
         let given = run(
             |_| Ok(Output::Done(bytes.clone()).write()),
-            Vec::new(),
+            Table::new(),
             &declared(0),
         );
         assert_eq!(given, Ok(File::V9_0(file)));
