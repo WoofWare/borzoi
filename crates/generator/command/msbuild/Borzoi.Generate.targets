@@ -4,12 +4,15 @@
      project.
 
      The command's path is made whole, from the project's directory: a shell takes a name alone
-     for a command of its own, if it has one. Both paths go by the environment, since a shell
-     would read them again in the command. A `;` that a project writes in a property would end
-     it there, and so is escaped; MSBuild has the project's own path escaped. MSBuild takes a
-     space from the end of a variable, so the command's is given a `:` after it, which the
-     shell takes away. A shell says of a locale that is not installed that it is not, which
-     MSBuild takes for a warning of the build; so it is told of none.
+     for a command of its own, if it has one. A `..` in it is left to the system, since one
+     after a link does not lead back.
+
+     Both paths go by the environment, since a shell would read them again in the command. A `;`
+     that a project writes in a property would end it there, and so is escaped; MSBuild has the
+     project's own path escaped. MSBuild takes a space from the end of a variable, so the
+     command's is given a `:` after it, which the shell takes away. A shell says of a locale
+     that is not installed that it is not, which MSBuild takes for a warning of the build; so it
+     is told of none.
 
      What the command says is wrong it says as a compiler does, so that MSBuild takes it for an
      error of the build. Its exit code is an error too, which names the command, as nothing else
@@ -25,7 +28,7 @@
     <Error Condition="'$(BorzoiGenerateCommand)' == ''"
            Text="BorzoiGenerateCommand is not set: it is the path of borzoi-generate" />
     <PropertyGroup>
-      <_BorzoiCommand>$([MSBuild]::Escape($([MSBuild]::NormalizePath($(MSBuildProjectDirectory), $(BorzoiGenerateCommand)))))</_BorzoiCommand>
+      <_BorzoiCommand>$([MSBuild]::Escape($([System.IO.Path]::Combine($(MSBuildProjectDirectory), $(BorzoiGenerateCommand)))))</_BorzoiCommand>
     </PropertyGroup>
     <Exec Command="&quot;${BORZOI_COMMAND%:}&quot; &quot;$BORZOI_MANIFEST&quot;"
           EnvironmentVariables="LC_ALL=C;BORZOI_COMMAND=$(_BorzoiCommand):;BORZOI_MANIFEST=$(MSBuildProjectFullPath).borzoi.toml"
@@ -43,7 +46,7 @@
     <Error Condition="'$(BorzoiGenerateCommand)' == ''"
            Text="BorzoiGenerateCommand is not set: it is the path of borzoi-generate" />
     <PropertyGroup>
-      <_BorzoiCommand>$([MSBuild]::Escape($([MSBuild]::NormalizePath($(MSBuildProjectDirectory), $(BorzoiGenerateCommand)))))</_BorzoiCommand>
+      <_BorzoiCommand>$([MSBuild]::Escape($([System.IO.Path]::Combine($(MSBuildProjectDirectory), $(BorzoiGenerateCommand)))))</_BorzoiCommand>
     </PropertyGroup>
     <Exec Command="&quot;${BORZOI_COMMAND%:}&quot; --check &quot;$BORZOI_MANIFEST&quot;"
           EnvironmentVariables="LC_ALL=C;BORZOI_COMMAND=$(_BorzoiCommand):;BORZOI_MANIFEST=$(MSBuildProjectFullPath).borzoi.toml"

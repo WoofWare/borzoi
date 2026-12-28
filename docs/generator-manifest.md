@@ -134,7 +134,9 @@ item still, which the project lists.
   whether the build made it or a person did.
 - **What the command says is wrong is an error of the build**, and the compiler is not run. It
   is an error by its first line, where it has several: the others are in the log. A command
-  that cannot be run is an error that names it.
+  that cannot be run is an error that names it. Where the project's path has a `:` in it,
+  MSBuild may not take what the command says for an error: the build fails all the same, by an
+  error that says only that the command did, and the rest is in the log.
 - **It runs for each framework that is built**, perhaps at once, and in each build. A run that
   finds all as it is to be touches nothing, and so nothing is compiled again. (Where two first
   write a file at once, the next build may compile some frameworks again.)
