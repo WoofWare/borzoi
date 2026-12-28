@@ -7,7 +7,7 @@ use borzoi_cst::parser::FileKind;
 use borzoi_generator::{Declared, Module, NotAGenerator, Refusal, SourceFile, run};
 
 use crate::manifest::{Input, Manifest, Output};
-use crate::path::{OutputPath, SourcePath};
+use crate::path::{OutputName, SourcePath};
 
 /// What is in each file that a manifest names and does not generate.
 #[derive(Debug)]
@@ -55,7 +55,7 @@ impl<'m> Contents<'m> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
     /// The output.
-    pub file: OutputPath,
+    pub file: OutputName,
     /// What generates it.
     pub generator: SourcePath,
     /// Why there is none.
@@ -118,7 +118,7 @@ impl std::error::Error for Failure {}
 ///
 /// Each output that there is none of, for a reason of its own: one that is made from another
 /// of these is not here.
-pub fn generate(contents: &Contents<'_>) -> Result<BTreeMap<OutputPath, String>, Vec<Failure>> {
+pub fn generate(contents: &Contents<'_>) -> Result<BTreeMap<OutputName, String>, Vec<Failure>> {
     // What a generator gives is as deep as the print wire takes, and so needs a stack that
     // the caller's thread may not have.
     std::thread::scope(|scope| {
@@ -132,7 +132,7 @@ pub fn generate(contents: &Contents<'_>) -> Result<BTreeMap<OutputPath, String>,
     })
 }
 
-fn all(contents: &Contents<'_>) -> Result<BTreeMap<OutputPath, String>, Vec<Failure>> {
+fn all(contents: &Contents<'_>) -> Result<BTreeMap<OutputName, String>, Vec<Failure>> {
     let mut modules = BTreeMap::new();
     let mut made = BTreeMap::new();
     let mut failures = Vec::new();
@@ -184,7 +184,7 @@ fn all(contents: &Contents<'_>) -> Result<BTreeMap<OutputPath, String>, Vec<Fail
 fn declared(
     contents: &Contents<'_>,
     output: &Output,
-    made: &BTreeMap<OutputPath, String>,
+    made: &BTreeMap<OutputName, String>,
 ) -> Result<Option<Declared>, Why> {
     let mut files = BTreeMap::new();
     let mut is_whole = true;

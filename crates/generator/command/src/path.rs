@@ -1,6 +1,6 @@
-//! The paths that a manifest writes.
+//! The paths that a manifest writes, and the names.
 //!
-//! Each is relative to the manifest, with `/` between its parts. What is said here of a
+//! A path is relative to the manifest, with `/` between its parts. What is said here of a
 //! system is of Linux and macOS, which are the ones that borzoi is for.
 
 use std::fmt;
@@ -10,11 +10,14 @@ use std::fmt;
 /// the manifest is too.
 const MAX_BYTES: usize = 1024;
 
+/// The longest name of a file or a directory that Linux and macOS have, in bytes.
+const MAX_NAME_BYTES: usize = 255;
+
 /// Why text is no path of its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BadPath {
-    /// It is longer than 1024 bytes.
-    Long,
+    /// It is longer than this many bytes.
+    Long(usize),
     /// It is empty, starts or ends with `/`, or has two together.
     EmptyPart,
     /// It holds this character, which a path of its kind does not.
@@ -22,23 +25,21 @@ pub enum BadPath {
     /// It has the part `.`, or `..` after another part, or `..` where nothing may be
     /// outside.
     Dots,
-    /// A part starts with this character, and starts with a letter, a digit or `_` in a
-    /// path of its kind.
+    /// It starts with this character, and is a name that starts with a letter, a digit or `_`.
     Start(char),
-    /// It is an output's, and its name does not end in `.fs`, or that of a directory it is
-    /// in does.
+    /// It is an output's, and does not end in `.fs`.
     Extension,
 }
 
 impl fmt::Display for BadPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            BadPath::Long => write!(f, "it is longer than {MAX_BYTES} bytes"),
-            BadPath::EmptyPart => write!(f, "it has an empty part"),
+            BadPath::Long(most) => write!(f, "it is longer than {most} bytes"),
+            BadPath::EmptyPart => write!(f, "it is empty, or has an empty part"),
             BadPath::Character(c) => write!(f, "it holds {c:?}"),
             BadPath::Dots => write!(f, "it has a `.` or a `..` that it may not have"),
-            BadPath::Start(c) => write!(f, "a part of it starts with {c:?}"),
-            BadPath::Extension => write!(f, "`.fs` ends its last part, and no other"),
+            BadPath::Start(c) => write!(f, "it starts with {c:?}"),
+            BadPath::Extension => write!(f, "it does not end in `.fs`"),
         }
     }
 }
@@ -56,7 +57,7 @@ impl SourcePath {
     /// If it is none.
     pub fn new(text: &str) -> Result<SourcePath, BadPath> {
         if text.len() > MAX_BYTES {
-            return Err(BadPath::Long);
+            return Err(BadPath::Long(MAX_BYTES));
         }
         if let Some(c) = text.chars().find(|c| c.is_control() || *c == '\\') {
             return Err(BadPath::Character(c));
@@ -89,56 +90,50 @@ impl fmt::Display for SourcePath {
     }
 }
 
-/// The path of a file that is written, in the directory of the generated files, or of that
-/// directory. It leads nowhere outside.
+/// The name of a file that is written, in the directory of the generated files, or of that
+/// directory, which is beside the manifest.
 ///
-/// Its parts are of ASCII letters and digits, `_`, `-` and `.`, and start with none of the
-/// last two. So two of them are one file only if they are one text but for
-/// the case of its letters.
+/// It is of ASCII letters and digits, `_`, `-` and `.`, and starts with neither of the last
+/// two. So two of them are one file only if they are one text but for the case of its
+/// letters.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct OutputPath(String);
+pub struct OutputName(String);
 
-impl OutputPath {
-    /// The path of an output that `text` is, which ends in `.fs`.
+impl OutputName {
+    /// The name of an output that `text` is, which ends in `.fs`.
     ///
     /// # Errors
     ///
     /// If it is none.
-    pub fn file(text: &str) -> Result<OutputPath, BadPath> {
-        let path = OutputPath::directory(text)?;
-        let mut parts = path.0.rsplit('/');
-        let name = parts.next().expect("a part");
-        // A directory `a.fs` and a file `a.fs` would be one path.
-        if !is_fsharp(name) || parts.any(is_fsharp) {
+    pub fn file(text: &str) -> Result<OutputName, BadPath> {
+        let name = OutputName::directory(text)?;
+        if !is_fsharp(text) {
             return Err(BadPath::Extension);
         }
-        Ok(path)
+        Ok(name)
     }
 
-    /// The path of a directory that `text` is.
+    /// The name of a directory that `text` is.
     ///
     /// # Errors
     ///
     /// If it is none.
-    pub fn directory(text: &str) -> Result<OutputPath, BadPath> {
-        if text.len() > MAX_BYTES {
-            return Err(BadPath::Long);
+    pub fn directory(text: &str) -> Result<OutputName, BadPath> {
+        if text.len() > MAX_NAME_BYTES {
+            return Err(BadPath::Long(MAX_NAME_BYTES));
         }
-        for part in text.split('/') {
-            let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
-            if let Some(c) = part.chars().find(|c| !allowed(*c)) {
-                return Err(BadPath::Character(c));
-            }
-            match part.chars().next() {
-                None => return Err(BadPath::EmptyPart),
-                Some(c @ ('-' | '.')) => return Err(BadPath::Start(c)),
-                Some(_) => {}
-            }
+        let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+        if let Some(c) = text.chars().find(|c| !allowed(*c)) {
+            return Err(BadPath::Character(c));
         }
-        Ok(OutputPath(text.to_owned()))
+        match text.chars().next() {
+            None => Err(BadPath::EmptyPart),
+            Some(c @ ('-' | '.')) => Err(BadPath::Start(c)),
+            Some(_) => Ok(OutputName(text.to_owned())),
+        }
     }
 
-    /// The path's text.
+    /// The name's text.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -149,7 +144,7 @@ fn is_fsharp(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".fs")
 }
 
-impl fmt::Display for OutputPath {
+impl fmt::Display for OutputName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }

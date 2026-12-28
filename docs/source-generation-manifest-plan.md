@@ -97,13 +97,13 @@ This much is built, and `docs/generator-manifest.md` is the format.
 | `version` | The manifest's format. Any other is refused |
 | `directory` | Where every output is. Nothing else may be in it |
 | `symbols` | What each conditional compilation symbol is taken to be |
-| `file` | An output, by its path in `directory` |
+| `file` | An output, by its name in `directory` |
 | `generator` | The module, by path |
 | `inputs` | Every file the generator may ask for, each by the name the generator has for it |
 | `parameters` | Optional text, handed to the generator as it is |
 
 Paths are relative to the manifest and use `/`. An unknown key is refused, and so is an
-output named twice. An output's path does not leave `directory`.
+output named twice.
 
 **An input has a name of the generator's** (this much is built). `RemoveOptions` asks for
 `source`, and which file that is stands in one place. A generator never sees a path.

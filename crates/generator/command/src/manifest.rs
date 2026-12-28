@@ -7,7 +7,7 @@ use serde::Deserialize;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
-use crate::path::{BadPath, OutputPath, SourcePath};
+use crate::path::{BadPath, OutputName, SourcePath};
 
 /// The version of the format that this reads.
 const VERSION: i64 = 1;
@@ -18,7 +18,7 @@ const COMPILED: &str = "COMPILED";
 /// What a project generates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
-    directory: OutputPath,
+    directory: OutputName,
     symbols: BTreeMap<String, bool>,
     outputs: Vec<Output>,
 }
@@ -26,8 +26,8 @@ pub struct Manifest {
 /// A file that is generated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Output {
-    /// Where it is, in the manifest's directory.
-    pub file: OutputPath,
+    /// What it is called, in the manifest's directory.
+    pub file: OutputName,
     /// The generator, a WebAssembly module.
     pub generator: SourcePath,
     /// Each file that the generator may ask for, by the name it has for it.
@@ -42,8 +42,8 @@ pub enum Input {
     /// One that is not written as an output's path is. Whether it leads into the directory of
     /// the outputs is for whoever opens it to see.
     Source(SourcePath),
-    /// Another output, by where it is in the manifest's directory.
-    Output(OutputPath),
+    /// Another output, by its name.
+    Output(OutputName),
 }
 
 /// Why text is no manifest.
@@ -68,15 +68,15 @@ pub enum Malformed {
     /// It gives a value to `COMPILED`, which is defined in every file that is compiled.
     GivesCompiled,
     /// Two outputs are this one.
-    Twice(OutputPath),
-    /// Outputs are these, or in these directories, which are one path on a system that does
-    /// not tell a small letter from a capital.
-    CaseAlone(String, String),
+    Twice(OutputName),
+    /// Two outputs are these, which are one file on a system that does not tell a small letter
+    /// from a capital.
+    CaseAlone(OutputName, OutputName),
     /// The output `file` is made from `path`, which is written as in the directory of the
     /// generated files, and is no output.
     NoOutput {
         /// The output that is made.
-        file: OutputPath,
+        file: OutputName,
         /// What it is made from.
         path: SourcePath,
     },
@@ -84,12 +84,12 @@ pub enum Malformed {
     /// the generated files. Nothing there is a generator.
     GeneratorInside {
         /// The output that is made.
-        file: OutputPath,
+        file: OutputName,
         /// What makes it.
         path: SourcePath,
     },
     /// Each of these outputs is made from the next, and the last from the first.
-    Cycle(Vec<OutputPath>),
+    Cycle(Vec<OutputName>),
 }
 
 impl fmt::Display for Malformed {
@@ -114,7 +114,9 @@ impl fmt::Display for Malformed {
             Malformed::Twice(file) => write!(f, "two outputs are {:?}", file.as_str()),
             Malformed::CaseAlone(one, other) => write!(
                 f,
-                "{one:?} and {other:?} are one path where the case of letters does not count"
+                "{:?} and {:?} are one file where the case of letters does not count",
+                one.as_str(),
+                other.as_str()
             ),
             Malformed::NoOutput { file, path } => write!(
                 f,
@@ -195,13 +197,13 @@ impl Manifest {
         }
         tables(text)?;
         let written: Written = toml::from_str(text).map_err(toml)?;
-        let directory = path("directory", written.directory, OutputPath::directory)?;
+        let directory = path("directory", written.directory, OutputName::directory)?;
         if written.symbols.contains_key(COMPILED) {
             return Err(Malformed::GivesCompiled);
         }
         let mut outputs = BTreeMap::new();
         for output in written.output {
-            let file = path("file", output.file, OutputPath::file)?;
+            let file = path("file", output.file, OutputName::file)?;
             let generator = path("generator", output.generator, SourcePath::new)?;
             let inputs = output.inputs.into_iter();
             let inputs = inputs
@@ -214,7 +216,7 @@ impl Manifest {
         }
         differ_by_more_than_case(outputs.keys())?;
 
-        let files: Vec<OutputPath> = outputs.keys().cloned().collect();
+        let files: Vec<OutputName> = outputs.keys().cloned().collect();
         let mut made = BTreeMap::new();
         for (file, (generator, inputs, parameters)) in outputs {
             let no_output = |path: &SourcePath| Malformed::NoOutput {
@@ -253,8 +255,8 @@ impl Manifest {
         })
     }
 
-    /// Where every output is, relative to the manifest. Nothing else is in it.
-    pub fn directory(&self) -> &OutputPath {
+    /// What the directory of every output is called, beside the manifest. Nothing else is in it.
+    pub fn directory(&self) -> &OutputName {
         &self.directory
     }
 
@@ -296,35 +298,28 @@ fn tables(text: &str) -> Result<(), Malformed> {
     Ok(())
 }
 
-/// The path from `directory` of what `path` is written as being in it.
-fn inside<'a>(directory: &OutputPath, path: &'a SourcePath) -> Option<&'a str> {
+/// What is after `directory` in what `path` is written as being in it.
+fn inside<'a>(directory: &OutputName, path: &'a SourcePath) -> Option<&'a str> {
     let rest = path.as_str().strip_prefix(directory.as_str())?;
     rest.strip_prefix('/')
 }
 
-/// Refuses two paths that are one on a system that ignores the case of letters, among the
-/// `files`, and the directories that they are in.
+/// Refuses two of `files` that are one on a system that ignores the case of letters.
 fn differ_by_more_than_case<'a>(
-    files: impl Iterator<Item = &'a OutputPath>,
+    files: impl Iterator<Item = &'a OutputName>,
 ) -> Result<(), Malformed> {
-    let mut seen: HashMap<String, &str> = HashMap::new();
+    let mut seen: HashMap<String, &OutputName> = HashMap::new();
     for file in files {
-        let file = file.as_str();
-        let ends = file.match_indices('/').map(|(end, _)| end);
-        for end in ends.chain([file.len()]) {
-            let path = &file[..end];
-            let first = *seen.entry(path.to_ascii_lowercase()).or_insert(path);
-            if first != path {
-                return Err(Malformed::CaseAlone(first.to_owned(), path.to_owned()));
-            }
+        if let Some(first) = seen.insert(file.as_str().to_ascii_lowercase(), file) {
+            return Err(Malformed::CaseAlone(first.clone(), file.clone()));
         }
     }
     Ok(())
 }
 
 /// `outputs`, each after every one that it is made from, and otherwise in the order of their
-/// paths.
-fn in_order(mut outputs: BTreeMap<OutputPath, Output>) -> Result<Vec<Output>, Malformed> {
+/// names.
+fn in_order(mut outputs: BTreeMap<OutputName, Output>) -> Result<Vec<Output>, Malformed> {
     let needs = |output: &Output| {
         let needs = output.inputs.values().filter_map(|input| match input {
             Input::Source(_) => None,
@@ -334,7 +329,7 @@ fn in_order(mut outputs: BTreeMap<OutputPath, Output>) -> Result<Vec<Output>, Ma
     };
     // How many outputs each still waits for, and what waits for each.
     let mut waits = BTreeMap::new();
-    let mut waiting: BTreeMap<OutputPath, Vec<OutputPath>> = BTreeMap::new();
+    let mut waiting: BTreeMap<OutputName, Vec<OutputName>> = BTreeMap::new();
     for (file, output) in &outputs {
         let needs = needs(output);
         waits.insert(file.clone(), needs.len());
@@ -343,7 +338,7 @@ fn in_order(mut outputs: BTreeMap<OutputPath, Output>) -> Result<Vec<Output>, Ma
         }
     }
     let ready = waits.iter().filter(|(_, count)| **count == 0);
-    let mut ready: BTreeSet<OutputPath> = ready.map(|(file, _)| file.clone()).collect();
+    let mut ready: BTreeSet<OutputName> = ready.map(|(file, _)| file.clone()).collect();
     let mut ordered = Vec::new();
     while let Some(file) = ready.pop_first() {
         for next in waiting.remove(&file).unwrap_or_default() {

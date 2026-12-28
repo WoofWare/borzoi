@@ -20,7 +20,7 @@ use super::module::bytes_of;
 
 static FIXTURE: LazyLock<Vec<u8>> = LazyLock::new(|| bytes_of("borzoi-generator-fixture"));
 
-const FILES: [&str; 4] = ["A.fs", "B.fs", "sub/C.fs", "D.fs"];
+const FILES: [&str; 4] = ["A.fs", "B.fs", "sub-C.fs", "D.fs"];
 const SOURCES: [(&str, &str); 4] = [
     ("one.fs", "module A\nlet x = 1\n"),
     ("../two.fsi", "module B\nval x : int\n"),

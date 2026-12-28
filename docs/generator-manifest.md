@@ -30,7 +30,7 @@ A key that is not here is refused, and so is a value of another kind than its ke
 | Key | What it is |
 | --- | --- |
 | `version` | This format's version, which is 1. A manifest of another is refused, whatever else it holds |
-| `directory` | Where every generated file is. It holds nothing else |
+| `directory` | The directory, beside the manifest, that every generated file is in. It holds nothing else |
 | `symbols` | Optional. For each conditional compilation symbol, whether it is defined |
 | `output` | Any number of generated files |
 
@@ -41,25 +41,23 @@ Of each `output`:
 
 | Key | What it is |
 | --- | --- |
-| `file` | Where it is in `directory`. No two outputs are one file |
+| `file` | What it is called, in `directory`. No two outputs are one file |
 | `generator` | The WebAssembly module that makes it (`docs/generator-protocol.md`) |
 | `inputs` | Optional. Each file that the generator may ask for, by the name that the generator has for it |
 | `parameters` | Optional. Text that the generator is given as it is. It is empty if it is not here |
 
 ## Paths
 
-A path is relative to the manifest, but for `file`, which is relative to `directory`. Its
-parts are separated by `/`, and none is empty or `.`. One longer than 1024 bytes is
-refused, and a system may not open one that is shorter. The systems this is for are Linux and
-macOS.
+`generator` and `inputs` are paths, relative to the manifest. The parts of one are separated
+by `/`, and none is empty or `.`. It may start with `..`, any number of times, and holds `..`
+nowhere else. It holds no `\` and no control character. One longer than 1024 bytes is refused,
+and a system may not open one that is shorter. The systems this is for are Linux and macOS.
 
-- `generator` and `inputs` may start with `..`, any number of times, and hold `..` nowhere
-  else. They hold no `\` and no control character.
-- `directory` and `file` lead nowhere outside. A part of one is made of ASCII letters and
-  digits, `_`, `-` and `.`, and does not start with `-` or `.`. The last part of a `file`
-  ends in `.fs`, and no other part does.
-- Two outputs, and the directories they are in, differ by more than the case of a letter,
-  since some systems take those to be one.
+`directory` and `file` are names, and not paths: **every generated file is in one directory
+beside the manifest, and in none within it.** A name is made of ASCII letters and digits, `_`,
+`-` and `.`, does not start with `-` or `.`, and is of at most 255 bytes. A `file` ends in
+`.fs`. The names of two outputs differ by more than the case of a letter, since some systems
+take those to be one.
 
 ## An output made from another
 
