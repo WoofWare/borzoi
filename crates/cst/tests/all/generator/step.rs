@@ -164,6 +164,8 @@ fn builds(frameworks: &str, arguments: &[&str], assemblies: usize) {
 
     let input = INPUT.replace("{ X : int option }", "{ X : int option ; Y : string }");
     library.put("P/R.fs", input.as_bytes());
+    // It compiles only beside what is generated from the new input.
+    library.put("P/Use.fs", USE.replace(").X", ").Y.Length").as_bytes());
     succeeds("build", &library.project(), arguments);
     let second = library.generated().unwrap();
     assert!(!first.contains("Y :") && second.contains("Y :"), "{second}");
@@ -297,6 +299,27 @@ fn the_check_is_a_target() {
     let compiled = library.compiled();
     succeeds("build", &library.project(), &["-t:BorzoiCheck"]);
     assert_eq!((library.runs(), library.compiled()), (1, compiled));
+}
+
+/// Where the command is may go by what is built, and is as the build has it.
+#[test]
+fn the_command_may_go_by_the_framework() {
+    let library = Library::new(THREE);
+    let directory = library.path("of net8.0;a%41");
+    fs::create_dir(&directory).unwrap();
+    fs::rename(library.path("command"), directory.join("command")).unwrap();
+    let project = fs::read_to_string(library.project()).unwrap();
+    let by_framework = library.path("of $(TargetFramework)%3ba%2541/command");
+    let project = project.replace(
+        library.path("command").to_str().unwrap(),
+        by_framework.to_str().unwrap(),
+    );
+    library.put("P/P.fsproj", project.as_bytes());
+    succeeds("build", &library.project(), &["-f", "net8.0"]);
+    assert_eq!(library.runs(), 1);
+    let check = ["-f", "net8.0", "-t:BorzoiCheck"];
+    succeeds("build", &library.project(), &check);
+    assert_eq!(library.runs(), 1);
 }
 
 /// A project of any name that MSBuild builds: a shell reads none of it.

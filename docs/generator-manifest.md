@@ -133,7 +133,8 @@ built, may import `crates/generator/command/msbuild/Borzoi.Generate.targets`, wi
   project's manifest, and no property, item or symbol of the project; so a file is the same
   whether the build made it or a person did.
 - **What the command says is wrong is an error of the build**, and the compiler is not run.
-- **It runs once in a build**, of however many frameworks, and in each build. Nothing is
+- **It runs once in a build**, of however many frameworks, and in each build. (If the path of
+  the command goes by the framework, it runs once for each.) Nothing is
   compiled again if nothing changed.
 - **An editor's build runs it too**, that asks what the compiler would be told and does not run
   it. So a clean checkout has its files once an editor has opened the project.

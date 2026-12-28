@@ -10,10 +10,12 @@
        A build of several frameworks comes here for each of them, and one of a single framework
        (`-f`) only here. Each asks for one target of one project, that with no framework of its
        own, and MSBuild builds such a target once. That is for speed: two runs of the command
-       at once both succeed. -->
+       at once both succeed. It is told where the command is, as that may go by what it is not
+       told; if it goes by the framework, the command is run for each. -->
   <Target Name="BorzoiGenerate" BeforeTargets="CoreCompile">
     <MSBuild Projects="$(MSBuildProjectFullPath)"
              Targets="_BorzoiRun"
+             Properties="BorzoiGenerateCommand=$([MSBuild]::Escape($(BorzoiGenerateCommand)))"
              RemoveProperties="TargetFramework;RuntimeIdentifier;SelfContained" />
   </Target>
 
@@ -22,7 +24,7 @@
   <Target Name="BorzoiCheck">
     <MSBuild Projects="$(MSBuildProjectFullPath)"
              Targets="_BorzoiRun"
-             Properties="_BorzoiCheck=--check"
+             Properties="BorzoiGenerateCommand=$([MSBuild]::Escape($(BorzoiGenerateCommand)));_BorzoiCheck=--check"
              RemoveProperties="TargetFramework;RuntimeIdentifier;SelfContained" />
   </Target>
 
