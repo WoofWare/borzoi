@@ -738,6 +738,19 @@ fn check_planned_links(
         {
             return Err(format!("relink outside the fixture links: {edit:?}"));
         }
+        // A skipped edit never reaches the callback. Check the plan
+        // even when a dangling target cannot be created on disk.
+        let valid = match edit {
+            Edit::Delete(_) => true,
+            Edit::Link(_, target) => !target.as_os_str().is_empty(),
+            Edit::CreateTarget { link, within } => {
+                within.as_os_str() == root.as_os_str() && host_fs::metadata(link).is_err()
+            }
+            Edit::Write(..) | Edit::Retime(..) => false,
+        };
+        if !valid {
+            return Err(format!("invalid relink edit {edit:?}"));
+        }
         edits.push(edit);
     }
     for link in links {
@@ -782,7 +795,7 @@ fn check_planned_links(
                         created = host_fs::canonicalize(link).ok();
                     }
                 }
-                _ => panic!("unexpected relink edit {edit:?}"),
+                Edit::Write(..) | Edit::Retime(..) => unreachable!("checked before application"),
             });
             assert_eq!(link_tree_snapshot(root), before, "{edit:?} was not undone");
         }
@@ -868,7 +881,14 @@ fn each_relink_is_required_in_isolation() {
 fn malformed_relinks_cannot_hide_in_a_complete_plan() {
     let tmp = TempDir::new().unwrap();
     let root = canon(tmp.path());
-    let links = lay_link_tree(&root, &[]);
+    let links = lay_link_tree(
+        &root,
+        &[LinkSpec {
+            dir: 0,
+            target: LinkTarget::Missing(0),
+            absolute: false,
+        }],
+    );
     let before = link_tree_snapshot(&root);
     let mut planned = crate::observed::soundness::perturbations(&root, &ReadSet::default());
     planned.retain(|p| p.why == Why::Relink);
@@ -879,11 +899,34 @@ fn malformed_relinks_cannot_hide_in_a_complete_plan() {
     merged[0].edits.extend(other.edits);
     assert!(check_planned_links(&root, &links, &before, &merged).is_err());
 
-    planned.push(Perturbation {
-        why: Why::Relink,
-        edits: vec![Edit::Delete(links[0].join(""))],
-    });
-    assert!(check_planned_links(&root, &links, &before, &planned).is_err());
+    let hop = &links[0];
+    for edits in [
+        vec![],
+        vec![Edit::Delete(hop.join(""))],
+        // Retiming a symlink is skipped before the callback runs.
+        vec![Edit::Retime(hop.clone(), std::time::UNIX_EPOCH)],
+        vec![Edit::Write(hop.clone(), vec![])],
+        vec![Edit::Link(hop.clone(), PathBuf::new())],
+        vec![Edit::CreateTarget {
+            link: hop.clone(),
+            within: root.clone(),
+        }],
+        vec![Edit::CreateTarget {
+            link: links[1].clone(),
+            within: root.join("a"),
+        }],
+    ] {
+        let mut malformed = planned.clone();
+        malformed.push(Perturbation {
+            why: Why::Relink,
+            edits,
+        });
+        assert!(
+            check_planned_links(&root, &links, &before, &malformed).is_err(),
+            "accepted an extra {:?}",
+            malformed.last().unwrap()
+        );
+    }
 }
 
 /// A trailing separator on a regular file makes the alias unusable,
