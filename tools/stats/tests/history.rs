@@ -695,21 +695,34 @@ fn a_rerun_may_not_quietly_drop_what_its_earlier_attempt_measured() {
 }
 
 /// The dashboard needs both the last measured value of a retired metric and
-/// the observation that retires it. CI exercises the resulting page with
-/// `dashboard.test.mjs` in the same temporary site directory.
+/// the observation that retires it. A newer series still measures that
+/// metric, so the selected series determines which labels CI should see
+/// when it exercises the page with `dashboard.test.mjs`.
 #[test]
 fn the_dashboard_reads_liveness_off_the_newest_observation() {
     let temp = tempfile::tempdir().unwrap();
     let first = json!({"census": {"kept": 2, "occupied": 7}});
     let last = json!({"census": {"kept": 11}});
-    for (run, commit, statistics) in [
-        (42, "1123456789abcdef0123456789abcdef01234567", &first),
-        (43, COMMIT, &last),
+    let other = json!({"census": {"occupied": 19}});
+    for (run, commit, mode, statistics) in [
+        (
+            42,
+            "1123456789abcdef0123456789abcdef01234567",
+            "all",
+            &first,
+        ),
+        (43, COMMIT, "all", &last),
+        (
+            44,
+            "2123456789abcdef0123456789abcdef01234567",
+            "sample",
+            &other,
+        ),
     ] {
         let summary = write_summary_with_statistics(
             temp.path(),
             "parser-divergence",
-            json!({}),
+            json!({"mode": mode}),
             statistics.clone(),
         );
         let mut record = input(temp.path(), summary);
@@ -722,15 +735,17 @@ fn the_dashboard_reads_liveness_off_the_newest_observation() {
         .unwrap_or_else(|| temp.path().join("site"));
     assert_eq!(
         build_site(&temp.path().join("history"), &output).unwrap(),
-        2
+        3
     );
 
     let data: Vec<Value> =
         serde_json::from_slice(&fs::read(output.join("data.json")).unwrap()).unwrap();
-    assert_eq!(data.len(), 2);
+    assert_eq!(data.len(), 3);
     assert_eq!(data[0]["series"], data[1]["series"]);
+    assert_ne!(data[1]["series"], data[2]["series"]);
     assert_eq!(data[0]["generator"]["statistics"], first);
     assert_eq!(data[1]["generator"]["statistics"], last);
+    assert_eq!(data[2]["generator"]["statistics"], other);
 }
 
 fn input(root: &Path, summary: PathBuf) -> RecordInput {
