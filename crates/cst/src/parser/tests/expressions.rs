@@ -2509,11 +2509,8 @@ fn trait_call_missing_argument_does_not_swallow_following_token() {
     );
 }
 
-/// An incomplete dynamic lookup inside a paren (`(a?)b`, `a?()b`) must recover
-/// cleanly: the `?` argument gate is raw-adjacency–guarded, so it does not drag
-/// the *outside* token across the LexFilter-swallowed `)` into the
-/// `DYNAMIC_EXPR`. Both are FCS errors; we must error, stay lossless, and close
-/// the `PAREN_EXPR` at its own `)` with the following token left a sibling.
+/// The trailing `b` follows the LexFilter-swallowed `)`. It is an application
+/// argument after a parenthesized lookup and a recovery token after `a?()`.
 #[test]
 fn incomplete_dynamic_does_not_swallow_past_closer() {
     for source in ["let x = (a?)b\n", "let x = a?()b\n"] {
@@ -2523,19 +2520,39 @@ fn incomplete_dynamic_does_not_swallow_past_closer() {
             "{source:?} should error on the incomplete dynamic argument"
         );
         assert_lossless(source, &parse);
-        if let Some(dyn_node) = parse
+        let dyn_node = parse
             .root
             .descendants()
             .find(|n| n.kind() == SyntaxKind::DYNAMIC_EXPR)
-        {
-            // The trailing `b` must be left *outside* the dynamic node — it was
-            // not dragged in across the swallowed `)`. (The `b` is the last
-            // non-newline char, so the node must end before it.)
-            assert!(
-                usize::from(dyn_node.text_range().end()) < source.trim_end().len(),
-                "{source:?}: DYNAMIC_EXPR absorbed the token past the swallowed closer ({:?})",
-                dyn_node.text().to_string(),
-            );
+            .expect("recovered dynamic lookup");
+        let trailing = parse
+            .root
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .find(|t| t.text() == "b")
+            .expect("the trailing b");
+        assert!(
+            !trailing
+                .ancestors()
+                .any(|n| n.kind() == SyntaxKind::DYNAMIC_EXPR)
+        );
+        let parent = trailing.parent().unwrap();
+        if source.contains("(a?") {
+            assert_eq!(dyn_node.text(), "a?");
+            let paren = dyn_node.parent().expect("outer parens");
+            assert_eq!(paren.kind(), SyntaxKind::PAREN_EXPR);
+            assert_eq!(paren.text(), "(a?)");
+            assert_eq!(parent.kind(), SyntaxKind::IDENT_EXPR);
+            assert_eq!(parent.parent(), paren.parent());
+            assert_eq!(parent.parent().unwrap().kind(), SyntaxKind::APP_EXPR);
+        } else {
+            assert_eq!(dyn_node.text(), "a?(");
+            assert_eq!(parent.kind(), SyntaxKind::BINDING);
+            assert!(parse.errors.iter().any(|e| {
+                e.span == (12..13)
+                    && e.message
+                        .contains("unexpected token after binding expression")
+            }));
         }
     }
 }
