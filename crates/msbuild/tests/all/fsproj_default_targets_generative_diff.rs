@@ -99,7 +99,7 @@ struct Tally {
     committed_unset: usize,
 }
 
-fn check(oracle: &mut Oracle, files: &[(&str, String)], tally: &mut Tally) {
+fn check(oracle: &mut Oracle, files: &[(&str, String)], tally: &mut Tally) -> Option<String> {
     tally.cases += 1;
     let dir = tempfile::tempdir().unwrap();
     let root = host_fs::canonicalize(dir.path()).unwrap();
@@ -109,7 +109,7 @@ fn check(oracle: &mut Oracle, files: &[(&str, String)], tally: &mut Tally) {
     let path = root.join("p.proj");
     let Some(theirs) = oracle.try_evaluated(&path, &[], &[NAME], &[], &[]) else {
         tally.rejected += 1;
-        return;
+        return None;
     };
     let msbuild = theirs["properties"][NAME].as_str().unwrap_or_default();
     let probe = ReadProbe {
@@ -131,6 +131,7 @@ fn check(oracle: &mut Oracle, files: &[(&str, String)], tally: &mut Tally) {
         PropertyRead::Value(ours) => {
             tally.committed_set += 1;
             assert_eq!(ours, msbuild, "{NAME}, in\n{files:#?}");
+            return Some(ours.clone());
         }
         PropertyRead::Unset => {
             tally.committed_unset += 1;
@@ -138,6 +139,7 @@ fn check(oracle: &mut Oracle, files: &[(&str, String)], tally: &mut Tally) {
         }
         _ => {}
     }
+    None
 }
 
 fn sweep(seed: u64, cases: usize) -> Tally {
@@ -179,4 +181,51 @@ fn many_default_targets_are_committed() {
 fn soak() {
     let (seed, cases) = common::soak_parameters("fsproj_default_targets_generative_diff", 5000);
     sweep(seed, cases);
+}
+
+#[test]
+fn default_targets_follow_depth_first_import_order() {
+    let mut oracle = Oracle::spawn();
+    for parent_first in [true, false] {
+        for enabled in [true, false] {
+            let imports = if parent_first {
+                ["parent.props", "sibling.props"]
+            } else {
+                ["sibling.props", "parent.props"]
+            };
+            let files = [
+                (
+                    "p.proj",
+                    format!(
+                        r#"<Project><Import Project="{}"/><Import Project="{}"/></Project>"#,
+                        imports[0], imports[1]
+                    ),
+                ),
+                (
+                    "parent.props",
+                    format!(
+                        r#"<Project><Import Project="inner.props" Condition="{enabled}"/></Project>"#
+                    ),
+                ),
+                (
+                    "inner.props",
+                    r#"<Project DefaultTargets="Inner"/>"#.to_owned(),
+                ),
+                (
+                    "sibling.props",
+                    r#"<Project DefaultTargets="Sibling"/>"#.to_owned(),
+                ),
+            ];
+            let expected = if parent_first && enabled {
+                "Inner"
+            } else {
+                "Sibling"
+            };
+            assert_eq!(
+                check(&mut oracle, &files, &mut Tally::default()).as_deref(),
+                Some(expected),
+                "{files:#?}"
+            );
+        }
+    }
 }
