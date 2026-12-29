@@ -703,9 +703,9 @@ fn link_tree_snapshot(root: &Path) -> Vec<(PathBuf, String)> {
 
 /// The sweep's symlink perturbations, held to the file system's own
 /// resolution over a generated link tree, with no path resolution in the
-/// check. Each link must be deleted and retargeted to a missing path and
-/// to the destination of every other live link. Even an already dangling
-/// link or a pair of aliases must see a change of spelling. A dangling
+/// check. Each link must be deleted and retargeted to a missing path,
+/// to every other link, and to each destination the file system resolves.
+/// Even an already dangling link must see a change of spelling. A dangling
 /// link writable through the file system must have its target created.
 /// Every attempted edit must leave the original tree intact after undo.
 #[cfg(unix)]
@@ -781,17 +781,17 @@ fn check_planned_links(
             .iter()
             .filter(|other| other.as_os_str() != link.as_os_str())
         {
-            let Ok(names) = host_fs::canonicalize(other) else {
-                continue;
-            };
-            // Require both distinct spellings, so at least one really
-            // changes the link even when the two start as aliases.
-            // Redirecting to `other` can close a cycle through this
-            // link. The redirect to its resolved destination must work.
+            // The alias redirect applies even if the other link dangles
+            // or following the redirect would close a cycle.
             if !retargets
                 .iter()
                 .any(|(target, _)| *target == other.as_os_str())
-                || !retargets.iter().any(|(target, resolved)| {
+            {
+                return Err(format!("{link:?} is never redirected to {other:?}"));
+            }
+            // A live link also supplies a separate, resolvable destination.
+            if let Ok(names) = host_fs::canonicalize(other)
+                && !retargets.iter().any(|(target, resolved)| {
                     *target == names.as_os_str() && resolved.as_ref() == Some(&names)
                 })
             {
@@ -848,6 +848,39 @@ fn a_misspelt_alias_redirect_does_not_count() {
         }
     }
     assert!(check_planned_links(&root, &links, &before, &planned).is_err());
+}
+
+/// A dangling link and a self-cycle have no resolved destination,
+/// but each must still receive a redirect from `hop`.
+#[cfg(unix)]
+#[test]
+fn a_redirect_to_an_unresolved_link_is_required() {
+    let tmp = TempDir::new().unwrap();
+    let root = canon(tmp.path());
+    let specs = [LinkTarget::MissingParent, LinkTarget::Link(1)].map(|target| LinkSpec {
+        dir: 0,
+        target,
+        absolute: false,
+    });
+    let links = lay_link_tree(&root, &specs);
+    let before = link_tree_snapshot(&root);
+    let planned = crate::observed::soundness::perturbations(&root, &ReadSet::default());
+    check_planned_links(&root, &links, &before, &planned).unwrap();
+    for other in &links[1..] {
+        assert!(host_fs::canonicalize(other).is_err());
+        let mut incomplete = planned.clone();
+        incomplete.retain(|p| {
+            !matches!(p.edits.as_slice(),
+                [Edit::Link(link, target)]
+                    if link.as_os_str() == links[0].as_os_str()
+                        && target.as_os_str() == other.as_os_str()
+            )
+        });
+        assert!(
+            check_planned_links(&root, &links, &before, &incomplete).is_err(),
+            "accepted a plan missing the redirect to {other:?}"
+        );
+    }
 }
 
 #[cfg(unix)]
