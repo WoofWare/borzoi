@@ -64,7 +64,7 @@ use crate::common::{
 use crate::unmodelled_contributor_grid::{agrees, env_of};
 use borzoi_cst::syntax::TextRange;
 use borzoi_oracle_harness::manifest::Manifest;
-use borzoi_sema::{AssemblyEnv, Resolution};
+use borzoi_sema::AssemblyEnv;
 use std::collections::HashMap;
 
 /// The site of the `nth` whole-word occurrence of `word` in `line`, once
@@ -1083,17 +1083,6 @@ fn fcs_resolves(g: &Graded) -> bool {
             .is_some_and(|u| u.decl.is_some() || u.assembly.is_some())
 }
 
-/// Whether the walk's answer at a site names a referenced assembly's
-/// entity, member or union case.
-fn assembly_answer(g: &Graded) -> Option<Resolution> {
-    g.resolution.filter(|r| {
-        matches!(
-            r,
-            Resolution::Entity(_) | Resolution::Member { .. } | Resolution::UnionCase { .. }
-        )
-    })
-}
-
 /// Whether FCS never checked an expression's argument: it recorded nothing
 /// there, and reported an error at the head of the same application, which
 /// raised before the argument was checked (an error-level attribute, or a
@@ -1114,26 +1103,26 @@ fn unchecked_argument(g: &Graded, by_label: &HashMap<&str, &Graded>) -> bool {
 /// is graded against FCS's record over the whole path (`whole`, the site
 /// [`Collected::whole_of`] names).
 fn wrong(g: &Graded, whole: Option<&Graded>, env: &AssemblyEnv, graded: &GradedProject) -> bool {
-    if let Some(res) = assembly_answer(g) {
-        let reading = match (&g.record_use, whole) {
-            (None, Some(whole)) => whole,
-            _ => g,
-        };
-        return !(record_is_resolution(reading)
-            && reading
-                .record_use
-                .as_ref()
-                .is_some_and(|u| agrees(env, &graded.proj, &graded.paths, 0, res, u)));
-    }
-    match &g.ours {
+    match g.ours {
         OurVerdict::Declined => false,
-        OurVerdict::Committed(f, r) => fcs_resolution(g) != Some((*f, *r)),
+        OurVerdict::Committed(f, r) => fcs_resolution(g) != Some((f, r)),
+        OurVerdict::Assembly(res) => {
+            let reading = match (&g.record_use, whole) {
+                (None, Some(whole)) => whole,
+                _ => g,
+            };
+            !(record_is_resolution(reading)
+                && reading
+                    .record_use
+                    .as_ref()
+                    .is_some_and(|u| agrees(env, &graded.proj, &graded.paths, 0, res, u)))
+        }
     }
 }
 
 /// Whether the walk commits the site.
 fn commits(g: &Graded) -> bool {
-    matches!(g.ours, OurVerdict::Committed(..)) || assembly_answer(g).is_some()
+    !matches!(g.ours, OurVerdict::Declined)
 }
 
 #[test]
@@ -1198,13 +1187,12 @@ fn case_heads_and_their_binders_agree_with_fcs() {
     for g in &graded.sites {
         if report {
             eprintln!(
-                "  {:<70} fcs {:?} {:?} errors {:?} | ours {:?} {:?}",
+                "  {:<70} fcs {:?} {:?} errors {:?} | ours {:?}",
                 g.label,
                 g.record,
                 g.record_use.as_ref().and_then(|u| u.full_name.as_deref()),
                 g.errors,
-                g.ours,
-                assembly_answer(g)
+                g.ours
             );
         }
         let unchecked = unchecked_argument(g, &by_label);
@@ -1214,13 +1202,12 @@ fn case_heads_and_their_binders_agree_with_fcs() {
             .and_then(|w| by_label.get(w.as_str()).copied());
         if wrong(g, whole, &env, &graded) && !unchecked {
             failures.push(format!(
-                "[{}] FCS {:?} {:?} (errors {:?}) | we gave {:?} {:?}",
+                "[{}] FCS {:?} {:?} (errors {:?}) | we gave {:?}",
                 g.label,
                 g.record,
                 g.record_use.as_ref().and_then(|u| u.full_name.as_deref()),
                 g.errors,
-                g.ours,
-                assembly_answer(g)
+                g.ours
             ));
         }
         let fcs = match (fcs_resolves(g), g.errors.is_empty()) {

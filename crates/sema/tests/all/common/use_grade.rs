@@ -143,6 +143,9 @@ pub enum FcsVerdict {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OurVerdict {
     Committed(usize, TextRange),
+    /// The source-only grids have no assembly target to accept. A grid
+    /// with explicit references checks this handle against the FCS record.
+    Assembly(Resolution),
     Declined,
 }
 
@@ -158,8 +161,6 @@ pub struct Graded {
     pub record: Option<(usize, TextRange)>,
     /// The number of every error diagnostic overlapping the site.
     pub errors: Vec<i64>,
-    /// What the walk recorded at the site, committed or not.
-    pub resolution: Option<Resolution>,
     /// FCS's use (or else definition) at the site whatever its diagnostics:
     /// [`Self::record`] in full, for a grid that grades an answer into a
     /// referenced assembly, whose declaration has no range.
@@ -361,17 +362,25 @@ pub fn grade_project_with_refs(
             let res = proj.file(site.file).resolution_at(site.range);
             let ours = match res {
                 Some(r @ (Resolution::Item(_) | Resolution::EarlierFileType { .. })) => {
-                    proj.item_def(r).map_or(OurVerdict::Declined, |(f, def)| {
-                        OurVerdict::Committed(f, def.range)
-                    })
+                    let (file, def) = proj.item_def(r).expect("project definition of item");
+                    OurVerdict::Committed(file, def.range)
                 }
-                Some(r @ Resolution::Local(_)) => proj
-                    .file(site.file)
-                    .resolved_def(r)
-                    .map_or(OurVerdict::Declined, |def| {
-                        OurVerdict::Committed(site.file, def.range)
-                    }),
-                _ => OurVerdict::Declined,
+                Some(r @ Resolution::Local(_)) => {
+                    let def = proj
+                        .file(site.file)
+                        .resolved_def(r)
+                        .expect("local definition");
+                    OurVerdict::Committed(site.file, def.range)
+                }
+                Some(
+                    r @ (Resolution::Entity(_)
+                    | Resolution::Member { .. }
+                    | Resolution::UnionCase { .. }),
+                ) => OurVerdict::Assembly(r),
+                None | Some(Resolution::Deferred(_)) => OurVerdict::Declined,
+                Some(Resolution::Unresolved) => {
+                    panic!("{}: unexpected unresolved answer", site.label)
+                }
             };
             Graded {
                 label: site.label.clone(),
@@ -379,7 +388,6 @@ pub fn grade_project_with_refs(
                 ours,
                 record: record_at,
                 errors: here,
-                resolution: res,
                 record_use: found.cloned(),
             }
         })
@@ -398,6 +406,7 @@ pub fn grade_project_with_refs(
 pub fn is_wrong(g: &Graded) -> bool {
     match (&g.fcs, &g.ours) {
         (_, OurVerdict::Declined) => false,
+        (_, OurVerdict::Assembly(_)) => true,
         (
             FcsVerdict::Resolved(f, r) | FcsVerdict::FreshBinder(f, r),
             OurVerdict::Committed(of, or),
@@ -497,4 +506,35 @@ pub fn assert_sound_and_live(
         "{what}: must-commit controls do not commit FCS's answer:\n{}",
         missing.join("\n")
     );
+}
+
+/// FCS never sees the assembly in this deliberately mismatched project.
+/// A member the walk names there contradicts FCS's rejection of the site.
+#[test]
+fn a_referenced_member_at_a_rejected_source_site_is_wrong() {
+    let env = crate::unmodelled_contributor_grid::env_of(&[super::ensure_assembly_fixture_built()]);
+    let mut file = FileBuilder::new(0);
+    file.line("module Use");
+    let mut sites = Vec::new();
+    file.probe(
+        "let x = Demo.Calc.Zero()",
+        "Demo.Calc.Zero",
+        "member".into(),
+        &mut sites,
+    );
+    let graded = grade_in(
+        "source_rejected_member",
+        &[("Use.fs", file.text)],
+        &sites,
+        &env,
+    );
+    let [site] = graded.as_slice() else {
+        panic!("one member probe")
+    };
+    assert_eq!(site.fcs, FcsVerdict::Rejected);
+    assert!(matches!(
+        site.ours,
+        OurVerdict::Assembly(Resolution::Member { .. })
+    ));
+    assert!(is_wrong(site));
 }
