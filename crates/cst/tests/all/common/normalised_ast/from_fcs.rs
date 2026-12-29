@@ -2097,10 +2097,9 @@ fn fcs_syn_long_ident(v: &Value) -> Vec<String> {
 /// FCS reads the scrutinee off the pattern's identifier, whose text is the
 /// compiled name (`op_Addition`), and leaves the spelling behind. The scrutinee
 /// of any other parameter is returned as it is.
-fn as_spelled(scrutinee: NormalisedExpr, clauses: &[NormalisedMatchClause]) -> NormalisedExpr {
+fn as_spelled(scrutinee: NormalisedExpr, pat: &NormalisedPat) -> NormalisedExpr {
     if let NormalisedExpr::Ident(_) = &scrutinee
-        && let [clause] = clauses
-        && let NormalisedPat::As { rhs, .. } = &clause.pat
+        && let NormalisedPat::As { rhs, .. } = pat
         && let NormalisedPat::Named(name) = rhs.under_access()
         && !name.starts_with(|c: char| c.is_alphabetic() || c == '_')
     {
@@ -2954,26 +2953,23 @@ fn fcs_expr(v: &Value) -> NormalisedExpr {
             //                   expr: SynExpr * clauses: SynMatchClause list *
             //                   range: range * trivia: SynExprMatchTrivia`
             // (`SyntaxTree.fsi:847`). Field 1 is the scrutinee, field 2 the
-            // clause list; the debug-point, range, and trivia slots are
-            // elided. We only reach this arm through the synthetic
-            // `fun`-parameter lowering (FCS's `SimplePatOfPat` match
-            // scaffold) — a surface `match` expression isn't parsed yet.
+            // clause list. `SimplePatOfPat` gives a parameter match a single
+            // clause and an invisible debug point. A written match has
+            // `DebugPointAtBinding.Yes` even inside a lowered lambda.
             let f = fields(v);
             let clause_list = f[2]
                 .as_array()
                 .expect("SynExpr.Match clauses field must be a JSON array");
             let clauses: Vec<_> = clause_list.iter().map(fcs_match_clause).collect();
             let mut scrutinee = fcs_expr(&f[1]);
-            // The debug point of the match FCS makes of a parameter; a source
-            // one's is its range (`DebugPointAtBinding.Yes`).
-            if case_name(&f[0]) == "NoneAtInvisible" {
-                scrutinee = as_spelled(scrutinee, &clauses);
+            if case_name(&f[0]) == "NoneAtInvisible"
+                && let [clause] = clauses.as_slice()
+            {
+                scrutinee = as_spelled(scrutinee, &clause.pat);
+                scrutinee = super::canonicalise_scrutinee(scrutinee, &clause.pat);
             }
             NormalisedExpr::Match {
-                // Canonicalise the scrutinee's generated `_arg<N>` index (see
-                // `super::canonicalise_scrutinee`); the our-side projector does
-                // the same at its `Match` construction.
-                scrutinee: Box::new(super::canonicalise_scrutinee(scrutinee)),
+                scrutinee: Box::new(scrutinee),
                 clauses,
             }
         }
@@ -2991,7 +2987,7 @@ fn fcs_expr(v: &Value) -> NormalisedExpr {
                 .as_array()
                 .expect("SynExpr.MatchBang clauses field must be a JSON array");
             NormalisedExpr::MatchBang {
-                scrutinee: Box::new(super::canonicalise_scrutinee(fcs_expr(&f[1]))),
+                scrutinee: Box::new(fcs_expr(&f[1])),
                 clauses: clause_list.iter().map(fcs_match_clause).collect(),
             }
         }

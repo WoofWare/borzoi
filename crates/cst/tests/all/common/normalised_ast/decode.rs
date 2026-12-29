@@ -377,10 +377,8 @@ pub(super) fn strip_backticks(text: &str) -> &str {
 /// preceding file. The index carries no syntactic information: the name is a
 /// fresh scrutinee, never user-referenced, so canonicalising it on **both**
 /// projectors compares the lowering's *structure* (the synthesised `match` and
-/// its clauses) without coupling the diff to FCS's counter bookkeeping. A user
-/// identifier literally spelled `_arg<N>` is collapsed identically on both
-/// sides, so the comparison stays sound (it can only ever make both sides agree,
-/// never mask a structural difference).
+/// its clauses) without coupling the diff to FCS's counter bookkeeping.
+/// The caller must establish that the identifier is generated.
 pub(super) fn canonicalise_synth_arg(text: &str) -> String {
     if let Some(rest) = text.strip_prefix("_arg")
         && !rest.is_empty()

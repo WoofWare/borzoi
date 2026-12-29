@@ -2,7 +2,9 @@
 //! pattern-matching lambdas. Split out of the former monolithic
 //! `parser_diff.rs`.
 
-use crate::common::{assert_asts_match, assert_asts_match_allow_errors};
+use crate::common::{
+    assert_asts_match, assert_asts_match_allow_errors, assert_asts_match_projecting,
+};
 
 /// Phase 5.2 — `fun x -> x`: the smallest valid `fun`-lambda. Exercises
 /// `Virtual::Fun` dispatch in `parse_minus_expr`, a single atomic
@@ -835,24 +837,58 @@ fn diff_ast_fun_arg_counter_carries_across_types() {
     );
 }
 
-/// A source identifier literally spelled `_arg<N>` on the named side of an `as`
-/// pattern (`fun (x as _arg1) -> _arg1`). FCS's `As(_, Named id)` special-case
-/// scrutinises the *user* name, so the scrutinee is `Ident "_arg1"`. The diff
-/// canonicalises `_arg<N>` on both sides (`canonicalise_synth_arg`), so the
-/// user-written name collapses identically and the lowering still matches.
+/// A trailing wildcard shifts the generated index. An `as` binder supplies
+/// its own name even though FCS also generates a match for that parameter.
 #[test]
-fn diff_ast_fun_as_pattern_user_arg_name() {
-    assert_asts_match("let f = fun (x as _arg1) -> _arg1\n");
+fn diff_ast_fun_scaffold_preserves_only_source_indices() {
+    use crate::common::normalised_ast::{NormalisedDecl, NormalisedExpr, NormalisedRoot};
+
+    for (source, expected) in [
+        ("fun 0 -> 1\n", "_arg"),
+        ("fun 0 _ -> 1\n", "_arg"),
+        ("fun (x as _arg1) -> _arg1\n", "_arg1"),
+        ("fun (x as _arg2) -> _arg2\n", "_arg2"),
+    ] {
+        let NormalisedRoot::Impl(file) = assert_asts_match_projecting(source) else {
+            panic!("expected an implementation file for {source:?}");
+        };
+        let [NormalisedDecl::Expr(NormalisedExpr::Lambda { body, .. })] =
+            file.modules[0].decls.as_slice()
+        else {
+            panic!("expected a lambda for {source:?}");
+        };
+        let NormalisedExpr::Match { scrutinee, .. } = body.as_ref() else {
+            panic!("expected a generated match for {source:?}");
+        };
+        assert_eq!(
+            **scrutinee,
+            NormalisedExpr::Ident(expected.into()),
+            "{source:?}"
+        );
+    }
 }
 
-/// Distinct *source* identifiers named `_arg<N>` used as ordinary value
-/// references (`let f _arg1 _arg2 = _arg1, _arg2`) must stay distinct: the
-/// `_arg<N>` canonicalisation is scoped to `match` *scrutinees*
-/// (`canonicalise_scrutinee`), so general value references are untouched and a
-/// projector regression that mis-ordered them would still be caught.
+/// Change just the reference, leaving both declarations in place.
 #[test]
 fn diff_ast_user_arg_named_value_refs_stay_distinct() {
-    assert_asts_match("let f _arg1 _arg2 = _arg1, _arg2\n");
+    let mut collapsed = Vec::new();
+    for source in [
+        "let f _arg1 _arg2 = $\n",
+        "let f _arg1 _arg2 = _arg1, $\n",
+        "let f _arg1 _arg2 = match $ with | true -> 1 | false -> 0\n",
+        "let f _arg1 _arg2 = async { match! $ with | true -> return 1 | false -> return 0 }\n",
+        "let f _arg1 _arg2 = fun 0 -> match $ with x -> x\n",
+    ] {
+        let first = assert_asts_match_projecting(&source.replace('$', "_arg1"));
+        let second = assert_asts_match_projecting(&source.replace('$', "_arg2"));
+        if first == second {
+            collapsed.push(source);
+        }
+    }
+    assert!(
+        collapsed.is_empty(),
+        "lost source references in {collapsed:?}"
+    );
 }
 
 // ---- Phase 11 error recovery: incomplete lambda body ---------------------

@@ -1540,12 +1540,9 @@ pub enum NormalisedExpr {
     },
     /// `SynExpr.Match of spBind * expr: SynExpr * clauses: SynMatchClause
     ///                   list * range * trivia` (`SyntaxTree.fsi:847`).
-    /// We don't parse a surface `match` expression yet; this variant
-    /// exists because FCS *synthesises* `Match` scaffolding when it lowers
-    /// a non-simple `fun` parameter (a const, `null`, ctor-app, …) into a
-    /// compiler-generated `_argN` simple pat plus
-    /// `match _argN with <pat> -> body` (`SyntaxTreeOps.fs:357-369`). The
-    /// debug-point, range, and trivia slots are elided.
+    /// Covers both written matches and the matches FCS synthesises when
+    /// lowering non-simple `fun` parameters. The debug point distinguishes
+    /// these during projection so only generated names lose their indices.
     Match {
         scrutinee: Box<NormalisedExpr>,
         clauses: Vec<NormalisedMatchClause>,

@@ -21,26 +21,17 @@ mod model;
 
 pub(in crate::common) use from_fcs::{fcs_component_info_idents, fcs_record_decl_field};
 
-/// Canonicalise a `match` / `match!` **scrutinee** identifier: a bare `_arg<N>`
-/// collapses to `_arg`, dropping FCS's stateful `SynArgNameGenerator` index.
-/// Applied identically on both projectors at every
-/// [`model::NormalisedExpr::Match`] / [`model::NormalisedExpr::MatchBang`]
-/// construction point (see [`decode::canonicalise_synth_arg`]).
-///
-/// Scoping to the *scrutinee* position keeps it off general value references —
-/// the body of `let f _arg1 _arg2 = _arg1, _arg2` keeps its two distinct names,
-/// so a projector regression that mis-ordered them is still caught.
-///
-/// It does also touch a *surface* `match _arg1 with …` (FCS bakes the synthetic
-/// `fun`-lowering scaffold into `parsedData`, so a generated `match _arg<N>`
-/// and a user-written one are indistinguishable at this projection point). That
-/// is sound: a surface scrutinee identifier is read **verbatim from source on
-/// both sides** — only *synthetic* args are numbered — so the two projectors
-/// always already agree on its name, and collapsing both to `_arg` changes the
-/// value but never the equality. The index divergence this exists to absorb can
-/// arise *only* for a generated scrutinee, never a source one, so no real
-/// difference is masked.
-pub(super) fn canonicalise_scrutinee(scrutinee: model::NormalisedExpr) -> model::NormalisedExpr {
+/// Drop the generated index only in the match that lowers a `fun` parameter.
+/// Even there, `p as name` supplies a source identifier for the scrutinee.
+pub(super) fn canonicalise_scrutinee(
+    scrutinee: model::NormalisedExpr,
+    pat: &model::NormalisedPat,
+) -> model::NormalisedExpr {
+    if let model::NormalisedPat::As { rhs, .. } = pat
+        && matches!(rhs.under_access(), model::NormalisedPat::Named(_))
+    {
+        return scrutinee;
+    }
     match scrutinee {
         model::NormalisedExpr::Ident(name) => {
             model::NormalisedExpr::Ident(decode::canonicalise_synth_arg(&name))
