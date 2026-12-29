@@ -441,6 +441,17 @@ fn sdk_style_netcoreapp_fsharp_property_functions_leave_no_cause() {
     )
     .unwrap_or_else(|e| panic!("our parse: {e}"));
 
+    let properties = run_get_items_and_properties(
+        &proj,
+        "PackageReference",
+        &["MSBuildBinPath", "_FSharpCoreLibraryPacksFolder"],
+    )
+    .properties;
+    let expected = Path::new(&properties["MSBuildBinPath"]).join("FSharp/library-packs");
+    let packs = "_FSharpCoreLibraryPacksFolder";
+    assert_eq!(Path::new(&properties[packs]), expected);
+    assert_eq!(Path::new(&parsed.properties[packs]), expected);
+
     // The F# props file uses exactly these property-function fragments; if any
     // still failed to evaluate it would surface as an `UnsupportedProperty
     // Expression`/`UnsupportedCondition` cause quoting the fragment.
