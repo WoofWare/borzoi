@@ -14,10 +14,62 @@ use std::path::Path;
 
 use borzoi_astgen::{consumer, facade, lock, wire};
 
+/// The paths owned by astgen, independently of its output list. A
+/// published facade's lock and consumer fixture are inputs.
+fn expected_outputs() -> BTreeSet<String> {
+    let mut paths: BTreeSet<_> = [
+        "crates/cst/facades/union.lock",
+        "crates/cst/src/syntax/generated/features.rs",
+        "crates/cst/src/syntax/generated/union_decls.rs",
+        "crates/cst/src/syntax/generated/union_exprs.rs",
+        "crates/cst/src/syntax/generated/union_pats.rs",
+        "crates/cst/src/syntax/generated/union_standalone.rs",
+        "crates/cst/src/syntax/generated/union_types.rs",
+        "crates/cst/src/syntax/generated/union_views.rs",
+        "crates/cst/src/syntax/generated/facades/mod.rs",
+        "crates/cst/tests/all/facade_consumers/mod.rs",
+        "crates/cst/tests/all/facade_properties/matrix.rs",
+        "crates/cst/tests/all/syntax_wire/table.rs",
+        "crates/syntax-wire/src/generated/mod.rs",
+        "crates/syntax-wire/src/generated/write/mod.rs",
+    ]
+    .map(str::to_owned)
+    .into();
+    for version in facade::versions() {
+        let module = version.module();
+        paths.insert(format!(
+            "crates/cst/src/syntax/generated/facades/{module}.rs"
+        ));
+        if !facade::PUBLISHED.contains(&module.as_str()) {
+            paths.insert(format!("crates/cst/facades/{module}.lock"));
+        } else if lock::parse(&facade::checked_in_lock(&version).expect("published lock"))
+            .unwrap()
+            .alias_of()
+            .is_none()
+        {
+            paths.insert(format!("crates/syntax-wire/schemas/{module}.txt"));
+            paths.insert(format!("crates/syntax-wire/src/generated/{module}.rs"));
+            paths.insert(format!(
+                "crates/syntax-wire/src/generated/write/{module}.rs"
+            ));
+        }
+    }
+    paths
+}
+
 #[test]
 fn generated_facades_are_up_to_date() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for (rel_path, generated) in borzoi_astgen::all_outputs() {
+    let outputs = borzoi_astgen::all_outputs();
+    let mut actual = BTreeSet::new();
+    for (path, _) in &outputs {
+        assert!(
+            actual.insert(path.clone()),
+            "duplicate generated path {path}"
+        );
+    }
+    assert_eq!(actual, expected_outputs(), "astgen output inventory");
+    for (rel_path, generated) in outputs {
         let path = root.join(rel_path);
         let on_disk = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
