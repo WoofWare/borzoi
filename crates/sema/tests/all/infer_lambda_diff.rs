@@ -22,7 +22,9 @@ use std::collections::HashMap;
 
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange, TextSize};
-use borzoi_sema::{PrecedingTypes, ProjectItems, SyntaxRecovery, infer_file, resolve_file};
+use borzoi_sema::{
+    PrecedingTypes, ProjectItems, Resolution, SyntaxRecovery, infer_file, resolve_file,
+};
 
 use crate::common::{GradedDumps, fixture_file, full_bcl_env, try_invoke_fcs_dump};
 
@@ -461,6 +463,11 @@ fn a_parameter_typed_by_its_domain_resolves_a_member_in_the_body() {
         let member = inferred.member_resolution_at(range);
         if binder.is_empty() {
             assert!(
+                dumps.errors.iter().any(|e| e.line == line && e.code == 72),
+                "{case}: expected FS0072 on the access line, got {:?}",
+                dumps.errors
+            );
+            assert!(
                 member.is_none(),
                 "{case}: `Length` resolved on a receiver open at the access"
             );
@@ -472,6 +479,17 @@ fn a_parameter_typed_by_its_domain_resolves_a_member_in_the_body() {
             dumps.errors
         );
         assert_eq!(committed.map(String::as_str), Some(binder), "{case}");
-        assert!(member.is_some(), "{case}: `Length` not resolved");
+        let Some(Resolution::Member { parent, idx }) = member else {
+            panic!("{case}: expected a member at Length, got {member:?}");
+        };
+        assert_eq!(env.entity_full_name(parent), "System.String", "{case}");
+        assert_eq!(env.member_display_name(parent, idx), "Length", "{case}");
+        assert!(
+            matches!(
+                env.member_at(parent, idx),
+                borzoi_assembly::Member::Property(_)
+            ),
+            "{case}"
+        );
     }
 }
