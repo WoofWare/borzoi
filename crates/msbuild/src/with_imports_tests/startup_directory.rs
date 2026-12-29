@@ -7,7 +7,7 @@
 //! resolve seeds nothing.
 
 use super::*;
-use crate::observed::soundness::{Why, sweep};
+use crate::observed::soundness::{Edit, Why, perturbations, sweep, with_edits};
 use tempfile::TempDir;
 
 /// The project's copy of the name.
@@ -113,12 +113,31 @@ fn retargeting_the_startup_directory_s_link_invalidates_the_evaluation() {
     // A second link for the sweep to retarget the first to.
     std::os::unix::fs::symlink(root.join("two"), root.join("other")).unwrap();
     let evaluate = || started_in(&project, COPY, &HashMap::new(), Some(&start));
+    let original = evaluate();
     assert_eq!(
-        committed_seen(&evaluate()),
-        Some(root.join("one").to_str().unwrap())
+        original.property("Seen"),
+        crate::PropertyRead::Value(root.join("one").to_str().unwrap().to_owned())
     );
+    assert!(original.read_set.first_stale().is_none());
     let tally = sweep(&root, &evaluate, &[]);
     assert!(tally.moved(Why::Relink) > 0, "{tally:?}");
+    let planned = perturbations(&root, &original.read_set);
+    let expected = Edit::Link(start.clone(), root.join("two"));
+    let retarget = planned
+        .iter()
+        .find(|p| p.why == Why::Relink && p.edits == std::slice::from_ref(&expected))
+        .expect("the sweep must retarget start from one to two");
+    with_edits(&retarget.edits, || {
+        assert_eq!(canon(&start), root.join("two"));
+        assert!(original.read_set.first_stale().is_some());
+        assert_eq!(
+            evaluate().property("Seen"),
+            crate::PropertyRead::Value(root.join("two").to_str().unwrap().to_owned())
+        );
+    })
+    .expect("retarget start");
+    assert_eq!(canon(&start), root.join("one"));
+    assert!(original.read_set.first_stale().is_none());
 }
 
 /// An import the startup directory selects, then the self-default idiom over
