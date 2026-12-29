@@ -209,16 +209,25 @@ fn array_type_paren_head_omits_hpba_placeholder() {
 fn array_suffix_does_not_consume_past_swallowed_rparen() {
     let source = "(x : int[), y)\n";
     let parse = parse(source);
-    // Source is malformed; we don't care about the diagnostic shape,
-    // only that the array-suffix scope is properly bounded.
+    use crate::syntax::{ArrayType, AstNode, Type};
+    assert!(!parse.errors.is_empty());
+    assert_lossless(source, &parse);
     let arr = parse
         .root
         .descendants()
-        .find(|n| n.kind() == SyntaxKind::ARRAY_TYPE);
-    let Some(arr) = arr else {
-        return;
+        .find_map(ArrayType::cast)
+        .expect("recovered array type");
+    let Some(Type::LongIdent(element)) = arr.element_type() else {
+        panic!("expected an int element in {arr:?}");
     };
+    assert_eq!(element.syntax().text(), "int");
+    assert_eq!(arr.syntax().text(), "int[");
+    assert_eq!(
+        usize::from(arr.syntax().text_range().end()),
+        source.find(')').unwrap()
+    );
     let toks: Vec<_> = arr
+        .syntax()
         .children_with_tokens()
         .filter_map(|el| el.into_token())
         .filter(|t| !t.kind().is_trivia())
