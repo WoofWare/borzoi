@@ -330,6 +330,12 @@ fn a_path_is_of_a_bounded_length() {
         assert_eq!(text.len(), bytes);
         assert_eq!(SourcePath::new(&text).is_ok(), is_one, "{bytes}");
     }
+    for (bytes, is_one) in [(1023, true), (1024, true), (1025, false)] {
+        let text = format!("{}{}", "é/".repeat(333), "a".repeat(bytes - 999));
+        assert_eq!(text.len(), bytes);
+        assert!(text.chars().count() < 1024);
+        assert_eq!(SourcePath::new(&text).is_ok(), is_one, "{bytes} bytes");
+    }
     for (bytes, is_one) in [(254, true), (255, true), (256, false), (100_001, false)] {
         let directory = "a".repeat(bytes);
         assert_eq!(OutputName::directory(&directory).is_ok(), is_one, "{bytes}");
