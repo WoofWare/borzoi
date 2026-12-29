@@ -36,6 +36,14 @@ corpus_diff_job_runs() {
   ruby -ryaml -e '
     workflow = YAML.safe_load(STDIN.read)
     job = workflow.fetch("jobs").fetch("corpus-diff")
+    # Actions ignores keyword case. Check only the workflow, job and step
+    # mappings, leaving identifiers, action inputs and environment names alone.
+    sections = [workflow, job, *job.fetch("steps", [])]
+    mixed = sections.flat_map(&:keys).grep(String).find { |key| key != key.downcase }
+    if mixed
+      puts "noncanonical workflow keyword #{mixed}"
+      exit
+    end
     if workflow.key?("defaults") || (job.keys & %w[if continue-on-error defaults needs strategy]).any?
       puts "unexpected project gate settings"
     end
@@ -77,6 +85,29 @@ SETUP
   # one the local script never runs, which is the drift this guards against.
   assert_eq "corpus-diff job runs the setup, then every gate step in order" \
     "$expected" "$(corpus_diff_job_runs < "$repo/.github/workflows/ci.yml")"
+  assert_eq "mixed-case workflow defaults are rejected" \
+    'noncanonical workflow keyword Defaults' \
+    "$(corpus_diff_job_runs <<< '{Defaults: {run: {shell: sh}}, jobs: {corpus-diff: {steps: []}}}')"
+  assert_eq "a mixed-case condition cannot disable the project job" \
+    'noncanonical workflow keyword If' \
+    "$(corpus_diff_job_runs <<'YAML'
+jobs:
+  corpus-diff:
+    If: false
+    steps:
+      - run: bash tools/ci/project-corpus-gate.sh resolution
+YAML
+)"
+  assert_eq "a mixed-case setting cannot make a project step optional" \
+    'noncanonical workflow keyword Continue-On-Error' \
+    "$(corpus_diff_job_runs <<'YAML'
+jobs:
+  corpus-diff:
+    steps:
+      - run: bash tools/ci/project-corpus-gate.sh resolution
+        Continue-On-Error: true
+YAML
+)"
   assert_eq "a second command in the same block is visible" \
     $'run: bash tools/ci/project-corpus-gate.sh resolution\n  bash tools/ci/project-corpus-gate.sh xml-doc-source' \
     "$(corpus_diff_job_runs <<'YAML'

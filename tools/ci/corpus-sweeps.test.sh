@@ -48,6 +48,15 @@ job_of() {
 ci_steps() {
   ruby -ryaml -e '
     workflow = YAML.safe_load(STDIN.read)
+    # Actions ignores keyword case. Check only the workflow, job and step
+    # mappings, leaving identifiers, action inputs and environment names alone.
+    jobs = workflow.fetch("jobs").values
+    sections = [workflow, *jobs, *jobs.flat_map { |job| job.fetch("steps", []) }]
+    mixed = sections.flat_map(&:keys).grep(String).find { |key| key != key.downcase }
+    if mixed
+      puts "noncanonical workflow keyword #{mixed}"
+      exit
+    end
     workflow.fetch("jobs").each do |name, job|
       job.fetch("steps", []).each do |step|
         command = step.fetch("run", "")
@@ -212,6 +221,32 @@ jobs:
       - name: Recovery
         run: bash tools/ci/corpus-sweeps.sh recovery
         if: false
+YAML
+)"
+
+assert_eq "mixed-case workflow defaults are rejected" \
+  'noncanonical workflow keyword Defaults' \
+  "$(ci_steps <<< '{Defaults: {run: {shell: sh}}, jobs: {test-cst: {steps: []}}}')"
+assert_eq "a mixed-case setting cannot make a sweep optional" \
+  'noncanonical workflow keyword Continue-On-Error' \
+  "$(ci_steps <<'YAML'
+jobs:
+  test-cst:
+    steps:
+      - run: bash tools/ci/corpus-sweeps.sh recovery
+        if: steps.gate.outputs.run == 'true'
+        Continue-On-Error: true
+YAML
+)"
+
+assert_eq "a mixed-case condition cannot disable the sweep prerequisite" \
+  'noncanonical workflow keyword If' \
+  "$(ci_steps <<'YAML'
+jobs:
+  changes:
+    If: false
+    steps:
+      - run: bash tools/ci/detect-changes.sh
 YAML
 )"
 
