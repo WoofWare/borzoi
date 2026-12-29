@@ -768,6 +768,55 @@ pub(crate) struct SigProject {
     pub(crate) fcs_must_not_declare: Vec<&'static str>,
 }
 
+/// The reference fixture has top-level modules and their values. Both
+/// their assembly and their qualified name are part of a commitment.
+pub(crate) fn assert_reference(
+    env: &AssemblyEnv,
+    res: Resolution,
+    assembly: &str,
+    full_name: &str,
+    kind: &str,
+) {
+    let (handle, name, actual_kind) = match res {
+        Resolution::Member { parent, idx } => (
+            parent,
+            format!(
+                "{}.{}",
+                env.entity_full_name(parent),
+                env.member_display_name(parent, idx)
+            ),
+            "member",
+        ),
+        Resolution::Entity(h) => (
+            h,
+            env.entity_full_name(h),
+            if env.entity_class(h) == Some(borzoi_sema::SemanticClass::Module) {
+                "module"
+            } else {
+                "type"
+            },
+        ),
+        other => panic!("expected {assembly}:{full_name}, got {other:?}"),
+    };
+    assert_eq!(env.entity(handle).assembly.name, assembly, "{full_name}");
+    assert_eq!(name, full_name);
+    assert_eq!(actual_kind, kind, "{full_name}");
+}
+
+pub(crate) fn assert_import(
+    env: &AssemblyEnv,
+    res: Resolution,
+    u: &crate::common::NormalisedProjectUse,
+) {
+    assert_reference(
+        env,
+        res,
+        u.assembly.as_deref().expect("declaring assembly"),
+        u.full_name.as_deref().expect("imported name"),
+        u.kind.as_deref().expect("symbol kind"),
+    );
+}
+
 /// The signature-aware sibling of `resolve_project_diff`'s
 /// `assert_matches_fcs`: materialise the tree (real stems + directories — the
 /// QNOF inputs), feed FCS the interleaved Compile order, resolve with the
@@ -824,8 +873,18 @@ pub(crate) fn assert_sig_matches_fcs(p: &SigProject) {
             if u.start == u.end {
                 continue;
             }
-            let Some(decl) = &u.decl else { continue };
             let use_range = span(u.start, u.end);
+            let Some(decl) = &u.decl else {
+                if let Some(
+                    res @ (Resolution::Entity(_)
+                    | Resolution::Member { .. }
+                    | Resolution::UnionCase { .. }),
+                ) = rf.resolution_at(use_range)
+                {
+                    assert_import(&env, res, u);
+                }
+                continue;
+            };
             match rf.resolution_at(use_range) {
                 None | Some(Resolution::Deferred(_)) => {}
                 Some(Resolution::Unresolved) => {
@@ -1280,7 +1339,8 @@ fn signature_matrix_agrees_with_fcs_per_reference() {
                             }
                             Some(u) if u.assembly.is_some() => match ours {
                                 None | Some(Resolution::Deferred(_)) => deferrals += 1,
-                                Some(Resolution::Member { .. } | Resolution::Entity(_)) => {
+                                Some(res @ (Resolution::Member { .. } | Resolution::Entity(_))) => {
+                                    assert_import(env, res, u);
                                     assembly_agreements += 1;
                                 }
                                 other => panic!(

@@ -25,8 +25,9 @@ use crate::common::{
     FileUses, fixture_tree, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
 };
 use crate::resolve_signatures::{
-    SigProject, assert_item_in, assert_sig_matches_fcs, assert_uncommitted, ensure_reflib_built,
-    parsed_source_file, project, project_at, reflib_env, res_at, span,
+    SigProject, assert_import, assert_item_in, assert_reference, assert_sig_matches_fcs,
+    assert_uncommitted, ensure_reflib_built, parsed_source_file, project, project_at, reflib_env,
+    res_at, span,
 };
 
 /// Assert the use committed to an `Item` whose def is the (unique) `ident`
@@ -2345,7 +2346,8 @@ fn module_private_drops_to_the_colliding_assembly_member() {
             "module Use\n\nlet b = ProbeNs.Shared.shown\nlet c = ProbeNs.Shared.bar\n",
         ),
     ];
-    let proj = resolve_project_files(&project(&files), &reflib_env());
+    let env = reflib_env();
+    let proj = resolve_project_files(&project(&files), &env);
     assert_def_ident(
         &proj,
         &files,
@@ -2354,16 +2356,10 @@ fn module_private_drops_to_the_colliding_assembly_member() {
         "shown",
         "inside reading of the private module past the assembly collision",
     );
-    let shown = res_at(&proj, &files, 3, "ProbeNs.Shared.shown");
-    assert!(
-        matches!(shown, Some(Resolution::Member { .. })),
-        "outside `shown` must fall through to the assembly member, got {shown:?}"
-    );
-    let bar = res_at(&proj, &files, 3, "ProbeNs.Shared.bar");
-    assert!(
-        matches!(bar, Some(Resolution::Member { .. })),
-        "outside `bar` must fall through to the assembly member, got {bar:?}"
-    );
+    for path in ["ProbeNs.Shared.shown", "ProbeNs.Shared.bar"] {
+        let member = res_at(&proj, &files, 3, path).expect("outside fall-through");
+        assert_reference(&env, member, "SemaSignatureRefLib", path, "member");
+    }
 }
 
 /// The namespace-direct twin, pinned as a known over-deferral: FCS's
@@ -2836,6 +2832,7 @@ enum SiteVerdict {
 /// no claim. Panics on any wrong commit; returns the verdict family so a
 /// sweep can assert it is not vacuously deferring everywhere.
 fn site_verdict_vs_fcs(
+    env: &AssemblyEnv,
     proj: &ResolvedProject,
     fcs_files: &[FileUses],
     written: &[(PathBuf, String)],
@@ -2882,7 +2879,10 @@ fn site_verdict_vs_fcs(
         }
         Some(u) if u.assembly.as_deref() == Some("SemaSignatureRefLib") => match ours {
             None | Some(Resolution::Deferred(_)) => SiteVerdict::Defer,
-            Some(Resolution::Member { .. } | Resolution::Entity(_)) => SiteVerdict::AssemblyCommit,
+            Some(res @ (Resolution::Member { .. } | Resolution::Entity(_))) => {
+                assert_import(env, res, u);
+                SiteVerdict::AssemblyCommit
+            }
             other => {
                 panic!("{what}: FCS binds the assembly, we committed {other:?} in-project")
             }
@@ -2986,8 +2986,9 @@ fn accessibility_matrix_agrees_with_fcs() {
                         "fixture rows moved"
                     );
                     let what = format!("{label}: {needle_owner}");
-                    match site_verdict_vs_fcs(&proj, &fcs_files, &written, site_idx, needle, &what)
-                    {
+                    match site_verdict_vs_fcs(
+                        &env, &proj, &fcs_files, &written, site_idx, needle, &what,
+                    ) {
                         SiteVerdict::SigCommit => sig_commits += 1,
                         SiteVerdict::AssemblyCommit => assembly_commits += 1,
                         SiteVerdict::Defer => deferrals += 1,
@@ -3134,7 +3135,9 @@ fn auto_open_type_matrix_agrees_with_fcs() {
                     let proj = resolve_project_files(&input, &env);
 
                     let what = format!("{label}: Use.fs");
-                    match site_verdict_vs_fcs(&proj, &fcs_files, &written, 3, "asmOnly", &what) {
+                    match site_verdict_vs_fcs(
+                        &env, &proj, &fcs_files, &written, 3, "asmOnly", &what,
+                    ) {
                         SiteVerdict::SigCommit => sig_commits += 1,
                         SiteVerdict::AssemblyCommit => {
                             assert_eq!(
