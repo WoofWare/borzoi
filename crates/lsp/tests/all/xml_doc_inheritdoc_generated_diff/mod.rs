@@ -753,9 +753,9 @@ fn program() -> impl Strategy<Value = Program> {
         })
 }
 
-/// The documentation comment for one symbol. `id` is a unique token for its
-/// text; `tparams` the type parameters in scope to refer to; `params`/
-/// `returns` whether to document those.
+/// Give each documented declaration a unique marker using its source offset.
+/// Include it in each selectable section too, so a wrong overload is visible
+/// even when the XPath selects only the remarks or parameter text.
 fn render_doc(
     out: &mut String,
     d: Doc,
@@ -764,7 +764,14 @@ fn render_doc(
     params: bool,
     returns: bool,
     classes: &[String],
-) {
+) -> Option<usize> {
+    if matches!(d, Doc::None) {
+        return None;
+    }
+    let marker = out.len();
+    // Explicit implementations can have a generic interface in their name.
+    let id = format!("{id} at {marker}").replace('<', "&lt;");
+    writeln!(out, "/// <!--decl-{marker}-->").unwrap();
     let tp: String = tparams
         .iter()
         .map(|t| format!(" of <typeparamref name=\"{t}\"/>"))
@@ -780,7 +787,7 @@ fn render_doc(
         writeln!(out, "/// <remarks>Remarks of {id}.</remarks>").unwrap();
     };
     match d {
-        Doc::None => {}
+        Doc::None => unreachable!(),
         Doc::Full => full(out),
         Doc::Bare => writeln!(out, "/// <inheritdoc/>").unwrap(),
         Doc::OwnPlusBare => {
@@ -804,6 +811,7 @@ fn render_doc(
         .unwrap(),
         Doc::Spelled(Spelling::Case) => writeln!(out, "/// <InheritDoc/>").unwrap(),
     }
+    Some(marker)
 }
 
 /// The type parameters a method's doc can name: the type's `T` (unless the
@@ -916,16 +924,15 @@ fn iface_name(i: usize, generic: bool, arg: &Ty) -> String {
     }
 }
 
-/// The dimensions of each member a program declares, by declaring type and
-/// member name (`""` for the type, `"ctor"` for its constructor).
-type Dims = BTreeMap<(String, String), BTreeSet<Dim>>;
+/// Dimensions by source marker while rendering and exact compiler ID when grading.
+type Dims<K> = BTreeMap<K, BTreeSet<Dim>>;
 
 /// The implicit implementations (and statics) a class declares, by name and
 /// signature shape, with the exact signature each was declared with.
 type ImplicitMembers = BTreeMap<(String, Option<(Ty, bool, bool)>), String>;
 
 /// Render the program to C#, with each member's dimensions.
-fn render(p: &Program) -> (String, Dims) {
+fn render(p: &Program) -> (String, Dims<usize>) {
     let mut out = String::from(DYNAMIC_ATTRIBUTE);
     out.push_str(
         "namespace Gen {\n\n\
@@ -935,12 +942,11 @@ fn render(p: &Program) -> (String, Dims) {
          public class Inner<B> { }\n}\n\n",
     );
     let mut dims = Dims::new();
-    let mut note = |owner: &str, name: &str, doc: Doc, d: BTreeSet<Dim>| {
-        let slot = dims
-            .entry((owner.to_string(), name.to_string()))
-            .or_default();
-        slot.extend(d);
-        slot.extend(doc.dims());
+    let mut note = |marker: Option<usize>, doc: Doc, mut d: BTreeSet<Dim>| {
+        if let Some(marker) = marker {
+            d.extend(doc.dims());
+            assert!(dims.insert(marker, d).is_none());
+        }
     };
     let class_crefs: Vec<String> = p
         .classes
@@ -957,8 +963,7 @@ fn render(p: &Program) -> (String, Dims) {
     let type_tp = |generic: bool| if generic { vec!["T"] } else { vec![] };
     for (i, spec) in p.interfaces.iter().enumerate() {
         let id = format!("I{i}");
-        note(&id, "", spec.doc, BTreeSet::new());
-        render_doc(
+        let marker = render_doc(
             &mut out,
             spec.doc,
             &id,
@@ -967,6 +972,7 @@ fn render(p: &Program) -> (String, Dims) {
             false,
             &class_crefs,
         );
+        note(marker, spec.doc, BTreeSet::new());
         let tp = if spec.generic { "<T>" } else { "" };
         let base = spec
             .base
@@ -976,7 +982,7 @@ fn render(p: &Program) -> (String, Dims) {
         writeln!(out, "public interface I{i}{tp}{base}\n{{").unwrap();
         for (m, im) in spec.methods.iter().enumerate() {
             let name = format!("N{m}");
-            render_doc(
+            let marker = render_doc(
                 &mut out,
                 im.m.doc,
                 &format!("I{i}.{name}"),
@@ -1000,10 +1006,10 @@ fn render(p: &Program) -> (String, Dims) {
             if im.stat {
                 d.insert(Dim::Static);
             }
-            note(&id, &name, im.m.doc, d);
+            note(marker, im.m.doc, d);
         }
         if let Some((t, doc)) = &spec.property {
-            render_doc(
+            let marker = render_doc(
                 &mut out,
                 *doc,
                 &format!("I{i}.Q"),
@@ -1015,7 +1021,7 @@ fn render(p: &Program) -> (String, Dims) {
             writeln!(out, "    {} Q {{ get; }}", t.render("")).unwrap();
             let mut d = BTreeSet::new();
             t.dims(&mut d);
-            note(&id, "Q", *doc, d);
+            note(marker, *doc, d);
         }
         out.push_str("}\n\n");
     }
@@ -1024,8 +1030,8 @@ fn render(p: &Program) -> (String, Dims) {
     for (k, c) in p.classes.iter().enumerate() {
         let id = format!("C{k}");
         let class_tp = type_tp(c.generic);
-        render_doc(&mut out, c.doc, &id, &class_tp, false, false, &class_crefs);
-        note(&id, "", c.doc, BTreeSet::new());
+        let marker = render_doc(&mut out, c.doc, &id, &class_tp, false, false, &class_crefs);
+        note(marker, c.doc, BTreeSet::new());
         let tp = if c.generic { "<T>" } else { "" };
         let mut supers: Vec<String> = Vec::new();
         let inherited: Vec<Sig> = match &c.base {
@@ -1077,7 +1083,7 @@ fn render(p: &Program) -> (String, Dims) {
         // that any parameter type (`dynamic`, `out`) chains alike.
         let chain = if c.base.is_some() { " : base()" } else { "" };
         writeln!(out, "    protected C{k}(){chain} {{ }}").unwrap();
-        render_doc(
+        let marker = render_doc(
             &mut out,
             c.ctor_doc,
             &format!("C{k}.ctor"),
@@ -1099,7 +1105,7 @@ fn render(p: &Program) -> (String, Dims) {
         .unwrap();
         let mut d = BTreeSet::from([Dim::Constructor]);
         c.ctor.dims(&mut d);
-        note(&id, "ctor", c.ctor_doc, d);
+        note(marker, c.ctor_doc, d);
 
         let mut mine: Vec<Sig> = Vec::new();
         // What this class itself declares: C# forbids two of its own methods
@@ -1124,7 +1130,7 @@ fn render(p: &Program) -> (String, Dims) {
                     continue;
                 }
             };
-            render_doc(
+            let marker = render_doc(
                 &mut out,
                 d,
                 &format!("C{k}.{}", s.name),
@@ -1141,7 +1147,7 @@ fn render(p: &Program) -> (String, Dims) {
                 body_for(&s.param)
             )
             .unwrap();
-            note(&id, &s.name, d, s.dims(c.generic));
+            note(marker, d, s.dims(c.generic));
             mine.push(s.clone());
             declared_here.push(s.clone());
         }
@@ -1212,7 +1218,7 @@ fn render(p: &Program) -> (String, Dims) {
             } else {
                 own.m.doc
             };
-            render_doc(
+            let marker = render_doc(
                 &mut out,
                 doc,
                 &format!("C{k}.{name}"),
@@ -1230,7 +1236,7 @@ fn render(p: &Program) -> (String, Dims) {
             )
             .unwrap();
             let sig = Sig { name, ..candidate };
-            note(&id, &sig.name, doc, sig.dims(c.generic));
+            note(marker, doc, sig.dims(c.generic));
             mine.push(sig.clone());
             declared_here.push(sig);
         }
@@ -1294,7 +1300,7 @@ fn render(p: &Program) -> (String, Dims) {
                         dm.insert(Dim::Static);
                     }
                     if explicit {
-                        render_doc(
+                        let marker = render_doc(
                             &mut out,
                             doc,
                             &format!("C{k}.{qualifier}.{name}"),
@@ -1310,12 +1316,12 @@ fn render(p: &Program) -> (String, Dims) {
                             body_for(&param)
                         )
                         .unwrap();
-                        note(&id, &name, doc, dm.clone());
+                        note(marker, doc, dm.clone());
                     } else if let std::collections::btree_map::Entry::Vacant(e) =
                         implicit.entry(key)
                     {
                         e.insert(exact);
-                        render_doc(
+                        let marker = render_doc(
                             &mut out,
                             doc,
                             &format!("C{k}.{name}"),
@@ -1331,7 +1337,7 @@ fn render(p: &Program) -> (String, Dims) {
                             body_for(&param)
                         )
                         .unwrap();
-                        note(&id, &name, doc, dm.clone());
+                        note(marker, doc, dm.clone());
                     }
                 }
                 if let Some((t, _)) = &spec.property {
@@ -1343,7 +1349,7 @@ fn render(p: &Program) -> (String, Dims) {
                     let mut dq = BTreeSet::new();
                     t.dims(&mut dq);
                     if explicit {
-                        render_doc(
+                        let marker = render_doc(
                             &mut out,
                             doc,
                             &format!("C{k}.{qualifier}.Q"),
@@ -1353,12 +1359,12 @@ fn render(p: &Program) -> (String, Dims) {
                             &class_crefs,
                         );
                         writeln!(out, "    {} {qualifier}.Q => default!;", t.render("")).unwrap();
-                        note(&id, "Q", doc, dq.clone());
+                        note(marker, doc, dq.clone());
                     } else if let std::collections::btree_map::Entry::Vacant(e) =
                         implicit.entry(key)
                     {
                         e.insert(t.render(""));
-                        render_doc(
+                        let marker = render_doc(
                             &mut out,
                             doc,
                             &format!("C{k}.Q"),
@@ -1368,7 +1374,7 @@ fn render(p: &Program) -> (String, Dims) {
                             &class_crefs,
                         );
                         writeln!(out, "    public {} Q => default!;", t.render("")).unwrap();
-                        note(&id, "Q", doc, dq.clone());
+                        note(marker, doc, dq.clone());
                     }
                 }
             }
@@ -1387,7 +1393,7 @@ fn render(p: &Program) -> (String, Dims) {
                 .filter(|n| !implicit.contains_key(&(n.clone(), shape.clone())))
                 .unwrap_or_else(|| format!("S{k}_{j}"));
             implicit.insert((name.clone(), shape), String::new());
-            render_doc(
+            let marker = render_doc(
                 &mut out,
                 s.m.doc,
                 &format!("C{k}.{name}"),
@@ -1405,7 +1411,7 @@ fn render(p: &Program) -> (String, Dims) {
             .unwrap();
             let mut d = BTreeSet::from([Dim::Static]);
             s.m.dims(c.generic, &mut d);
-            note(&id, &name, s.m.doc, d);
+            note(marker, s.m.doc, d);
         }
         out.push_str("}\n\n");
         virtuals.push(mine);
@@ -1414,26 +1420,34 @@ fn render(p: &Program) -> (String, Dims) {
     (out, dims)
 }
 
-/// The declaring type and member name a documentation ID names, as [`Dims`]
-/// keys them: generic arities and explicit-implementation qualifiers dropped.
-fn owner_and_name(key: &str) -> (String, String) {
-    let id = key.get(2..).unwrap_or_default();
-    let head = id.split('(').next().unwrap_or_default();
-    let head = head.strip_prefix("Gen.").unwrap_or(head);
-    let strip = |s: &str| s.split('`').next().unwrap_or_default().to_string();
-    match head.split_once('.') {
-        None => (strip(head), String::new()),
-        Some((owner, member)) => {
-            let member = member.rsplit('#').next().unwrap_or_default();
-            (strip(owner), strip(member))
-        }
+/// Read the compiler's exact documentation ID for each declaration.
+/// Even explicit implementations and overloads of one name stay distinct.
+fn declaration_dims(xml: &str, mut by_marker: Dims<usize>) -> Dims<String> {
+    let doc = roxmltree::Document::parse(xml).unwrap();
+    let mut dims = Dims::new();
+    for member in doc.descendants().filter(|n| n.has_tag_name("member")) {
+        let Some(marker) = member
+            .children()
+            .filter(|n| n.is_comment())
+            .find_map(|n| n.text()?.strip_prefix("decl-"))
+        else {
+            continue;
+        };
+        let id = member.attribute("name").unwrap().to_owned();
+        let marker = marker.parse::<usize>().unwrap();
+        let d = by_marker
+            .remove(&marker)
+            .expect("unique declaration marker");
+        assert!(dims.insert(id.clone(), d).is_none(), "duplicate ID {id}");
     }
+    assert!(by_marker.is_empty(), "missing declarations {by_marker:?}");
+    dims
 }
 
 /// One generated program's comparisons, with each member's dimensions.
 /// Panics on a disagreement, and on a program the compiler rejects — a
 /// generator that writes invalid C# must be fixed, not sampled around.
-fn run(p: &Program) -> (Vec<Compared>, Dims) {
+fn run(p: &Program) -> (Vec<Compared>, Dims<String>) {
     let (source, mut dims) = render(p);
     if !p.core {
         for d in dims.values_mut() {
@@ -1446,6 +1460,8 @@ fn run(p: &Program) -> (Vec<Compared>, Dims) {
         fixture_without_core_library(&source)
     }
     .unwrap_or_else(|e| panic!("the generated program does not compile: {e:#?}\n{source}"));
+    let xml = crate::common::host_fs::read_to_string(fx.dll.with_extension("xml")).unwrap();
+    let dims = declaration_dims(&xml, dims);
     let compared = compare(&fx);
     if let Some(c) = compared
         .iter()
@@ -1703,9 +1719,7 @@ fn the_generators_reach_every_dimension() {
             let p = strategy.new_tree(&mut runner).unwrap().current();
             let (compared, dims) = run(&p);
             for c in &compared {
-                let Some(ds) = dims.get(&owner_and_name(&c.key)) else {
-                    continue;
-                };
+                let ds = &dims[&c.key];
                 for d in ds {
                     let r = reach.entry(*d).or_default();
                     r.compared += 1;
