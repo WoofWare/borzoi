@@ -192,7 +192,11 @@ pub fn fcs_check_or_refusal(
             .unwrap_or_else(|p| p.into_inner())
             .request(&request)
     };
-    let response: OracleResponse = serde_json::from_str(&line)
+    decode_files(paths, &line)
+}
+
+fn decode_files(paths: &[PathBuf], line: &str) -> Result<Vec<OracleFile>, String> {
+    let response: OracleResponse = serde_json::from_str(line)
         .unwrap_or_else(|e| panic!("unparseable xmldoc-batch response ({e}): {line}"));
     if let Some(err) = response.batch_error {
         return Err(err);
@@ -202,7 +206,15 @@ pub fn fcs_check_or_refusal(
         .expect("a project-check response says what it reported in no file")
         .into();
     let mut files = response.files.expect("Files");
-    for f in &mut files {
+    assert_eq!(files.len(), paths.len(), "one oracle record per file");
+    for (f, path) in files.iter_mut().zip(paths) {
+        // The oracle applies Path.GetFullPath to each Compile input.
+        let expected = borzoi::paths::lexically_normalize(&std::path::absolute(path).unwrap());
+        assert_eq!(
+            f.path,
+            expected.to_str().unwrap(),
+            "file out of Compile order"
+        );
         f.in_no_file = Arc::clone(&in_no_file);
     }
     Ok(files)
@@ -641,7 +653,6 @@ pub fn try_check_paths(
 ) -> Result<(Vec<Graded>, Vec<OracleFile>), String> {
     let lang = LanguageVersion::DEFAULT.to_string();
     let fcs = fcs_check_or_refusal(paths, defines, &[], false, Some(&lang), false)?;
-    assert_eq!(fcs.len(), paths.len(), "one oracle record per file");
     let ours = OurProject::new(paths, texts, defines);
     Ok((grade(&ours, &fcs), fcs))
 }
@@ -664,4 +675,29 @@ pub fn describe(files: &[(&str, &str)], g: &Graded) -> String {
         g.fcs_records,
         &text[line_start..line_end],
     )
+}
+
+#[test]
+fn file_reports_must_follow_compile_order() {
+    let paths = [PathBuf::from("/src/A.fs"), PathBuf::from("/src/B.fs")];
+    let decode = |names: &[&str]| {
+        let files: Vec<_> = names.iter()
+            .map(|name| serde_json::json!({ "Path": format!("/src/{name}.fs"), "Diagnostics": [], "Uses": [] }))
+            .collect();
+        decode_files(
+            &paths,
+            &serde_json::json!({ "Files": files, "Diagnostics": [] }).to_string(),
+        )
+    };
+    assert_eq!(decode(&["A", "B"]).unwrap().len(), 2);
+    for names in [&["A"][..], &["A", "B", "C"], &["B", "A"], &["A", "A"]] {
+        assert!(
+            std::panic::catch_unwind(|| {
+                let _quiet = borzoi_oracle_harness::panic_silence::silence_panics_here();
+                decode(names)
+            })
+            .is_err(),
+            "accepted {names:?}"
+        );
+    }
 }
