@@ -1,22 +1,17 @@
-//! Every XML reader in this crate is held to bounded recursion: no element
-//! path, repeated thousands of levels deep, may overflow the stack.
+//! Check that reading deeply nested XML doesn't overflow the stack.
 //!
-//! A `.nuspec` in the global packages folder and a user `NuGet.Config` are
-//! input the user need not control, and a stack overflow aborts the LSP
-//! outright. `roxmltree` parses iteratively; the hazard is a walk of ours that
-//! recurses per element. [`borzoi_oracle_harness::xml_pump`] repeats every short
-//! path of the inputs below, so such a walk is found without this file naming
-//! it.
+//! A package or a user configuration file can contain XML nested thousands
+//! of levels deep. The XML parser works iteratively, but our code could
+//! still overflow the stack by recursing once per element. To exercise each
+//! walk, [`borzoi_oracle_harness::xml_pump`] repeats short paths in the
+//! sample documents below.
 //!
-//! An admission walk stops at the first thing outside its domain, so a pump of
-//! an input it declines tests only the walk up to that point. Each reader with a
-//! domain is therefore pumped from inputs it admits (asserted, so a domain
-//! change cannot silently hollow the sweep out), covering each shape the domain
-//! holds; what it declines but the lenient reader reads gets inputs of its own.
+//! A reader that rejects a sample at the root never sees the nesting.
+//! Check that the samples pass before we add levels. We also include a
+//! separate sample for paths that only the more permissive reader visits.
 //!
-//! A failure aborts the test binary; the overflow line on stderr,
-//! `thread 'pump <path>' ... has overflowed its stack`, names the path that
-//! overflowed (`borzoi_oracle_harness::xml_pump::on_pump_stack`).
+//! A stack overflow aborts the test binary. Look for `thread 'pump <path>'`
+//! on stderr to identify the path.
 
 use std::path::Path;
 
@@ -26,9 +21,8 @@ use super::resolve::config_is_admitted;
 use super::{NuGetIdentity, NuspecDecline, nuspec_is_admitted, verified_nuget_identities};
 use crate::{NuGetVersion, PackageId, PackageIdentity, parse_nuspec};
 
-/// Nuspecs B₁ admits: grouped dependencies and references in one, flat in the
-/// other (`pack` writes one form or the other), each with a descriptive element
-/// holding a subtree, which the admission walk may hold anything in.
+/// The SDK writes dependencies and references in groups or as a flat list.
+/// Both samples include nested markup in a descriptive element.
 const ADMITTED_NUSPECS: &[&str] = &[
     r#"<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
@@ -65,8 +59,8 @@ const ADMITTED_NUSPECS: &[&str] = &[
 "#,
 ];
 
-/// What the lenient reader reads and B₁ declines: groups and flat entries side
-/// by side, the elements restore reads and B₁ does not model, and `<files>`.
+/// A file for the permissive reader. It mixes grouped and ungrouped
+/// entries and includes `<frameworkReferences>` and `<files>`.
 const DECLINED_NUSPEC: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
   <metadata>
@@ -91,8 +85,7 @@ const DECLINED_NUSPEC: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 </package>
 "#;
 
-/// A `NuGet.Config` `config_is_admitted` admits: every section and entry it
-/// reads.
+/// A supported `NuGet.Config` covering each section the reader checks.
 const ADMITTED_CONFIG: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <configuration>
   <packageSources>

@@ -1,63 +1,11 @@
-//! The nuspec domain B₁ commits in.
+//! Check an installed package's `.nuspec` before predicting a restore.
 //!
-//! Restore reads a package's nuspec even from a warm cache, and throws or
-//! fails on what it rejects. B₁ does not model what restore rejects: it states
-//! what it *admits*, layer by layer, and [`nuspec_is_admitted`] walks every
-//! byte, declaration pseudo-attribute, element, attribute and text node of the
-//! document, declining anything the domain does not name. That is the closure
-//! argument: a nuspec outside the domain cannot commit, whatever restore does
-//! with it, so a disagreement with restore can only be found inside the
-//! domain, where `tests/all/dgspec_resolve_diff.rs` grades it.
-//!
-//! The layers, each with its own positive domain, because a sweep at one layer
-//! says nothing about the next (single-slot text perturbation cannot re-encode
-//! the file or add an element):
-//!
-//! - **Bytes.** UTF-8, with or without a byte order mark. UTF-16 declines,
-//!   though [`crate::parse_nuspec`]'s callers decode it: whether `System.Xml`
-//!   reads it as this crate does is not graded.
-//! - **The XML declaration.** Absent, or `version="1.0"`, an `encoding` that
-//!   is absent or `utf-8` ignoring case, and a `standalone` that is absent,
-//!   `yes` or `no`. `System.Xml` throws on `version="1.1"`, on an encoding it
-//!   does not know and on `utf-16` over UTF-8 bytes; `roxmltree` reads past
-//!   all three, so without this layer B₁ committed where restore threw.
-//! - **The document.** What `roxmltree` parses with its default options,
-//!   which refuse a DTD as `System.Xml`'s default settings do. Comments and
-//!   processing instructions are admitted anywhere: no XML reader surfaces
-//!   them as content. Text between elements must be whitespace.
-//! - **The vocabulary.** A `<package>` in one of the published nuspec
-//!   namespaces or none, holding one `<metadata>`, both spelt in the default
-//!   namespace (NuGet's reader looks for `<metadata>`'s children there, so a
-//!   nuspec prefixed throughout has no identity to it). `<metadata>`'s
-//!   children are each in [`DESCRIPTIVE_ELEMENTS`], whose subtrees restore
-//!   never reads and which may hold anything, or one of the elements restore
-//!   reads and B₁ models, each with exactly the attributes and children the
-//!   SDK's `pack` writes: `id` and `version` once each; `dependencies`,
-//!   `references`, `packageTypes`, `contentFiles` and `frameworkAssemblies`
-//!   at most once (NuGet's reader takes the first of each, which the lenient
-//!   reader does not; it merges every `frameworkAssemblies`, and holding the
-//!   element to one is the measured shape). Two `<group>`s for one framework
-//!   are admitted: the first wins on both sides, and the generated sweep
-//!   grades it. The one element restore reads and B₁ does not model,
-//!   `frameworkReferences`, declines by name, as does any other.
-//! - **Identity.** `<id>` and `<version>` name the folder the package is in;
-//!   every `<packageType>` is `Dependency` without a version (restore refuses
-//!   other types in a `PackageReference` project, `DotnetTool` with `NU1212`,
-//!   and throws on a malformed version); `minClientVersion`, if present,
-//!   parses without a release label and is below the restoring NuGet's
-//!   version (strictly, because the verified NuGets are release candidates,
-//!   which sort below the release of the same number).
-//!
-//! The vocabulary was measured, not guessed: over the 3,910 nuspecs of a
-//! developer's package cache, every one has exactly one `<metadata>` in the
-//! root's namespace, no attribute but `minClientVersion` on it, no attribute on
-//! `<dependency>` but `id`, `version`, `include` and `exclude`, no child of
-//! `<group>` but `<dependency>`, and no repeated `<dependencies>` or
-//! `<group>` framework; 3,837 open with a UTF-8 byte order mark and 2 are
-//! UTF-16. 839 of them declare `<frameworkAssemblies>` (Microsoft's
-//! `System.*` packages among them; see [`admitted_framework_assemblies`] for
-//! what restore reads of it, and where). What that cache has and this domain
-//! declines is `<frameworkReferences>` (74): a later stage.
+//! NuGet reads the metadata even for packages that are already installed.
+//! [`crate::parse_nuspec`] can extract dependencies from some files that
+//! NuGet rejects. For instance, an XML reader might find valid dependencies
+//! in a document whose declaration says XML 1.1, but NuGet fails to load it.
+//! [`nuspec_is_admitted`] checks the file from its encoding down to the
+//! individual metadata values that can affect restore.
 
 use super::resolve::NuGetIdentity;
 use crate::{NuGetFramework, NuGetVersion, PackageId, PackageIdentity, VersionRange};
@@ -65,26 +13,28 @@ use crate::{NuGetFramework, NuGetVersion, PackageId, PackageIdentity, VersionRan
 use std::collections::BTreeSet;
 use std::fmt;
 
-/// Why a nuspec is outside the domain, by layer.
+/// Why Borzoi can't rely on this `.nuspec` file to predict a restore.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NuspecDecline {
-    /// The bytes are not UTF-8.
+    /// The file isn't UTF-8.
     Bytes(String),
-    /// The XML declaration is outside the domain; carries the declaration.
+    /// The XML declaration is missing a required value or uses an unsupported
+    /// one. The string contains the declaration or its opening characters.
     Declaration(String),
-    /// `roxmltree` rejected the document.
+    /// The XML parser rejected the document.
     Xml(String),
-    /// An element, attribute or text node outside the vocabulary; `path` is
-    /// the element it was found at.
+    /// An unexpected element, attribute or text node. `path` identifies
+    /// the element being checked.
     Vocabulary { path: String, reason: String },
-    /// Metadata inside the vocabulary that restore validates against the
-    /// package and the restoring NuGet: identity, package type, minimum
-    /// client version.
+    /// The ID or version is missing, repeated or inconsistent with the
+    /// package folder, or the package type or minimum NuGet version is
+    /// unsupported.
     Identity(String),
 }
 
 impl NuspecDecline {
-    /// The layer the decline is at, for a census.
+    /// Group failures by the check that failed. For example, all unsupported
+    /// elements, attributes and text nodes count as `"vocabulary"`.
     pub fn layer(&self) -> &'static str {
         match self {
             NuspecDecline::Bytes(_) => "bytes",
@@ -101,14 +51,11 @@ impl fmt::Display for NuspecDecline {
         match self {
             NuspecDecline::Bytes(reason) => write!(f, "nuspec bytes: {reason}"),
             NuspecDecline::Declaration(declaration) => {
-                write!(
-                    f,
-                    "nuspec XML declaration outside the domain: {declaration}"
-                )
+                write!(f, "unsupported nuspec XML declaration: {declaration}")
             }
             NuspecDecline::Xml(reason) => write!(f, "nuspec is not XML: {reason}"),
             NuspecDecline::Vocabulary { path, reason } => {
-                write!(f, "nuspec outside the vocabulary at {path}: {reason}")
+                write!(f, "unsupported nuspec content at {path}: {reason}")
             }
             NuspecDecline::Identity(reason) => write!(f, "nuspec metadata: {reason}"),
         }
@@ -125,11 +72,9 @@ const NUSPEC_NAMESPACES: &[&str] = &[
     "http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd",
 ];
 
-/// The `<metadata>` elements restore never reads: what a package says about
-/// itself for people and galleries, and `developmentDependency`, which restore
-/// ignores whatever its value. Their subtrees may hold anything. The
-/// differential's generator writes them, malformed ones included, so the
-/// claim is graded.
+/// Names of `<metadata>` children whose contents NuGet ignores during
+/// restore. For example, nested markup in `<releaseNotes>` can contain
+/// arbitrary elements as long as the XML is well formed.
 pub const DESCRIPTIVE_ELEMENTS: &[&str] = &[
     "authors",
     "owners",
@@ -152,11 +97,22 @@ pub const DESCRIPTIVE_ELEMENTS: &[&str] = &[
     "developmentDependency",
 ];
 
-/// The `<metadata>` elements restore reads and B₁ does not model.
+/// NuGet reads these elements during restore, but Borzoi can't predict
+/// their effect.
 const UNMODELLED_ELEMENTS: &[&str] = &["frameworkReferences"];
 
-/// Whether `bytes`, the nuspec of the package `identity` is installed as, is
-/// in the domain B₁ commits in under the restoring NuGet `nuget`.
+/// Check whether Borzoi can use a package's `.nuspec` when predicting a
+/// restore. Supply the original file bytes, the package ID and version
+/// from the installation directory, and the NuGet build that would run.
+///
+/// The file must be UTF-8, with or without a byte order mark. It must
+/// describe a dependency package whose ID and version match `identity`.
+/// If present, `minClientVersion` must be a release version strictly below
+/// the release number of `nuget`.
+///
+/// An error can also mean that the package uses a feature Borzoi doesn't
+/// support. For example, a valid `<frameworkReferences>` element causes
+/// a [`NuspecDecline::Vocabulary`] error.
 pub fn nuspec_is_admitted(
     bytes: &[u8],
     identity: &PackageIdentity,
@@ -187,6 +143,8 @@ fn admitted_text(bytes: &[u8]) -> Result<&str, NuspecDecline> {
 // ----------------------------------------------------------------------------
 
 pub(crate) fn admitted_declaration(text: &str) -> Result<(), NuspecDecline> {
+    // System.Xml rejects XML 1.1 and unknown or mismatched encodings.
+    // roxmltree can parse past all three, so check the declaration first.
     let Some(rest) = text.strip_prefix("<?xml") else {
         return Ok(());
     };
@@ -402,7 +360,7 @@ fn admitted_metadata(
         if UNMODELLED_ELEMENTS.contains(&name) {
             return Err(vocabulary_decline(
                 "metadata",
-                format!("element {name}, which restore reads and B₁ does not model"),
+                format!("NuGet reads <{name}> during restore, but Borzoi does not support it"),
             ));
         }
         let path = format!("metadata/{name}");
@@ -413,7 +371,7 @@ fn admitted_metadata(
                 let text = text_of(child, &path)?;
                 if !text.eq_ignore_ascii_case(identity.id.as_str()) {
                     return Err(NuspecDecline::Identity(format!(
-                        "<id> {text:?} is not the folder's {}",
+                        "<id> {text:?} differs from the installed package ID {}",
                         identity.id
                     )));
                 }
@@ -427,7 +385,7 @@ fn admitted_metadata(
                     .filter(|v| v.eq_strict(&identity.version));
                 if stated.is_none() {
                     return Err(NuspecDecline::Identity(format!(
-                        "<version> {text:?} is not the folder's {}",
+                        "<version> {text:?} differs from the installed version {} or is invalid",
                         identity.version
                     )));
                 }
@@ -437,6 +395,9 @@ fn admitted_metadata(
             | "packageTypes"
             | "contentFiles"
             | "frameworkAssemblies" => {
+                // NuGet uses the first occurrence of some of these elements
+                // and merges all occurrences of others. Require the single
+                // container that the SDK writes for each kind.
                 if !once.insert(name) {
                     return Err(vocabulary_decline("metadata", format!("a second <{name}>")));
                 }
@@ -462,8 +423,8 @@ fn admitted_metadata(
     admitted_min_client_version(metadata.attribute("minClientVersion"), nuget)
 }
 
-/// The children of a container are all `group`s or all `leaf`s (`pack` writes
-/// one or the other), each `plain`. Returns them with which it was.
+/// Check that the container holds either only groups or only individual
+/// entries. Return the entries and whether they're grouped.
 fn homogeneous_children<'a, 'input>(
     vocabulary: Vocabulary<'_>,
     node: Node<'a, 'input>,
@@ -717,55 +678,18 @@ fn admitted_content_files(
     Ok(())
 }
 
-/// `<frameworkAssemblies>` holding `<frameworkAssembly assemblyName
-/// targetFramework />` elements and nothing else: the shape `pack` writes,
-/// with `assemblyName` present and any value, and `targetFramework` optional.
-///
-/// Restore reads the element wherever it reads a nuspec: at an edge's lookup
-/// (`FindPackageByIdResource.GetDependencyInfo` reads the framework assembly
-/// groups beside the dependency groups and the minimum client version, so a
-/// version the engine examines without choosing it is read too) and for each
-/// package of the closure. What it reads
-/// (`NuspecReader.GetFrameworkAssemblyGroups`): an absent or empty
-/// `targetFramework` is NuGet's `Any`; any other is split on commas, the
-/// empty pieces dropped, and each piece trimmed (`String.Trim`: every
-/// Unicode white space) and parsed as a folder name, which reads what it
-/// does not know as `Unsupported` except in its portable branch, where a
-/// profile member carrying a profile throws (`portable-net45-client`, under
-/// any spelling of the identifier: `NETPortable`, `.NETPortable`); an empty
-/// `assemblyName` is dropped and duplicates merge. So each piece is held
-/// to: no `%` (NuGet unescapes it before parsing; the parser here does
-/// not), no white space inside, a leading identifier — the run of ASCII
-/// letters and dots NuGet's `RawParse` cuts off the front — that is not one
-/// of NuGet's spellings of `.NETPortable` (`portable`, `NETPortable`,
-/// `.NETPortable`, in any case), and parsing with [`NuGetFramework::parse`].
-/// The portable family is the one branch of the folder parser that throws,
-/// and one the measured cache never spells in this element, and the rule
-/// that holds it out is textual: no reading of the piece by the parser
-/// here stands between the spelling and the decline, since that parser
-/// reads `portable4.00000000000-net45-client` as unsupported where NuGet
-/// reads it as a portable profile and throws. The generated sweep
-/// (`framework_assemblies_shapes_are_graded_at_the_lookup_and_in_the_closure`)
-/// grades spellings restore parses, ones it reads as unsupported, portable
-/// profiles sound and throwing under each identifier and version spelling,
-/// escapes, lists and white space alike.
-///
-/// What restore then does with the groups moves nothing B₁ commits. For a
-/// framework that is package based (`.NETCoreApp`, `.NETStandard`, …) it
-/// never consults them again. For one that is not (`.NETFramework`) it
-/// writes the names of the group nearest the framework into the target
-/// library's `frameworkAssemblies` in the assets file — names the LSP never
-/// reads (its assets consumer reads compile assets, package folders and
-/// framework references) — and counts them as a compatible asset in its
-/// compatibility check, which can only make compatible a package B₁ already
-/// declines: `check_compatibility` admits a package only with compile assets
-/// for the framework itself, or with no framework-specific file at all, and
-/// restore finds both compatible whatever this element says.
+/// Check each `<frameworkAssembly>` for a required `assemblyName` and
+/// an optional comma-separated list of target frameworks.
 fn admitted_framework_assemblies(
     vocabulary: Vocabulary<'_>,
     framework_assemblies: Node<'_, '_>,
     path: &str,
 ) -> Result<(), NuspecDecline> {
+    // NuGet reads these groups even for versions it examines and doesn't
+    // select. .NETCoreApp and .NETStandard ignore them after parsing.
+    // For .NET Framework they can contribute to compatibility, but packages
+    // we accept already pass that check without them. The LSP doesn't use
+    // the assembly names that restore writes to the assets file.
     for framework_assembly in element_children(framework_assemblies, path)? {
         let assembly_path = format!("{path}/frameworkAssembly");
         if framework_assembly.tag_name().name() != "frameworkAssembly"
@@ -793,6 +717,10 @@ fn admitted_framework_assemblies(
         if let Some(raw) = framework_assembly.attribute("targetFramework") {
             for piece in raw.split(',').filter(|piece| !piece.is_empty()) {
                 let piece = piece.trim_matches(char::is_whitespace);
+                // NuGet unescapes % sequences before parsing. It can also
+                // throw on portable profiles that our framework parser
+                // reads as unsupported (e.g. portable4.00000000000-net45-client).
+                // Check the original spelling for both before parsing.
                 let admitted = !piece.contains('%')
                     && !piece.contains(char::is_whitespace)
                     && !names_portable(piece)
@@ -809,10 +737,8 @@ fn admitted_framework_assemblies(
     Ok(())
 }
 
-/// Whether a framework folder name's identifier — the leading run of ASCII
-/// letters and dots, as NuGet's `RawParse` cuts it — is one NuGet maps to
-/// `.NETPortable`: `portable` (its short name), `NETPortable` (its synonym)
-/// or `.NETPortable` itself, compared ignoring case as NuGet's tables do.
+/// Does the framework name start with one of NuGet's identifiers for
+/// `.NETPortable`?
 fn names_portable(piece: &str) -> bool {
     let identifier_end = piece
         .find(|c: char| !(c.is_ascii_alphabetic() || c == '.'))
@@ -823,10 +749,9 @@ fn names_portable(piece: &str) -> bool {
         .any(|spelling| identifier.eq_ignore_ascii_case(spelling))
 }
 
-/// Whether a content-file glob is in the subset B₁ admits: `/`-separated
-/// segments, each non-empty and drawn from ASCII letters, digits, `.`, `_`,
-/// `-` and `*`, none of them `.` or `..`. Restore throws on a `..` anywhere but
-/// the start of a pattern, and reads `\` as a separator; neither is admitted.
+/// Accept simple content-file globs made of nonempty path segments
+/// separated by `/`. NuGet also treats `\` as a separator and can throw
+/// on `..`, so we exclude both.
 fn glob_is_admitted(pattern: &str) -> bool {
     !pattern.is_empty()
         && pattern.split('/').all(|segment| {
@@ -848,6 +773,8 @@ fn admitted_min_client_version(
     let Some(minimum) = minimum else {
         return Ok(());
     };
+    // A release candidate sorts below the final release with the same
+    // number. Check strictly so we don't claim it meets that minimum.
     let release = nuget
         .as_str()
         .split(['-', '+'])

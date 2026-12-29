@@ -1,16 +1,12 @@
-//! `borzoi_nuget::dgspec::parse_dgspec` against NuGet's own reader
-//! (`DependencyGraphSpec.Load`, via the oracle's `normaliseDgSpec` op).
+//! Compare [`parse_dgspec`] with NuGet's `DependencyGraphSpec.Load`.
 //!
-//! The contract is certain-implies-exact: whenever we return a spec, NuGet
-//! loads the same document, and its values projected to the canonical shape
-//! equal ours projected the same way. A decline claims nothing. Both
-//! projections are built field by field from the respective object models,
-//! so a default we fill in differently, a spelling we read differently, or a
-//! document NuGet refuses that we accept, each shows up as a violation.
+//! When Borzoi accepts a document, NuGet must also load it. We convert
+//! each reader's result to the same JSON format, then compare the fields.
+//! This catches differences in default values as well as in explicit ones.
 //!
-//! Non-vacuity comes from two places: the hand cases pin which documents must
-//! *commit* (not merely agree), and the generator requires every mutation kind
-//! to have produced at least one agreement.
+//! The hand-written cases specify which documents must parse. For each
+//! kind of random change, at least one document must parse and match
+//! NuGet. Otherwise a parser that rejected every document could pass.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -262,12 +258,10 @@ enum Outcome {
     DeclinedRefused,
 }
 
-/// The environment variables `NuGet.ProjectModel` consults, each set the way
-/// that changes its behaviour, plus the default environment. A commit must
-/// agree with NuGet under every one: a reading that depends on the caller's
-/// environment agrees with an oracle sharing that environment, so only
-/// varying it makes the dependence visible. (`NUGET_ENABLE_EXPERIMENTAL_MACROS`
-/// is the live one: it makes the reader expand `$(User)` in paths.)
+/// Run NuGet once with the default environment and once with each
+/// switch enabled. The same graph must parse the same way in all the
+/// environments if Borzoi accepts it. For example, enabling macros can
+/// make NuGet expand `$(User)` in a path.
 pub(super) const ENVIRONMENTS: &[&[(&str, &str)]] = &[
     &[],
     &[("NUGET_ENABLE_EXPERIMENTAL_MACROS", "true")],
@@ -371,9 +365,8 @@ fn minimal() -> Value {
     })
 }
 
-/// The shape the .NET 10 SDK writes for a multi-targeting CPM project with a
-/// project reference: every key the on-disk census of real dgspecs found
-/// commonly, except `runtimes`.
+/// A .NET 10 project with several target frameworks, central package
+/// management and a reference to another project.
 fn realistic() -> Value {
     let lib = "/r/lib/lib.fsproj";
     let app = "/r/app/app.fsproj";
@@ -954,9 +947,8 @@ fn meta(doc: &mut Value) -> &mut Value {
     &mut doc["projects"]["/r/P.fsproj"]["restore"]
 }
 
-/// Documents that must commit, each a reading rule NuGet's reader applies that
-/// a naive parser gets wrong; and documents that must decline. Every one is
-/// also held to certain-implies-exact.
+/// Check tricky cases where NuGet accepts a document, and cases that
+/// Borzoi must reject.
 #[test]
 fn hand_cases() {
     let m = minimal();
@@ -1310,10 +1302,9 @@ fn hand_cases() {
     }
 }
 
-/// Random mutations of the two templates, each held to certain-implies-exact.
-/// Every mutation kind must have produced at least one agreement, or the
-/// generator is only exercising declines. `BORZOI_DGSPEC_DIFF_CASES` and
-/// `BORZOI_DGSPEC_DIFF_SEED` widen or move the run.
+/// Compare random edits to both sample documents with NuGet. Set
+/// `BORZOI_DGSPEC_DIFF_CASES` to change the number of cases and
+/// `BORZOI_DGSPEC_DIFF_SEED` to reproduce a particular run.
 #[test]
 fn mutated_specs_are_read_as_nuget_reads_them() {
     let cases: usize = std::env::var("BORZOI_DGSPEC_DIFF_CASES")
@@ -1382,9 +1373,8 @@ fn by_kind(violations: &[(String, String)]) -> String {
         .join("\n")
 }
 
-/// An unmodelled key inserted into any object of a spec we read makes the parse
-/// decline *at or beneath* the insertion, so no object's vocabulary is open.
-/// Absolute (no oracle), and exhaustive over the templates' objects.
+/// Insert an unknown key into each object in turn. The error path must
+/// point to the new key or one of its children.
 #[test]
 fn an_inserted_key_declines_beneath_its_insertion() {
     for template in [minimal(), realistic()] {
@@ -1434,9 +1424,9 @@ fn json_path(tree: &Node, steps: &[Step]) -> Vec<PathSegment> {
     out
 }
 
-/// The warning-code table is exactly `NuGetLogCode`'s names (less `Undefined`)
-/// in the NuGet the oracle runs: a name we accept that the reader does not know
-/// is one it drops, and a name it knows that we lack is a needless decline.
+/// Compare our warning codes with the names of NuGet's `NuGetLogCode`
+/// variants, excluding `Undefined`. NuGet silently drops names it
+/// doesn't recognise.
 #[test]
 fn log_codes_are_nugets() {
     let mut oracle = Oracle::spawn();
@@ -1453,9 +1443,8 @@ fn log_codes_are_nugets() {
     assert_eq!(ours, theirs);
 }
 
-/// Every `*.nuget.dgspec.json` under `BORZOI_DGSPEC_SWEEP_ROOT` (the files
-/// `dotnet restore` leaves in each project's `obj/`), held to
-/// certain-implies-exact, with a census of what declined and where.
+/// Compare the readers on every `*.nuget.dgspec.json` file under
+/// `BORZOI_DGSPEC_SWEEP_ROOT`. Group parse failures by reason and location.
 #[test]
 #[ignore = "walks real restored projects; set BORZOI_DGSPEC_SWEEP_ROOT"]
 fn real_dgspecs_sweep() {

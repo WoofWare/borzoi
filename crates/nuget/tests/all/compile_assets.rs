@@ -1,9 +1,8 @@
-//! Compile-asset selection: the behaviours worth naming.
+//! Examples of the files NuGet selects for compilation.
 //!
-//! Every expectation here was first *asked of the real NuGet content model*
-//! (`tools/nuget-oracle`'s `selectCompileAssets`); `compile_assets_diff.rs`
-//! keeps them honest at scale, and `compile_assets_restore.rs` pins the rules
-//! against a genuine `dotnet restore`. These are the readable version.
+//! `compile_assets_diff.rs` checks generated cases against NuGet's content
+//! model. `compile_assets_restore.rs` checks the rules against the files
+//! `dotnet restore` lists in `project.assets.json`.
 
 use borzoi_nuget::{
     AssetSelectionDecline, CompileAssets, NuGetFramework, PackageNuspec, parse_nuspec,
@@ -83,11 +82,9 @@ fn an_incompatible_ref_folder_does_not_suppress_lib() {
     assert_eq!(items(&assets), ["lib/net8.0/impl.dll"]);
 }
 
-/// The rule that would be easiest to get wrong by simplifying: `ref` beats
-/// `lib` at the level of *groups*, not of assemblies. A `ref/` folder that is
-/// compatible but holds no assembly still wins — and contributes nothing — so
-/// the package compiles against nothing at all rather than falling back to its
-/// `lib/` implementation.
+/// NuGet picks the `ref/` folder before checking for assemblies. Here
+/// the folder contains just a readme, so the project gets no assemblies
+/// even though `lib/` contains a DLL.
 #[test]
 fn a_compatible_but_assembly_less_ref_folder_suppresses_lib_entirely() {
     let assets = select(&["ref/net8.0/readme.txt", "lib/net8.0/impl.dll"], "net8.0");
@@ -139,8 +136,8 @@ fn files_in_the_package_root_are_not_assets() {
     assert_eq!(items(&assets), ["lib/net8.0/a.dll"]);
 }
 
-/// Folder names are matched case-insensitively, so two spellings of one TFM are
-/// one group — and both their assemblies are selected.
+/// NuGet ignores case when grouping these files by framework. Both
+/// assemblies belong to the same group.
 #[test]
 fn framework_folders_differing_only_in_case_are_one_group() {
     let assets = select(&["lib/NET8.0/a.dll", "lib/net8.0/b.dll"], "net8.0");
@@ -148,9 +145,8 @@ fn framework_folders_differing_only_in_case_are_one_group() {
     assert_eq!(items(&assets), ["lib/NET8.0/a.dll", "lib/net8.0/b.dll"]);
 }
 
-/// The pre-TFM layout: a package that predates framework folders puts its
-/// assemblies straight in `lib/`, and they are treated as `.NETFramework`
-/// v0.0 — usable by a .NET Framework project, and by nothing else.
+/// NuGet treats files directly under `lib/` as targeting .NET Framework
+/// version 0.0. Only .NET Framework projects can use them.
 #[test]
 fn assemblies_directly_in_lib_are_net_framework_assets() {
     let assets = select(&["lib/legacy.dll"], "net472");
@@ -160,10 +156,9 @@ fn assemblies_directly_in_lib_are_net_framework_assets() {
     assert!(items(&assets).is_empty());
 }
 
-/// `any` is a replacement token in NuGet's pattern table, and the table is keyed
-/// *ordinally*: `lib/any/` is the .NETPlatform 5.0 framework (compatible with
-/// nothing modern), while `lib/Any/` misses the table, parses as NuGet's Any
-/// framework, and is compatible with everything.
+/// NuGet recognises the literal folder name `any` and assigns it to
+/// `.NETPlatform`. The name `Any` instead goes through the framework
+/// parser, where it means compatibility with every framework.
 #[test]
 fn the_any_folder_means_different_things_in_different_cases() {
     assert!(items(&select(&["lib/any/a.dll"], "net8.0")).is_empty());
@@ -173,11 +168,9 @@ fn the_any_folder_means_different_things_in_different_cases() {
     );
 }
 
-/// `lib/any/` is `.NETPlatform` at the *empty* version, not at 5.0 — so a
-/// package holding both `lib/any/` and `lib/dotnet5.0/` has two groups, and the
-/// nearer one wins outright. (With only one of them present the distinction is
-/// invisible: both are compatible with exactly the same projects. This case is
-/// the one that tells them apart, and the corpus differential is what found it.)
+/// NuGet assigns `lib/any/` to `.NETPlatform` version 0.0.0.0.
+/// A .NET Framework 4.8 project can use assemblies from either `lib/any/`
+/// or `lib/dotnet5.0/`. When both exist, NuGet prefers `lib/dotnet5.0/`.
 #[test]
 fn the_any_folder_is_dotnet_at_the_empty_version() {
     let assets = select(&["lib/any/legacy.dll", "lib/dotnet5.0/modern.dll"], "net48");
@@ -185,8 +178,8 @@ fn the_any_folder_is_dotnet_at_the_empty_version() {
     assert_eq!(items(&assets), ["lib/dotnet5.0/modern.dll"]);
 }
 
-/// An unrecognised folder name becomes a framework named after itself, which is
-/// compatible with nothing — it does not poison the rest of the package.
+/// An unrecognised framework folder doesn't prevent NuGet from using
+/// assemblies from other folders.
 #[test]
 fn unparseable_framework_folders_are_ignored() {
     let assets = select(&["lib/not-a-tfm/a.dll", "lib/net8.0/b.dll"], "net8.0");
@@ -194,11 +187,8 @@ fn unparseable_framework_folders_are_ignored() {
     assert_eq!(items(&assets), ["lib/net8.0/b.dll"]);
 }
 
-/// NuGet's group selection reads a hash dictionary, so when two compatible
-/// groups tie it returns whichever the package's file order happened to insert
-/// first: for these files the real `ContentItemCollection` selects `lib/net/a.dll`
-/// or `lib/b.dll` depending on nothing but enumeration order. There is no right
-/// answer to reproduce, so we decline.
+/// For .NET Framework 4.7.2, `lib/net/a.dll` and `lib/b.dll` tie.
+/// NuGet picks whichever group it sees first, so we decline.
 #[test]
 fn declines_when_two_asset_groups_tie() {
     let decline = decline(&["lib/net/a.dll", "lib/b.dll"], "net472");
@@ -431,8 +421,8 @@ fn tempdir(name: &str) -> std::path::PathBuf {
     dir
 }
 
-/// A symlinked folder in a package is followed, as restore's enumeration
-/// follows it, and one that leads back into a folder it is inside declines.
+/// Follow directory symlinks as NuGet does. Stop if one leads back to
+/// an ancestor.
 #[cfg(unix)]
 #[test]
 fn package_file_listing_follows_symlinked_folders_and_refuses_cycles() {
@@ -456,11 +446,9 @@ fn package_file_listing_follows_symlinked_folders_and_refuses_cycles() {
     ));
 }
 
-/// No file name holds a NUL, and NuGet's content model takes a path holding
-/// one for no asset: asked for `lib/net8.0/Pkg\0.dll` beside
-/// `lib/netstandard2.0/Pkg.dll`, it selects the latter. A list holding one
-/// came from no file system, and selection declines it rather than pick the
-/// nearer folder's asset.
+/// A file name can't contain a NUL. If a caller supplies such a path
+/// manually, NuGet may skip an otherwise compatible assembly. We
+/// reject the list because it can't describe a real package.
 #[test]
 fn a_package_file_holding_a_nul_declines() {
     let files = ["lib/net8.0/Pkg\0.dll", "lib/netstandard2.0/Pkg.dll"]

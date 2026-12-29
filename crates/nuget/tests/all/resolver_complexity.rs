@@ -1,26 +1,14 @@
-//! Complexity / DoS-resistance of the offline resolver's walk.
+//! Check that the offline resolver stops when there are too many paths
+//! through a dependency graph.
 //!
-//! `resolve_offline` is NuGet's default dependency resolver: a package reached
-//! at one range by N cousin paths is chosen N times over (each later occurrence
-//! from a path sharing no prefix with the chosen one replaces it and enqueues
-//! its children again), so a diamond-heavy graph grows the queue exponentially.
-//! NuGet's `DependencyGraphResolver` has the same shape. The resolver bounds
-//! the number of items it enqueues (`MAX_ITEMS`) and **declines**
-//! (`GraphTooLarge`) rather than hang.
+//! Suppose A depends on B and C, and both depend on D. Each repetition
+//! of this pattern doubles the number of paths through the graph. Even
+//! though each package manifest is read only once, the resolver can
+//! queue a package's dependencies again for each path that reaches it.
 //!
-//! These tests pin both ends of that behaviour:
-//!
-//! - A diamond *chain* (each level's package reached via twice as many paths as
-//!   the last) exceeds the bound and declines — *quickly*, verified with a
-//!   wall-clock deadline so a regression that dropped the bound would fail here
-//!   (as a timeout) instead of hanging the suite.
-//! - A realistic-shaped closure (a wide-but-shallow diamond, dozens of packages)
-//!   resolves cleanly, well under the bound — the bound never bites real work.
-//!
-//! The expensive per-`(id, version)` work (reading and parsing each nuspec off
-//! disk) is memoised in the resolver's package cache, so even the bounded
-//! pathological walk does no repeated I/O; only cheap in-memory item
-//! bookkeeping grows, and it stops at the bound.
+//! A long chain of these diamonds must hit `MAX_ITEMS` and return
+//! `GraphTooLarge` before the test times out. A wide, shallow graph of
+//! dozens of packages must still resolve.
 
 use std::fs;
 use std::path::Path;

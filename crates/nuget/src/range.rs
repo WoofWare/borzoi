@@ -1,29 +1,26 @@
-//! `VersionRange`: NuGet's version-range model, matching
-//! `NuGet.Versioning`'s `VersionRange` (differentially tested against it in
-//! `tests/all/range_diff.rs`).
+//! Read a package version requirement and check its bounds.
 //!
-//! Shapes accepted, mirroring `VersionRange.TryParse`:
+//! A bare version gives the minimum NuGet can install. Put square brackets
+//! around it to require exactly that version.
 //!
-//! - **Bare version** — `1.0.0` means `[1.0.0, )`: an inclusive minimum with
-//!   no upper bound (NuGet's "minimum version" semantics, *not* an exact
-//!   pin).
-//! - **Interval notation** — `[1.0, 2.0)`, `(, 2.0]`, `[1.0]` (exact pin;
-//!   the single-version form requires both brackets inclusive), with either
-//!   bound omissible. Bounds are compared with `VersionComparer.Default`
-//!   (so `satisfies` inherits every quirk documented in [`crate::version`]).
-//! - **Floating** — `*`, `1.*`, `1.2.*`, `1.2.3.*`, release floats
-//!   (`1.0.0-*`, `1.0.0-beta*`, `1.0.0-beta.*`), and combined forms
-//!   (`*-*`, `1.*-beta*`). A float contributes a *resolved base minimum*
-//!   (e.g. `1.2.*` → min `1.2.0`) and [`VersionRange::satisfies`] uses only
-//!   that bound, mirroring `VersionRangeBase.Satisfies`; picking the best
-//!   float *match* among candidates is the resolver's job (deferred — the
-//!   restore plan declines floats at resolution time anyway).
+//! ```
+//! use borzoi_nuget::{NuGetVersion, VersionRange};
 //!
-//! `satisfies` is pure bounds arithmetic: a prerelease inside a
-//! stable-bounded range *does* satisfy it (`[1.0, 2.0]` contains
-//! `1.5.0-beta`). NuGet's "no prereleases unless asked" behaviour lives in
-//! its resolver/`FindBestMatch`, not in `Satisfies` — the oracle diff pins
-//! this.
+//! let later = NuGetVersion::parse("1.3").unwrap();
+//! assert!(VersionRange::parse("1.2").unwrap().satisfies(&later));
+//! assert!(!VersionRange::parse("[1.2]").unwrap().satisfies(&later));
+//! ```
+//!
+//! For an interval, a square bracket includes the endpoint and a
+//! parenthesis excludes it. For example, `[1.2, 2.0)` accepts versions
+//! from `1.2` up to but excluding `2.0`. Leave a bound blank to omit it,
+//! as in `(, 2.0]`.
+//!
+//! A floating requirement such as `1.2.*` asks NuGet to choose a version.
+//! You can inspect its [pattern](VersionRange::float_behavior) and
+//! [minimum](VersionRange::min_version) here. The offline resolver
+//! declines floating requirements because the available versions on a
+//! feed can change the result.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -31,15 +28,14 @@ use std::str::FromStr;
 
 use crate::version::{NuGetVersion, VersionParseError};
 
-/// A parsed NuGet version range.
+/// A NuGet version requirement, such as `[1.0, 2.0)` or `1.*`.
 ///
-/// Structural equality (bounds compare with `NuGetVersion`'s
-/// comparer-equality, plus inclusiveness flags and the float spec); this is
-/// *not* NuGet's `VersionRangeComparer` — nothing needs that yet.
+/// `==` compares the bounds using [`NuGetVersion`] equality, whether each
+/// bound is inclusive, and any floating pattern. For example, `1.*` and
+/// `1.0.0` have the same bounds but different requirements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionRange {
-    /// Resolved lower bound; for a floating range this is the float's base
-    /// minimum (`1.2.*` → `1.2.0`).
+    /// The lower bound, including the minimum implied by a floating pattern.
     min: Option<NuGetVersion>,
     max: Option<NuGetVersion>,
     min_inclusive: bool,
@@ -47,40 +43,38 @@ pub struct VersionRange {
     float: Option<FloatSpec>,
 }
 
-/// The floating part of a floating range.
+/// Which part of a version may vary and how NuGet prints the pattern.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FloatSpec {
     behavior: FloatBehavior,
-    /// The float pattern in *normalised* form (`01.*-BETA*` → `1.*-BETA*`:
-    /// numeric prefix normalised, release prefix verbatim). The normalised
-    /// range string prints this rather than the resolved minimum — pinned
-    /// by the oracle diff.
+    /// The normalised pattern. For example, `01.*-BETA*` becomes `1.*-BETA*`.
     pattern: String,
 }
 
-/// Which positions float — the mirror of `NuGetVersionFloatBehavior`.
-/// `Display` produces the exact .NET enum names the oracle reports.
+/// Which parts of the version can vary in a floating requirement.
+///
+/// `Display` uses the names from NuGet's `NuGetVersionFloatBehavior` enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FloatBehavior {
-    /// `1.0.0-*` / `1.0.0-beta*`: only the release labels float.
+    /// Only the prerelease labels can vary, as in `1.0.0-*` or `1.0.0-beta*`.
     Prerelease,
-    /// `1.2.3.*`
+    /// The revision can vary, as in `1.2.3.*`.
     Revision,
-    /// `1.2.*`
+    /// The patch version can vary, as in `1.2.*`.
     Patch,
-    /// `1.*`
+    /// The minor version can vary, as in `1.*`.
     Minor,
-    /// `*`
+    /// The pattern `*` allows any stable version.
     Major,
-    /// `*-*`: absolutely anything, prereleases included.
+    /// The pattern `*-*` also allows prereleases.
     AbsoluteLatest,
-    /// `1.2.3.*-…*`
+    /// Both the revision and prerelease labels can vary, as in `1.2.3.*-*`.
     PrereleaseRevision,
-    /// `1.2.*-…*`
+    /// Both the patch and prerelease labels can vary, as in `1.2.*-beta*`.
     PrereleasePatch,
-    /// `1.*-…*`
+    /// Both the minor version and prerelease labels can vary, as in `1.*-*`.
     PrereleaseMinor,
-    /// `*-…*` with a release prefix (bare `*-*` is `AbsoluteLatest`).
+    /// The major version can vary with a prerelease pattern, as in `*-beta*`.
     PrereleaseMajor,
 }
 
@@ -102,19 +96,17 @@ impl fmt::Display for FloatBehavior {
     }
 }
 
-/// Why a range string failed to parse. As with versions, the *accepted set*
-/// is differentially pinned to `VersionRange.TryParse`; the taxonomy is
-/// ours.
+/// Why [`VersionRange::parse`] rejected a requirement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RangeParseError {
-    /// The input was empty (or only whitespace).
+    /// The input was empty or contained only whitespace.
     Empty,
-    /// Structurally not a range: unbalanced brackets, too many commas, both
-    /// bounds absent, or a single-version interval without `[..]`.
+    /// The interval has invalid syntax or inconsistent bounds. For example,
+    /// `[2, 1]` puts the lower bound above the upper one.
     Malformed,
-    /// A bound failed to parse as a version.
+    /// One of the bounds isn't a valid NuGet version.
     BadVersion(VersionParseError),
-    /// A `*` pattern that isn't one of the supported float shapes.
+    /// The wildcard pattern is invalid.
     BadFloat,
 }
 
@@ -131,18 +123,11 @@ impl fmt::Display for RangeParseError {
 
 impl std::error::Error for RangeParseError {}
 
-/// Parse one lower-bound string: the float grammar when the *last
-/// character* is `*`, otherwise a plain version (in which case any interior
-/// `*` fails version-charset validation — that's how `1.0.* ` with trailing
-/// whitespace gets rejected while ` 1.0.*` parses; there is no trimming
-/// rule, just star-must-be-last).
-///
-/// Identical for bare ranges and bracketed min slots. (An earlier revision
-/// special-cased brackets, misreading the oracle: "[1*, 2.0]" rejects
-/// because the substituted minimum 10.0.0 exceeds the max — the ordering
-/// check, not a float rule. "[1*, )" parses fine, as [10.0.0, ). Only the
-/// single-element interval is genuinely different: it never floats.)
-fn parse_min_bound(text: &str) -> Result<(NuGetVersion, Option<FloatSpec>), RangeParseError> {
+/// Parse the lower bound of an interval or a bare requirement.
+fn parse_lower_bound(text: &str) -> Result<(NuGetVersion, Option<FloatSpec>), RangeParseError> {
+    // The caller trims a bare requirement but leaves an interval's lower
+    // bound untouched. NuGet accepts "[ 1.*, 2)" but rejects "[1.* , 2)"
+    // because the last character before the comma must be the '*'.
     if text.ends_with('*') {
         parse_float(text)
     } else {
@@ -151,27 +136,14 @@ fn parse_min_bound(text: &str) -> Result<(NuGetVersion, Option<FloatSpec>), Rang
     }
 }
 
-/// `FloatRange.TryParse`, behaviourally (every rule below is
-/// oracle-pinned; several are surprising):
-///
-/// - The literal strings `*` and `*-*` are special-cased (Major /
-///   AbsoluteLatest). ` *-*` with a leading space is *not* AbsoluteLatest —
-///   it takes the general path and comes out PrereleaseMajor.
-/// - Numeric side: the trailing `*` is **substituted with `0`** to form the
-///   base minimum, and the behaviour comes from the **dot count**. So
-///   `1.9*` is a Minor float with base `1.90.0` (not `1.9.0`), and `1*`
-///   (zero dots) is **not a float at all** — it's the plain version `10`.
-/// - Release side: the trailing `*` is **stripped**; an empty prefix
-///   becomes `0`, a prefix ending in `.` gets `0` appended (`-*` → `-0`,
-///   `beta.*` → `beta.0`, `beta*` → `beta`).
-/// - The composed base string goes through the *lenient* version parser,
-///   which is where floats inherit whitespace tolerance (`0\t.91*` is a
-///   Minor float, base `0.910.0`).
+/// Find the minimum version and, if the requirement floats, its pattern.
 fn parse_float(text: &str) -> Result<(NuGetVersion, Option<FloatSpec>), RangeParseError> {
     fn spec(behavior: FloatBehavior, pattern: String) -> Option<FloatSpec> {
         Some(FloatSpec { behavior, pattern })
     }
 
+    // Match these literally. With a leading space, " *-*" takes the
+    // general path below and becomes PrereleaseMajor.
     if text == "*" {
         let min = NuGetVersion::parse("0.0.0").expect("static");
         return Ok((min, spec(FloatBehavior::Major, "*".to_owned())));
@@ -196,7 +168,9 @@ fn parse_float(text: &str) -> Result<(NuGetVersion, Option<FloatSpec>), RangePar
 
     match release_part {
         None => {
-            // Pure numeric float candidate: `text` ends with '*'.
+            // Replace the '*' with '0' before parsing, then count dots
+            // to decide which part floats. For example, "1.9*" has one
+            // dot, so its minor version floats and its minimum is 1.90.0.
             let base = format!("{}0", &text[..text.len() - 1]);
             let min = NuGetVersion::parse(&base).map_err(RangeParseError::BadVersion)?;
             let behavior = match text.matches('.').count() {
@@ -208,7 +182,7 @@ fn parse_float(text: &str) -> Result<(NuGetVersion, Option<FloatSpec>), RangePar
                 3 => FloatBehavior::Revision,
                 _ => return Err(RangeParseError::BadFloat),
             };
-            let pattern = float_pattern(behavior, &min, None);
+            let pattern = normalized_float_pattern(behavior, &min, None);
             Ok((min, spec(behavior, pattern)))
         }
         Some(release) => {
@@ -216,6 +190,8 @@ fn parse_float(text: &str) -> Result<(NuGetVersion, Option<FloatSpec>), RangePar
             // to the version part with a fixed release, like "1.*-beta",
             // means `text` doesn't end with '*' and never reaches here).
             let prefix = &release[..release.len() - 1];
+            // "-*" starts at "-0", "-beta.*" at "-beta.0", and
+            // "-beta*" at "-beta".
             let release_min = if prefix.is_empty() {
                 "0".to_owned()
             } else if prefix.ends_with('.') {
@@ -239,20 +215,17 @@ fn parse_float(text: &str) -> Result<(NuGetVersion, Option<FloatSpec>), RangePar
             } else {
                 (version_part.to_owned(), FloatBehavior::Prerelease)
             };
-            // Any leftover '*' (in the prefix or mid-version) lands in this
-            // compose and fails version-charset validation naturally.
+            // The version parser rejects any remaining '*'.
             let min = NuGetVersion::parse(&format!("{base_version}-{release_min}"))
                 .map_err(RangeParseError::BadVersion)?;
-            let pattern = float_pattern(behavior, &min, Some(prefix));
+            let pattern = normalized_float_pattern(behavior, &min, Some(prefix));
             Ok((min, spec(behavior, pattern)))
         }
     }
 }
 
-/// Rebuild the normalised float pattern from the behaviour and the *parsed*
-/// base minimum — which is exactly why "01.0*-BETA*" prints "1.*-BETA*" and
-/// "1.9*" prints "1.*" (the 90 lives only in the resolved minimum).
-fn float_pattern(
+/// Write the normalised pattern using the numeric parts of its minimum.
+fn normalized_float_pattern(
     behavior: FloatBehavior,
     min: &NuGetVersion,
     release_prefix: Option<&str>,
@@ -283,7 +256,9 @@ fn float_pattern(
 }
 
 impl VersionRange {
-    /// Parse with `VersionRange.TryParse` semantics (floating allowed).
+    /// Read a minimum version, an interval, an exact version in square
+    /// brackets, or a floating pattern. A wildcard can appear in a bare
+    /// requirement or in the lower bound of a two-part interval.
     pub fn parse(input: &str) -> Result<VersionRange, RangeParseError> {
         let t = input.trim();
         if t.is_empty() {
@@ -297,7 +272,7 @@ impl VersionRange {
                 return Err(RangeParseError::Malformed);
             }
             // Bare form: an inclusive minimum, floating or fixed.
-            let (min, float) = parse_min_bound(t)?;
+            let (min, float) = parse_lower_bound(t)?;
             return Ok(VersionRange {
                 min: Some(min),
                 max: None,
@@ -342,18 +317,11 @@ impl VersionRange {
                 }
             }
             2 => {
-                // The bound goes in *raw* — no trimming. Whitespace
-                // tolerance comes solely from the lenient version parser,
-                // which is what makes "[ 1.0.*, 2)" parse while
-                // "[1.0.* , 2)" fails (trailing space means the star is no
-                // longer the last character, so it's version-parsed and the
-                // '*' is an invalid character), and why "( *-*, )" is
-                // PrereleaseMajor (the leading space defeats the literal
-                // "*-*" AbsoluteLatest match).
+                // Preserve spaces next to a wildcard for `parse_lower_bound`.
                 let min = if parts[0].trim().is_empty() {
                     None
                 } else {
-                    Some(parse_min_bound(parts[0])?)
+                    Some(parse_lower_bound(parts[0])?)
                 };
                 let max = if parts[1].trim().is_empty() {
                     None
@@ -398,50 +366,66 @@ impl VersionRange {
         })
     }
 
-    /// Resolved lower bound (the float's base minimum for floating ranges).
+    /// The lower bound, if present. For a floating requirement such as
+    /// `1.2.*`, this is the minimum implied by the pattern (`1.2.0`).
     pub fn min_version(&self) -> Option<&NuGetVersion> {
         self.min.as_ref()
     }
 
-    /// Upper bound, if any.
+    /// The upper bound, if present.
     pub fn max_version(&self) -> Option<&NuGetVersion> {
         self.max.as_ref()
     }
 
-    /// Whether the lower bound, when present, is included.
+    /// Does the range include its lower bound? Returns `false` if there's no minimum.
     pub fn is_min_inclusive(&self) -> bool {
         self.min_inclusive
     }
 
-    /// Whether the upper bound, when present, is included.
+    /// Does the range include its upper bound? Returns `false` if there's no maximum.
     pub fn is_max_inclusive(&self) -> bool {
         self.max_inclusive
     }
 
-    /// True when a lower bound exists.
+    /// Does the range specify a lower bound?
     pub fn has_lower_bound(&self) -> bool {
         self.min.is_some()
     }
 
-    /// True when an upper bound exists.
+    /// Does the range specify an upper bound?
     pub fn has_upper_bound(&self) -> bool {
         self.max.is_some()
     }
 
-    /// True for floating ranges (`1.*`, …). The offline resolver declines
-    /// these — resolving a float faithfully needs feed state we can't see.
+    /// Would NuGet need to choose a version using a floating pattern?
+    /// The offline resolver declines these requirements.
     pub fn is_floating(&self) -> bool {
         self.float.is_some()
     }
 
-    /// The float behaviour, for floating ranges.
+    /// Which parts of the version can vary, or `None` for a non-floating range.
     pub fn float_behavior(&self) -> Option<FloatBehavior> {
         self.float.as_ref().map(|f| f.behavior)
     }
 
-    /// `VersionRangeBase.Satisfies`: pure bound comparison under
-    /// `VersionComparer.Default`. See the module docs for what this
-    /// deliberately does *not* do (prerelease filtering, float matching).
+    /// Does `version` fall within the bounds?
+    ///
+    /// This checks only the bounds, as NuGet's `VersionRangeBase.Satisfies`
+    /// does. A prerelease can fall between two stable versions. Similarly,
+    /// `1.2.*` sets a minimum of `1.2.0` and leaves the upper bound open,
+    /// so even `3.0` passes this check. Choosing which version to install
+    /// requires the resolver's separate rules.
+    ///
+    /// ```
+    /// use borzoi_nuget::{NuGetVersion, VersionRange};
+    ///
+    /// let interval = VersionRange::parse("[1.0, 2.0)").unwrap();
+    /// assert!(interval.satisfies(&NuGetVersion::parse("2.0-beta").unwrap()));
+    /// assert!(!interval.satisfies(&NuGetVersion::parse("2.0").unwrap()));
+    ///
+    /// let floating = VersionRange::parse("1.2.*").unwrap();
+    /// assert!(floating.satisfies(&NuGetVersion::parse("3.0").unwrap()));
+    /// ```
     pub fn satisfies(&self, version: &NuGetVersion) -> bool {
         if let Some(min) = &self.min {
             let ord = version.cmp(min);
@@ -466,9 +450,11 @@ impl VersionRange {
         true
     }
 
-    /// `ToNormalizedString()`: `[1.0.0, 2.0.0)` style. Exact pins print
-    /// long-form (`[1.0.0, 1.0.0]`) and floats print their normalised
-    /// pattern (`[1.0.*, )`) — both pinned by the oracle diff.
+    /// Write both bounds in interval notation, as `Display` does. For example,
+    /// `[1.0]` becomes `[1.0.0, 1.0.0]` and `1.2.*` becomes `[1.2.*, )`.
+    ///
+    /// Keep the parsed range if you need the exact minimum. For example,
+    /// NuGet reads `1.9*` with a minimum of `1.90.0` but prints it as `[1.*, )`.
     pub fn to_normalized_string(&self) -> String {
         let min_text = match (&self.float, &self.min) {
             (Some(f), _) => f.pattern.clone(),
@@ -589,11 +575,8 @@ mod tests {
         }
     }
 
-    /// The message is part of the messages of the declines that wrap it
-    /// (`DgSpecDecline`, and `PackageNuspecParseError`, which the LSP's B₁
-    /// shadow logs inside a `DgSpecResolveDecline`), so each variant must name
-    /// what went wrong, distinctly, and `BadVersion` must carry its bound's
-    /// own reason.
+    /// The LSP logs these errors when reading a package or restore graph.
+    /// Check that each error names its cause, including any error in a bound.
     #[test]
     fn each_parse_error_renders_its_own_cause() {
         let cases = [

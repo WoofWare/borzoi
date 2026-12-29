@@ -1,90 +1,65 @@
-//! `NuGetVersion`: NuGet's version model, matching `NuGet.Versioning`'s
-//! `NuGetVersion` / `VersionComparer.Default` semantics (differentially
-//! tested against them in `tests/all/version_diff.rs`).
+//! Parse, compare and print NuGet package versions.
 //!
-//! NuGet is *not* strict SemVer 2.0.0. The deviations this type reproduces:
+//! A version can have one to four numeric parts. NuGet fills in missing
+//! parts with zeroes and omits a zero revision when printing a version.
+//! Use [`NuGetVersion::to_full_string`] if you want to keep build metadata.
 //!
-//! - **A 4th numeric part** (`1.2.3.4`, "legacy" System.Version style). The
-//!   normalised string keeps the revision only when it's non-zero.
-//! - **Partial versions**: `1` and `1.2` parse, padding missing parts with
-//!   zeros.
-//! - **Whitespace tolerance**: the whole string is trimmed, and — a
-//!   `System.Version`/`int.TryParse` leak — whitespace *inside* a numeric
-//!   component is accepted (`1. 2.3` parses as `1.2.3`).
-//! - **Release labels compare case-insensitively** (`1.0-BETA` == `1.0-beta`;
-//!   strict SemVer is case-sensitive). Labels that parse as `Int32` compare
-//!   numerically — including *negative* ones like `-1`, since `-` is a legal
-//!   label character and NuGet just calls `int.TryParse`. All-digit labels
-//!   with a leading zero are rejected at parse (the strict SemVer rule), but
-//!   `-01` is not all-digit, parses fine, and compares as the number −1. A
-//!   numeric-looking label that overflows `Int32` silently degrades to
-//!   alphanumeric comparison.
-//! - **Ordering and equality ignore build metadata** (`1.0+a` == `1.0+b`).
+//! ```
+//! use borzoi_nuget::NuGetVersion;
 //!
-//! ## `Ord`/`Eq` vs NuGet's `Equals`
+//! let version = NuGetVersion::parse("1.2-Beta.3+build.7").unwrap();
+//! assert_eq!(version.to_normalized_string(), "1.2.0-Beta.3");
+//! assert_eq!(version.to_full_string(), "1.2.0-Beta.3+build.7");
+//! assert_eq!(version, NuGetVersion::parse("1.2.0.0-beta.3").unwrap());
+//! ```
 //!
-//! NuGet's comparer is internally *inconsistent*: `Compare("1.0--0",
-//! "1.0-0")` is `0` (both labels are the integer zero) but `Equals` on the
-//! same pair is `false` (labels compare as case-insensitive strings).
-//! Rust's `Ord` contract requires `a == b ⟺ cmp == Equal`, so this type
-//! cannot copy that inconsistency into the std traits. The split:
+//! # Comparing versions
 //!
-//! - [`Ord`]/[`PartialEq`]/[`Hash`] follow **`Compare`** (the lawful total
-//!   order): `1.0--0 == 1.0-0`.
-//! - [`NuGetVersion::eq_strict`] follows **`Equals`** (NuGet's *identity*,
-//!   what it uses for dictionary keys and dedup): `1.0--0 ≠ 1.0-0`, while
-//!   `1.0-BETA` still equals `1.0-beta`. `eq_strict` implies `==`.
+//! A stable version sorts after its prereleases. For example,
+//! `1.0-beta.2 < 1.0-beta.10 < 1.0`. NuGet compares each prerelease label
+//! as a signed 32-bit integer when possible. Numeric labels sort before
+//! text labels, which NuGet compares without regard to case. Neither
+//! ordering nor equality takes build metadata into account.
 //!
-//! The differential test pins each side to its own oracle field.
-//!
-//! That `Compare` really is a *total* order — in particular transitive
-//! across the numeric/alphanumeric label split, the place a mixed rule like
-//! this usually isn't — is checked exhaustively over every triple of an
-//! adversarial pool in `tests/all/version_properties.rs`; `tests/all/version_diff.rs`
-//! checks NuGet's agreement with us on every *pair* of the same pool, which
-//! carries the conclusion over to `VersionComparer.Default` itself.
+//! Two versions can tie in this ordering even when NuGet treats them as
+//! distinct package versions. Use [`NuGetVersion::eq_strict`] when you need
+//! to tell those versions apart.
 
 use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
 
-/// A parsed NuGet package version. See the module docs for how this deviates
-/// from strict SemVer, and for why `==` (comparer equality) is deliberately
-/// coarser than [`eq_strict`](NuGetVersion::eq_strict) (NuGet's identity).
+/// A package version such as `1.2.3` or `2.0-rc.1`.
+///
+/// `==` compares versions as NuGet sorts them. Use [`Self::eq_strict`] to
+/// check whether NuGet considers two versions of a package identical.
 #[derive(Debug, Clone)]
 pub struct NuGetVersion {
     major: u32,
     minor: u32,
     patch: u32,
     revision: u32,
-    /// Original-case release labels (`beta.11` → `["beta", "11"]`); empty for
-    /// a stable version.
+    /// Prerelease labels in their original case. Stable releases have none.
     release_labels: Vec<String>,
-    /// Build metadata after `+`, original case, `None` if absent. Excluded
-    /// from all comparisons.
+    /// Build metadata after `+`, in its original case.
     metadata: Option<String>,
 }
 
-/// Why a version string failed to parse.
-///
-/// The *set of accepted strings* is differentially pinned to
-/// `NuGetVersion.TryParse`; the error taxonomy is our own (NuGet only says
-/// true/false).
+/// Why [`NuGetVersion::parse`] rejected a version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VersionParseError {
-    /// The input was empty (or only whitespace, which NuGet trims away).
+    /// The input was empty or contained only whitespace.
     Empty,
-    /// A dotted numeric component was empty, non-numeric, or exceeded
-    /// `i32::MAX` (NuGet stores components as `Int32`).
+    /// A numeric part was empty, wasn't a number or exceeded `i32::MAX`.
     BadNumericPart,
-    /// More than four dotted numeric components.
+    /// A version can have at most four numeric parts.
     WrongPartCount,
-    /// A release label (between `-` and `+`) was empty or contained a
-    /// character outside `[0-9A-Za-z-]`.
+    /// A prerelease label was empty, used a character outside `[0-9A-Za-z-]`
+    /// or consisted entirely of digits with a leading zero, such as `01`.
     BadReleaseLabel,
-    /// Build metadata (after `+`) was empty, had an empty dot-part, or
-    /// contained a character outside `[0-9A-Za-z-]`.
+    /// A component of the build metadata was empty or contained a character
+    /// outside `[0-9A-Za-z-]`. For example, `1.0+a..b` has an empty component.
     BadMetadata,
 }
 
@@ -105,17 +80,12 @@ impl fmt::Display for VersionParseError {
 
 impl std::error::Error for VersionParseError {}
 
-/// Is `b` legal inside a release label or metadata part? NuGet's
-/// `IsLetterOrDigitOrDash` — explicitly ASCII-range, so `βeta` is invalid.
-fn is_part_byte(b: u8) -> bool {
+/// Can this byte occur in a prerelease label or in build metadata?
+fn is_label_or_metadata_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'-'
 }
 
-/// One dotted numeric component, with `System.Version` +
-/// `int.TryParse(NumberStyles.Integer)` semantics: optional leading/trailing
-/// whitespace, optional leading `+` sign (a leading `-` can never reach
-/// here: any `-` in the input ends the version section first), ASCII digits
-/// only, `<= i32::MAX` after ignoring leading zeros.
+/// Read one numeric part, allowing surrounding whitespace and leading zeroes.
 fn parse_component(component: &str) -> Result<u32, VersionParseError> {
     // Oracle-verified: the AllowLeading/TrailingWhite trimming is full
     // Char.IsWhiteSpace (U+00A0 included), not the narrow ASCII set.
@@ -142,7 +112,11 @@ fn parse_component(component: &str) -> Result<u32, VersionParseError> {
 }
 
 impl NuGetVersion {
-    /// Parse a version string with `NuGetVersion.TryParse` semantics.
+    /// Parse a NuGet version. Each numeric part can have leading zeroes and
+    /// surrounding whitespace. For example, `01. 2` parses as `1.2.0`.
+    ///
+    /// Separate prerelease labels with dots. A label consisting entirely of
+    /// digits must omit leading zeroes, so `1.0-rc.01` is invalid.
     pub fn parse(input: &str) -> Result<NuGetVersion, VersionParseError> {
         // NuGet trims the whole string up front (Char.IsWhiteSpace set,
         // which Rust's char::is_whitespace matches).
@@ -151,10 +125,9 @@ impl NuGetVersion {
             return Err(VersionParseError::Empty);
         }
 
-        // Section split, mirroring ParseSections: the first '-' or '+' ends
-        // the numeric section; if '-' came first, release labels run until
-        // the first '+'; everything after that '+' is metadata verbatim (a
-        // second '+' lands *inside* the metadata and fails validation).
+        // The first '-' before any '+' starts the prerelease labels.
+        // Everything after the first '+' is metadata. A second '+' is
+        // therefore part of the metadata and fails validation there.
         let mut dash = None;
         let mut plus = None;
         for (i, c) in trimmed.char_indices() {
@@ -193,13 +166,11 @@ impl NuGetVersion {
         let mut release_labels = Vec::new();
         if let Some(release) = release_part {
             for label in release.split('.') {
-                if label.is_empty() || !label.bytes().all(is_part_byte) {
+                if label.is_empty() || !label.bytes().all(is_label_or_metadata_byte) {
                     return Err(VersionParseError::BadReleaseLabel);
                 }
-                // Oracle-verified: strict SemVer's no-leading-zeros rule *is*
-                // enforced for numeric labels ("01", "beta.011" are rejected)
-                // — but only all-digit labels count as numeric here, so
-                // "-01" is legal (and later *compares* as the number -1).
+                // Only all-digit labels are subject to this rule. NuGet
+                // accepts "-01" here, then compares it as the number -1.
                 if label.len() > 1
                     && label.as_bytes()[0] == b'0'
                     && label.bytes().all(|b| b.is_ascii_digit())
@@ -215,7 +186,7 @@ impl NuGetVersion {
             Some(m) => {
                 if m.is_empty()
                     || m.split('.')
-                        .any(|p| p.is_empty() || !p.bytes().all(is_part_byte))
+                        .any(|p| p.is_empty() || !p.bytes().all(is_label_or_metadata_byte))
                 {
                     return Err(VersionParseError::BadMetadata);
                 }
@@ -248,34 +219,43 @@ impl NuGetVersion {
         self.patch
     }
 
-    /// The 4th, System.Version-style component (0 when absent). A non-zero
-    /// revision is what NuGet calls a *legacy* version.
+    /// The fourth number, or zero if omitted. For example, `1.2.3.4` has
+    /// revision 4.
     pub fn revision(&self) -> u32 {
         self.revision
     }
 
-    /// Release labels in original case; empty for a stable version.
+    /// The prerelease labels, with their original spelling. For example,
+    /// `1.0-Beta.2` has labels `Beta` and `2`. A stable version has none.
     pub fn release_labels(&self) -> &[String] {
         &self.release_labels
     }
 
-    /// Build metadata (after `+`), original case. Ignored by every
-    /// comparison, matching `VersionComparer.Default`.
+    /// The text after `+`, if present. Version comparisons ignore it.
     pub fn metadata(&self) -> Option<&str> {
         self.metadata.as_deref()
     }
 
-    /// True when the version has release labels.
+    /// Does the version have prerelease labels?
     pub fn is_prerelease(&self) -> bool {
         !self.release_labels.is_empty()
     }
 
-    /// NuGet's *identity* — `VersionComparer.Default.Equals`: numeric parts
-    /// equal and release labels pairwise equal as case-insensitive strings
-    /// (metadata still ignored). Coarser than clone-equality (`1.0-BETA` ==
-    /// `1.0-beta`) but finer than `==` (`1.0--0` ≠ `1.0-0`, though they
-    /// `cmp` as equal). This is what NuGet keys dictionaries by; use it
-    /// wherever "the same version of the same package" is the question.
+    /// Would NuGet treat these as the same version of a package?
+    ///
+    /// NuGet compares prerelease labels as text when checking identity
+    /// (`VersionComparer.Default.Equals`). For example, the labels `-0`
+    /// and `0` sort together as the number zero, but they name distinct
+    /// versions. Both comparisons ignore case and build metadata.
+    ///
+    /// ```
+    /// use borzoi_nuget::NuGetVersion;
+    ///
+    /// let a = NuGetVersion::parse("1.0--0").unwrap();
+    /// let b = NuGetVersion::parse("1.0-0").unwrap();
+    /// assert_eq!(a, b);
+    /// assert!(!a.eq_strict(&b));
+    /// ```
     pub fn eq_strict(&self, other: &NuGetVersion) -> bool {
         (self.major, self.minor, self.patch, self.revision)
             == (other.major, other.minor, other.patch, other.revision)
@@ -287,8 +267,9 @@ impl NuGetVersion {
                 .all(|(a, b)| a.eq_ignore_ascii_case(b))
     }
 
-    /// `ToNormalizedString()`: `major.minor.patch`, plus `.revision` only
-    /// when non-zero, plus `-labels` in original case. No metadata.
+    /// Print `major.minor.patch`, any nonzero revision, and any prerelease
+    /// labels in their original case. This is also what `Display` prints.
+    /// To include build metadata, use [`Self::to_full_string`].
     pub fn to_normalized_string(&self) -> String {
         let mut s = format!("{}.{}.{}", self.major, self.minor, self.patch);
         if self.revision != 0 {
@@ -302,7 +283,7 @@ impl NuGetVersion {
         s
     }
 
-    /// `ToFullString()`: the normalised string plus `+metadata` when present.
+    /// Print the normalised version with any `+metadata` included.
     pub fn to_full_string(&self) -> String {
         let mut s = self.to_normalized_string();
         if let Some(m) = &self.metadata {
@@ -327,25 +308,22 @@ impl FromStr for NuGetVersion {
     }
 }
 
-/// A release label as `VersionComparer.CompareRelease` sees it: `int.TryParse`
-/// first (so `-1`, `011` are numeric; anything overflowing `Int32` is not),
-/// otherwise an ordinal-case-insensitive string.
+/// How NuGet orders a prerelease label. A number too large for `i32`
+/// sorts as text.
 enum LabelKey<'a> {
     Numeric(i32),
     Alpha(&'a str),
 }
 
 fn label_key(label: &str) -> LabelKey<'_> {
-    match label_numeric(label) {
+    match parse_numeric_label(label) {
         Some(n) => LabelKey::Numeric(n),
         None => LabelKey::Alpha(label),
     }
 }
 
-/// `int.TryParse` on a charset-valid label: optional leading `-` (legal in
-/// labels!), ASCII digits, `Int32` range. `+` and whitespace can't occur —
-/// the parser's charset validation already excluded them.
-fn label_numeric(label: &str) -> Option<i32> {
+/// Parse a prerelease label as a signed 32-bit integer, if possible.
+fn parse_numeric_label(label: &str) -> Option<i32> {
     let (negative, digits) = match label.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, label),
@@ -420,6 +398,8 @@ impl PartialOrd for NuGetVersion {
 
 impl PartialEq for NuGetVersion {
     fn eq(&self, other: &Self) -> bool {
+        // Rust's Eq and Ord must agree. NuGet's Compare and Equals can
+        // disagree on numeric labels, so eq_strict exposes Equals separately.
         self.cmp(other) == Ordering::Equal
     }
 }
@@ -431,8 +411,8 @@ impl Hash for NuGetVersion {
         (self.major, self.minor, self.patch, self.revision).hash(state);
         state.write_usize(self.release_labels.len());
         for label in &self.release_labels {
-            // Hash the *comparison key*, keeping Hash consistent with the
-            // lawful Eq: "01" and "1" are ==, so they must hash alike.
+            // Rust requires equal values to hash alike. The labels "-0" and
+            // "0" sort together, so hash both as the integer zero.
             match label_key(label) {
                 LabelKey::Numeric(n) => {
                     state.write_u8(0);
@@ -480,7 +460,7 @@ mod tests {
     #[test]
     fn whole_string_and_component_whitespace_tolerated() {
         assert_eq!(v(" 1.0.0\t").to_normalized_string(), "1.0.0");
-        // The System.Version leak: whitespace inside a component.
+        // System.Version also accepts whitespace after a dot.
         assert_eq!(v("1. 2.3").to_normalized_string(), "1.2.3");
     }
 

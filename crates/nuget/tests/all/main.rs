@@ -1,16 +1,16 @@
-//! The `borzoi-nuget` test binary.
+//! Run the NuGet integration tests with `cargo test -p borzoi-nuget --test all`.
+//! To run one group, add the module name, for example `resolver_diff::`.
 //!
-//! Every case group is a submodule here rather than its own `tests/*.rs`
-//! target. Cargo compiles and links each integration-test file as a separate
-//! crate, and each one that drives `tools/nuget-oracle` spawns its own oracle
-//! child; folding them into one binary pays both costs once. It also means a
-//! failing unit-style case no longer stops the differentials from running:
-//! Cargo's fail-fast is per *binary*, and there is now only one. Filter with
-//! `cargo test -p borzoi-nuget --test all <module>::` — e.g.
-//! `… --test all resolver_diff::`. The `#[ignore]`d soaks run with
-//! `… --test all soak:: -- --ignored` and
-//! `… --test all resolver_diff::randomised_soundness_soak -- --ignored`.
+//! For both randomised sweeps, run `bash tools/ci/corpus-sweeps.sh nuget`.
+//! To run just one of them, use the corresponding filter.
+//!
+//! ```sh
+//! cargo test -p borzoi-nuget --test all soak:: -- --ignored --nocapture
+//! cargo test -p borzoi-nuget --test all resolver_diff::randomised_soundness_soak -- --ignored --nocapture
+//! ```
 
+// Link the integration tests once so that case groups can share the
+// NuGet oracle process. Each new group needs a module declaration here.
 mod common;
 
 mod compile_assets;
@@ -36,8 +36,7 @@ mod soak;
 mod version_diff;
 mod version_properties;
 
-/// Every case group under `tests/all/` must be `mod`-declared here, or it is
-/// silently never compiled or run. See the module for why that is worth a test.
+/// Check that this binary includes every file under `tests/all`.
 #[test]
 fn all_case_groups_are_declared() {
     borzoi_oracle_harness::module_tree::assert_all_case_groups_declared(
@@ -46,13 +45,8 @@ fn all_case_groups_are_declared() {
     );
 }
 
-/// A panic unwinds through this binary by the tables its linker wrote, and on
-/// macOS a linker can write them wrongly for a binary this large: then a test
-/// that catches a panic dies of `SIGSEGV`, or does not, with the binary's
-/// layout. This reads the tables of the running image and names the fault. It
-/// is a diagnosis, not a guard that reports first: another test can die of
-/// the fault before this one runs, and this one is then run alone. See
-/// `borzoi_oracle_harness::unwind_table`.
+/// Check this binary's unwind tables on macOS. Run this test on its
+/// own if another test crashes while handling a panic.
 #[test]
 fn this_binary_unwinds() {
     borzoi_oracle_harness::unwind_table::assert_this_binary_unwinds();

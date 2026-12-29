@@ -1,32 +1,21 @@
-//! The one way the crate reads a file whole: [`read`] opens a path only when
-//! it names a regular file.
-//!
-//! Opening a FIFO to read it waits until a writer opens it too, which may be
-//! never, and a device such as `/dev/zero` reads without end. NuGet's own
-//! reads block on a FIFO as well, so there is no restore answer to be exact
-//! with; a reader here declines instead, as it does for a file it cannot
-//! read. The crate's `clippy.toml` bans the `std` calls that open a file
-//! everywhere but here.
+//! Read regular files, following symbolic links. All whole-file reads in
+//! this crate go through [`read`].
 
 use std::io::{ErrorKind, Read as _};
 use std::path::Path;
 
-/// The bytes of the file at `path` ([`std::fs::read`]), when `path` names a
-/// regular file, following symlinks.
+/// Read the file at `path`. Return [`ErrorKind::InvalidInput`] for a
+/// directory, pipe, socket or device. Propagate errors from looking up
+/// or opening the file.
 ///
-/// Anything else (a FIFO, a socket, a device, a directory) fails, unopened,
-/// as [`ErrorKind::InvalidInput`]. A path that cannot be `stat`ed fails as its
-/// open would: absent, a loop of links, a component that is no directory or
-/// cannot be searched.
-///
-/// The check is a `stat` of the path before the open, so a regular file
-/// replaced by a FIFO between the two still blocks the open: `std` offers no
-/// portable way to open without blocking (`O_NONBLOCK`), and the crate takes
-/// no dependency for one. The open file is checked again (`fstat`), so
-/// whatever was swapped in is never read.
+/// A concurrent replacement can still block the open if a named pipe
+/// takes the place of a regular file between the check and the open.
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn read(path: &Path) -> std::io::Result<Vec<u8>> {
     let not_regular = || std::io::Error::new(ErrorKind::InvalidInput, "not a regular file");
+    // Opening a named pipe can wait indefinitely for a writer. Check
+    // before opening, then check the handle too in case the path changed.
+    // Reading a device like `/dev/zero` would never finish.
     if !std::fs::metadata(path)?.is_file() {
         return Err(not_regular());
     }
@@ -45,8 +34,7 @@ pub(crate) fn read(path: &Path) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// [`read`], as UTF-8 ([`std::fs::read_to_string`]): a file that is not fails
-/// as [`ErrorKind::InvalidData`].
+/// Read a regular file as UTF-8. Invalid UTF-8 gives [`ErrorKind::InvalidData`].
 pub(crate) fn read_to_string(path: &Path) -> std::io::Result<String> {
     String::from_utf8(read(path)?).map_err(|_| {
         std::io::Error::new(ErrorKind::InvalidData, "stream did not contain valid UTF-8")
@@ -58,7 +46,7 @@ pub(crate) mod tests {
     use super::*;
     use std::collections::HashSet;
 
-    /// Make a FIFO at `path`, which `std` cannot.
+    /// Create a named pipe at `path`.
     pub(crate) fn make_fifo(path: &Path) {
         let mut mkfifo = std::process::Command::new("mkfifo");
         mkfifo.arg(path);
@@ -67,10 +55,8 @@ pub(crate) mod tests {
             .run_ok(format_args!("mkfifo {}", path.display()));
     }
 
-    /// `f`'s result, computed on a thread of its own, or a panic naming
-    /// `what` when none comes within two minutes: for a test of a read that
-    /// would block for good (a FIFO's open), which then fails rather than
-    /// hangs.
+    /// Run `f` on a separate thread. Panic with the name of the operation
+    /// if it blocks for two minutes or panics.
     pub(crate) fn within_deadline<T: Send + 'static>(
         what: &str,
         f: impl FnOnce() -> T + Send + 'static,
@@ -88,9 +74,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// A FIFO, a link to one, and a directory each fail unopened, as
-    /// invalid input; a regular file and a link to one read as `std` reads
-    /// them; an absent path fails as `std`'s read does.
+    /// Follow links to regular files and reject links to pipes without
+    /// waiting for a writer.
     #[test]
     #[cfg(unix)]
     fn only_a_regular_file_is_opened() {
@@ -124,11 +109,11 @@ pub(crate) mod tests {
         });
     }
 
-    /// Clippy reads only the nearest `clippy.toml`, so the crate's replaces
-    /// the workspace's: it must carry every one of the workspace's settings,
-    /// or this crate silently loses a ban every other crate keeps.
+    /// Check that the crate keeps the workspace's Clippy rules.
     #[test]
     fn clippy_config_repeats_the_workspace_bans() {
+        // Clippy reads only the nearest clippy.toml, so the local file has
+        // to repeat the workspace rules as well as restricting file reads.
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let workspace = read_to_string(&manifest.join("../../clippy.toml")).unwrap();
         let crate_config = read_to_string(&manifest.join("clippy.toml")).unwrap();
@@ -141,7 +126,7 @@ pub(crate) mod tests {
             settings
                 .iter()
                 .any(|line| line.contains("std::process::Command::spawn")),
-            "the workspace's clippy.toml no longer holds the spawn ban: {workspace}"
+            "expected the workspace's clippy.toml to forbid Command::spawn: {workspace}"
         );
         for line in settings {
             assert!(

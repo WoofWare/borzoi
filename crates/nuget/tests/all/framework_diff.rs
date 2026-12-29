@@ -1,22 +1,18 @@
-//! Differential tests: `NuGetFramework` vs the real `NuGet.Frameworks` via
-//! `tools/nuget-oracle` — both parse entry points (`Parse` and
-//! `ParseFolder`) field-by-field, `IsCompatible` over the full
-//! zoo × zoo cross-product, and `GetNearest` over random candidate sets.
+//! Check framework parsing, compatibility and selection against NuGet.
 //!
-//! Unlike versions/ranges, the framework input space is close to
-//! *enumerable*: real-world TFMs are a finite zoo, so the corner list aims
-//! for population coverage and the cross-product does the rest. The
-//! generator only adds mutations (case, separators, digits) to catch
-//! parse-boundary behaviour.
+//! We compare the fields returned by `Parse`, `ParseFolder` and
+//! `ParseFrameworkName`. Then we check compatibility for each pair of
+//! names in `FRAMEWORK_ZOO` that both parsers accept. With several builds
+//! to choose from, we ask NuGet's `GetNearest` which build it would use
+//! and compare our choice on the same randomly generated candidate list.
 
 use crate::common::{FRAMEWORK_ZOO as CORNERS, Oracle, SplitMix64, gen_framework_string};
 use borzoi_nuget::NuGetFramework;
 
-/// The deliberate platform-grammar deviation (see `framework.rs`): true
-/// when the oracle's parsed platform contains a non-letter, i.e. a shape
-/// our letters-only grammar refuses — acceptance differences on such
-/// inputs are out of envelope.
-fn oracle_platform_out_of_envelope(resp: &serde_json::Value) -> bool {
+/// Did NuGet accept a platform name containing a character other than an
+/// ASCII letter?
+/// Our parser can reject these names even when NuGet accepts them.
+fn platform_has_non_letters(resp: &serde_json::Value) -> bool {
     let platform = resp["platform"].as_str().unwrap_or("");
     !platform.is_empty() && !platform.bytes().all(|b| b.is_ascii_alphabetic())
 }
@@ -34,13 +30,9 @@ fn oracle_bool(v: &serde_json::Value, field: &str) -> bool {
         .unwrap_or_else(|| panic!("oracle response missing bool field {field}: {v}"))
 }
 
-/// Long-form shapes that exercise `ParseFrameworkName`'s part rules: the
-/// identifier is the first part whatever it looks like, each key is read from
-/// the one part that starts with it (two such parts cancel to none, the
-/// identifier part counts), its value is the text between its first and
-/// second `=`, untrimmed, and only a lowercase `v` prefix is stripped. The
-/// content model reaches this parser for every folder name the short form
-/// reads as unsupported, comma or not.
+/// NuGet tries the long name parser even for folder names without a
+/// comma. Check how it treats an unusual identifier, repeated keys,
+/// extra equals signs, whitespace and the case of the `v` in a version.
 const LONG_FORM_CORNERS: &[&str] = &[
     "Version=v4.8",
     "Version=v8.0netstandard2.0",
@@ -126,7 +118,7 @@ fn framework_parse_agrees_with_oracle() {
                     if f.is_unsupported()
                         && !resp["isUnsupported"].as_bool().unwrap_or(false)
                         && (!oracle_str(&resp, "shortFolderName").eq_ignore_ascii_case(input)
-                            || oracle_platform_out_of_envelope(&resp))
+                            || platform_has_non_letters(&resp))
                     {
                         continue;
                     }
@@ -206,8 +198,8 @@ fn framework_parse_agrees_with_oracle() {
 fn compatibility_cross_product_agrees_with_oracle() {
     let mut oracle = Oracle::spawn();
 
-    // The mutually-parseable zoo (specific frameworks only enter compat in
-    // practice, but diff every parseable pair — NuGet answers for all).
+    // Include special frameworks here. NuGet can answer compatibility
+    // questions even when the resolver would decline the project.
     let mut zoo: Vec<(String, NuGetFramework)> = Vec::new();
     for input in CORNERS {
         if let Ok(f) = NuGetFramework::parse(input) {
@@ -253,12 +245,8 @@ fn compatibility_cross_product_agrees_with_oracle() {
 fn get_nearest_agrees_with_oracle() {
     let mut oracle = Oracle::spawn();
 
-    // Folder-parseable zoo for candidates; Parse-able *specific* zoo for
-    // projects. Non-specific projects (Any / Agnostic / Unsupported) are
-    // deliberately outside the sweep: the restore resolver always asks
-    // with a concrete project TFM and declines otherwise, and our
-    // get_nearest pins that contract by returning None — whereas NuGet's
-    // reducer has its own (byzantine, irrelevant-to-us) answers there.
+    // We return None for Any, Agnostic and Unsupported projects even
+    // when NuGet picks a candidate. Only compare concrete projects.
     let projects: Vec<String> = CORNERS
         .iter()
         .filter(|s| NuGetFramework::parse(s).is_ok_and(|f| f.is_specific_framework()))
@@ -374,20 +362,12 @@ fn get_nearest_agrees_with_oracle() {
     }
 }
 
-/// A PCL project choosing between two PCL assets, neither of which subsumes
-/// the other — the shape where a tie-break invented from profile *numbers*
-/// diverges from NuGet.
+/// A portable class library targeting `Profile7` (`net45` and `win8`)
+/// must choose between two builds. NuGet prefers `Profile259` because
+/// it includes `net45`. Picking the lower profile number would give
+/// `Profile136`, whose latest .NET Framework target is `net40`.
 ///
-/// Profile numbers are catalogue identifiers, not a ranking, so "lower wins"
-/// agrees with NuGet only by coincidence. NuGet scores each candidate by how
-/// many of the project's own framework members find their nearest match inside
-/// it, which is a different order entirely: here `Profile7` (net45 + win8)
-/// prefers `Profile259`, whose members include net45, over the numerically
-/// lower `Profile136`, whose highest .NET member is net40.
-///
-/// The oracle is asked in-test rather than the index being written down, so
-/// the case cannot silently pin our own answer. It reproduces
-/// `BORZOI_NUGET_SOAK_SEED=1785528757427249586`.
+/// This case reproduces `BORZOI_NUGET_SOAK_SEED=1785528757427249586`.
 #[test]
 fn get_nearest_matches_the_oracle_between_two_incomparable_pcls() {
     let mut oracle = Oracle::spawn();
@@ -429,10 +409,8 @@ fn get_nearest_matches_the_oracle_between_two_incomparable_pcls() {
     );
 }
 
-/// A portable's version text that is not a version: NuGet reads the whole
-/// framework as unsupported, never as `.NETPortable` 0.0. The well-formed
-/// spellings are controls, so the test cannot pass by everything being
-/// unsupported.
+/// NuGet treats a malformed portable version as `Unsupported`.
+/// Check valid examples too so rejecting every version would fail.
 #[test]
 fn a_malformed_portable_version_is_unsupported() {
     let mut oracle = Oracle::spawn();

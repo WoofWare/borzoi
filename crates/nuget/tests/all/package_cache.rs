@@ -68,8 +68,7 @@ fn global_packages_paths_use_lowercase_id_and_normalized_version() {
     );
 }
 
-/// A cache assembled from links (Nix builds one) holds its versions as
-/// symlinked folders, which restore follows.
+/// NuGet follows symlinks to version directories, as used by Nix.
 #[cfg(unix)]
 #[test]
 fn list_committed_package_versions_follows_symlinked_version_folders() {
@@ -123,13 +122,12 @@ fn list_committed_package_versions_returns_sorted_committed_entries() {
     assert_eq!(entries[1].paths, second);
 }
 
-/// Restore parses every folder's name as a version and counts the version
-/// when its canonical folder is marked, so a folder spelled otherwise counts
-/// exactly where the canonical path reaches a marked folder: `1` and
-/// `1.0.0+metadata` are the version `1.0.0`, whose canonical folder exists
-/// beside them, and are one version with it; `2.0.0-BETA` is its own
-/// canonical folder on a case-insensitive file system and nothing on a
-/// case-sensitive one.
+/// NuGet parses each directory name as a version and checks the marker
+/// in that version's canonical directory. For example, `1`, `1.0.0`
+/// and `1.0.0+metadata` all lead to the same directory, `1.0.0`.
+///
+/// A directory named `2.0.0-BETA` alone counts only on a case-insensitive
+/// file system, where NuGet can open it as `2.0.0-beta`.
 #[test]
 fn list_committed_package_versions_counts_the_folders_restore_counts() {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -323,11 +321,9 @@ fn read_installed_package_finds_cased_root_nuspec() {
     assert_eq!(package.nuspec.dependency_groups.len(), 1);
 }
 
-/// A version folder holding the `.nupkg.sha512` hash file but no
-/// `.nupkg.metadata` marker, as an older NuGet client left it, is installed
-/// to restore (`LocalV3FindPackageByIdResource.DoesVersionExist` accepts
-/// either file) and uncommitted here: it is listed as installed, left out
-/// of the committed versions, and refused by the reader by name.
+/// Older NuGet clients could leave just a `.nupkg.sha512` file. NuGet
+/// counts the version as installed and can repair it. Our reader needs
+/// the `.nupkg.metadata` marker before it can read the package.
 #[test]
 fn a_hash_only_version_folder_is_installed_but_not_committed() {
     let temp = tempfile::tempdir().expect("tempdir");

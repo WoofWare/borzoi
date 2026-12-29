@@ -1,15 +1,11 @@
-//! Property tests for compile-asset selection, pure Rust side (no oracle).
+//! Check properties of compile assets without running NuGet.
 //!
-//! NuGet fidelity is `compile_assets_diff.rs`'s and `compile_assets_restore.rs`'
-//! job. These pin the oracle-independent invariants — the things that must hold
-//! of *any* answer we give, whatever the compatibility tables say — so a
-//! regression is caught even with the oracle unavailable.
+//! For example, reordering the files in a package must give the same
+//! selection or the same decision to decline. NuGet itself can pick a
+//! different folder when two folders tie, so we must detect those ties.
 //!
-//! The load-bearing one is order-independence. NuGet's own selection is *not*
-//! order-independent (it reads a hash dictionary, so a tie resolves by
-//! insertion order), and the entire justification for answering at all is that
-//! we decline precisely where that happens. Ours must therefore be a function
-//! of the file *set*, not the file list.
+//! `compile_assets_diff.rs` and `compile_assets_restore.rs` separately
+//! check which files NuGet picks.
 
 use borzoi_nuget::{
     AssetSelectionDecline, CompileAssets, NuGetFramework, PackageNuspec, parse_nuspec,

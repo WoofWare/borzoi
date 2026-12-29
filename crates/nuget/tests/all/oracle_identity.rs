@@ -1,32 +1,13 @@
-//! The oracle's `restore` op runs the NuGet of the SDK it is given.
+//! Check that each installed .NET SDK runs its own copy of NuGet in our tests.
 //!
-//! Every resolver verdict `resolver_diff` establishes is a claim about one NuGet
-//! build, and the one that matters is the build `dotnet restore` would run: a
-//! NuGet release can change resolution while reading the same dependency-graph
-//! spec (`docs/nuget-dgspec-boundary-plan.md`, *Per-SDK drift*). The SDKs
-//! bundle unpublished release-candidate builds, so no package reference can
-//! stand in for them; the oracle loads NuGet from the SDK directory instead
-//! (see `tools/nuget-oracle/Program.fs`). This pins that it does, for every SDK
-//! the devshell installs, so an oracle that loaded one fixed copy, or the
-//! harness passing one fixed directory, would report the wrong DLL for the
-//! others.
+//! Two SDKs may read the same restore graph and choose different package
+//! versions. For each SDK we ask the oracle to restore a package under both
+//! dependency resolvers. We compare the reported path and version of
+//! `NuGet.Commands.dll` with the file in that SDK's directory.
 //!
-//! The expected identity is read here, from the file, without the oracle's
-//! help: the path is the SDK directory's `NuGet.Commands.dll`, and the
-//! informational version is the value of that DLL's one `ProductVersion`
-//! string, its Win32 version resource's entry, which the .NET build stamps
-//! with the same string as the `AssemblyInformationalVersion` attribute the
-//! oracle reports.
-//!
-//! Which SDK `dotnet restore` runs is [`common::sdk_dir`]'s choice, from
-//! `dotnet --version` and `dotnet --list-sdks`; this test requires that
-//! directory to be among those it checks, and that `Oracle::spawn`, the entry
-//! point the differentials use, runs it, but does not check the choice.
-//!
-//! What is checked is the `NuGet.Commands` that ran a successful restore,
-//! under each engine. Which engine ran is `resolver_diff`'s to grade, and the
-//! oracle's own refusal of a `NuGet.*` assembly loaded from another directory,
-//! and the identity it reports on a failed restore, are not exercised here.
+//! We also check the SDK selected by [`common::sdk_dir`]. These tests check
+//! which library ran a successful restore. The tests in `resolver_diff`
+//! check the choice of resolver.
 
 use std::path::{Path, PathBuf};
 
@@ -34,7 +15,7 @@ use serde_json::json;
 
 use crate::common::{Oracle, sdk_dir};
 
-/// The smallest restore that runs the resolver: one package, required directly.
+/// Ask the resolver to restore a project with one direct dependency.
 fn restore_request(engine: &str) -> serde_json::Value {
     let nuspec = r#"<?xml version="1.0"?>
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
@@ -61,19 +42,14 @@ fn product_version(dll: &Path) -> String {
     product_version_in(&bytes).unwrap_or_else(|e| panic!("{dll:?}: {e}"))
 }
 
-/// The value after the one UTF-16LE `ProductVersion` key in `bytes`, or why
-/// there is none.
-///
-/// The key is searched for in the whole file, not in a parsed resource table:
-/// in the DLLs the SDK ships it occurs once, as the version resource's string
-/// entry, and a second occurrence anywhere is an error rather than a guess. A
-/// `StringFileInfo` entry is `{wLength, wValueLength, wType}` (three `u16`s),
-/// the key as NUL-terminated UTF-16LE, padding to a 32-bit boundary, then the
-/// value as NUL-terminated UTF-16LE. Resource data is 32-bit aligned in the
-/// file, so the padding is computed from the file offset. An error unless the
-/// key occurs exactly once, or if the value has no terminator or is not
-/// UTF-16.
+/// Read the value of the DLL's `ProductVersion` entry. Return an error if
+/// the key is missing or repeated, or if the value isn't a NUL-terminated
+/// UTF-16 string.
 fn product_version_in(bytes: &[u8]) -> Result<String, String> {
+    // The SDK stamps ProductVersion with the informational version the
+    // oracle reports. Search for the unique key in the whole DLL. The
+    // version resource aligns its UTF-16LE value to a four-byte boundary
+    // after the key's terminator, so we can compute padding from the offset.
     let key = utf16z("ProductVersion");
     let hits: Vec<usize> = bytes
         .windows(key.len())
@@ -114,10 +90,8 @@ fn utf16z(text: &str) -> Vec<u8> {
 /// rather than through [`utf16z`], which the reader uses.
 const KEY_LE: &[u8; 30] = b"P\0r\0o\0d\0u\0c\0t\0V\0e\0r\0s\0i\0o\0n\0\0\0";
 
-/// A version-resource string entry at `offset` in a buffer of `0xAA` bytes:
-/// the key, zero padding to the 32-bit boundary, the UTF-16LE `value` units
-/// and their NUL, then the unit `A` and a second NUL, which a reader that
-/// stopped at the last NUL rather than the first would take into the value.
+/// Build a version resource entry at `offset`. Include text after the first
+/// terminator so the test can detect a reader that goes too far.
 fn file_with_entry(offset: usize, value: &[u16]) -> Vec<u8> {
     let value_start = (offset + KEY_LE.len()).next_multiple_of(4);
     let value: Vec<u8> = value

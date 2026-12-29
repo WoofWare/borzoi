@@ -1,24 +1,14 @@
-//! `borzoi_nuget::dgspec::write_restore_graph` against `WriteRestoreGraphTask`'s
-//! own code (`MSBuildRestoreUtility.GetDependencySpec`, then
-//! `DependencyGraphSpec.Save`), run by the oracle's `restoreGraphItems` op.
+//! Compare [`write_restore_graph`] with the code that `WriteRestoreGraphTask`
+//! runs. Whenever Borzoi returns JSON, NuGet must save exactly those bytes.
 //!
-//! The contract is certain-implies-exact at the strongest grain there is:
-//! whenever we write a spec, NuGet saves the same file, byte for byte, under
-//! every environment in `dgspec_diff`'s list. A decline claims nothing.
+//! Start with item lists from `dotnet msbuild -getTargetResult:_GenerateRestoreGraph`
+//! using SDK 10.0.401. Borzoi must handle each of these lists. Then change
+//! individual values, duplicate or rename metadata, and add, remove or
+//! reorder items. Each kind of change must produce at least one case that
+//! Borzoi accepts and gets right.
 //!
-//! The cases start from entry lists shaped as the SDK's restore targets
-//! produce them (taken from `dotnet msbuild -getTargetResult:_GenerateRestoreGraph`
-//! on SDK 10.0.401), each of which must commit, and mutate them: values from
-//! per-name pools of spellings, metadata dropped, duplicated, re-cased or
-//! foreign, items added, dropped, duplicated and reordered. Every mutation
-//! kind must have produced an agreement, so none of them is graded vacuously.
-//! Because a random sweep reaches any one name and value rarely, a second
-//! sweep sets each name of each kind to every value in its pool, one at a
-//! time.
-//!
-//! Besides `dgspec_diff`'s environments, the oracles run under process
-//! environments that move the culture, since the writer sorts downloads by
-//! the culture's collation ([`CULTURES`]).
+//! The tests also vary the process environment, including the locale
+//! that determines the order of downloads.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -38,10 +28,7 @@ use super::dgspec_diff::ENVIRONMENTS;
 /// One oracle per environment, with the environment as our function sees it.
 struct Oracles(Vec<(String, BTreeMap<OsString, OsString>, Oracle)>);
 
-/// Process environments that move the culture the writer sorts downloads by.
-/// They are applied to the oracle's process, since ICU reads the locale from
-/// the C library's environment, which a variable the oracle sets on itself
-/// never reaches.
+/// Locales to use when comparing the order of package downloads.
 const CULTURES: &[&[(&str, Option<&str>)]] = &[
     &[
         ("LANG", Some("cs_CZ.UTF-8")),
@@ -85,6 +72,8 @@ impl Oracles {
                 Oracle::spawn_with_environment(environment),
             ));
         }
+        // Set the variables before launching the child. ICU reads the C library's
+        // environment, which doesn't see values the .NET process sets on itself.
         for culture in CULTURES {
             let mut map = inherited();
             for (name, value) in *culture {
@@ -128,7 +117,8 @@ fn request(items: &[RestoreGraphItem], recursive: bool) -> Value {
     })
 }
 
-/// Grade one entry list under every environment. `Err` is a violation.
+/// Compare one list of items under each environment. Return the outcome
+/// for the default environment, or an error if any comparison fails.
 fn grade(
     oracles: &mut Oracles,
     items: &[RestoreGraphItem],
@@ -170,7 +160,7 @@ fn grade(
     Ok(by_default.expect("at least one environment"))
 }
 
-/// A decline without the item it arose at or the value, for the census.
+/// Group failures by reason, regardless of the item index or value.
 fn shape(decline: &RestoreItemsDecline) -> String {
     match decline {
         RestoreItemsDecline::Value { name, detail, .. } => format!("{name}: {detail}"),
@@ -481,7 +471,7 @@ struct ProjectOptions {
     references: Vec<(&'static str, &'static str)>,
 }
 
-/// The entry lists every one of which must commit.
+/// Sample item lists that Borzoi must handle before we change them.
 fn bases() -> Vec<(&'static str, Vec<RestoreGraphItem>)> {
     let mut out = Vec::new();
 
@@ -1111,10 +1101,9 @@ fn mutated_entry_lists_are_written_as_nuget_writes_them() {
     }
 }
 
-/// Every single mutation of one value: each metadata name of the first item of
-/// each kind in each base, set to every value in its pool (and a few foreign
-/// names besides). The random sweep reaches a given name and value only once
-/// in thousands of cases; this reaches each of them.
+/// For the first item of each kind in each sample, try every candidate
+/// value for each metadata name. Random changes rarely exercise a given
+/// pair of name and value.
 #[test]
 fn every_single_value_is_written_as_nuget_writes_it() {
     // Under the default environment only: the environments move nothing a
@@ -1192,9 +1181,8 @@ fn every_single_value_is_written_as_nuget_writes_it() {
     );
 }
 
-/// Downloads sort by the culture's collation, which differs between cultures
-/// even for ASCII names: under Czech, `ch` is one letter, sorting after `h`.
-/// Each pair is graded under every culture in [`CULTURES`].
+/// Compare download ordering in every locale in [`CULTURES`]. Even
+/// ASCII names can switch order. In Czech, `ch` sorts after `h`.
 #[test]
 fn culture_ordered_downloads_are_sound() {
     let mut oracles = Oracles::spawn();
@@ -1228,7 +1216,7 @@ fn culture_ordered_downloads_are_sound() {
     }
 }
 
-/// With no items the task warns and writes no file, so nothing is committed.
+/// NuGet warns and skips the file when there are no items.
 #[test]
 fn no_items_write_no_file() {
     let mut oracles = Oracles::spawn();

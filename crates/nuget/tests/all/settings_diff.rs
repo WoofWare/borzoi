@@ -1,38 +1,17 @@
-//! `borzoi_nuget::settings::global_packages_folder` against NuGet's own
-//! `SettingsUtility.GetGlobalPackagesFolder(Settings.LoadDefaultSettings(…))`,
-//! over generated config hierarchies, held to *certain-implies-exact*: where
-//! the model commits, NuGet loads the same config files, in the same order,
-//! and names the same folder; where NuGet throws, the model declined.
+//! Check that Borzoi and NuGet choose the same global packages folder.
 //!
-//! The generator varies what the model's domain is stated over, layer by
-//! layer: which folders of the walk hold a config file and under which
-//! spelling, the user config and the user's additional configs, (on Linux)
-//! the machine-wide folder; the bytes (a byte order mark), the declaration,
-//! the root's name, sections and their repetition, the `config` section's
-//! items, element-name and key case, duplicates, `clear`s, attribute order,
-//! stray attributes and text, truncation; and the value (relative, absolute,
-//! `%NAME%` set, empty and unset, characters outside the domain), with
-//! `NUGET_PACKAGES` unset, empty, absolute and relative.
+//! Generate project, user and machine-wide settings. Give both readers
+//! the same files and environment. When Borzoi answers, compare the package
+//! path and the ordered list of config files with NuGet. If NuGet rejects
+//! a section that Borzoi doesn't read, we count that case separately.
 //!
-//! It also draws the hostile values of `borzoi_oracle_harness::hostile` (the
-//! census `settings`): what sits where NuGet looks for a config file (a FIFO,
-//! a dangling link, a directory: [`hostile::fs`]), the names of the folders
-//! of the walk and of the files in the folder NuGet lists ([`name`]), how a
-//! config file spells its value and the text between its items ([`xml`]),
-//! and the variables of the environment ([`env`]). Each is enumerated once
-//! per run ([`cover`]) and mixed into the generator at [`hostile::RATE`]. A
-//! FIFO where NuGet opens a config file makes NuGet wait for a writer, so
-//! there is no answer to be exact with: NuGet is not asked, and the model
-//! must decline.
+//! For example, a case can put a named pipe where NuGet looks for
+//! `NuGet.Config`. We skip the call to NuGet because it would wait for a
+//! writer. Borzoi must still decline the lookup within the time limit.
 //!
-//! Every case runs both sides under one controlled environment: the oracle
-//! child inherits this process's environment with the variables NuGet reads
-//! for this purpose fixed (the home, the machine-wide override) or removed,
-//! and each request sets the per-case ones (`NUGET_PACKAGES` and the
-//! variables values name) for itself. The model is handed exactly that map.
-//! NuGet reads the home and the machine-wide folder once per process, which
-//! is why those are per-oracle, and .NET reads the culture when it starts,
-//! which is why a hostile locale is set in the oracle's own process.
+//! Run `cargo test -p borzoi-nuget --test all settings_diff::` for the
+//! regular checks. Add `-- --ignored` for the larger sweep.
+//! `BORZOI_SETTINGS_CASES` overrides the number of cases per seed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -57,8 +36,8 @@ const CENSUS: &str = "settings";
 /// The command that regenerates the census's manifest.
 const REGENERATE: &str = "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-nuget --test all settings_diff::";
 
-/// The variables a case sets for its own request; every request names all of
-/// them, so none leaks from one case into the next.
+/// Set or remove each of these variables on every request so a previous
+/// case can't affect the result.
 const CASE_VARIABLES: &[&str] = &[
     "NUGET_PACKAGES",
     "BORZOI_GPF_A",
@@ -74,14 +53,14 @@ const FIXED_VARIABLES: &[&str] = &[
     "NUGET_COMMON_APPLICATION_DATA",
 ];
 
-/// The variables NuGet reads once per process: a hostile value of one is set
-/// for an oracle of its own, never for a single request.
+/// NuGet reads these variables once per process. Start a separate oracle
+/// when a test needs a different value.
 const PROCESS_VARIABLES: &[&str] = &["DOTNET_CLI_HOME", "HOME", "NUGET_COMMON_APPLICATION_DATA"];
 
 /// Why NuGet gives no answer where it opens a FIFO as a config file.
 const OPENS_A_FIFO: &str = "NuGet opens the FIFO as a config file and waits for a writer";
 
-/// One oracle and the scratch tree its cases are written into.
+/// A running NuGet oracle and the temporary directory for its test cases.
 struct Harness {
     oracle: Oracle,
     /// The environment the oracle child holds before a request's changes.
@@ -93,16 +72,15 @@ struct Harness {
 }
 
 impl Harness {
-    /// An oracle whose home is `<base>/home`, or `<base>/cli-home` through
-    /// `DOTNET_CLI_HOME` when `cli_home` holds, and whose machine-wide folder
-    /// on Linux is under `<base>/common`.
+    /// Run NuGet with a temporary home. Set `cli_home` to test the
+    /// `DOTNET_CLI_HOME` override. On Linux the machine-wide config files
+    /// also live under our temporary directory.
     fn spawn(cli_home: bool) -> Harness {
         Harness::spawn_with(cli_home, &[], &[])
     }
 
-    /// [`Self::spawn`], with `fixed` set after the per-oracle variables (so a
-    /// hostile one replaces them), and `process` set in the oracle's own
-    /// process environment, which is what .NET reads when it starts.
+    /// Override the default variables with `fixed`. Use `process` for
+    /// settings .NET reads at startup, such as the locale.
     fn spawn_with(
         cli_home: bool,
         fixed: &[(&'static str, &'static str)],
@@ -181,28 +159,25 @@ impl Harness {
     }
 }
 
-/// A hostile state to make at a name in a folder (relative to the harness
-/// base) before the case's files are written.
+/// An entry to create under the temporary directory before writing the files.
 #[derive(Debug, Clone)]
 struct Placement {
     dir: String,
     name: Rendered,
     state: State,
-    /// What a regular file there holds, or the file a link there points at.
+    /// Bytes to write to the file or to the target of a symbolic link.
     content: Vec<u8>,
 }
 
-/// A generated case: the files to write (relative to the harness base), the
-/// per-case variables, and the project folder.
+/// The project directory, files and environment for one lookup.
 #[derive(Debug, Clone)]
 struct Case {
     files: Vec<(String, Vec<u8>)>,
-    /// Whether a file holds something NuGet throws on in a section the model
-    /// does not read: outside the model's claim, which is conditional on
-    /// NuGet's loading the settings.
+    /// Will NuGet reject a section that Borzoi doesn't read? The
+    /// comparison assumes NuGet can load those sections.
     unread_fault: bool,
-    /// Folders made (empty) before the files are written: whether the home
-    /// exists decides whether .NET hands NuGet `HOME` at all.
+    /// Directories to create before writing files. For example, .NET may
+    /// ignore `HOME` if the directory doesn't exist.
     folders: Vec<&'static str>,
     variables: Vec<(&'static str, Option<String>)>,
     root: String,
@@ -210,21 +185,17 @@ struct Case {
     placements: Vec<Placement>,
     /// The hostile dimensions drawn into the case.
     hostile: BTreeSet<Dimension>,
-    /// Why NuGet gives no answer at all (it waits for ever, or works in a
-    /// folder the test does not own), if it does not: NuGet is then not
-    /// asked, and the model must decline.
+    /// Why we can't call NuGet, if doing so would hang or write outside
+    /// the test directory. Borzoi must decline in these cases.
     unanswerable: Option<&'static str>,
-    /// Where NuGet opens the user config, under the harness's base. The
-    /// case may have written it there, or under a spelling that is this file
-    /// only where the file system ignores case, or put a hostile state
-    /// there, or nothing.
+    /// Path where NuGet expects the user config, relative to the test
+    /// directory. It may differ in case from the file we wrote.
     user_config: String,
 }
 
 impl Case {
-    /// A case whose one config file is a user config naming no folder (where
-    /// there is none NuGet writes one, which the model declines), in the
-    /// folder `tree/l0`.
+    /// Start with a project under `tree/l0` and an empty user config.
+    /// Removing that file would test whether Borzoi declines the lookup.
     fn empty() -> Case {
         Case {
             files: vec![(USER_CONFIG.to_owned(), b"<configuration />\n".to_vec())],
@@ -267,28 +238,26 @@ impl Case {
     }
 }
 
-/// What grading one case found.
+/// What happened when we compared the two readers.
 #[derive(Debug)]
 enum Verdict {
     Committed(GlobalPackagesFolder),
-    /// The model committed and NuGet threw on a section the model does not
-    /// read, where the model's claim is silent.
+    /// Borzoi chose a folder, but NuGet rejected an unrelated section.
     CommittedWhereNuGetThrewOnAnUnreadSection,
-    /// The model declined; NuGet's answer (`None`), or the type and start of
-    /// the message of what it threw.
+    /// Borzoi couldn't choose a folder. If NuGet threw an exception,
+    /// record the type and the start of the message.
     Declined {
         decline: GlobalPackagesFolderDecline,
         nuget_threw: Option<String>,
     },
     /// The model declined a case NuGet gives no answer to.
     DeclinedUnanswerable,
-    /// The platform could not make a hostile state of the case.
+    /// The platform couldn't create a file system entry the test required.
     Unmade(Unmakeable),
 }
 
-/// The model's answer, computed on a thread of its own, or a panic when none
-/// comes within two minutes: a read that opens a FIFO fails the test rather
-/// than hangs it.
+/// Run the lookup on a separate thread. Panic after two minutes if a
+/// read blocks, for example on a named pipe.
 fn model_within_deadline(
     root: PathBuf,
     environment: BTreeMap<OsString, OsString>,
@@ -306,9 +275,8 @@ fn model_within_deadline(
     }
 }
 
-/// Write `case` into a clean tree, ask both sides, and assert the contract.
-/// Returns the verdict, and whether the case has a user config: a regular
-/// file where NuGet opens one, before NuGet was asked.
+/// Create the files for this case and compare the readers. Also report
+/// whether the user config existed before NuGet could create it.
 fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
     for folder in ["tree", "home", "cli-home", "common"] {
         let path = harness.base.join(folder);
@@ -343,24 +311,21 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
             None => environment.remove(OsStr::new(name)),
         };
     }
-    // The model first: NuGet writes a default user config where there is none.
+    // Ask Borzoi first. NuGet can create a missing user config, which
+    // would change the question we asked the second reader.
     let ours = model_within_deadline(root.clone(), environment);
-    // NuGet writes a user config where there is none, and answers. The model
-    // does not know that NuGet can write one, so no agreement with NuGet's
-    // answer makes a commit there sound. Asked of the tree as it is laid
-    // out, since which spelling is the file depends on the file system. A
-    // case that moves the home is one NuGet has no answer for, and must
-    // decline for that.
+    // Check the actual path before running NuGet. On a case-insensitive
+    // file system a different spelling may already name this file.
     let user_config = harness.base.join(&case.user_config).is_file();
     assert!(
         user_config || ours.is_err(),
-        "the model committed where there is no user config: {ours:?}\n{}",
+        "Borzoi returned {ours:?} without a user config\n{}",
         case.describe()
     );
     if let Some(why) = case.unanswerable {
         assert!(
             ours.is_err(),
-            "the model committed to {ours:?} where NuGet gives no answer ({why})\n{}",
+            "Borzoi returned {ours:?} when NuGet couldn't answer ({why})\n{}",
             case.describe()
         );
         return (Verdict::DeclinedUnanswerable, user_config);
@@ -378,7 +343,7 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
             if !answered {
                 assert!(
                     case.unread_fault,
-                    "the model committed to {committed:?} where NuGet threw\n{}",
+                    "Borzoi chose {committed:?} although NuGet rejected the settings\n{}",
                     describe()
                 );
                 return (
@@ -390,7 +355,7 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
             assert_eq!(
                 committed.folder,
                 folder,
-                "the model committed to another folder\n{}",
+                "Borzoi and NuGet chose different package folders\n{}",
                 describe()
             );
             let files: Vec<PathBuf> = theirs["configFilePaths"]
@@ -402,7 +367,7 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
             assert_eq!(
                 committed.config_files,
                 files,
-                "the model loads other config files\n{}",
+                "Borzoi and NuGet disagree on the config files or their order\n{}",
                 describe()
             );
             Verdict::Committed(committed)
@@ -422,8 +387,7 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
     (verdict, user_config)
 }
 
-/// An absolute path made lexically normal, without a trailing separator: the
-/// currency both sides are compared in.
+/// Resolve `.` and `..` and drop trailing separators before comparing paths.
 fn normalise(path: &str) -> PathBuf {
     let mut out = PathBuf::from("/");
     for component in Path::new(path).components() {
@@ -467,8 +431,8 @@ const LISTED_NAMES: &[&str] = &[
 /// The user config under the home `home`, relative to the harness base.
 const USER_CONFIG: &str = "home/.nuget/NuGet/NuGet.Config";
 
-/// The user's additional config folder, under the home `home`.
-fn listed_folder(home: &str) -> String {
+/// The directory of additional user config files under `home`.
+fn additional_config_folder(home: &str) -> String {
     format!("{home}/.nuget/NuGet/config")
 }
 
@@ -481,15 +445,13 @@ fn plain(stem: &str, ext: &str) -> Rendered {
     .render(stem, ext)
 }
 
-/// The name NuGet opens a config file under wherever it looks: the user
-/// config's name, and in a folder of the walk the one spelling every platform
-/// looks for when it is the folder's only one.
-fn opened_name() -> Rendered {
+/// Return `NuGet.Config`, the name all supported platforms recognise
+/// when it's the only candidate in a directory.
+fn default_config_name() -> Rendered {
     plain("NuGet", ".Config")
 }
 
-/// Whether NuGet reads the content of a config file in `state`: a file whose
-/// content it does not read cannot be what it throws on.
+/// Does NuGet read the contents of a file in this state?
 fn content_is_read(state: State) -> bool {
     matches!(
         state,
@@ -497,8 +459,8 @@ fn content_is_read(state: State) -> bool {
     )
 }
 
-/// The hostile names a folder of the walk can take: text (the root is sent
-/// to NuGet as JSON), and not the plain name.
+/// Names for directories between the project and the file system root.
+/// Use names we can send to NuGet as JSON.
 fn walk_folder_names() -> &'static [Entry<Name>] {
     static NAMES: OnceLock<Vec<Entry<Name>>> = OnceLock::new();
     NAMES.get_or_init(|| {
@@ -507,19 +469,16 @@ fn walk_folder_names() -> &'static [Entry<Name>] {
     })
 }
 
-/// The hostile environments a single request can carry: those that set no
-/// variable NuGet reads once per process, and no culture, which .NET reads
-/// when it starts.
+/// Which changes to the environment can we make between requests?
 fn request_environments() -> &'static [Entry<env::Variables>] {
     static ENVIRONMENTS: OnceLock<Vec<Entry<env::Variables>>> = OnceLock::new();
-    ENVIRONMENTS.get_or_init(|| env::alphabet().filtered(|e| own_oracle(e).is_none()))
+    ENVIRONMENTS.get_or_init(|| env::alphabet().filtered(|e| separate_oracle_settings(e).is_none()))
 }
 
-/// What an oracle of its own must be started with to grade `entry`, if a
-/// single request cannot carry it: the per-oracle variables it sets, and the
-/// process variables.
+/// If this case needs a fresh oracle, return the variables to set for
+/// the oracle and for the process it runs in.
 #[allow(clippy::type_complexity)]
-fn own_oracle(
+fn separate_oracle_settings(
     entry: &Entry<env::Variables>,
 ) -> Option<(
     Vec<(&'static str, &'static str)>,
@@ -574,8 +533,8 @@ fn gen_value(rng: &mut SplitMix64, base: &Path) -> String {
     }
 }
 
-/// One item of a `config`-like section, and whether NuGet throws on it. A
-/// hostile spelling of the value adds its dimension to `hostile`.
+/// Generate one setting and report whether NuGet rejects it. Record any
+/// unusual value we chose in `hostile`.
 fn gen_item(
     rng: &mut SplitMix64,
     base: &Path,
@@ -639,10 +598,9 @@ fn gen_item(
     (item, false)
 }
 
-/// A config file's bytes, and whether it holds something NuGet throws on in a
-/// section the model does not read (a `Config`, or a `config` hidden by an
-/// earlier section of that name in another case). The hostile spellings it
-/// holds are added to `hostile`.
+/// Generate a config file and report whether NuGet would reject a section
+/// Borzoi ignores. For example, a `Config` section can hide a later `config`
+/// section. Record the unusual spellings we use in `hostile`.
 fn gen_config(
     rng: &mut SplitMix64,
     base: &Path,
@@ -784,7 +742,7 @@ fn gen_case(rng: &mut SplitMix64, base: &Path, cli_home: bool) -> Case {
                 }
                 placements.push(Placement {
                     dir: folder.clone(),
-                    name: opened_name(),
+                    name: default_config_name(),
                     state: entry.value,
                     content: bytes,
                 });
@@ -833,7 +791,7 @@ fn gen_case(rng: &mut SplitMix64, base: &Path, cli_home: bool) -> Case {
                 }
                 placements.push(Placement {
                     dir: format!("{home}/.nuget/NuGet"),
-                    name: opened_name(),
+                    name: default_config_name(),
                     state: entry.value,
                     content: bytes,
                 });
@@ -890,7 +848,7 @@ fn gen_case(rng: &mut SplitMix64, base: &Path, cli_home: bool) -> Case {
             }
         };
     if rng.below(4) == 0 {
-        listed(&listed_folder(home), true, rng, &mut hostile);
+        listed(&additional_config_folder(home), true, rng, &mut hostile);
     }
     if rng.below(5) == 0 {
         // The machine-wide folder is here on Linux alone.
@@ -968,10 +926,9 @@ enum Where {
     Listed,
 }
 
-/// Every hostile value once: each file-system state at each place NuGet opens
-/// a config file, each name as a listed file and as a folder of the walk,
-/// each XML spelling of a value and of the text between items, and each
-/// environment.
+/// Try each unusual input at least once. Test each file system state
+/// wherever NuGet can open a settings file, then vary file names, XML
+/// and environment variables.
 fn cover(census: &Census) {
     let mut harness = Harness::spawn(false);
     let mut tally = Tally::default();
@@ -980,9 +937,9 @@ fn cover(census: &Census) {
     for entry in hostile::fs::alphabet().entries() {
         for place in [Where::Walk, Where::User, Where::Listed] {
             let (dir, name) = match place {
-                Where::Walk => ("tree/l0".to_owned(), opened_name()),
-                Where::User => ("home/.nuget/NuGet".to_owned(), opened_name()),
-                Where::Listed => (listed_folder("home"), plain("a", ".config")),
+                Where::Walk => ("tree/l0".to_owned(), default_config_name()),
+                Where::User => ("home/.nuget/NuGet".to_owned(), default_config_name()),
+                Where::Listed => (additional_config_folder("home"), plain("a", ".config")),
             };
             let mut case = Case {
                 placements: vec![Placement {
@@ -1008,7 +965,7 @@ fn cover(census: &Census) {
         if entry.value.varies("a", ".config") {
             let rendered = entry.value.render("a", ".config");
             let mut placements = vec![Placement {
-                dir: listed_folder("home"),
+                dir: additional_config_folder("home"),
                 name: rendered.clone(),
                 state: State::Regular,
                 content: config_text("named", ""),
@@ -1024,7 +981,7 @@ fn cover(census: &Census) {
             });
             if let Some(twin) = twin {
                 placements.push(Placement {
-                    dir: listed_folder("home"),
+                    dir: additional_config_folder("home"),
                     name: twin,
                     state: State::Regular,
                     content: config_text("twin", ""),
@@ -1088,7 +1045,7 @@ fn cover(census: &Census) {
             "tree/l0/NuGet.Config".to_owned(),
             config_text(&format!("%{first}%/sub"), ""),
         ));
-        match own_oracle(entry) {
+        match separate_oracle_settings(entry) {
             None => {
                 for (name, value) in entry.value {
                     case.set_variable(name, Some((*value).to_owned()));
@@ -1121,14 +1078,13 @@ fn cover(census: &Census) {
     eprintln!("settings_diff cover: {tally:#?}");
 }
 
-/// What a sweep saw, for the non-vacuity floors and the tally it prints.
+/// Counts for the report and for checking that each sweep covered the
+/// expected cases.
 #[derive(Default, Debug)]
 struct Tally {
     cases: usize,
-    /// The cases of no hostile value that have a user config, and how many
-    /// cases of no hostile value committed. That is the generator's own
-    /// space where a commit is possible: most hostile values take a case out
-    /// of the model's domain, and without a user config the model declines.
+    /// Ordinary cases with a user config. Use this count to check how often
+    /// Borzoi answers when we haven't deliberately supplied unusual inputs.
     plain_cases: usize,
     plain_committed: usize,
     environment: usize,
@@ -1146,7 +1102,7 @@ struct Tally {
     declined_nuget_answered: BTreeMap<String, usize>,
 }
 
-/// Grade `case`, and record what became of it in the tally and the census.
+/// Compare one case and record its outcome and the inputs it exercised.
 fn run_case(harness: &mut Harness, census: &Census, tally: &mut Tally, case: &Case) {
     let (verdict, user_config) = grade(harness, case);
     let outcome = match &verdict {
@@ -1241,17 +1197,21 @@ fn sweep(census: &Census, seed: u64, cases: usize, cli_home: bool) -> Tally {
     tally
 }
 
-fn cases(default: usize) -> usize {
+/// Use the requested number of cases for each seed or the test's default.
+fn cases_per_seed(default: usize) -> usize {
     std::env::var("BORZOI_SETTINGS_CASES")
         .ok()
         .and_then(|cases| cases.parse().ok())
         .unwrap_or(default)
 }
 
+/// Require an answer for at least a third of ordinary cases with a user
+/// config, plus at least one example of each way to select a folder and
+/// at least one refusal where NuGet threw an exception.
 fn assert_floors(tally: &Tally) {
     assert!(
         tally.plain_committed * 3 >= tally.plain_cases,
-        "fewer than a third of the cases of no hostile value and with a user config committed: {tally:#?}"
+        "Borzoi answered fewer than one third of ordinary cases with a user config: {tally:#?}"
     );
     for (what, count) in [
         ("from NUGET_PACKAGES", tally.environment),
@@ -1266,12 +1226,15 @@ fn assert_floors(tally: &Tally) {
         ("over three or more config files", tally.many_files),
         ("where NuGet threw", tally.declined_nuget_threw),
     ] {
-        assert!(count > 0, "no case graded {what}: {tally:#?}");
+        assert!(
+            count > 0,
+            "no test case covered a result {what}: {tally:#?}"
+        );
     }
 }
 
-/// The cover and the sweeps, each sweep held to its floors, with the census
-/// of hostile values finished over all of them.
+/// Run the fixed cases and each random sample. Check coverage for each
+/// sample and the set of unusual inputs across the entire run.
 fn run(sweeps: &[(u64, usize, bool)]) {
     let census = hostile::coverage::open(file!(), CENSUS, &[]);
     cover(&census);
@@ -1284,8 +1247,8 @@ fn run(sweeps: &[(u64, usize, bool)]) {
 #[test]
 fn global_packages_folder_matches_nuget() {
     run(&[
-        (0x5e77_1465, cases(300), false),
-        (0xc11_4093, cases(150), true),
+        (0x5e77_1465, cases_per_seed(300), false),
+        (0xc11_4093, cases_per_seed(150), true),
     ]);
 }
 
@@ -1293,8 +1256,8 @@ fn global_packages_folder_matches_nuget() {
 #[ignore = "deep sweep; run with --ignored"]
 fn deep_global_packages_folder_matches_nuget() {
     run(&[
-        (1, cases(3000), false),
-        (2, cases(3000), true),
-        (3, cases(3000), false),
+        (1, cases_per_seed(3000), false),
+        (2, cases_per_seed(3000), true),
+        (3, cases_per_seed(3000), false),
     ]);
 }

@@ -1,13 +1,13 @@
-//! Differential tests: `VersionRange` vs the real `NuGet.Versioning` via
-//! `tools/nuget-oracle` — parse acceptance + every parsed field, then
-//! `Satisfies` over (range, version) pairs including exact-endpoint probes.
-//! Same fixed-seed determinism rationale as `version_diff.rs`.
+//! Compare `VersionRange` with NuGet. Check which ranges parse, then
+//! compare each field of the accepted ranges. To catch mistakes with
+//! inclusive bounds, try `Satisfies` at each endpoint as well as at
+//! generated versions. A fixed seed makes failures reproducible.
 
 use crate::common::{Oracle, SplitMix64, gen_range_string, gen_version_string};
 use borzoi_nuget::{NuGetVersion, VersionRange};
 
-/// Hand-picked corners: bracket structure, degenerate intervals, floats in
-/// every position (legal and not), whitespace, metadata in bounds.
+/// Always try these examples, including equal endpoints, misplaced
+/// wildcards and bounds with whitespace or build metadata.
 const CORNERS: &[&str] = &[
     "",
     "1.0.0",

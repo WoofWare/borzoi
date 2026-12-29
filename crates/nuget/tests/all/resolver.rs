@@ -176,11 +176,9 @@ fn walks_transitive_dependency_groups_for_target_framework() {
     assert_eq!(package_ids(&result), ["Alpha", "Beta"]);
 }
 
-/// An edge whose lower bound is not installed resolves to the lowest installed
-/// version satisfying it, as restore's lookup does with the packages folder
-/// its only source (`resolver_diff` grades it against that restore). Whether a
-/// source could answer with the lower bound instead is the caller's question:
-/// `dgspec::resolve::check_sources` declines a source holding the package.
+/// With the global packages folder as its only source, NuGet picks
+/// the lowest installed version in range. A feed could supply a lower
+/// version. Checking for that possibility is the caller's responsibility.
 #[test]
 fn an_edge_whose_lower_bound_is_not_installed_resolves_to_the_next_installed_version() {
     let root = tempfile::tempdir().expect("root");
@@ -224,9 +222,9 @@ fn uncommitted_exact_lower_bound_declines() {
     );
 }
 
-/// A floating range declines; every other range shape resolves as restore's
-/// lookup does over the packages folder, so with nothing installed an open or
-/// exclusive lower bound is a package restore cannot find (`NU1101`).
+/// The resolver declines a floating range. For an ordinary range,
+/// an empty cache means the package is missing (NU1101), even if the
+/// request has no lower bound or excludes that bound.
 #[test]
 fn floating_ranges_decline_and_other_shapes_resolve_as_restore_does() {
     let root = tempfile::tempdir().expect("root");
@@ -268,16 +266,12 @@ fn floating_ranges_decline_and_other_shapes_resolve_as_restore_does() {
     );
 }
 
-/// Cousins merge upward: two edges reaching Gamma from neither-is-an-ancestor
-/// positions both survive, and the higher one wins.
+/// Alpha needs Gamma 1.0.0 or later. Beta needs Gamma 2.0.0 or later.
+/// Version 2.0.0 satisfies both requirements.
 ///
-/// The *losing* version has to be on disk, which is subtler than it looks. We
-/// never read it — a version restore rejects is one it never looks inside — but
-/// its presence is what tells us restore rejected it at all. Absent, restore may
-/// instead have found nothing below 2.0.0 on the feed and bumped the losing edge
-/// up to the winner, and a bumped edge brings the winner's dependencies along
-/// *its own* path, where the ancestors eclipse differently. See
-/// `a_losing_path_does_not_contribute_its_winners_dependencies`.
+/// Install both versions of Gamma so Alpha and Beta initially find
+/// different versions. If we installed only 2.0.0, both requests would
+/// find that version immediately and we wouldn't exercise the choice.
 #[test]
 fn cousin_requirements_merge_to_the_higher_version() {
     let root = tempfile::tempdir().expect("root");
@@ -310,8 +304,8 @@ fn cousin_requirements_merge_to_the_higher_version() {
     );
 }
 
-/// A cousin merge only works when the loser's range *accepts* the winner. An
-/// exact pin that does not is NU1107, and restore fails outright.
+/// Alpha and Beta require different exact versions of Gamma. Neither
+/// version can satisfy both requests, so NuGet reports NU1107.
 #[test]
 fn cousins_that_cannot_agree_are_a_version_conflict() {
     let root = tempfile::tempdir().expect("root");
@@ -336,9 +330,8 @@ fn cousins_that_cannot_agree_are_a_version_conflict() {
     );
 }
 
-/// Nearest wins: a direct dependency overrides a transitive one outright, and
-/// the transitive edge is dropped rather than merged — so Gamma 3.0.0 is
-/// selected even though nothing else asked for it.
+/// The project asks for Gamma 3.0.0 directly, so that version takes
+/// precedence over the minimum of 1.0.0 that Alpha requires.
 #[test]
 fn a_direct_dependency_eclipses_a_deeper_one() {
     let root = tempfile::tempdir().expect("root");
@@ -368,8 +361,8 @@ fn a_direct_dependency_eclipses_a_deeper_one() {
     );
 }
 
-/// The other side of nearest-wins: when the nearer edge is *lower* than the
-/// deeper one needs, restore reports NU1605 and fails.
+/// If the project requests a lower version than its dependency
+/// requires, NuGet reports a downgrade (NU1605).
 #[test]
 fn a_direct_dependency_below_a_transitive_one_is_a_downgrade() {
     let root = tempfile::tempdir().expect("root");
@@ -393,9 +386,7 @@ fn a_direct_dependency_below_a_transitive_one_is_a_downgrade() {
     );
 }
 
-/// An asset filter on a dependency decides which of its assets flow, not
-/// whether it is in the graph (`resolver_diff` holds that to both restore
-/// engines), so the closure is the one without it.
+/// Filtering a dependency's assets leaves the package list unchanged.
 #[test]
 fn dependency_asset_filters_do_not_change_the_closure() {
     let root = tempfile::tempdir().expect("root");

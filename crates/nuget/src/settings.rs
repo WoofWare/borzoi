@@ -1,117 +1,35 @@
-//! NuGet's settings, read as far as the global packages folder they choose.
+//! Find the global packages folder NuGet would use for a project.
 //!
-//! [`global_packages_folder`] answers what
-//! `SettingsUtility.GetGlobalPackagesFolder(Settings.LoadDefaultSettings(root,
-//! null, XPlatMachineWideSetting()))` returns, which is how the restore task
-//! (`GetRestoreSettingsTask`) finds the packages folder of a project in `root`
-//! that sets no `RestorePackagesPath` and no `RestoreConfigFile`, and how the
-//! NuGet MSBuild SDK resolver finds the folder it resolves SDK packages from.
-//! It answers exactly, or declines. `tests/all/settings_diff.rs` grades it
-//! against the SDK's own NuGet over generated config hierarchies.
+//! Call [`global_packages_folder`] with the project directory and the
+//! environment you would give to `dotnet restore`. Use this for projects
+//! that leave `RestorePackagesPath` and `RestoreConfigFile` unset.
 //!
-//! # What NuGet does
+//! # Which folder wins?
 //!
-//! - `NUGET_PACKAGES`, set and non-empty, is the folder. It must be rooted
-//!   (NuGet throws otherwise).
-//! - Otherwise the first `add` whose `key` is `globalPackagesFolder`, ignoring
-//!   case, in the merged `config` section. Its `value` has `%NAME%` expanded
-//!   from the environment and, when relative, resolves against the folder of
-//!   the file that declared it. An empty value is the default, not a
-//!   fall-through to a less significant file.
-//! - Otherwise `<home>/.nuget/packages`, where the home is `DOTNET_CLI_HOME`
-//!   if set and otherwise `HOME`, if the process can read that folder
-//!   ([`nuget_home`]).
+//! 1. A nonempty `NUGET_PACKAGES` takes precedence. It must be an absolute path.
+//! 2. Otherwise NuGet looks for `globalPackagesFolder` in the merged `config`
+//!    section. A relative path starts in the directory of the file that
+//!    specifies it. For example, `packages` in `/work/NuGet.Config` means
+//!    `/work/packages`, even for a project in `/work/app`.
+//! 3. If the setting is absent or empty, NuGet uses `.nuget/packages` under
+//!    [its home directory](nuget_home).
 //!
-//! The files, most significant first: a config file in `root` and in each of
-//! its ancestors, the user's `<home>/.nuget/NuGet/NuGet.Config`, each
-//! `*.config` file in `<home>/.nuget/NuGet/config/` in name order, and the
-//! machine-wide config files. They merge least significant first, section by
-//! section, and the merge is not what one would guess, so it is modelled
-//! literally ([`merge_config`]): the least significant file holding a `config`
-//! section seeds it verbatim, keeping all of a key's duplicates in place; each
-//! later file's `add` replaces the item with the same key, compared *exactly*,
-//! and moves to the end; a `clear` empties it. The lookup then compares keys
-//! ignoring case. So a `GlobalPackagesFolder` in a project's config does not
-//! override a `globalPackagesFolder` in the user's: both stay, and the user's
-//! comes first. Within one file, NuGet first drops each item equal, ignoring
-//! case, to an earlier one in its element name followed by its attribute
-//! values (so a second `clear` is dropped, and `key="ab" value="c"` is a
-//! duplicate of `key="a" value="bc"`), then lets each `clear` truncate.
+//! NuGet checks the project directory and its ancestors, the user's
+//! `.nuget/NuGet/NuGet.Config`, additional files in `.nuget/NuGet/config`,
+//! and machine-wide settings. Files closer to the project usually take
+//! precedence. See [`merge_config`] for a case where capitalisation matters.
 //!
-//! # The domain
+//! # When the lookup can fail
 //!
-//! Each layer NuGet reads has a positive domain, and anything outside it
-//! declines ([`GlobalPackagesFolderDecline`]):
+//! We need a Unix host, an absolute project directory, a known home directory
+//! and an existing user config file. Even if `NUGET_PACKAGES` chooses the
+//! folder, NuGet still loads the settings files. If we can't tell which files
+//! it will load or how to read their `config` sections, we return a
+//! [reason](GlobalPackagesFolderDecline) instead of guessing.
 //!
-//! - **Host.** Unix. On Windows NuGet finds the user folder through `APPDATA`.
-//! - **Root.** An absolute, lexically normal path in UTF-8.
-//! - **Environment.** The home variable that decides is an absolute,
-//!   lexically normal path (and `HOME` a folder that can be read);
-//!   `NUGET_PACKAGES`, if set non-empty, is absolute; on Linux
-//!   `NUGET_COMMON_APPLICATION_DATA`, which moves the machine-wide folder, is
-//!   absolute if set non-empty.
-//! - **User config.** `<home>/.nuget/NuGet/NuGet.Config` is a regular file.
-//!   Where there is none NuGet writes a default one, and throws where it
-//!   cannot (a home that cannot be created or written), which is known only
-//!   by writing.
-//! - **Which files.** NuGet decides which spelling of `nuget.config` it loads
-//!   from what it believes of the file system's case sensitivity, a belief it
-//!   probes once per process. A folder holding a config file is admitted only
-//!   where that belief cannot matter. On macOS every spelling must name one
-//!   file (a case-insensitive volume): the file committed to is then the one
-//!   NuGet loads, but its spelling (in [`GlobalPackagesFolder::config_files`]
-//!   and [`FolderOrigin::Config`]) is `NuGet.Config` whatever NuGet believes,
-//!   and is no claim. On Linux the spellings present must be distinct files,
-//!   and either `NuGet.Config` is the only one, which NuGet loads under
-//!   either belief, or NuGet's belief is proved 'sensitive': one of the
-//!   all-lower-case and all-upper-case spellings of `<home>/.nuget` is not
-//!   there, which alone makes NuGet's probe answer so. A spelling is present
-//!   as NuGet's `File.Exists` says:
-//!   anything that is not a directory, a link to nothing included, so a
-//!   present spelling that is no regular file is loaded, and declines. In the
-//!   two folders NuGet lists, every candidate (a
-//!   regular file whose name ends in `.config` in any case) must end in
-//!   `.config` or `.Config`, which both platforms' patterns match, must not be
-//!   named `NuGet.Config` in any case, and must sort the same ignoring case as
-//!   exactly; a symbolic link among them declines. The machine-wide folder
-//!   holds at most one, since NuGet loads them in directory order.
-//! - **Bytes.** UTF-8, with or without a byte order mark.
-//! - **Declaration.** Absent, or `version="1.0"` with an `encoding` absent or
-//!   `utf-8` and a `standalone` absent, `yes` or `no` (as for nuspecs:
-//!   `System.Xml` throws on the rest).
-//! - **Document.** What `roxmltree` parses with its default options (no DTD),
-//!   with no namespace declaration anywhere.
-//! - **Tree.** A root named `configuration` in any case, without attributes,
-//!   whose sections' names and attribute values are ASCII. NuGet drops a
-//!   section whose name and attribute values match an earlier one's ignoring
-//!   case (so a `Config` section hides a later `config`), and throws on two
-//!   left with one name; the first declines here.
-//!   Sections other than `config` are not read: they cannot move the folder,
-//!   only make NuGet fail to load the file, and then restore fails whatever
-//!   folder it was handed. So what this module claims is conditional on
-//!   NuGet's loading the settings at all.
-//! - **The `config` section.** No attributes; children `add` (exactly a `key`
-//!   and a `value`, spelt so, in either order) and `clear` (no attributes),
-//!   each name in any case, holding no element and no text but whitespace. A
-//!   key is printable ASCII and not all spaces (NuGet throws on a key that
-//!   trims to nothing, and compares the rest untrimmed); a value is printable
-//!   ASCII.
-//! - **The value.** Every `%` pairs into a `%NAME%` that the environment sets
-//!   (to non-empty UTF-8), and the expansion is empty or made of ASCII letters, digits,
-//!   `-_./~+@,=` and inner spaces. That keeps clear of how .NET's `Uri`
-//!   classifies a string as relative, which decides whether NuGet resolves it
-//!   against its file at all.
-//!
-//! The folder is compared modulo a trailing separator: NuGet's default ends in
-//! one and a configured value need not, and both name the same folder.
-//!
-//! # The file system
-//!
-//! Every query the loading makes goes through a [`SettingsFs`]:
-//! [`global_packages_folder`] asks the host ([`HostFs`]), and
-//! [`global_packages_folder_with`] asks the caller's, so that a caller that
-//! records what an answer rests on (the LSP, which confirms it before reusing
-//! the answer) sees every file, folder and absence the answer read.
+//! A successful result tells you which directory NuGet would choose if it
+//! loads the settings. Other sections can still cause NuGet to reject a
+//! file. We don't check whether a package is installed in the directory.
 
 use crate::dgspec::nuspec::{NuspecDecline, admitted_declaration};
 
@@ -120,61 +38,64 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
-/// The settings section holding the global packages folder.
+/// The section of `NuGet.Config` that contains `globalPackagesFolder`.
 pub const CONFIG_SECTION: &str = "config";
 
-/// The key of the global packages folder in the [`CONFIG_SECTION`].
+/// The key to look up in [`CONFIG_SECTION`] after merging the files.
 pub const GLOBAL_PACKAGES_FOLDER_KEY: &str = "globalPackagesFolder";
 
-/// The environment variable that overrides every config file.
+/// The environment variable that overrides the configured package folder.
 pub const NUGET_PACKAGES: &str = "NUGET_PACKAGES";
 
-/// The spellings of a config file NuGet looks for in a folder of the walk on a
-/// case-sensitive file system, in its order of preference.
+/// File names NuGet tries in each directory on a case-sensitive file
+/// system, in order of preference.
 pub const WALK_FILE_NAMES: [&str; 3] = ["nuget.config", "NuGet.config", "NuGet.Config"];
 
-/// The name of the user config file, and of the walk's file on a
-/// case-insensitive file system.
+/// NuGet uses this name for the user config and for project settings
+/// on case-insensitive file systems.
 const DEFAULT_FILE_NAME: &str = "NuGet.Config";
 
-/// The file-system queries loading NuGet's settings makes, answered by the
-/// host ([`HostFs`]) or by a caller that records what it read.
+/// Provide the file system for [`global_packages_folder_with`].
+///
+/// Use [`HostFs`] for ordinary reads. Implement this trait if you need
+/// to track what could invalidate a cached result. For example, creating
+/// a settings file in a directory that had none can change the answer,
+/// so record failed lookups as well as successful ones.
 pub trait SettingsFs {
-    /// [`std::fs::metadata`]: what `path` names, following symlinks.
+    /// Describe the target of `path`, following symbolic links.
     fn metadata(&self, path: &Path) -> std::io::Result<Metadata>;
-    /// [`std::fs::symlink_metadata`]: what `path` names, a symlink itself
-    /// rather than what it points at: whether anything at all is at a path,
-    /// a link that resolves to nothing included.
+    /// Describe the directory entry itself. A broken symbolic link still
+    /// has an entry, even though [`Self::metadata`] can't find its target.
     fn link_metadata(&self, path: &Path) -> std::io::Result<Metadata>;
-    /// The identity (device and inode) of the file `path` names, following
-    /// symlinks, which tells two spellings of one file apart from two files.
-    /// Asked only of spellings NuGet takes for config files (anything that is
-    /// not a directory), and only where more than one is.
+    /// Return the device and inode after following symbolic links. Two
+    /// spellings such as `nuget.config` and `NuGet.Config` may refer to
+    /// the same file.
     fn identity(&self, path: &Path) -> std::io::Result<(u64, u64)>;
-    /// [`std::fs::read`], failing a path that names no regular file rather
-    /// than opening it: a FIFO's open waits for a writer that may never come.
+    /// Read a regular file. Reject other file types before opening them.
+    /// Opening a named pipe can block indefinitely.
     fn read(&self, path: &Path) -> std::io::Result<Vec<u8>>;
-    /// [`std::fs::read_dir`], read to the end: each entry, or why it could
-    /// not be read. The order is not significant.
+    /// List all directory entries in any order. Report failure to open the
+    /// directory separately from errors reading individual entries.
     fn read_dir(&self, path: &Path) -> std::io::Result<Vec<std::io::Result<DirEntry>>>;
 }
 
-/// What [`SettingsFs::metadata`] answers.
+/// File type reported by [`SettingsFs::metadata`] or [`SettingsFs::link_metadata`].
+/// Both flags are false for a pipe or socket.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Metadata {
     pub is_file: bool,
     pub is_dir: bool,
 }
 
-/// One entry of a directory [`SettingsFs::read_dir`] listed.
+/// One name returned by [`SettingsFs::read_dir`].
 #[derive(Debug)]
 pub struct DirEntry {
     pub name: OsString,
-    /// The entry's own type, not following a symlink.
+    /// Type of the entry itself, or the error encountered looking it up.
     pub kind: std::io::Result<EntryKind>,
 }
 
-/// A directory entry's own type.
+/// What a directory entry represents, before following symbolic links.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryKind {
     File,
@@ -183,7 +104,7 @@ pub enum EntryKind {
     Other,
 }
 
-/// The host's file system.
+/// Read the host file system using the current process's permissions.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HostFs;
 
@@ -246,36 +167,35 @@ impl SettingsFs for HostFs {
     }
 }
 
-/// One item of a settings file's `config` section.
+/// An instruction in the `config` section of a settings file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigItem {
-    /// `<clear/>`.
+    /// `<clear/>` discards earlier settings in this section.
     Clear,
-    /// `<add key="…" value="…"/>`.
+    /// `<add key="…" value="…"/>` supplies a value for a key.
     Add { key: String, value: String },
 }
 
-/// What this module reads of one settings file: its `config` section, as
-/// NuGet holds it once the file is parsed (duplicates dropped, `clear`s
-/// applied).
+/// The `config` section of one file after NuGet removes duplicate entries
+/// and applies `<clear/>`. See [`merge_config`] to combine several files.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SettingsFile {
     /// `None` when the file has no `config` section.
     pub config: Option<Vec<ConfigItem>>,
 }
 
-/// Why a settings file is outside the domain, by layer.
+/// Why we couldn't read the settings in one file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsFileDecline {
     /// The file could not be read.
     Unreadable(String),
     /// The bytes are not UTF-8.
     Bytes(String),
-    /// The XML declaration is outside the domain; carries the declaration.
+    /// An unsupported XML declaration. The string contains the declaration.
     Declaration(String),
-    /// `roxmltree` rejected the document.
+    /// The XML parser rejected the document.
     Xml(String),
-    /// A node outside the vocabulary.
+    /// The file contains a setting or XML construct we can't interpret.
     Vocabulary(String),
 }
 
@@ -285,7 +205,7 @@ impl fmt::Display for SettingsFileDecline {
             SettingsFileDecline::Unreadable(error) => write!(f, "unreadable: {error}"),
             SettingsFileDecline::Bytes(error) => write!(f, "not UTF-8: {error}"),
             SettingsFileDecline::Declaration(declaration) => {
-                write!(f, "XML declaration outside the domain: {declaration}")
+                write!(f, "unsupported XML declaration: {declaration}")
             }
             SettingsFileDecline::Xml(error) => write!(f, "not well-formed XML: {error}"),
             SettingsFileDecline::Vocabulary(reason) => write!(f, "{reason}"),
@@ -293,7 +213,16 @@ impl fmt::Display for SettingsFileDecline {
     }
 }
 
-/// Parse a settings file's bytes, or decline.
+/// Read the `config` section of a UTF-8 NuGet settings file.
+///
+/// The file may start with a byte order mark or an XML 1.0 declaration.
+/// Use a `configuration` root without attributes or namespaces. In `config`,
+/// use `<clear/>` and `<add>` with printable ASCII `key` and `value` attributes.
+/// The key must contain at least one character other than a space.
+///
+/// A file without a `config` section gives [`SettingsFile::config`] of `None`.
+/// Other sections can still make NuGet reject the file. This function
+/// doesn't validate their contents.
 pub fn parse_settings_file(bytes: &[u8]) -> Result<SettingsFile, SettingsFileDecline> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let text = std::str::from_utf8(bytes)
@@ -335,7 +264,9 @@ pub fn parse_settings_file(bytes: &[u8]) -> Result<SettingsFile, SettingsFileDec
             .chain(section.attributes().map(|attribute| attribute.value()))
             .collect();
         if !identity.is_ascii() {
-            return Err(vocabulary("a section outside ASCII"));
+            return Err(vocabulary(
+                "a section name or attribute value contains non-ASCII characters",
+            ));
         }
         if identities
             .iter()
@@ -354,7 +285,7 @@ pub fn parse_settings_file(bytes: &[u8]) -> Result<SettingsFile, SettingsFileDec
     Ok(SettingsFile { config })
 }
 
-/// The element children of `node`, which holds no text but whitespace.
+/// Collect child elements. Reject text other than XML whitespace.
 fn element_children<'a, 'input>(
     node: roxmltree::Node<'a, 'input>,
 ) -> Result<Vec<roxmltree::Node<'a, 'input>>, SettingsFileDecline> {
@@ -378,13 +309,12 @@ fn element_children<'a, 'input>(
     Ok(elements)
 }
 
-/// Printable ASCII: what a key or value may hold.
+/// Can this text appear in a setting's key or value?
 fn printable_ascii(text: &str) -> bool {
     text.bytes().all(|byte| (0x20..0x7f).contains(&byte))
 }
 
-/// The `config` section's items as NuGet's `SettingFactory.ParseChildren`
-/// leaves them.
+/// Read the entries in a single `config` section and apply `<clear/>`.
 fn parse_config_section(
     section: roxmltree::Node<'_, '_>,
 ) -> Result<Vec<ConfigItem>, SettingsFileDecline> {
@@ -392,8 +322,11 @@ fn parse_config_section(
     if section.attributes().len() != 0 {
         return Err(vocabulary("an attribute on the `config` section"));
     }
-    // Each item with its identity for NuGet's duplicate check: the element
-    // name NuGet gives it, then its attribute values in document order.
+    // NuGet's SettingFactory.ParseChildren removes duplicates before
+    // applying `clear`. It joins the element name and attribute values
+    // in document order with no separators, then ignores case. So
+    // key="ab" value="c" and key="a" value="bc" count as duplicates.
+    // A second `clear` in the same file is also a duplicate.
     let mut distinct: Vec<(String, ConfigItem)> = Vec::new();
     for child in element_children(section)? {
         if child.tag_name().namespace().is_some() {
@@ -423,10 +356,12 @@ fn parse_config_section(
                 return Err(vocabulary("an `add` without a key and a value"));
             };
             if key.trim_matches(' ').is_empty() || !printable_ascii(&key) {
-                return Err(vocabulary("a key outside the domain"));
+                return Err(vocabulary(
+                    "each key must use printable ASCII and contain a character other than a space",
+                ));
             }
             if !printable_ascii(&value) {
-                return Err(vocabulary("a value outside the domain"));
+                return Err(vocabulary("each value must use printable ASCII"));
             }
             (identity, ConfigItem::Add { key, value })
         } else if name.eq_ignore_ascii_case("clear") {
@@ -454,18 +389,39 @@ fn parse_config_section(
     Ok(items)
 }
 
-/// The merged `config` section of `files`, given most significant first, as
-/// `Settings` computes it; `None` if no file has one.
+/// Merge the `config` sections in order of precedence. Supply the most
+/// specific file first, such as the project's settings before the user's.
+/// Returns `None` if no file contains the section.
+///
+/// An entry can replace an earlier one only if the key matches exactly.
+/// [`configured_value`] then looks up the key ignoring case. For example,
+/// a project can set `GlobalPackagesFolder` and still get the user's
+/// `globalPackagesFolder` because both entries survive the merge.
+///
+/// ```
+/// use borzoi_nuget::settings::{configured_value, merge_config, parse_settings_file};
+///
+/// let project = parse_settings_file(br#"<configuration><config>
+///     <add key="GlobalPackagesFolder" value="local" />
+/// </config></configuration>"#).unwrap();
+/// let user = parse_settings_file(br#"<configuration><config>
+///     <add key="globalPackagesFolder" value="shared" />
+/// </config></configuration>"#).unwrap();
+///
+/// let section = merge_config([&project, &user].into_iter()).unwrap();
+/// assert_eq!(configured_value(&section), Some((0, "shared")));
+/// ```
 pub fn merge_config<'a>(
     files: impl DoubleEndedIterator<Item = &'a SettingsFile>,
 ) -> Option<Vec<ConfigItem>> {
     let files: Vec<&SettingsFile> = files.collect();
-    merge_tagged(&files).map(|section| section.into_iter().map(|(_, item)| item).collect())
+    merge_with_file_indices(&files)
+        .map(|section| section.into_iter().map(|(_, item)| item).collect())
 }
 
-/// [`merge_config`], each item tagged with the index in `files` of the file it
-/// came from.
-fn merge_tagged(files: &[&SettingsFile]) -> Option<Vec<(usize, ConfigItem)>> {
+/// Keep the source file's index with each entry so we can resolve
+/// relative paths against the directory that contains that file.
+fn merge_with_file_indices(files: &[&SettingsFile]) -> Option<Vec<(usize, ConfigItem)>> {
     let mut merged: Option<Vec<(usize, ConfigItem)>> = None;
     for (file, settings) in files.iter().enumerate().rev() {
         let Some(items) = &settings.config else {
@@ -473,6 +429,9 @@ fn merge_tagged(files: &[&SettingsFile]) -> Option<Vec<(usize, ConfigItem)>> {
         };
         let tag = |item: &ConfigItem| (file, item.clone());
         let Some(section) = &mut merged else {
+            // Keep the least specific section intact, even when it has
+            // several entries with the same key. In later files an `add`
+            // removes the first exact match and goes to the end.
             merged = Some(items.iter().map(tag).collect());
             continue;
         };
@@ -493,9 +452,9 @@ fn merge_tagged(files: &[&SettingsFile]) -> Option<Vec<(usize, ConfigItem)>> {
     merged
 }
 
-/// The `globalPackagesFolder` value of a merged `config` section, and the
-/// index of the item holding it: the first `add` whose key matches ignoring
-/// case.
+/// Find the first `globalPackagesFolder` entry, ignoring case. Return
+/// its index in `section` and its value before expanding variables. An
+/// empty value selects the default folder. A missing key gives `None`.
 pub fn configured_value(section: &[ConfigItem]) -> Option<(usize, &str)> {
     section
         .iter()
@@ -510,12 +469,20 @@ pub fn configured_value(section: &[ConfigItem]) -> Option<(usize, &str)> {
         })
 }
 
-/// `value` with each `%NAME%` replaced from `environment`, as .NET's
-/// `Environment.ExpandEnvironmentVariables` scans it, or `None` when a name is
-/// one this module does not look up (empty, or holding `=` or NUL) or names a
-/// value that is empty or not UTF-8. An unset name is left in place, `%`s and
-/// all. An empty value declines because the oracle cannot grade it: .NET's
-/// `Environment.SetEnvironmentVariable` removes a variable set to empty.
+/// Expand `%NAME%` references using the supplied environment. An unset
+/// variable keeps its original spelling. A variable set to an empty or
+/// non-UTF-8 value gives `None`, as does an empty name or a name that
+/// contains `=` or a NUL character.
+///
+/// ```
+/// use borzoi_nuget::settings::expand_environment;
+/// use std::collections::BTreeMap;
+///
+/// let env = BTreeMap::from([("CACHE".into(), "/work/cache".into())]);
+/// let path = expand_environment("%CACHE%/packages", &env).unwrap();
+/// assert_eq!(path, "/work/cache/packages");
+/// assert_eq!(expand_environment("%OTHER%", &env).unwrap(), "%OTHER%");
+/// ```
 pub fn expand_environment(
     value: &str,
     environment: &BTreeMap<OsString, OsString>,
@@ -534,6 +501,8 @@ pub fn expand_environment(
                 return None;
             }
             if let Some(found) = environment.get(OsStr::new(name)) {
+                // The .NET test helper removes a variable when asked to
+                // set it to the empty string. We can't check this case.
                 if found.is_empty() {
                     return None;
                 }
@@ -549,16 +518,18 @@ pub fn expand_environment(
     Some(result)
 }
 
-/// Whether an expanded value is in the domain.
-fn value_admitted(value: &str) -> bool {
+/// Can we interpret this expanded value as a local path?
+fn is_supported_folder_value(value: &str) -> bool {
+    // Outside this set, .NET's Uri classification can change whether
+    // NuGet resolves a value relative to the config file.
     value.trim_matches(' ') == value
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"-_./~+@,= ".contains(&byte))
 }
 
-/// `path` with `.` and `..` resolved and separators collapsed, as
-/// `Path.GetFullPath` treats an absolute path on Unix (lexically).
+/// Collapse separators, `.` and `..` in an absolute Unix path without
+/// following symbolic links.
 fn normalise(path: &Path) -> PathBuf {
     let mut out = PathBuf::from("/");
     for component in path.components() {
@@ -573,58 +544,59 @@ fn normalise(path: &Path) -> PathBuf {
     out
 }
 
-/// The global packages folder, and where it came from.
+/// The package directory NuGet would use and the settings that led to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GlobalPackagesFolder {
-    /// The folder, absolute and lexically normal, without a trailing
-    /// separator.
+    /// The absolute path with `.` and `..` resolved and redundant separators
+    /// removed. Symbolic links are left intact.
     pub folder: PathBuf,
-    /// Where it came from.
+    /// Which setting selected [`Self::folder`].
     pub origin: FolderOrigin,
-    /// The config files NuGet loads, most significant first, as
-    /// `ISettings.GetConfigFilePaths` lists them. The user config file is
-    /// always among them: the model commits only where it exists.
+    /// The files NuGet loads, starting with the most specific. Includes
+    /// the user's config even when `NUGET_PACKAGES` chooses the directory.
+    /// On macOS we report `NuGet.Config` for a project config even when
+    /// NuGet might open the same file with different capitalisation.
     pub config_files: Vec<PathBuf>,
 }
 
-/// Where a [`GlobalPackagesFolder`] came from.
+/// How NuGet chose the global packages folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FolderOrigin {
     /// `NUGET_PACKAGES`.
     Environment,
     /// A `globalPackagesFolder` in this config file.
     Config { file: PathBuf },
-    /// NuGet's default under the home folder (no `globalPackagesFolder`, or an
-    /// empty one).
+    /// The setting was absent or empty. NuGet uses `.nuget/packages`
+    /// under the home directory.
     Default,
 }
 
-/// Why [`global_packages_folder`] declined.
+/// Why [`global_packages_folder`] couldn't determine which directory NuGet
+/// would use. NuGet itself may still be able to restore the project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GlobalPackagesFolderDecline {
-    /// NuGet locates the user folder on Windows through `APPDATA`, which is
-    /// not modelled.
+    /// The lookup doesn't support Windows, where NuGet uses `APPDATA`.
     WindowsHost,
-    /// The root is not an absolute, lexically normal UTF-8 path.
+    /// The project directory must be an absolute UTF-8 path without `..`.
     Root { root: PathBuf },
-    /// The home variable that decides is empty or not an absolute, lexically
-    /// normal path, or `HOME` names a folder that cannot be read, or neither
-    /// is set.
+    /// We couldn't get an absolute home path without `..` from
+    /// `DOTNET_CLI_HOME` or a readable `HOME`. See [`nuget_home`].
     HomeUnknown,
-    /// An environment variable NuGet reads holds a value outside the domain.
+    /// The named variable doesn't contain a supported absolute path.
     Environment { name: &'static str },
-    /// There is no user config, which NuGet then writes, and throws where it
-    /// cannot: whether it can is known only by writing.
+    /// The user config is missing. NuGet would try to create one, which
+    /// can fail. This lookup never writes files.
     UserConfigAbsent { file: PathBuf },
-    /// Which config files NuGet loads from this folder depends on what it
-    /// believes of the file system, or the folder could not be listed.
+    /// We couldn't list the folder or determine which files NuGet would
+    /// load and in what order. This can depend on case sensitivity.
     Folder { folder: PathBuf },
-    /// A config file NuGet loads is outside the domain, or unreadable.
+    /// A settings file was unreadable or contained unsupported settings.
     ConfigFile {
         file: PathBuf,
         decline: SettingsFileDecline,
     },
-    /// The `globalPackagesFolder` value that decides is outside the domain.
+    /// The selected `globalPackagesFolder` value couldn't be expanded or
+    /// interpreted as a supported path.
     Value { file: PathBuf, value: String },
 }
 
@@ -632,28 +604,35 @@ impl fmt::Display for GlobalPackagesFolderDecline {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             GlobalPackagesFolderDecline::WindowsHost => {
-                write!(f, "the NuGet settings of a Windows host are not modelled")
+                write!(
+                    f,
+                    "looking up the NuGet packages folder on Windows is unsupported"
+                )
             }
             GlobalPackagesFolderDecline::Root { root } => {
-                write!(f, "{} is not an absolute, normal path", root.display())
+                write!(
+                    f,
+                    "expected an absolute UTF-8 project directory without `..`, got {}",
+                    root.display()
+                )
             }
             GlobalPackagesFolderDecline::HomeUnknown => {
                 write!(
                     f,
-                    "the environment does not locate the home folder at an absolute, normal path"
+                    "could not determine the NuGet home directory from DOTNET_CLI_HOME or HOME"
                 )
             }
             GlobalPackagesFolderDecline::Environment { name } => {
-                write!(f, "{name} holds a value outside the modelled domain")
+                write!(f, "expected an absolute UTF-8 path in {name}")
             }
             GlobalPackagesFolderDecline::UserConfigAbsent { file } => write!(
                 f,
-                "there is no user config {}, which NuGet would write",
+                "the user config {} is missing. NuGet would try to create it",
                 file.display()
             ),
             GlobalPackagesFolderDecline::Folder { folder } => write!(
                 f,
-                "which config files NuGet loads from {} cannot be predicted",
+                "could not determine which config files NuGet would load from {} or in what order",
                 folder.display()
             ),
             GlobalPackagesFolderDecline::ConfigFile { file, decline } => {
@@ -661,27 +640,27 @@ impl fmt::Display for GlobalPackagesFolderDecline {
             }
             GlobalPackagesFolderDecline::Value { file, value } => write!(
                 f,
-                "the globalPackagesFolder value {value:?} in {} is outside the modelled domain",
+                "could not expand or interpret globalPackagesFolder={value:?} in {}",
                 file.display()
             ),
         }
     }
 }
 
-/// The home folder NuGet uses under `environment`, or `None` where it is not
-/// an absolute path this function can name.
+/// Find the home directory NuGet uses for settings.
 ///
-/// NuGet takes `DOTNET_CLI_HOME` verbatim if it is set (so a set but empty one
-/// is the working folder, not unset), and otherwise asks .NET for the user
-/// profile folder, which is `HOME` (or, when `HOME` is unset or empty, the
-/// password database, which is not modelled) *if the process can read it*:
-/// .NET answers the empty string for a folder it cannot, and NuGet then works
-/// under the working folder.
+/// If `DOTNET_CLI_HOME` is set, use that alone. Otherwise use `HOME` if
+/// we can read the directory. Return `None` if the chosen value is missing,
+/// empty, relative or invalid UTF-8.
+///
+/// For example, an empty `DOTNET_CLI_HOME` gives `None` even when `HOME`
+/// names a readable directory. NuGet can use the current directory in this
+/// case, which the caller hasn't supplied.
 pub fn nuget_home(environment: &BTreeMap<OsString, OsString>) -> Option<PathBuf> {
     nuget_home_with(environment, &HostFs)
 }
 
-/// [`nuget_home`], asking `fs`.
+/// Like [`nuget_home`], using `fs` to check whether `HOME` is readable.
 pub fn nuget_home_with(
     environment: &BTreeMap<OsString, OsString>,
     fs: &dyn SettingsFs,
@@ -700,17 +679,24 @@ pub fn nuget_home_with(
     Some(home)
 }
 
-/// A config file NuGet loads, and the folder its relative values resolve
-/// against.
+/// A settings file and the directory to use for its relative paths.
 struct ConfigFileRef {
     path: PathBuf,
     folder: PathBuf,
 }
 
-/// The global packages folder restore uses for a project in `root` that sets
-/// no `RestorePackagesPath` and no `RestoreConfigFile`, under `environment`
-/// (the environment restore runs in, exactly), or why it cannot be said. See
-/// the module documentation for the domain.
+/// Find the global packages folder for a project that sets neither
+/// `RestorePackagesPath` nor `RestoreConfigFile`.
+///
+/// Pass the absolute project directory as `root` and the exact environment
+/// you would give to `dotnet restore`. Use UTF-8 paths without `..` for the
+/// project and home directories. The user's `.nuget/NuGet/NuGet.Config`
+/// must already exist.
+///
+/// For a configured path, we support `%NAME%` references to nonempty
+/// environment variables. After expansion we accept ASCII letters, digits,
+/// `-_./~+@,=` and spaces between other characters. For unsupported inputs
+/// we return [`GlobalPackagesFolderDecline`].
 pub fn global_packages_folder(
     root: &Path,
     environment: &BTreeMap<OsString, OsString>,
@@ -718,7 +704,9 @@ pub fn global_packages_folder(
     global_packages_folder_with(root, environment, &HostFs)
 }
 
-/// [`global_packages_folder`], asking `fs` every query it makes.
+/// Like [`global_packages_folder`], but send every file system query
+/// through `fs`. Use this when you need to track which files and directories
+/// can affect the result.
 pub fn global_packages_folder_with(
     root: &Path,
     environment: &BTreeMap<OsString, OsString>,
@@ -772,7 +760,7 @@ pub fn global_packages_folder_with(
         config_files: config_files.clone(),
     };
     let parsed: Vec<&SettingsFile> = parsed.iter().collect();
-    let Some(section) = merge_tagged(&parsed) else {
+    let Some(section) = merge_with_file_indices(&parsed) else {
         return Ok(default());
     };
     let items: Vec<ConfigItem> = section.iter().map(|(_, item)| item.clone()).collect();
@@ -788,7 +776,7 @@ pub fn global_packages_folder_with(
     if expanded.is_empty() {
         return Ok(default());
     }
-    if !value_admitted(&expanded) {
+    if !is_supported_folder_value(&expanded) {
         return Err(decline());
     }
     let joined = if expanded.starts_with('/') {
@@ -830,9 +818,12 @@ fn config_files(
 ) -> Result<Vec<ConfigFileRef>, GlobalPackagesFolderDecline> {
     let mut files = Vec::new();
     let sensitive = std::cell::OnceCell::new();
-    let proved_sensitive = || *sensitive.get_or_init(|| proves_case_sensitive(home, fs));
+    let proved_sensitive =
+        || *sensitive.get_or_init(|| home_proves_case_sensitive_lookup(home, fs));
     for folder in root.ancestors() {
-        if let Some(path) = walk_config_file(folder, fs, Platform::host(), &proved_sensitive)? {
+        if let Some(path) =
+            config_file_in_directory(folder, fs, Platform::host(), &proved_sensitive)?
+        {
             files.push(ConfigFileRef {
                 path,
                 folder: folder.to_owned(),
@@ -871,6 +862,8 @@ fn config_files(
 
     let machine_wide = machine_wide_folder(environment)?;
     let names = listed_config_files(&machine_wide, fs)?;
+    // NuGet reads machine-wide settings in directory order. With more
+    // than one file we can't guarantee which setting would win.
     if names.len() > 1 {
         return Err(GlobalPackagesFolderDecline::Folder {
             folder: machine_wide,
@@ -885,16 +878,12 @@ fn config_files(
     Ok(files)
 }
 
-/// Whether .NET's `File.Exists` holds of `path`, which is how NuGet decides
-/// that a spelling of the walk's config file is there: something is at the
-/// path, following symlinks or, where that fails, the symlink itself, and it
-/// is not a directory. So a FIFO, a socket, a device, a link to nothing and a
-/// loop of links are each a config file to NuGet, which then opens it.
-///
-/// The entry's own type first, so that the common answers (nothing, a regular
-/// file, a directory) take one query; only something else (a link, a FIFO) is
-/// followed, since a link to a directory is not a file.
+/// Would .NET's `File.Exists` treat this path as a possible config file?
 fn file_exists(path: &Path, fs: &dyn SettingsFs) -> bool {
+    // NuGet treats a broken link or pipe as a candidate and tries to
+    // open it. Rejecting the subsequent read is different from skipping
+    // this file and choosing another one. A link to a directory is the
+    // exception, so follow links to check for that case.
     match fs.link_metadata(path) {
         Err(_) => false,
         Ok(entry) if entry.is_file => true,
@@ -903,8 +892,7 @@ fn file_exists(path: &Path, fs: &dyn SettingsFs) -> bool {
     }
 }
 
-/// The platform whose NuGet loads the settings, as far as the walk's spelling
-/// depends on it.
+/// Which rules to use when choosing between file names that differ in case.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Platform {
     MacOs,
@@ -922,23 +910,14 @@ impl Platform {
     }
 }
 
-/// Whether NuGet's probe of the file system's case sensitivity is proved to
-/// answer 'sensitive' for the NuGet home `home`.
-///
-/// NuGet believes the file system case-insensitive only where, for each of
-/// three folders (the NuGet home `<home>/.nuget`, the temporary folder and
-/// the working folder), `Directory.Exists` holds of both the
-/// `ToLowerInvariant` and the `ToUpperInvariant` spelling of its full path.
-/// So one spelling of `<home>/.nuget` that is not there decides the belief,
-/// whatever the other two folders say. NuGet probes the nearest existing
-/// ancestor of each folder; the model declines without a user config inside
-/// `<home>/.nuget`, and for a home that is not lexically normal, so wherever
-/// the belief matters that folder exists and is the one probed.
-///
-/// Only a not-found answer proves a spelling absent. A home that is not ASCII
-/// is never proved: .NET's invariant casing differs from Rust's for some
-/// letters.
-fn proves_case_sensitive(home: &Path, fs: &dyn SettingsFs) -> bool {
+/// Can we tell from the home directory that NuGet treats file names as
+/// case-sensitive? A false result leaves the answer open.
+fn home_proves_case_sensitive_lookup(home: &Path, fs: &dyn SettingsFs) -> bool {
+    // NuGet tries upper- and lowercase spellings of the nearest existing
+    // ancestors of its home, temporary and working directories. Any missing
+    // spelling makes it treat names as case-sensitive. A successful lookup
+    // here requires a user config under `.nuget`, so that directory exists.
+    // Restrict the probe to ASCII because .NET and Rust case mappings differ.
     let nuget = home.join(".nuget");
     let Some(nuget) = nuget.to_str().filter(|path| path.is_ascii()) else {
         return false;
@@ -951,12 +930,9 @@ fn proves_case_sensitive(home: &Path, fs: &dyn SettingsFs) -> bool {
         })
 }
 
-/// The config file NuGet loads from `folder` in its walk up from the root,
-/// on `platform`, where `proved_sensitive` says whether NuGet's belief about
-/// the file system's case is proved 'sensitive' ([`proves_case_sensitive`]).
-/// A spelling NuGet takes for one and that is no regular file is still the
-/// one it loads: reading it then declines.
-fn walk_config_file(
+/// Choose the config file in one directory on the path from the project
+/// to the file system root. Return `Ok(None)` if there is no candidate.
+fn config_file_in_directory(
     folder: &Path,
     fs: &dyn SettingsFs,
     platform: Platform,
@@ -971,15 +947,14 @@ fn walk_config_file(
     if present.is_empty() {
         return Ok(None);
     }
-    // A spelling whose identity cannot be had cannot be said to be the same
-    // file as the others, nor another one.
+    // Compare identities before assuming that two paths name the same file.
     let identities = || {
         present
             .iter()
             .map(|index| fs.identity(&folder.join(WALK_FILE_NAMES[*index])).ok())
             .collect::<Option<Vec<_>>>()
     };
-    match walk_spelling(platform, &present, identities, proved_sensitive) {
+    match choose_config_file_name(platform, &present, identities, proved_sensitive) {
         Some(name) => Ok(Some(folder.join(name))),
         None => Err(GlobalPackagesFolderDecline::Folder {
             folder: folder.to_owned(),
@@ -987,23 +962,19 @@ fn walk_config_file(
     }
 }
 
-/// The spelling NuGet loads from a folder of the walk, whatever it believes
-/// of the file system's case sensitivity, or `None` where that belief
-/// decides. `present` holds the indices into [`WALK_FILE_NAMES`] of the
-/// spellings NuGet takes for a config file there, at least one,
-/// `identities` answers with the identity of each in that order, or `None`
-/// where one cannot be had, and `proved_sensitive` whether NuGet's belief is
-/// proved 'sensitive'. Each is asked only where the answer needs it.
-fn walk_spelling(
+/// Choose a name from [`WALK_FILE_NAMES`] or return `None` if we can't
+/// predict which file NuGet would open. `present` lists the indices of the
+/// candidates. Ask for their identities and the case sensitivity of the
+/// file system only when needed.
+fn choose_config_file_name(
     platform: Platform,
     present: &[usize],
     identities: impl FnOnce() -> Option<Vec<(u64, u64)>>,
     proved_sensitive: impl FnOnce() -> bool,
 ) -> Option<&'static str> {
     if platform == Platform::MacOs {
-        // NuGet believes a macOS volume case-insensitive and looks for
-        // `NuGet.Config` alone; that agrees with every belief only where all
-        // three spellings name one file.
+        // On macOS all three spellings must lead to the same file. Then
+        // the result is independent of NuGet's case sensitivity probe.
         if present.len() != WALK_FILE_NAMES.len() {
             return None;
         }
@@ -1013,10 +984,9 @@ fn walk_spelling(
             .all(|pair| pair[0] == pair[1])
             .then_some(DEFAULT_FILE_NAME)
     } else {
-        // A NuGet that believes the volume case-sensitive takes the first
-        // spelling present; one that believes it case-insensitive looks for
-        // `NuGet.Config` alone. They agree where that is the only spelling
-        // present, and otherwise the belief must be proved 'sensitive'.
+        // With case-sensitive lookup NuGet takes the first name it finds.
+        // Otherwise it looks only for `NuGet.Config`. If that's the only
+        // name present, we don't need to predict the result of the probe.
         let lone_default = present.len() == 1 && WALK_FILE_NAMES[present[0]] == DEFAULT_FILE_NAME;
         if !lone_default && !proved_sensitive() {
             return None;
@@ -1039,9 +1009,8 @@ fn walk_spelling(
     }
 }
 
-/// The names of the config files NuGet loads from a folder it lists (the
-/// user's `config` folder, the machine-wide folder), in its order, or a
-/// decline where that order or set depends on the platform's case rules.
+/// List additional user or machine-wide config files in the order NuGet
+/// would load them. Decline if case sensitivity could change that order.
 fn listed_config_files(
     folder: &Path,
     fs: &dyn SettingsFs,
@@ -1097,8 +1066,8 @@ fn listed_config_files(
     Ok(names)
 }
 
-/// The machine-wide config folder: `NuGet/Config` under the common application
-/// data folder, which on Linux `NUGET_COMMON_APPLICATION_DATA` moves.
+/// Find the machine-wide `NuGet/Config` directory. On Linux,
+/// `NUGET_COMMON_APPLICATION_DATA` can override its parent.
 fn machine_wide_folder(
     environment: &BTreeMap<OsString, OsString>,
 ) -> Result<PathBuf, GlobalPackagesFolderDecline> {
@@ -1198,7 +1167,7 @@ mod tests {
         );
         let section = merge_config([&project, &user].into_iter()).unwrap();
         assert_eq!(configured_value(&section), Some((0, "user")));
-        assert_eq!(merge_tagged(&[&project, &user]).unwrap()[0].0, 1);
+        assert_eq!(merge_with_file_indices(&[&project, &user]).unwrap()[0].0, 1);
     }
 
     #[test]
@@ -1220,17 +1189,16 @@ mod tests {
 mod walk_spelling_tests {
     use super::*;
 
-    /// What NuGet believes of the file system's case.
+    /// Whether NuGet treats case as significant on this file system.
     #[derive(Clone, Copy, Debug)]
     enum Belief {
         Sensitive,
         Insensitive,
     }
 
-    /// The spelling a NuGet of `belief` loads from a folder whose spellings
-    /// are `files` (absent, 0, or one of three files), as its source reads:
-    /// under 'insensitive' `NuGet.Config` if it is there, and otherwise the
-    /// first spelling present.
+    /// Choose the spelling NuGet would open. Each position in `files`
+    /// corresponds to a name in `WALK_FILE_NAMES`. Zero means the name is
+    /// absent. Equal nonzero values refer to the same file.
     fn nuget_loads(belief: Belief, files: [usize; 3]) -> Option<&'static str> {
         match belief {
             Belief::Insensitive => (files[2] != 0).then_some(DEFAULT_FILE_NAME),
@@ -1240,14 +1208,9 @@ mod walk_spelling_tests {
         }
     }
 
-    /// Every folder of the walk, as the spellings present in it and which of
-    /// them name one file, on both platforms, with NuGet's belief proved
-    /// 'sensitive' or not. A commit must be what NuGet loads under every
-    /// belief the facts leave open. Beyond that, the model commits only
-    /// inside its stated domain: on macOS all three spellings name one file,
-    /// and it is `NuGet.Config` (whose spelling is no claim); on Linux no two
-    /// spellings present name one file, and either `NuGet.Config` is the only
-    /// one or the belief is proved.
+    /// Try every combination of missing files, distinct files and aliases.
+    /// If we return a path, NuGet must open the same file under every case
+    /// sensitivity setting still possible.
     #[test]
     fn the_walk_commits_to_a_spelling_only_in_its_domain() {
         // Each spelling is absent (0) or one of three files.
@@ -1289,7 +1252,7 @@ mod walk_spelling_tests {
                         Platform::Linux => agreed.filter(|_| distinct),
                     };
                     let asked = std::cell::Cell::new(false);
-                    let got = walk_spelling(
+                    let got = choose_config_file_name(
                         platform,
                         &present,
                         || Some(identities.clone()),
@@ -1319,7 +1282,7 @@ mod walk_spelling_tests {
                     );
                     // With no identity to be had, a commit is one that needed
                     // none.
-                    let blind = walk_spelling(platform, &present, || None, || proved);
+                    let blind = choose_config_file_name(platform, &present, || None, || proved);
                     assert!(
                         blind.is_none()
                             || (blind == expected
@@ -1333,16 +1296,14 @@ mod walk_spelling_tests {
     }
 }
 
-/// The walk under NuGet's belief about case, through a fake file system,
-/// so that the home's spellings can be what no test host's are. Linux only:
-/// the machine-wide folder and the walk's platform are the host's.
+/// Simulate file systems with different rules for matching upper- and
+/// lowercase names. These tests use the Linux machine-wide settings path.
 #[cfg(all(test, target_os = "linux"))]
 mod case_belief_tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    /// A file system of directories and files at exact paths; everything
-    /// else is not found. Every query is logged.
+    /// Record every lookup and only recognise paths listed exactly as given.
     struct FakeFs {
         dirs: BTreeSet<PathBuf>,
         files: BTreeMap<PathBuf, (u64, Vec<u8>)>,
@@ -1418,10 +1379,10 @@ mod case_belief_tests {
         .into_bytes()
     }
 
-    /// A home, every spelling of `<home>/.nuget` in `nuget_spellings` as a
-    /// directory, the user config, an empty machine-wide folder, and the
-    /// project folder `/cs/project` holding `walk` (name, contents).
-    fn world(home: &str, nuget_spellings: &[&str], walk: &[(&str, Vec<u8>)]) -> FakeFs {
+    /// Build a home directory with the given aliases for `.nuget`, a user
+    /// config and an empty machine-wide directory. Put the files in `walk`
+    /// under `/cs/project`.
+    fn settings_fixture(home: &str, nuget_spellings: &[&str], walk: &[(&str, Vec<u8>)]) -> FakeFs {
         let mut dirs: BTreeSet<PathBuf> = ["/", "/cs", "/cs/project", home]
             .iter()
             .map(PathBuf::from)
@@ -1456,14 +1417,11 @@ mod case_belief_tests {
             .collect()
     }
 
-    /// Every case-spelling of `/ci/home/.nuget` answers as a directory, so a
-    /// NuGet whose temporary and working folders are on that volume too
-    /// believes it case-insensitive and loads `NuGet.Config` alone, while
-    /// one that believes it sensitive loads `nuget.config`: the folder
-    /// declines.
+    /// If both names for the home directory exist, NuGet might choose
+    /// either `NuGet.Config` or `nuget.config`. We can't choose between them.
     #[test]
     fn distinct_spellings_under_an_unproved_belief_decline() {
-        let fs = world(
+        let fs = settings_fixture(
             "/ci/home",
             &["/ci/home/.nuget", "/ci/home/.NUGET", "/CI/HOME/.NUGET"],
             &[
@@ -1479,13 +1437,12 @@ mod case_belief_tests {
         );
     }
 
-    /// The ordinary Linux host: `/HOME/U/.NUGET` is not there, so NuGet
-    /// believes the volume sensitive and loads the first spelling present.
-    /// The probe asked is the one that proved it, and it is asked once
-    /// however many folders of the walk need it.
+    /// A missing `/HOME/U/.NUGET` tells us NuGet will try the lowercase
+    /// name. Check that we look up this directory only once even when
+    /// several project directories need the result.
     #[test]
     fn a_lone_lower_case_spelling_commits_where_the_belief_is_proved() {
-        let mut fs = world(
+        let mut fs = settings_fixture(
             "/home/u",
             &["/home/u/.nuget"],
             &[("nuget.config", config("/lower"))],
@@ -1511,18 +1468,13 @@ mod case_belief_tests {
         assert_eq!(probes, 1, "{asked:?}");
     }
 
-    /// A home that is not lexically normal declines. Under `/s/X/../home`,
-    /// with `/s/X` a link to `/t/deep`, the kernel finds the user config
-    /// through the link, at `/t/home`, while NuGet takes the full path of the
-    /// home by its text, `/s/home`: the user config it opens is another
-    /// file, and where `/s/home/.nuget` is not there it probes the case of
-    /// `/s` instead, which may answer 'insensitive'. The fake file system
-    /// answers for the unnormalised spellings as the kernel would through
-    /// the link, and nothing under `/s/home`.
+    /// An intervening link can make `..` ambiguous. For example, suppose
+    /// `/s/X` points to `/t/deep`. The kernel resolves `/s/X/../home`
+    /// to `/t/home`, while NuGet simplifies the text to `/s/home`.
     #[test]
     fn a_home_that_is_not_lexically_normal_declines() {
         let home = "/s/X/../home";
-        let fs = world(
+        let fs = settings_fixture(
             home,
             &["/s/X/../home/.nuget"],
             &[
@@ -1540,12 +1492,11 @@ mod case_belief_tests {
         );
     }
 
-    /// Where both spellings of the home's `.nuget` answer, a lone
-    /// `nuget.config` still declines: a NuGet that believes the volume
-    /// insensitive loads no file from the folder.
+    /// NuGet can overlook `nuget.config` if it treats case as insignificant.
+    /// Without knowing which rule it uses, we must decline.
     #[test]
     fn a_lone_lower_case_spelling_under_an_unproved_belief_declines() {
-        let fs = world(
+        let fs = settings_fixture(
             "/ci/home",
             &["/ci/home/.nuget", "/CI/HOME/.NUGET"],
             &[("nuget.config", config("/lower"))],
@@ -1558,11 +1509,10 @@ mod case_belief_tests {
         );
     }
 
-    /// A lone `NuGet.Config` is what NuGet loads under either belief, so it
-    /// commits without the probe.
+    /// When only `NuGet.Config` exists, both lookup rules find it.
     #[test]
     fn a_lone_default_spelling_commits_without_the_probe() {
-        let fs = world(
+        let fs = settings_fixture(
             "/ci/home",
             &["/ci/home/.nuget", "/CI/HOME/.NUGET"],
             &[("NuGet.Config", config("/upper"))],
@@ -1579,11 +1529,11 @@ mod case_belief_tests {
         );
     }
 
-    /// A home that is not ASCII is never proved sensitive, even where one
-    /// spelling is plainly missing: .NET's casing of it is not Rust's.
+    /// Don't infer case sensitivity from a non-ASCII path. Rust and .NET
+    /// can capitalise the same name differently.
     #[test]
     fn a_home_that_is_not_ascii_is_not_proved() {
-        let fs = world(
+        let fs = settings_fixture(
             "/home/\u{e9}",
             &["/home/\u{e9}/.nuget"],
             &[("nuget.config", config("/lower"))],
@@ -1605,11 +1555,8 @@ mod case_belief_tests {
 mod user_config_tests {
     use super::*;
 
-    /// Where there is no user config NuGet writes one, and throws where it
-    /// cannot: the model, which does not write, declines rather than commit
-    /// to the folder of a default it cannot know NuGet wrote. The home is a
-    /// folder of the test's own that is not there, so that nothing of the
-    /// host's decides what the model finds at it.
+    /// If the user config is missing, we can't tell whether NuGet would
+    /// succeed in creating one. Leave that decision to NuGet.
     #[test]
     fn a_user_config_nuget_would_have_to_write_declines() {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -1637,9 +1584,7 @@ mod fifo_tests {
     use super::*;
     use crate::regular_file::tests::{make_fifo, within_deadline};
 
-    /// The host's read of a settings file that is a FIFO, or a link to one,
-    /// fails without opening it, which would wait for a writer. Run under a
-    /// deadline, so that an open fails the test rather than hangs it.
+    /// Reject both a named pipe and a link to one without waiting for a writer.
     #[test]
     fn the_host_never_opens_a_fifo() {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -1654,14 +1599,9 @@ mod fifo_tests {
         });
     }
 
-    /// NuGet asks `File.Exists` of each spelling of the walk's config file,
-    /// which holds of anything at the path that is not a directory, a link
-    /// that resolves to nothing included, and then loads the file: it waits
-    /// on a FIFO for a writer, and throws on a loop of links. So a folder
-    /// whose config file is such a thing is not a folder with no config
-    /// file: the walk declines the folder, or names the file, whose read
-    /// then declines. Asked of the walk alone, so that no config file of the
-    /// host's, above the temporary directory or machine-wide, has a say.
+    /// NuGet tries to open even a broken link or a named pipe in place of
+    /// a settings file. We must decline in these cases. Treating the file
+    /// as absent could make us choose a different folder.
     #[test]
     fn a_walk_config_file_that_exists_and_is_no_regular_file_declines() {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -1686,11 +1626,12 @@ mod fifo_tests {
         }
         within_deadline("loading settings beside a FIFO", move || {
             for (kind, folder) in folders {
-                let loaded = walk_config_file(&folder, &HostFs, Platform::host(), &|| false)
-                    .and_then(|file| {
-                        file.map(|file| read_config_file(&file, &HostFs))
-                            .transpose()
-                    });
+                let loaded =
+                    config_file_in_directory(&folder, &HostFs, Platform::host(), &|| false)
+                        .and_then(|file| {
+                            file.map(|file| read_config_file(&file, &HostFs))
+                                .transpose()
+                        });
                 match loaded {
                     Err(GlobalPackagesFolderDecline::Folder { folder: declined })
                         if declined == folder => {}
