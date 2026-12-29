@@ -703,11 +703,11 @@ fn link_tree_snapshot(root: &Path) -> Vec<(PathBuf, String)> {
 
 /// The sweep's symlink perturbations, held to the file system's own
 /// resolution over a generated link tree, with no path resolution in the
-/// check. For every link: some perturbation deletes it; some dangles it; for
-/// every other link that names something, some perturbation makes it name
-/// the same thing (`canonicalize` agreeing); and where the link dangles and
-/// writing through it would make a file under the root, some perturbation
-/// makes it name that very file. Every perturbation is undone exactly.
+/// check. Each link must be deleted and retargeted to a missing path and
+/// to the destination of every other live link. Even an already dangling
+/// link or a pair of aliases must see a change of spelling. A dangling
+/// link writable through the file system must have its target created.
+/// Every attempted edit must leave the original tree intact after undo.
 #[cfg(unix)]
 fn check_link_perturbations(specs: &[LinkSpec]) -> Result<(), String> {
     let tmp = TempDir::new().unwrap();
@@ -720,26 +720,60 @@ fn check_link_perturbations(specs: &[LinkSpec]) -> Result<(), String> {
         .filter(|p| p.why == Why::Relink)
         .flat_map(|p| &p.edits)
         .collect();
-    let some_edit = |pred: &dyn Fn() -> bool| {
-        edits.iter().any(|edit| {
-            let held = crate::observed::soundness::with_edits(std::slice::from_ref(*edit), pred);
-            assert_eq!(link_tree_snapshot(&root), before, "{edit:?} was not undone");
-            held == Some(true)
-        })
-    };
     for link in &links {
-        let is_link = || host_fs::symlink_metadata(link).is_ok_and(|m| m.file_type().is_symlink());
-        if !some_edit(&|| host_fs::symlink_metadata(link).is_err()) {
+        let original = host_fs::read_link(link).unwrap();
+        let mut deleted = false;
+        let mut dangled = false;
+        let mut retargets = Vec::new();
+        let mut created = None;
+        for &edit in edits.iter().filter(|edit| edit.path() == link) {
+            crate::observed::soundness::with_edits(std::slice::from_ref(edit), || match edit {
+                Edit::Delete(_) => {
+                    deleted = host_fs::symlink_metadata(link)
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+                }
+                Edit::Link(_, target) => {
+                    let actual = host_fs::read_link(link);
+                    if actual.as_ref().ok() == Some(target) {
+                        let resolved = host_fs::canonicalize(link);
+                        if *target != original
+                            && resolved
+                                .as_ref()
+                                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                        {
+                            dangled = true;
+                        }
+                        retargets.push((target, resolved.ok()));
+                    }
+                }
+                Edit::CreateTarget { .. } => {
+                    if host_fs::read_link(link).ok().as_ref() == Some(&original) {
+                        created = host_fs::canonicalize(link).ok();
+                    }
+                }
+                _ => panic!("unexpected relink edit {edit:?}"),
+            });
+            assert_eq!(link_tree_snapshot(&root), before, "{edit:?} was not undone");
+        }
+        if !deleted {
             return Err(format!("{link:?} is never deleted"));
         }
-        if !some_edit(&|| is_link() && host_fs::metadata(link).is_err()) {
+        if !dangled {
             return Err(format!("{link:?} is never dangled"));
         }
         for other in links.iter().filter(|other| *other != link) {
             let Ok(names) = host_fs::canonicalize(other) else {
                 continue;
             };
-            if !some_edit(&|| host_fs::canonicalize(link).ok().as_ref() == Some(&names)) {
+            // Require both distinct spellings, so at least one really
+            // changes the link even when the two start as aliases.
+            // Redirecting to `other` can close a cycle through this
+            // link. The redirect to its resolved destination must work.
+            if !retargets.iter().any(|(target, _)| *target == other)
+                || !retargets.iter().any(|(target, resolved)| {
+                    **target == names && resolved.as_ref() == Some(&names)
+                })
+            {
                 return Err(format!(
                     "{link:?} is never made to name {names:?}, which {other:?} names"
                 ));
@@ -755,7 +789,7 @@ fn check_link_perturbations(specs: &[LinkSpec]) -> Result<(), String> {
             }
             assert_eq!(link_tree_snapshot(&root), before);
             if let Some(made) = made.filter(|made| made.starts_with(&root))
-                && !some_edit(&|| host_fs::canonicalize(link).ok().as_ref() == Some(&made))
+                && created.as_ref() != Some(&made)
             {
                 return Err(format!(
                     "{link:?} dangles, and {made:?}, its target, is never made"
@@ -797,6 +831,14 @@ fn the_sweep_perturbs_the_pinned_link_trees() {
         vec![
             spec(0, LinkTarget::Through, false),
             spec(2, LinkTarget::File(2), false),
+        ],
+        vec![
+            spec(1, LinkTarget::File(1), false),
+            spec(2, LinkTarget::File(1), true),
+        ],
+        vec![
+            spec(0, LinkTarget::Link(1), false),
+            spec(0, LinkTarget::File(0), true),
         ],
         vec![spec(1, LinkTarget::MissingParent, false)],
         vec![spec(0, LinkTarget::Dir(0), false)],
