@@ -258,14 +258,27 @@ fn an_unparsed_text_hides_no_other_texts_errors() {
             format!("let v () = {close}\n"),
         ]
     }));
-    for texts in files {
-        let errors = check_text_errors(&texts, LanguageVersion::V11_0);
-        let silent: Vec<&String> = texts
-            .iter()
-            .zip(&errors)
-            .filter_map(|(text, errors)| errors.is_empty().then_some(text))
-            .collect();
-        assert!(silent.is_empty(), "FCS reports nothing of: {silent:#?}");
+    let clean = "let v () = 1 + 2\n".to_owned();
+    let codes = |texts: &[String]| {
+        check_text_errors(texts, LanguageVersion::V11_0)
+            .into_iter()
+            .map(|errors| errors.into_iter().map(|(code, _)| code).collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    };
+    let mut expected = BTreeMap::new();
+    for mut texts in files {
+        texts.insert(1, clean.clone());
+        let batch = codes(&texts);
+        assert_eq!(batch.len(), texts.len());
+        for (text, actual) in texts.iter().zip(batch) {
+            let isolated = expected.entry(text.clone()).or_insert_with(|| {
+                let mut result = codes(std::slice::from_ref(text));
+                assert_eq!(result.len(), 1);
+                result.pop().unwrap()
+            });
+            assert_eq!(isolated.is_empty(), text == &clean, "{text:?}");
+            assert_eq!(actual, *isolated, "{text:?} in {texts:?}");
+        }
     }
 }
 
