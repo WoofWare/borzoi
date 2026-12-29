@@ -322,8 +322,8 @@ fn public_step_enforces_the_documented_fuel_limit() {
     assert_eq!(outcome, Limited::Survived("checked".to_owned()));
 }
 
-/// A self-copy costs one fuel unit per 64 bytes. Both loops are finite,
-/// with enough margin for the loop instructions on the cheaper side.
+/// Each self-copy costs one fuel unit per 64 bytes. Measure the loop
+/// overhead on short runs, then use a final copy to spend the remainder.
 #[test]
 #[ignore = "bounded child of public_step_enforces_the_documented_fuel_limit"]
 fn public_fuel_child() {
@@ -331,25 +331,48 @@ fn public_fuel_child() {
         return;
     }
     let bytes = 1 << 20;
-    let copies = MAX_FUEL / (bytes / 64);
-    for (rounds, expected) in [
-        (copies * 99 / 100, Ok(Vec::new())),
-        (copies * 101 / 100, Err(Stopped::Fuel)),
-    ] {
-        let module = stepping(
-            r#"(memory (export "memory") 16)"#,
+    let workload = |rounds: u64, remainder: u64| {
+        // One page beyond the 1 MiB copy leaves room for the cost of
+        // the loop instructions in the final copy.
+        let last = remainder * 64;
+        stepping(
+            r#"(memory (export "memory") 17)"#,
             &format!(
                 "(local $i i32)
                  (loop $again
                    i32.const 0 i32.const 0 i32.const {bytes} memory.copy
                    local.get $i i32.const 1 i32.add local.tee $i
                    i32.const {rounds} i32.lt_u br_if $again)
+                 i32.const 0 i32.const 0 i32.const {last} memory.copy
                  i64.const 0"
             ),
-        );
-        assert_eq!(module.step_within(2 * MAX_FUEL, b""), Ok(Vec::new()));
-        assert_eq!(module.step_within(MAX_FUEL, b""), expected);
-        assert_eq!(module.step(b""), expected);
+        )
+    };
+    let cost = |rounds| {
+        let module = workload(rounds, 0);
+        let copies = rounds * (bytes / 64);
+        (copies..copies + 1024)
+            .find(|&fuel| match module.step_within(fuel, b"") {
+                Ok(output) => {
+                    assert!(output.is_empty());
+                    true
+                }
+                Err(Stopped::Fuel) => false,
+                Err(other) => panic!("calibration stopped at {fuel} with {other:?}"),
+            })
+            .expect("loop overhead fits in a page of copying")
+    };
+    let first = cost(1);
+    let per_round = cost(2) - first;
+    for (need, expected) in [
+        (MAX_FUEL, Ok(Vec::new())),
+        (MAX_FUEL + 1, Err(Stopped::Fuel)),
+    ] {
+        let remaining = need - first;
+        let module = workload(1 + remaining / per_round, remaining % per_round);
+        assert_eq!(module.step_within(need - 1, b""), Err(Stopped::Fuel));
+        assert_eq!(module.step_within(need, b""), Ok(Vec::new()));
+        assert_eq!(module.step(b""), expected, "workload requiring {need}");
     }
     stack_probe::report("checked");
 }
