@@ -195,6 +195,15 @@ struct FieldId {
     label: &'static str,
 }
 
+/// Both declaration sites come from emitting the fixture, independently
+/// of the resolver's choice of a record and its type parameters.
+struct GeneratedField {
+    id: FieldId,
+    at: Range<usize>,
+    owner: TextRange,
+    arity: usize,
+}
+
 /// Who may read a record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Access {
@@ -658,7 +667,7 @@ struct Emitter {
     file: usize,
     kind: FileKind,
     src: String,
-    fields: Vec<(FieldId, Range<usize>)>,
+    fields: Vec<GeneratedField>,
     probes: Vec<Probe>,
     names: Names,
     /// The extension names the file declares anywhere (the gate is
@@ -729,6 +738,8 @@ impl Emitter {
             } else {
                 self.line(indent, &format!("and {attrs}{access}{}{typars} =", r.name));
             }
+            let start = self.src.rfind(&r.name).expect("record just declared");
+            let owner = range(start, start + r.name.len());
             self.src.push_str(&format!("{pad}    {repr_access}{{ "));
             let link = (r.linked && !r.generic)
                 .then(|| self.abbreviable.last().map(|(n, _)| n.clone()))
@@ -786,7 +797,12 @@ impl Emitter {
                     label,
                 };
                 self.field_types.insert(id.clone(), field_ty);
-                self.fields.push((id, at));
+                self.fields.push(GeneratedField {
+                    id,
+                    at,
+                    owner,
+                    arity: usize::from(r.generic),
+                });
             }
             self.src.push_str(" }\n");
             self.record_labels
@@ -1297,7 +1313,7 @@ fn append_extension_family(e: &mut Emitter, names: &mut Names, lib: &Lib) {
 
 struct Project {
     sources: Vec<String>,
-    fields: Vec<(FieldId, Range<usize>)>,
+    fields: Vec<GeneratedField>,
     probes: Vec<Probe>,
 }
 
@@ -1450,7 +1466,7 @@ fn fcs_report(
     range: TextRange,
     label: &str,
     written: &[(PathBuf, String)],
-    fields: &[(FieldId, Range<usize>)],
+    fields: &[GeneratedField],
 ) -> Prediction {
     let (s, e) = (usize::from(range.start()), usize::from(range.end()));
     // FCS reports a field reached through a path at the whole path (`p.A`),
@@ -1482,12 +1498,15 @@ fn fcs_report(
         .expect("the declaring file is one of the project's");
     let field = fields
         .iter()
-        .find(|(f, r)| {
+        .find(|f| {
             // A spread declares every label it copies at its type.
-            f.file == file && r.start == decl.start && r.end == decl.end && f.label == label
+            f.id.file == file
+                && f.at.start == decl.start
+                && f.at.end == decl.end
+                && f.id.label == label
         })
         .unwrap_or_else(|| panic!("FCS named an ungenerated field at {decl:?}"));
-    Prediction::Field(field.0.clone())
+    Prediction::Field(field.id.clone())
 }
 
 #[derive(Default, Debug)]
@@ -1599,6 +1618,21 @@ fn run(seed: u64, blocks_per_file: usize) -> Tally {
             src.lines().nth(line - 1).unwrap_or_default().trim(),
             probe.label
         );
+        let check_label = |label: borzoi_sema::FieldLabel, name: &str| {
+            let field = project
+                .fields
+                .iter()
+                .find(|f| {
+                    f.id.file == probe.file
+                        && f.id.label == name
+                        && range(f.at.start, f.at.end) == label.field
+                })
+                .unwrap_or_else(|| panic!("{ctx}: no generated field for {name}: {label:?}"));
+            let owner = proj.file(probe.file).def(label.record);
+            assert_eq!(owner.range, field.owner, "{ctx}: owner of {name}");
+            assert_eq!(label.arity, field.arity, "{ctx}: arity of {name}");
+            field.id.clone()
+        };
         let fcs = fcs_report(
             &fu.uses,
             probe.range,
@@ -1662,18 +1696,9 @@ fn run(seed: u64, blocks_per_file: usize) -> Tally {
                     .file(probe.file)
                     .field_label_on_unknown_receiver(*at, env)
             {
-                let ours = project
-                    .fields
-                    .iter()
-                    .find(|(f, r)| {
-                        f.file == probe.file
-                            && r.start == usize::from(label.field.start())
-                            && r.end == usize::from(label.field.end())
-                    })
-                    .map(|(f, _)| f.clone());
                 assert_eq!(
-                    ours.map(Prediction::Field),
-                    Some(fcs2),
+                    Prediction::Field(check_label(label, second)),
+                    fcs2,
                     "{ctx}: we resolved the chain's second label `{second}` to {label:?}"
                 );
             }
@@ -1685,16 +1710,7 @@ fn run(seed: u64, blocks_per_file: usize) -> Tally {
         match ours {
             Some(label) => {
                 t.committed += 1;
-                let ours = project
-                    .fields
-                    .iter()
-                    .find(|(f, r)| {
-                        f.file == probe.file
-                            && r.start == usize::from(label.field.start())
-                            && r.end == usize::from(label.field.end())
-                    })
-                    .map(|(f, _)| f.clone())
-                    .unwrap_or_else(|| panic!("{ctx}: we named no generated field: {label:?}"));
+                let ours = check_label(label, probe.label);
                 assert_eq!(
                     fcs,
                     Prediction::Field(ours.clone()),
