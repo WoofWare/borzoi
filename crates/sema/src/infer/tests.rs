@@ -1413,28 +1413,41 @@ fn instantiation_produces_fresh_distinct_vars() {
     let mut cx = Gen::new(&facts, &tys);
     let p = |i| tys.param(i);
     let scheme = tys.fun(p(0), tys.tuple(vec![p(0), p(1)]));
-    let inst = cx.solver.instantiate(&tys, scheme);
-    // Structure preserved, no Param survives.
-    assert!(
-        !super::generalise::contains_param(&tys, inst),
-        "no Param may survive: {inst:?}"
-    );
-    let var = |t: Ty| match tys.kind(t) {
-        TyKind::Var(v) => *v,
-        other => panic!("a fresh var, got {other:?}"),
+    let seed = cx.solver.table.fresh();
+    let mut instantiate = || {
+        let inst = cx.solver.instantiate(&tys, scheme);
+        // Structure preserved, no Param survives.
+        assert!(
+            !super::generalise::contains_param(&tys, inst),
+            "no Param may survive: {inst:?}"
+        );
+        let var = |t: Ty| match tys.kind(t) {
+            TyKind::Var(v) => *v,
+            other => panic!("a fresh var, got {other:?}"),
+        };
+        let TyKind::Fun { arg, ret } = tys.kind(inst) else {
+            panic!("inst should be a function");
+        };
+        let arg_v = var(*arg);
+        let TyKind::Tuple(elems) = tys.kind(*ret) else {
+            panic!("ret should be a tuple");
+        };
+        let (e0, e1) = (var(elems[0]), var(elems[1]));
+        // Param(0) appears in arg and elem 0 → same var.
+        assert_eq!(arg_v, e0, "same Param index → same fresh var");
+        // Param(1) is distinct from Param(0).
+        assert_ne!(e0, e1, "distinct Param indices → distinct vars");
+        [e0, e1]
     };
-    let TyKind::Fun { arg, ret } = tys.kind(inst) else {
-        panic!("inst should be a function");
-    };
-    let arg_v = var(*arg);
-    let TyKind::Tuple(elems) = tys.kind(*ret) else {
-        panic!("ret should be a tuple");
-    };
-    let (e0, e1) = (var(elems[0]), var(elems[1]));
-    // Param(0) appears in arg and elem 0 → same var.
-    assert_eq!(arg_v, e0, "same Param index → same fresh var");
-    // Param(1) is distinct from Param(0).
-    assert_ne!(e0, e1, "distinct Param indices → distinct vars");
+    let first = instantiate();
+    let second = instantiate();
+    assert!(!first.contains(&seed) && !second.contains(&seed));
+    for v in first {
+        assert!(
+            !second.contains(&v),
+            "a type variable escaped its instantiation"
+        );
+    }
 }
 
 #[test]
