@@ -1159,17 +1159,58 @@ fn assembly_head(head: &str) -> Option<(&'static [&'static str], &str)> {
 }
 
 /// Assembly names and attribute messages escape each backslash and backtick.
-/// An unescaped code span cannot be part of either, even before a version.
-fn escaped_metadata(text: &str) -> bool {
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
+/// Split at the first unescaped backtick, rejecting malformed escapes.
+fn metadata_prefix(text: &str) -> Option<(&str, &str)> {
+    let mut chars = text.char_indices();
+    while let Some((i, c)) = chars.next() {
         match c {
-            '`' => return false,
-            '\\' if !matches!(chars.next(), Some('\\' | '`')) => return false,
+            '`' => return Some(text.split_at(i)),
+            '\\' if !matches!(chars.next(), Some((_, '\\' | '`'))) => return None,
             _ => {}
         }
     }
-    true
+    Some((text, ""))
+}
+
+fn escaped_metadata(text: &str) -> bool {
+    matches!(metadata_prefix(text), Some((_, "")))
+}
+
+/// Warning messages can contain blank lines and end in newlines. The only
+/// unescaped code span allowed here is the filename in a final PDB location.
+fn assembly_annotations(text: &str) -> bool {
+    let Some((prose, span)) = metadata_prefix(text) else {
+        return false;
+    };
+    let warnings = if span.is_empty() {
+        prose
+    } else {
+        let Some((_, rest)) = code_span(span) else {
+            return false;
+        };
+        if !rest
+            .strip_prefix(", line ")
+            .is_some_and(|line| !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return false;
+        }
+        if prose == "Defined in " {
+            return true;
+        }
+        let Some(warnings) = prose.strip_suffix("\n\nDefined in ") else {
+            return false;
+        };
+        warnings
+    };
+    warnings.is_empty()
+        || ["⚠ Obsolete", "⚠ Experimental"].iter().any(|marker| {
+            warnings.strip_prefix(marker).is_some_and(|rest| {
+                rest.is_empty()
+                    || rest.starts_with(": ")
+                    || rest.starts_with(" (")
+                    || rest.starts_with("\n\n")
+            })
+        })
 }
 
 /// Read the version from the right since the assembly name itself can
@@ -1205,28 +1246,27 @@ fn assembly_provenance(paragraph: &str) -> bool {
 /// mandatory provenance. After it only warnings and a PDB location can
 /// appear in the signature. Documentation is outside the signature.
 fn assembly_parent(signature: &str) -> Result<Option<&str>, String> {
-    let mut paragraphs = signature.split("\n\n").skip(1).peekable();
-    let context = paragraphs.next_if(|p| !p.starts_with("from "));
-    paragraphs.next_if(|p| {
-        p.starts_with(borzoi::handlers::hover::TYPES_WITHHELD_MARKER) && escaped_metadata(p)
-    });
-    let provenance = paragraphs.next().unwrap_or_default();
+    fn paragraph(text: &str) -> (&str, &str) {
+        text.split_once("\n\n").unwrap_or((text, ""))
+    }
+    let (_, tail) = paragraph(signature);
+    let (context, tail) = if tail.starts_with("from ") {
+        (None, tail)
+    } else {
+        let (context, rest) = paragraph(tail);
+        (Some(context), rest)
+    };
+    let (mut provenance, mut annotations) = paragraph(tail);
+    if provenance.starts_with(borzoi::handlers::hover::TYPES_WITHHELD_MARKER)
+        && escaped_metadata(provenance)
+    {
+        (provenance, annotations) = paragraph(annotations);
+    }
     if !assembly_provenance(provenance) {
         return Err(format!("invalid assembly provenance {provenance:?}"));
     }
-    // Only check the boundary. Warning text is free-form metadata, including
-    // paragraph breaks and trailing newlines before an optional PDB location.
-    if let Some(paragraph) = paragraphs.next()
-        && !paragraph.starts_with("Defined in `")
-        && !["⚠ Obsolete", "⚠ Experimental"].iter().any(|marker| {
-            paragraph.strip_prefix(marker).is_some_and(|rest| {
-                rest.is_empty() || rest.starts_with(": ") || rest.starts_with(" (")
-            })
-        })
-    {
-        return Err(format!(
-            "unexpected paragraph after assembly provenance {paragraph:?}"
-        ));
+    if !assembly_annotations(annotations) {
+        return Err(format!("invalid assembly annotations {annotations:?}"));
     }
     let Some(paragraph) = context else {
         return Ok(None);
@@ -2402,6 +2442,32 @@ mod tests {
     }
 
     #[test]
+    fn only_a_terminal_pdb_location_can_hold_a_code_span_after_provenance() {
+        for annotations in [
+            "⚠ Obsolete",
+            "⚠ Experimental (FS0057): use \\`X\\` in A\\\\B\n\nmore text\r\n",
+            "Defined in `T.fs`, line 42",
+            "⚠ Obsolete\n\n⚠ Experimental\n\nDefined in ``T`1.fs``, line 1",
+        ] {
+            for context in ["", "class, in `N`\n\n"] {
+                let grade = |suffix: &str| {
+                    try_assembly_hover(
+                        "T",
+                        "T",
+                        "type",
+                        "N.T",
+                        &format!("`type T`\n\n{context}from M v1.0.0.0\n\n{annotations}{suffix}"),
+                    )
+                };
+                assert!(grade("").is_ok(), "{annotations:?}");
+                assert!(grade("\n\n---\n\nin `Wrong`").is_ok(), "{annotations:?}");
+                assert!(grade("\n\nin `Wrong`").is_err(), "{annotations:?}");
+                assert!(grade(", in `Wrong`").is_err(), "{annotations:?}");
+            }
+        }
+    }
+
+    #[test]
     fn only_assembly_provenance_can_take_the_place_of_context() {
         let grade = |name: &str, paragraphs: &str| {
             try_assembly_hover("T", "T", "type", name, &format!("`type T`\n\n{paragraphs}"))
@@ -2412,6 +2478,9 @@ mod tests {
             "from M v1.0.0.0, PublicKeyToken=0123456789abcdef, in `Wrong`",
             "from M v1.0.0.0\n\nin `Wrong`",
             "from M v1.0.0.0\n\n⚠ ObsoleteExtra, in `Wrong`",
+            "from M v1.0.0.0\n\n⚠ Obsolete: Defined in `Wrong`, line 1",
+            "from M v1.0.0.0\n\nDefined in `T.fs`, line ",
+            "from M v1.0.0.0\n\nDefined in `T.fs`, line 1\n\nDefined in `U.fs`, line 2",
             "class\n\nfrom M v1.0.0.0, in `Wrong`",
             "in `N`\n\nin `Wrong`\n\nfrom M v1.0.0.0",
             "from M v1.0.0",
