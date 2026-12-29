@@ -228,6 +228,20 @@ pub fn unknown_modreq_on_members_refuses(bytes: &[u8]) -> Result<ProbeOutcome, I
     probe(bytes, true, HostileShape::None, Scope::Members)
 }
 
+/// Apply the constraint-only probe's decoration so a fixture can check
+/// the surviving declarations and the recorded drops individually.
+pub fn decorate_constraints(assembly: &mut Ecma335Assembly) {
+    decorate(assembly, true, Scope::Constraints);
+}
+
+fn decorate(assembly: &mut Ecma335Assembly, required: bool, scope: Scope) {
+    let modifier = CustomMod {
+        required,
+        modifier: unrecognised_modifier(assembly),
+    };
+    decorate_image(assembly.image_mut(), modifier, scope);
+}
+
 fn probe(
     bytes: &[u8],
     required: bool,
@@ -241,12 +255,8 @@ fn probe(
     let baseline_members = count_members(&baseline);
     let baseline_refusals = baseline_skips.dropped_types.len() + count_member_skips(&baseline);
 
-    let modifier = CustomMod {
-        required,
-        modifier: unrecognised_modifier(&baseline_asm),
-    };
     let mut decorated_asm = baseline_asm.clone();
-    decorate_image(decorated_asm.image_mut(), modifier, scope);
+    decorate(&mut decorated_asm, required, scope);
 
     let mut findings = Vec::new();
     let mut refused_wholesale = false;

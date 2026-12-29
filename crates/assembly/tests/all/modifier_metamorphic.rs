@@ -15,15 +15,23 @@
 //! search a reviewer would otherwise have to do by hand, one guard at a time.
 
 use borzoi_assembly::modifier_metamorphic::{
-    HostileShape, ProbeOutcome, modopt_saturation_is_inert, modopt_saturation_is_inert_on,
-    unknown_modreq_on_constraints_refuses, unknown_modreq_on_members_refuses,
-    unknown_modreq_saturation_refuses,
+    HostileShape, ProbeOutcome, decorate_constraints, modopt_saturation_is_inert,
+    modopt_saturation_is_inert_on, unknown_modreq_on_constraints_refuses,
+    unknown_modreq_on_members_refuses, unknown_modreq_saturation_refuses,
 };
 
 use crate::common::{ensure_minilib_built, ensure_minilib_fs_built, ensure_sdk_fsharp_core};
 
 /// Panic with the findings, if any. `label` names the assembly.
 fn expect_clean(label: &str, outcome: ProbeOutcome) {
+    assert!(
+        !outcome.refused_wholesale,
+        "{label}: unexpected wholesale refusal"
+    );
+    expect_no_findings(label, outcome);
+}
+
+fn expect_no_findings(label: &str, outcome: ProbeOutcome) {
     assert!(
         outcome.baseline_members > 0,
         "{label}: probe is vacuous — the baseline projection kept no members"
@@ -71,7 +79,7 @@ fn expect_wholesale_refusal(label: &str, path: &std::path::Path) {
         "{label}: expected the forged `modreq` on the F#-ness marker to refuse \
          the assembly outright"
     );
-    expect_clean(&format!("{label} (P2: unknown modreq refused)"), outcome);
+    expect_no_findings(&format!("{label} (P2: unknown modreq refused)"), outcome);
 }
 
 #[test]
@@ -110,21 +118,21 @@ fn fsharp_core_obeys_the_modifier_rule() {
 #[test]
 fn an_unknown_modreq_on_a_member_refuses_that_member() {
     let fsharp_core = ensure_sdk_fsharp_core().0;
-    let corpus: [(&str, &std::path::Path); 3] = [
-        ("MiniLib (C#)", ensure_minilib_built()),
-        ("MiniLib (F#)", ensure_minilib_fs_built()),
-        ("FSharp.Core", &fsharp_core),
-    ];
-    for (label, path) in corpus {
+    for (label, path, fsharp) in [
+        ("MiniLib (C#)", ensure_minilib_built(), false),
+        ("MiniLib (F#)", ensure_minilib_fs_built(), true),
+        ("FSharp.Core", fsharp_core.as_path(), true),
+    ] {
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("read {path:?}: {e}"));
         let outcome = unknown_modreq_on_members_refuses(&bytes)
             .unwrap_or_else(|e| panic!("{label}: probe: {e}"));
         // An F#-kinded image still refuses wholesale here: its F#-ness marker's
         // constructor is a *method*, so decorating member signatures reaches it.
-        if outcome.refused_wholesale {
-            continue;
+        if fsharp && outcome.refused_wholesale {
+            expect_no_findings(label, outcome);
+        } else {
+            expect_clean(&format!("{label} (P2: modreq on a member)"), outcome);
         }
-        expect_clean(&format!("{label} (P2: modreq on a member)"), outcome);
     }
 }
 
@@ -289,6 +297,11 @@ fn ref_pack_obeys_the_modifier_rule() {
                 "{name} [P2] refused the whole assembly; expected per-member drops"
             ));
         }
+        if p2c.refused_wholesale {
+            findings.push(format!(
+                "{name} [P2-constraints] refused the whole assembly"
+            ));
+        }
         findings.extend(p1.findings.iter().map(|f| format!("{name} [P1] {f}")));
         findings.extend(p2.findings.iter().map(|f| format!("{name} [P2] {f}")));
         findings.extend(
@@ -322,5 +335,38 @@ fn ref_pack_obeys_the_modifier_rule() {
             .map(|f| format!("  - {f}"))
             .collect::<Vec<_>>()
             .join("\n")
+    );
+}
+
+/// The constraint probe must actually lose both unmanaged declarations
+/// while preserving the unrelated counter.
+#[test]
+fn constraint_decoration_localizes_the_refusal_in_minilib() {
+    use borzoi_assembly::{Ecma335Assembly, EcmaView, Member};
+    let bytes = std::fs::read(ensure_minilib_built()).unwrap();
+    let mut assembly = Ecma335Assembly::parse(&bytes).unwrap();
+    let (baseline, _) = assembly.enumerate_type_defs_with_skips().unwrap();
+    let find = |name: &str| baseline.iter().find(|e| e.name == name).unwrap();
+    assert!(find("Blittable").generic_parameters[0].is_unmanaged);
+    assert!(find("BlittableHost").members.iter().any(|m|
+        matches!(m, Member::Method(method) if method.name == "MakeDefault" && method.generic_parameters[0].is_unmanaged)
+    ));
+    decorate_constraints(&mut assembly);
+    let (decorated, skips) = assembly.enumerate_type_defs_with_skips().unwrap();
+    assert!(
+        skips
+            .dropped_types
+            .iter()
+            .any(|d| d.name == "MiniLib.Blittable`1"),
+        "{skips:?}"
+    );
+    let host = decorated
+        .iter()
+        .find(|e| e.name == "BlittableHost")
+        .unwrap();
+    assert!(host.skipped_members.iter().any(|m| m.name == "MakeDefault"));
+    assert_eq!(
+        decorated.iter().find(|e| e.name == "Counter"),
+        Some(find("Counter"))
     );
 }
