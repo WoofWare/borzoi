@@ -2,7 +2,8 @@
 //! `SettingsUtility.GetGlobalPackagesFolder(Settings.LoadDefaultSettings(…))`,
 //! over generated config hierarchies, held to *certain-implies-exact*: where
 //! the model commits, NuGet loads the same config files, in the same order,
-//! and names the same folder; where NuGet throws, the model declined.
+//! and names the same folder. A throw while loading an unread section
+//! requires agreement after removing just the offending item.
 //!
 //! The generator varies what the model's domain is stated over, layer by
 //! layer: which folders of the walk hold a config file and under which
@@ -306,10 +307,7 @@ fn model_within_deadline(
     }
 }
 
-/// Write `case` into a clean tree, ask both sides, and assert the contract.
-/// Returns the verdict, and whether the case has a user config: a regular
-/// file where NuGet opens one, before NuGet was asked.
-fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
+fn lay_out(harness: &mut Harness, case: &Case) -> Result<(), Unmakeable> {
     for folder in ["tree", "home", "cli-home", "common"] {
         let path = harness.base.join(folder);
         if path.exists() {
@@ -317,14 +315,12 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
         }
     }
     for placement in &case.placements {
-        if let Err(refusal) = harness.hostile.place(
+        harness.hostile.place(
             &placement.dir,
             &placement.name,
             placement.state,
             &placement.content,
-        ) {
-            return (Verdict::Unmade(refusal), false);
-        }
+        )?;
     }
     std::fs::create_dir_all(harness.base.join(&case.root)).expect("create the root");
     for folder in &case.folders {
@@ -335,6 +331,62 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
         std::fs::create_dir_all(path.parent().expect("a file has a folder")).expect("mkdir");
         std::fs::write(&path, bytes).expect("write a config file");
     }
+    Ok(())
+}
+
+/// Each candidate removes one malformed add from an unread config
+/// section. Replaying the same paths and environment tests whether that
+/// item actually reached the settings loader.
+fn unread_repairs(case: &Case) -> Vec<Case> {
+    let mut repairs = Vec::new();
+    let files = case
+        .files
+        .iter()
+        .map(|(_, b)| b)
+        .chain(case.placements.iter().map(|p| &p.content));
+    for (i, bytes) in files.enumerate() {
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            continue;
+        };
+        let Ok(doc) = roxmltree::Document::parse(text) else {
+            continue;
+        };
+        let mut first = true;
+        for section in doc
+            .root_element()
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name().eq_ignore_ascii_case("config"))
+        {
+            let read = first && section.has_tag_name("config");
+            first = false;
+            if read {
+                continue;
+            }
+            for item in section.children().filter(|n| {
+                n.has_tag_name("add")
+                    && (n.attribute("key").is_none() || n.attribute("value").is_none())
+            }) {
+                let mut repaired = case.clone();
+                let bytes = if i < repaired.files.len() {
+                    &mut repaired.files[i].1
+                } else {
+                    &mut repaired.placements[i - repaired.files.len()].content
+                };
+                bytes.drain(item.range());
+                repairs.push(repaired);
+            }
+        }
+    }
+    repairs
+}
+
+/// Write `case` into a clean tree, ask both sides, and assert the contract.
+/// Returns the verdict, and whether the case has a user config: a regular
+/// file where NuGet opens one, before NuGet was asked.
+fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
+    if let Err(refusal) = lay_out(harness, case) {
+        return (Verdict::Unmade(refusal), false);
+    }
     let root = harness.base.join(&case.root);
     let mut environment = harness.environment.clone();
     for (name, value) in &case.variables {
@@ -344,7 +396,7 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
         };
     }
     // The model first: NuGet writes a default user config where there is none.
-    let ours = model_within_deadline(root.clone(), environment);
+    let ours = model_within_deadline(root.clone(), environment.clone());
     // NuGet writes a user config where there is none, and answers. The model
     // does not know that NuGet can write one, so no agreement with NuGet's
     // answer makes a commit there sound. Asked of the tree as it is laid
@@ -375,17 +427,35 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
     let answered = theirs["ok"].as_bool().expect("ok is a bool");
     let verdict = match ours {
         Ok(committed) => {
-            if !answered {
+            let replay;
+            let theirs = if answered {
+                &theirs
+            } else {
                 assert!(
-                    case.unread_fault,
+                    case.unread_fault && theirs["stage"] == "settings",
                     "the model committed to {committed:?} where NuGet threw\n{}",
                     describe()
                 );
-                return (
-                    Verdict::CommittedWhereNuGetThrewOnAnUnreadSection,
-                    user_config,
+                replay = unread_repairs(case)
+                    .into_iter()
+                    .find_map(|repair| {
+                        lay_out(harness, &repair).expect("recreate settings for replay");
+                        let answer = harness.oracle.request(&request);
+                        (answer["ok"] == true).then_some(answer)
+                    })
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "no single unread fault explains the settings failure\n{}",
+                            describe()
+                        )
+                    });
+                assert_eq!(
+                    model_within_deadline(root, environment).as_ref(),
+                    Ok(&committed),
+                    "the repair changed the model's result"
                 );
-            }
+                &replay
+            };
             let folder = normalise(theirs["folder"].as_str().expect("folder"));
             assert_eq!(
                 committed.folder,
@@ -405,7 +475,11 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
                 "the model loads other config files\n{}",
                 describe()
             );
-            Verdict::Committed(committed)
+            if answered {
+                Verdict::Committed(committed)
+            } else {
+                Verdict::CommittedWhereNuGetThrewOnAnUnreadSection
+            }
         }
         Err(decline) => Verdict::Declined {
             decline,
@@ -1297,4 +1371,38 @@ fn deep_global_packages_folder_matches_nuget() {
         (2, cases(3000), true),
         (3, cases(3000), false),
     ]);
+}
+
+#[test]
+fn an_unopened_config_cannot_excuse_a_relative_packages_folder() {
+    let mut harness = Harness::spawn(false);
+    let mut case = Case::empty();
+    case.set_variable("NUGET_PACKAGES", Some("relative".to_owned()));
+    case.files.push((
+        "tree/l0/ignored.xml".to_owned(),
+        b"<configuration><Config><add key='bad'/></Config></configuration>".to_vec(),
+    ));
+    case.unread_fault = true;
+    assert!(matches!(
+        grade(&mut harness, &case).0,
+        Verdict::Declined { .. }
+    ));
+    let answer = harness.oracle.request(&json!({
+        "op": "globalPackagesFolder",
+        "root": harness.base.join(&case.root),
+        "environment": case.variables,
+    }));
+    assert_eq!(answer["stage"], "folder", "{answer}");
+}
+
+#[test]
+fn a_malformed_unread_section_needs_a_successful_replay() {
+    let mut harness = Harness::spawn(false);
+    let mut case = Case::empty();
+    case.files[0].1 = b"<configuration><Config><add key='bad'/></Config></configuration>".to_vec();
+    case.unread_fault = true;
+    assert!(matches!(
+        grade(&mut harness, &case).0,
+        Verdict::CommittedWhereNuGetThrewOnAnUnreadSection
+    ));
 }

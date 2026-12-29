@@ -1280,21 +1280,28 @@ let private respondGlobalPackagesFolder (root: JsonElement) : string =
         for (name, value) in changes do
             Environment.SetEnvironmentVariable(name, value)
 
+        let failure stage (error: exn) =
+            JsonSerializer.Serialize
+                {| ok = false
+                   stage = stage
+                   exceptionType = error.GetType().FullName
+                   message = error.Message |}
+
         try
             let settings =
                 Settings.LoadDefaultSettings(directory, null, XPlatMachineWideSetting())
 
-            let folder = SettingsUtility.GetGlobalPackagesFolder settings
+            try
+                let folder = SettingsUtility.GetGlobalPackagesFolder settings
 
-            JsonSerializer.Serialize
-                {| ok = true
-                   folder = folder
-                   configFilePaths = Array.ofSeq (settings.GetConfigFilePaths()) |}
+                JsonSerializer.Serialize
+                    {| ok = true
+                       folder = folder
+                       configFilePaths = Array.ofSeq (settings.GetConfigFilePaths()) |}
+            with error ->
+                failure "folder" error
         with error ->
-            JsonSerializer.Serialize
-                {| ok = false
-                   exceptionType = error.GetType().FullName
-                   message = error.Message |}
+            failure "settings" error
     finally
         for (name, value) in previous do
             Environment.SetEnvironmentVariable(name, value)
