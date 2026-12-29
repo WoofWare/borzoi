@@ -39,7 +39,7 @@ mod tests {
     /// nothing of ours, and silently hashes with SipHash; so every source file
     /// is scanned for the std spelling.
     #[test]
-    fn sema_hashes_only_through_the_aliases() {
+    fn sema_source_avoids_std_hash_collection_spellings_and_namespace_imports() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut offenders = Vec::new();
         for path in rust_files(&src) {
@@ -54,6 +54,8 @@ mod tests {
                 let namespace = match namespace {
                     Namespace::Std => "std",
                     Namespace::Collections => "std::collections",
+                    Namespace::HashMapModule => "std::collections::hash_map",
+                    Namespace::HashSetModule => "std::collections::hash_set",
                 };
                 offenders.push(format!(
                     "{rel}: unsupported namespace import {namespace}, import individual items"
@@ -98,8 +100,17 @@ mod tests {
     }
 
     #[test]
-    fn the_scan_sees_each_spelling() {
-        for leaf in ["HashMap", "HashSet", "r#HashMap", "r#HashSet"] {
+    fn lexical_scan_sees_direct_and_module_qualified_collection_spellings() {
+        for (leaf, expected) in [
+            ("HashMap", "HashMap"),
+            ("HashSet", "HashSet"),
+            ("r#HashMap", "HashMap"),
+            ("r#HashSet", "HashSet"),
+            ("hash_map::HashMap", "HashMap"),
+            ("hash_set::HashSet", "HashSet"),
+            ("r#hash_map::r#HashMap", "HashMap"),
+            ("r#hash_set::r#HashSet", "HashSet"),
+        ] {
             for root in [
                 "std",
                 "::r#std",
@@ -120,7 +131,7 @@ mod tests {
                         format!("foo!([bar!({path})]);"),
                     ] {
                         let sites = scan(&text);
-                        assert_eq!(sites.collections.len(), 1, "{text}");
+                        assert_eq!(sites.collections, [expected], "{text}");
                         assert!(sites.unsupported.is_empty(), "{text}");
                     }
                 }
@@ -163,6 +174,27 @@ mod tests {
     }
 
     #[test]
+    fn module_imports_are_unsupported_but_collection_leaves_count() {
+        for (module, leaf) in [("hash_map", "HashMap"), ("hash_set", "HashSet")] {
+            for text in [
+                format!("use std::collections::{module};"),
+                format!("use std::collections::{module} as maps; foo!(maps::{leaf});"),
+                format!("use std::collections::{module}::{{self}};"),
+                format!("pub use ::std::{{collections::{{r#{module}::{{self as maps, Iter}}}}}};"),
+                format!("use std::collections::{module}::*;"),
+            ] {
+                let sites = scan(&text);
+                assert_eq!(sites.unsupported.len(), 1, "{text}");
+                assert!(sites.collections.is_empty(), "{text}");
+            }
+            let text = format!("use std::collections::{module}::{{Iter, {leaf} as Local}};");
+            let sites = scan(&text);
+            assert_eq!(sites.collections, [leaf], "{text}");
+            assert!(sites.unsupported.is_empty(), "{text}");
+        }
+    }
+
+    #[test]
     fn neighbors_literals_and_comments_are_clear() {
         for text in [
             "use {::std::collections::{hash_map::Entry, BTreeMap}, crate::hash::HashSet};",
@@ -171,6 +203,8 @@ mod tests {
             "use crate::hash as std;",
             "use other::collections::HashSet;",
             "use std::collections::HashMapEntry;",
+            "use std::collections::{hash_map::Entry, hash_set::Iter};",
+            "foo!(std::collections::hash_set::HashMap, std::collections::hash_map::HashSet);",
             "foo!({ use crate::hash as maps; maps::HashSet::default() });",
             r#"foo!(["std::collections::HashSet", b"std::collections::HashMap"]);"#,
             "// use std::{collections::HashMap};",
@@ -190,6 +224,8 @@ mod tests {
     enum Namespace {
         Std,
         Collections,
+        HashMapModule,
+        HashSetModule,
     }
 
     #[derive(Default)]
@@ -198,10 +234,11 @@ mod tests {
         unsupported: Vec<Namespace>,
     }
 
-    /// Lexical policy. Every literal std::collections::HashMap or HashSet
-    /// spelling counts, even with a prefix like common:: or inside a macro.
-    /// We neither expand macros nor resolve names. Importing a namespace
-    /// could hide either spelling behind an alias, so require leaf imports.
+    /// Count literal paths to HashMap and HashSet under std::collections,
+    /// directly or through hash_map and hash_set respectively. Prefixes
+    /// like common:: and surrounding macro tokens do not affect the match.
+    /// This lexical check neither expands macros nor resolves names. Require
+    /// leaf imports so a namespace alias cannot hide a collection spelling.
     fn scan(text: &str) -> Sites {
         use proc_macro2::{Delimiter, TokenStream, TokenTree};
         use syn::ext::IdentExt;
@@ -210,7 +247,7 @@ mod tests {
             matches!(token, TokenTree::Punct(p) if p.as_char() == ch)
         }
 
-        /// Follow only the two relevant prefixes. A brace branches the
+        /// Follow the public collection paths. A brace branches the
         /// prefix across its comma-separated members, including nested groups.
         fn branch(tokens: &[TokenTree], prefix: Namespace, importing: bool, sites: &mut Sites) {
             match tokens {
@@ -221,15 +258,16 @@ mod tests {
                     }
                 }
                 [TokenTree::Ident(id), rest @ ..] => {
-                    let id = id.unraw();
-                    if prefix == Namespace::Std && id == "collections" {
-                        suffix(rest, Namespace::Collections, importing, sites);
-                    } else if prefix == Namespace::Collections
-                        && (id == "HashMap" || id == "HashSet")
-                    {
-                        sites.collections.push(id.to_string());
-                    } else if importing && id == "self" {
-                        sites.unsupported.push(prefix);
+                    use Namespace::{Collections, HashMapModule, HashSetModule, Std};
+                    let name = id.unraw().to_string();
+                    match (prefix, name.as_str()) {
+                        (Std, "collections") => suffix(rest, Collections, importing, sites),
+                        (Collections, "hash_map") => suffix(rest, HashMapModule, importing, sites),
+                        (Collections, "hash_set") => suffix(rest, HashSetModule, importing, sites),
+                        (Collections | HashMapModule, "HashMap")
+                        | (Collections | HashSetModule, "HashSet") => sites.collections.push(name),
+                        (_, "self") if importing => sites.unsupported.push(prefix),
+                        _ => {}
                     }
                 }
                 [star, ..] if punct(star, '*') => sites.unsupported.push(prefix),
