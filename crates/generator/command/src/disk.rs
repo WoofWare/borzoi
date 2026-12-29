@@ -52,8 +52,8 @@ impl<'a> Disk<'a> {
         }
     }
 
-    /// Lists the entries in `path` in sorted order. We preserve the spelling on
-    /// disk so we can detect case mismatches even on a case-insensitive filesystem.
+    /// Returns a sorted list of names in the directory at `path`. Each name
+    /// has its original spelling, even on a case-insensitive filesystem.
     pub fn names(&self, path: &Path) -> io::Result<Vec<OsString>> {
         (self.before_each)();
         let names = fs::read_dir(path)?.map(|entry| Ok(entry?.file_name()));
@@ -62,11 +62,11 @@ impl<'a> Disk<'a> {
         Ok(names)
     }
 
-    /// Reads a regular file, following symlinks.
-    ///
-    /// We check the file type first because opening a named pipe for reading
-    /// can block indefinitely.
+    /// Follows symlinks and reads the file. Returns an error if `path` resolves
+    /// to anything other than a regular file.
     pub fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        // Check the file type before opening it. Opening a named pipe for
+        // reading can block indefinitely.
         (self.before_each)();
         if !fs::metadata(path)?.is_file() {
             return Err(io::Error::other("expected a regular file"));
@@ -75,21 +75,22 @@ impl<'a> Disk<'a> {
         fs::read(path)
     }
 
-    /// Resolves `path`, following symlinks. If resolution fails, we return the error.
+    /// If `path` resolves to an entry inside `directory`, returns the entry's
+    /// canonical path. The check follows symlinks in both paths and works even
+    /// when the two paths use different names for the same directory.
     ///
-    /// If the resolved path is strictly below `directory`, we return its
-    /// canonical path. Otherwise we return `None`, including when `directory`
-    /// doesn't exist.
-    ///
-    /// Doggerel rejects inputs inside the output directory. We compare each
-    /// ancestor's device and inode with those of the output directory so the
-    /// check also works when two paths name the same directory.
+    /// If `path` doesn't exist, we return an error. If `path` exists but
+    /// `directory` is missing, we return `None`. We also return `None` for
+    /// `directory` itself and for anything outside it.
     pub fn inside(&self, path: &Path, directory: &Path) -> io::Result<Option<PathBuf>> {
         (self.before_each)();
         let canonical_path = fs::canonicalize(path)?;
         let Some(directory_id) = self.device_and_inode(directory)? else {
             return Ok(None);
         };
+        // On a case-insensitive filesystem, Gen and gen can name the same
+        // output directory. Compare each ancestor's device and inode numbers
+        // with those of the output directory so we recognise either spelling.
         for ancestor in canonical_path.ancestors().skip(1) {
             if self.device_and_inode(ancestor)? == Some(directory_id) {
                 return Ok(Some(canonical_path));
@@ -111,11 +112,12 @@ impl<'a> Disk<'a> {
 
     /// Creates the output directory with read, write and search permissions for its owner.
     ///
-    /// Another run may have created the directory since we checked. We accept
-    /// `AlreadyExists` without rechecking the entry or changing its permissions.
+    /// Treats `AlreadyExists` as success without checking the existing entry's
+    /// type or changing its permissions.
     pub fn make_directory(&self, path: &Path) -> io::Result<()> {
         (self.before_each)();
         match fs::create_dir(path) {
+            // Another run may have created the directory since we checked.
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
             Err(error) => Err(error),
             Ok(()) => self.ensure_owner_permissions(path, 0o700),
@@ -123,13 +125,12 @@ impl<'a> Disk<'a> {
     }
 
     /// Adds any missing owner permissions in `mode` and preserves the other bits.
-    ///
-    /// A restrictive `umask` can prevent `doggerel --check` from reading the
-    /// files we just generated. We only change permissions when necessary
-    /// because some filesystems don't support `chmod`.
     fn ensure_owner_permissions(&self, path: &Path, mode: u32) -> io::Result<()> {
+        // A restrictive umask can prevent doggerel --check from reading the
+        // files we just generated.
         (self.before_each)();
         let mut permissions = fs::symlink_metadata(path)?.permissions();
+        // Avoid unnecessary chmod calls. Some filesystems don't support them.
         if permissions.mode() & mode == mode {
             return Ok(());
         }
@@ -137,17 +138,18 @@ impl<'a> Disk<'a> {
         fs::set_permissions(path, permissions)
     }
 
-    /// Writes `text` to a temporary file in the output directory, then atomically
-    /// renames it to `name`. Readers never see a partial file at `name`, even
-    /// when two runs update the same output.
+    /// Writes `text` to `directory/name` atomically. Readers never see a partial
+    /// file at that path, even when two runs update the same output.
     ///
-    /// We skip the cost of `fsync` because Doggerel can regenerate any outputs
-    /// lost in a power failure.
+    /// A power failure can still undo a successful write.
     pub fn replace(&self, directory: &Path, name: &str, text: &str) -> io::Result<()> {
+        // Create the temporary file in the destination directory so we can
+        // rename it atomically once the write succeeds.
         let (mut file, temp_path) = self.create_temp_file(directory)?;
         (self.before_each)();
         let written = file.write_all(text.as_bytes()).and_then(|()| {
             self.ensure_owner_permissions(&temp_path, 0o600)?;
+            // We skip the cost of fsync because Doggerel can regenerate lost outputs.
             (self.before_each)();
             fs::rename(&temp_path, directory.join(name))
         });
@@ -158,12 +160,13 @@ impl<'a> Disk<'a> {
         written
     }
 
-    /// Creates a temporary file in `directory`. The leading dot keeps other
-    /// Doggerel runs from reporting the file as an unexpected output.
+    /// Creates a temporary file in `directory` and returns the open file and its path.
     fn create_temp_file(&self, directory: &Path) -> io::Result<(File, PathBuf)> {
         let mut n = 0;
         loop {
             (self.before_each)();
+            // Other Doggerel runs ignore names starting with a dot when
+            // checking for unexpected outputs.
             let path = directory.join(format!(".doggerel-{}-{n}", std::process::id()));
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(file) => return Ok((file, path)),
