@@ -44,13 +44,51 @@ job_of() {
 # telling those apart is parsing shell. `stray_mentions` refuses every other
 # use of the script, so a step run any other way fails rather than counts.
 ci_steps() {
+  awk -v guard="        if: steps.gate.outputs.run == 'true'" '
+    function finish(  i, n, words) {
+      if (command == "") return
+      if (guard_count != 1 || bad) { print "unexpected guard on", job; command = ""; return }
+      n = split(command, words, " ")
+      for (i = 4; i <= n; i++) print job, words[i]
+      command = ""
+    }
+    /^  [A-Za-z0-9_-]+:$/ { finish(); job = $1; sub(/:$/, "", job) }
+    /^    (if|continue-on-error):/ && job ~ /^test-(cst|print|msbuild|nuget|sema-sweeps|lsp-sweeps)$/ { print "guarded job", job }
+    /^      - / { finish(); guard_count = 0; bad = 0 }
+    $0 == guard { guard_count++; next }
+    /^      (  |- )(if|continue-on-error|shell):/ { bad = 1 }
+    /^        run: bash tools\/ci\/corpus-sweeps\.sh( [a-z0-9-]+)+$/ { command = $0 }
+    END { finish() }
+  '
+}
+
+# The change detector has its own path fixtures in detect-changes.test.sh.
+# Check which of its outputs each sweep job actually tests. Accept only
+# the standard disjunction of positive equality checks.
+gate_filters() {
   awk '
     /^  [A-Za-z0-9_-]+:$/ { job = $1; sub(/:$/, "", job) }
-    /^ +run: bash tools\/ci\/corpus-sweeps\.sh( [a-z0-9-]+)+$/ {
-      n = split($0, words, " ")
-      for (i = 4; i <= n; i++) print job, words[i]
+    /^      - / { gate = 0; guarded = 0 }
+    /^      (  |- )(if|continue-on-error):/ { guarded = 1 }
+    /^        id: gate$/ && job ~ /^test-(cst|print|msbuild|nuget|sema-sweeps|lsp-sweeps)$/ {
+      if (guarded) print "guarded filter", job
+      gate = 1; filters = ""; next
     }
-  ' "$ci"
+    !gate || /^ *#/ || /^ *$/ || /^        run: [|]$/ { next }
+    {
+      sub(/^ +/, "")
+      if ($0 ~ /^echo "[^"$`]*"$/) next
+      if ($0 == "echo \"run=true\" >> \"$GITHUB_OUTPUT\"") { filters = filters " yes"; next }
+      if ($0 == "else") { filters = filters " else"; next }
+      if ($0 == "echo \"run=false\" >> \"$GITHUB_OUTPUT\"") { filters = filters " no"; next }
+      if ($0 == "fi") { print job filters; next }
+      if (filters == "" && !sub(/^if \[\[ /, "")) print "unexpected gate start", $0
+      if (!sub(/^"[$][{][{] needs[.]changes[.]outputs[.]/, "")) print "unexpected gate input", $0
+      if (sub(/ [}][}]" == "true" \]\]; then$/, "")) filters = filters " " $0 " then"
+      else if (sub(/ [}][}]" == "true" [|][|] \\$/, "")) filters = filters " " $0
+      else print "unexpected gate comparison", $0
+    }
+  '
 }
 
 # `ci.yml`'s lines outside YAML comments, numbered.
@@ -71,7 +109,26 @@ expected="${expected%$'\n'}"
 # another crate's change filter), or never, is drift between the local list
 # and the gate.
 assert_eq "ci.yml runs every step once, from its crate's job, in list order" \
-  "$expected" "$(ci_steps)"
+  "$expected" "$(ci_steps < "$ci")"
+
+assert_eq "each job selects its change filters" \
+  'test-cst cst fcs workspace then yes else no
+test-print cst fcs workspace then yes else no
+test-msbuild msbuild fcs workspace then yes else no
+test-nuget nuget workspace then yes else no
+test-sema-sweeps sema cst assembly fcs workspace then yes else no
+test-lsp-sweeps cst msbuild assembly lsp sema fcs sidecar workspace then yes else no' \
+  "$(gate_filters < "$ci")"
+
+assert_eq "a disabled sweep is rejected even with its condition after run" \
+  'unexpected guard on test-cst' \
+  "$(ci_steps <<'YAML'
+  test-cst:
+      - name: Recovery
+        run: bash tools/ci/corpus-sweeps.sh recovery
+        if: false
+YAML
+)"
 
 assert_eq "ci.yml uses corpus-sweeps.sh only as a whole one-line run" "" \
   "$(stray_mentions)"

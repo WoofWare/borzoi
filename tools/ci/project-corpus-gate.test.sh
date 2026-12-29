@@ -29,31 +29,58 @@ assert_eq() { # name expected actual
 
 # --- the job's steps are the script's steps ---------------------------------
 
-# Every `run:` of CI's `corpus-diff` job, one per line: the inline command, or
-# for a `run: |` block its first line.
+# Compare the complete run bodies. Only the disk setup may be a block,
+# and only the timing report has a condition.
 corpus_diff_job_runs() {
   awk '
     /^  corpus-diff:$/ { on = 1; next }
     on && /^  [A-Za-z0-9_-]+:$/ { exit }
-    !on { next }
-    block { sub(/^ +/, ""); print; block = 0; next }
-    /^ +run: \|$/ { block = 1; next }
-    /^ +run: / { sub(/^ +run: /, ""); print }
-  ' "$repo/.github/workflows/ci.yml"
+    !on || /^ *#/ || /^ *$/ { next }
+    block && /^          / { sub(/^          /, ""); print; next }
+    { block = 0 }
+    /^    (if|continue-on-error):/ || /^      (  |- )(if|continue-on-error|shell):/ { sub(/^ +/, ""); print }
+    /^      (  |- )run: / {
+      sub(/^      (  |- )run: /, "")
+      print
+      block = ($0 == "|")
+    }
+  '
 }
 
 test_ci_steps() {
   local expected step
-  expected="$(printf '%s\n' 'df -h / /mnt || true' 'bash tools/ci/project-corpus.sh')"
+  expected="$(cat <<'SETUP'
+|
+df -h / /mnt || true
+sudo mkdir -p /mnt/nix /nix
+sudo mount --bind /mnt/nix /nix
+sudo mkdir -p /mnt/cargo-target
+sudo chown "$(id -u):$(id -g)" /mnt/cargo-target
+mkdir -p "$GITHUB_WORKSPACE/target"
+sudo mount --bind /mnt/cargo-target "$GITHUB_WORKSPACE/target"
+bash tools/ci/project-corpus.sh
+SETUP
+)"
   while IFS= read -r step; do
     expected+=$'\n'"bash tools/ci/project-corpus-gate.sh $step"
   done < <(bash "$here/project-corpus-gate.sh" --list)
   # The job's one step after its gates reports on them and gates nothing.
+  expected+=$'\n''if: ${{ !cancelled() }}'
   expected+=$'\n''bash tools/ci/slowest-tests.sh | tee -a "$GITHUB_STEP_SUMMARY"'
   # Exact, not a subset: a gate added to the job as its own `run:` would be
   # one the local script never runs, which is the drift this guards against.
   assert_eq "corpus-diff job runs the setup, then every gate step in order" \
-    "$expected" "$(corpus_diff_job_runs)"
+    "$expected" "$(corpus_diff_job_runs < "$repo/.github/workflows/ci.yml")"
+  assert_eq "a second command in the same block is visible" \
+    $'|\nbash tools/ci/project-corpus-gate.sh resolution\nbash tools/ci/project-corpus-gate.sh xml-doc-source' \
+    "$(corpus_diff_job_runs <<'YAML'
+  corpus-diff:
+      - name: Resolution
+        run: |
+          bash tools/ci/project-corpus-gate.sh resolution
+          bash tools/ci/project-corpus-gate.sh xml-doc-source
+YAML
+)"
   assert_eq "the step list is not empty" "" \
     "$(bash "$here/project-corpus-gate.sh" --list | grep -q . || echo empty)"
   # Before any materialisation or step: the variables only keep a broken
