@@ -1302,11 +1302,14 @@ impl<'a> Resolver<'a> {
             spine.unwrap_or(SpineHead::Decided(Callee::MaybeNamed))
         };
         #[cfg(test)]
-        assert_eq!(
-            head,
-            spine_head_by_walk(&Expr::App(e.clone())),
-            "the spine threaded up an application differs from a walk down it"
-        );
+        {
+            assert_eq!(
+                head,
+                spine_head_by_walk(&Expr::App(e.clone())),
+                "the spine threaded up an application differs from a walk down it"
+            );
+            spine_tests::record(e);
+        }
         head
     }
 
@@ -1724,24 +1727,67 @@ mod spine_tests {
 
     use super::*;
 
-    fn resolve(src: &str) {
+    thread_local! {
+        static COMPARED: std::cell::RefCell<Option<Vec<TextRange>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn record(app: &AppExpr) {
+        COMPARED.with_borrow_mut(|log| {
+            if let Some(log) = log {
+                log.push(app.syntax().text_range());
+            }
+        });
+    }
+
+    fn resolve(src: &str) -> Vec<TextRange> {
         let p = parse(src);
         let recovery = SyntaxRecovery::of(&p);
         let file = ImplFile::cast(p.root).expect("impl file");
+        COMPARED.set(Some(Vec::new()));
         resolve_file(
             &file,
             &ProjectItems::default(),
             &AssemblyEnv::default(),
             &recovery,
         );
+        COMPARED.take().unwrap()
+    }
+
+    #[test]
+    fn a_curried_call_compares_each_application_once() {
+        let src = "let x = f a b";
+        let mut spans = resolve(src);
+        spans.sort_by_key(|r| r.end());
+        let texts: Vec<_> = spans
+            .iter()
+            .map(|r| &src[usize::from(r.start())..usize::from(r.end())])
+            .collect();
+        assert_eq!(texts, ["f a", "f a b"]);
     }
 
     #[test]
     fn every_repetition_shape_threads_the_walked_spine() {
+        let mut exercised = 0;
         for shape in SHAPES.iter().filter(|s| s.kind == Kind::Impl) {
-            resolve(&shape.source(7));
-            resolve(&nested_in_modules_at(&shape.source(3), 5));
+            for (src, count) in [
+                (shape.source(7), 7),
+                (nested_in_modules_at(&shape.source(3), 5), 3),
+            ] {
+                let compared = resolve(&src);
+                if matches!(
+                    shape.name,
+                    "app"
+                        | "app_offside_args"
+                        | "high_precedence_paren_app"
+                        | "method_call"
+                        | "generic_method_call"
+                ) {
+                    assert_eq!(compared.len(), count, "{src}");
+                    exercised += 1;
+                }
+            }
         }
+        assert_eq!(exercised, 10);
     }
 
     /// Declares a function, a value, a union case with a field and a type
@@ -1811,7 +1857,21 @@ let v = 1
 
         #[test]
         fn generated_applications_thread_the_walked_spine(body in body()) {
-            resolve(&format!("{PRELUDE}let it =\n    {body}\n"));
+            let src = format!("{PRELUDE}let it =\n    {body}\n");
+            let compared = resolve(&src);
+            // A fragment may be a bare name or recovery. In a complete
+            // expression both application nodes of a named argument's
+            // equality (`Case (a = 1)`) can be consumed as syntax.
+            let parsed = parse(&src);
+            if parsed.errors.is_empty() {
+                for app in parsed.root.descendants().filter_map(AppExpr::cast) {
+                    if named_arg_shape(&Expr::App(app.clone())).is_some()
+                        || (app.is_infix() && app.func().is_some_and(|op| is_equals(&op))) {
+                        continue;
+                    }
+                    prop_assert!(compared.contains(&app.syntax().text_range()), "unvisited application in {}", src);
+                }
+            }
         }
     }
 }
