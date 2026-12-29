@@ -136,6 +136,8 @@ proptest.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["unbounded_depth"] }
 tempfile.workspace = true
+# Measure fuel independently of the generator host's budget.
+wasmi.workspace = true
 # The hand-written modules `generator::module` gives the host.
 wat.workspace = true
 # Parses `src/syntax/union.rs` and the consumers' sources for the accessor
