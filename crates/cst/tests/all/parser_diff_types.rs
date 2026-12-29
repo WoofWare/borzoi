@@ -1255,21 +1255,35 @@ fn diff_ast_intersection_head_typar_in_generic_arg() {
 // as a `MeasurePower` type and reports "unexpected type application" /
 // "unexpected `<`". Our parser likewise declines the type-arg wrap and
 // surfaces the leftover marker / `<` as the enclosing context's error.
-// These are pinned for error + losslessness rather than diffed: FCS's
+// Pin local recovery, the rejected opener and losslessness here. FCS's
 // invalid-input recovery tree contains nodes our normaliser does not
 // model, so a full AST diff is not meaningful here.
 
-/// Adjacent type args after a measure-power head — `Foo^2<int>`. Pins that
-/// the head is *not* upgraded to an `APP_TYPE` over the power (the
-/// pre-existing silent-accept bug the spaced-generic work exposed).
+fn assert_rejected_after_power(source: &str) {
+    use borzoi_cst::syntax::{AppType, AstNode, MeasurePowerType, Type};
+    let parsed = parse(source);
+    assert_eq!(parsed.root.text(), source);
+    let angle = source.find('<').expect("angle bracket");
+    assert!(parsed.errors.iter().any(|e| e.span == (angle..angle + 1)));
+    let power = parsed
+        .root
+        .descendants()
+        .find_map(MeasurePowerType::cast)
+        .expect("recovered measure power");
+    assert_eq!(power.syntax().text(), "Foo^2");
+    let Some(Type::LongIdent(base)) = power.base() else {
+        panic!("missing Foo in {power:?}");
+    };
+    assert_eq!(base.syntax().text(), "Foo");
+    for app in power.syntax().ancestors().filter_map(AppType::cast) {
+        assert!(app.is_postfix(), "unexpected prefix application {app:?}");
+    }
+}
+
+/// Adjacent type arguments after a measure-power head.
 #[test]
 fn measure_power_head_rejects_adjacent_type_args() {
-    let p = parse("let x : Foo^2<int> = y\n");
-    assert!(
-        !p.errors.is_empty(),
-        "type args after a measure-power head must be rejected (FCS errors too)",
-    );
-    assert_eq!(p.root.text().to_string(), "let x : Foo^2<int> = y\n");
+    assert_rejected_after_power("let x : Foo^2<int> = y\n");
 }
 
 /// Spaced type args after a measure-power head — `Foo^2 < int >`. The
@@ -1277,12 +1291,7 @@ fn measure_power_head_rejects_adjacent_type_args() {
 /// exclusion as the adjacent form.
 #[test]
 fn measure_power_head_rejects_spaced_type_args() {
-    let p = parse("let x : Foo^2 < int > = y\n");
-    assert!(
-        !p.errors.is_empty(),
-        "spaced type args after a measure-power head must be rejected (FCS errors too)",
-    );
-    assert_eq!(p.root.text().to_string(), "let x : Foo^2 < int > = y\n");
+    assert_rejected_after_power("let x : Foo^2 < int > = y\n");
 }
 
 // --- `global`-rooted type paths -------------------------------------------
