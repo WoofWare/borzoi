@@ -1467,6 +1467,8 @@ impl<'a> Resolver<'a> {
     fn resolve_method_arg(&mut self, el: &Expr, callee: Callee) {
         match named_arg_shape(el) {
             Some((Some(lhs), value)) if self.is_named_arg(&lhs, callee) => {
+                #[cfg(test)]
+                spine_tests::record_label(el);
                 if let Some(value) = value {
                     self.resolve_expr(&value);
                 }
@@ -1727,67 +1729,114 @@ mod spine_tests {
 
     use super::*;
 
+    #[derive(Default)]
+    struct Visits {
+        compared: Vec<TextRange>,
+        labels: Vec<TextRange>,
+    }
+
     thread_local! {
-        static COMPARED: std::cell::RefCell<Option<Vec<TextRange>>> = const { std::cell::RefCell::new(None) };
+        static VISITS: std::cell::RefCell<Option<Visits>> = const { std::cell::RefCell::new(None) };
     }
 
     pub(super) fn record(app: &AppExpr) {
-        COMPARED.with_borrow_mut(|log| {
+        VISITS.with_borrow_mut(|log| {
             if let Some(log) = log {
-                log.push(app.syntax().text_range());
+                log.compared.push(app.syntax().text_range());
             }
         });
     }
 
+    /// Only the two applications of a consumed label are syntax. Its
+    /// value may contain applications of its own, including equalities.
+    pub(super) fn record_label(el: &Expr) {
+        VISITS.with_borrow_mut(|log| {
+            if let Some(log) = log {
+                let Expr::App(outer) = el else {
+                    panic!("expected a named argument")
+                };
+                let Some(Expr::App(inner)) = outer.func() else {
+                    panic!("expected an infix application")
+                };
+                log.labels.push(outer.syntax().text_range());
+                log.labels.push(inner.syntax().text_range());
+            }
+        });
+    }
+
+    /// Account for every application in the parsed tree exactly once.
     fn resolve(src: &str) -> Vec<TextRange> {
         let p = parse(src);
         let recovery = SyntaxRecovery::of(&p);
         let file = ImplFile::cast(p.root).expect("impl file");
-        COMPARED.set(Some(Vec::new()));
+        VISITS.set(Some(Visits::default()));
         resolve_file(
             &file,
             &ProjectItems::default(),
             &AssemblyEnv::default(),
             &recovery,
         );
-        COMPARED.take().unwrap()
+        let Visits {
+            compared,
+            labels: mut visited,
+        } = VISITS.take().unwrap();
+        visited.extend_from_slice(&compared);
+        let mut expected: Vec<_> = file
+            .syntax()
+            .descendants()
+            .filter_map(AppExpr::cast)
+            .map(|app| app.syntax().text_range())
+            .collect();
+        let key = |range: &TextRange| (range.start(), range.end());
+        expected.sort_unstable_by_key(key);
+        visited.sort_unstable_by_key(key);
+        assert_eq!(visited, expected, "{src}\n{:?}", p.errors);
+        compared
+    }
+
+    fn compared_texts(src: &str) -> Vec<&str> {
+        let mut spans = resolve(src);
+        spans.sort_by_key(|r| r.end());
+        spans
+            .iter()
+            .map(|r| &src[usize::from(r.start())..usize::from(r.end())])
+            .collect()
     }
 
     #[test]
     fn a_curried_call_compares_each_application_once() {
-        let src = "let x = f a b";
-        let mut spans = resolve(src);
-        spans.sort_by_key(|r| r.end());
-        let texts: Vec<_> = spans
-            .iter()
-            .map(|r| &src[usize::from(r.start())..usize::from(r.end())])
-            .collect();
-        assert_eq!(texts, ["f a", "f a b"]);
+        assert_eq!(compared_texts("let x = f a b"), ["f a", "f a b"]);
     }
 
     #[test]
     fn every_repetition_shape_threads_the_walked_spine() {
-        let mut exercised = 0;
         for shape in SHAPES.iter().filter(|s| s.kind == Kind::Impl) {
-            for (src, count) in [
-                (shape.source(7), 7),
-                (nested_in_modules_at(&shape.source(3), 5), 3),
-            ] {
-                let compared = resolve(&src);
-                if matches!(
-                    shape.name,
-                    "app"
-                        | "app_offside_args"
-                        | "high_precedence_paren_app"
-                        | "method_call"
-                        | "generic_method_call"
-                ) {
-                    assert_eq!(compared.len(), count, "{src}");
-                    exercised += 1;
-                }
-            }
+            resolve(&shape.source(7));
+            resolve(&nested_in_modules_at(&shape.source(3), 5));
         }
-        assert_eq!(exercised, 10);
+    }
+
+    #[test]
+    fn equality_spines_are_compared_unless_used_as_labels() {
+        for (body, expected) in [
+            ("v = 1", &["v =", "v = 1"][..]),
+            ("f (a = 1)", &["a =", "a = 1", "f (a = 1)"]),
+            ("Case (x = 1)", &["x =", "x = 1", "Case (x = 1)"]),
+            ("Case (a = 1)", &["Case (a = 1)"]),
+            ("T.M(x = (v = 1))", &["v =", "v = 1", "T.M(x = (v = 1))"]),
+        ] {
+            let src = format!("{PRELUDE}let it = {body}\n");
+            assert_eq!(compared_texts(&src), expected, "{body}");
+        }
+    }
+
+    #[test]
+    fn bracket_and_operator_chains_compare_every_application() {
+        assert_eq!(compared_texts("let x = a[0][0]"), ["a[0]", "a[0][0]"]);
+        assert_eq!(
+            compared_texts("let x = a + a + a"),
+            ["a +", "a + a", "a + a +", "a + a + a"]
+        );
     }
 
     /// Declares a function, a value, a union case with a field and a type
@@ -1858,20 +1907,7 @@ let v = 1
         #[test]
         fn generated_applications_thread_the_walked_spine(body in body()) {
             let src = format!("{PRELUDE}let it =\n    {body}\n");
-            let compared = resolve(&src);
-            // A fragment may be a bare name or recovery. In a complete
-            // expression both application nodes of a named argument's
-            // equality (`Case (a = 1)`) can be consumed as syntax.
-            let parsed = parse(&src);
-            if parsed.errors.is_empty() {
-                for app in parsed.root.descendants().filter_map(AppExpr::cast) {
-                    if named_arg_shape(&Expr::App(app.clone())).is_some()
-                        || (app.is_infix() && app.func().is_some_and(|op| is_equals(&op))) {
-                        continue;
-                    }
-                    prop_assert!(compared.contains(&app.syntax().text_range()), "unvisited application in {}", src);
-                }
-            }
+            resolve(&src);
         }
     }
 }
