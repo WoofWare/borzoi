@@ -449,23 +449,26 @@ fn a_full_inbox_holds_the_sender_back() {
     let notification = || Kind::Sync.message(0);
     sender.send(notification()).unwrap();
     sender.send(notification()).unwrap();
-    let sent = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let thread = {
-        let sender = sender.clone();
-        let sent = std::sync::Arc::clone(&sent);
-        std::thread::spawn(move || {
-            sender.send(notification()).unwrap();
-            sent.store(true, Ordering::SeqCst);
-        })
-    };
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    assert!(!sent.load(Ordering::SeqCst), "a full inbox takes no more");
+    let (full, blocked) = crossbeam_channel::bounded(0);
+    let thread = std::thread::spawn(move || {
+        // Require a real rejection on the same queue. A delayed thread on an
+        // unbounded channel cannot produce this witness.
+        let Err(crossbeam_channel::TrySendError::Full(third)) =
+            sender.messages.try_send(notification())
+        else {
+            panic!("a full inbox must refuse the third notification");
+        };
+        full.send(()).unwrap();
+        sender.send(third).unwrap();
+    });
+    blocked.recv().expect("sender observed backpressure");
+    assert!(!thread.is_finished());
+    assert_eq!(inbox.published.stops.load(Ordering::Acquire), 2);
     // Taking one makes room for the third, which can only be pushed, and so
     // counted, after the counter was read.
     let (watch, messages) = inbox.begin_step(1);
     assert_eq!(messages.len(), 1);
     thread.join().unwrap();
-    assert!(sent.load(Ordering::SeqCst));
     assert_eq!(
         watch.check(),
         Err(Superseded),
