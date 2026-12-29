@@ -272,9 +272,9 @@ impl Case {
 #[derive(Debug)]
 enum Verdict {
     Committed(GlobalPackagesFolder),
-    /// The model committed and NuGet threw on a section the model does not
-    /// read, where the model's claim is silent.
-    CommittedWhereNuGetThrewOnAnUnreadSection,
+    /// NuGet agreed after repairing unread items. One oracle reply per
+    /// repair, ending with the successful folder lookup.
+    CommittedAfterRepairs(Vec<Value>),
     /// The model declined; NuGet's answer (`None`), or the type and start of
     /// the message of what it threw.
     Declined {
@@ -449,10 +449,10 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
     let answered = theirs["ok"].as_bool().expect("ok is a bool");
     let verdict = match ours {
         Ok(committed) => {
+            let mut replays = Vec::new();
             let mut answer = &theirs;
-            let mut replay;
             let mut repaired = None;
-            while answer["ok"] == false {
+            while !answer["ok"].as_bool().expect("ok is a bool") {
                 assert!(
                     case.unread_fault
                         && repair_unread_item(
@@ -469,8 +469,8 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
                     Ok(&committed),
                     "the repair changed the model's result"
                 );
-                replay = harness.oracle.request(&request);
-                answer = &replay;
+                replays.push(harness.oracle.request(&request));
+                answer = replays.last().unwrap();
             }
             let theirs = answer;
             let folder = normalise(theirs["folder"].as_str().expect("folder"));
@@ -495,7 +495,7 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
             if answered {
                 Verdict::Committed(committed)
             } else {
-                Verdict::CommittedWhereNuGetThrewOnAnUnreadSection
+                Verdict::CommittedAfterRepairs(replays)
             }
         }
         Err(decline) => Verdict::Declined {
@@ -1247,7 +1247,7 @@ fn run_case(harness: &mut Harness, census: &Census, tally: &mut Tally, case: &Ca
             return;
         }
         Verdict::Committed(_) => "commit",
-        Verdict::CommittedWhereNuGetThrewOnAnUnreadSection => "commit where NuGet threw elsewhere",
+        Verdict::CommittedAfterRepairs(_) => "commit where NuGet threw elsewhere",
         Verdict::Declined {
             nuget_threw: None, ..
         } => "decline",
@@ -1289,7 +1289,7 @@ fn run_case(harness: &mut Harness, census: &Census, tally: &mut Tally, case: &Ca
                 }
             }
         }
-        Verdict::CommittedWhereNuGetThrewOnAnUnreadSection => tally.unread_faults += 1,
+        Verdict::CommittedAfterRepairs(_) => tally.unread_faults += 1,
         Verdict::DeclinedUnanswerable => tally.declined_unanswerable += 1,
         Verdict::Unmade(_) => unreachable!("returned above"),
         Verdict::Declined {
@@ -1431,12 +1431,30 @@ fn multiple_unread_faults_need_a_successful_replay() {
             None => Harness::spawn(false),
             Some(locale) => Harness::spawn_with(false, &[], &[("LC_ALL", locale)]),
         };
+        let (verdict, _) = grade(&mut harness, &case);
+        let Verdict::CommittedAfterRepairs(replays) = verdict else {
+            panic!("locale {locale:?}, expected a replay, got {verdict:?}");
+        };
+        let [remaining, success] = replays.as_slice() else {
+            panic!("locale {locale:?}, expected two replays, got {replays:?}");
+        };
+        assert_eq!(remaining["ok"], false);
+        assert_eq!(remaining["stage"], "settings");
         assert!(
-            matches!(
-                grade(&mut harness, &case).0,
-                Verdict::CommittedWhereNuGetThrewOnAnUnreadSection
-            ),
-            "locale {locale:?}"
+            remaining["message"]
+                .as_str()
+                .unwrap()
+                .contains("Missing required attribute 'value'"),
+            "{remaining}"
+        );
+        assert_eq!(success["ok"], true, "{success}");
+        assert_eq!(
+            success["configFilePaths"],
+            json!([harness.base.join(&case.user_config)])
+        );
+        assert_eq!(
+            normalise(success["folder"].as_str().unwrap()),
+            harness.base.join("home/.nuget/packages")
         );
     }
 }
