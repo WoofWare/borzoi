@@ -1,47 +1,26 @@
-//! Serialised, bounded child-process launching — the one place in the workspace
-//! a child is spawned.
+//! Start a child process and choose how long to wait for it.
 //!
-//! Two hazards live here, and both are process-global, which is why this is a
-//! crate rather than a helper in each caller.
+//! - To run one command and capture its output, use [`output_bounded`].
+//! - To send input or forward the child's stderr to your own stderr, use
+//!   [`BoundedCommand`].
+//! - To send several requests to the same process, use [`ResidentChild`].
+//!   The child must read and write [length-prefixed messages](frame).
 //!
-//! **The descriptor leak.** On macOS there is no `pipe2`, so `std::process`
-//! creates each stdio pipe with `pipe()` and only afterwards flips `FD_CLOEXEC`
-//! on the two ends. A spawn on another thread inside that window inherits the raw
-//! descriptors. A long-lived inheritor — the C# sidecar, a batch oracle child, an
-//! MSBuild node-reuse worker — then holds a duplicate of a short-lived child's
-//! stdout write end for its own lifetime, and the `read()` draining that child's
-//! output never sees EOF: the call hangs forever even though the child exited.
-//! (Observed 2026-07-10 as the CST crate's `parser_diff_ifdef` suite wedging in
-//! `Command::output`; `sample`/`lsof` showed a concurrently-spawned batch child
-//! holding the exited one-shot child's stdout write end.)
+//! If you need to manage the child yourself, [`spawn_serialised`] returns a
+//! [`Child`]. It leaves timeouts and cleanup to you.
 //!
-//! The exclusion only works if **every** launch in the process shares **one**
-//! critical section. Two locks are no lock: the LSP library spawning its sidecar
-//! under one mutex while a test harness spawns `fcs-dump` under another leaves
-//! exactly the window this is meant to close. So the lock is defined once, here,
-//! and everything that spawns — the LSP library, the differential-test
-//! harnesses, the oracle drivers — goes through these wrappers. The workspace
-//! `clippy.toml` bans direct `Command::{spawn,status,output}` to enforce it
-//! mechanically.
+//! Use this crate for every launch in a process, even for commands that
+//! inherit all three standard streams. On macOS, starting two children at
+//! once can leave one child holding the other's pipe open. The parent can
+//! then wait indefinitely for output from a child that has already exited.
+//! We start children one at a time. Once started, they can run concurrently.
 //!
-//! Only the launch is serialised. The lock is a leaf — nothing else is acquired
-//! while it is held, and it never spans a wait or a read — so children still run
-//! concurrently and there is no ordering hazard. [`without_spawns`] holds it
-//! too, for a moment no child may be launched in.
+//! # Requirements for the parent process
 //!
-//! **The unbounded wait.** A child that never answers (a wedged FCS, a `dotnet`
-//! on a broken toolchain) turns a test suite or an LSP request into a hang, which
-//! is strictly worse than a failure: a run that stops is diagnosable, one that
-//! hangs is not. [`BoundedCommand`] therefore runs every child under a deadline,
-//! and that deadline covers *collecting the output*, not merely the child's exit —
-//! see its docs for why the difference matters. [`ResidentChild`] bounds each
-//! request to a child that outlives one, and kills it on any failure.
-//!
-//! **Reaping.** A child is killed by its process id, then waited for. Both
-//! are sound only while the child is this process's own, unreaped: so
-//! everything here assumes the process does not ignore `SIGCHLD`, nothing
-//! else in it reaps children, and a killed child becomes waitable promptly.
-//! #1462 tracks enforcing that.
+//! On Unix, don't ignore `SIGCHLD`. Let the owner of each child collect its
+//! exit status. If another thread reaps the child, the operating system
+//! can reuse its process ID before we try to kill it. Timeouts also assume
+//! that we can collect a killed child's exit status promptly.
 
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -61,50 +40,51 @@ mod timeout;
 pub use resident::{MOST_DEADLINE, ResidentChild, ResidentFailure};
 pub use timeout::default_timeout;
 
-/// The process-global spawn critical section. See the module docs: it must be the
-/// only one in the process, or it is not an exclusion at all.
+// On macOS, std::process creates a pipe and only then sets FD_CLOEXEC.
+// Another thread that starts a child in between can leak the write end
+// into that child. For example, a long-lived test oracle can keep a
+// parser test waiting for EOF on a different child's stdout.
+//
+// The LSP and test harnesses share this lock. clippy.toml prevents
+// callers from launching a child without it.
 static SPAWN_LOCK: Mutex<()> = Mutex::new(());
 
-/// [`Command::spawn`] with the process-global spawn lock held across the
-/// pipe-creation + spawn window.
-// The one legitimate direct `spawn` in the workspace — see the module docs and
-// clippy.toml.
+/// Starts `cmd` once any other launch in this process has finished.
+/// We release the lock as soon as the child starts. The caller owns the
+/// child and must wait for it to exit.
 #[allow(clippy::disallowed_methods)]
 pub fn spawn_serialised(cmd: &mut Command) -> io::Result<Child> {
     let _guard = SPAWN_LOCK.lock().expect("spawn lock poisoned");
     cmd.spawn()
 }
 
-/// `f`, run while no child can be launched through this crate: for a caller
-/// that briefly holds a descriptor no child may inherit. Between a spawn's
-/// fork and its `exec`, the child holds a copy of every descriptor the process
-/// has open, close-on-exec ones included, and [`Command::spawn`] returns only
-/// once that has passed, so no child holds a descriptor `f` opens and closes.
+/// Runs `f` while other threads wait to start new children through this
+/// crate. Use this when `f` opens and closes a file descriptor that no
+/// child should inherit, even briefly.
 ///
-/// The soundness sweep's FIFO watch (`borzoi_msbuild::observed::soundness`)
-/// is the one user: the FIFO it opens to read and write, inherited by a child
-/// that has yet to `exec`, is a writer that a later open of that FIFO could
-/// meet unseen. `f` must be short and
-/// take no lock: it holds the lock every spawn takes.
+/// Keep `f` short. Taking another lock or trying to start a child inside
+/// `f` can cause a deadlock. If `f` panics, all subsequent launches panic.
 pub fn without_spawns<T>(f: impl FnOnce() -> T) -> T {
     let _guard = SPAWN_LOCK.lock().expect("spawn lock poisoned");
+    // Between fork and exec a child has a copy of every open descriptor,
+    // even those marked close-on-exec. Command::spawn returns after this
+    // interval. For example, if an MSBuild test opens a FIFO for writing
+    // and a child inherits it, a reader may find a writer even after the
+    // test has closed its end.
     f()
 }
 
-/// [`Command::status`] over [`spawn_serialised`]: stdio inherited, the wait
-/// outside the lock. Even a pipe-less launch must be serialised — its descendants
-/// (an MSBuild node-reuse worker off a `dotnet build` lives ~15 minutes) would
-/// otherwise inherit whatever raw pipe fds another thread's spawn had in flight.
+/// Runs `cmd` and returns its exit status. Like [`Command::status`], this
+/// inherits the parent's standard streams by default and waits without a
+/// timeout. Other threads can start children during the wait.
 pub fn status_serialised(cmd: &mut Command) -> io::Result<ExitStatus> {
     spawn_serialised(cmd)?.wait()
 }
 
-/// [`Command::output`] over [`spawn_serialised`]: `output`'s stdio defaults (null
-/// stdin, captured stdout/stderr), the spawn locked, the wait + drain outside it.
-/// Callers must not have configured stdio themselves.
+/// Runs `cmd` and captures stdout and stderr without a timeout. This sets
+/// stdin to null and overrides any standard streams configured on `cmd`.
 ///
-/// Unbounded: prefer [`output_bounded`] or [`BoundedCommand`] unless the child is
-/// one whose hanging you are willing to inherit.
+/// Use [`output_bounded`] if the child might hang or leave a pipe open.
 pub fn output_serialised(cmd: &mut Command) -> io::Result<Output> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -112,11 +92,12 @@ pub fn output_serialised(cmd: &mut Command) -> io::Result<Output> {
     spawn_serialised(cmd)?.wait_with_output()
 }
 
-/// [`output_serialised`] with a deadline: if the child has not exited *and been
-/// collected* within `timeout` it is killed and `ErrorKind::TimedOut` returned.
+/// Runs `cmd` with empty stdin and captures stdout and stderr. Check
+/// [`Output::status`] to see whether the command succeeded.
 ///
-/// The `io::Result`-shaped face of [`BoundedCommand`], for callers that just want
-/// `Command::output` that cannot hang.
+/// The timeout starts after launch. If the child is still running when
+/// time runs out, we kill it. If the child or its pipes keep us waiting
+/// past the timeout, we return [`io::ErrorKind::TimedOut`].
 pub fn output_bounded(cmd: Command, timeout: Duration) -> io::Result<Output> {
     BoundedCommand::new(cmd)
         .timeout(timeout)
@@ -124,24 +105,21 @@ pub fn output_bounded(cmd: Command, timeout: Duration) -> io::Result<Output> {
         .map_err(io::Error::from)
 }
 
-/// How a child failed to produce an answer. Distinct from the child answering
-/// *unsuccessfully* (a non-zero exit): that is the caller's business to judge.
-/// This is the launch itself breaking.
+/// Why [`BoundedCommand::run`] couldn't return the command's output.
+/// A command that exits with a non-zero status can still return [`Output`].
 #[derive(Debug)]
 pub enum ChildFailure {
-    /// The command could not be spawned at all.
+    /// The operating system couldn't start the child.
     Spawn(io::Error),
-    /// The child outlived its deadline — either it never exited, or it exited but
-    /// its pipes stayed open past the budget because a descendant still holds
-    /// them. It has been killed and reaped.
+    /// We timed out or failed to collect the child's exit status or pipe
+    /// results. We kill the child if it's still running. A descendant that
+    /// inherited the pipes can keep them open even after the child exits.
     Wedged {
-        /// The budget it blew.
+        /// The configured timeout. A wait error can end the run sooner.
         after: Duration,
     },
-    /// Input could not be delivered: the child stopped reading and then exited
-    /// *successfully*. Its answer therefore covers only a prefix of what it was
-    /// asked — a truncated result the caller has no way to detect, so it is a
-    /// failure rather than an `Output`.
+    /// We couldn't write all the input, even though the child reported
+    /// success. Its output may cover only part of the input.
     Stdin(io::Error),
 }
 
@@ -151,13 +129,12 @@ impl fmt::Display for ChildFailure {
             ChildFailure::Spawn(e) => write!(f, "could not spawn the child: {e}"),
             ChildFailure::Wedged { after } => write!(
                 f,
-                "no answer within {after:?} — the child wedged (or a descendant \
-                 held its pipes open past the budget); killed it"
+                "could not finish the command within {after:?}. The child may have \
+                 hung or a descendant may have kept a pipe open"
             ),
             ChildFailure::Stdin(e) => write!(
                 f,
-                "the child stopped reading its input and exited successfully, so \
-                 it only answered about part of the question: {e}"
+                "the child reported success, but we could not write all of its input: {e}"
             ),
         }
     }
@@ -179,51 +156,47 @@ impl From<ChildFailure> for io::Error {
 enum Stderr {
     /// Piped and drained into [`Output::stderr`].
     Capture,
-    /// Straight to ours, for chatty children whose progress is worth watching
-    /// live. [`Output::stderr`] is then empty.
+    /// The child uses the parent's stderr. [`Output::stderr`] stays empty.
     Inherit,
 }
 
-/// A [`Command`] run to completion under a deadline, spawned through
-/// [`spawn_serialised`], with its output pipes drained concurrently and its stdin
-/// streamed from a thread.
+/// Runs a command with a single timeout for the child and its pipes.
 ///
-/// The replacement for [`Command::output`], [`Command::status`] and
-/// [`Child::wait_with_output`]. Unlike those it cannot hang, and unlike them it
-/// cannot deadlock: because both output pipes are drained by dedicated threads
-/// while stdin is fed by a third, no combination of input and output size can wedge
-/// the parent against the child. (Writing stdin synchronously with the output pipes
-/// undrained is the classic form of that bug — the child fills its stdout buffer,
-/// stops reading, and both sides block. It needs a large input to show up, which is
-/// exactly when you least want to debug it.)
+/// For example, `dotnet build` can finish while an MSBuild worker still
+/// holds stdout open. If the worker keeps the pipe open until the timeout,
+/// [`run`](Self::run) returns [`ChildFailure::Wedged`]. The worker can keep
+/// running, and a thread reading from the pipe can remain blocked until the
+/// worker closes it.
 ///
-/// The deadline covers *collecting the output*, not just the child's exit. A child
-/// can exit promptly while a descendant it spawned still holds the inherited pipes
-/// (`dotnet build` leaves MSBuild worker nodes behind and does exactly this), so
-/// the pipe never reaches EOF; waiting on the child under a deadline and only then
-/// blocking on the drain would be an unbounded wait hiding behind a bounded one.
+/// This example sends two lines to `cat`. The child copies them to stdout
+/// and exits when we close stdin.
 ///
-/// ```no_run
-/// # use std::process::Command;
-/// # use borzoi_spawn::BoundedCommand;
-/// let out = BoundedCommand::new(Command::new("fcs-dump"))
+/// ```
+/// # #[cfg(unix)]
+/// # {
+/// use std::process::Command;
+/// use borzoi_spawn::BoundedCommand;
+///
+/// let out = BoundedCommand::new(Command::new("cat"))
 ///     .stdin_lines(["a.fs".to_string(), "b.fs".to_string()])
 ///     .run()
-///     .expect("fcs-dump");
+///     .unwrap();
 /// assert!(out.status.success());
+/// assert_eq!(out.stdout, b"a.fs\nb.fs\n");
+/// # }
 /// ```
 pub struct BoundedCommand {
     cmd: Command,
     stdin: Vec<u8>,
     stderr: Stderr,
-    /// The bound set by [`timeout`](BoundedCommand::timeout); `None` takes
-    /// [`default_timeout`] when the command runs, so a command given its own
-    /// bound never reads `BORZOI_CHILD_TIMEOUT_SECS`.
+    /// Read the environment only if the caller didn't set a timeout.
     timeout: Option<Duration>,
 }
 
 impl BoundedCommand {
-    /// Bound `cmd` by [`default_timeout`], with no stdin and captured stderr.
+    /// Prepares `cmd` with empty stdin, captured stdout and stderr, and the
+    /// [default timeout](default_timeout). When you run the command, these
+    /// settings override any standard streams configured on `cmd`.
     pub fn new(cmd: Command) -> Self {
         BoundedCommand {
             cmd,
@@ -233,57 +206,61 @@ impl BoundedCommand {
         }
     }
 
-    /// Feed these lines (each newline-terminated) to the child's stdin, then close
-    /// it so the child's read loop ends.
-    ///
-    /// Without this the child gets an immediately-empty stdin.
+    /// Sets the input to the given lines. We append a newline to each
+    /// string, including empty strings, and close stdin after the last line.
+    /// This replaces any input you set earlier.
     pub fn stdin_lines<I>(self, lines: I) -> Self
     where
         I: IntoIterator<Item = String>,
     {
         let mut buf = Vec::new();
-        for l in lines {
-            buf.extend_from_slice(l.as_bytes());
+        for line in lines {
+            buf.extend_from_slice(line.as_bytes());
             buf.push(b'\n');
         }
         self.stdin_bytes(buf)
     }
 
-    /// Feed these bytes to the child's stdin verbatim, then close it.
-    ///
-    /// Written from a dedicated thread while both output pipes are drained by
-    /// others, so an input larger than the pipe buffer cannot deadlock against the
-    /// child's interleaved output — which is the whole reason to route stdin
-    /// through here rather than writing it yourself.
+    /// Replaces any previous input with these exact bytes. We close stdin
+    /// after writing them.
     pub fn stdin_bytes(mut self, bytes: Vec<u8>) -> Self {
         self.stdin = bytes;
         self
     }
 
-    /// Let the child's stderr through to ours instead of capturing it.
-    /// [`Output::stderr`] is then empty.
+    /// Sends the child's stderr to the parent's stderr as the child runs.
+    /// [`Output::stderr`] will be empty.
     pub fn inherit_stderr(mut self) -> Self {
         self.stderr = Stderr::Inherit;
         self
     }
 
-    /// Override the [`default_timeout`] budget — for a child that is legitimately
-    /// slow rather than wedged (a cold `dotnet build`, a whole-project type-check).
+    /// Sets the time allowed for the child to exit and for us to finish
+    /// writing stdin and collecting output. The timer starts after launch.
+    /// With an explicit timeout, we ignore `BORZOI_CHILD_TIMEOUT_SECS`.
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
         self
     }
 
-    /// Run to completion, or kill the child and report [`ChildFailure::Wedged`].
+    /// Starts the child and returns its exit status and captured output.
     ///
-    /// A non-zero exit is *success* here: the child answered, and what its answer
-    /// means is the caller's to judge (see [`run_ok`](BoundedCommand::run_ok) for
-    /// the common "any failure is a bug" case).
+    /// Check [`Output::status`] even when `run` returns `Ok`. For example, if
+    /// a compiler reports a syntax error on stderr and exits with code 1,
+    /// you get that exit code and, by default, the error message. You still
+    /// get both if the compiler closed stdin before we wrote all the input.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChildFailure`] if we can't start the child, if we can't
+    /// collect the results in time, or if we fail to write all the input
+    /// and the child reports success.
     ///
     /// # Panics
     ///
-    /// Given no [`timeout`](BoundedCommand::timeout), as [`default_timeout`]
-    /// does, before any child is started.
+    /// Panics before launch if [`default_timeout`] can't parse the timeout
+    /// and you haven't set one with [`Self::timeout`]. A duration too large
+    /// to add to the current [`Instant`] can also cause a panic.
     pub fn run(mut self) -> Result<Output, ChildFailure> {
         let timeout = self.timeout.unwrap_or_else(default_timeout);
         self.cmd
@@ -293,14 +270,15 @@ impl BoundedCommand {
                 Stderr::Capture => Stdio::piped(),
                 Stderr::Inherit => Stdio::inherit(),
             });
+        // Killing by process ID relies on the parent leaving this child's
+        // exit status for us to collect (#1462).
         let mut child = spawn_serialised(&mut self.cmd).map_err(ChildFailure::Spawn)?;
 
-        // One deadline for the whole run, kept by `clock`. Three threads, so no
-        // pipe can back-pressure into a deadlock: one feeding stdin, one
-        // draining stdout, one draining stderr. Each owns its pipe and drops it
-        // (closing that end) when done, and each reports over a channel so it
-        // can be collected under the deadline rather than joined
-        // unconditionally.
+        // A child may fill its stdout buffer and stop reading stdin. If we
+        // were still writing stdin on the same thread, we'd both be stuck.
+        // Give each pipe its own thread so the reads and writes can proceed
+        // together. We can stop waiting for a channel when time runs out,
+        // even if a thread is still blocked on its pipe.
         let mut clock = Run::new(Instant::now(), timeout, self.stderr == Stderr::Capture);
 
         let mut stdin = child.stdin.take().expect("stdin piped");
@@ -310,11 +288,11 @@ impl BoundedCommand {
             // child sees EOF.
             stdin.write_all(&bytes).err()
         });
-        let out_rx = in_thread_drain(child.stdout.take().expect("stdout piped"));
+        let out_rx = drain_pipe_in_thread(child.stdout.take().expect("stdout piped"));
         let err_rx = self
             .stderr
             .eq(&Stderr::Capture)
-            .then(|| in_thread_drain(child.stderr.take().expect("stderr piped")));
+            .then(|| drain_pipe_in_thread(child.stderr.take().expect("stderr piped")));
 
         let mut status = None;
         let mut stdout = Vec::new();
@@ -322,7 +300,7 @@ impl BoundedCommand {
         let mut unwritten = None;
         let mut event = RunEvent::Started;
         loop {
-            match clock.now(event) {
+            match clock.advance(event) {
                 RunStep::Poll(pause) => {
                     if !pause.is_zero() {
                         thread::sleep(pause);
@@ -336,24 +314,23 @@ impl BoundedCommand {
                         Err(_) => RunEvent::WaitFailed,
                     };
                 }
-                // The child is gone and reaped. Its pipes are at EOF *unless* a
-                // surviving descendant still holds them, so these collections
-                // stay on the clock.
+                // A descendant may still have a pipe open after we reap
+                // the child. Keep the original deadline for all three pipes.
                 RunStep::Collect(Collection::Stdout, wait) => {
-                    event = collected(out_rx.recv_timeout(wait).ok(), &mut stdout);
+                    event = record_pipe_result(out_rx.recv_timeout(wait).ok(), &mut stdout);
                 }
                 RunStep::Collect(Collection::Stderr, wait) => {
                     let rx = err_rx
                         .as_ref()
                         .expect("stderr is collected only when captured");
-                    event = collected(rx.recv_timeout(wait).ok(), &mut stderr);
+                    event = record_pipe_result(rx.recv_timeout(wait).ok(), &mut stderr);
                 }
                 RunStep::Collect(Collection::Stdin, wait) => {
-                    event = collected(writer.recv_timeout(wait).ok(), &mut unwritten);
+                    event = record_pipe_result(writer.recv_timeout(wait).ok(), &mut unwritten);
                 }
                 RunStep::KillWedged(after) => {
-                    // Killing closes the pipes, so the drain threads finish and
-                    // the writer's next write fails: nothing is left dangling.
+                    // The child may still be running. We own only this
+                    // process, so any descendants can keep running.
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(ChildFailure::Wedged { after });
@@ -364,11 +341,8 @@ impl BoundedCommand {
         }
         let status = status.expect("the run is done only once the child has exited");
 
-        // Input we could not deliver means the child answered about a *prefix* of
-        // what it was asked — a truncated result the caller cannot detect. Report
-        // it, but only when the child claims to have succeeded: a child that exited
-        // non-zero is better described by its status and stderr, of which the broken
-        // pipe is merely a symptom.
+        // If the child reported an error, preserve its status and stderr.
+        // A broken pipe can be a side effect of the child exiting early.
         if let Some(e) = unwritten
             && status.success()
         {
@@ -382,9 +356,13 @@ impl BoundedCommand {
         })
     }
 
-    /// [`run`](BoundedCommand::run), panicking unless the child exited
-    /// successfully — the common case in tests and fixtures, where any failure of
-    /// the child is a bug rather than a result. `what` names it in the panic.
+    /// Runs the command and returns its output. Use `what` to name the
+    /// command in failure messages, for example `"dotnet build"`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if [`Self::run`] panics, returns an error, or reports an
+    /// unsuccessful exit status.
     pub fn run_ok(self, what: impl fmt::Display) -> Output {
         let timeout = self.timeout.unwrap_or_else(default_timeout);
         let out = self
@@ -402,13 +380,9 @@ impl BoundedCommand {
     }
 }
 
-/// Run `f` on its own thread, delivering its result over a channel.
-///
-/// A channel rather than a [`JoinHandle`](thread::JoinHandle) because a join cannot
-/// be bounded, and the whole point is to stop waiting once the deadline has passed.
-/// A thread abandoned that way stays blocked on its pipe until the process exits —
-/// the price of not being able to kill a descendant we never spawned — but it is a
-/// leaked *thread*, not a hung caller.
+/// Runs `f` on a new thread. Use the returned channel to wait for the
+/// result, for example with [`recv_bounded`]. Dropping the receiver
+/// leaves the thread running. If `f` panics, the channel disconnects.
 pub fn in_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -417,23 +391,27 @@ pub fn in_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R
     rx
 }
 
-/// Read a pipe to EOF on its own thread, so it can never fill and block the child.
-fn in_thread_drain<R: Read + Send + 'static>(mut pipe: R) -> Receiver<Vec<u8>> {
+/// Reads from `pipe` on a separate thread and returns all bytes read
+/// before EOF or a read error.
+fn drain_pipe_in_thread<R: Read + Send + 'static>(mut pipe: R) -> Receiver<Vec<u8>> {
     in_thread(move || {
         let mut buf = Vec::new();
-        // An error mid-drain (the child was killed) still yields what we got.
         let _ = pipe.read_to_end(&mut buf);
         buf
     })
 }
 
-/// Take a thread's result, or `None` if the deadline passes first.
+/// Waits until `deadline` for the next value. Returns `None` if the
+/// channel disconnects or the wait times out. A value already in the
+/// queue is available even after the deadline.
 pub fn recv_bounded<T>(rx: &Receiver<T>, deadline: Instant) -> Option<T> {
-    rx.recv_timeout(budget::left(deadline, Instant::now())).ok()
+    rx.recv_timeout(budget::remaining_time(deadline, Instant::now()))
+        .ok()
 }
 
-/// Store a collection that arrived in `into`, and report whether it did.
-fn collected<T>(arrived: Option<T>, into: &mut T) -> RunEvent {
+/// Stores the pipe thread's result if it arrived and tells [`Run`]
+/// whether to continue waiting for other results.
+fn record_pipe_result<T>(arrived: Option<T>, into: &mut T) -> RunEvent {
     match arrived {
         Some(value) => {
             *into = value;
