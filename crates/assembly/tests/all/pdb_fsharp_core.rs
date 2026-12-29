@@ -225,15 +225,39 @@ fn fsharp_core_sourcelink_json_maps_to_github() {
         .expect("sourcelink lookup succeeds")
         .expect("FSharp.Core's PDB carries a SourceLink record");
 
-    // The SourceLink document is a JSON `{ "documents": { "<prefix>*": "<url>*" } }`
-    // mapping; FSharp.Core's points at the dotnet source on GitHub.
+    let document = (1..=pdb.document_count())
+        .map(|rid| pdb.document_name(rid).expect("document name decodes"))
+        .find(|name| name.replace('\\', "/").ends_with("/FSharp.Core/printf.fs"))
+        .expect("FSharp.Core has a printf.fs document");
+    let url = resolve_document(&json, &document).expect("SourceLink must map the PDB's printf.fs");
     assert!(
-        json.contains("\"documents\""),
-        "SourceLink JSON should have a documents map; got: {}",
-        &json[..json.len().min(120)]
+        url.starts_with("https://raw.githubusercontent.com/dotnet/")
+            && url.ends_with("/src/FSharp.Core/printf.fs"),
+        "unexpected SourceLink target for {document:?} at {url}"
     );
-    assert!(
-        json.contains("raw.githubusercontent.com"),
-        "FSharp.Core SourceLink should map to GitHub raw URLs"
-    );
+}
+
+/// The SDK fixture uses trailing wildcards on both sides of its build-root rule.
+fn resolve_document(json: &str, document: &str) -> Option<String> {
+    let map: serde_json::Value = serde_json::from_str(json).ok()?;
+    let (prefix, target) = map["documents"]
+        .as_object()?
+        .iter()
+        .filter_map(|(pattern, target)| Some((pattern.strip_suffix('*')?, target)))
+        .filter(|(prefix, _)| document.starts_with(prefix))
+        .max_by_key(|(prefix, _)| prefix.len())?;
+    let base = target.as_str()?.strip_suffix('*')?;
+    let relative = document.strip_prefix(prefix)?.replace('\\', "/");
+    Some(format!("{base}{relative}"))
+}
+
+#[test]
+fn github_text_outside_a_matching_document_rule_does_not_resolve() {
+    let document = "/build/src/FSharp.Core/printf.fs";
+    for json in [
+        r#"{"documents":{},"comment":"raw.githubusercontent.com"}"#,
+        r#"{"documents":{"/other/*":"https://raw.githubusercontent.com/dotnet/fsharp/main/*"}}"#,
+    ] {
+        assert_eq!(resolve_document(json, document), None);
+    }
 }
