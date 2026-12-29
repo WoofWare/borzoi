@@ -732,19 +732,27 @@ fn fates(batch: &[Played], shut_down: bool) -> BTreeMap<RequestId, Fate> {
     out
 }
 
-/// How many `publish_diagnostics` computations each URI is spared in a batch
-/// handed over whole: one per open or change a later live sync of the same URI
-/// supersedes.
-fn spared_publishes(batch: &[Played], shut_down: bool) -> BTreeMap<String, usize> {
-    let barrier = barrier(batch, shut_down);
-    let mut out = BTreeMap::new();
-    for (i, played) in batch[..barrier].iter().enumerate() {
-        if let Some((uri, _, true)) = &played.sync
-            && batch[i + 1..barrier]
+/// A sequential session diagnoses every open or change. A coalescing
+/// session can skip precisely those superseded by a later live sync.
+#[derive(Default)]
+struct PublishWork {
+    sequential: usize,
+    spared: usize,
+}
+
+fn publish_work(batch: &[Played], shut_down: bool) -> BTreeMap<String, PublishWork> {
+    let live = &batch[..barrier(batch, shut_down)];
+    let mut out = BTreeMap::<String, PublishWork>::new();
+    for (i, played) in live.iter().enumerate() {
+        if let Some((uri, _, true)) = &played.sync {
+            let work = out.entry(uri.clone()).or_default();
+            work.sequential += 1;
+            if live[i + 1..]
                 .iter()
                 .any(|p| p.sync.as_ref().is_some_and(|s| &s.0 == uri))
-        {
-            *out.entry(uri.clone()).or_default() += 1;
+            {
+                work.spared += 1;
+            }
         }
     }
     out
@@ -1388,23 +1396,34 @@ fn run_case(case: &Case, coverage: &RefCell<Coverage>) -> Result<(), TestCaseErr
                 )));
             }
             // A superseded sync publishes nothing; every other one does.
-            let spared = spared_publishes(&played, shut_down);
-            coverage.borrow_mut().spared_publishes += spared.values().sum::<usize>();
+            let work = publish_work(&played, shut_down);
             let uris: BTreeSet<&String> = seen_sequential
                 .publishes
                 .keys()
                 .chain(seen_coalescing.publishes.keys())
+                .chain(work.keys())
                 .collect();
             for uri in uris {
                 let got = seen_coalescing.publishes.get(uri).copied().unwrap_or(0);
-                let sequential = seen_sequential.publishes.get(uri).copied().unwrap_or(0);
-                let want = sequential.checked_sub(spared.get(uri).copied().unwrap_or(0));
-                if Some(got) != want {
+                let ran = seen_sequential.publishes.get(uri).copied().unwrap_or(0);
+                let required = work.get(uri).map_or(0, |w| w.sequential);
+                let spared = work.get(uri).map_or(0, |w| w.spared);
+                // Watch events can require extra work in both sessions.
+                if ran < required || ran.checked_sub(spared) != Some(got) {
                     return Err(fail(format!(
-                        "batch {b}: the coalescing session diagnosed {uri} {got} times; \
-                         the sequential one {sequential} times, spared {:?}",
-                        spared.get(uri)
+                        "batch {b}: {uri} requires {required} syncs, saw {ran} sequential and {got} coalesced, expected to spare {spared}"
                     )));
+                }
+                if case.push && required > spared {
+                    let Some(last) = sequential.published.get(uri) else {
+                        return Err(fail(format!("batch {b}: missing diagnostics for {uri}")));
+                    };
+                    if coalescing.published.get(uri) != Some(last) {
+                        return Err(fail(format!(
+                            "batch {b}: different final diagnostics for {uri}"
+                        )));
+                    }
+                    coverage.borrow_mut().spared_publishes += spared;
                 }
             }
         }
@@ -1607,6 +1626,21 @@ fn on_server_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) ->
 /// ones.
 fn pinned_cases() -> Vec<Case> {
     vec![
+        // Both URIs must publish even if one is absent from both sessions'
+        // observations. Only the first B text is superseded.
+        Case {
+            push: true,
+            batches: vec![Batch {
+                writes: vec![],
+                ops: vec![
+                    Op::Sync(Doc::Src(Src::B), 0),
+                    Op::Sync(Doc::Src(Src::A), 0),
+                    Op::Sync(Doc::Src(Src::B), 3),
+                ],
+                chunks: vec![],
+                mid_run: None,
+            }],
+        },
         // Chunked: both sweeps start before the cancellation arrives, so the
         // second answers the first `ServerCancelled`, and `exit` abandons the
         // second; handed over whole, the first would be abandoned instead
