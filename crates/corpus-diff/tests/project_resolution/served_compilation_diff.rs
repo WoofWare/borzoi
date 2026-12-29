@@ -1,25 +1,15 @@
-//! The compilation the LSP serves, held to what a real build hands fsc
-//! (#1482).
+//! Compare the inputs the LSP uses with those a real build passes to
+//! the F# compiler. The corpus runner gives FCS the LSP's inputs, so
+//! agreement there could hide an error in those inputs.
 //!
-//! The whole-project differential hands FCS the sources, defines, language
-//! version and references borzoi derived, so an input both sides share is
-//! agreement there. Here each fixture project is built for real
-//! (`borzoi_oracle_harness::msbuild_oracle::fsc_args`: `dotnet msbuild
-//! -restore -t:Build`, the `Fsc` task's response file read), then loaded as
-//! the differential loads it (`load_lsp_project_with_options`), and the two
-//! compared in those four dimensions
-//! (`borzoi_corpus_diff::served_compilation`). Each fixture pins the exact
-//! set of differences, each with its reason: any other fails, and so does a
-//! pinned one that no longer occurs, so fixing a wrong input fails the test
-//! until its entry goes.
+//! For each fixture, check the ordered sources, conditional compilation
+//! symbols, language version and assembly references. Compare assemblies
+//! by the identity in their manifest. For example, a reference assembly
+//! under `obj/ref` can have the same identity as its counterpart in `bin`.
 //!
-//! References are compared by manifest identity: fsc is handed a project
-//! reference's reference assembly under `obj/ref`, the LSP its output under
-//! `bin`, which carry one identity.
-//!
-//! The table of fixtures is closed and hand-written. The pinned corpus
-//! projects, and compiler switches outside the four dimensions, are not
-//! compared.
+//! Each fixture lists the differences we expect and explains them.
+//! The test fails both when a new difference appears and when a known
+//! one disappears. It covers only these fixtures and compiler settings.
 
 use std::path::{Path, PathBuf};
 
@@ -35,7 +25,7 @@ use borzoi_oracle_harness::msbuild_oracle::{
 
 use super::load_options;
 
-/// The environment every build here inherits: this process's, read once.
+/// Reuse the test process's environment for every build.
 fn inherited_environment() -> &'static BuildEnvironment {
     static ENVIRONMENT: std::sync::OnceLock<BuildEnvironment> = std::sync::OnceLock::new();
     ENVIRONMENT.get_or_init(|| BuildEnvironment::inherited(std::env::vars()))
@@ -58,8 +48,8 @@ fn identity_of(dll: &Path) -> Result<AssemblyIdentity, String> {
     })
 }
 
-/// A plain net10.0 project around `property_group`, compiling `A.fs` then
-/// `B.fs`, with `items` inside its item group.
+/// Make a .NET 10 project that compiles `A.fs` followed by `B.fs`.
+/// Insert the supplied properties and items in the corresponding groups.
 fn project(property_group: &str, items: &str) -> String {
     format!(
         "<Project Sdk=\"Microsoft.NET.Sdk\">\n\
@@ -69,8 +59,8 @@ fn project(property_group: &str, items: &str) -> String {
     )
 }
 
-/// One fixture: its files under a fresh directory, the project the build and
-/// the load start from, and every difference it is expected to show.
+/// The files for one test, the project to build and the differences
+/// we expect between the build and the LSP.
 struct Fixture {
     name: &'static str,
     files: Vec<(&'static str, String)>,
@@ -78,15 +68,15 @@ struct Fixture {
     expected: Vec<(Difference, &'static str)>,
 }
 
-const SDK_DEFINE: &str = "added by the SDK's targets at build time, which the evaluation \
-                          the LSP serves does not run (#1250, docs/sdk-implicit-defines-plan.md)";
+const SDK_DEFINE: &str = "the SDK adds this symbol at build time. The LSP only evaluates \
+                          the project (#1250, docs/sdk-implicit-defines-plan.md)";
 
-const SDK_EVALUATION_DEFINE: &str = "set at evaluation by the SDK's props, behind a gate on \
-                                     $(DefineConstants) the LSP's evaluation leaves undecided \
+const SDK_EVALUATION_DEFINE: &str = "the SDK defines this symbol conditionally. The LSP cannot \
+                                     evaluate the condition on $(DefineConstants) \
                                      (#1250, docs/sdk-implicit-defines-plan.md)";
 
-/// The defines the SDK hands fsc for a Debug net10.0 build that the LSP does
-/// not serve.
+/// List the symbols that the SDK defines in a Debug build for .NET 10
+/// and the LSP omits.
 fn sdk_defines() -> Vec<(Difference, &'static str)> {
     let evaluated = ["TRACE"].into_iter().map(|d| {
         (
@@ -119,9 +109,8 @@ fn sdk_defines() -> Vec<(Difference, &'static str)> {
         .collect()
 }
 
-const GENERATED_SOURCE: &str = "generated under obj/ by the build's targets (assembly \
-                                attributes and the target framework attribute); the LSP \
-                                serves the project's own Compile items";
+const GENERATED_SOURCE: &str = "the build generates assembly and target framework attributes under \
+                                obj/. The LSP uses the project's own Compile items";
 
 fn generated_sources(name: &str) -> Vec<(Difference, &'static str)> {
     [
@@ -196,8 +185,7 @@ fn fixtures() -> Vec<Fixture> {
     ]
 }
 
-/// A fixture laid out, built and loaded: the project file, the compilation
-/// a real build handed fsc, and the project as the differential loads it.
+/// A fixture with the inputs from a real build and from the LSP loader.
 struct Built {
     _dir: tempfile::TempDir,
     project: PathBuf,
@@ -220,19 +208,27 @@ fn build(fixture: &Fixture) -> Built {
         environment: inherited_environment(),
         inputs: &inputs,
     })
-    .unwrap_or_else(|e| panic!("`{}` builds: {e:?}", fixture.name));
+    .unwrap_or_else(|e| panic!("could not build `{}`: {e:?}", fixture.name));
     let invocation = build
         .invocations
         .iter()
         .find(|i| i.project == project)
-        .unwrap_or_else(|| panic!("`{}`: fsc ran for the entry: {build:#?}", fixture.name));
-    let args = invocation
-        .arguments()
-        .unwrap_or_else(|e| panic!("`{}`: the response file reads: {e:?}", fixture.name));
+        .unwrap_or_else(|| {
+            panic!(
+                "no compiler invocation for the entry project of `{}`: {build:#?}",
+                fixture.name
+            )
+        });
+    let args = invocation.arguments().unwrap_or_else(|e| {
+        panic!(
+            "could not read the response file for `{}`: {e:?}",
+            fixture.name
+        )
+    });
     let built = Compilation::built(&project, &args, &mut identity_of)
         .unwrap_or_else(|e| panic!("`{}`: {e:?}", fixture.name));
     let loaded = load_lsp_project_with_options(&project, &load_options())
-        .unwrap_or_else(|e| panic!("`{}` loads: {e:?}", fixture.name));
+        .unwrap_or_else(|e| panic!("could not load `{}`: {e:?}", fixture.name));
     Built {
         _dir: dir,
         project,
@@ -242,7 +238,7 @@ fn build(fixture: &Fixture) -> Built {
 }
 
 fn served(loaded: &LoadedProject) -> Compilation {
-    Compilation::served(loaded, &mut identity_of).expect("the served references read")
+    Compilation::served(loaded, &mut identity_of).expect("read the references used by the LSP")
 }
 
 #[test]
@@ -259,9 +255,9 @@ fn the_served_compilation_differs_from_a_real_build_only_as_named() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// A fault planted on the served side alone is reported as unclassified:
-/// a define dropped, the two sources swapped, a reference dropped, another
-/// language version.
+/// If we remove a symbol, swap two files, omit a reference or change
+/// the language version on the LSP side, the comparison should report
+/// an unexpected difference.
 #[test]
 fn a_fault_in_the_served_compilation_is_unclassified() {
     let fixture = fixtures().remove(0);

@@ -1,12 +1,15 @@
-//! D1(G, C), the project-graph oracle held to itself
-//! (`borzoi_oracle_harness::project_graph`): over generated graphs G, FCS
-//! checking a consumer B with each referenced project from source (an
-//! `FSharpReference` whose `-r:` names no file) answers, in currency C (B's
-//! whole-project file records and diagnostics), exactly what it answers with
-//! each referenced project as the DLL FCS's compiler built on the same
-//! argument vector. Its one assumption: FCS's check and FCS's compile agree
-//! on one argument vector. Later stages that hold a DLL-derived oracle to the
-//! source walk rest on this, each adding D1 in its own currency.
+//! Does FCS give the same answers when we reference a library's source
+//! and when we reference its compiled DLL?
+//!
+//! Check the consumer twice and compare every symbol use and diagnostic.
+//! For example, if the consumer refers to an internal value that it can't
+//! access, FCS should report the same error both times.
+//!
+//! This is the D1(G, C) check in the crate's `AGENTS.md`. G is a generated
+//! project graph and C is the consumer's whole-project result. The check
+//! assumes FCS interprets the same arguments consistently when checking
+//! and compiling the library. It makes no claim about the arguments a
+//! real build would pass.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -40,7 +43,7 @@ fn project(n: &str, sources: Vec<(String, String)>, refs: &[&str]) -> FixturePro
     }
 }
 
-/// The uses of every checked file in `response`.
+/// Iterate over all symbol uses in the checked files.
 fn uses(response: &GraphResponse) -> impl Iterator<Item = &Value> {
     response
         .files
@@ -48,7 +51,7 @@ fn uses(response: &GraphResponse) -> impl Iterator<Item = &Value> {
         .flat_map(|f| f["Uses"].as_array().into_iter().flatten())
 }
 
-/// The error-severity diagnostics of every checked file in `response`.
+/// Collect errors from the checked files.
 fn errors(response: &GraphResponse) -> Vec<&Value> {
     response
         .files
@@ -62,7 +65,8 @@ fn binds(response: &GraphResponse, full_name: &str, assembly: &str) -> bool {
     uses(response).any(|u| u["FullName"] == full_name && u["Assembly"] == assembly)
 }
 
-/// The elements of `xs` that `ys` does not match, as a multiset.
+/// List the elements left in `xs` after removing one occurrence per
+/// matching element in `ys`.
 fn unmatched(xs: &[Value], ys: &[Value]) -> Vec<String> {
     let mut pool: BTreeMap<String, usize> = BTreeMap::new();
     for y in ys {
@@ -80,8 +84,9 @@ fn unmatched(xs: &[Value], ys: &[Value]) -> Vec<String> {
         .collect()
 }
 
-/// Where two answers differ in currency C: the whole-project diagnostics,
-/// and each file's records and diagnostics, as multisets.
+/// Compare project diagnostics, then compare uses and
+/// diagnostics file by file. Order matters for the files. For each
+/// file, only the contents and number of occurrences must match.
 fn answer_diff(source: &GraphResponse, dll: &GraphResponse) -> Vec<String> {
     let mut out = Vec::new();
     for x in unmatched(&source.diagnostics, &dll.diagnostics) {
@@ -136,17 +141,16 @@ fn answer_diff(source: &GraphResponse, dll: &GraphResponse) -> Vec<String> {
     out
 }
 
-/// One D1 comparison: `check`'s answer with every project of its closure
-/// from source, and where it differs from the answer with every one as the
-/// DLL FCS's compiler built.
-struct D1 {
+/// The result of checking the consumer against the library's source,
+/// along with any differences from checking it against the DLL.
+struct ReferenceComparison {
     source: GraphResponse,
-    /// Where the two disagree, or a premise failed.
+    /// Differences between results or violations of the test assumptions.
     problems: Vec<String>,
 }
 
-/// Compile every project of `check`'s closure, dependencies first, each
-/// against the DLLs compiled before it. A compile error is a fixture bug.
+/// Compile the projects that `check` depends on, starting with their
+/// dependencies. Every generated dependency must compile.
 fn compile_closure(
     oracle: &mut ProjectGraphOracle,
     fixture: &ProjectGraphFixture,
@@ -169,11 +173,14 @@ fn compile_closure(
     compiled
 }
 
-/// [`D1`] for `check` in `fixture`. Premises, each a problem when broken:
-/// the source answer reads every project of the closure from source (and
-/// FCS's check of each finds no error, since each compiled), and the DLL
-/// answer reads none.
-fn d1(oracle: &mut ProjectGraphOracle, fixture: &ProjectGraphFixture, check: &PlainName) -> D1 {
+/// Check the consumer twice. First read every dependency from
+/// source without errors. The second should read them all as DLLs.
+/// Report any differences in what FCS says about the consumer.
+fn compare_source_and_dll_references(
+    oracle: &mut ProjectGraphOracle,
+    fixture: &ProjectGraphFixture,
+    check: &PlainName,
+) -> ReferenceComparison {
     let framework = framework_references();
     let compiled = compile_closure(oracle, fixture, check);
     let source = oracle
@@ -191,16 +198,16 @@ fn d1(oracle: &mut ProjectGraphOracle, fixture: &ProjectGraphFixture, check: &Pl
     let from_source: BTreeSet<String> = source.referenced.iter().map(|r| r.id.clone()).collect();
     if from_source != closure {
         problems.push(format!(
-            "the source answer read {from_source:?} from source, the closure is {closure:?}"
+            "FCS read {from_source:?} from source. Expected the dependencies {closure:?}"
         ));
     }
     if !dll.referenced.is_empty() {
-        problems.push("the DLL answer read a project from source".to_owned());
+        problems.push("FCS read a project from source during the DLL check".to_owned());
     }
     for r in &source.referenced {
         problems.extend(r.errors().map(|e| format!("{} from source: {e}", r.id)));
     }
-    D1 { source, problems }
+    ReferenceComparison { source, problems }
 }
 
 /// The default run's seed, fixed so it is the same run everywhere.
@@ -209,12 +216,9 @@ const DEFAULT_SEED: u64 = 0x005e_ed0f_5ce5;
 /// How many cases the default run generates.
 const DEFAULT_CASES: usize = 24;
 
-/// The census of the default run's records binding into A, pinned: each
-/// key is what FCS itself reports of a record (its `SymbolKind`, its value's
-/// kind, whether it is a constructor). D1 compares whole answers, so this
-/// pins only that the compared answers contain A's surface in these forms;
-/// a kind of use the generator stopped emitting, or one that stopped
-/// binding, moves it.
+/// The kinds of library symbols FCS must see in the default run.
+/// A change here can mean we stopped generating a use or FCS stopped
+/// resolving it. Even a complete set does not prove every use resolved.
 const DEFAULT_CENSUS: &[&str] = &[
     "activepatterncase - -",
     "field field -",
@@ -227,8 +231,8 @@ const DEFAULT_CENSUS: &[&str] = &[
     "unioncase - -",
 ];
 
-/// A generated case's fixture: A (under [`LIBRARY_DEFINE`]), the middle
-/// project when there is one, and B.
+/// Write the library, its consumer and any intermediate project.
+/// Only the library defines [`LIBRARY_DEFINE`].
 fn case_fixture(case: &Case) -> ProjectGraphFixture {
     let library = case.library.as_str();
     let mut projects = vec![FixtureProject {
@@ -250,7 +254,7 @@ fn case_fixture(case: &Case) -> ProjectGraphFixture {
     ProjectGraphFixture::materialise(projects).expect("a generated graph")
 }
 
-/// The lines of B's `Use.fs`, 1-based, on which `answer` has an error.
+/// Return the one-based line numbers where FCS reported errors.
 fn error_lines(answer: &GraphResponse) -> BTreeSet<u64> {
     errors(answer)
         .into_iter()
@@ -258,9 +262,8 @@ fn error_lines(answer: &GraphResponse) -> BTreeSet<u64> {
         .collect()
 }
 
-/// The census key of a record: FCS's `SymbolKind`, the kind of value it
-/// names (`module`, `member`, `local`, or `-` for none), and whether it is
-/// a constructor.
+/// Group uses by symbol kind, value kind and whether the use calls
+/// a constructor. A dash represents an absent value kind.
 fn census_key(record: &Value) -> String {
     format!(
         "{} {} {}",
@@ -274,23 +277,25 @@ fn census_key(record: &Value) -> String {
     )
 }
 
-/// Run D1 over `cases` (each a seed and an index), failing on any
-/// disagreement, broken premise, or case whose answers hold no record of A,
-/// and, for a pinned run, unless the census of records binding into A is
-/// the pinned one.
-fn d1_over_generated_cases(cases: &[(u64, usize)], pinned_census: Option<&[&str]>) {
-    println!("D1 over {} generated cases: {cases:?}", cases.len());
+/// Compare source and DLL references for each seed and index. Require
+/// the consumer to resolve the library's known exports. When
+/// `pinned_census` is present, check the exact set of kinds it uses too.
+fn compare_generated_references(cases: &[(u64, usize)], pinned_census: Option<&[&str]>) {
+    println!(
+        "Comparing source and DLL references in {} generated cases: {cases:?}",
+        cases.len()
+    );
     let mut oracle = ProjectGraphOracle::default();
     let mut failures = Vec::new();
     let mut census: BTreeSet<String> = BTreeSet::new();
     for &(seed, i) in cases {
         let case = generate(seed, i);
         let fixture = case_fixture(&case);
-        let D1 {
+        let ReferenceComparison {
             source,
             mut problems,
-        } = d1(&mut oracle, &fixture, &name(&case.consumer));
-        // Exact must-commit points, each a name unique by construction.
+        } = compare_source_and_dll_references(&mut oracle, &fixture, &name(&case.consumer));
+        // Each of these names is unique, so we know where it must resolve.
         let anchor = format!("{}.anchor", anchor_module(&case));
         if !binds(&source, &anchor, &case.library) {
             problems.push(format!(
@@ -298,8 +303,8 @@ fn d1_over_generated_cases(cases: &[(u64, usize)], pinned_census: Option<&[&str]
                 case.library
             ));
         }
-        // The define-dependent export binds into A at the type A's define
-        // gives it, so a define lost on both sides fails too.
+        // Check the expected type as well as agreement. Both checks
+        // could otherwise pass after losing the same define.
         let defined = format!("{}.defined", anchor_module(&case));
         let defined_type = uses(&source)
             .find(|u| {
@@ -310,7 +315,7 @@ fn d1_over_generated_cases(cases: &[(u64, usize)], pinned_census: Option<&[&str]
             .and_then(|u| u["Value"]["TypeCanon"].as_str());
         if defined_type != Some("System.Int32") {
             problems.push(format!(
-                "`{DEFINED_USE}{defined}` does not bind into {} as the int {LIBRARY_DEFINE} makes it: {defined_type:?}",
+                "expected `{DEFINED_USE}{defined}` to resolve to an int in {} with {LIBRARY_DEFINE} defined. Got {defined_type:?}",
                 case.library
             ));
         }
@@ -323,7 +328,10 @@ fn d1_over_generated_cases(cases: &[(u64, usize)], pinned_census: Option<&[&str]
             .filter(|u| u["Assembly"] == case.library.as_str())
             .collect();
         if into_a.is_empty() {
-            problems.push(format!("no record binds into {}", case.library));
+            problems.push(format!(
+                "FCS reported no uses of symbols from {}",
+                case.library
+            ));
         }
         census.extend(into_a.into_iter().map(census_key));
         if !problems.is_empty() {
@@ -339,12 +347,12 @@ fn d1_over_generated_cases(cases: &[(u64, usize)], pinned_census: Option<&[&str]
             ));
         }
     }
-    println!("census of records binding into the library: {census:?}");
+    println!("kinds of library symbols the consumer used: {census:?}");
     if let Some(pinned) = pinned_census {
         let pinned: BTreeSet<String> = pinned.iter().map(|k| (*k).to_owned()).collect();
         if census != pinned {
             failures.push(format!(
-                "the census of records binding into the library moved: missing {:?}, new {:?}",
+                "the consumer used different kinds of library symbols. Missing {:?}, new {:?}",
                 pinned.difference(&census).collect::<Vec<_>>(),
                 census.difference(&pinned).collect::<Vec<_>>()
             ));
@@ -353,16 +361,17 @@ fn d1_over_generated_cases(cases: &[(u64, usize)], pinned_census: Option<&[&str]
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// D1 over the default run.
+/// Check the default cases and the kinds of library symbols they use.
 #[test]
 #[ignore = "drives FCS; use --ignored for oracle smoke"]
 fn source_references_equal_compiled_dlls_on_generated_graphs() {
     let cases: Vec<(u64, usize)> = (0..DEFAULT_CASES).map(|i| (DEFAULT_SEED, i)).collect();
-    d1_over_generated_cases(&cases, Some(DEFAULT_CENSUS));
+    compare_generated_references(&cases, Some(DEFAULT_CENSUS));
 }
 
-/// D1 over a wider run: `BORZOI_SOURCE_REF_SEED` and `BORZOI_SOURCE_REF_CASES`
-/// choose it (default: the default seed's first 200 cases).
+/// Compare source and DLL references in 200 cases by default.
+/// Set `BORZOI_SOURCE_REF_SEED` and `BORZOI_SOURCE_REF_CASES` to
+/// choose a different seed and number of cases.
 #[test]
 #[ignore = "deep: hundreds of FCS compiles; run by hand"]
 fn deep_source_references_equal_compiled_dlls_on_generated_graphs() {
@@ -373,12 +382,11 @@ fn deep_source_references_equal_compiled_dlls_on_generated_graphs() {
         s.parse().expect("BORZOI_SOURCE_REF_CASES is a count")
     });
     let cases: Vec<(u64, usize)> = (0..count).map(|i| (seed, i)).collect();
-    d1_over_generated_cases(&cases, None);
+    compare_generated_references(&cases, None);
 }
 
-/// The generator's coverage over the default run: every declaration kind A
-/// can export occurs, and so does each dimension that decides what B sees.
-/// Pure, so it runs without FCS.
+/// Check that the default cases include every kind of declaration
+/// and vary what the consumer can see. This test needs no FCS process.
 #[test]
 fn the_generated_graphs_cover_every_declaration_kind() {
     let mut seen = BTreeSet::new();
@@ -421,9 +429,8 @@ fn the_generated_graphs_cover_every_declaration_kind() {
     );
 }
 
-/// The must-bind-internal cell, and D1 over it: a friend's use of an
-/// internal binds only when the consumer's assembly name is the one the
-/// library's `InternalsVisibleTo` names.
+/// An internal value is visible to the consumer only when the library's
+/// `InternalsVisibleTo` attribute names the consumer's assembly.
 #[test]
 #[ignore = "drives FCS; use --ignored for oracle smoke"]
 fn a_friend_binds_an_internal_only_under_its_assembly_name() {
@@ -456,7 +463,7 @@ fn a_friend_binds_an_internal_only_under_its_assembly_name() {
         ProjectGraphFixture::materialise(vec![library, consumer]).expect("a graph")
     };
     let mut oracle = ProjectGraphOracle::default();
-    let named = d1(&mut oracle, &friend("Bee"), &name("Bee"));
+    let named = compare_source_and_dll_references(&mut oracle, &friend("Bee"), &name("Bee"));
     assert!(named.problems.is_empty(), "{}", named.problems.join("\n"));
     assert!(
         binds(&named.source, "Alpha.Hidden.secret", "Ay"),
@@ -469,7 +476,7 @@ fn a_friend_binds_an_internal_only_under_its_assembly_name() {
         named.source
     );
 
-    let other = d1(&mut oracle, &friend("NotBee"), &name("Bee"));
+    let other = compare_source_and_dll_references(&mut oracle, &friend("NotBee"), &name("Bee"));
     assert!(other.problems.is_empty(), "{}", other.problems.join("\n"));
     assert!(
         error_lines(&other.source).contains(&3),
@@ -478,9 +485,9 @@ fn a_friend_binds_an_internal_only_under_its_assembly_name() {
     );
 }
 
-/// Two references that declare one name: FCS takes the later one, so a
-/// project passed from source keeps its DLL's place in the reference order.
-/// Both from source, both DLLs, and each mix bind alike.
+/// When two references define the same name, FCS selects the later one.
+/// Check that the order still decides the result for every combination
+/// of source and DLL references.
 #[test]
 #[ignore = "drives FCS; use --ignored for oracle smoke"]
 fn a_reference_from_source_keeps_its_place_in_the_order() {
@@ -535,10 +542,9 @@ fn a_reference_from_source_keeps_its_place_in_the_order() {
     }
 }
 
-/// The file records describe the code the compile compiles. FCS's per-file
-/// check defines `EDITING`, which the compile does not; here A and B each
-/// say one thing under `EDITING` and another without, and the records must
-/// read the compiled branch.
+/// FCS defines `EDITING` for a single-file check. When checking the
+/// whole project it must report the same branches the compiler uses,
+/// even when `#if EDITING` changes declarations in both projects.
 #[test]
 #[ignore = "drives FCS; use --ignored for oracle smoke"]
 fn file_records_read_the_branch_the_build_compiled() {
@@ -563,9 +569,9 @@ fn file_records_read_the_branch_the_build_compiled() {
     ])
     .expect("a graph");
     let mut oracle = ProjectGraphOracle::default();
-    let D1 {
+    let ReferenceComparison {
         source, problems, ..
-    } = d1(&mut oracle, &fixture, &name("App"));
+    } = compare_source_and_dll_references(&mut oracle, &fixture, &name("App"));
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     assert!(
         errors(&source).is_empty() && source.errors().next().is_none(),
@@ -582,7 +588,7 @@ fn file_records_read_the_branch_the_build_compiled() {
     );
 }
 
-/// Puts `path`'s modification time back to `stamp`.
+/// Restore the modification time of `path` to `stamp`.
 fn set_modified(path: &Path, stamp: std::time::SystemTime) {
     std::fs::File::options()
         .write(true)
@@ -591,9 +597,9 @@ fn set_modified(path: &Path, stamp: std::time::SystemTime) {
         .unwrap_or_else(|e| panic!("put {}'s timestamp back: {e}", path.display()));
 }
 
-/// The resident oracle never answers from anything an earlier request read:
-/// a referenced project's source, and a referenced DLL, each rewritten with
-/// its timestamp put back, are read afresh.
+/// Rewrite a referenced source file or DLL and restore its original
+/// timestamp. The next check must use the new contents even when we
+/// reuse the same FCS process.
 #[test]
 #[ignore = "drives FCS; use --ignored for oracle smoke"]
 fn a_rewritten_reference_is_read_afresh_whatever_its_timestamp() {
@@ -695,15 +701,11 @@ fn a_rewritten_reference_is_read_afresh_whatever_its_timestamp() {
     );
 }
 
-/// A DLL reference is an assembly, read from its manifest at the boundary:
-/// `fcs-dump` refuses a DLL and a project reference of one assembly name
-/// (which leave FCS to pick one, and which the request type cannot express),
-/// a DLL that does not exist (FCS would check against its own FSharp.Core),
-/// a DLL whose manifest names another assembly than its file, and a FIFO
-/// named like a DLL (unopened). The graph check runs through the guarded
-/// project check the other project-check oracles use, so it also refuses two
-/// sources FCS takes for one file and a line directive. A raw request is only
-/// ever a check.
+/// Reject references whose identity is ambiguous or unverifiable.
+/// Examples include references to the same assembly by source and DLL,
+/// a missing DLL, a file whose name disagrees with its assembly manifest
+/// and a named pipe ending in `.dll`. The check must also reject duplicate
+/// source paths and line directives that make locations ambiguous.
 #[test]
 #[ignore = "drives FCS; use --ignored for oracle smoke"]
 fn the_oracle_refuses_references_it_cannot_identify() {
@@ -867,9 +869,8 @@ fn the_oracle_refuses_references_it_cannot_identify() {
     }
 }
 
-/// A project reference the consumer never uses is still imported, and the
-/// oracle verifies that it was: every reference the request names must be
-/// one FCS imported.
+/// FCS must import every project the request references, even if
+/// the consumer uses none of its declarations.
 #[test]
 #[ignore = "drives FCS; use --ignored for oracle smoke"]
 fn an_unused_reference_is_imported_from_source() {
@@ -887,12 +888,13 @@ fn an_unused_reference_is_imported_from_source() {
     ])
     .expect("a graph");
     let mut oracle = ProjectGraphOracle::default();
-    let D1 { source, problems } = d1(&mut oracle, &fixture, &name("App"));
+    let ReferenceComparison { source, problems } =
+        compare_source_and_dll_references(&mut oracle, &fixture, &name("App"));
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     assert_eq!(source.referenced.len(), 1, "{source:#?}");
 }
 
-/// An executable compiles under the same template a library does.
+/// Compile an executable using the same argument template as for libraries.
 #[test]
 #[ignore = "drives FCS; use --ignored for oracle smoke"]
 fn an_executable_compiles() {
@@ -918,9 +920,8 @@ fn an_executable_compiles() {
     );
 }
 
-/// A compile whose DLL would reference an assembly the request leaves out
-/// (System.Runtime, which the compiler finds by itself) is refused, as the
-/// check refuses it.
+/// Reject a build that would depend on an assembly missing from the
+/// request, even if the compiler can find `System.Runtime` on its own.
 #[test]
 #[ignore = "drives FCS; use --ignored for oracle smoke"]
 fn a_compile_refuses_an_assembly_the_request_does_not_name() {
@@ -968,8 +969,8 @@ fn a_compile_refuses_an_assembly_the_request_does_not_name() {
     }
 }
 
-/// A failed compile names no output, even where an earlier compile left a
-/// DLL in place.
+/// A failed build must report no output, even if a previous build
+/// left a DLL at the requested path.
 #[test]
 #[ignore = "drives FCS; use --ignored for oracle smoke"]
 fn a_failed_compile_names_no_output() {
@@ -998,9 +999,9 @@ fn a_failed_compile_names_no_output() {
     assert_eq!(answer.output, None, "{answer:#?}");
 }
 
-/// The #1001 shape, pinned: A declares its own `List` module in a namespace
-/// B opens. `List.mine` binds into A and `List.map` into FSharp.Core, from
-/// source as with the DLL.
+/// Suppose a library exports a `List` module in a namespace that the
+/// consumer opens. `List.mine` should resolve to the library and
+/// `List.map` to FSharp.Core, whether FCS reads the source or the DLL.
 #[test]
 #[ignore = "drives FCS; use --ignored for oracle smoke"]
 fn a_referenced_projects_own_list_module_binds_beside_fsharp_core() {
@@ -1027,9 +1028,9 @@ fn a_referenced_projects_own_list_module_binds_beside_fsharp_core() {
     ])
     .expect("a graph");
     let mut oracle = ProjectGraphOracle::default();
-    let D1 {
+    let ReferenceComparison {
         source, problems, ..
-    } = d1(&mut oracle, &fixture, &name("App"));
+    } = compare_source_and_dll_references(&mut oracle, &fixture, &name("App"));
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     assert!(
         errors(&source).is_empty() && source.errors().next().is_none(),

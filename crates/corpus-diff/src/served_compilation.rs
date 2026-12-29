@@ -1,25 +1,18 @@
-//! The compilation the LSP serves, compared with what a real build hands fsc.
+//! Compare the project Borzoi loaded with the inputs MSBuild gave the F# compiler.
 //!
-//! The whole-project differential hands FCS the sources, defines, language
-//! version and references borzoi derived ([`crate::LoadedProject`],
-//! [`crate::UsesProjectOracle::uses_project`]), so an input both sides share
-//! cannot show as a disagreement there. This compares those four dimensions
-//! with the arguments of a real build's `Fsc` invocation
-//! ([`FscArguments`], read by `borzoi_oracle_harness::msbuild_oracle::fsc_args`)
-//! and returns every difference as a value: a caller names each one it
-//! expects, with its reason, and any other fails.
+//! When the corpus runner checks name resolution, it gives F# Compiler Service
+//! (FCS) the same inputs as Borzoi. If Borzoi missed a file, both could agree
+//! on the wrong answer. To check those inputs separately, construct two
+//! [`Compilation`]s.
 //!
-//! The comparison is a pure function of two [`Compilation`]s. Each side is
-//! formed from its own value, its references read into manifest identities
-//! by a reader the caller passes, since the two sides name different files
-//! for one assembly (fsc a project reference's reference assembly under
-//! `obj/ref`, the LSP its output under `bin`).
+//! * [`Compilation::served`] describes what the runner gave FCS.
+//! * [`Compilation::built`] describes what MSBuild passed to `fsc`. Obtain
+//!   [`FscArguments`] from `borzoi_oracle_harness::msbuild_oracle::fsc_args`.
 //!
-//! Sources are compared as sequences, but where a source only one side
-//! compiles falls among the others is not seen. References are compared as a
-//! set of identities: which file carries an identity, and a second file of
-//! one identity, are not seen. Compiler
-//! switches outside the four dimensions are not compared.
+//! Call [`differences`] to compare source files, conditional compilation
+//! symbols, the language version and assembly references. Other compiler
+//! options are outside this check. Use [`classify`] to check each difference
+//! against a list of expected ones.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -29,8 +22,9 @@ use borzoi_oracle_harness::fsc_args::FscArguments;
 
 use crate::LoadedProject;
 
-/// An assembly's manifest identity: the fields of its `Assembly` row a binder
-/// compares, the currency references are compared in.
+/// The assembly identity in a DLL's manifest. Two files can have the same
+/// identity. For example, a build may use a reference assembly under `obj/ref`
+/// while Borzoi loads the implementation under `bin`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AssemblyIdentity {
     pub name: String,
@@ -63,40 +57,41 @@ impl fmt::Display for AssemblyIdentity {
     }
 }
 
-/// A source file, spelled relative to the project's directory where it lies
-/// under it (with `/` between segments), else as its absolute path.
+/// A source path. Files under the project directory use relative paths
+/// with `/` separators. Other files use absolute paths.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Source(pub String);
 
-/// One compilation, in the four dimensions compared.
+/// The compiler inputs we can compare for a single project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Compilation {
-    /// In the order the compiler reads them.
+    /// Source files in compilation order, including duplicates.
     pub sources: Vec<Source>,
-    /// The conditional-compilation symbols, blank ones left out.
+    /// Conditional compilation symbols, excluding blank entries.
     pub defines: BTreeSet<String>,
+    /// The requested F# language version, if specified.
     pub lang_version: Option<String>,
+    /// Each distinct assembly identity, regardless of file path.
     pub references: BTreeSet<AssemblyIdentity>,
 }
 
-/// Why a [`Compilation`] cannot be formed.
+/// Why we couldn't collect a project's compiler inputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormError {
-    /// A reference whose manifest identity the reader could not read.
+    /// The caller's `identity_of` function failed to read this assembly.
     Unreadable { reference: PathBuf, why: String },
-    /// A path that is not absolute, where one must be.
+    /// The caller supplied a relative path where an absolute path is required.
     Relative(PathBuf),
-    /// A served project with no references: the differential then hands FCS
-    /// none and lets it resolve its own SDK's framework, which is no
-    /// reference set this can describe.
+    /// Borzoi found no references. In this case FCS can choose its own
+    /// framework assemblies, so we don't know which ones to compare.
     NoReferences,
 }
 
 impl Compilation {
-    /// The compilation the LSP serves for `loaded`: what the whole-project
-    /// differential hands FCS. Its paths are handed over as they are, so a
-    /// relative one is refused: FCS would not read it from the project's
-    /// directory.
+    /// Collect the inputs the corpus runner passes to FCS for `loaded`.
+    /// The project, sources and references must have absolute paths. Pass
+    /// a function that reads the assembly identity of each referenced DLL.
+    /// Returns [`FormError::NoReferences`] if Borzoi found no references.
     pub fn served(
         loaded: &LoadedProject,
         identity_of: &mut impl FnMut(&Path) -> Result<AssemblyIdentity, String>,
@@ -114,16 +109,17 @@ impl Compilation {
             return Err(FormError::Relative(relative.clone()));
         }
         Ok(Compilation {
-            sources: sources.map(|p| source(&dir, p)).collect(),
+            sources: sources.map(|p| source_path(&dir, p)).collect(),
             defines: defines(&loaded.define_constants),
             lang_version: loaded.lang_version.clone(),
             references: references(&dir, &loaded.fcs_extra_refs, identity_of)?,
         })
     }
 
-    /// The compilation a build hands fsc in `args`, for the project file
-    /// `project`: relative paths are read from its directory, where the
-    /// `Fsc` task runs.
+    /// Collect the compiler inputs from MSBuild's `Fsc` task. Pass the
+    /// absolute path to the project file and a function that reads the
+    /// identity of each referenced DLL. Relative paths in `args` are
+    /// resolved from the project directory.
     pub fn built(
         project: &Path,
         args: &FscArguments,
@@ -135,7 +131,7 @@ impl Compilation {
             sources: args
                 .sources
                 .iter()
-                .map(|p| source(&dir, Path::new(p)))
+                .map(|p| source_path(&dir, Path::new(p)))
                 .collect(),
             defines: defines(&args.defines),
             lang_version: args.lang_version.clone(),
@@ -151,9 +147,8 @@ fn project_dir(project: &Path) -> Result<PathBuf, FormError> {
     Ok(lexically_normal(project.parent().unwrap_or(project)))
 }
 
-/// `path`, made absolute from `dir` and without `.` or `..`, spelled from
-/// `dir` where it lies under it.
-fn source(dir: &Path, path: &Path) -> Source {
+/// Express a source path relative to `dir` if it lies under `dir`.
+fn source_path(dir: &Path, path: &Path) -> Source {
     let absolute = lexically_normal(&dir.join(path));
     match absolute.strip_prefix(dir) {
         Ok(relative) => Source(
@@ -192,8 +187,7 @@ fn references(
         .collect()
 }
 
-/// `path` with `.` dropped and each `..` taking off the segment before it,
-/// as a build spells a path it combines.
+/// Remove `.` and resolve `..` without consulting the file system.
 fn lexically_normal(path: &Path) -> PathBuf {
     let mut normal = PathBuf::new();
     for component in path.components() {
@@ -208,35 +202,40 @@ fn lexically_normal(path: &Path) -> PathBuf {
     normal
 }
 
-/// One way the served compilation differs from the built one.
+/// One difference between the inputs Borzoi loaded and those MSBuild passed to `fsc`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Difference {
-    /// One occurrence of a source fsc compiles that the LSP does not serve.
+    /// One occurrence of a source file that only MSBuild lists.
     SourceOnlyBuilt(Source),
-    /// One occurrence of a source the LSP serves that fsc does not compile.
+    /// One occurrence of a source file that only Borzoi lists.
     SourceOnlyServed(Source),
-    /// The sources both compile, in another order or another number of
-    /// times: each side's sequence of them.
+    /// Both lists contain these files, but the order or the number of
+    /// occurrences differs. Each list shows all the files they share.
     SourceOrder {
         served: Vec<Source>,
         built: Vec<Source>,
     },
-    /// A symbol fsc is handed that the LSP does not fold under.
+    /// Only MSBuild defines this conditional compilation symbol.
     DefineOnlyBuilt(String),
-    /// A symbol the LSP folds under that fsc is not handed.
+    /// Only Borzoi defines this conditional compilation symbol.
     DefineOnlyServed(String),
-    /// Another language version.
+    /// Borzoi and MSBuild specify different language versions.
     LangVersion {
         served: Option<String>,
         built: Option<String>,
     },
-    /// An assembly fsc references that the LSP does not.
+    /// Only MSBuild references this assembly.
     ReferenceOnlyBuilt(AssemblyIdentity),
-    /// An assembly the LSP references that fsc does not.
+    /// Only Borzoi references this assembly.
     ReferenceOnlyServed(AssemblyIdentity),
 }
 
-/// Every way `served` differs from `built`, sorted.
+/// Return all differences in sorted order.
+///
+/// For example, if Borzoi lists `A.fs` and `B.fs` and MSBuild lists `A.fs`,
+/// `Generated.fs` and `B.fs`, the only difference is [`Difference::SourceOnlyBuilt`].
+/// The result records each occurrence of `Generated.fs` but omits its position.
+/// For assemblies, only the set of [identities](AssemblyIdentity) matters.
 pub fn differences(served: &Compilation, built: &Compilation) -> Vec<Difference> {
     let mut out = Vec::new();
     let served_sources: BTreeSet<&Source> = served.sources.iter().collect();
@@ -305,26 +304,35 @@ pub fn differences(served: &Compilation, built: &Compilation) -> Vec<Difference>
     out
 }
 
-/// How `actual` differences stand against the `expected` ones a caller names
-/// with their reasons.
+/// Differences that appeared or disappeared since the expected list was written.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Classified {
-    /// Differences no expected entry names: each a failure.
+    /// Differences the caller didn't expect.
     pub unclassified: Vec<Difference>,
-    /// Expected entries that did not occur, with their reasons: each a
-    /// failure too, since the pin is exact (a fixed input must remove its
-    /// entry).
+    /// Expected differences that didn't occur, with the caller's reasons
+    /// for expecting them.
     pub absent: Vec<(Difference, &'static str)>,
 }
 
 impl Classified {
+    /// Did every expected difference occur exactly as many times as listed,
+    /// with no other differences?
     pub fn is_exact(&self) -> bool {
         self.unclassified.is_empty() && self.absent.is_empty()
     }
 }
 
-/// Hold `actual` to exactly the `expected` differences, each expected entry
-/// naming one occurrence.
+/// Compare the observed differences with the ones the caller expects.
+/// Give a reason for each expected occurrence. Order doesn't matter.
+///
+/// ```
+/// use borzoi_corpus_diff::served_compilation::{Difference, classify};
+///
+/// let debug = Difference::DefineOnlyBuilt("DEBUG".into());
+/// let expected = [(debug.clone(), "The build uses the Debug configuration")];
+/// assert!(classify(&[debug], &expected).is_exact());
+/// assert_eq!(classify(&[], &expected).absent, expected);
+/// ```
 pub fn classify(actual: &[Difference], expected: &[(Difference, &'static str)]) -> Classified {
     let mut absent = expected.to_vec();
     let mut unclassified = Vec::new();
@@ -425,8 +433,8 @@ mod tests {
         );
     }
 
-    /// An expected difference names one occurrence: a source one side alone
-    /// compiles, listed twice where the pin names it once, is unclassified.
+    /// If we expect a generated file once and find it twice, the second
+    /// occurrence is unexpected.
     #[test]
     fn a_second_occurrence_of_a_one_sided_source_is_unclassified() {
         let g = || Source("Gen.fs".to_string());
@@ -472,13 +480,13 @@ mod tests {
     #[test]
     fn sources_are_spelled_from_the_project_directory() {
         let dir = Path::new("/p/proj");
-        assert_eq!(source(dir, Path::new("A.fs")), Source("A.fs".into()));
+        assert_eq!(source_path(dir, Path::new("A.fs")), Source("A.fs".into()));
         assert_eq!(
-            source(dir, Path::new("/p/proj/./obj/../obj/G.fs")),
+            source_path(dir, Path::new("/p/proj/./obj/../obj/G.fs")),
             Source("obj/G.fs".into())
         );
         assert_eq!(
-            source(dir, Path::new("../shared/S.fs")),
+            source_path(dir, Path::new("../shared/S.fs")),
             Source("/p/shared/S.fs".into())
         );
     }
