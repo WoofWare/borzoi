@@ -249,20 +249,16 @@ fn fresh_seed_soak_agrees_with_oracle() {
         .filter_map(|s| NuGetFramework::parse(s).ok().map(|f| (s.to_string(), f)))
         .collect();
     let np = parseable.len();
+    let mut checks = crate::common::CompatibilityChecks::default();
     for _ in 0..(n_frameworks / 2) {
         let (ps, pf) = &parseable[rng.below(np)];
         let (cs, cf) = &parseable[rng.below(np)];
-        let resp = oracle.request(&serde_json::json!({
-            "op": "isCompatible", "project": ps, "candidate": cs,
-        }));
-        if !resp["ok"].as_bool().expect("ok field") {
-            continue;
-        }
-        let theirs = resp["compatible"].as_bool().expect("compatible");
+        let theirs = checks.ask(&mut oracle, ps, cs);
         if NuGetFramework::is_compatible(pf, cf) != theirs {
             mismatches.push(format!("isCompatible({ps:?}, {cs:?}): oracle={theirs}"));
         }
     }
+    checks.assert_coverage(n_frameworks / 2);
 
     let folder_pool: Vec<String> = parseable
         .iter()
