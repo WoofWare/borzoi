@@ -8,6 +8,64 @@ pub use borzoi_oracle_harness::nuget_oracle::{EnvironmentChange, Oracle, sdk_dir
 
 pub mod host_fs;
 
+/// Each pair sampled by the framework sweeps must get a compatibility
+/// verdict. Parsing and nearest-match checks cannot establish that.
+#[derive(Default)]
+pub struct CompatibilityChecks {
+    compatible: usize,
+    incompatible: usize,
+}
+
+impl CompatibilityChecks {
+    pub fn ask(&mut self, oracle: &mut Oracle, project: &str, candidate: &str) -> bool {
+        let reply = oracle.request(&serde_json::json!({
+            "op": "isCompatible", "project": project, "candidate": candidate,
+        }));
+        self.record(project, candidate, &reply)
+    }
+
+    fn record(&mut self, project: &str, candidate: &str, reply: &serde_json::Value) -> bool {
+        let (Some(true), Some(compatible)) = (reply["ok"].as_bool(), reply["compatible"].as_bool())
+        else {
+            panic!("isCompatible({project:?}, {candidate:?}) gave no verdict: {reply}");
+        };
+        if compatible {
+            self.compatible += 1;
+        } else {
+            self.incompatible += 1;
+        }
+        compatible
+    }
+
+    pub fn assert_coverage(self, expected: usize) {
+        let Self {
+            compatible,
+            incompatible,
+        } = self;
+        assert!(expected > 0, "no compatibility pairs");
+        assert_eq!(compatible + incompatible, expected, "compatibility replies");
+        eprintln!("compatibility: {compatible} compatible, {incompatible} incompatible");
+        // A deliberately shortened replay may draw just one pair. Require a
+        // distribution only at volumes where both outcomes are routine.
+        if expected < 1_000 {
+            return;
+        }
+        assert!(
+            compatible > expected / 100 && incompatible > expected / 100,
+            "degenerate compatibility sample: {compatible} compatible, {incompatible} incompatible"
+        );
+    }
+}
+
+#[test]
+#[should_panic(expected = "gave no verdict")]
+fn compatibility_rejects_an_oracle_that_refuses_every_pair() {
+    let mut checks = CompatibilityChecks::default();
+    for candidate in ["net8.0", "net9.0"] {
+        checks.record("net8.0", candidate, &serde_json::json!({"ok": false}));
+    }
+}
+
 /// While held, a panic on this thread is followed by how to replay the
 /// fresh-seed soak that held it: the environment that fixes its seed and
 /// volume. A failure deep in a soak (an assertion, or the oracle wedging)

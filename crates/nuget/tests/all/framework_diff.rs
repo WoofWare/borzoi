@@ -220,15 +220,10 @@ fn compatibility_cross_product_agrees_with_oracle() {
     assert!(zoo.len() > 80, "zoo degenerated: {}", zoo.len());
 
     let mut mismatches: Vec<String> = Vec::new();
+    let mut checks = crate::common::CompatibilityChecks::default();
     for (ps, pf) in &zoo {
         for (cs, cf) in &zoo {
-            let resp = oracle.request(&serde_json::json!({
-                "op": "isCompatible", "project": ps, "candidate": cs,
-            }));
-            if !oracle_bool(&resp, "ok") {
-                continue;
-            }
-            let theirs = oracle_bool(&resp, "compatible");
+            let theirs = checks.ask(&mut oracle, ps, cs);
             let mine = NuGetFramework::is_compatible(pf, cf);
             if mine != theirs {
                 mismatches.push(format!(
@@ -237,6 +232,7 @@ fn compatibility_cross_product_agrees_with_oracle() {
             }
         }
     }
+    checks.assert_coverage(zoo.len() * zoo.len());
 
     if !mismatches.is_empty() {
         let shown = mismatches.iter().take(30).cloned().collect::<Vec<_>>();
