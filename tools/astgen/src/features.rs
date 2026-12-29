@@ -1,33 +1,29 @@
-//! The language-feature table, `crates/cst/language-features.tsv`: its parser,
-//! and the `LanguageFeature` module generated from it.
+//! Read the table of F# language features and generate the version
+//! information that `borzoi-cst` uses to check each file.
 //!
-//! The table is the single source for which FCS language feature introduced
-//! which syntax and what borzoi does about it (`docs/ast-versioning-plan.md`,
-//! "The feature table"). This module reads it at compile time, validates every
-//! cell, and emits `crates/cst/src/syntax/generated/features.rs`. The facade
-//! generator in the crate root reads the same rows for its kind intervals
-//! ([`live_kind_introduced`]), so the parser's gates and the facades cannot
-//! disagree about a kind.
+//! For example, the `WhileBang` row in `crates/cst/language-features.tsv`
+//! says that F# 8.0 introduced `while!`. The parser reports an error if a
+//! file uses `while!` in F# 7.0. The F# 7.0 syntax tree API also omits
+//! `WhileBangExpr`. Both decisions come from the same row.
 //!
-//! `borzoi-cst`'s `language_features` test holds the table to the compiler
-//! source: every FCS feature has a row with FCS's version and display name, and
-//! the `fcs_sites` column equals a census of the parse pipeline. A row whose
-//! case a later compiler deleted is *retired* ([`FeatureRow::retired`]): the
-//! source must lack it, and every other cell stays as last transcribed. It
-//! reads the rows through [`feature_table`], so the table has one parser.
+//! Call [`feature_table`] to read the rows. [`generate_features`] produces
+//! the Rust module the parser uses. [`live_kind_introduced`] tells the
+//! facade generator when to include each kind of syntax node.
+//!
+//! The `language_features` tests in `borzoi-cst` check the table against
+//! the F# compiler source. See “The feature table” in
+//! `docs/ast-versioning-plan.md` for the column definitions.
 
-/// The table, as checked in. `include_str!` makes a table edit rebuild this
-/// crate, so the staleness test always sees the current table.
+// Include the table at compile time so Cargo rebuilds astgen after each edit.
 const TABLE: &str = include_str!("../../../crates/cst/language-features.tsv");
 
-/// Repo-root-relative path of the table.
+/// Path to the feature table from the repository root.
 pub const TABLE_PATH: &str = "crates/cst/language-features.tsv";
 
-/// Repo-root-relative path of the generated module.
+/// Path to the generated Rust module from the repository root.
 pub const OUTPUT_PATH: &str = "crates/cst/src/syntax/generated/features.rs";
 
-/// The header row, which every table must open with (after its comments).
-/// `notes`, the last column, may be omitted from a row.
+/// Required column names in order. Data rows can omit the final `notes` cell.
 pub const HEADER: [&str; 10] = [
     "feature",
     "introduced",
@@ -41,8 +37,8 @@ pub const HEADER: [&str; 10] = [
     "notes",
 ];
 
-/// Every version a row may name, ascending: its spelling in the table, the
-/// `LanguageVersion` variant, and FCS's decimal (`previewVersion = 9999`).
+/// Supported versions in ascending order. Each entry gives the text used in
+/// the table, the Rust `LanguageVersion` variant and the compiler's numeric value.
 pub(crate) const VERSIONS: &[(&str, &str, f64)] = &[
     ("4.6", "V4_6", 4.6),
     ("4.7", "V4_7", 4.7),
@@ -56,11 +52,13 @@ pub(crate) const VERSIONS: &[(&str, &str, f64)] = &[
     ("preview", "Preview", 9999.0),
 ];
 
-/// FCS's decimal for a version's table spelling: the text read as a number
-/// (`"8.0"` is 8.0), and 9999 for `"preview"` (FCS's `previewVersion`). It is
-/// read from the text rather than looked up in the table's version list, so
-/// a version the table does not list yet has one too (astgen's
-/// synthetic-feature test adds one). Panics on text that is neither.
+/// Converts a version to the number the F# compiler uses for comparisons.
+/// For example, `"8.0"` gives `8.0` and `"preview"` gives `9999.0`.
+/// You can also supply a number missing from the feature table.
+///
+/// # Panics
+///
+/// Panics if `text` is neither `"preview"` nor a number.
 pub fn version_decimal(text: &str) -> f64 {
     if text == "preview" {
         return 9999.0;
@@ -69,13 +67,18 @@ pub fn version_decimal(text: &str) -> f64 {
         .unwrap_or_else(|_| panic!("{text:?} is not a language version"))
 }
 
-/// Where FCS consults a feature (`fcs_stage`).
+/// Stage at which the F# compiler checks a feature (`fcs_stage`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
+    /// While turning source text into tokens.
     Lex,
+    /// While applying the indentation rules.
     LexFilter,
+    /// While building the syntax tree.
     Parse,
+    /// After parsing and before type checking.
     PostParse,
+    /// Only during type checking or a later stage.
     Check,
 }
 
@@ -101,11 +104,15 @@ impl Stage {
     }
 }
 
-/// What FCS does below a feature's version (`fcs_effect`).
+/// How the F# compiler handles a feature when the file targets an older
+/// language version (`fcs_effect`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effect {
+    /// Reports a diagnostic and builds the same tree as in a supported version.
     Diagnose,
+    /// Changes how it tokenises the file or builds the syntax tree.
     Reshape,
+    /// An existing diagnostic appears or changes severity.
     Severity,
 }
 
@@ -120,57 +127,63 @@ impl Effect {
     }
 }
 
-/// One item of the `borzoi` column.
+/// One way Borzoi handles a feature. A `borzoi` cell can combine several
+/// items with `+`, such as two `Kind` entries for different node types.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Modelling {
     /// A `SyntaxKind` the feature introduced.
     Kind(String),
-    /// A gate on a construct with no kind of its own, named by its detector.
+    /// The name of the check for a construct with no `SyntaxKind` of its own.
     Positional(String),
-    /// The parse itself depends on the version.
+    /// Borzoi parses the same source differently depending on the version.
     Shape,
     /// A directive or other trivia.
     Trivia,
-    /// Not modelled, and why.
+    /// Why Borzoi leaves this feature out of the parser.
     Unmodelled(String),
 }
 
-/// The `engaged` column.
+/// Whether Borzoi applies this row's version restrictions (`engaged`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Engaged {
-    /// The row's gates and kind intervals are in force.
+    /// Borzoi enforces this row's version restrictions.
     Live,
-    /// Recorded but inert, and why: no gate, no interval.
+    /// The table records the feature and the reason for deferring its checks.
     Deferred(String),
-    /// An `Unmodelled` row.
+    /// The `borzoi` column gives a reason in [`Modelling::Unmodelled`].
     NotModelled,
 }
 
-/// One row of the table.
+/// One language feature from [`TABLE_PATH`].
 #[derive(Debug, Clone)]
 pub struct FeatureRow {
-    /// FCS's `LanguageFeature` case name.
+    /// Name of the compiler's `LanguageFeature` case, such as `WhileBang`.
     pub name: String,
-    /// The version text: `"4.7"` … `"11.0"`, or `"preview"`.
+    /// First F# version to support the feature, such as `"8.0"` or `"preview"`.
     pub introduced: String,
-    /// `Some("fsharp@<commit>")` once the compiler has deleted the case: the
-    /// dotnet/fsharp revision the row was last transcribed from. Retirement
-    /// changes nothing else: the variant, gates and kind intervals stay, and
-    /// every other cell is that revision's.
+    /// `None` if the compiler still declares this case. Otherwise,
+    /// `fsharp@<commit>` identifies the revision of `dotnet/fsharp` we used
+    /// to fill in the rest of this row.
     pub retired: Option<String>,
+    /// Stages at which the compiler checks the feature.
     pub stages: Vec<Stage>,
-    /// Empty for a `check` row.
+    /// Effects on parsing in older versions. Empty for a `check` row.
     pub effects: Vec<Effect>,
+    /// How Borzoi represents the feature.
     pub borzoi: Vec<Modelling>,
+    /// Whether Borzoi applies the version restrictions.
     pub engaged: Engaged,
-    /// `(path under src/Compiler, use count)`, sorted by path.
+    /// How often the compiler's parsing code refers to this feature in each
+    /// file. Paths are relative to `src/Compiler` and sorted alphabetically.
     pub sites: Vec<(String, usize)>,
+    /// The name the compiler uses in diagnostic FS3350.
     pub display_name: String,
+    /// Additional information from the table, or an empty string if omitted.
     pub notes: String,
 }
 
 impl FeatureRow {
-    /// The `SyntaxKind` names of the row's `Kind` items.
+    /// Lists the `SyntaxKind` names this feature introduced.
     pub fn kinds(&self) -> impl Iterator<Item = &str> {
         self.borzoi.iter().filter_map(|m| match m {
             Modelling::Kind(k) => Some(k.as_str()),
@@ -178,19 +191,20 @@ impl FeatureRow {
         })
     }
 
-    /// Whether the row's gates and intervals are in force. Retirement does not
-    /// enter into it.
+    /// Returns `true` if Borzoi applies this row's version restrictions.
+    /// For example, `WhileBang` is retired in the compiler, but Borzoi still
+    /// checks for `while!` in files that target F# versions before 8.0.
     pub fn is_live(&self) -> bool {
         self.engaged == Engaged::Live
     }
 
-    /// Whether the compiler has deleted the case ([`FeatureRow::retired`]).
+    /// Returns `true` if the compiler removed this `LanguageFeature` case.
     pub fn is_retired(&self) -> bool {
         self.retired.is_some()
     }
 
-    /// Whether borzoi gates the feature where it occurs: a live row with a
-    /// `Kind` or `Positional` item.
+    /// Returns `true` if Borzoi checks the version at each use of the feature.
+    /// These checks apply to live rows with a `Kind` or `Positional` entry.
     pub fn is_positionally_gated(&self) -> bool {
         self.is_live()
             && self
@@ -199,13 +213,19 @@ impl FeatureRow {
                 .any(|m| matches!(m, Modelling::Kind(_) | Modelling::Positional(_)))
     }
 
-    /// FCS's decimal for the row's version ([`version_decimal`]).
+    /// Returns the numeric value of [`Self::introduced`] using [`version_decimal`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if the version is neither `"preview"` nor a number.
     pub fn introduced_decimal(&self) -> f64 {
         version_decimal(&self.introduced)
     }
 }
 
-/// Render a `fcs_sites` cell from a census: what the table must say.
+/// Formats file paths and counts for the `fcs_sites` column in the order
+/// supplied. For example, one use in `pars.fsy` gives `pars.fsy=1`. An empty
+/// list gives `-`.
 pub fn sites_cell(sites: &[(String, usize)]) -> String {
     if sites.is_empty() {
         return "-".to_string();
@@ -217,7 +237,8 @@ pub fn sites_cell(sites: &[(String, usize)]) -> String {
         .join(",")
 }
 
-/// Split `text` on `sep` outside parentheses, so a reason may contain it.
+/// Splits only outside parentheses so a reason like `Unmodelled(a + b)`
+/// stays intact.
 fn split_top_level(text: &str, sep: char) -> Vec<&str> {
     let mut out = Vec::new();
     let mut depth = 0usize;
@@ -237,8 +258,8 @@ fn split_top_level(text: &str, sep: char) -> Vec<&str> {
     out
 }
 
-/// `Head(arg)` → `arg`, if `item` has that head.
-fn call<'a>(item: &'a str, head: &str) -> Option<&'a str> {
+/// Extracts `arg` from an item of the form `Head(arg)`.
+fn item_argument<'a>(item: &'a str, head: &str) -> Option<&'a str> {
     item.strip_prefix(head)?
         .strip_prefix('(')?
         .strip_suffix(')')
@@ -247,7 +268,7 @@ fn call<'a>(item: &'a str, head: &str) -> Option<&'a str> {
 fn parse_modelling(cell: &str) -> Result<Vec<Modelling>, String> {
     let mut out = Vec::new();
     for item in split_top_level(cell, '+') {
-        let m = if let Some(kind) = call(item, "Kind") {
+        let m = if let Some(kind) = item_argument(item, "Kind") {
             let well_formed = kind.starts_with(|c: char| c.is_ascii_uppercase())
                 && kind
                     .chars()
@@ -256,9 +277,9 @@ fn parse_modelling(cell: &str) -> Result<Vec<Modelling>, String> {
                 return Err(format!("Kind({kind}) does not name a SyntaxKind"));
             }
             Modelling::Kind(kind.to_string())
-        } else if let Some(detector) = call(item, "Positional") {
+        } else if let Some(detector) = item_argument(item, "Positional") {
             Modelling::Positional(detector.to_string())
-        } else if let Some(reason) = call(item, "Unmodelled") {
+        } else if let Some(reason) = item_argument(item, "Unmodelled") {
             Modelling::Unmodelled(reason.to_string())
         } else if item == "Shape" {
             Modelling::Shape
@@ -266,8 +287,8 @@ fn parse_modelling(cell: &str) -> Result<Vec<Modelling>, String> {
             Modelling::Trivia
         } else {
             return Err(format!(
-                "unknown borzoi item {item:?}: expected Kind(K), Positional(detector), \
-                 Shape, Trivia or Unmodelled(reason)"
+                "unknown item {item:?} in the borzoi column. Expected Kind(K), \
+                 Positional(detector), Shape, Trivia or Unmodelled(reason)"
             ));
         };
         if let Modelling::Positional(arg) | Modelling::Unmodelled(arg) = &m
@@ -292,46 +313,46 @@ fn parse_sites(cell: &str) -> Result<Vec<(String, usize)>, String> {
     for item in cell.split(',') {
         let (path, count) = item
             .split_once('=')
-            .ok_or_else(|| format!("fcs_sites item {item:?} is not path=count"))?;
+            .ok_or_else(|| format!("expected path=count in fcs_sites, found {item:?}"))?;
         let count: usize = count
             .parse()
-            .map_err(|_| format!("fcs_sites count in {item:?} is not a number"))?;
+            .map_err(|_| format!("expected an unsigned integer in fcs_sites, found {count:?}"))?;
         if count == 0 || path.is_empty() {
             return Err(format!(
-                "fcs_sites item {item:?} must name a path and a count ≥ 1"
+                "fcs_sites entry {item:?} needs a file path and a count of at least 1"
             ));
         }
         out.push((path.to_string(), count));
     }
     if !out.windows(2).all(|w| w[0].0 < w[1].0) {
         return Err(format!(
-            "fcs_sites paths must be sorted and distinct: {cell:?}"
+            "sort paths in fcs_sites and remove any duplicates in {cell:?}"
         ));
     }
     Ok(out)
 }
 
-/// The `retired` cell's prefix: what follows is a dotnet/fsharp commit.
+/// Prefix for a `dotnet/fsharp` commit in the `retired` column.
 pub const RETIRED_PREFIX: &str = "fsharp@";
 
-/// A `retired` cell: `-`, or [`RETIRED_PREFIX`] and a full 40-digit
-/// lowercase commit hash, which names one compiler however many tags or
-/// packages share its version number.
+/// Parses `-` as `None` and preserves the full `fsharp@<commit>` otherwise.
 fn parse_retired(cell: &str) -> Result<Option<String>, String> {
     if cell == "-" {
         return Ok(None);
     }
     let commit = cell.strip_prefix(RETIRED_PREFIX).ok_or_else(|| {
-        format!("retired {cell:?}: expected `-` or `{RETIRED_PREFIX}<40-digit commit>`")
+        format!("expected `-` or `{RETIRED_PREFIX}<commit>` in retired, found {cell:?}")
     })?;
+    // Several compiler builds can share a version number. A full hash picks
+    // out the source revision we need.
     if commit.len() != 40
         || !commit
             .chars()
             .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
     {
         return Err(format!(
-            "retired {cell:?}: the commit must be a full 40-digit lowercase dotnet/fsharp \
-             hash, so it names one compiler"
+            "invalid value {cell:?} in the retired column. Use all 40 lowercase hexadecimal digits \
+             of the dotnet/fsharp commit hash"
         ));
     }
     Ok(Some(cell.to_string()))
@@ -348,11 +369,15 @@ fn parse_row(cells: &[&str]) -> Result<FeatureRow, String> {
     }
     let name = cells[0];
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return Err(format!("feature name {name:?} is not an FCS case name"));
+        return Err(format!(
+            "expected a compiler feature name such as WhileBang, found {name:?}"
+        ));
     }
     let introduced = cells[1];
     if !VERSIONS.iter().any(|(t, _, _)| *t == introduced) {
-        return Err(format!("unknown introduced version {introduced:?}"));
+        return Err(format!(
+            "unknown F# version {introduced:?} in the introduced column"
+        ));
     }
     let retired = parse_retired(cells[2])?;
     let stages = split_top_level(cells[3], '+')
@@ -362,8 +387,8 @@ fn parse_row(cells: &[&str]) -> Result<FeatureRow, String> {
     let check_only = stages == [Stage::Check];
     if !check_only && stages.contains(&Stage::Check) {
         return Err(
-            "`check` is for a feature the parse pipeline never consults; it \
-                    does not combine with another stage"
+            "use `check` alone in fcs_stage when only the type checker or a later stage \
+             checks the feature"
                 .to_string(),
         );
     }
@@ -376,24 +401,31 @@ fn parse_row(cells: &[&str]) -> Result<FeatureRow, String> {
             .collect::<Result<Vec<_>, _>>()?
     };
     if check_only != effects.is_empty() {
-        return Err("fcs_effect is `-` exactly when fcs_stage is `check`".to_string());
+        return Err(
+            "set fcs_effect to `-` for `check` rows and list the effects for all other rows"
+                .to_string(),
+        );
     }
     let borzoi = parse_modelling(cells[5])?;
     let unmodelled = matches!(borzoi[..], [Modelling::Unmodelled(_)]);
     let engaged = match cells[6] {
         "live" => Engaged::Live,
         "-" => Engaged::NotModelled,
-        other => match call(other, "deferred") {
+        other => match item_argument(other, "deferred") {
             Some(reason) if !reason.trim().is_empty() => Engaged::Deferred(reason.to_string()),
             _ => {
                 return Err(format!(
-                    "engaged {other:?}: expected live, deferred(reason) or -"
+                    "expected live, deferred(reason) or - in engaged, found {other:?}"
                 ));
             }
         },
     };
     if unmodelled != (engaged == Engaged::NotModelled) {
-        return Err("engaged is `-` exactly when borzoi is Unmodelled(…)".to_string());
+        return Err(
+            "set engaged to `-` for Unmodelled(…) rows and to live or deferred(reason) \
+             for all other rows"
+                .to_string(),
+        );
     }
     let sites = parse_sites(cells[7])?;
     let display_name = cells[8];
@@ -402,8 +434,8 @@ fn parse_row(cells: &[&str]) -> Result<FeatureRow, String> {
     }
     if display_name.contains("``") {
         return Err(
-            "display_name cannot hold a double backtick: the generated doc \
-                    comment quotes it in one"
+            "remove consecutive backticks from display_name. They would end \
+             the code span in the generated documentation"
                 .to_string(),
         );
     }
@@ -421,17 +453,23 @@ fn parse_row(cells: &[&str]) -> Result<FeatureRow, String> {
     })
 }
 
-/// Parse a table. Panics, naming the line, on any malformed cell.
+/// Reads a tab-separated feature table in file order. Blank lines and
+/// lines starting with `#` are ignored.
+///
+/// # Panics
+///
+/// Panics if the header differs from [`HEADER`], a row is malformed, a
+/// feature appears twice or two features introduce the same syntax kind.
 pub fn parse_table(text: &str) -> Vec<FeatureRow> {
     let mut lines = text
         .lines()
         .enumerate()
         .filter(|(_, l)| !l.starts_with('#') && !l.trim().is_empty());
-    let (_, header) = lines.next().expect("the feature table has a header row");
+    let (_, header) = lines.next().expect("missing feature table header");
     assert_eq!(
         header.split('\t').collect::<Vec<_>>(),
         HEADER,
-        "{TABLE_PATH}: the header row must be exactly the columns of `HEADER`",
+        "{TABLE_PATH}: the column names and their order must match `HEADER`",
     );
     let mut rows: Vec<FeatureRow> = Vec::new();
     for (i, line) in lines {
@@ -447,7 +485,7 @@ pub fn parse_table(text: &str) -> Vec<FeatureRow> {
         for kind in row.kinds() {
             if let Some(other) = rows.iter().find(|r| r.kinds().any(|k| k == kind)) {
                 panic!(
-                    "{TABLE_PATH}:{}: {kind} is claimed by both {} and {}",
+                    "{TABLE_PATH}:{}: both {} and {} list the syntax kind {kind}",
                     i + 1,
                     other.name,
                     row.name,
@@ -459,14 +497,18 @@ pub fn parse_table(text: &str) -> Vec<FeatureRow> {
     rows
 }
 
-/// The checked-in table's rows, in table order.
+/// Returns the rows of the checked-in feature table in file order.
+///
+/// # Panics
+///
+/// Panics if [`parse_table`] rejects the table.
 pub fn feature_table() -> Vec<FeatureRow> {
     parse_table(TABLE)
 }
 
-/// The version (as FCS's decimal) that introduced the kind named `kind`, from
-/// the live `Kind` rows; `None` for a kind no live row claims, which is legal
-/// at every version.
+/// Returns the first F# version in which Borzoi allows `kind`. For example,
+/// `WHILE_BANG_EXPR` gives `Some(8.0)`. If no live row lists the kind,
+/// returns `None` and the facade generator allows it in every version.
 pub fn live_kind_introduced(rows: &[FeatureRow], kind: &str) -> Option<f64> {
     rows.iter()
         .filter(|r| r.is_live())
@@ -474,22 +516,30 @@ pub fn live_kind_introduced(rows: &[FeatureRow], kind: &str) -> Option<f64> {
         .map(FeatureRow::introduced_decimal)
 }
 
-/// Generate `crates/cst/src/syntax/generated/features.rs` from `rows`.
+/// Returns the Rust source for [`OUTPUT_PATH`]. Pass the rows from
+/// [`feature_table`] to generate the parser's `LanguageFeature` enum
+/// and lookup functions.
+///
+/// # Panics
+///
+/// Panics if [`crate::reformat`] cannot format the generated code.
 pub fn generate_features(rows: &[FeatureRow]) -> String {
     let mut out = String::from(
-        "//! GENERATED by `tools/astgen` from `crates/cst/language-features.tsv` — do\n\
-         //! not edit by hand. Edit the table, then regenerate with\n\
-         //! `cargo run -p borzoi-astgen --example generate`; kept honest by\n\
-         //! borzoi-astgen's `tests/up_to_date.rs` staleness test.\n\
+        "// Generated by `tools/astgen`. Do not edit by hand.\n\
+         // Regenerate with `cargo run -p borzoi-astgen --example generate`.\n\
+         // Edit the feature table in `crates/cst/language-features.tsv`.\n\n\
+         //! Find out which F# version introduced a feature and how the F#\n\
+         //! Compiler Service (FCS) handles it in earlier versions.\n\
          //!\n\
-         //! FCS's language features and what the parser does with each\n\
-         //! (`docs/ast-versioning-plan.md`, \"The feature table\").\n\n\
+         //! For example, [`kind_feature`] maps `WHILE_BANG_EXPR` to `WhileBang`.\n\
+         //! [`LanguageFeature::introduced`] then tells you that `while!` requires\n\
+         //! F# 8.0 or later.\n\n\
          use crate::language_version::LanguageVersion;\n\
          use crate::syntax::SyntaxKind;\n\n",
     );
 
     out.push_str(
-        "/// Where FCS consults a feature: the `fcs_stage` column.\n\
+        "/// A stage at which FCS checks whether a feature is available.\n\
          #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\n\
          pub enum FcsStage {\n\
          /// The lexer (`lex.fsl`, and `WarnScopes.fs` for `#nowarn`).\n\
@@ -498,44 +548,41 @@ pub fn generate_features(rows: &[FeatureRow]) -> String {
          LexFilter,\n\
          /// The parser (`pars.fsy`, `ParseHelpers.fs`).\n\
          Parse,\n\
-         /// After the parse, before checking (`SyntaxTreeOps.fs` from\n\
-         /// `ParseAndCheckInputs.fs`).\n\
+         /// Between parsing and type checking (`SyntaxTreeOps.fs` called\n\
+         /// from `ParseAndCheckInputs.fs`).\n\
          PostParse,\n\
          /// Only the type checker or a later phase.\n\
          Check,\n\
          }\n\n\
-         /// What FCS does with a source using a feature below its version: the\n\
-         /// `fcs_effect` column.\n\
+         /// How FCS parses a file that uses a feature newer than its target\n\
+         /// language version.\n\
          #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\n\
          pub enum FcsEffect {\n\
-         /// A diagnostic over the tree it builds at every version\n\
-         /// (`CheckLanguageFeatureAndRecover`).\n\
+         /// FCS reports a diagnostic and builds the same tree it would build\n\
+         /// in a version that supports the feature.\n\
          Diagnose,\n\
-         /// A hard error with recovery, a relabelled token, or a different\n\
-         /// token stream: the tree depends on the version.\n\
+         /// FCS recovers from an error or changes the token stream. The\n\
+         /// resulting syntax tree can differ between versions.\n\
          Reshape,\n\
-         /// An existing diagnostic appears or changes severity.\n\
+         /// FCS emits an existing diagnostic or changes its severity.\n\
          Severity,\n\
          }\n\n",
     );
 
     out.push_str(
-        "/// An FCS language feature (`LanguageFeature` in `LanguageFeatures.fs`),\n\
-         /// one variant per row of `crates/cst/language-features.tsv`.\n\
+        "/// An F# language feature. Each variant lists the first version to\n\
+         /// support the feature and the name FCS uses in diagnostic FS3350.\n\
          #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\n\
          pub enum LanguageFeature {\n",
     );
     for row in rows {
         let retired = row.retired.as_ref().map_or(String::new(), |r| {
-            format!(
-                "///\n/// Retired: the compiler no longer declares it; last transcribed \
-                 from `{r}`.\n"
-            )
+            format!("///\n/// FCS retired this flag. The feature details come from `{r}`.\n")
         });
         out.push_str(&format!(
             // A double-backtick code span: the names hold single backticks, `<`,
             // `[` and URLs, none of which markdown may interpret.
-            "/// F# {}: `` {} `` (its FS3350 name).\n{retired}{},\n",
+            "/// Requires F# {}. FCS uses the name `` {} ``.\n{retired}{},\n",
             row.introduced, row.display_name, row.name
         ));
     }
@@ -562,9 +609,9 @@ pub fn generate_features(rows: &[FeatureRow]) -> String {
         list(rows.iter().map(|r| r.name.as_str()).collect()),
     ));
     out.push_str(&format!(
-        "/// The features the parser gates where they occur: the live rows with a\n\
-         /// `Kind` or `Positional` item. A parse at a version supporting all of\n\
-         /// them draws no such gate.\n\
+        "/// Features for which the parser checks the target version at each\n\
+         /// use. If the target version supports all of them, the parser can\n\
+         /// skip these checks.\n\
          pub const POSITIONAL_GATES: [LanguageFeature; {}] = [{}];\n\n",
         positional.len(),
         list(positional.clone()),
@@ -577,25 +624,24 @@ pub fn generate_features(rows: &[FeatureRow]) -> String {
         })
         .collect();
     out.push_str(&format!(
-        "/// The retired features, each with the `fsharp@<commit>` it was last\n\
-         /// transcribed from: a later compiler deleted the case, and borzoi keeps\n\
-         /// its variant, its version and its gates (`docs/ast-versioning-plan.md`,\n\
-         /// D12).\n\
+        "/// Feature flags FCS has retired. Each entry identifies the compiler\n\
+         /// revision we used to record the feature. Borzoi keeps the version\n\
+         /// checks for files that target older versions of F#.\n\
          pub const RETIRED: [(LanguageFeature, &str); {}] = [{}];\n\n",
         retired.len(),
         retired.join(", "),
     ));
     out.push_str(
-        "/// The `fsharp@<commit>` this feature was last transcribed from, if a\n\
-         /// later compiler deleted it ([`Self::RETIRED`]); `None` while the\n\
-         /// pinned compiler declares it.\n\
+        "/// For a retired flag, returns the `fsharp@<commit>` we used to record\n\
+         /// the feature while FCS still declared it. Returns `None` if the\n\
+         /// compiler version we use still declares the flag.\n\
          pub fn retired_in(self) -> Option<&'static str> {\n\
          Self::RETIRED.iter().find(|(f, _)| *f == self).map(|(_, at)| *at)\n\
          }\n\n",
     );
 
     out.push_str(
-        "/// The first version with the feature (FCS's `features` map).\n\
+        "/// Returns the first F# version to support this feature.\n\
          pub fn introduced(self) -> LanguageVersion {\nmatch self {\n",
     );
     for (text, variant, _) in VERSIONS {
@@ -619,8 +665,7 @@ pub fn generate_features(rows: &[FeatureRow]) -> String {
     out.push_str("}\n}\n\n");
 
     out.push_str(
-        "/// FCS's name for the feature in its FS3350 \"Feature '…' is not\n\
-         /// available\" message (`FSComp.txt`).\n\
+        "/// Returns the name FCS uses for this feature in diagnostic FS3350.\n\
          pub fn display_name(self) -> &'static str {\nmatch self {\n",
     );
     for row in rows {
@@ -632,7 +677,7 @@ pub fn generate_features(rows: &[FeatureRow]) -> String {
     out.push_str("}\n}\n\n");
 
     out.push_str(
-        "/// Where FCS consults the feature.\n\
+        "/// Lists the stages at which FCS checks this feature.\n\
          pub fn fcs_stages(self) -> &'static [FcsStage] {\nmatch self {\n",
     );
     for row in rows {
@@ -650,8 +695,9 @@ pub fn generate_features(rows: &[FeatureRow]) -> String {
     out.push_str("}\n}\n\n");
 
     out.push_str(
-        "/// What FCS does below the feature's version; empty when only the type\n\
-         /// checker or a later phase consults it.\n\
+        "/// Lists the effects on parsing when the file targets an older F#\n\
+         /// version. Returns an empty slice if FCS first checks the feature\n\
+         /// during type checking or later.\n\
          pub fn fcs_effects(self) -> &'static [FcsEffect] {\nmatch self {\n",
     );
     for row in rows {
@@ -669,10 +715,12 @@ pub fn generate_features(rows: &[FeatureRow]) -> String {
     out.push_str("}\n}\n}\n\n");
 
     out.push_str(
-        "/// The [`LanguageFeature`] whose introduction made a node of `kind` legal,\n\
-         /// from the table's live `Kind` rows; `None` for a kind legal at every\n\
-         /// version. The parser gates each such node below its feature's version\n\
-         /// (`parser::feature_gates`), and the `vN` facades leave it out below it.\n\
+        "/// Returns the feature that sets the minimum F# version for `kind`.\n\
+         /// For earlier versions the parser reports an error at the node and\n\
+         /// the version-specific syntax tree API omits that kind.\n\
+         ///\n\
+         /// Returns `None` if Borzoi allows this kind in all versions. A use\n\
+         /// of the node can still require a version check in context.\n\
          pub fn kind_feature(kind: SyntaxKind) -> Option<LanguageFeature> {\nmatch kind {\n",
     );
     for row in rows.iter().filter(|r| r.is_live()) {
@@ -695,9 +743,9 @@ pub fn generate_features(rows: &[FeatureRow]) -> String {
         })
         .collect();
     out.push_str(&format!(
-        "/// The kinds of the table's deferred `Kind` rows, with their feature: a\n\
-         /// feature introduced each, but neither the gates nor the facades act on\n\
-         /// it yet, so [`kind_feature`] does not return it.\n\
+        "/// Node kinds for which Borzoi has deferred version checks, paired\n\
+         /// with the feature that introduced each kind. [`kind_feature`] returns\n\
+         /// `None` for these kinds.\n\
          pub const DEFERRED_KIND_FEATURES: [(SyntaxKind, LanguageFeature); {}] = [{}];\n",
         deferred.len(),
         deferred.join(", "),
@@ -729,7 +777,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reason_may_contain_the_separator() {
+    fn a_plus_sign_inside_a_reason_does_not_split_the_cell() {
         let rows = parse_table(&table(
             "X\t8.0\t-\tparse\tDiagnose\tUnmodelled(a + b (c))\t-\t-\tx\t",
         ));
@@ -740,8 +788,8 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "engaged is `-` exactly when")]
-    fn a_modelled_row_must_say_whether_it_is_live() {
+    #[should_panic(expected = "set engaged to `-` for Unmodelled(…) rows")]
+    fn modelled_features_must_be_live_or_deferred() {
         parse_table(&table(
             "X\t8.0\t-\tparse\tDiagnose\tKind(WHILE_BANG_EXPR)\t-\t-\tx\t",
         ));
@@ -749,23 +797,23 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "must stand alone")]
-    fn unmodelled_stands_alone() {
+    fn unmodelled_cannot_be_combined_with_other_entries() {
         parse_table(&table(
             "X\t8.0\t-\tparse\tDiagnose\tShape+Unmodelled(r)\t-\t-\tx\t",
         ));
     }
 
     #[test]
-    #[should_panic(expected = "fcs_effect is `-` exactly when")]
-    fn a_check_row_has_no_effect() {
+    #[should_panic(expected = "set fcs_effect to `-` for `check` rows")]
+    fn check_only_features_cannot_list_parser_effects() {
         parse_table(&table(
             "X\t8.0\t-\tcheck\tDiagnose\tUnmodelled(r)\t-\t-\tx\t",
         ));
     }
 
     #[test]
-    #[should_panic(expected = "claimed by both")]
-    fn a_kind_belongs_to_one_feature() {
+    #[should_panic(expected = "both X and Y list the syntax kind K")]
+    fn two_features_cannot_introduce_the_same_kind() {
         parse_table(&table(
             "X\t8.0\t-\tparse\tDiagnose\tKind(K)\tlive\t-\tx\t\n\
              Y\t9.0\t-\tparse\tDiagnose\tKind(K)\tlive\t-\ty\t",
@@ -773,7 +821,7 @@ mod tests {
     }
 
     #[test]
-    fn deferred_kinds_have_no_interval() {
+    fn only_live_kinds_have_a_minimum_version() {
         let rows = parse_table(&table(
             "X\t8.0\t-\tparse\tDiagnose\tKind(A)\tlive\t-\tx\t\n\
              Y\t5.0\t-\tcheck\t-\tKind(B)\tdeferred(later)\t-\ty\t",
@@ -784,9 +832,8 @@ mod tests {
 
     const COMMIT: &str = "c3c01c991d17643700d343cee5c5a1e20c06ce03";
 
-    /// A retired row keeps its interval: retirement is orthogonal to `engaged`.
     #[test]
-    fn a_retired_kind_keeps_its_interval() {
+    fn retiring_a_feature_keeps_its_version_check() {
         let rows = parse_table(&table(&format!(
             "X\t8.0\tfsharp@{COMMIT}\tparse\tDiagnose\tKind(A)\tlive\tpars.fsy=1\tx\t"
         )));
@@ -799,9 +846,7 @@ mod tests {
         let squeezed = squeeze(&generated);
         for needle in [
             "RETIRED: [(LanguageFeature, &str); 1] = [(LanguageFeature::X, \"fsharp@".to_string(),
-            format!(
-                "Retired: the compiler no longer declares it; last transcribed from `fsharp@{COMMIT}`."
-            ),
+            format!("FCS retired this flag. The feature details come from `fsharp@{COMMIT}`."),
             "SyntaxKind::A => Some(LanguageFeature::X)".to_string(),
         ] {
             assert!(
@@ -812,7 +857,7 @@ mod tests {
     }
 
     #[test]
-    fn a_retired_cell_names_one_commit() {
+    fn retired_features_require_a_full_lowercase_commit_hash() {
         for bad in [
             "43.12.204@c3c01c99".to_string(),
             "fsharp@c3c01c99".to_string(),

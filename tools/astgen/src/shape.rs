@@ -1,27 +1,36 @@
-//! The closed set of types a typed-AST accessor may return, or a value enum's
-//! variant may carry ([`Shape`]), read from Rust source with `syn`
-//! ([`classify`]) and spelled in a lock file ([`Shape::render`] /
-//! [`parse_shape`]).
+//! Describe the Rust types that an accessor can return or an enum field
+//! can hold. Astgen calls each description a *shape*.
 //!
-//! A shape is a container ([`Shape`]) around an element ([`Elem`]). The
-//! elements are the facade's own types, named by what they are (a node
-//! newtype, a dispatch enum, a value enum), the substrate's `SyntaxToken`, and
-//! a handful of scalars. Anything else is not a shape, and [`classify`] says
-//! so: a per-version facade re-casts each accessor's result into its own types
-//! (`docs/ast-versioning-plan.md` D4), which it can do only for a type it
-//! knows how to re-cast.
+//! For example, `ParenExpr::inner` returns `Option<Expr>`. The lock file
+//! records this as `option enum Expr`. The word `option` describes the
+//! container and `enum Expr` identifies the type of its contents.
+//!
+//! ```
+//! use borzoi_astgen::shape::{Names, classify_str, parse_shape};
+//!
+//! let mut names = Names::default();
+//! names.enums.insert("Expr".to_owned());
+//! let shape = classify_str("Option<Expr>", &names).unwrap();
+//! assert_eq!(shape.render(), "option enum Expr");
+//! assert_eq!(parse_shape("option enum Expr").unwrap(), shape);
+//! ```
+//!
+//! Astgen uses the shape to convert an accessor's result to the types for
+//! the requested F# version. For example, for F# 11 it converts the `Expr`
+//! inside `Some` to `v11::Expr`. An accessor that returns `bool` needs no
+//! conversion. See `docs/ast-versioning-plan.md` (D4).
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-/// The type names the facade's tables declare, by what each one is.
+/// Types declared in a syntax tree API, grouped by how they represent syntax.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Names {
-    /// Node newtypes (`AstNode` over one or more `SyntaxKind`s).
+    /// Types that wrap a syntax node, such as `ParenExpr`.
     pub nodes: BTreeSet<String>,
-    /// Dispatch enums (closed sums over nodes).
+    /// Dispatch enums such as `Expr`. Each variant holds one node.
     pub enums: BTreeSet<String>,
-    /// Value enums (plain Rust enums an accessor computes).
+    /// Enums that describe values computed by accessors, such as `TyparDeclsForm`.
     pub values: BTreeSet<String>,
 }
 
@@ -38,7 +47,8 @@ impl Names {
         }
     }
 
-    /// Whether every facade type `shape` names is one of these.
+    /// Returns true if each node or enum in `shape` is declared in the right group.
+    /// For example, `enum Expr` requires `Expr` in [`Names::enums`].
     pub fn resolves(&self, shape: &Shape) -> bool {
         shape.elem().leaves().iter().all(|elem| match elem {
             Elem::Node(n) => self.nodes.contains(n),
@@ -49,14 +59,14 @@ impl Names {
     }
 }
 
-/// The element a [`Shape`] holds.
+/// A single type that can appear on its own or inside a container.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Elem {
-    /// A node newtype, e.g. `LongIdent`.
+    /// A node type such as `LongIdent`.
     Node(String),
-    /// A dispatch enum, e.g. `Expr`.
+    /// A dispatch enum such as `Expr`.
     Enum(String),
-    /// A value enum, e.g. `TyparDeclsForm`.
+    /// A value enum such as `TyparDeclsForm`.
     Value(String),
     /// `SyntaxToken`.
     Token,
@@ -74,7 +84,8 @@ pub enum Elem {
     Tuple(Vec<Elem>),
 }
 
-/// The container around an [`Elem`].
+/// An [`Elem`] with at most one container. For example, wrapping `Expr` in
+/// a vector is valid. Astgen rejects nested containers such as `Vec<Option<Expr>>`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Shape {
     /// The element itself.
@@ -88,7 +99,8 @@ pub enum Shape {
 }
 
 impl Elem {
-    /// This element, or for a tuple every element inside it.
+    /// Returns this element in a list. For a tuple, returns all its non-tuple
+    /// elements in order, including those in nested tuples.
     pub fn leaves(&self) -> Vec<&Elem> {
         match self {
             Elem::Tuple(items) => items.iter().flat_map(Elem::leaves).collect(),
@@ -122,15 +134,15 @@ impl Elem {
 }
 
 impl Shape {
-    /// The element inside the container.
+    /// Returns the element type, ignoring any surrounding container.
     pub fn elem(&self) -> &Elem {
         match self {
             Shape::One(e) | Shape::Option(e) | Shape::Iter(e) | Shape::Vec(e) => e,
         }
     }
 
-    /// The lock spelling: `bool`, `option node LongIdent`, `iter enum Expr`,
-    /// `vec value TupleSegment`, `option (static-str, text-range)`.
+    /// Returns the text to write in a lock file. For example, an iterator
+    /// over expressions becomes `iter enum Expr`.
     pub fn render(&self) -> String {
         let mut out = String::new();
         self.render_into(&mut out);
@@ -148,11 +160,10 @@ impl Shape {
     }
 }
 
-/// The last segment of a path type, when the path has no `qself` and every
-/// earlier segment is one of `prefixes` in order (an empty `prefixes` allows
-/// a single segment only; `["crate", "syntax"]` also allows
-/// `crate::syntax::X`).
-fn path_tail<'a>(ty: &'a syn::TypePath, prefixes: &[&str]) -> Option<&'a syn::PathSegment> {
+/// Accepts either a bare name or one with exactly the given prefix.
+/// For instance, with `["crate", "syntax"]`, both `Expr` and
+/// `crate::syntax::Expr` yield the segment `Expr`.
+fn type_segment<'a>(ty: &'a syn::TypePath, prefixes: &[&str]) -> Option<&'a syn::PathSegment> {
     if ty.qself.is_some() || ty.path.leading_colon.is_some() {
         return None;
     }
@@ -166,7 +177,7 @@ fn path_tail<'a>(ty: &'a syn::TypePath, prefixes: &[&str]) -> Option<&'a syn::Pa
     prefix_ok.then_some(*last)
 }
 
-/// The single type argument of `Name<T>`.
+/// Returns `T` if the argument list contains just one type, as in `Vec<T>`.
 fn single_type_arg(segment: &syn::PathSegment) -> Option<&syn::Type> {
     let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
         return None;
@@ -178,15 +189,20 @@ fn single_type_arg(segment: &syn::PathSegment) -> Option<&syn::Type> {
     }
 }
 
-/// Read an [`Elem`] from a Rust type.
+/// Identifies a scalar, syntax type or tuple in a Rust signature.
 fn classify_elem(ty: &syn::Type, names: &Names) -> Result<Elem, String> {
     match ty {
         syn::Type::Path(p) => {
-            let Some(segment) = path_tail(p, &["crate", "syntax"]) else {
-                return Err("a qualified path outside `crate::syntax`".to_string());
+            let Some(segment) = type_segment(p, &["crate", "syntax"]) else {
+                return Err(
+                    "expected a type name such as `Expr` or `crate::syntax::Expr`".to_string(),
+                );
             };
             if !matches!(segment.arguments, syn::PathArguments::None) {
-                return Err(format!("`{}` with type arguments", segment.ident));
+                return Err(format!(
+                    "type arguments are unsupported on element type `{}`",
+                    segment.ident
+                ));
             }
             let name = segment.ident.to_string();
             let elem = match name.as_str() {
@@ -199,8 +215,8 @@ fn classify_elem(ty: &syn::Type, names: &Names) -> Result<Elem, String> {
             };
             elem.ok_or_else(|| {
                 format!(
-                    "`{name}`, which is neither a scalar the shape set knows nor a node, \
-                     dispatch enum or value enum in astgen's tables"
+                    "unknown type `{name}`. Check the syntax tree declarations in \
+                     `tools/astgen/src/lib.rs` and the supported types in `shape.rs`"
                 )
             })
         }
@@ -210,13 +226,13 @@ fn classify_elem(ty: &syn::Type, names: &Names) -> Result<Elem, String> {
         {
             match &*r.elem {
                 syn::Type::Path(p)
-                    if path_tail(p, &[]).is_some_and(|s| {
+                    if type_segment(p, &[]).is_some_and(|s| {
                         s.ident == "str" && matches!(s.arguments, syn::PathArguments::None)
                     }) =>
                 {
                     Ok(Elem::StaticStr)
                 }
-                _ => Err("a `&'static` reference to something other than `str`".to_string()),
+                _ => Err("the only supported reference type is `&'static str`".to_string()),
             }
         }
         syn::Type::Tuple(t) if t.elems.len() >= 2 => t
@@ -225,11 +241,11 @@ fn classify_elem(ty: &syn::Type, names: &Names) -> Result<Elem, String> {
             .map(|e| classify_elem(e, names))
             .collect::<Result<Vec<_>, _>>()
             .map(Elem::Tuple),
-        _ => Err("a type outside the shape set (a reference, slice, unit, trait object, …)".into()),
+        _ => Err("unsupported element type (see `tools/astgen/src/shape.rs`)".into()),
     }
 }
 
-/// The `Item` of `impl Iterator<Item = T> [+ 'lifetime]`, or why it is not one.
+/// Extracts `T` from `impl Iterator<Item = T>`. Lifetime bounds are allowed.
 fn iterator_item(
     bounds: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>,
 ) -> Result<&syn::Type, String> {
@@ -243,31 +259,43 @@ fn iterator_item(
                     && t.lifetimes.is_none() =>
             {
                 let [segment] = t.path.segments.iter().collect::<Vec<_>>()[..] else {
-                    return Err("an `impl` trait other than `Iterator`".to_string());
+                    return Err("expected the unqualified trait name `Iterator`".to_string());
                 };
                 if segment.ident != "Iterator" || t.path.leading_colon.is_some() {
-                    return Err(format!("`impl {}`, not `impl Iterator`", segment.ident));
+                    return Err(format!(
+                        "expected `impl Iterator<Item = T>`, found `impl {}`",
+                        segment.ident
+                    ));
                 }
                 let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
-                    return Err("`impl Iterator` without `Item = …`".to_string());
+                    return Err("specify the item type as `impl Iterator<Item = T>`".to_string());
                 };
                 let [syn::GenericArgument::AssocType(assoc)] =
                     args.args.iter().collect::<Vec<_>>()[..]
                 else {
-                    return Err("`impl Iterator<…>` other than `Item = …`".to_string());
+                    return Err("expected only `Item = T` inside `Iterator<...>`".to_string());
                 };
                 if assoc.ident != "Item" || assoc.generics.is_some() {
-                    return Err("`impl Iterator<…>` other than `Item = …`".to_string());
+                    return Err("expected only `Item = T` inside `Iterator<...>`".to_string());
                 }
                 item = Some(&assoc.ty);
             }
-            _ => return Err("an `impl` bound other than `Iterator` and a lifetime".to_string()),
+            _ => {
+                return Err(
+                    "only lifetime bounds can accompany `impl Iterator<Item = T>`".to_string(),
+                );
+            }
         }
     }
-    item.ok_or_else(|| "an `impl` type with no `Iterator` bound".to_string())
+    item.ok_or_else(|| "expected an `Iterator` bound on the `impl` type".to_string())
 }
 
-/// Read a [`Shape`] from a Rust type, or say why it is outside the set.
+/// Identifies the shape of a Rust type parsed by `syn`.
+///
+/// # Errors
+///
+/// Returns an error for unsupported types, including nested containers
+/// and syntax tree types missing from `names`.
 pub fn classify(ty: &syn::Type, names: &Names) -> Result<Shape, String> {
     match ty {
         syn::Type::ImplTrait(imp) => {
@@ -275,11 +303,12 @@ pub fn classify(ty: &syn::Type, names: &Names) -> Result<Shape, String> {
             classify_elem(item, names).map(Shape::Iter)
         }
         syn::Type::Path(p) => {
-            if let Some(segment) = path_tail(p, &[]) {
+            if let Some(segment) = type_segment(p, &[]) {
                 let container = segment.ident.to_string();
                 if container == "Option" || container == "Vec" {
-                    let inner = single_type_arg(segment)
-                        .ok_or_else(|| format!("`{container}` without one type argument"))?;
+                    let inner = single_type_arg(segment).ok_or_else(|| {
+                        format!("`{container}` requires exactly one type argument")
+                    })?;
                     let elem = classify_elem(inner, names)?;
                     return Ok(if container == "Option" {
                         Shape::Option(elem)
@@ -294,14 +323,19 @@ pub fn classify(ty: &syn::Type, names: &Names) -> Result<Shape, String> {
     }
 }
 
-/// Read a [`Shape`] from Rust source text (a table's value-enum field type).
+/// Parses a Rust type such as `Option<Expr>` and identifies its shape.
+///
+/// # Errors
+///
+/// Returns an error for invalid Rust syntax or a type that [`classify`]
+/// does not support.
 pub fn classify_str(ty: &str, names: &Names) -> Result<Shape, String> {
     let parsed: syn::Type =
         syn::parse_str(ty).map_err(|e| format!("`{ty}` is not a Rust type: {e}"))?;
     classify(&parsed, names)
 }
 
-/// A token of the lock spelling: a word, or one of `( ) { } , =`.
+/// A word or punctuation mark in a lock file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tok<'a> {
     Word(&'a str),
@@ -332,7 +366,7 @@ pub(crate) fn tokenize(text: &str) -> Result<Vec<Tok<'_>>, String> {
     Ok(out)
 }
 
-/// A cursor over [`Tok`]s, for the lock spelling's small grammar.
+/// Tracks the next token to read in a shape or an enum variant's fields.
 pub(crate) struct Cursor<'a> {
     pub(crate) toks: Vec<Tok<'a>>,
     pub(crate) pos: usize,
@@ -344,7 +378,7 @@ impl<'a> Cursor<'a> {
     }
 
     pub(crate) fn next(&mut self) -> Result<Tok<'a>, String> {
-        let tok = self.peek().ok_or("unexpected end")?;
+        let tok = self.peek().ok_or("unexpected end of lock field")?;
         self.pos += 1;
         Ok(tok)
     }
@@ -368,7 +402,7 @@ impl<'a> Cursor<'a> {
     }
 }
 
-fn ident(word: &str) -> Result<String, String> {
+fn type_name(word: &str) -> Result<String, String> {
     let ok = word.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
         && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     if ok {
@@ -380,9 +414,9 @@ fn ident(word: &str) -> Result<String, String> {
 
 fn parse_elem(cur: &mut Cursor<'_>) -> Result<Elem, String> {
     match cur.next()? {
-        Tok::Word("node") => Ok(Elem::Node(ident(cur.word()?)?)),
-        Tok::Word("enum") => Ok(Elem::Enum(ident(cur.word()?)?)),
-        Tok::Word("value") => Ok(Elem::Value(ident(cur.word()?)?)),
+        Tok::Word("node") => Ok(Elem::Node(type_name(cur.word()?)?)),
+        Tok::Word("enum") => Ok(Elem::Enum(type_name(cur.word()?)?)),
+        Tok::Word("value") => Ok(Elem::Value(type_name(cur.word()?)?)),
         Tok::Word("token") => Ok(Elem::Token),
         Tok::Word("bool") => Ok(Elem::Bool),
         Tok::Word("usize") => Ok(Elem::Usize),
@@ -397,11 +431,11 @@ fn parse_elem(cur: &mut Cursor<'_>) -> Result<Elem, String> {
             }
             cur.punct(')')?;
             if items.len() < 2 {
-                return Err("a tuple element has at least two members".to_string());
+                return Err("expected at least two types in the tuple".to_string());
             }
             Ok(Elem::Tuple(items))
         }
-        other => Err(format!("{other:?} does not begin an element")),
+        other => Err(format!("expected an element type, found {other:?}")),
     }
 }
 
@@ -416,7 +450,12 @@ pub(crate) fn parse_shape_at(cur: &mut Cursor<'_>) -> Result<Shape, String> {
     parse_elem(cur).map(wrap)
 }
 
-/// Read a [`Shape`] from its lock spelling ([`Shape::render`]'s inverse).
+/// Parses one type description from a lock file, such as `option enum Expr`.
+/// Use [`Names::resolves`] to check that the lock declares the types it names.
+///
+/// # Errors
+///
+/// Returns an error if the description is malformed or extra tokens follow it.
 pub fn parse_shape(text: &str) -> Result<Shape, String> {
     let mut cur = Cursor {
         toks: tokenize(text)?,
@@ -442,14 +481,14 @@ mod tests {
     }
 
     #[track_caller]
-    fn shape_of(ty: &str) -> String {
+    fn lock_text_for(ty: &str) -> String {
         classify_str(ty, &names())
             .unwrap_or_else(|e| panic!("{ty}: {e}"))
             .render()
     }
 
     #[test]
-    fn the_shape_set_reads_every_form() {
+    fn supported_rust_types_have_stable_lock_representations() {
         for (ty, want) in [
             ("bool", "bool"),
             ("usize", "usize"),
@@ -468,13 +507,13 @@ mod tests {
             ("Vec<TupleSegment>", "vec value TupleSegment"),
             ("TupleSegment", "value TupleSegment"),
         ] {
-            assert_eq!(shape_of(ty), want, "{ty}");
+            assert_eq!(lock_text_for(ty), want, "{ty}");
             assert_eq!(parse_shape(want).unwrap().render(), want);
         }
     }
 
     #[test]
-    fn a_type_outside_the_set_is_refused() {
+    fn rejects_unsupported_rust_types() {
         for ty in [
             "String",
             "&str",
@@ -495,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_spelling_is_refused() {
+    fn rejects_invalid_shapes_in_lock_files() {
         for text in [
             "",
             "option",
