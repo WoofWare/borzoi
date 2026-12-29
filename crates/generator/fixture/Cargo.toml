@@ -11,9 +11,9 @@ borzoi-generator-author.workspace = true
 borzoi-print.workspace = true
 borzoi-print-wire.workspace = true
 
-# The tests, `borzoi-cst`'s (`tests/all/generator/`), run this natively, and build the
-# WebAssembly module of it with `cargo rustc --crate-type cdylib`. A `cdylib` declared here
-# would be built with the workspace, and installed in the Nix package.
+# The generator tests in borzoi-cst run this fixture natively and build it
+# for WebAssembly with `cargo rustc --crate-type cdylib`. Declaring a cdylib
+# here would also install the test fixture in the Nix package.
 [lib]
 test = false
 doctest = false
