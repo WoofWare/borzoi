@@ -513,8 +513,19 @@ fn read_locations(copy: &Copy<'_>, value: &Value) -> Result<Vec<Located>, String
             let uri = loc["uri"]
                 .as_str()
                 .ok_or_else(|| format!("a location without a URI: {loc}"))?;
-            lsp_types::Uri::parse(uri).map_err(|e| format!("invalid location URI {uri:?}: {e}"))?;
-            let range: lsp_types::Range = serde_json::from_value(loc["range"].clone())
+            // Check the wire spelling itself. UriExt::parse can repair malformed escapes.
+            let parsed = uri
+                .parse::<lsp_types::Uri>()
+                .map_err(|e| format!("invalid location URI {uri:?}: {e}"))?;
+            if parsed.scheme().is_none() {
+                return Err(format!("location URI without a scheme: {uri:?}"));
+            }
+            // Serde also decodes structs from positional arrays.
+            let range = &loc["range"];
+            if !range.is_object() || !range["start"].is_object() || !range["end"].is_object() {
+                return Err(format!("invalid location range for {uri}: {range}"));
+            }
+            let range: lsp_types::Range = serde_json::from_value(range.clone())
                 .map_err(|e| format!("invalid location range for {uri}: {e}"))?;
             if range.start > range.end
                 || [range.start, range.end]
@@ -531,7 +542,7 @@ fn read_locations(copy: &Copy<'_>, value: &Value) -> Result<Vec<Located>, String
                         loc["range"]
                     )),
                 },
-                None if names_an_open_source(copy, uri) => Err(format!(
+                None if names_an_open_source(copy, &parsed) => Err(format!(
                     "{uri} names an open source by a URI the client did not open it under"
                 )),
                 None => Ok(Located::Elsewhere(uri.to_string())),
@@ -542,14 +553,11 @@ fn read_locations(copy: &Copy<'_>, value: &Value) -> Result<Vec<Located>, String
 
 /// Whether `uri` names one of the project's sources under another spelling —
 /// an answer that would make the client open a second buffer for the file.
-fn names_an_open_source(copy: &Copy<'_>, uri: &str) -> bool {
-    lsp_types::Uri::parse(uri)
-        .ok()
-        .and_then(|u| u.to_file_path().ok())
-        .is_some_and(|path| {
-            let key = path_key(&path);
-            copy.paths.iter().any(|p| path_key(p) == key)
-        })
+fn names_an_open_source(copy: &Copy<'_>, uri: &lsp_types::Uri) -> bool {
+    uri.to_file_path().ok().is_some_and(|path| {
+        let key = path_key(&path);
+        copy.paths.iter().any(|p| path_key(p) == key)
+    })
 }
 
 /// The start of the use's first, middle or last character.
@@ -1150,6 +1158,32 @@ fn assembly_head(head: &str) -> Option<(&'static [&'static str], &str)> {
     (!name.is_empty()).then_some((kinds, name))
 }
 
+/// A global entity can have just a kind or go straight to assembly provenance.
+/// A supplied parent must fill the entire code span and end the paragraph.
+fn assembly_parent(paragraph: Option<&str>) -> Result<Option<&str>, String> {
+    let Some(paragraph) = paragraph else {
+        return Ok(None);
+    };
+    if paragraph.starts_with("from ") {
+        return Ok(None);
+    }
+    let (qualifier, rest) = paragraph.split_once(", ").unwrap_or((paragraph, ""));
+    let location = match qualifier {
+        "class" | "interface" | "enum" | "delegate" | "union" | "record" | "type abbreviation" => {
+            if qualifier == paragraph {
+                return Ok(None);
+            }
+            rest
+        }
+        "extension member" | "required member" => rest,
+        _ => paragraph,
+    };
+    match location.strip_prefix("in ").and_then(code_span) {
+        Some((parent, "")) if !parent.trim().is_empty() => Ok(Some(parent)),
+        _ => Err(format!("invalid assembly hover context {paragraph:?}")),
+    }
+}
+
 /// Grade a hover: whether it names FCS's symbol ([`Outcome`]) and what it shows
 /// of the symbol's type ([`TypeGrade`]).
 fn grade_hover(
@@ -1255,16 +1289,7 @@ fn grade_hover(
     } else {
         TypeVerdict::ShownSignature
     };
-    // The context line names where the symbol is declared: `in X.Y`, possibly
-    // after a kind (`class, in X.Y`).
-    let context = paragraphs
-        .next()
-        .and_then(|p| {
-            p.strip_prefix("in ")
-                .or_else(|| p.split_once(", in ").map(|(_, rest)| rest))
-        })
-        .and_then(code_span)
-        .and_then(|(parent, rest)| (!parent.is_empty() && rest.is_empty()).then_some(parent));
+    let context = assembly_parent(paragraphs.next())?;
     if kinds.iter().any(|kind| matches!(*kind, "member" | "field")) && context.is_none() {
         return Err(format!(
             "the assembly member {first:?} has no readable declaring type"
@@ -2122,6 +2147,39 @@ mod tests {
     }
 
     #[test]
+    fn an_external_location_needs_an_absolute_uri_as_sent() {
+        let paths = [PathBuf::from("/p/A.fs")];
+        let copy = Copy::new(Variant::Plain, &paths, vec![Arc::from("let x = 1")], &[]);
+        let location = |uri: &str| {
+            let point = json!({"line":0, "character":0});
+            read_locations(
+                &copy,
+                &json!({"uri":uri, "range":{"start":point, "end":point}}),
+            )
+        };
+        assert_eq!(
+            location("file:///p/A.fs"),
+            Ok(vec![Located::Source {
+                file: 0,
+                start: 0,
+                end: 0
+            }])
+        );
+        // The escaped spelling names the same open source under a different URI.
+        assert!(location("file:///p/%41.fs").is_err());
+        for uri in ["file:///external/a%20b.fs", "untitled:Buffer.fsx"] {
+            assert_eq!(location(uri), Ok(vec![Located::Elsewhere(uri.into())]));
+        }
+        for uri in [
+            "file:///external/a b.fs",
+            "file:///external/%ZZ.fs",
+            "/external/a.fs",
+        ] {
+            assert!(location(uri).is_err(), "{uri}");
+        }
+    }
+
+    #[test]
     fn external_locations_require_a_uri_and_an_ordered_range() {
         let copy = Copy::new(Variant::Plain, &[], vec![], &[]);
         let uri = "file:///external/B.fs";
@@ -2135,6 +2193,11 @@ mod tests {
         for bad in [
             json!({"uri":uri}),
             json!({"uri":"bad uri","range":valid["range"]}),
+            json!({"uri":uri,"range":[start, end]}),
+            json!({"uri":uri,"range":[[3,9],[4,0]]}),
+            json!({"uri":uri,"range":{"start":[3,9], "end":[4,0]}}),
+            json!({"uri":uri,"range":{"start":[3,9], "end":end}}),
+            json!({"uri":uri,"range":{"start":start, "end":[4,0]}}),
             json!({"uri":uri,"range":{"start":end, "end":start}}),
             json!({"uri":uri,"range":{"start":start, "end":{"line":3,"character":"9"}}}),
             json!({"uri":uri,"range":{"start":start, "end":{"line":4,"character":2147483648_u32}}}),
@@ -2206,6 +2269,8 @@ mod tests {
             )
         };
         assert!(grade("in `System.Console`").is_ok());
+        assert!(grade("extension member, in `System.Console`").is_ok());
+        assert!(grade("required member, in `System.Console`").is_ok());
         for context in [
             "",
             "in `Other.Console`",
@@ -2214,7 +2279,39 @@ mod tests {
         ] {
             assert!(grade(context).is_err(), "{context:?}");
         }
+    }
+
+    #[test]
+    fn an_assembly_entity_may_omit_its_parent_but_must_name_it_correctly_if_present() {
+        let grade = |full_name: &str, context: &str| {
+            try_assembly_hover(
+                "T",
+                "T",
+                "type",
+                full_name,
+                &format!("`type T`\n\n{context}\n\nfrom M v1.0.0.0"),
+            )
+        };
         assert!(try_assembly_hover("T", "T", "type", "T", "`type T`\n\nfrom M v1.0.0.0").is_ok());
+        assert!(
+            try_assembly_hover("M", "M", "module", "M", "`module M`\n\nfrom M v1.0.0.0").is_ok()
+        );
+        assert!(grade("T", "class").is_ok());
+        assert!(grade("N.T", "in `N`").is_ok());
+        assert!(grade("N.T", "class, in `N`").is_ok());
+        for context in [
+            "class, in `Wrong`",
+            "class, in `Wrong` trailing text",
+            "class, in `N` trailing text",
+            "class, in N",
+            "class, in",
+            "class,",
+            "in ` `",
+            "in `N",
+            "in ",
+        ] {
+            assert!(grade("N.T", context).is_err(), "{context:?}");
+        }
     }
 
     #[test]
