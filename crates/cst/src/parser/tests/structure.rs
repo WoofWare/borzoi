@@ -1782,10 +1782,16 @@ fn sig_member_attr_same_line_owith_augment_deferred() {
 /// lookahead crossing block boundaries.)
 #[test]
 fn sig_member_dangling_attribute_does_not_swallow_sibling() {
-    use crate::syntax::{AstNode, MemberDefn, SigDecl, SigFile, TypeDefnRepr};
-    for source in [
-        "namespace N\ntype T =\n  [<System.Obsolete>]\nval y : int\n",
-        "namespace N\ntype T =\n  abstract M : int\n  [<System.Obsolete>]\nval y : int\n",
+    use crate::syntax::{AstNode, MemberDefn, MemberSigLeading, SigDecl, SigFile, TypeDefnRepr};
+    for (source, expected) in [
+        (
+            "namespace N\ntype T =\n  [<System.Obsolete>]\nval y : int\n",
+            &[][..],
+        ),
+        (
+            "namespace N\ntype T =\n  abstract M : int\n  [<System.Obsolete>]\nval y : int\n",
+            &["M"][..],
+        ),
     ] {
         let parse = parse_sig(source);
         assert!(
@@ -1794,43 +1800,40 @@ fn sig_member_dangling_attribute_does_not_swallow_sibling() {
         );
         let file = SigFile::cast(parse.root.clone()).expect("a SIG_FILE root");
         let module = file.modules().next().expect("a MODULE_OR_NAMESPACE");
-        // `val y` survives as a genuine top-level sibling (col 0), not swallowed.
-        let top_vals: Vec<String> = module
-            .sig_decls()
-            .filter_map(|d| match d {
-                SigDecl::Val(v) => Some(
-                    v.val_sig()
-                        .and_then(|vs| vs.ident())
-                        .map(|t| t.text().to_string())
-                        .unwrap_or_default(),
-                ),
-                _ => None,
+        let decls: Vec<_> = module.sig_decls().collect();
+        let [SigDecl::Types(types), SigDecl::Val(val)] = decls.as_slice() else {
+            panic!("expected type T and sibling val y in {decls:?}");
+        };
+        assert_eq!(
+            val.val_sig()
+                .and_then(|v| v.ident())
+                .expect("val name")
+                .text(),
+            "y"
+        );
+        let defn = types.defns().next().expect("type T");
+        assert_eq!(defn.long_id().expect("type name").syntax().text(), "T");
+        let repr = defn.repr();
+        let body = match &repr {
+            Some(TypeDefnRepr::ObjectModel(o)) => Some(o),
+            _ => None,
+        };
+        let names: Vec<_> = defn
+            .members()
+            .chain(body.into_iter().flat_map(|o| o.members()))
+            .map(|m| {
+                let MemberDefn::MemberSig(sig) = m else {
+                    panic!("unexpected member {m:?}")
+                };
+                assert_eq!(sig.leading_keyword(), MemberSigLeading::Abstract);
+                sig.val_sig()
+                    .and_then(|v| v.ident())
+                    .expect("member name")
+                    .text()
+                    .to_owned()
             })
             .collect();
-        assert_eq!(
-            top_vals,
-            vec!["y".to_string()],
-            "{source:?}: `val y` stays a top-level sibling"
-        );
-        // The dangling attribute is not swallowed as a member of `T`.
-        if let Some(SigDecl::Types(t)) = module.sig_decls().next()
-            && let Some(defn) = t.defns().next()
-        {
-            let outer = defn.members().count();
-            let repr_members = match defn.repr() {
-                Some(TypeDefnRepr::ObjectModel(o)) => o
-                    .members()
-                    .filter(|m| matches!(m, MemberDefn::MemberSig(_)))
-                    .count(),
-                _ => 0,
-            };
-            // The after-member form legitimately has `abstract M` as a member; the
-            // first-item form has none. Either way `val y` is not among them.
-            assert!(
-                outer + repr_members <= 1,
-                "{source:?}: the dangling attribute was swallowed as a member"
-            );
-        }
+        assert_eq!(names, expected, "{source:?}");
         assert_lossless(source, &parse);
     }
 }
