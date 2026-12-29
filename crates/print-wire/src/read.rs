@@ -1,9 +1,7 @@
-//! Reading a tree, through its constructors, in the order
-//! `docs/print-wire.md` gives.
+//! Decode an F# implementation file as specified in `docs/print-wire.md`.
 //!
-//! Each function reads one type of the schema. It holds no rule of its own
-//! about what F# takes: it hands what it read to the constructor, and passes on
-//! what the constructor says.
+//! The reader checks the encoding. The constructors in `borzoi-print` decide
+//! which values are valid for the target version of F#.
 
 use borzoi_print::names::{
     EntityName, EntityPath, ExceptionName, Ident, IdentError, InfixOperator, LongIdent, Operator,
@@ -32,7 +30,8 @@ use std::marker::PhantomData;
 
 use crate::{MAX_DEPTH, SCHEMA};
 
-/// What a wire holds: a tree at the language version it names.
+/// A generated F# file. The variant identifies the F# version the generator
+/// targeted and contains the syntax tree for that version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(missing_docs)]
 pub enum File {
@@ -49,7 +48,7 @@ pub enum File {
 }
 
 impl File {
-    /// The F# version the tree targets.
+    /// Returns the target version of F# recorded in the file header.
     pub fn language(&self) -> LanguageVersion {
         match self {
             File::V4_6(_) => LanguageVersion::V4_6,
@@ -65,7 +64,10 @@ impl File {
         }
     }
 
-    /// The tree as F# source ([`print_impl_file`]).
+    /// Renders the tree as F# source text with [`print_impl_file`].
+    ///
+    /// Use a thread with [`STACK_BYTES`](crate::STACK_BYTES) of stack for
+    /// deeply nested files.
     pub fn print(&self) -> String {
         match self {
             File::V4_6(f) => print_impl_file(f),
@@ -82,87 +84,96 @@ impl File {
     }
 }
 
-/// A step from a value to one inside it.
+/// One step along the path to a value that [`read()`] rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
-    /// This field, by its name in the schema; of a union's variant, with the
-    /// variant's name before it: `App.func`.
+    /// A field name from the grammar. For a field of a union variant, this
+    /// includes the variant name, as in `App.func`.
     Field(&'static str),
-    /// This element of a list.
+    /// The zero-based index of a list element.
     Item(usize),
 }
 
-/// Why bytes are no tree, and where.
+/// The first problem [`read()`] encountered while decoding a file.
+///
+/// For example, suppose a generator sends an anonymous module with two
+/// declarations. If the second declaration starts with an unknown tag,
+/// the error message points to `file.AnonModule.decls[1]`. The byte offset
+/// tells you where the reader stopped, just after the tag.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadError {
-    /// The way from the file to the value refused.
+    /// Path from the root to the rejected value. An empty path refers to
+    /// the file as a whole.
     pub path: Vec<Place>,
-    /// How many bytes had been read.
+    /// Number of bytes consumed before the reader detected the error.
     pub offset: usize,
-    /// What was wrong with it.
+    /// Why the reader stopped.
     pub why: Why,
 }
 
-/// Why a value on the wire is refused.
+/// Distinguishes an encoding error from an invalid value in the syntax tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Why {
-    /// The bytes are no value of the schema.
+    /// The bytes violate the rules in `docs/print-wire.md`.
     Malformed(Malformed),
-    /// The tree does not take a value. The reader stops at the first thing wrong
-    /// that it meets, so this does not say that the bytes are otherwise a value
-    /// of the schema.
+    /// The reader couldn't build a node for this version of F#.
+    /// It stopped before checking the remaining bytes.
     Refused(Refusal),
 }
 
-/// How bytes fail to be a value of the schema.
+/// A problem with the binary encoding of a generated file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Malformed {
-    /// The wire is written to this schema, and the reader reads [`SCHEMA`].
+    /// The file starts with this identifier instead of [`SCHEMA`].
     Schema(u64),
-    /// The bytes end inside a value, or before the end a length claims.
+    /// The input ends partway through a value or is too short for the
+    /// declared length of a string or list.
     Truncated,
-    /// Bytes follow the file.
+    /// Extra bytes follow the file.
     Trailing,
-    /// A number is longer than its shortest spelling, or than 64 bits.
+    /// An integer exceeds 64 bits or uses more bytes than necessary.
     Number,
-    /// A number is outside its type's range.
+    /// An integer fits in 64 bits but falls outside the target type's range.
     OutOfRange,
-    /// A union has no variant of this tag.
+    /// This tag is invalid here. For example, a boolean can only have
+    /// tag 0 or 1.
     UnknownTag(u64),
-    /// A string is not UTF-8.
+    /// A string contains invalid UTF-8.
     NotUtf8,
-    /// A list has fewer elements than its type's least.
+    /// A list has fewer elements than the grammar requires.
     TooFew,
-    /// The file nests deeper than [`MAX_DEPTH`] levels.
+    /// The tree exceeds [`MAX_DEPTH`] levels.
     TooDeep,
 }
 
-/// Why the tree does not take a value: what its constructor says, where it says
-/// anything.
+/// Why the reader couldn't build a node in the syntax tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// A declaration's constructor.
+    /// The constructor rejected a declaration, for example because two
+    /// fields share a name.
     Declaration(DeclRefusal),
-    /// The constructor of the patterns of a site.
+    /// A pattern or group of patterns binds names incorrectly.
     Pattern(PatRefusal),
-    /// [`Ident::new`].
+    /// [`Ident::new`] rejected an identifier.
     Ident(IdentError),
-    /// [`TyparName::new`].
+    /// [`TyparName::new`] rejected a type parameter name.
     Typar(TyparNameError),
-    /// [`Operator::new`].
+    /// [`Operator::new`] rejected an operator name.
     Operator(OperatorError),
-    /// [`PrefixOperator::new`].
+    /// [`PrefixOperator::new`] rejected an operator before its operand.
     PrefixOperator(PrefixOperatorError),
-    /// The file's language version lacks this feature.
+    /// The target version of F# doesn't support this feature.
     Unavailable(LanguageFeature),
-    /// A statement only a builder's body has is in a list's or an array's.
+    /// A list or array contains a statement such as `let!` that requires
+    /// a computation expression builder.
     OnlyInBuilder,
-    /// This constructor, which gives no reason.
+    /// This constructor rejected a value without giving a reason.
     Unexplained(Constructor),
 }
 
-/// A constructor that refuses without giving a reason. Its documentation says
-/// what it refuses.
+/// Identifies a constructor that rejected its arguments without giving
+/// a reason. Each variant names the type in `borzoi-print` whose `new`
+/// method documents the restrictions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(missing_docs)]
 pub enum Constructor {
@@ -185,27 +196,55 @@ pub enum Constructor {
 impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.why {
-            Why::Malformed(Malformed::Schema(found)) => {
-                return write!(
+            Why::Malformed(why) => match why {
+                Malformed::Schema(found) => {
+                    return write!(
+                        f,
+                        "the file uses schema {found:#018x}, but this reader expects {SCHEMA:#018x}"
+                    );
+                }
+                Malformed::Truncated => write!(f, "unexpected end of input")?,
+                Malformed::Trailing => write!(f, "unexpected data after the file")?,
+                Malformed::Number => write!(f, "invalid integer encoding")?,
+                Malformed::OutOfRange => write!(f, "integer outside the range of its type")?,
+                Malformed::UnknownTag(tag) => write!(f, "unknown tag {tag}")?,
+                Malformed::NotUtf8 => write!(f, "invalid UTF-8 in string")?,
+                Malformed::TooFew => write!(f, "too few elements in list")?,
+                Malformed::TooDeep => write!(f, "{}", crate::TooDeep)?,
+            },
+            Why::Refused(why) => match why {
+                Refusal::Declaration(reason) => write!(f, "rejected declaration ({reason:?})")?,
+                Refusal::Pattern(PatRefusal::BoundTwice) => write!(f, "a name is bound twice")?,
+                Refusal::Pattern(PatRefusal::SidesBindDifferently) => {
+                    write!(f, "the alternatives of an or-pattern bind different names")?
+                }
+                Refusal::Ident(reason) => write!(f, "invalid identifier ({reason:?})")?,
+                Refusal::Typar(reason) => write!(f, "invalid type parameter name ({reason:?})")?,
+                Refusal::Operator(reason) => write!(f, "invalid operator name ({reason:?})")?,
+                Refusal::PrefixOperator(reason) => {
+                    write!(f, "invalid prefix operator ({reason:?})")?
+                }
+                Refusal::Unavailable(feature) => {
+                    write!(f, "the target version of F# doesn't support {feature:?}")?
+                }
+                Refusal::OnlyInBuilder => write!(
                     f,
-                    "the wire is written to schema {found:#018x}, and this reader reads \
-                     {SCHEMA:#018x}"
-                );
-            }
-            Why::Malformed(why) => write!(f, "no print tree: {why:?}")?,
-            Why::Refused(why) => write!(f, "the print tree refuses a value: {why:?}")?,
+                    "this statement requires a computation expression builder"
+                )?,
+                Refusal::Unexplained(constructor) => {
+                    write!(f, "{constructor:?}::new rejected its arguments")?
+                }
+            },
+        }
+        if self.path.is_empty() {
+            return write!(f, " at byte {}", self.offset);
         }
         write!(f, " at ")?;
-        match self.path.as_slice() {
-            [] => write!(f, "the file")?,
-            path => {
-                for (i, place) in path.iter().enumerate() {
-                    match place {
-                        Place::Field(name) if i == 0 => write!(f, "{name}")?,
-                        Place::Field(name) => write!(f, ".{name}")?,
-                        Place::Item(n) => write!(f, "[{n}]")?,
-                    }
-                }
+        for (i, place) in self.path.iter().enumerate() {
+            match place {
+                Place::Field(name) if i == 0 => write!(f, "{name}")?,
+                Place::Field(name) => write!(f, ".{name}")?,
+                Place::Item(n) => write!(f, "[{n}]")?,
             }
         }
         write!(f, " (byte {})", self.offset)
@@ -214,17 +253,21 @@ impl fmt::Display for ReadError {
 
 impl std::error::Error for ReadError {}
 
-/// The tree `bytes` hold.
+/// Decodes one complete F# implementation file. The file header determines
+/// which [`File`] variant you get.
 ///
-/// Call it on a stack of [`STACK_BYTES`](crate::STACK_BYTES): on a smaller one,
-/// bytes that nest deep enough overflow it and abort the process.
+/// Use a thread with [`STACK_BYTES`](crate::STACK_BYTES) of stack, including
+/// when you drop the result. A deeply nested input can overflow a smaller
+/// stack and abort the process.
 ///
 /// # Errors
 ///
-/// If `bytes` are no wire of a tree: the reason, and the value it is of.
+/// Returns a [`ReadError`] if the encoding is invalid or a node can't be
+/// built for the target F# version. The error includes the path to the
+/// rejected value and the number of bytes consumed.
 pub fn read(bytes: &[u8]) -> Result<File, ReadError> {
-    let mut header = Reader::<Preview>::new(bytes, 0);
-    let (language, at) = header.header().map_err(ReadError::from)?;
+    let mut reader = Reader::<Preview>::new(bytes, 0);
+    let (language, at) = reader.header().map_err(ReadError::from)?;
     let file = match language {
         LanguageVersion::V4_6 => Reader::new(bytes, at).file().map(File::V4_6),
         LanguageVersion::V4_7 => Reader::new(bytes, at).file().map(File::V4_7),
@@ -240,9 +283,8 @@ pub fn read(bytes: &[u8]) -> Result<File, ReadError> {
     file.map_err(ReadError::from)
 }
 
-/// A [`ReadError`] being carried out of the values around it, each adding its
-/// step: the path is innermost first. Boxed, so that what a reading function
-/// returns is no larger for it.
+/// A [`ReadError`] whose path is still in reverse order. Each caller adds
+/// its field or list index as the error propagates back up the tree.
 struct Raised(Box<ReadError>);
 
 impl From<Raised> for ReadError {
@@ -254,7 +296,7 @@ impl From<Raised> for ReadError {
 
 type Read<T> = Result<T, Raised>;
 
-/// Naming the value a result is of, for its error's path.
+/// Add a field to the path if reading that field failed.
 trait At {
     fn at(self, field: &'static str) -> Self;
 }
@@ -268,17 +310,17 @@ impl<T> At for Read<T> {
     }
 }
 
-/// A reader of the wire of a tree at `V`.
+/// Decodes a tree for F# version `V`.
 struct Reader<'a, V> {
     bytes: &'a [u8],
-    /// How many of `bytes` have been read.
+    /// Offset of the next unread byte.
     at: usize,
-    /// How many levels the value being read is inside.
+    /// Number of enclosing nodes that count towards [`MAX_DEPTH`].
     depth: usize,
     version: PhantomData<V>,
 }
 
-/// The primitives.
+/// Decode primitive values and track the nesting depth.
 impl<'a, V> Reader<'a, V> {
     fn new(bytes: &'a [u8], at: usize) -> Self {
         Reader {
@@ -290,6 +332,8 @@ impl<'a, V> Reader<'a, V> {
     }
 
     fn raise(&self, why: Why) -> Raised {
+        // Boxing the error keeps recursive calls from reserving stack space
+        // for the entire ReadError at each level.
         Raised(Box::new(ReadError {
             path: Vec::new(),
             offset: self.at,
@@ -323,18 +367,22 @@ impl<'a, V> Reader<'a, V> {
 
     fn array<const N: usize>(&mut self) -> Read<[u8; N]> {
         let taken = self.take(N)?;
-        Ok(taken.try_into().expect("`take` gives as many as asked"))
+        Ok(taken
+            .try_into()
+            .expect("`take(N)` must return exactly N bytes on success"))
     }
 
-    /// An unsigned number: seven bits a byte, the lowest first, the top bit set
-    /// on every byte but the last, and the last not zero unless it is the first.
+    /// Reads an unsigned integer in its shortest LEB128 encoding.
     fn uint(&mut self) -> Read<u64> {
         let mut n: u64 = 0;
         for shift in (0..).step_by(7) {
             let [byte] = self.array()?;
+            // Each byte contributes seven bits, least significant group first.
+            // The high bit indicates that another group follows.
             let bits = u64::from(byte & 0x7f);
             let fits = shift < 64 && (bits << shift) >> shift == bits;
             let last = byte & 0x80 == 0;
+            // A final zero group would give the number a second encoding.
             if !fits || (last && byte == 0 && shift > 0) {
                 return Err(self.malformed(Malformed::Number));
             }
@@ -369,10 +417,11 @@ impl<'a, V> Reader<'a, V> {
         }
     }
 
-    /// A length: of this many bytes or elements, each at least a byte long, so
-    /// one longer than what is left is refused before anything is read of it.
+    /// Reads a string's byte length or a list's element count.
     fn length(&mut self) -> Read<usize> {
         let n: usize = self.uint_as()?;
+        // Every list element occupies at least one byte. Even without
+        // decoding any elements we can rule out an impossible length.
         if n > self.bytes.len() - self.at {
             return Err(self.malformed(Malformed::Truncated));
         }
@@ -385,23 +434,22 @@ impl<'a, V> Reader<'a, V> {
         std::str::from_utf8(bytes).map_err(|_| self.malformed(Malformed::NotUtf8))
     }
 
-    /// A list. It grows as its elements are read, and nothing is set aside for
-    /// the length it claims.
     fn list<T>(&mut self, item: impl FnMut(&mut Self) -> Read<T>) -> Read<Vec<T>> {
-        self.list_of(0, item)
+        self.list_with_minimum(0, item)
     }
 
-    /// A list of `least` elements or more. One of fewer is malformed whatever its
-    /// elements are, so none is read.
-    fn list_of<T>(
+    /// Rejects a list shorter than `minimum` before reading any elements.
+    fn list_with_minimum<T>(
         &mut self,
-        least: usize,
+        minimum: usize,
         mut item: impl FnMut(&mut Self) -> Read<T>,
     ) -> Read<Vec<T>> {
         let n = self.length()?;
-        if n < least {
+        if n < minimum {
             return Err(self.malformed(Malformed::TooFew));
         }
+        // Grow the vector as we decode the elements. Reserving space for
+        // the declared count could allocate a large buffer for a short input.
         let mut items = Vec::new();
         for i in 0..n {
             items.push(item(self).map_err(|mut raised| {
@@ -413,12 +461,12 @@ impl<'a, V> Reader<'a, V> {
     }
 
     fn list1<T>(&mut self, item: impl FnMut(&mut Self) -> Read<T>) -> Read<Vec1<T>> {
-        let items = self.list_of(1, item)?;
+        let items = self.list_with_minimum(1, item)?;
         Vec1::from_vec(items).ok_or_else(|| self.malformed(Malformed::TooFew))
     }
 
     fn list2<T>(&mut self, item: impl FnMut(&mut Self) -> Read<T>) -> Read<Vec2<T>> {
-        let items = self.list_of(2, item)?;
+        let items = self.list_with_minimum(2, item)?;
         Vec2::from_vec(items).ok_or_else(|| self.malformed(Malformed::TooFew))
     }
 
@@ -442,25 +490,25 @@ impl<'a, V> Reader<'a, V> {
         self.depth -= 1;
     }
 
-    /// What `read` reads, in a stack frame of its own. An unoptimised build gives
-    /// a function room for every arm of a `match` at once, so in a type that
-    /// holds itself each arm reads what it holds in here, and a level costs the
-    /// stack of the one arm taken.
+    // In a debug build the compiler can reserve stack space for every
+    // arm of a match at once. When decoding recursive nodes, give each arm
+    // its own stack frame so we only pay for the arm we take at each level.
     fn arm<T>(&mut self, read: impl FnOnce(&mut Self) -> Read<T>) -> Read<T> {
         read(self)
     }
 
-    /// The value of a gate, or the refusal of what needs it.
-    fn gate<G: Gate>(&self, without: Refusal) -> Read<G> {
-        G::WITNESS.ok_or_else(|| self.refused(without))
+    /// Returns the proof that a construct is allowed here, or reports
+    /// `reason` when the version or context rules it out.
+    fn gate<G: Gate>(&self, reason: Refusal) -> Read<G> {
+        G::WITNESS.ok_or_else(|| self.refused(reason))
     }
 
     fn feature<G: Gate>(&self, feature: LanguageFeature) -> Read<G> {
         self.gate(Refusal::Unavailable(feature))
     }
 
-    /// The schema and language version a wire starts with, and where its tree
-    /// starts.
+    /// Checks the schema and returns the target F# version and the byte
+    /// offset where the tree starts.
     fn header(&mut self) -> Read<(LanguageVersion, usize)> {
         let schema = u64::from_le_bytes(self.array().at("schema")?);
         if schema != SCHEMA {
@@ -490,7 +538,8 @@ impl<V> Reader<'_, V> {
         Ident::new(text).map_err(|e| self.refused(Refusal::Ident(e)))
     }
 
-    /// A name made from an identifier by a constructor that gives no reason.
+    /// Checks whether an identifier is valid here, for example as the
+    /// name of a union case.
     fn name<T>(&mut self, new: impl FnOnce(Ident) -> Result<T, Ident>, by: Constructor) -> Read<T> {
         let ident = self.ident()?;
         new(ident).map_err(|_| self.unexplained(by))
@@ -561,11 +610,11 @@ impl<V> Reader<'_, V> {
 
 /// Files, modules and declarations.
 impl<V: Version> Reader<'_, V> {
-    fn declaration<T>(&self, built: Result<T, DeclRefusal>) -> Read<T> {
+    fn declaration_result<T>(&self, built: Result<T, DeclRefusal>) -> Read<T> {
         built.map_err(|why| self.refused(Refusal::Declaration(why)))
     }
 
-    /// The file, which the bytes must end with.
+    /// Reads the tree and rejects any trailing bytes.
     fn file(&mut self) -> Read<ImplFile<V>> {
         let file = self.impl_file().at("file")?;
         if self.at != self.bytes.len() {
@@ -590,13 +639,13 @@ impl<V: Version> Reader<'_, V> {
 
     fn sections(&mut self) -> Read<Sections<V>> {
         let sections = self.list1(Self::namespace)?;
-        self.declaration(Sections::new(sections))
+        self.declaration_result(Sections::new(sections))
     }
 
     fn namespace(&mut self) -> Read<Namespace<V>> {
         let name = self.namespace_name().at("name")?;
         let body = self.module_body().at("body")?;
-        self.declaration(Namespace::new(name, body))
+        self.declaration_result(Namespace::new(name, body))
     }
 
     fn namespace_name(&mut self) -> Read<NamespaceName> {
@@ -609,7 +658,7 @@ impl<V: Version> Reader<'_, V> {
 
     fn module_decls(&mut self) -> Read<ModuleDecls<V>> {
         let decls = self.list(Self::module_decl)?;
-        self.declaration(ModuleDecls::new(decls))
+        self.declaration_result(ModuleDecls::new(decls))
     }
 
     fn module_body(&mut self) -> Read<ModuleBody<V>> {
@@ -742,7 +791,9 @@ impl<V: Version> Reader<'_, V> {
         let is_inline = self.bool().at("is_inline")?;
         let head = self.binding_head().at("head")?;
         let body = self.expr().at("body")?;
-        self.declaration(Binding::new(attributes, is_inline, head, body).map_err(|(why, _)| why))
+        self.declaration_result(
+            Binding::new(attributes, is_inline, head, body).map_err(|(why, _)| why),
+        )
     }
 
     fn binding_head(&mut self) -> Read<BindingHead<V>> {
@@ -775,7 +826,7 @@ impl<V: Version> Reader<'_, V> {
         let name = self.entity_name().at("name")?;
         let typars = self.list(Self::typar).at("typars")?;
         let repr = self.type_repr().at("repr")?;
-        self.declaration(TypeDefn::new(attributes, access, name, typars, repr))
+        self.declaration_result(TypeDefn::new(attributes, access, name, typars, repr))
     }
 
     fn type_repr(&mut self) -> Read<TypeRepr<V>> {
@@ -808,7 +859,7 @@ impl<V: Version> Reader<'_, V> {
             .name(UnionCaseName::new, Constructor::UnionCaseName)
             .at("name")?;
         let fields = self.list(Self::union_field).at("fields")?;
-        self.declaration(UnionCase::new(name, fields))
+        self.declaration_result(UnionCase::new(name, fields))
     }
 
     fn union_field(&mut self) -> Read<UnionField> {
@@ -823,7 +874,7 @@ impl<V: Version> Reader<'_, V> {
             .name(ExceptionName::new, Constructor::ExceptionName)
             .at("name")?;
         let fields = self.list(Self::union_field).at("fields")?;
-        self.declaration(ExceptionDefn::new(name, fields))
+        self.declaration_result(ExceptionDefn::new(name, fields))
     }
 
     fn abstract_slot(&mut self) -> Read<AbstractSlot<V>> {
@@ -837,7 +888,7 @@ impl<V: Version> Reader<'_, V> {
 
     fn slot_params(&mut self) -> Read<SlotParams<V>> {
         let groups = self.list(|r| r.list1(Self::slot_param))?;
-        self.declaration(SlotParams::new(groups))
+        self.declaration_result(SlotParams::new(groups))
     }
 
     fn slot_param(&mut self) -> Read<SlotParam<V>> {
@@ -881,7 +932,7 @@ impl<V: Version> Reader<'_, V> {
         let name = self.long_ident().at("name")?;
         let typars = self.list(Self::typar).at("typars")?;
         let members = self.list1(Self::member).at("members")?;
-        self.declaration(TypeExtension::new(name, typars, members))
+        self.declaration_result(TypeExtension::new(name, typars, members))
     }
 
     fn member(&mut self) -> Read<Member<V>> {
@@ -925,7 +976,7 @@ impl<V: Version> Reader<'_, V> {
                 tag => return Err(r.unknown_tag(tag)),
             })
         })?;
-        self.pattern(MemberParams::new(groups))
+        self.pattern_result(MemberParams::new(groups))
     }
 }
 
@@ -968,8 +1019,8 @@ impl<V: Version> Reader<'_, V> {
                 })
             }),
             8 => self.arm(|r| Ok(Expr::Tuple(r.list2(Self::expr).at("Tuple.items")?))),
-            9 => self.arm(|r| Ok(Expr::List(r.brackets().at("List.body")?))),
-            10 => self.arm(|r| Ok(Expr::Array(r.brackets().at("Array.body")?))),
+            9 => self.arm(|r| Ok(Expr::List(r.optional_list_body().at("List.body")?))),
+            10 => self.arm(|r| Ok(Expr::Array(r.optional_list_body().at("Array.body")?))),
             11 => self.arm(|r| {
                 Ok(Expr::Record {
                     copy: r.option(Self::boxed).at("Record.copy")?,
@@ -1159,7 +1210,7 @@ impl<V: Version> Reader<'_, V> {
         })
     }
 
-    fn brackets(&mut self) -> Read<Option<Box<ListBody<V>>>> {
+    fn optional_list_body(&mut self) -> Read<Option<Box<ListBody<V>>>> {
         self.option(|r| r.list_body().map(Box::new))
     }
 
@@ -1208,8 +1259,8 @@ impl<V: Version> Reader<'_, V> {
 
 /// Computation expressions.
 impl<V: Version> Reader<'_, V> {
-    /// The gate of what only a builder's body has.
-    fn bang<K: Context>(&self) -> Read<K::Bang> {
+    /// Checks that a statement such as `let!` appears in a builder's body.
+    fn require_builder<K: Context>(&self) -> Read<K::Bang> {
         self.gate(Refusal::OnlyInBuilder)
     }
 
@@ -1233,7 +1284,8 @@ impl<V: Version> Reader<'_, V> {
             1 => self.arm(|r| Ok(CompItem::Let(r.local_bindings().at("Let.bindings")?))),
             2 => self.arm(|r| {
                 Ok(CompItem::Use(UseBinding {
-                    // `use _ = e` is in every version, so its gate has a witness.
+                    // All versions support `use _ = e`, so use_name never
+                    // needs the fallback error here.
                     name: r.use_name(Refusal::OnlyInBuilder).at("Use.name")?,
                     value: r.expr().at("Use.value")?,
                 }))
@@ -1241,7 +1293,7 @@ impl<V: Version> Reader<'_, V> {
             3 => self.arm(|r| Ok(CompItem::LetBang(r.let_bang().at("LetBang.binding")?))),
             4 => self.arm(|r| {
                 Ok(CompItem::UseBang(UseBang {
-                    gate: r.bang::<K>()?,
+                    gate: r.require_builder::<K>()?,
                     name: r
                         .use_name(Refusal::Unavailable(
                             LanguageFeature::UseBangBindingValueDiscard,
@@ -1254,18 +1306,18 @@ impl<V: Version> Reader<'_, V> {
         }
     }
 
-    /// What a `use` or `use!` binds; `without` is the refusal of a discard where
-    /// the version has none.
-    fn use_name<G: Gate>(&mut self, without: Refusal) -> Read<UseName<G>> {
+    /// Reads the name in a `use` or `use!` binding. If the language version
+    /// disallows `_` here, report `reason` for that spelling.
+    fn use_name<G: Gate>(&mut self, reason: Refusal) -> Read<UseName<G>> {
         Ok(match self.uint()? {
             0 => UseName::Named(self.value_name().at("Named.name")?),
-            1 => UseName::Discard(self.gate(without)?),
+            1 => UseName::Discard(self.gate(reason)?),
             tag => return Err(self.unknown_tag(tag)),
         })
     }
 
     fn let_bang<K: Context>(&mut self) -> Read<LetBang<V, K>> {
-        let gate = self.bang::<K>()?;
+        let gate = self.require_builder::<K>()?;
         let pat = self.pat().at("pat")?;
         let value = self.expr().at("value")?;
         let ands = self
@@ -1277,7 +1329,7 @@ impl<V: Version> Reader<'_, V> {
                 })
             })
             .at("ands")?;
-        self.pattern(LetBang::new(gate, pat, value, ands))
+        self.pattern_result(LetBang::new(gate, pat, value, ands))
     }
 
     fn comp_clauses<K: Context>(&mut self) -> Read<Vec1<CompClause<V, K>>> {
@@ -1300,19 +1352,19 @@ impl<V: Version> Reader<'_, V> {
             0 => self.arm(|r| Ok(Stmt::Expr(r.stmt_expr().at("Expr.expr")?))),
             1 => self.arm(|r| {
                 Ok(Stmt::DoBang {
-                    gate: r.bang::<K>()?,
+                    gate: r.require_builder::<K>()?,
                     expr: r.expr().at("DoBang.expr")?,
                 })
             }),
             2 => self.arm(|r| {
                 Ok(Stmt::Return {
-                    gate: r.bang::<K>()?,
+                    gate: r.require_builder::<K>()?,
                     expr: r.expr().at("Return.expr")?,
                 })
             }),
             3 => self.arm(|r| {
                 Ok(Stmt::ReturnFrom {
-                    gate: r.bang::<K>()?,
+                    gate: r.require_builder::<K>()?,
                     expr: r.expr().at("ReturnFrom.expr")?,
                 })
             }),
@@ -1333,7 +1385,7 @@ impl<V: Version> Reader<'_, V> {
             }),
             8 => self.arm(|r| {
                 Ok(Stmt::MatchBang {
-                    gate: r.bang::<K>()?,
+                    gate: r.require_builder::<K>()?,
                     scrutinee: r.expr().at("MatchBang.scrutinee")?,
                     clauses: r.comp_clauses().at("MatchBang.clauses")?,
                 })
@@ -1346,7 +1398,7 @@ impl<V: Version> Reader<'_, V> {
             }),
             10 => self.arm(|r| {
                 Ok(Stmt::WhileBang {
-                    bang: r.bang::<K>()?,
+                    bang: r.require_builder::<K>()?,
                     gate: r.feature(LanguageFeature::WhileBang)?,
                     cond: r.expr().at("WhileBang.cond")?,
                     body: r.boxed_comp().at("WhileBang.body")?,
@@ -1388,19 +1440,20 @@ impl<V: Version> Reader<'_, V> {
 
 /// Patterns and types.
 impl<V: Version> Reader<'_, V> {
-    /// What a constructor of patterns built, less the parts it hands back.
-    fn pattern<T, Parts>(&self, built: Result<T, (PatRefusal, Parts)>) -> Read<T> {
+    /// Keeps the reason for an invalid pattern and discards the arguments
+    /// the constructor returns on failure.
+    fn pattern_result<T, Parts>(&self, built: Result<T, (PatRefusal, Parts)>) -> Read<T> {
         built.map_err(|(why, _)| self.refused(Refusal::Pattern(why)))
     }
 
     fn linear_pat(&mut self) -> Read<LinearPat<V>> {
         let pat = self.pat()?;
-        self.pattern(LinearPat::new(pat))
+        self.pattern_result(LinearPat::new(pat))
     }
 
     fn params(&mut self) -> Read<Params<V>> {
         let pats = self.list1(Self::pat)?;
-        self.pattern(Params::new(pats))
+        self.pattern_result(Params::new(pats))
     }
 
     fn boxed_pat(&mut self) -> Read<Box<Pat<V>>> {
