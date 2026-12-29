@@ -8659,6 +8659,41 @@ mod tests {
         assert!(!set.has_transient_failure());
     }
 
+    #[test]
+    fn a_transient_output_scan_is_retried_without_a_watch_event() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let sibling = root.join("MiniLibFs");
+        write(&sibling.join("MiniLibFs.fsproj"), "<Project />");
+        let bin = sibling.join("bin");
+        write(&bin, "not a directory");
+        let proj = root.join("App.fsproj");
+        write(&proj, &fsproj_with_refs(&["MiniLibFs/MiniLibFs.fsproj"]));
+        let dotnet_root = root.join("dotnet");
+        std::fs::create_dir_all(&dotnet_root).unwrap();
+        write_app_assets(root, true);
+
+        let ws = Workspace::default();
+        let mut sema = SemanticState::new();
+        let resolve = |sema: &mut SemanticState| {
+            sema.assembly_env_for_project(&proj, Some(&dotnet_root), &ServedTfm::NoneDeclared, &ws)
+        };
+        let first = resolve(&mut sema);
+        assert!(!first.has_namespace(&["MiniLibFs".to_string()]));
+        assert!(
+            sema.env_input_dlls(&first).is_none(),
+            "cached a transient scan failure"
+        );
+
+        std::fs::remove_file(&bin).unwrap();
+        let dll = bin.join("Debug/net10.0/MiniLibFs.dll");
+        std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
+        std::fs::write(&dll, minilibfs_dll_bytes()).unwrap();
+        let next = resolve(&mut sema);
+        assert!(next.has_namespace(&["MiniLibFs".to_string()]));
+        assert!(sema.env_input_dlls(&next).is_some());
+    }
+
     /// A `bin` tree we cannot enumerate is **unread**, not unbuilt.
     ///
     /// The locator answers `None` for several unrelated reasons, and reading
@@ -10234,12 +10269,16 @@ mod tests {
         write_app_assets(root, false);
 
         let mut sema = SemanticState::new();
-        let env = sema.assembly_env_for_project(
-            &proj,
-            Some(&dotnet_root),
-            &ServedTfm::NoneDeclared,
-            &Workspace::default(),
+        let ws = Workspace::default();
+        let env =
+            sema.assembly_env_for_project(&proj, Some(&dotnet_root), &ServedTfm::NoneDeclared, &ws);
+        assert!(
+            sema.env_input_dlls(&env).is_some(),
+            "a stable refusal must cache"
         );
+        let again =
+            sema.assembly_env_for_project(&proj, Some(&dotnet_root), &ServedTfm::NoneDeclared, &ws);
+        assert!(Arc::ptr_eq(&env, &again));
         assert!(
             !env.has_namespace(&["MiniLibFs".to_string()]),
             "a multi-declaring sibling with no known producer TFM must not \
