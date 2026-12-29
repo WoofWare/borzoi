@@ -2417,14 +2417,33 @@ mod tests {
     // ---- corpus fixtures ---------------------------------------------------
 
     fn read_fixture(name: &str) -> Option<String> {
-        let base = std::env::var("BORZOI_CORPUS").ok()?;
+        let base = std::env::var_os("BORZOI_CORPUS")?;
         let path = std::path::PathBuf::from(base).join(
             format!(
                 "tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/{}",
                 name
             ),
         );
-        std::fs::read_to_string(path).ok()
+        Some(
+            std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", path.display())),
+        )
+    }
+
+    fn assert_visible_tokens(src: &str, expected: &[&str]) {
+        let symbols = sym(&[]);
+        let visible: Vec<_> = lex_with_symbols(src, &symbols)
+            .filter_map(
+                |(item, span)| match item.unwrap_or_else(|e| panic!("{e:?} at {span:?}")) {
+                    Token::Whitespace
+                    | Token::Newline
+                    | Token::LineComment
+                    | Token::BlockComment => None,
+                    _ => Some(&src[span]),
+                },
+            )
+            .collect();
+        assert_eq!(visible, expected);
     }
 
     #[test]
@@ -2476,16 +2495,13 @@ mod tests {
         let Some(src) = read_fixture("InComment01.fs") else {
             return;
         };
-        let s = sym(&[]);
-        let items: Vec<_> = lex_with_symbols(&src, &s).collect();
-        let lex_errs: Vec<_> = items
-            .iter()
-            .filter_map(|(t, _)| match t {
-                Err(PreprocError::Lex(e)) => Some(*e),
-                _ => None,
-            })
-            .collect();
-        assert!(lex_errs.is_empty(), "lex errors: {:?}", lex_errs);
+        assert_visible_tokens(
+            &src,
+            &[
+                "let", "x", "=", "2", "if", "x", "<>", "2", "then", "exit", "1", "let", "y", "=",
+                "2", "if", "y", "<>", "2", "then", "exit", "1", "exit", "0",
+            ],
+        );
     }
 
     /// `#if`/`#endif` lines crossing the inside of an interpolated-string
@@ -2532,16 +2548,29 @@ mod tests {
         let Some(src) = read_fixture("InStringLiteral03.fs") else {
             return;
         };
-        let s = sym(&[]);
-        let items: Vec<_> = lex_with_symbols(&src, &s).collect();
-        let lex_errs: Vec<_> = items
-            .iter()
-            .filter_map(|(t, _)| match t {
-                Err(PreprocError::Lex(e)) => Some(*e),
-                _ => None,
-            })
-            .collect();
-        assert!(lex_errs.is_empty(), "lex errors: {:?}", lex_errs);
+        assert_visible_tokens(
+            &src,
+            &[
+                "let",
+                "test1",
+                "=",
+                "\"a\"",
+                "+",
+                "\"c\n    #else\n    d\"",
+                "if",
+                "test1",
+                ".",
+                "Contains",
+                "(",
+                "\"b\"",
+                ")",
+                "then",
+                "exit",
+                "1",
+                "exit",
+                "0",
+            ],
+        );
     }
 
     // ---- property tests ----------------------------------------------------
