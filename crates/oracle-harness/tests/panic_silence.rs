@@ -144,7 +144,7 @@ fn an_unsilenced_panic_still_reaches_the_printing_hook() {
     const CHILD: &str = "BORZOI_PANIC_PRINT_CHILD";
     const SILENT: &str = "borzoi-silent-marker";
     const PRINTED: &str = "borzoi-printed-marker";
-    if std::env::var_os(CHILD).is_some() {
+    if borzoi_oracle_harness::stack_probe::requested_case(CHILD).as_deref() == Some("1") {
         let before = panics_printed_here();
         assert!(catch_unwind_silent(|| panic!("{SILENT}")).is_err());
         assert_eq!(panics_printed_here(), before);
