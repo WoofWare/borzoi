@@ -10,20 +10,27 @@
 use super::*;
 use tempfile::TempDir;
 
-/// The import gate the SDK's props evaluate before the body runs.
-const GATES: &[&str] = &[
-    "'$([MSBuild]::GetTargetPlatformIdentifier($(TargetFramework)))' != 'browser'",
-    "'$(TargetFramework)' != 'net8.0'",
+/// The SDK's platform gate and two literal gates, each paired with
+/// a framework that closes it in MSBuild when supplied globally.
+const PLATFORM_GATE: &str =
+    "'$([MSBuild]::GetTargetPlatformIdentifier($(TargetFramework)))' != 'browser'";
+const GATES: &[(&str, &str)] = &[
+    (PLATFORM_GATE, "net10.0-browser"),
+    (
+        "'$(TargetFramework)' != 'net10.0-browser'",
+        "net10.0-browser",
+    ),
+    ("'$(TargetFramework)' != 'net8.0'", "net8.0"),
 ];
 
 /// One body shape, under which the gate's read must be trusted.
-struct Body {
+struct Body<'a> {
     name: &'static str,
-    property_group: &'static str,
-    globals: &'static [(&'static str, &'static str)],
+    property_group: &'a str,
+    globals: &'a [(&'static str, &'static str)],
 }
 
-const BODIES: &[Body] = &[
+const BODIES: &[Body<'_>] = &[
     Body {
         name: "single TFM",
         property_group: "<TargetFramework>net10.0</TargetFramework>",
@@ -74,8 +81,22 @@ const BODIES: &[Body] = &[
 
 #[test]
 fn a_pre_body_target_framework_read_is_trusted_whatever_the_body_writes() {
-    for gate in GATES {
-        for body in BODIES {
+    for &(gate, closed_by) in GATES {
+        let mut closing_globals = 0;
+        let property_group = format!("<TargetFramework>{closed_by}</TargetFramework>");
+        let pair = [
+            Body {
+                name: "closing value supplied by the body alone",
+                property_group: &property_group,
+                globals: &[],
+            },
+            Body {
+                name: "closing value already supplied globally",
+                property_group: &property_group,
+                globals: &[("TargetFramework", closed_by)],
+            },
+        ];
+        for body in BODIES.iter().chain(&pair) {
             let tmp = TempDir::new().unwrap();
             let (root, props, targets) = write_synthetic_sdk(
                 tmp.path(),
@@ -124,15 +145,30 @@ fn a_pre_body_target_framework_read_is_trusted_whatever_the_body_writes() {
                 "gate {gate} / body {:?}; causes: {:#?}",
                 body.name, result.package_reference_uncertainties
             );
+            let closes = body.globals.contains(&("TargetFramework", closed_by));
+            if closes {
+                closing_globals += 1;
+            }
+            // The intrinsic declines platform-bearing inputs. Its body-only
+            // twin still reads the empty TFM exactly. The literal gates
+            // exercise both certain outcomes for the same two frameworks.
+            if gate == PLATFORM_GATE && closes {
+                assert!(result.package_references_uncertain, "{context}");
+                continue;
+            }
             assert!(!result.package_references_uncertain, "{context}");
             let names: Vec<&str> = result
                 .framework_references
                 .iter()
                 .map(|f| f.name.as_str())
                 .collect();
-            // Every TFM the bodies name passes both gates.
-            assert_eq!(names, ["Microsoft.AspNetCore.App"], "{context}");
+            if closes {
+                assert!(names.is_empty(), "{context} {names:?}");
+            } else {
+                assert_eq!(names, ["Microsoft.AspNetCore.App"], "{context}");
+            }
         }
+        assert_eq!(closing_globals, 1, "no global closed {gate}");
     }
 }
 
