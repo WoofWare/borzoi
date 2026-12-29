@@ -6,6 +6,9 @@
 #
 # `nix` is replaced by a fake that prints what it was asked to run, so nothing
 # here builds or tests anything.
+#
+# Run `bash tools/ci/corpus-sweeps.test.sh` with Ruby and its standard YAML
+# library on PATH. A failed reader adds a mismatch even after partial output.
 
 set -uo pipefail
 unset CDPATH
@@ -38,57 +41,68 @@ job_of() {
   esac
 }
 
-# `JOB STEP` for every step a `run: bash tools/ci/corpus-sweeps.sh STEP...`
-# line of `ci.yml` runs, in file order. Only that one-line form counts: inside
-# a `run: |` block the line could be commented out, guarded or echoed, and
-# telling those apart is parsing shell. `stray_mentions` refuses every other
-# use of the script, so a step run any other way fails rather than counts.
+# Let the YAML reader supplied with Ruby resolve step boundaries and folded
+# scalars. Check each whole command together with its own condition, wherever
+# the condition stands in the mapping. Keep a separate check of script mentions
+# in the source for invocations outside the supported one-line form.
 ci_steps() {
-  awk -v guard="        if: steps.gate.outputs.run == 'true'" '
-    function finish(  i, n, words) {
-      if (command == "") return
-      if (guard_count != 1 || bad) { print "unexpected guard on", job; command = ""; return }
-      n = split(command, words, " ")
-      for (i = 4; i <= n; i++) print job, words[i]
-      command = ""
-    }
-    /^  [A-Za-z0-9_-]+:$/ { finish(); job = $1; sub(/:$/, "", job) }
-    /^    (if|continue-on-error):/ && job ~ /^test-(cst|print|msbuild|nuget|sema-sweeps|lsp-sweeps)$/ { print "guarded job", job }
-    /^      - / { finish(); guard_count = 0; bad = 0 }
-    $0 == guard { guard_count++; next }
-    /^      (  |- )(if|continue-on-error|shell):/ { bad = 1 }
-    /^        run: bash tools\/ci\/corpus-sweeps\.sh( [a-z0-9-]+)+$/ { command = $0 }
-    END { finish() }
-  '
+  ruby -ryaml -e '
+    workflow = YAML.safe_load(STDIN.read)
+    workflow.fetch("jobs").each do |name, job|
+      job.fetch("steps", []).each do |step|
+        command = step.fetch("run", "")
+        next unless command.include?("corpus-sweeps.sh")
+        unless command.match?(%r{\Abash tools/ci/corpus-sweeps\.sh(?: [a-z0-9-]+)+\z})
+          puts "unexpected sweep command on #{name}"
+          next
+        end
+        if workflow.key?("defaults") || (job.keys & %w[if continue-on-error defaults strategy]).any? ||
+           (step.keys & %w[continue-on-error shell]).any? || step["if"] != ARGV.fetch(0)
+          puts "unexpected guard on #{name}"
+          next
+        end
+        command.split.drop(2).each { |sweep| puts "#{name} #{sweep}" }
+      end
+    end
+  ' "steps.gate.outputs.run == 'true'" || echo "cannot read sweep steps"
 }
 
 # The change detector has its own path fixtures in detect-changes.test.sh.
-# Check which of its outputs each sweep job actually tests. Accept only
-# the standard disjunction of positive equality checks.
+# Only direct dependencies supply needs outputs. Check the first step of
+# each sweep job against the complete shell program for a positive disjunction
+# of those outputs, ignoring only the literal progress messages.
 gate_filters() {
-  awk '
-    /^  [A-Za-z0-9_-]+:$/ { job = $1; sub(/:$/, "", job) }
-    /^      - / { gate = 0; guarded = 0 }
-    /^      (  |- )(if|continue-on-error):/ { guarded = 1 }
-    /^        id: gate$/ && job ~ /^test-(cst|print|msbuild|nuget|sema-sweeps|lsp-sweeps)$/ {
-      if (guarded) print "guarded filter", job
-      gate = 1; filters = ""; next
-    }
-    !gate || /^ *#/ || /^ *$/ || /^        run: [|]$/ { next }
-    {
-      sub(/^ +/, "")
-      if ($0 ~ /^echo "[^"$`]*"$/) next
-      if ($0 == "echo \"run=true\" >> \"$GITHUB_OUTPUT\"") { filters = filters " yes"; next }
-      if ($0 == "else") { filters = filters " else"; next }
-      if ($0 == "echo \"run=false\" >> \"$GITHUB_OUTPUT\"") { filters = filters " no"; next }
-      if ($0 == "fi") { print job filters; next }
-      if (filters == "" && !sub(/^if \[\[ /, "")) print "unexpected gate start", $0
-      if (!sub(/^"[$][{][{] needs[.]changes[.]outputs[.]/, "")) print "unexpected gate input", $0
-      if (sub(/ [}][}]" == "true" \]\]; then$/, "")) filters = filters " " $0 " then"
-      else if (sub(/ [}][}]" == "true" [|][|] \\$/, "")) filters = filters " " $0
-      else print "unexpected gate comparison", $0
-    }
-  '
+  # Match the literal Actions expressions and shell variables in ci.yml.
+  # shellcheck disable=SC2016
+  ruby -ryaml -e '
+    YAML.safe_load(STDIN.read).fetch("jobs").each do |name, job|
+      next unless name.match?(/\Atest-(cst|print|msbuild|nuget|sema-sweeps|lsp-sweeps)\z/)
+      unless Array(job["needs"]).include?("changes")
+        puts "missing changes dependency on #{name}"
+        next
+      end
+      gate = job.fetch("steps").fetch(0)
+      unless gate["id"] == "gate" && (gate.keys - %w[name id run]).empty?
+        puts "unexpected gate on #{name}"
+        next
+      end
+      body = gate.fetch("run").lines.reject { |line| line.match?(/^  echo "[^"$`\\]*"$/) }.join.chomp
+      inputs = body.scan(/needs\.changes\.outputs\.([a-z0-9_-]+)/).flatten
+      tests = inputs.map { |key| %Q{"${{ needs.changes.outputs.#{key} }}" == "true"} }
+      expected = [
+        "if [[ #{tests.join(" || \\\n      ")} ]]; then",
+        %q{  echo "run=true" >> "$GITHUB_OUTPUT"},
+        "else",
+        %q{  echo "run=false" >> "$GITHUB_OUTPUT"},
+        "fi"
+      ]
+      if !inputs.empty? && body == expected.join("\n")
+        puts ([name] + inputs).join(" ")
+      else
+        puts "unexpected filter on #{name}"
+      end
+    end
+  ' || echo "cannot read sweep filters"
 }
 
 # `ci.yml`'s lines outside YAML comments, numbered.
@@ -112,21 +126,68 @@ assert_eq "ci.yml runs every step once, from its crate's job, in list order" \
   "$expected" "$(ci_steps < "$ci")"
 
 assert_eq "each job selects its change filters" \
-  'test-cst cst fcs workspace then yes else no
-test-print cst fcs workspace then yes else no
-test-msbuild msbuild fcs workspace then yes else no
-test-nuget nuget workspace then yes else no
-test-sema-sweeps sema cst assembly fcs workspace then yes else no
-test-lsp-sweeps cst msbuild assembly lsp sema fcs sidecar workspace then yes else no' \
+  'test-cst cst fcs workspace
+test-print cst fcs workspace
+test-msbuild msbuild fcs workspace
+test-nuget nuget workspace
+test-sema-sweeps sema cst assembly fcs workspace
+test-lsp-sweeps cst msbuild assembly lsp sema fcs sidecar workspace' \
   "$(gate_filters < "$ci")"
 
 assert_eq "a disabled sweep is rejected even with its condition after run" \
   'unexpected guard on test-cst' \
   "$(ci_steps <<'YAML'
+jobs:
   test-cst:
+    steps:
       - name: Recovery
         run: bash tools/ci/corpus-sweeps.sh recovery
         if: false
+YAML
+)"
+
+assert_eq "the whole sweep condition must match" \
+  'unexpected guard on test-cst' \
+  "$(ci_steps <<'YAML'
+jobs:
+  test-cst:
+    steps:
+      - name: Recovery
+        if: steps.gate.outputs.run == 'true'
+          && github.event_name == 'schedule'
+        run: bash tools/ci/corpus-sweeps.sh recovery
+YAML
+)"
+
+assert_eq "a differently indented repeat is counted" \
+  $'test-cst recovery\ntest-cst recovery' \
+  "$(ci_steps <<'YAML'
+jobs:
+  test-cst:
+    steps:
+      - name: Recovery
+        if: steps.gate.outputs.run == 'true'
+        run: bash tools/ci/corpus-sweeps.sh recovery
+      -   name: Repeat
+          if: steps.gate.outputs.run == 'true'
+          run: bash tools/ci/corpus-sweeps.sh recovery
+YAML
+)"
+
+assert_eq "a filter cannot read an undeclared dependency" \
+  'missing changes dependency on test-nuget' \
+  "$(gate_filters <<'YAML'
+jobs:
+  test-nuget:
+    steps:
+      - name: Check gate
+        id: gate
+        run: |
+          if [[ "${{ needs.changes.outputs.nuget }}" == "true" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
 YAML
 )"
 

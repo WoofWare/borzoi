@@ -10,7 +10,8 @@
 # the corpus under another run's step is seen doing so.
 #
 # `bash tools/ci/project-corpus-gate.test.sh [ci-steps|concurrency]` runs one
-# section; no argument runs both.
+# section; no argument runs both. The ci-steps checks invoke Ruby with its
+# standard YAML library. A failed reader adds a mismatch even after partial output.
 
 set -uo pipefail
 
@@ -29,56 +30,86 @@ assert_eq() { # name expected actual
 
 # --- the job's steps are the script's steps ---------------------------------
 
-# Compare the complete run bodies. Only the disk setup may be a block,
-# and only the timing report has a condition.
+# Compare decoded commands with step boundaries intact, including folded scalars.
+# Only the timing report may have a condition.
 corpus_diff_job_runs() {
-  awk '
-    /^  corpus-diff:$/ { on = 1; next }
-    on && /^  [A-Za-z0-9_-]+:$/ { exit }
-    !on || /^ *#/ || /^ *$/ { next }
-    block && /^          / { sub(/^          /, ""); print; next }
-    { block = 0 }
-    /^    (if|continue-on-error):/ || /^      (  |- )(if|continue-on-error|shell):/ { sub(/^ +/, ""); print }
-    /^      (  |- )run: / {
-      sub(/^      (  |- )run: /, "")
-      print
-      block = ($0 == "|")
-    }
-  '
+  ruby -ryaml -e '
+    workflow = YAML.safe_load(STDIN.read)
+    job = workflow.fetch("jobs").fetch("corpus-diff")
+    if workflow.key?("defaults") || (job.keys & %w[if continue-on-error defaults needs strategy]).any?
+      puts "unexpected project gate settings"
+    end
+    job.fetch("steps").each do |step|
+      if (step.keys & %w[continue-on-error shell]).any?
+        puts "unexpected step settings"
+      end
+      unless step.key?("run")
+        puts "unexpected guarded action" if step.key?("if")
+        next
+      end
+      condition = step.key?("if") ? "if: #{step.fetch("if")} " : ""
+      command = step.fetch("run").chomp.gsub("\n", "\n  ")
+      puts "#{condition}run: #{command}"
+    end
+  ' || echo "cannot read project steps"
 }
 
 test_ci_steps() {
   local expected step
   expected="$(cat <<'SETUP'
-|
-df -h / /mnt || true
-sudo mkdir -p /mnt/nix /nix
-sudo mount --bind /mnt/nix /nix
-sudo mkdir -p /mnt/cargo-target
-sudo chown "$(id -u):$(id -g)" /mnt/cargo-target
-mkdir -p "$GITHUB_WORKSPACE/target"
-sudo mount --bind /mnt/cargo-target "$GITHUB_WORKSPACE/target"
-bash tools/ci/project-corpus.sh
+run: df -h / /mnt || true
+  sudo mkdir -p /mnt/nix /nix
+  sudo mount --bind /mnt/nix /nix
+  sudo mkdir -p /mnt/cargo-target
+  sudo chown "$(id -u):$(id -g)" /mnt/cargo-target
+  mkdir -p "$GITHUB_WORKSPACE/target"
+  sudo mount --bind /mnt/cargo-target "$GITHUB_WORKSPACE/target"
+run: bash tools/ci/project-corpus.sh
 SETUP
 )"
   while IFS= read -r step; do
-    expected+=$'\n'"bash tools/ci/project-corpus-gate.sh $step"
+    expected+=$'\n'"run: bash tools/ci/project-corpus-gate.sh $step"
   done < <(bash "$here/project-corpus-gate.sh" --list)
   # The job's one step after its gates reports on them and gates nothing.
-  expected+=$'\n''if: ${{ !cancelled() }}'
-  expected+=$'\n''bash tools/ci/slowest-tests.sh | tee -a "$GITHUB_STEP_SUMMARY"'
+  # shellcheck disable=SC2016
+  expected+=$'\n''if: ${{ !cancelled() }} run: bash tools/ci/slowest-tests.sh | tee -a "$GITHUB_STEP_SUMMARY"'
   # Exact, not a subset: a gate added to the job as its own `run:` would be
   # one the local script never runs, which is the drift this guards against.
   assert_eq "corpus-diff job runs the setup, then every gate step in order" \
     "$expected" "$(corpus_diff_job_runs < "$repo/.github/workflows/ci.yml")"
   assert_eq "a second command in the same block is visible" \
-    $'|\nbash tools/ci/project-corpus-gate.sh resolution\nbash tools/ci/project-corpus-gate.sh xml-doc-source' \
+    $'run: bash tools/ci/project-corpus-gate.sh resolution\n  bash tools/ci/project-corpus-gate.sh xml-doc-source' \
     "$(corpus_diff_job_runs <<'YAML'
+jobs:
   corpus-diff:
+    steps:
       - name: Resolution
         run: |
           bash tools/ci/project-corpus-gate.sh resolution
           bash tools/ci/project-corpus-gate.sh xml-doc-source
+YAML
+)"
+  assert_eq "a folded continuation of a gate is visible" \
+    'run: bash tools/ci/project-corpus-gate.sh resolution || true' \
+    "$(corpus_diff_job_runs <<'YAML'
+jobs:
+  corpus-diff:
+    steps:
+      - name: Resolution
+        run: bash tools/ci/project-corpus-gate.sh resolution
+          || true
+YAML
+)"
+  assert_eq "a differently indented gate is counted" \
+    $'run: bash tools/ci/project-corpus-gate.sh resolution\nrun: bash tools/ci/project-corpus-gate.sh resolution' \
+    "$(corpus_diff_job_runs <<'YAML'
+jobs:
+  corpus-diff:
+    steps:
+      - name: Resolution
+        run: bash tools/ci/project-corpus-gate.sh resolution
+      -   name: Extra
+          run: bash tools/ci/project-corpus-gate.sh resolution
 YAML
 )"
   assert_eq "the step list is not empty" "" \
