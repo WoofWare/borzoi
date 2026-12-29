@@ -28,13 +28,11 @@
 
 use crate::common;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use borzoi_msbuild::test_support::{Outcome, PropertyMap, evaluate};
 use common::ExpandVerdict;
-use common::sdk_chain::{
-    extract_call_expressions, extract_conditions, msbuild_files, sdk_dir, seeded_props,
-};
+use common::sdk_chain::{msbuild_files, sdk_dir, sdk_expressions, seeded_props};
 use common::{Oracle, check_expand_certain_implies_exact};
 
 /// Bucket a declined shape by what it *calls*, so the printed worklist is
@@ -87,12 +85,7 @@ fn sdk_chain_property_expressions_are_never_wrongly_committed() {
     let sdk = sdk_dir();
     let files = msbuild_files(&sdk);
 
-    let mut expressions: BTreeSet<String> = BTreeSet::new();
-    for file in &files {
-        if let Ok(text) = borzoi_msbuild::observed::host_fs::read_to_string(file) {
-            extract_call_expressions(&text, &mut expressions);
-        }
-    }
+    let (expressions, _) = sdk_expressions(&files);
     assert!(
         expressions.len() > 100,
         "extracted only {} call expressions from {} SDK files — the extractor \
@@ -169,12 +162,7 @@ fn sdk_chain_conditions_are_never_wrongly_committed() {
     let sdk = sdk_dir();
     let files = msbuild_files(&sdk);
 
-    let mut conditions: BTreeSet<String> = BTreeSet::new();
-    for file in &files {
-        if let Ok(text) = borzoi_msbuild::observed::host_fs::read_to_string(file) {
-            extract_conditions(&text, &mut conditions);
-        }
-    }
+    let (_, conditions) = sdk_expressions(&files);
     assert!(
         conditions.len() > 100,
         "extracted only {} conditions from {} SDK files",
@@ -276,4 +264,20 @@ fn check_condition_claim(oracle: &mut Oracle, cond: &str, props: &[(String, Stri
         ),
     }
     true
+}
+
+#[test]
+#[should_panic(expected = "broken.targets")]
+fn a_malformed_sdk_file_fails_the_census() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("broken.targets");
+    std::fs::write(&file, "<Project>").unwrap();
+    sdk_expressions(&[file]);
+}
+
+#[test]
+#[should_panic(expected = "missing.props")]
+fn an_unreadable_sdk_file_fails_the_census() {
+    let dir = tempfile::tempdir().unwrap();
+    sdk_expressions(&[dir.path().join("missing.props")]);
 }
