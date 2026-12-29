@@ -930,7 +930,9 @@ jobs:
       - name: Test stats crate
         if: steps.gate.outputs.run == 'true'
         run: |
-          nix develop --command cargo test --locked -p borzoi-stats --verbose
+          site="$(mktemp -d)"
+          BORZOI_STATS_TEST_SITE="$site" nix develop --command cargo test --locked -p borzoi-stats --verbose
+          node tools/stats/tests/dashboard.test.mjs "$site"
 
       - name: Report the slowest tests
         if: ${{ !cancelled() && steps.gate.outputs.run == 'true' }}

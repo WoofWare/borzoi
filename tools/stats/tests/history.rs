@@ -694,27 +694,43 @@ fn a_rerun_may_not_quietly_drop_what_its_earlier_attempt_measured() {
     record_observation(&faithful).expect("a rerun that measures the same thing records");
 }
 
-/// A retired metric has to be *readable* as retired: its last point is not
-/// the latest measurement, and a card that says "Latest" over a value from ten
-/// commits ago would pass off a stale reading as a current one. Liveness is decided by the newest observation of the selected
-/// series, which is where the metric namespace currently in force lives.
+/// The dashboard needs both the last measured value of a retired metric and
+/// the observation that retires it. CI exercises the resulting page with
+/// `dashboard.test.mjs` in the same temporary site directory.
 #[test]
 fn the_dashboard_reads_liveness_off_the_newest_observation() {
     let temp = tempfile::tempdir().unwrap();
-    let summary = write_summary(temp.path(), "parser-divergence", json!({}));
-    record_observation(&input(temp.path(), summary)).unwrap();
-    let output = temp.path().join("site");
-    build_site(&temp.path().join("history"), &output).unwrap();
+    let first = json!({"census": {"kept": 2, "occupied": 7}});
+    let last = json!({"census": {"kept": 11}});
+    for (run, commit, statistics) in [
+        (42, "1123456789abcdef0123456789abcdef01234567", &first),
+        (43, COMMIT, &last),
+    ] {
+        let summary = write_summary_with_statistics(
+            temp.path(),
+            "parser-divergence",
+            json!({}),
+            statistics.clone(),
+        );
+        let mut record = input(temp.path(), summary);
+        record.commit = commit.into();
+        record.run_number = run;
+        record_observation(&record).unwrap();
+    }
+    let output = std::env::var_os("BORZOI_STATS_TEST_SITE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| temp.path().join("site"));
+    assert_eq!(
+        build_site(&temp.path().join("history"), &output).unwrap(),
+        2
+    );
 
-    let html = fs::read_to_string(output.join("index.html")).unwrap();
-    assert!(
-        html.contains("items.at(-1).generator.statistics"),
-        "liveness must be read off the newest observation of the series"
-    );
-    assert!(
-        html.contains("retired"),
-        "a retired metric must be labelled"
-    );
+    let data: Vec<Value> =
+        serde_json::from_slice(&fs::read(output.join("data.json")).unwrap()).unwrap();
+    assert_eq!(data.len(), 2);
+    assert_eq!(data[0]["series"], data[1]["series"]);
+    assert_eq!(data[0]["generator"]["statistics"], first);
+    assert_eq!(data[1]["generator"]["statistics"], last);
 }
 
 fn input(root: &Path, summary: PathBuf) -> RecordInput {
