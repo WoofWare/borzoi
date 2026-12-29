@@ -16,15 +16,15 @@
 //! source can spell one — its IL name in double backticks — both on an instance
 //! (`x.``I.M```, `x.``I.M``()`) and on the type (`T.``I.M```). Every member
 //! resolution the resolver or inference records, for those uses and any other,
-//! must name a public member. A public static member of each type is used
-//! alongside, so the run is shown to commit member resolutions at all.
+//! must name a public member. Public fields and properties check the
+//! resolver and inference routes separately at their exact use sites.
 
 use std::fmt::Write as _;
 
 use borzoi_assembly::{Access, Ecma335Assembly, EcmaView, Entity, EntityKind, Member};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::AstNode;
-use borzoi_cst::syntax::ImplFile;
+use borzoi_cst::syntax::{ImplFile, TextRange, TextSize};
 use borzoi_sema::{
     AssemblyEnv, ProjectItems, Resolution, SyntaxRecovery, infer_file, resolve_file,
 };
@@ -69,7 +69,8 @@ fn no_use_resolves_to_an_explicit_interface_implementation() {
     // One binding per use, over every public non-generic top-level class or
     // struct that has explicit implementations.
     let mut src = String::from("module M\n");
-    let (mut impls, mut controls) = (0usize, 0usize);
+    let mut impls = 0;
+    let mut controls = Vec::new();
     for e in &entities {
         if e.access != Access::Public
             || !e.generic_parameters.is_empty()
@@ -107,13 +108,42 @@ fn no_use_resolves_to_an_explicit_interface_implementation() {
             }
             impls += 1;
         }
-        if let Some(control) = e
-            .members
-            .iter()
-            .find(|m| is_static(m) && access(m) == Access::Public && matches!(m, Member::Field(_)))
-        {
-            writeln!(src, "let k{controls} () = {ty}.{}", name(control)).unwrap();
-            controls += 1;
+        for on_type in [true, false] {
+            let Some(control) = e.members.iter().find(|m| {
+                is_static(m) == on_type
+                    && access(m) == Access::Public
+                    && match (on_type, m) {
+                        (true, Member::Field(_)) => true,
+                        (false, Member::Property(p)) => {
+                            p.parameters.is_empty() && p.getter_access == Some(Access::Public)
+                        }
+                        _ => false,
+                    }
+                    && !name(m).contains('.')
+            }) else {
+                continue;
+            };
+            let i = controls.len();
+            let n = name(control);
+            if on_type {
+                write!(src, "let k{i} () = {ty}.").unwrap();
+            } else {
+                write!(src, "let k{i} (x : {ty}) = x.").unwrap();
+            }
+            // Resolution records the qualified path. Inference records
+            // only the property token following the receiver.
+            let start = if on_type {
+                src.len() - ty.len() - 1
+            } else {
+                src.len()
+            };
+            write!(src, "{n}").unwrap();
+            let range = TextRange::new(
+                TextSize::try_from(start).unwrap(),
+                TextSize::try_from(src.len()).unwrap(),
+            );
+            src.push('\n');
+            controls.push((range, ty.clone(), n, on_type));
         }
     }
     assert!(
@@ -137,7 +167,25 @@ fn no_use_resolves_to_an_explicit_interface_implementation() {
         &borzoi_sema::PrecedingTypes::default(),
     );
 
-    let mut committed = 0usize;
+    let mut static_hits = 0;
+    let mut instance_hits = 0;
+    for (range, ty, n, on_type) in controls {
+        let answer = if on_type {
+            static_hits += 1;
+            resolved.resolution_at(range)
+        } else {
+            instance_hits += 1;
+            inferred.member_resolution_at(range)
+        };
+        let Some(Resolution::Member { parent, idx }) = answer else {
+            panic!("expected {ty}.{n} at {range:?}, got {answer:?}");
+        };
+        assert_eq!(env.entity_full_name(parent), ty);
+        let member = env.member_at(parent, idx);
+        assert_eq!(name(member), n, "{ty}");
+        assert_eq!(is_static(member), on_type, "{ty}.{n}");
+    }
+    assert!(static_hits > 0 && instance_hits > 0);
     let mut private = Vec::new();
     for (range, res) in resolved
         .resolutions()
@@ -145,7 +193,6 @@ fn no_use_resolves_to_an_explicit_interface_implementation() {
         .chain(inferred.member_resolutions().iter())
     {
         if let Resolution::Member { parent, idx } = *res {
-            committed += 1;
             let member = env.member_at(parent, idx);
             if access(member) != Access::Public {
                 private.push(format!(
@@ -157,14 +204,7 @@ fn no_use_resolves_to_an_explicit_interface_implementation() {
         }
     }
     eprintln!(
-        "[explicit_impl_unreachable] {impls} explicit implementations used, {controls} controls, \
-         {committed} member resolutions, {} non-public",
-        private.len()
-    );
-    assert!(
-        committed >= controls / 2,
-        "only {committed} member resolutions for {controls} public controls — the run commits \
-         nothing, so it shows nothing"
+        "{impls} explicit implementations, {static_hits} static and {instance_hits} instance controls"
     );
     assert!(
         private.is_empty(),
