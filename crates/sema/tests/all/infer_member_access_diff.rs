@@ -2745,6 +2745,29 @@ fn method_named_argument_use_blocks_generalisation() {
     );
 }
 
+/// The string and char overloads have the same return type. Identify the
+/// call enclosing this particular member token, even in a file of many calls.
+pub(crate) fn check_starts_with(
+    env: &AssemblyEnv,
+    resolution: Resolution,
+    (start, end): (usize, usize),
+    calls: &[crate::common::FcsCall],
+) {
+    use borzoi_assembly::doc_id::{DocIdDialect, member_doc_id, type_doc_name};
+    let mut matching = calls
+        .iter()
+        .filter(|call| call.name == "StartsWith" && call.start <= start && end <= call.end);
+    let call = matching.next().expect("FCS call at StartsWith");
+    assert!(matching.next().is_none(), "ambiguous StartsWith at {start}");
+    assert_eq!(call.flat_params(), ["System.String"]);
+    let Resolution::Member { parent, idx } = resolution else {
+        panic!("expected a method, got {resolution:?}");
+    };
+    let owner = type_doc_name(env.entity(parent), None, DocIdDialect::Metadata).unwrap();
+    let id = member_doc_id(&owner, env.member_at(parent, idx));
+    assert_eq!(id, call.xml_doc_sig, "StartsWith at {start}");
+}
+
 #[test]
 fn overload_argument_checked_against_a_fresh_type_resolves() {
     // `let id x = x` then `s.StartsWith(id "h")` (#775). FCS looks the method
@@ -2755,6 +2778,16 @@ fn overload_argument_checked_against_a_fresh_type_resolves() {
     // to `StartsWith(string)`, the char overload refuted: `System.Boolean`.
     let src = "module M\nlet id x = x\nlet s = \"hi\"\nlet b = s.StartsWith(id \"h\")\n";
     assert_sound(src);
+    let path = fixture_file("starts_with", src);
+    let calls = crate::common::parse_fcs_overloads(&invoke_fcs_dump("overloads", &path), src);
+    let at = ident_range(src, "StartsWith");
+    let (inferred, _) = infer_bcl_full(src);
+    check_starts_with(
+        shared_bcl_env(),
+        inferred.member_resolution_at(at).expect("StartsWith"),
+        (usize::from(at.start()), usize::from(at.end())),
+        &calls,
+    );
     let (_, def_types) = infer_bcl(src);
     assert_eq!(
         def_types.get("b").map(String::as_str),
