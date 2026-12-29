@@ -1425,12 +1425,20 @@ fn two_unread_faults() -> Case {
 
 #[test]
 fn multiple_unread_faults_need_a_successful_replay() {
-    let mut harness = Harness::spawn(false);
     let case = two_unread_faults();
-    assert!(matches!(
-        grade(&mut harness, &case).0,
-        Verdict::CommittedWhereNuGetThrewOnAnUnreadSection
-    ));
+    for locale in [None, Some("fr_FR.UTF-8"), Some("tr_TR.UTF-8")] {
+        let mut harness = match locale {
+            None => Harness::spawn(false),
+            Some(locale) => Harness::spawn_with(false, &[], &[("LC_ALL", locale)]),
+        };
+        assert!(
+            matches!(
+                grade(&mut harness, &case).0,
+                Verdict::CommittedWhereNuGetThrewOnAnUnreadSection
+            ),
+            "locale {locale:?}"
+        );
+    }
 }
 
 #[test]

@@ -1276,7 +1276,14 @@ let private respondGlobalPackagesFolder (root: JsonElement) : string =
     let previous =
         changes |> Array.map (fun (name, _) -> name, Environment.GetEnvironmentVariable name)
 
+    // The replay identifies the malformed item by NuGet's diagnostic.
+    // Keep its resources invariant while CurrentCulture still governs
+    // settings evaluation under the requested locale.
+    let previousUI = Globalization.CultureInfo.CurrentUICulture
+
     try
+        Globalization.CultureInfo.CurrentUICulture <- Globalization.CultureInfo.InvariantCulture
+
         for (name, value) in changes do
             Environment.SetEnvironmentVariable(name, value)
 
@@ -1303,6 +1310,8 @@ let private respondGlobalPackagesFolder (root: JsonElement) : string =
         with error ->
             failure "settings" error
     finally
+        Globalization.CultureInfo.CurrentUICulture <- previousUI
+
         for (name, value) in previous do
             Environment.SetEnvironmentVariable(name, value)
 
