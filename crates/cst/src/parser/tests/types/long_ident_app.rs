@@ -590,28 +590,27 @@ fn long_ident_app_type_segment_then_layout_break_dot_not_consumed() {
     let source = "let f (x : {| F : (int).Foo\n              .Bar |}) = x\n";
     let parse = parse(source);
     assert_no_empty_path_tokens(&parse);
-    // `.Bar` is past the layout boundary, so the LongIdentApp's
-    // path must be just `[Foo]`.
-    if let Some(node) = parse
+    use crate::syntax::{AnonRecdType, AstNode, Type};
+    assert!(!parse.errors.is_empty());
+    let record = parse
         .root
         .descendants()
-        .find(|n| n.kind() == SyntaxKind::LONG_IDENT_APP_TYPE)
-    {
-        use crate::syntax::{AstNode, LongIdentAppType};
-        let lia = LongIdentAppType::cast(node).expect("casts");
-        let segs: Vec<_> = lia
-            .path()
-            .expect("path present")
-            .idents()
-            .map(|t| t.text().to_string())
-            .collect();
-        assert_eq!(
-            segs,
-            vec!["Foo".to_string()],
-            "path must stop at the layout boundary; got tree:\n{}",
-            debug_tree(&parse.root),
-        );
-    }
+        .find_map(AnonRecdType::cast)
+        .expect("anonymous record");
+    let field = record.fields().next().expect("field F");
+    assert_eq!(field.ident().expect("field name").text(), "F");
+    let Some(Type::LongIdentApp(app)) = field.ty() else {
+        panic!("expected a dotted type in {field:?}");
+    };
+    let Some(Type::Paren(base)) = app.root() else {
+        panic!("expected a parenthesised base in {app:?}");
+    };
+    assert_eq!(base.syntax().text(), "(int)");
+    let path = app.path().expect("path after (int)");
+    let segs: Vec<_> = path.idents().map(|t| t.text().to_owned()).collect();
+    assert_eq!(segs, ["Foo"]);
+    assert_eq!(app.syntax().text(), "(int).Foo");
+    assert!(usize::from(app.syntax().text_range().end()) <= source.find(".Bar").unwrap());
     assert_lossless(source, &parse);
 }
 
