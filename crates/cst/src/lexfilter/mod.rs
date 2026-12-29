@@ -815,7 +815,9 @@ where
 pub fn filter_collect<'src>(tokens: &RawTokens<'src>, lang: LanguageVersion) -> FilterRun<'src> {
     let lines = LineStarts::new(tokens.source());
     let mut f = Filter::new(tokens, &lines, lang);
-    let mut table = FilteredTokens::new(tokens.source());
+    // Allow for one output per input. Virtual tokens usually fit in
+    // the space left by trivia.
+    let mut table = FilteredTokens::with_capacity(tokens.source(), tokens.len());
     while let Some((kind, span)) = f.next_filtered() {
         table.push_kind(kind, span);
     }
@@ -853,7 +855,7 @@ fn filter_collect_logged<'src>(
     let lines = LineStarts::new(tokens.source());
     let mut f = Filter::new(tokens, &lines, lang);
     f.swallowed = Some(SwallowLog::default());
-    let mut table = FilteredTokens::new(tokens.source());
+    let mut table = FilteredTokens::with_capacity(tokens.source(), tokens.len());
     while let Some((kind, span)) = f.next_filtered() {
         table.push_kind(kind, span);
     }

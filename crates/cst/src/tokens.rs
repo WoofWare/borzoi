@@ -622,15 +622,19 @@ impl<'src> FilteredTokens<'src> {
     ///
     /// If `source` is 4 GiB or longer (the table holds `u32` offsets).
     pub fn new(source: &'src str) -> Self {
+        Self::with_capacity(source, 0)
+    }
+
+    pub(crate) fn with_capacity(source: &'src str, tokens: usize) -> Self {
         assert!(
             u32::try_from(source.len()).is_ok(),
             "a source is shorter than 4 GiB"
         );
         FilteredTokens {
             source,
-            kinds: Vec::new(),
-            starts: Vec::new(),
-            ends: Vec::new(),
+            kinds: Vec::with_capacity(tokens),
+            starts: Vec::with_capacity(tokens),
+            ends: Vec::with_capacity(tokens),
         }
     }
 
