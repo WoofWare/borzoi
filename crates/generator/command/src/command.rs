@@ -1,4 +1,4 @@
-//! What `doggerel` is told on its command line, and what it says.
+//! Parse Doggerel's command line and run it for one project.
 
 use std::ffi::OsString;
 use std::fmt::{self, Write as _};
@@ -8,59 +8,56 @@ use crate::disk::Disk;
 use crate::path::Shown;
 use crate::project::{Error, Plan};
 
-/// How the command is used.
+/// Help text for `doggerel --help` and command-line errors.
 pub const USAGE: &str = "\
 Usage: doggerel [--check] MANIFEST
 
-Writes the files that a project's manifest says are generated, where they are not on disk as
-they are to be. The manifest of Foo.fsproj is Foo.fsproj.doggerel.toml.
+Generate the files listed in MANIFEST. Doggerel writes only files that
+are missing or out of date. For Foo.fsproj, use Foo.fsproj.doggerel.toml.
 
-  --check   Write nothing, and fail if a file is missing, differs or should not be there
-  --help    Say this
+      --check   Report missing, outdated or unexpected files and exit
+                with an error if any are found. Leave all files untouched.
+  -h, --help    Show this help and exit.
 ";
 
-/// What the command is told to do.
+/// The action requested on the command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Arguments {
-    /// Say how it is used.
+    /// Print [`USAGE`] and exit.
     Help,
-    /// Generate.
+    /// Generate or check a project's files.
     Run(Run),
 }
 
-/// What is generated, and whether it is written.
+/// The settings for one Doggerel run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
-    /// Whether nothing is written, and what would be is an error.
+    /// If true, report each missing or outdated output as an error and write nothing.
     pub check: bool,
-    /// The manifest.
+    /// Path to the project's Doggerel manifest.
     pub manifest: PathBuf,
 }
 
-/// Why arguments are not the command's.
+/// An error in the command-line arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BadArguments {
-    /// None is a manifest.
+    /// The command line has no manifest path.
     NoManifest,
-    /// This is one too: a run is of one project.
+    /// The user supplied more than one manifest. The path is the second one.
     AnotherManifest(PathBuf),
-    /// This starts with `-`, and is no option.
+    /// Doggerel didn't recognise this option.
     NoOption(OsString),
 }
 
 impl fmt::Display for BadArguments {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            BadArguments::NoManifest => write!(f, "no manifest is given"),
+            BadArguments::NoManifest => write!(f, "expected a manifest path"),
             BadArguments::AnotherManifest(path) => {
-                write!(
-                    f,
-                    "one manifest is taken at a time, and {} is another",
-                    Shown(path)
-                )
+                write!(f, "expected one manifest but also got {}", Shown(path))
             }
             BadArguments::NoOption(option) => {
-                write!(f, "there is no option {}", Shown(option.as_ref()))
+                write!(f, "unknown option {}", Shown(option.as_ref()))
             }
         }
     }
@@ -69,11 +66,16 @@ impl fmt::Display for BadArguments {
 impl std::error::Error for BadArguments {}
 
 impl Arguments {
-    /// What `arguments`, without the program's name, say. After `--`, none is an option.
+    /// Parses the arguments after the program name. Use `--` before a manifest
+    /// path that starts with a dash, as in `doggerel -- -example.toml`.
+    ///
+    /// Parsing stops at `-h` or `--help` and returns [`Arguments::Help`] without
+    /// checking how many manifest paths were supplied.
     ///
     /// # Errors
     ///
-    /// If one is no option, or not one is a manifest.
+    /// Returns an error for an unknown option, a missing manifest path or
+    /// more than one manifest path.
     pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Arguments, BadArguments> {
         let mut check = false;
         let mut manifests = Vec::new();
@@ -100,22 +102,30 @@ impl Arguments {
     }
 }
 
-/// What the command did, in words. It failed if there is an error.
+/// The text to print after a run. The run succeeded if [`Done::errors`] is empty.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Done {
-    /// What it wrote: a line for each file.
+    /// Standard output, with one line for each file written before the run ended.
     pub said: String,
-    /// What went wrong: each a line or more, that start with the manifest.
+    /// Standard error. Each diagnostic starts with the manifest path and may
+    /// span several lines.
     pub errors: String,
 }
 
-/// Does what `run` says.
+/// Generates the project's files and compares them with the files on disk.
+///
+/// In check mode, Doggerel reports differences without writing anything.
+/// Otherwise it updates missing or outdated files. If a write fails, earlier
+/// writes still take effect and [`Done::said`] lists them.
 pub fn execute(run: &Run) -> Done {
     execute_among_others(run, &|| {})
 }
 
-/// Does what `run` says, and calls `others` before each time that it touches the disk. It is
-/// for testing that other programs may be at work there.
+/// Like [`execute`], but calls `others` before each filesystem operation.
+///
+/// A test can count calls to `others` and start a second Doggerel run on a
+/// particular call. For example, the second run can create a directory just
+/// as the first run is about to create it.
 pub fn execute_among_others(run: &Run, others: &dyn Fn()) -> Done {
     let disk = Disk::new(others);
     let mut done = Done::default();
