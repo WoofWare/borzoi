@@ -1,4 +1,5 @@
-//! Every output of a manifest, from the contents of the files that it names.
+//! Doggerel runs the generators in a project's manifest and returns the
+//! generated F# source code.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -9,7 +10,8 @@ use borzoi_generator::{Declared, Module, NotAGenerator, Refusal, SourceFile, run
 use crate::manifest::{Input, Manifest, Output};
 use crate::path::{OutputName, SourcePath};
 
-/// What is in each file that a manifest names and does not generate.
+/// A manifest and the bytes of its WebAssembly modules and source files.
+/// Pass these to [`generate()`] to produce the project's outputs.
 #[derive(Debug)]
 pub struct Contents<'m> {
     manifest: &'m Manifest,
@@ -17,12 +19,16 @@ pub struct Contents<'m> {
 }
 
 impl<'m> Contents<'m> {
-    /// The contents that `read` gives of every generator of `manifest`, and every input that
-    /// is not itself generated. Each is read once.
+    /// Calls `read` once per distinct path, even when several outputs use the
+    /// same generator or source file. Paths are relative to the manifest.
+    ///
+    /// If an input is itself an output, [`generate()`] supplies its contents.
+    /// The callback never has to read a generated file.
     ///
     /// # Errors
     ///
-    /// Each file that `read` has an error for, and the error.
+    /// If a read fails, we still try the remaining paths. For each file we
+    /// couldn't read, we return its path and the error from `read`.
     pub fn read<E>(
         manifest: &'m Manifest,
         mut read: impl FnMut(&SourcePath) -> Result<Vec<u8>, E>,
@@ -51,33 +57,35 @@ impl<'m> Contents<'m> {
     }
 }
 
-/// An output that there is none of.
+/// An output that Doggerel couldn't generate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
-    /// The output.
+    /// The file name in the project's output directory.
     pub file: OutputName,
-    /// What generates it.
+    /// The path to the generator, relative to the manifest.
     pub generator: SourcePath,
-    /// Why there is none.
+    /// Why generation failed for this file.
     pub why: Why,
 }
 
-/// Why there is no output.
+/// Why Doggerel couldn't generate a particular output.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Why {
-    /// The generator is none.
+    /// Doggerel couldn't load the WebAssembly module as a generator.
     NotAGenerator(NotAGenerator),
-    /// The input of this name is this file, which is not named as an F# file is, `.fs` or
-    /// `.fsi`. A generator can ask for nothing else as yet.
+    /// The source file's name must end in `.fs` or `.fsi`. The fields give
+    /// the input name from the manifest and the path to the file.
     NotFSharp(String, SourcePath),
-    /// The input of this name is this file, which is not UTF-8.
+    /// The source file contains invalid UTF-8. The fields give the input
+    /// name from the manifest and the path to the file.
     NotUtf8(String, SourcePath),
-    /// The generator was run, and gave no file.
+    /// The generator loaded successfully but the run failed.
     Refused {
-        /// Why.
+        /// The error that ended the run.
         refusal: Refusal,
-        /// If that is about an input, which file it is, relative to the manifest, and after a
-        /// `:` the line of an error in it.
+        /// If the error identifies a declared input, this is its path
+        /// relative to the manifest. A parser error includes the line
+        /// number, for example `src/Types.fs:12`.
         about: Option<String>,
     },
 }
@@ -111,43 +119,54 @@ impl fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
-/// The text of every output of the manifest that `contents` are of, by where it is in the
-/// manifest's directory. An input that is an output is what is generated for it here.
+/// Generates every output in the manifest without reading or writing any
+/// files. The result maps each file name in the output directory to the
+/// generated F# source code.
+///
+/// For example, suppose a project generates both `Types.fs` and `Client.fs`,
+/// and the generator for `Client.fs` needs `Types.fs`. It gets the version
+/// of `Types.fs` generated during this run, even if an older copy exists on
+/// disk.
 ///
 /// # Errors
 ///
-/// Each output that there is none of, for a reason of its own: one that is made from another
-/// of these is not here.
+/// If generation fails, we return the errors without any generated text.
+/// We report at most one error per output. For example, if we can't
+/// generate `Types.fs`, we skip `Client.fs` and report just the error for
+/// `Types.fs`. If we also can't load the generator for `Client.fs`, we
+/// report both errors.
 pub fn generate(contents: &Contents<'_>) -> Result<BTreeMap<OutputName, String>, Vec<Failure>> {
-    // What a generator gives is as deep as the print wire takes, and so needs a stack that
-    // the caller's thread may not have.
+    // A generator can return a deeply nested syntax tree. Run on a thread
+    // with enough stack to decode, print and drop even the deepest tree
+    // that borzoi-print-wire accepts.
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name("generate".to_owned())
             .stack_size(borzoi_print_wire::STACK_BYTES)
-            .spawn_scoped(scope, || all(contents))
+            .spawn_scoped(scope, || generate_outputs(contents))
             .expect("a thread")
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     })
 }
 
-fn all(contents: &Contents<'_>) -> Result<BTreeMap<OutputName, String>, Vec<Failure>> {
+fn generate_outputs(contents: &Contents<'_>) -> Result<BTreeMap<OutputName, String>, Vec<Failure>> {
     let mut modules = BTreeMap::new();
-    let mut made = BTreeMap::new();
+    let mut generated = BTreeMap::new();
     let mut failures = Vec::new();
-    // Each comes after those that it is made from.
+    // Manifest::outputs lists each output after all the outputs it depends on.
     for output in contents.manifest.outputs() {
         let module = modules
             .entry(&output.generator)
             .or_insert_with(|| Module::load(&contents.files[&output.generator]));
-        // A generator that is none is a reason of the output's own, whatever else it lacks.
+        // Check the module first so we can report a broken generator even
+        // if another output it depends on failed.
         let module = module.as_ref();
         let ready = module
             .map_err(|why| Why::NotAGenerator(why.clone()))
-            .and_then(|module| Ok((module, declared(contents, output, &made)?)));
+            .and_then(|module| Ok((module, prepare_inputs(contents, output, &generated)?)));
         let ready = match ready {
-            // Its reason is that of what it is made from.
+            // We've already reported the failure that left an input missing.
             Ok((_, None)) => continue,
             Ok((module, Some(declared))) => Ok((module, declared)),
             Err(why) => Err(why),
@@ -156,14 +175,14 @@ fn all(contents: &Contents<'_>) -> Result<BTreeMap<OutputName, String>, Vec<Fail
             let parameters = output.parameters.clone().into_bytes();
             let file = run(|input| module.step(input), parameters, &declared);
             let file = file.map_err(|refusal| Why::Refused {
-                about: about(contents, output, &declared, &refusal),
+                about: input_location(contents, output, &declared, &refusal),
                 refusal,
             })?;
             Ok(file.print())
         });
         match text {
             Ok(text) => {
-                made.insert(output.file.clone(), text);
+                generated.insert(output.file.clone(), text);
             }
             Err(why) => failures.push(Failure {
                 file: output.file.clone(),
@@ -173,26 +192,30 @@ fn all(contents: &Contents<'_>) -> Result<BTreeMap<OutputName, String>, Vec<Fail
         }
     }
     if failures.is_empty() {
-        Ok(made)
+        Ok(generated)
     } else {
         Err(failures)
     }
 }
 
-/// What `output`'s generator may ask for, or `None` if an output that it is made from is not
-/// among those `made`.
-fn declared(
+/// Collects the files and conditional compilation symbols for one generator
+/// run. An unsupported file extension or invalid UTF-8 is an error. If the
+/// source files pass both checks but a generated input is missing, we
+/// return `None`.
+fn prepare_inputs(
     contents: &Contents<'_>,
     output: &Output,
-    made: &BTreeMap<OutputName, String>,
+    generated: &BTreeMap<OutputName, String>,
 ) -> Result<Option<Declared>, Why> {
     let mut files = BTreeMap::new();
-    let mut is_whole = true;
+    let mut all_inputs_available = true;
     for (name, input) in &output.inputs {
         let file = match input {
-            Input::Output(file) => match made.get(file) {
+            Input::Output(file) => match generated.get(file) {
                 None => {
-                    is_whole = false;
+                    // Keep checking the source files so a missing generated
+                    // input can't hide an error in one of them.
+                    all_inputs_available = false;
                     continue;
                 }
                 Some(text) => SourceFile {
@@ -201,7 +224,7 @@ fn declared(
                 },
             },
             Input::Source(path) => {
-                let kind = kind_of(path);
+                let kind = fsharp_file_kind(path);
                 let kind = kind.ok_or_else(|| Why::NotFSharp(name.clone(), path.clone()))?;
                 let text = String::from_utf8(contents.files[path].clone());
                 let text = text.map_err(|_| Why::NotUtf8(name.clone(), path.clone()))?;
@@ -210,14 +233,14 @@ fn declared(
         };
         files.insert(name.clone(), file);
     }
-    Ok(is_whole.then(|| Declared {
+    Ok(all_inputs_available.then(|| Declared {
         files,
         symbols: contents.manifest.symbols().clone(),
     }))
 }
 
-/// What F# takes a file of this name to be, if that is a file it compiles.
-fn kind_of(path: &SourcePath) -> Option<FileKind> {
+/// Recognises implementation files (`.fs`) and signatures (`.fsi`), ignoring case.
+fn fsharp_file_kind(path: &SourcePath) -> Option<FileKind> {
     let path = path.as_str().to_ascii_lowercase();
     if path.ends_with(".fs") {
         Some(FileKind::Impl)
@@ -228,9 +251,10 @@ fn kind_of(path: &SourcePath) -> Option<FileKind> {
     }
 }
 
-/// The file that `refusal` is about, relative to the manifest, if it is about an input, and
-/// the line of the error that it says.
-fn about(
+/// Returns the manifest-relative path of the input that caused the error,
+/// including the line number for a parser error. Returns `None` if the
+/// error doesn't identify a declared input.
+fn input_location(
     contents: &Contents<'_>,
     output: &Output,
     declared: &Declared,
@@ -255,11 +279,11 @@ fn about(
     let Refusal::Unparsed { errors, .. } = refusal else {
         return Some(path);
     };
-    // The one that the refusal's own words are of.
-    let Some(first) = errors.parser.first().map(|error| error.span.start) else {
+    // Use the same parser error that Refusal displays.
+    let Some(offset) = errors.parser.first().map(|error| error.span.start) else {
         return Some(path);
     };
-    let before = &declared.files[input].text.as_bytes()[..first];
+    let before = &declared.files[input].text.as_bytes()[..offset];
     let line = 1 + before.iter().filter(|byte| **byte == b'\n').count();
     Some(format!("{path}:{line}"))
 }
