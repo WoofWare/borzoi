@@ -7,8 +7,8 @@ license.workspace = true
 [dependencies]
 borzoi-print.workspace = true
 
-# The crate's tests are `borzoi-cst`'s (`tests/all/print_roundtrip/wire/`), beside
-# the tree generator they are over.
+# The tests in `crates/cst/tests/all/print_roundtrip/wire/` use the same
+# tree generator as the other printer tests in `borzoi-cst`.
 [lib]
 test = false
 doctest = false

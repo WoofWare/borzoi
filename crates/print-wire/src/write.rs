@@ -1,9 +1,9 @@
-//! Writing a tree, in the order `docs/print-wire.md` gives.
+//! Encode an F# implementation file as specified in `docs/print-wire.md`.
 //!
-//! Each function writes one type of the schema. It matches every variant, and
-//! names every field that is public, so a tree form with no place on the wire
-//! does not compile. A type whose fields are private is read through its
-//! accessors here; what its constructor comes to take, the reader must pass.
+//! The writer matches every variant and names every public field. This lets
+//! the compiler flag missing cases when a new variant or field needs an
+//! encoding. For private fields, the writer uses the tree's accessors and
+//! the reader supplies the corresponding constructor arguments.
 
 use borzoi_print::names::{EntityPath, Ident, LongIdent, TyparName, ValueName};
 use borzoi_print::tree::{
@@ -19,26 +19,30 @@ use borzoi_print::version::{Gate, LanguageVersion, Version};
 
 use crate::{MAX_DEPTH, SCHEMA};
 
-/// A tree nests deeper than [`MAX_DEPTH`] levels, so it has no wire.
+/// [`write()`] reached a node beyond the [`MAX_DEPTH`] limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TooDeep;
 
 impl std::fmt::Display for TooDeep {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "the tree nests deeper than {MAX_DEPTH} levels")
+        write!(
+            f,
+            "the tree exceeds the nesting limit of {MAX_DEPTH} levels"
+        )
     }
 }
 
 impl std::error::Error for TooDeep {}
 
-/// `file` as bytes that [`read()`](crate::read()) reads back as `file`.
+/// Encodes a generated F# file, including its target language version.
+/// Pass the bytes to [`read()`](crate::read()) to recover the tree.
 ///
-/// A tree of [`MAX_DEPTH`] levels needs a stack of
-/// [`STACK_BYTES`](crate::STACK_BYTES), as any walk over it does.
+/// Use a thread with [`STACK_BYTES`](crate::STACK_BYTES) of stack for
+/// deeply nested files.
 ///
 /// # Errors
 ///
-/// If `file` nests deeper than [`MAX_DEPTH`] levels.
+/// Returns [`TooDeep`] if the tree exceeds [`MAX_DEPTH`] levels.
 pub fn write<V: Version>(file: &ImplFile<V>) -> Result<Vec<u8>, TooDeep> {
     let mut w = Writer {
         out: Vec::new(),
@@ -65,11 +69,11 @@ type Written = Result<(), TooDeep>;
 
 struct Writer {
     out: Vec<u8>,
-    /// How many levels the value being written is inside.
+    /// Number of enclosing nodes that count towards [`MAX_DEPTH`].
     depth: usize,
 }
 
-/// The primitives.
+/// Encode the primitive values and track the nesting depth.
 impl Writer {
     fn uint(&mut self, mut n: u64) {
         while n >= 0x80 {
