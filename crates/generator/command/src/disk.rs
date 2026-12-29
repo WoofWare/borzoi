@@ -9,9 +9,18 @@ use std::path::{Path, PathBuf};
 
 /// Filesystem access for a single Doggerel run.
 ///
-/// Tests use `before_each` to start another run between filesystem operations.
-/// For example, the second run can create the output directory just after the
-/// first run checked whether it existed.
+/// A test can use `before_each` to reproduce a race between two Doggerel runs.
+/// For example, what happens if both runs try to create the same output directory?
+///
+/// 1. The first run checks for the directory and finds that it doesn't exist.
+/// 2. Just before calling `fs::create_dir`, the first run calls `before_each`.
+///    The callback runs Doggerel again on the same manifest. The second run
+///    creates the directory and finishes before the callback returns.
+/// 3. The first run resumes and tries to create the directory.
+///    [`Self::make_directory`] treats the resulting `AlreadyExists` error as success.
+///
+/// The test picks a call number in advance. The callback counts its calls
+/// and starts the second run only on that call.
 pub struct Disk<'a> {
     before_each: &'a dyn Fn(),
 }
