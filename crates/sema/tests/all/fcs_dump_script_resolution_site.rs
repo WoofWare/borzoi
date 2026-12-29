@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use borzoi_cst::lexer::{Token, lex};
 use borzoi_cst::parser::parse;
-use borzoi_cst::syntax::{AppExpr, AstNode, Binding, Expr};
+use borzoi_cst::syntax::{AppExpr, AstNode, Binding, Expr, SyntaxKind};
 
 /// FCS's script resolution, as F# code names it.
 const RESOLUTION: &str = "GetProjectOptionsFromScript";
@@ -49,6 +49,15 @@ fn identifier_offsets(source: &str, name: &str) -> Vec<usize> {
         .collect()
 }
 
+fn is_top_level(binding: &Binding) -> bool {
+    binding.syntax().ancestors().map(|node| node.kind()).eq([
+        SyntaxKind::BINDING,
+        SyntaxKind::LET_DECL,
+        SyntaxKind::MODULE_OR_NAMESPACE,
+        SyntaxKind::IMPL_FILE,
+    ])
+}
+
 /// Keep a separate lexical count so a recovery node cannot hide a
 /// second reference. The sole occurrence must be the method of an
 /// application inside the named top-level binding.
@@ -74,7 +83,12 @@ fn one_call_in(source: &str, owner: &str) -> bool {
             return false;
         }
         // The legacy oracle destructures the result in a local let.
-        let Some(binding) = app.syntax().ancestors().filter_map(Binding::cast).last() else {
+        let Some(binding) = app
+            .syntax()
+            .ancestors()
+            .filter_map(Binding::cast)
+            .find(is_top_level)
+        else {
             return false;
         };
         binding.pat().is_some_and(|pat| {
@@ -122,6 +136,22 @@ fn a_reference_or_a_call_elsewhere_cannot_supply_the_site() {
         ),
     ] {
         assert_eq!(one_call_in(source, "expected"), expected, "{source}");
+    }
+}
+
+#[test]
+fn only_a_file_level_binding_can_own_the_call() {
+    for &(_, owner) in ORACLES {
+        let binding = format!("let {owner} p = checker.GetProjectOptionsFromScript(p, s)");
+        for (scope, expected) in [
+            ("", true),
+            ("module Nested =\n    ", false),
+            ("type Resolver() =\n    ", false),
+        ] {
+            let source = format!("module FcsDump.Program\n{scope}{binding}");
+            assert!(parse(&source).errors.is_empty(), "{source}");
+            assert_eq!(one_call_in(&source, owner), expected, "{source}");
+        }
     }
 }
 
