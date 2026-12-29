@@ -1706,14 +1706,11 @@ mod tests {
             rest in r#"[^\n\r]{0,40}"#,
         ) {
             let body = format!("{sep}{rest}");
-            // Restrict to ASCII so the assertion is byte-exact.
-            if !body.is_ascii() {
-                return Ok(());
-            }
             let s = format!("#nowarn{body}");
             let r = recognise_directive(&s, 0).expect("recognised").expect("ok");
             let is_nowarn = matches!(r.directive, Directive::NoWarn { .. });
             prop_assert!(is_nowarn);
+            prop_assert_eq!(r.range, 0..s.len());
         }
 
         /// Same for `#warnon`.
@@ -1723,13 +1720,11 @@ mod tests {
             rest in r#"[^\n\r]{0,40}"#,
         ) {
             let body = format!("{sep}{rest}");
-            if !body.is_ascii() {
-                return Ok(());
-            }
             let s = format!("#warnon{body}");
             let r = recognise_directive(&s, 0).expect("recognised").expect("ok");
             let is_warnon = matches!(r.directive, Directive::WarnOn { .. });
             prop_assert!(is_warnon);
+            prop_assert_eq!(r.range, 0..s.len());
         }
 
         /// `#line N <FCS-valid tail>` round-trips to `Directive::Line` with the
