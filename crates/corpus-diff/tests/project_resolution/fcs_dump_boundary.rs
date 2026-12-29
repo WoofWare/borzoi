@@ -1,47 +1,23 @@
-//! `fcs-dump`'s resident ops under hostile input: the wire, and the files a
-//! project-check request names.
+//! Check that `fcs-dump` handles malformed requests and changes to files
+//! without affecting later requests in the same process.
 //!
-//! `fcs-dump`'s `…-batch` ops read one request per line and write one answer
-//! line, matched by position, so a request read as none or as several moves
-//! every later answer onto the wrong request. A resident child also outlives
-//! the files it read, so an answer may come from what a file held before.
-//! Two censuses hold the boundary:
+//! For example, a client might send an invalid JSON object followed by
+//! a valid one. `fcs-dump` must send an error for the first line and
+//! answer the second exactly as a fresh process would. Skipping the
+//! first reply would pair every subsequent reply with the wrong request.
 //!
-//! - **`fcs_dump_wire`** sends every [`hostile::wire::mutations`] entry of a
-//!   good request to each op that reads JSON (`file-batch`,
-//!   `uses-project-batch`, `xmldoc-batch`, `uses-project-graph-batch`). The
-//!   driver ([`BatchChild::try_request`]) must refuse, sending nothing, what
-//!   cannot be one request line; everything else it sends. The oracle must
-//!   answer each line it reads with one answer, never crash or hang, and stay
-//!   in step: the good request sent next gets exactly what a fresh child
-//!   gives it. What each line must get is [`expected_for_line`].
-//! - **`fcs_dump_project`** puts a small project (two sources and a
-//!   referenced assembly) to `uses-project-batch` with each file-system state
-//!   at a source's path and at the reference's, each change made to a source
-//!   and to the reference between two requests, each hostile name for a
-//!   source (alone, and beside its twin), each spelling of a source's path
-//!   and of the reference's after a change the stamp does not show, and each
-//!   source-text mutation; and, to `file-batch`, a script whose `#r` names
-//!   a file in each state (FCS resolves a script's references itself). The
-//!   resident child must answer the same request twice alike (a check it
-//!   made around a refusal is no answer the second time), and exactly as a
-//!   fresh child answers the same world, except that a reference rewritten
-//!   under a path the child has read, and named again by that full path, is
-//!   refused by the oracle's fixture precondition (fcs-dump's module doc);
-//!   and a successful project answer must describe the files as they are,
-//!   each record under its own source's path ([`check_records`]). The requests
-//!   are fixture requests: a request whose inputs may change
-//!   (`inputsMayChange`) is served only as a fresh child's first, so a warm
-//!   child refuses it by design. The census also puts each path op
-//!   ([`PATH_OPS`]) a hostile first request, a script whose `#r` names a
-//!   file in each state or a script under each source-text mutation, and
-//!   then a file that uses an assembly no request to it names: the child
-//!   must answer that file, twice, as a fresh child answers it alone, and
-//!   must decline a first request that names code by an active `#r` or
-//!   `#load`, which its check does not read ([`run_path_case`]).
+//! The `fcs_dump_wire` tests exercise the JSON commands through the
+//! ordinary driver. If the driver rejects the input or cannot represent
+//! it as text, we also send the bytes directly to `fcs-dump`.
 //!
-//! Both are `#[ignore]`d because they drive FCS, as this crate's other FCS
-//! tests are; the whole-project gate runs them.
+//! The `fcs_dump_project` tests change files, names, paths and source
+//! text. We check the answers against the files and a fresh process.
+//! A reused process must refuse a fixture if a referenced DLL changed
+//! at a path the process has already read. For commands that take a
+//! path, we also check that a reference in one script cannot affect
+//! the next file.
+//!
+//! The whole-project check runs both ignored tests.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -61,31 +37,28 @@ use borzoi_oracle_harness::hostile::{Dimension, Entry, coverage, wire};
 use borzoi_oracle_harness::{BatchChild, BatchFailure, project_graph};
 use serde_json::{Value, json};
 
-/// The bound on one answer. A tiny project checks in a second or two; this
-/// bounds "never answers", on a loaded machine.
+/// How long to wait for a project check, even on a busy machine.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// The bound on one answer to a request line of the wire census, whose
-/// project is checked once warm and every other line of which is refused
-/// before any check: a line the oracle reads as no request waits this long.
+/// How long to wait for a reply to one line of the JSON tests.
 const WIRE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The command that regenerates both censuses' manifests.
 const REGENERATE: &str = "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-corpus-diff --test \
                           project_resolution fcs_dump_boundary:: -- --ignored";
 
-/// The `fcs-dump` command for `op`, located once per process.
+/// Prepare the `fcs-dump` command for `op`.
 fn command(op: &str) -> Command {
     fcs_dump_command(op).unwrap_or_else(|e| panic!("locate fcs-dump {op}: {e}"))
 }
 
-/// A resident `op` child behind the driver every harness uses, one attempt
-/// per request: a retry would hide a hang behind a second child.
+/// Run `op` in a reusable process. Make just one attempt per request
+/// so a retry in another process can't hide a hang.
 fn driver(op: &str) -> BatchChild {
     driver_within(op, ANSWER_TIMEOUT)
 }
 
-/// [`driver`], each answer bounded by `timeout`.
+/// Like [`driver`], with a time limit for each request.
 fn driver_within(op: &str, timeout: Duration) -> BatchChild {
     let built = command(op);
     let program = built.get_program().to_os_string();
@@ -102,14 +75,12 @@ fn driver_within(op: &str, timeout: Duration) -> BatchChild {
     )
 }
 
-/// How long a child whose input is closed may take to exit before it is
-/// killed. A child that is killed leaves its runtime's debugger pipes in
-/// `TMPDIR` ([`BatchChild::finish`]), and the project census starts one per
-/// case.
+/// How long to wait for a process to exit after closing its input.
+/// A forced exit can leave debugger pipes in `TMPDIR`.
 const EXIT_GRACE: Duration = Duration::from_secs(30);
 
-/// A fresh `op` child's answer to `request`: what no earlier request can
-/// have influenced.
+/// Send `request` to a new process so earlier requests can't affect
+/// the result.
 fn fresh_answer(op: &str, request: &str) -> Result<String, BatchFailure> {
     let mut child = driver(op);
     let answer = child.try_request(request);
@@ -117,12 +88,12 @@ fn fresh_answer(op: &str, request: &str) -> Result<String, BatchFailure> {
     answer
 }
 
-/// The message of a refusal (`{"BatchError": …}`), or `None` for an answer.
+/// Return the `BatchError` message, or `None` for an ordinary reply.
 ///
 /// # Panics
 ///
-/// If the line is not one JSON object: the oracle wrote something that is no
-/// answer at all.
+/// Panics if the reply is not a JSON object or if a refusal contains
+/// anything other than one nonblank error message.
 fn refusal(line: &str) -> Option<String> {
     let value: Value =
         serde_json::from_str(line).unwrap_or_else(|e| panic!("an answer is JSON ({e}): {line}"));
@@ -146,14 +117,12 @@ fn refusal(line: &str) -> Option<String> {
 // The wire.
 // ---------------------------------------------------------------------------
 
-/// An `fcs-dump` child spoken to in raw bytes, for the lines no driver should
-/// send: what the oracle does with them is the oracle's half of the contract.
+/// Send raw bytes to `fcs-dump` to test how it handles input that
+/// the driver refuses or cannot express.
 struct RawChild {
     child: Child,
-    /// The lines to write, taken by a thread that owns the child's input: a
-    /// child that stops reading then blocks that thread, and the wait for
-    /// its answer ([`RawChild::answer`]) still ends. `None` only while the
-    /// child is dropped.
+    /// Queue of lines waiting to be written. Dropping the sender
+    /// closes the queue.
     requests: Option<Sender<Vec<u8>>>,
     answers: Receiver<String>,
 }
@@ -169,6 +138,8 @@ impl RawChild {
         let mut stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");
         let (requests, lines) = mpsc::channel::<Vec<u8>>();
+        // If the child stops reading, only the writer thread should
+        // block. The thread waiting for an answer can still time out.
         std::thread::spawn(move || {
             for line in lines {
                 if stdin.write_all(&line).and_then(|()| stdin.flush()).is_err() {
@@ -198,14 +169,14 @@ impl RawChild {
         }
     }
 
-    /// Write `bytes` and a line feed. A write that fails or never ends shows
-    /// as an answer that does not come.
+    /// Queue `bytes` followed by a line feed. If the write fails or
+    /// blocks, [`Self::answer`] will report the missing reply.
     fn send(&mut self, bytes: &[u8]) {
         let requests = self.requests.as_ref().expect("a live child");
         let _ = requests.send([bytes, b"\n"].concat());
     }
 
-    /// The next answer line.
+    /// Wait for the next reply or report a timeout or a closed stream.
     fn answer(&self) -> Result<String, String> {
         match self.answers.recv_timeout(WIRE_TIMEOUT) {
             Ok(line) => Ok(line),
@@ -214,15 +185,15 @@ impl RawChild {
         }
     }
 
-    /// Whether an answer is waiting that no line asked for.
+    /// Wait briefly for an unexpected extra reply.
     fn stray(&self) -> Option<String> {
         self.answers.recv_timeout(Duration::from_millis(200)).ok()
     }
 }
 
 impl Drop for RawChild {
-    /// Close the child's input and let it exit ([`EXIT_GRACE`]), killing it
-    /// only if it does not.
+    /// Close the input and allow the child [`EXIT_GRACE`] to exit
+    /// before killing it.
     fn drop(&mut self) {
         drop(self.requests.take());
         let deadline = Instant::now() + EXIT_GRACE;
@@ -237,31 +208,28 @@ impl Drop for RawChild {
     }
 }
 
-/// The lines the oracle reads from `bytes` and the line feed after them: a
-/// line ends at a line feed, and a carriage return just before one is the
-/// line end's. A carriage return anywhere else is part of the line (JSON
-/// whitespace, between tokens).
+/// Split the bytes into the lines `fcs-dump` will see after we append
+/// a line feed. Treat CRLF as one line ending. A carriage return
+/// anywhere else remains part of the line.
 fn oracle_lines(bytes: &[u8]) -> Vec<Vec<u8>> {
     let terminated: Vec<u8> = [bytes, b"\n"].concat();
     let mut lines: Vec<Vec<u8>> = terminated
         .split(|b| *b == b'\n')
         .map(|line| line.strip_suffix(b"\r").unwrap_or(line).to_vec())
         .collect();
-    // What follows the last line feed is no line.
+    // Discard the empty slice after the final line feed.
     lines.pop();
     lines
 }
 
-/// Whether the driver must refuse `text`: it is no request line, being blank
-/// (as .NET's `String.Trim` sees blankness) or holding a line feed or a
-/// carriage return (each a line end to some line reader).
-fn not_one_line(text: &str) -> bool {
+/// The driver must reject blank requests and requests containing
+/// a carriage return or line feed.
+fn driver_must_refuse(text: &str) -> bool {
     text.trim().is_empty() || text.contains(['\n', '\r'])
 }
 
-/// The fields every op takes that may be left out, with the value leaving one
-/// out means. A good request carries each at that value, so that leaving one
-/// out is the same request.
+/// Return the default value of an optional field. Omitting a field
+/// with that value should leave the reply unchanged.
 fn default_of(field: &str) -> Option<Value> {
     match field {
         "refs" | "defines" => Some(json!([])),
@@ -271,27 +239,20 @@ fn default_of(field: &str) -> Option<Value> {
     }
 }
 
-/// What a line the oracle reads must get.
+/// The reply we expect for one input line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Expect {
-    /// A refusal on that line.
+    /// An error for this line.
     Error,
-    /// The good request's answer: the line is the good request, or differs
-    /// from it only by leaving out a field at its default.
+    /// The same reply as for the original request.
     SameAnswer,
 }
 
-/// What the oracle owes `line`, one of the lines of a mutation of
-/// `dimension` derived from the request `good`.
-///
-/// Every dimension is refused except where the line is the good request
-/// (one of the two requests a [`Dimension::MultiLine`] entry puts on one
-/// line, or the request with a carriage return between its tokens, which is
-/// JSON whitespace) or leaves out an optional field the good request holds
-/// at its default ([`Dimension::MissingField`], [`default_of`]). In
-/// particular a line with Unicode whitespace around the JSON is refused, not
-/// trimmed: a reader that trims takes it for a request that a strict one
-/// refuses.
+/// Decide how `fcs-dump` should respond to one line of a modified
+/// request. For example, splitting the input across lines can leave
+/// a complete, valid request on one of them. Omitting a field set to
+/// its default also preserves the request. Expect a refusal for the
+/// other changes, including non-JSON whitespace around the object.
 fn expected_for_line(dimension: Dimension, line: &[u8], good: &Value) -> Expect {
     match dimension {
         Dimension::MultiLine
@@ -319,7 +280,8 @@ fn expected_for_line(dimension: Dimension, line: &[u8], good: &Value) -> Expect 
     }
 }
 
-/// Hold `answer`, to the line it answered, to what the line is owed.
+/// Check that the reply is the expected error or matches the original
+/// request's reply exactly.
 fn check_line(answer: &str, expect: Expect, good_answer: &str) -> Result<&'static str, String> {
     match (expect, refusal(answer)) {
         (Expect::Error, Some(_)) => Ok("error"),
@@ -328,8 +290,8 @@ fn check_line(answer: &str, expect: Expect, good_answer: &str) -> Result<&'stati
     }
 }
 
-/// One op that reads a JSON request, its good request over `files`, and the
-/// fields an answer to it holds.
+/// A command, a function that builds a valid JSON request for the
+/// given files, and the fields expected in a successful reply.
 struct JsonOp {
     name: &'static str,
     good: fn(&[String]) -> Value,
@@ -372,8 +334,9 @@ const JSON_OPS: &[JsonOp] = &[
     },
 ];
 
-/// Send every wire mutation of each op's good request, through the driver and
-/// straight to the oracle, and hold both to the contract in the module docs.
+/// For each JSON command, change one valid request in each supported
+/// way. Check how the driver and `fcs-dump` handle each line and
+/// whether the next valid request still gets the right reply.
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn every_hostile_request_line_is_refused_on_its_line_and_the_oracle_stays_in_step() {
@@ -482,9 +445,9 @@ fn every_hostile_request_line_is_refused_on_its_line_and_the_oracle_stays_in_ste
     census.finish(REGENERATE);
 }
 
-/// One wire mutation through the driver and, where the driver refuses it or
-/// cannot carry it, straight to the oracle; then the good request to each
-/// child that saw it. The outcome is `<driver>:<oracle>`.
+/// Try one modified request through the driver. If it can't send
+/// the request, also test the bytes directly. Check the next valid
+/// request in each process and return `<driver>:<oracle>`.
 fn wire_case(
     through_driver: &mut BatchChild,
     raw: &mut RawChild,
@@ -498,7 +461,7 @@ fn wire_case(
     let driver_verdict = match text {
         // A request that is not text is one the driver's API cannot hold.
         None => "unsendable",
-        Some(text) => match (not_one_line(text), through_driver.try_request(text)) {
+        Some(text) => match (driver_must_refuse(text), through_driver.try_request(text)) {
             (true, Err(BatchFailure::NotOneLine)) => "refused",
             (true, other) => {
                 return Err(format!(
@@ -510,7 +473,7 @@ fn wire_case(
                 let expect = expected_for_line(entry.dimension, &lines[0], good);
                 let verdict = check_line(&answer, expect, good_answer)
                     .map_err(|why| format!("through the driver: {why}"))?;
-                after_good(
+                check_next_valid_reply(
                     through_driver
                         .try_request(good_line)
                         .map_err(|e| e.to_string()),
@@ -523,7 +486,7 @@ fn wire_case(
         },
     };
     // The driver sent nothing: its next request must find the child in step.
-    after_good(
+    check_next_valid_reply(
         through_driver
             .try_request(good_line)
             .map_err(|e| e.to_string()),
@@ -543,9 +506,9 @@ fn wire_case(
         );
     }
     raw.send(good_line.as_bytes());
-    after_good(raw.answer(), good_answer, "raw")?;
+    check_next_valid_reply(raw.answer(), good_answer, "raw")?;
     if let Some(stray) = raw.stray() {
-        return Err(format!("an answer no line asked for: {}", stray.trim_end()));
+        return Err(format!("unexpected extra reply: {}", stray.trim_end()));
     }
     let oracle = if verdicts.len() == 1 {
         verdicts.into_iter().next().expect("one").to_owned()
@@ -555,9 +518,9 @@ fn wire_case(
     Ok(format!("{driver_verdict}:{oracle}"))
 }
 
-/// Hold the answer to the good request, sent after a hostile line, to a fresh
-/// child's.
-fn after_good(
+/// Check that the first valid request after malformed input gets
+/// the same reply as it would in a new process.
+fn check_next_valid_reply(
     answer: Result<String, String>,
     good_answer: &str,
     child: &str,
@@ -565,12 +528,12 @@ fn after_good(
     match answer {
         Ok(answer) if answer == good_answer => Ok(()),
         Ok(answer) => Err(format!(
-            "the {child} child, asked the good request next, answered otherwise than a fresh \
-             child: {}",
+            "the {child} process gave a different reply from a fresh process \
+             for the next valid request: {}",
             answer.trim_end()
         )),
         Err(why) => Err(format!(
-            "the {child} child, asked the good request next, did not answer: {why}"
+            "the {child} process did not answer the next valid request: {why}"
         )),
     }
 }
@@ -579,45 +542,43 @@ fn after_good(
 // The files of a project-check request.
 // ---------------------------------------------------------------------------
 
-/// The first source: what the second uses.
+/// The first file declares `A.a`, which the second file uses.
 const A_FS: &[u8] = b"module A\nlet a : int = 1\n";
-/// The second source, which uses the first and the reference.
+/// The second file uses both `A.a` and a type from the referenced DLL.
 const LIB_FS: &[u8] =
     b"module Lib\nlet b = A.a + 1\nlet t = typeof<System.CommandLine.RootCommand>\n";
-/// [`LIB_FS`] rewritten to other bytes of the same length: another binding.
+/// Rename `b` to `c` without changing the file size.
 const LIB_FS_REWRITTEN: &[u8] =
     b"module Lib\nlet c = A.a + 1\nlet t = typeof<System.CommandLine.RootCommand>\n";
-/// [`LIB_FS`] rewritten to bytes of another length.
+/// Rename `b` to `longer` to change the file size.
 const LIB_FS_RESIZED: &[u8] =
     b"module Lib\nlet longer = A.a + 1\nlet t = typeof<System.CommandLine.RootCommand>\n";
-/// A script whose `#r` names `Hostile.dll` beside it, which
-/// [`Case::ScriptReferenceState`] puts in each state, and which uses a type
-/// of the assembly, so that an answer shows whether FCS read it.
+/// The script references a nearby `Hostile.dll` and uses one of its
+/// types. The answer tells us whether FCS read the DLL.
 const SCRIPT_REFERENCING: &[u8] =
     b"#r \"Hostile.dll\"\nlet t = typeof<System.CommandLine.RootCommand>\n";
-/// A source beside a hostile name's twin.
+/// The second file in a pair with potentially confusable names.
 const TWIN_FS: &[u8] = b"module Twin\nlet z = 0\n";
-/// The ops that read one bare path per line and check that file alone.
+/// Commands that take one file path per line and check each file separately.
 const PATH_OPS: &[&str] = &["attrs-batch", "uses-census-batch", "types-census-batch"];
-/// The script a [`Previous::Mutation`] mutates.
+/// The original script for [`Previous::Mutation`].
 const PREVIOUS_FSX: &[u8] = b"let z = 1\n";
-/// The file each path case asks about after its first request: it uses a
-/// type of the [`reference_assembly`], which no request to a path op names,
-/// so that an answer shows whether the check read the assembly.
+/// A follow-up request uses `RootCommand` without referencing its
+/// assembly. If FCS finds the type, the earlier request affected
+/// this one.
 const USES_REFERENCE_FS: &[u8] = b"module Uses\nlet r = System.CommandLine.RootCommand(\"d\")\n";
-/// What follows each source mutation: a declaration FCS reports an error in.
-/// Text before it that moves the positions FCS reports (a line directive)
-/// moves the error out of the file's record or past its last line, which
-/// [`check_records`] sees.
+/// Append a known type error after each source edit. If a line
+/// directive changes where FCS reports the error, [`check_records`]
+/// will detect that the location differs from the actual line.
 const SENTINEL: &[u8] = b"\nmodule HostileSentinel =\n    let sentinel : int = \"\"\n";
-/// The declaration in [`SENTINEL`] FCS reports its error (FS0001) on.
+/// Text identifying where we expect FS0001 in [`SENTINEL`].
 const SENTINEL_LINE: &[u8] = b"let sentinel : int";
 
 /// The name of the assembly the project references.
 const REFERENCE_ASSEMBLY_NAME: &str = "System.CommandLine";
 
-/// The assembly the project references: `System.CommandLine`, which no
-/// framework reference holds, from the SDK's own directory.
+/// Read `System.CommandLine` from the SDK directory. The framework
+/// references alone don't provide it.
 fn reference_assembly() -> &'static [u8] {
     static BYTES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     BYTES.get_or_init(|| {
@@ -638,12 +599,12 @@ fn reference_assembly() -> &'static [u8] {
     })
 }
 
-/// The suffix of every metadata string the renamed assembly changes.
+/// Suffix shared by the metadata strings that we rename.
 const RENAMED_FROM: &[u8] = b"RootCommand\0";
 const RENAMED_TO: &[u8] = b"XootCommand\0";
 
-/// [`reference_assembly`] with `RootCommand` renamed, in the same number of
-/// bytes: the type [`LIB_FS`] names is gone.
+/// Rename `RootCommand` without changing the assembly size. The
+/// type used by [`LIB_FS`] should then be missing.
 fn renamed_assembly() -> Vec<u8> {
     let original = reference_assembly();
     let mut out = Vec::with_capacity(original.len());
@@ -663,14 +624,14 @@ fn renamed_assembly() -> Vec<u8> {
     out
 }
 
-/// [`renamed_assembly`] with bytes after the image: another length.
+/// Append padding to [`renamed_assembly`] to change the file size too.
 fn renamed_padded_assembly() -> Vec<u8> {
     let mut out = renamed_assembly();
     out.extend(std::iter::repeat_n(0, 4096));
     out
 }
 
-/// The plain name `stem` `ext`.
+/// Build a file name from `stem` and `ext` without any unusual characters.
 fn plain(stem: &str, ext: &str) -> Rendered {
     Name {
         parts: name::PLAIN,
@@ -679,71 +640,65 @@ fn plain(stem: &str, ext: &str) -> Rendered {
     .render(stem, ext)
 }
 
-/// A path as the request's JSON carries it.
+/// Return a path as a string for the JSON request.
 ///
 /// # Panics
 ///
-/// If it is not UTF-8: JSON holds no such path, and the census excludes the
-/// names that make one.
+/// Panics for paths that aren't valid UTF-8. The tests exclude these
+/// because the request format can't represent them.
 fn text_of(path: impl AsRef<std::ffi::OsStr>) -> String {
     path.as_ref()
         .to_str()
-        .unwrap_or_else(|| panic!("{:?} is no text", path.as_ref()))
+        .unwrap_or_else(|| panic!("path is not valid UTF-8: {:?}", path.as_ref()))
         .to_owned()
 }
 
-/// One case of the project census, as data: which file is made hostile, and
-/// how.
+/// One variation on the project, its references or the preceding request.
 #[derive(Debug, Clone, Copy)]
 enum Case {
-    /// The project as it is.
+    /// The unmodified project.
     Plain,
-    /// The second source in a state.
+    /// Vary the file at the second source path, e.g. replace it with a FIFO.
     SourceState(State),
-    /// The reference in a state.
+    /// Vary the file at the assembly path, e.g. replace it with a directory.
     ReferenceState(State),
-    /// The second source changed after a first request.
+    /// Change the second source file between requests.
     SourceChange(Change),
-    /// The reference changed after a first request.
+    /// Change the referenced DLL between requests.
     ReferenceChange(Change),
-    /// The second source under a hostile name.
+    /// Use an unusual name for the second source file.
     SourceName(&'static Entry<Name>),
-    /// The second source under a hostile name, beside a source under the
-    /// name's twin.
+    /// Add a file whose name could be confused with the second source's.
     SourceTwins(&'static Entry<Name>),
-    /// The second source rewritten after a first request, then named by a
-    /// hostile spelling.
+    /// Rewrite the second file, then try another spelling of its path.
     SourceSpelling(&'static Entry<Spelling>),
-    /// The reference rewritten after a first request, then named by a hostile
-    /// spelling.
+    /// Rewrite the DLL, then try another spelling of its path.
     ReferenceSpelling(&'static Entry<Spelling>),
-    /// The second source mutated after a first request.
+    /// Edit the contents of the second source file between requests.
     SourceMutation(&'static Entry<Mutation>),
-    /// The second source a script (`.fsx`), mutated after a first request: a
-    /// script reads `#r` and `#load` where a compiled source refuses them.
+    /// Edit a script between requests. Scripts can use `#r` and `#load`.
     ScriptMutation(&'static Entry<Mutation>),
-    /// A script whose `#r` names a file in a state, checked by `file-batch`,
-    /// which resolves a script's references itself (so FCS opens the file).
+    /// Vary the file a script references with `#r`. In `file-batch`,
+    /// FCS resolves script references itself.
     ScriptReferenceState(State),
-    /// A path op asked about [`USES_REFERENCE_FS`] after a hostile first
-    /// request ([`run_path_case`]).
+    /// Ask a command that accepts a path to check [`USES_REFERENCE_FS`]
+    /// after an unusual first request.
     Path(PathCase),
 }
 
-/// A path op, and the first request a child of it is asked.
+/// A command that takes a path and the first request to send it.
 #[derive(Debug, Clone, Copy)]
 struct PathCase {
     op: &'static str,
     previous: Previous,
 }
 
-/// The first request of a [`PathCase`]: a script beside `Hostile.dll`.
+/// The first request checks a script beside `Hostile.dll`.
 #[derive(Debug, Clone, Copy)]
 enum Previous {
-    /// [`SCRIPT_REFERENCING`], whose `#r` names `Hostile.dll`, the assembly
-    /// in a state.
+    /// Vary what the script's `#r` finds at `Hostile.dll`.
     ReferenceState(State),
-    /// [`PREVIOUS_FSX`] mutated, the assembly readable.
+    /// Edit [`PREVIOUS_FSX`] and leave the assembly readable.
     Mutation(&'static Entry<Mutation>),
 }
 
@@ -766,7 +721,7 @@ impl Case {
         }
     }
 
-    /// Every case.
+    /// Generate all variations on the project and its inputs.
     fn all() -> Vec<Case> {
         let mut cases = vec![Case::Plain];
         cases.extend(State::ALL.iter().map(|s| Case::SourceState(*s)));
@@ -819,29 +774,29 @@ impl Case {
     }
 }
 
-/// What a case's request names, and what each source holds when the request
-/// is answered.
+/// The files and requests for one example.
 struct World {
     fs: HostileFs,
-    /// The op both children are asked through.
+    /// The command to run in both processes.
     op: &'static str,
-    /// The request a resident child is asked first, if the case has one.
+    /// Optional first request for the reused process only.
     prime: Option<String>,
-    /// The request both children are asked.
+    /// The request to compare across both processes.
     request: String,
-    /// What each source of `request` holds, or `None` where it holds no text
-    /// a source is read from (missing, a FIFO, a device, a directory): a
-    /// successful answer then is wrong.
+    /// Expected bytes for each source file. `None` means there is no
+    /// source text to check, for example because the file is missing.
     texts: Vec<Option<Vec<u8>>>,
 }
 
-/// The request over `paths` and `refs`, every optional field at its default.
+/// Build a JSON request with the given source and reference paths
+/// and default values for the remaining fields.
 fn project_request(paths: &[String], refs: &[String]) -> String {
     json!({"paths": paths, "refs": refs, "defines": [], "langversion": null, "exclusiveRefs": false})
         .to_string()
 }
 
-/// The text a reader of `state`, made with `content`, finds.
+/// Return the file contents for this state, or `None` if there is
+/// no source file to read.
 fn text_in(state: State, content: &[u8]) -> Option<Vec<u8>> {
     match state {
         State::Regular
@@ -860,13 +815,11 @@ fn text_in(state: State, content: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// The change a case makes between its two requests, returning what each
-/// source then holds.
+/// Change files between requests and return the updated source contents.
 type Mutate = Box<dyn FnOnce(&HostileFs) -> Result<Vec<Option<Vec<u8>>>, Unmakeable>>;
 
-/// The project made plain except where `case` says, and the change the case
-/// makes between its two requests: [`run_case`] applies it after the
-/// resident child has answered the first.
+/// Set up the initial project and return any change to apply after
+/// the first request.
 fn build(case: Case) -> Result<(World, Option<Mutate>), Unmakeable> {
     let fs = HostileFs::new();
     let a = text_of(
@@ -1113,11 +1066,9 @@ fn plain_texts_owned() -> Vec<Option<Vec<u8>>> {
     vec![Some(A_FS.to_vec()), Some(LIB_FS.to_vec())]
 }
 
-/// `entry`'s spelling of the file `name` in the directory `dir` of `fs`'s
-/// tree. A relative spelling is written relative to the working directory
-/// the children inherit (this process's), climbing to the root and down to
-/// the tree, so that it names the file; every other one is written after the
-/// tree's absolute path.
+/// Write the path of `dir/name` in the form specified by `entry`.
+/// Relative paths start at the working directory shared by this
+/// process and its children.
 fn spelt(fs: &HostileFs, entry: &Entry<Spelling>, dir: &str, name: &str) -> String {
     let spelt = if entry.dimension == Dimension::Relative {
         let cwd = std::env::current_dir()
@@ -1134,9 +1085,8 @@ fn spelt(fs: &HostileFs, entry: &Entry<Spelling>, dir: &str, name: &str) -> Stri
     text_of(spelt)
 }
 
-/// Every count of line ends a reader may see in `text`: a line feed, a
-/// carriage return, and the two together each end one. One more than that is
-/// the last line a range in the file can start on.
+/// Return the last possible line number, starting at 1. Count LF,
+/// CR and CRLF as one line ending each.
 fn last_line(text: &[u8]) -> usize {
     let mut lines = 1;
     let mut i = 0;
@@ -1156,8 +1106,8 @@ fn last_line(text: &[u8]) -> usize {
     lines
 }
 
-/// The module a source declares on its first line, after any byte order
-/// mark.
+/// Read a simple alphanumeric module name from the first line,
+/// ignoring any byte-order mark.
 fn declared_module(text: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(text).ok()?;
     let first = text.trim_start_matches('\u{feff}').lines().next()?;
@@ -1165,7 +1115,7 @@ fn declared_module(text: &[u8]) -> Option<String> {
     (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric())).then(|| name.to_owned())
 }
 
-/// The text of each entry of the array `field` of `request`.
+/// Read an array of strings from the specified JSON field.
 fn strings_of(request: &str, field: &str) -> Vec<String> {
     let request: Value = serde_json::from_str(request).expect("a request is JSON");
     request[field]
@@ -1176,12 +1126,10 @@ fn strings_of(request: &str, field: &str) -> Vec<String> {
         .collect()
 }
 
-/// What .NET's `Path.GetFullPath` makes of `path` on Unix, which is the name
-/// a record gives its source and the oracle's fixture precondition gives a
-/// reference: the path read against the working directory
-/// (the children inherit this process's) unless it is rooted, each run of
-/// separators one separator, each `.` segment gone, and each `..` segment
-/// gone with the segment before it. A separator that ends the path stays.
+/// Compute the absolute path that .NET's `Path.GetFullPath` would
+/// return on Unix. Resolve relative paths from the current directory
+/// and preserve a trailing slash. For example, `/src/./A/../B/`
+/// becomes `/src/B/`.
 fn full_path(path: &str) -> String {
     let rooted = if path.starts_with('/') {
         path.to_owned()
@@ -1206,12 +1154,9 @@ fn full_path(path: &str) -> String {
     full
 }
 
-/// Hold a successful answer to `request` to what the files hold: one record
-/// per source, in the request's order and under the source's own path
-/// ([`full_path`]: the consumers look a record up by it), each source's
-/// record holding the definition of the module it declares and, where the
-/// source ends in [`SENTINEL`], its error on the line it physically sits on,
-/// and no range in a record starting past its file's last line.
+/// Check that each source file has a record at its full path, in
+/// request order. Check the module name, the location of any error
+/// from [`SENTINEL`] and that no range starts past the last line.
 fn check_records(answer: &Value, request: &str, texts: &[Option<Vec<u8>>]) -> Result<(), String> {
     let files = answer["Files"]
         .as_array()
@@ -1304,15 +1249,16 @@ fn check_records(answer: &Value, request: &str, texts: &[Option<Vec<u8>>]) -> Re
     Ok(())
 }
 
-/// What became of one case.
+/// The result of running one case.
 enum Verdict {
-    /// Both children answered alike, with this outcome.
+    /// The test ran and recorded this outcome.
     Reached(&'static str),
-    /// The platform could not make the world.
+    /// This platform couldn't create the requested file or directory.
     Unmakeable(Unmakeable),
 }
 
-/// Run `case` against `resident` and a fresh child.
+/// Compare the result from a reused process with that of a fresh
+/// process. Check any successful answer against the fixture files.
 fn run_case(residents: &mut Residents, case: Case) -> Result<Verdict, String> {
     let (world, change) = match build(case) {
         Ok(built) => built,
@@ -1325,9 +1271,9 @@ fn run_case(residents: &mut Residents, case: Case) -> Result<Verdict, String> {
         let primed = resident
             .try_request(prime)
             .map_err(|e| format!("the resident child, asked the first request: {e}"))?;
-        // The first request is of the plain project, so that the change is
-        // made under a child that has read it; only a file that appears is
-        // missing from it, and refused.
+        // We normally start with the unmodified project. When testing
+        // a file that appears between requests, the first request must
+        // fail because the file is still missing.
         let appears = matches!(
             case,
             Case::SourceChange(Change::Appears) | Case::ReferenceChange(Change::Appears)
@@ -1503,7 +1449,7 @@ fn run_case(residents: &mut Residents, case: Case) -> Result<Verdict, String> {
         _ => false,
     };
     if must_refuse && refusal(&fresh).is_none() {
-        return Err(format!("answered what it must refuse: {fresh}"));
+        return Err(format!("expected a refusal, got {fresh}"));
     }
     if let Some(why) = refusal(&fresh) {
         if names_the_file || reads_its_reference {
@@ -1514,12 +1460,12 @@ fn run_case(residents: &mut Residents, case: Case) -> Result<Verdict, String> {
         return Ok(Verdict::Reached(outcome("refused")));
     }
     let value: Value = serde_json::from_str(&fresh).expect("an answer is JSON");
-    // An answer holds what its op's answers hold: an object that holds
-    // neither is no agreement between the two children.
+    // Require the expected arrays even if both children replied
+    // with identical JSON.
     let holds = |field: &str| -> Result<&Vec<Value>, String> {
         value[field]
             .as_array()
-            .ok_or_else(|| format!("an answer holds {field}: {fresh}"))
+            .ok_or_else(|| format!("reply is missing the {field} array: {fresh}"))
     };
     if op == "file-batch" {
         let uses = holds("Uses")?;
@@ -1537,9 +1483,8 @@ fn run_case(residents: &mut Residents, case: Case) -> Result<Verdict, String> {
     }
     holds("Files")?;
     holds("Diagnostics")?;
-    // A source spelling that leaves the fixture names a file of the
-    // machine's, if any: what it holds is not the fixture's to say, and the
-    // two children agreeing is all such an answer is held to.
+    // For paths outside the fixture we can't predict the content.
+    // Only compare the replies from the two processes.
     let outside = matches!(
         case,
         Case::SourceSpelling(e) if e.value.means == spelling::Means::Outside
@@ -1555,7 +1500,9 @@ fn run_case(residents: &mut Residents, case: Case) -> Result<Verdict, String> {
         .chain(value["Diagnostics"].as_array().cloned().unwrap_or_default())
         .any(|d| d["Severity"] == "Error");
     if matches!(case, Case::Plain) && errors {
-        return Err(format!("the plain project checks cleanly: {fresh}"));
+        return Err(format!(
+            "FCS reported errors in the unmodified project: {fresh}"
+        ));
     }
     Ok(Verdict::Reached(outcome(if errors {
         "answered-with-errors"
@@ -1564,22 +1511,21 @@ fn run_case(residents: &mut Residents, case: Case) -> Result<Verdict, String> {
     })))
 }
 
-/// The file every path case asks about after its first request, and each
-/// path op's answer to it from a fresh child, which no earlier request can
-/// have influenced.
+/// The follow-up file and the reply each command gives when asked
+/// about it in a new process.
 struct PathFixture {
-    /// Holds the file for as long as the census runs.
+    /// Keep the file alive until every case has run.
     _fs: HostileFs,
-    /// The request: [`USES_REFERENCE_FS`]'s path.
+    /// Path of [`USES_REFERENCE_FS`].
     request: String,
-    /// A fresh child's answer to `request`, by op, in [`PATH_OPS`]'s order.
+    /// Expected replies in the order of [`PATH_OPS`].
     fresh: Vec<String>,
 }
 
 impl PathFixture {
-    /// The file, and each op's fresh answer, which must check the file and
-    /// find the type it uses unresolved: otherwise an answer that read the
-    /// assembly a first request named would look like any other.
+    /// Run each command in a fresh process. It must report that the
+    /// type is missing, so that we can detect a later request that
+    /// accidentally reuses an assembly from the previous request.
     fn new() -> Self {
         let fs = HostileFs::new();
         let placed = fs
@@ -1631,7 +1577,7 @@ impl PathFixture {
         }
     }
 
-    /// A fresh `op` child's answer to the request.
+    /// The result of running `op` on the file in a new process.
     fn fresh(&self, op: &str) -> &str {
         let i = PATH_OPS
             .iter()
@@ -1641,11 +1587,9 @@ impl PathFixture {
     }
 }
 
-/// Ask a new `case.op` child the case's first request, then the fixture's
-/// request twice: both answers must be the fresh child's. The first request
-/// is the child's first, which is where an oracle that keeps what one request
-/// resolved for the next would take it from. A first request that names code
-/// by an active `#r` or `#load` must be declined.
+/// Send the script first, then check the fixture file twice. Both
+/// replies for the file must match the result from a new process.
+/// The command must reject scripts with active `#r` or `#load` directives.
 fn run_path_case(fixture: &PathFixture, case: PathCase) -> Result<Verdict, String> {
     let fs = HostileFs::new();
     let (state, script) = match case.previous {
@@ -1721,9 +1665,9 @@ fn run_path_case(fixture: &PathFixture, case: PathCase) -> Result<Verdict, Strin
     }))
 }
 
-/// Whether `line`, a path op's answer, declines its path: `Ok` false with an
-/// `Error` that names a reason. An answer is `Ok` true with an empty `Error`;
-/// anything else is neither, and an error.
+/// Return `true` for a refusal (`Ok` is false and `Error` gives a
+/// reason) and `false` for a successful reply (`Ok` is true and
+/// `Error` is empty). Reject any other combination.
 fn path_answer_declines(line: &str) -> Result<bool, String> {
     let value: Value = serde_json::from_str(line).map_err(|e| format!("not JSON ({e}): {line}"))?;
     match (&value["Ok"], value["Error"].as_str()) {
@@ -1733,7 +1677,7 @@ fn path_answer_declines(line: &str) -> Result<bool, String> {
     }
 }
 
-/// One worker's resident children, one per op the cases are put to.
+/// Each worker reuses one process per command.
 struct Residents {
     project: BatchChild,
     file: BatchChild,
@@ -1762,12 +1706,14 @@ impl Residents {
     }
 }
 
-/// How many resident children share the cases, each taking every
-/// `RESIDENTS`th case in order.
+/// Number of workers that share the cases in round-robin order.
 const RESIDENTS: usize = 3;
 
-/// Every file-system state, change, name, spelling and source mutation of the
-/// project, each answered by a resident child as a fresh one answers it.
+/// Check each project variation in both a reused and a fresh process.
+///
+/// To investigate a failure, set `BORZOI_HOSTILE_CASES` to part of a
+/// case description. A filtered run fails at the end even if all the
+/// selected cases pass. Unset the variable to run the full test.
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn every_hostile_project_is_answered_as_a_fresh_oracle_answers_it() {
@@ -1786,9 +1732,7 @@ fn every_hostile_project_is_answered_as_a_fresh_oracle_answers_it() {
         renamed_padded_assembly().len(),
         "the resize changes the length"
     );
-    // `BORZOI_HOSTILE_CASES=<text>` keeps the cases whose description holds
-    // the text, for iterating on one. Such a run is not the census, though it
-    // may reach every dimension the census owes, and fails once it is done.
+    // Only a complete run may verify or update the manifest.
     let narrowed =
         std::env::var_os("BORZOI_HOSTILE_CASES").map(|f| f.to_string_lossy().into_owned());
     let mut cases = Case::all();
