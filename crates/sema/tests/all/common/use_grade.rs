@@ -206,7 +206,32 @@ pub fn grade_in(
     sites: &[Site],
     env: &AssemblyEnv,
 ) -> Vec<Graded> {
-    grade_project(tag, files, sites, &[], env).sites
+    grade_project(tag, files, sites, &[], env).checked_sites()
+}
+
+impl GradedProject {
+    fn checked_sites(self) -> Vec<Graded> {
+        assert!(
+            self.completeness_failures.is_empty(),
+            "{}",
+            self.completeness_failures.join("\n")
+        );
+        self.sites
+    }
+}
+
+/// The missing binder need not be referenced by a probe.
+#[test]
+#[should_panic(expected = "missing binder outside the probe list")]
+fn a_grid_cannot_discard_a_missing_binder() {
+    GradedProject {
+        sites: vec![],
+        binders: vec![],
+        completeness_failures: vec!["missing binder outside the probe list".into()],
+        proj: resolve_project_files(&[], &AssemblyEnv::default()),
+        paths: vec![],
+    }
+    .checked_sites();
 }
 
 /// [`grade_in`], also grading `binders` (sites FCS may declare a pattern
