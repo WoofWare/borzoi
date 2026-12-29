@@ -449,8 +449,8 @@ fn sdk_style_netcoreapp_fsharp_property_functions_leave_no_cause() {
     .properties;
     let expected = Path::new(&properties["MSBuildBinPath"]).join("FSharp/library-packs");
     let packs = "_FSharpCoreLibraryPacksFolder";
-    assert_eq!(Path::new(&properties[packs]), expected);
-    assert_eq!(Path::new(&parsed.properties[packs]), expected);
+    assert_eq!(properties[packs].as_str(), expected.as_os_str());
+    assert_eq!(parsed.properties[packs].as_str(), expected.as_os_str());
 
     // The F# props file uses exactly these property-function fragments; if any
     // still failed to evaluate it would surface as an `UnsupportedProperty

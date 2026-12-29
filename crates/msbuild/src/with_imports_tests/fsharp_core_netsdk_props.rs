@@ -85,10 +85,8 @@ fn fsharp_core_maximum_major_version_derives_exactly() {
     #[cfg(not(windows))]
     {
         let packs = get("_FSharpCoreLibraryPacksFolder").expect("packs folder set");
-        assert_eq!(
-            Path::new(packs),
-            canon(tmp.path()).join("FSharp/library-packs")
-        );
+        let expected = canon(tmp.path()).join("FSharp/library-packs");
+        assert_eq!(packs, expected.as_os_str());
 
         // No expression was left unsupported — the file evaluates cleanly,
         // exactly as a real build would, so it contributes no partiality.
