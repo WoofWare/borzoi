@@ -15,6 +15,11 @@
 use super::*;
 use proptest::prelude::*;
 
+thread_local! {
+    /// Number of contexts examined by the offside walk on this test thread.
+    pub(super) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A concrete `Filter` instantiation, only used to name the pure associated
 /// functions `undentation_limit` / `is_pure_skip` (neither touches the
 /// borrow `'a`). Never constructed.
@@ -50,14 +55,21 @@ fn build_skip(stack: &[Context]) -> Vec<u32> {
     skip
 }
 
-fn assert_cache_matches(strict: bool, new_ctxt: &Context, stack: &[Context]) {
+fn assert_cache_matches(
+    strict: bool,
+    new_ctxt: &Context,
+    stack: &[Context],
+    expected: PositionWithColumn,
+    expected_visits: usize,
+) {
     let skip = build_skip(stack);
+    VISITS.set(0);
     let cached = RefFilter::undentation_limit(ALL_GATES, strict, new_ctxt, stack, Some(&skip));
+    let visits = VISITS.get();
     let reference = undentation_limit_reference(ALL_GATES, strict, new_ctxt, stack);
-    assert_eq!(
-        cached, reference,
-        "cache/reference mismatch: strict={strict} new_ctxt={new_ctxt:?} stack={stack:?}"
-    );
+    assert_eq!(cached, reference, "strict={strict} new_ctxt={new_ctxt:?}");
+    assert_eq!(cached, expected);
+    assert_eq!(visits, expected_visits, "strict={strict}");
 }
 
 // ---- generators ---------------------------------------------------------
@@ -202,15 +214,31 @@ fn deep_pure_skip_run_jumps_to_limit() {
         opener: Opener::Paren,
     };
     // `let` (line 1, col 0) requires col+1 = 1, anchored at the `let`.
-    assert_cache_matches(true, &new_ctxt, &stack);
-    let skip = build_skip(&stack);
-    assert_eq!(
-        RefFilter::undentation_limit(ALL_GATES, true, &new_ctxt, &stack, Some(&skip)),
-        PositionWithColumn {
-            pos: Pos { line: 1, col: 0 },
-            col: 1
-        }
-    );
+    let expected = PositionWithColumn {
+        pos: Pos { line: 1, col: 0 },
+        col: 1,
+    };
+    // A strict push consumes the innermost SeqBlock and Paren before
+    // relaxing. A non-strict push can jump on its first visit.
+    assert_cache_matches(true, &new_ctxt, &stack, expected, 3);
+    assert_cache_matches(false, &new_ctxt, &stack, expected, 2);
+}
+
+/// Growing the nesting depth can only add a constant number of visits
+/// per delimiter. Exercise the cache built by the filter itself.
+#[test]
+fn paren_nesting_bounds_offside_work_per_level() {
+    for depth in [64, 512, 4096] {
+        let src = format!("let x = {}0{}", "(".repeat(depth), ")".repeat(depth));
+        VISITS.set(0);
+        let count = filter(&src, crate::lexer::lex(&src)).count();
+        assert_eq!(count, depth + 7);
+        let visits = VISITS.get();
+        assert!(
+            (depth..=10 * depth + 16).contains(&visits),
+            "{visits} visits for {depth} levels"
+        );
+    }
 }
 
 /// A deep pure-skip run with a `new_ctxt`-sensitive `Else :: If` just above the
@@ -243,7 +271,16 @@ fn deep_run_preserves_new_ctxt_arm() {
         pos: Pos { line: 99, col: 0 },
         add_block_end: AddBlockEnd::Yes,
     };
-    assert_cache_matches(false, &new_ctxt, &stack);
+    assert_cache_matches(
+        false,
+        &new_ctxt,
+        &stack,
+        PositionWithColumn {
+            pos: Pos { line: 1, col: 0 },
+            col: 0,
+        },
+        2,
+    );
 }
 
 /// The filtered stream and the offside diagnostics of `source`, with every
