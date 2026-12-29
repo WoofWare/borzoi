@@ -20,17 +20,18 @@ use borzoi_sema::{ProjectItems, Resolution, SyntaxRecovery, resolve_file};
 
 /// The declarations, with the target name `X` they use and whether `X`
 /// certainly names a type (so the later bare `X` must commit).
-const SHAPES: &[(&str, &str, bool)] = &[
-    ("self", "type X = X\n", false),
-    ("later-in-group", "type A = X\nand X = | C\n", true),
-    ("earlier-type", "type X = | C\ntype A = X\n", true),
-    ("unknown", "type A = X\n", false),
+const SHAPES: &[(&str, &str, &str, bool)] = &[
+    ("self", "X", "type X = X\n", false),
+    ("later-in-group", "X", "type A = X\nand X = | C\n", true),
+    ("earlier-type", "X", "type X = | C\ntype A = X\n", true),
+    ("imported", "DateTime", "type A = DateTime\n", true),
+    ("unknown", "X", "type A = X\n", false),
 ];
 
 #[test]
 fn abbreviation_targets_shadow_values_as_fcs_does() {
     let mut programs = Vec::new();
-    for (label, decl, names_type) in SHAPES {
+    for &(label, name, decl, names_type) in SHAPES {
         for rqa in [false, true] {
             let attr = if rqa {
                 "[<RequireQualifiedAccess>]\n"
@@ -38,18 +39,25 @@ fn abbreviation_targets_shadow_values_as_fcs_does() {
                 ""
             };
             // The attribute applies to the group's first definition.
-            let src = format!("module M\n\nlet X = 42\n{attr}{decl}let answer = X\n");
-            programs.push((*label, rqa, *names_type, src));
+            let opened = if label == "imported" {
+                "open System\n"
+            } else {
+                ""
+            };
+            let src =
+                format!("module M\n{opened}\nlet {name} = 42\n{attr}{decl}let answer = {name}\n");
+            programs.push((label, name, rqa, names_type, src));
         }
     }
     let paths: Vec<PathBuf> = programs
         .iter()
-        .map(|(_, _, _, src)| fixture_file("abbreviation_case", src))
+        .map(|(_, _, _, _, src)| fixture_file("abbreviation_case", src))
         .collect();
     let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
+    assert_eq!(census.len(), programs.len());
     let mut failures = Vec::new();
     let mut graded = 0usize;
-    for ((label, rqa, names_type, src), file) in programs.iter().zip(&census) {
+    for ((label, name, rqa, names_type, src), file) in programs.iter().zip(&census) {
         if !file.ok || file.has_check_errors {
             // `type A = X` with nothing named `X` is a union FCS accepts; a
             // rejected program would be recovery, which grades nothing.
@@ -63,10 +71,10 @@ fn abbreviation_targets_shadow_values_as_fcs_does() {
             &ProjectItems::default(),
             // FCS reads FSharp.Core, and `[<RequireQualifiedAccess>]` is
             // certain only where FSharp.Core declares it.
-            crate::common::fsharp_core_env(),
+            crate::common::full_bcl_env(),
             &SyntaxRecovery::of(&parsed),
         );
-        let at = src.rfind("= X").unwrap() + 2;
+        let at = src.rfind(name).unwrap();
         let Some(u) = census_resolve_uses(file, src)
             .into_iter()
             .find(|u| u.start == at && !u.is_from_definition)
@@ -74,16 +82,30 @@ fn abbreviation_targets_shadow_values_as_fcs_does() {
             failures.push(format!("{label} rqa={rqa}: FCS reports no use\n{src}"));
             continue;
         };
-        let ours = rf
-            .resolution_at(TextRange::new(
-                u32::try_from(at).unwrap().into(),
-                u32::try_from(at + 1).unwrap().into(),
-            ))
+        let resolution = rf.resolution_at(TextRange::new(
+            u32::try_from(at).unwrap().into(),
+            u32::try_from(at + name.len()).unwrap().into(),
+        ));
+        if !matches!(
+            resolution,
+            None | Some(Resolution::Local(_) | Resolution::Item(_) | Resolution::Deferred(_))
+        ) {
+            failures.push(format!(
+                "{label} rqa={rqa}: unexpected {resolution:?}\n{src}"
+            ));
+        }
+        let ours = resolution
             .filter(|r| matches!(r, Resolution::Local(_) | Resolution::Item(_)))
             .and_then(|r| rf.resolved_def(r))
             .map(|d| usize::from(d.range.start()));
         graded += 1;
-        let value_at = src.find("let X").unwrap() + 4;
+        let value_at = src.find("let ").unwrap() + 4;
+        if *names_type || *rqa {
+            assert!(
+                matches!(u.decl, CensusDecl::InFile(s, e) if s == value_at && e == s + name.len()),
+                "FCS must bind the decoy value: {src}"
+            );
+        }
         match (u.decl, ours) {
             (CensusDecl::InFile(s, _), Some(ours)) if s == ours => {}
             (CensusDecl::InFile(s, _), None) if s != value_at || !(names_type | rqa) => {}
