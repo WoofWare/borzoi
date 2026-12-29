@@ -1,21 +1,18 @@
-//! Generated two-project fixtures: a library A that exports a random tree of
-//! the declaration kinds an F# assembly can export, and a consumer B that
-//! uses each of them qualified, bare, and through `open`s.
+//! Generate a library and a project that uses it, sometimes with a third
+//! project between them. The library must compile so that the test can
+//! compare using its source with using its DLL. The consumer can have type
+//! errors. We compare the diagnostics too.
 //!
-//! Built so A always compiles, which is what the fresh-DLL side of the
-//! differential needs: names are unique per scope (with collisions *across*
-//! scopes and with FSharp.Core and the BCL on purpose), a `.fsi` is printed
-//! from the same tree as its implementation, and no visible signature
-//! mentions a hidden item. B need not compile: FCS's diagnostics are part of
-//! the compared answer.
+//! Names can collide across scopes or with names from FSharp.Core.
+//! Each signature and its implementation come from the same declaration
+//! tree, so a signature can hide an item without changing the implementation.
 //!
-//! The randomness is a seeded SplitMix64, so a case is reproduced from its
-//! seed alone.
+//! Use the same seed and case index to reproduce an example.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-/// SplitMix64: small, seedable, and good enough to spread choices.
+/// The deterministic generator used to choose declarations and names.
 pub struct Rng(u64);
 
 impl Rng {
@@ -62,8 +59,8 @@ impl Access {
     }
 }
 
-/// The declaration kinds A exports. Each is printed in both its implementation
-/// and its signature form, and used from B.
+/// A declaration in the generated library. We use it to write the
+/// implementation, the optional signature and examples of client code.
 #[derive(Clone, Debug)]
 pub enum Item {
     Module {
@@ -132,7 +129,7 @@ pub enum Item {
     Measure {
         name: String,
     },
-    /// An optional extension (`type System.String with …`); module-only.
+    /// An F# extension such as `type System.String with …` inside a module.
     OptExtension {
         target: &'static str,
         member: String,
@@ -145,8 +142,7 @@ pub enum Item {
     },
 }
 
-/// An item with whether a `.fsi` hides it. Hiding is decided at generation, so
-/// printing is a pure function of the tree.
+/// A declaration and whether the library's signature hides it.
 #[derive(Clone, Debug)]
 pub struct Decl {
     pub item: Item,
@@ -165,6 +161,7 @@ pub enum Block {
     },
 }
 
+/// An implementation file and, if `fsi` is set, its matching signature.
 #[derive(Clone, Debug)]
 pub struct AFile {
     pub stem: String,
@@ -172,15 +169,17 @@ pub struct AFile {
     pub fsi: bool,
 }
 
+/// Which assembly, if any, can use the library's internal declarations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ivt {
     None,
-    /// `InternalsVisibleTo` naming B.
+    /// Grant access to the consumer.
     Consumer,
-    /// `InternalsVisibleTo` naming some other assembly.
+    /// Grant access only to a different assembly.
     Other,
 }
 
+/// The projects and F# declarations for one comparison.
 #[derive(Clone, Debug)]
 pub struct Case {
     pub library: String,
@@ -188,12 +187,12 @@ pub struct Case {
     pub files: Vec<AFile>,
     pub ivt: Ivt,
     pub assembly_auto_open: Option<String>,
-    /// A project between A and B: B references only it, and reaches A
-    /// transitively, as the SDK passes every transitive reference.
+    /// If present, the consumer references this project directly and
+    /// reaches the library through it.
     pub middle: Option<String>,
-    /// Paths B opens, in order.
+    /// The consumer's `open` declarations in source order.
     pub opens: Vec<String>,
-    /// Lines of B's body.
+    /// The generated uses of library declarations in the consumer.
     pub uses: Vec<String>,
 }
 
@@ -218,9 +217,9 @@ const HOLDERS: &[&str] = &["Ext", "Extensions", "StringExt"];
 const ABBREV_TARGETS: &[&str] = &["int", "string list", "System.String", "int * string"];
 const EXT_TARGETS: &[&str] = &["System.String", "System.Int32"];
 
-/// The two name spaces of one scope: entities (types, exceptions, modules,
-/// measures, extension holders) and values. Each must be unique for A to
-/// compile.
+/// Names in use in a single scope. Entity names, such as types and
+/// modules, must be unique among entities. The same rule applies
+/// separately to values.
 #[derive(Default)]
 struct Scope {
     entities: BTreeSet<String>,
@@ -229,13 +228,12 @@ struct Scope {
 
 struct Gen<'a> {
     rng: &'a mut Rng,
-    /// Entity scopes by namespace path: shared across every block and file
-    /// that declares into the namespace.
+    /// Blocks in the same namespace share a scope, even across files.
     namespaces: BTreeMap<String, Scope>,
 }
 
 impl Gen<'_> {
-    /// A name from `pool` not yet in `taken`, or that name with a digit.
+    /// Reserve a name from `pool`, adding a number if it is taken.
     fn fresh(rng: &mut Rng, pool: &[&str], taken: &mut BTreeSet<String>, ns: &str) -> String {
         let base = loop {
             let candidate = *rng.pick(pool);
@@ -279,8 +277,8 @@ impl Gen<'_> {
         decl
     }
 
-    /// An entity-level declaration into `taken`. In a module, `in_module`
-    /// also admits the module-only forms.
+    /// Generate a declaration with a fresh name in `taken`.
+    /// Set `in_module` to allow declarations specific to modules.
     fn entity_decl(
         &mut self,
         ns: &str,
@@ -458,7 +456,8 @@ fn item_access(item: &Item) -> Access {
     }
 }
 
-/// Generate case `index` of a run seeded with `seed`.
+/// Generate case `index` for the given seed. Cases are independent,
+/// so you can reproduce one without generating the earlier cases.
 pub fn generate(seed: u64, index: usize) -> Case {
     let mut rng = Rng::new(seed ^ (u64::try_from(index).expect("fits") << 32));
     let mut g = Gen {
@@ -534,8 +533,8 @@ pub fn generate(seed: u64, index: usize) -> Case {
     case
 }
 
-/// Every namespace and module path B could open (an `RequireQualifiedAccess`
-/// module excepted), in declaration order, without repeats.
+/// List namespace and module paths in the order they first appear.
+/// Skip modules marked `RequireQualifiedAccess`.
 fn open_targets(case: &Case) -> Vec<String> {
     fn walk(prefix: &str, decls: &[Decl], out: &mut Vec<String>) {
         for d in decls {
@@ -571,7 +570,7 @@ fn open_targets(case: &Case) -> Vec<String> {
     out
 }
 
-/// B's body: for every item of A, its uses, qualified and bare.
+/// Write uses of library declarations with and without qualification.
 fn consumer_uses(case: &Case, rng: &mut Rng) -> Vec<String> {
     let mut out = Vec::new();
     let mut k = 0usize;
@@ -733,7 +732,7 @@ fn uses_of(
     }
 }
 
-/// The implementation form of `decls`, at `indent`.
+/// Append the F# implementation of `decls`, indented by `indent` spaces.
 fn print_impl(decls: &[Decl], indent: usize, out: &mut String) {
     let pad = " ".repeat(indent);
     for d in decls {
@@ -863,8 +862,8 @@ fn print_impl_item(item: &Item, pad: &str, indent: usize, out: &mut String) {
     }
 }
 
-/// The signature form of the visible part of `decls`, at `indent`. `None`
-/// when nothing is visible.
+/// Append the signature of the visible declarations in `decls`.
+/// If all are hidden, leave `out` unchanged.
 fn print_sig(decls: &[Decl], indent: usize, out: &mut String) {
     let pad = " ".repeat(indent);
     let w = |out: &mut String, line: &str| {
@@ -972,9 +971,9 @@ fn union_cases(cases: &[String]) -> String {
         .join(" ")
 }
 
-/// A's source files, in Compile order, as `(file name, text)`: each `.fsi`
-/// before its implementation, and the assembly attributes in a file of their
-/// own ahead of them.
+/// Return the library's file names and contents in compilation order.
+/// Assembly attributes come first, if any. Each signature immediately
+/// precedes its implementation.
 pub fn library_files(case: &Case) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut attrs = String::new();
@@ -1044,14 +1043,14 @@ pub fn library_files(case: &Case) -> Vec<(String, String)> {
     out
 }
 
-/// The module every case's A declares one public value in, whatever else it
-/// declares: B's use of it is the case's must-commit point.
+/// Name the module that exports `anchor` in every example. The consumer
+/// must resolve this value even if some generated uses fail to compile.
 pub fn anchor_module(case: &Case) -> String {
     format!("{}Anchor", case.library)
 }
 
-/// The middle project's one file, when the case has one: a value of A's
-/// anchor type.
+/// Return the optional intermediate project's name and source files.
+/// Its `token` value uses the library's `Token` type.
 pub fn middle_files(case: &Case) -> Option<(String, Vec<(String, String)>)> {
     let middle = case.middle.as_ref()?;
     let text = format!(
@@ -1061,18 +1060,19 @@ pub fn middle_files(case: &Case) -> Option<(String, Vec<(String, String)>)> {
     Some((middle.clone(), vec![("Middle.fs".to_owned(), text)]))
 }
 
-/// The symbol A is compiled and checked under. A's anchor module exports
-/// `defined` with one type under it and another without, and B uses it, so a
-/// side that loses A's defines answers differently.
+/// Define this symbol when compiling and checking the library. The
+/// exported value `defined` is an integer with this symbol and a string
+/// without it, so the consumer can detect a missing define.
 pub const LIBRARY_DEFINE: &str = "LIBRARY_FLAG";
 
-/// The line of B's body that uses A's define-dependent export.
+/// Start of the line where the consumer reads `defined`.
 pub const DEFINED_USE: &str = "let definedUse = ";
 
-/// The first line of B's body: the use of the anchor.
+/// Start of the line where the consumer reads `anchor`.
 pub const ANCHOR_USE: &str = "let anchorUse = ";
 
-/// B's source files, in Compile order. The last is never named after B.
+/// Return the consumer's file names and contents in compilation order.
+/// The last file is `Program.fs`, regardless of the assembly name.
 pub fn consumer_files(case: &Case) -> Vec<(String, String)> {
     let mut text = String::from("module Use\n\n");
     for o in &case.opens {
@@ -1103,7 +1103,7 @@ pub fn consumer_files(case: &Case) -> Vec<(String, String)> {
     ]
 }
 
-/// An item's declaration kind, by name.
+/// Return the label used to count this kind of declaration.
 pub fn item_kind(item: &Item) -> &'static str {
     match item {
         Item::Module {
@@ -1134,8 +1134,8 @@ pub fn item_kind(item: &Item) -> &'static str {
     }
 }
 
-/// The declaration kinds of `case`'s A, by name: what a coverage census
-/// reports against.
+/// List the kinds of declaration the generator put in the library.
+/// This measures what we generated. FCS may resolve only some of the uses.
 pub fn kinds(case: &Case) -> BTreeSet<&'static str> {
     fn walk(decls: &[Decl], out: &mut BTreeSet<&'static str>) {
         for d in decls {

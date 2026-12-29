@@ -1,17 +1,24 @@
-//! LSP positions (line, UTF-16 code unit) computed **independently** of the
-//! LSP's own conversion (`borzoi::position`).
+//! Convert between UTF-8 byte offsets and LSP positions.
 //!
-//! The handler differential ([`crate::handler_diff`]) asks the real request
-//! handlers questions at positions computed here and reads their answers back
-//! through here. If it used the LSP's helpers instead, a bug in them would move
-//! both sides of the comparison together and pass. So this is written to be
-//! obviously correct rather than fast: a line is found by scanning for its
-//! breaks, and a column is `str::encode_utf16` over the line's prefix.
+//! Both lines and columns start at zero. A column counts UTF-16 code units.
+//! For example, the crab in `"a🦀b"` takes four bytes and two UTF-16 units.
 //!
-//! Line breaks are `\r\n`, `\n` and `\r`, the three the LSP specification
-//! names.
+//! ```
+//! use borzoi_corpus_diff::utf16::{line_starts, offset_of, position_of};
+//!
+//! let text = "a🦀b";
+//! let starts = line_starts(text);
+//! assert_eq!(position_of(text, &starts, 5), Some((0, 3))); // the b
+//! assert_eq!(offset_of(text, &starts, 0, 3), Some(5));
+//! assert_eq!(offset_of(text, &starts, 0, 2), None); // inside the crab
+//! ```
+//!
+//! [Handler tests](crate::handler_diff) use these conversions independently
+//! of the server. Otherwise the same bug could affect the request and the
+//! expected reply, and the test would pass.
 
-/// The byte offset at which each line starts, the first always `0`.
+/// Return the byte offset where each line starts. Even an empty file
+/// has a line starting at byte zero. Each `\r\n`, `\r` or `\n` starts another line.
 pub fn line_starts(text: &str) -> Vec<usize> {
     let bytes = text.as_bytes();
     let mut starts = vec![0];
@@ -32,7 +39,7 @@ pub fn line_starts(text: &str) -> Vec<usize> {
     starts
 }
 
-/// The byte range of line `line`'s content, its break excluded.
+/// Return the byte range of the line, excluding its line break.
 fn line_content(text: &str, starts: &[usize], line: usize) -> Option<(usize, usize)> {
     let start = *starts.get(line)?;
     let end = match starts.get(line + 1) {
@@ -49,8 +56,12 @@ fn line_content(text: &str, starts: &[usize], line: usize) -> Option<(usize, usi
     Some((start, end))
 }
 
-/// The LSP position of byte `offset`, or `None` if `offset` is not a position
-/// at all: past the end, inside a UTF-8 sequence, or inside a line break.
+/// Convert a byte offset to a zero-based `(line, column)` in UTF-16.
+/// Pass the result of [`line_starts`] for this text as `starts`.
+///
+/// The end of a line is a valid position, as is the end of the text.
+/// Returns `None` for an offset beyond the text, inside a UTF-8 character
+/// or between `\r` and `\n`. Both coordinates must fit in `u32`.
 pub fn position_of(text: &str, starts: &[usize], offset: usize) -> Option<(u32, u32)> {
     if offset > text.len() || !text.is_char_boundary(offset) {
         return None;
@@ -64,9 +75,11 @@ pub fn position_of(text: &str, starts: &[usize], offset: usize) -> Option<(u32, 
     Some((u32::try_from(line).ok()?, u32::try_from(column).ok()?))
 }
 
-/// The byte offset of LSP position `(line, column)`, or `None` if it names no
-/// byte: a line past the end, a column past the line's end, or a column that
-/// splits a surrogate pair.
+/// Convert a zero-based LSP position to a UTF-8 byte offset.
+/// Pass the result of [`line_starts`] for this text as `starts`.
+///
+/// Returns `None` if the line is missing, the column falls past the end
+/// of the line or the column splits a UTF-16 surrogate pair.
 pub fn offset_of(text: &str, starts: &[usize], line: u32, column: u32) -> Option<usize> {
     let (start, end) = line_content(text, starts, usize::try_from(line).ok()?)?;
     let column = usize::try_from(column).ok()?;
@@ -89,10 +102,9 @@ mod tests {
 
     use super::*;
 
-    /// The reference: the text walked one character at a time, a line and a
-    /// column kept as it goes. Its line starts, and the position of every byte
-    /// offset that has one: each character's start, and the end of the text.
-    /// A `\r\n` is one break, so the byte between its two characters has none.
+    /// Walk the text one character at a time to find each line start and
+    /// every valid position, including the end of the text. Treat `\r\n`
+    /// as one break, so there is no position between its two characters.
     fn reference(text: &str) -> (Vec<usize>, BTreeMap<usize, (u32, u32)>) {
         let mut starts = vec![0];
         let mut positions = BTreeMap::new();
@@ -117,10 +129,8 @@ mod tests {
         (starts, positions)
     }
 
-    /// `line_starts`, `position_of` and `offset_of` agree with [`reference`]
-    /// on `text`: at every byte offset up to two past the end, and at every
-    /// position up to two lines past the last and two columns past the
-    /// longest line.
+    /// Check both conversions and the line starts against [`reference`].
+    /// Include two extra bytes, lines and columns to check out-of-range inputs.
     fn agrees_with_reference(text: &str) -> Result<(), String> {
         let (want_starts, positions) = reference(text);
         let starts = line_starts(text);
@@ -196,8 +206,7 @@ mod tests {
         assert_eq!(offset_of(text, &starts, 4, 0), None);
     }
 
-    /// The texts where a break's bytes sit at the edges of the text or next to
-    /// another break: the cases the generated texts reach only by chance.
+    /// Check adjacent line breaks and breaks at either end of the text.
     #[test]
     fn breaks_at_the_edges_agree_with_the_reference() {
         for text in [
@@ -209,7 +218,7 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// Every byte that is a position comes back from its position.
+        /// Converting a valid offset to a position and back recovers the offset.
         #[test]
         fn a_position_names_the_byte_it_came_from(
             pieces in proptest::collection::vec(
@@ -229,9 +238,8 @@ mod tests {
             }
         }
 
-        /// Every byte offset has the position the reference walk gives it, or
-        /// none where the walk gives none; every position names the byte the
-        /// walk put there, or none; and the line starts are the walk's.
+        /// Check both valid and invalid positions against a character-by-character
+        /// walk through the text.
         #[test]
         fn positions_agree_with_a_character_walk(
             pieces in proptest::collection::vec(
