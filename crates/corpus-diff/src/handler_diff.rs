@@ -1214,20 +1214,16 @@ fn assembly_parent(signature: &str) -> Result<Option<&str>, String> {
     if !assembly_provenance(provenance) {
         return Err(format!("invalid assembly provenance {provenance:?}"));
     }
-    let mut warning = false;
-    for paragraph in paragraphs {
-        // Attribute messages can themselves contain paragraph breaks.
-        warning |= paragraph.starts_with("⚠ Obsolete") || paragraph.starts_with("⚠ Experimental");
-        if warning && escaped_metadata(paragraph) {
-            continue;
-        }
-        if let Some((_, rest)) = paragraph.strip_prefix("Defined in ").and_then(code_span)
-            && rest
-                .strip_prefix(", line ")
-                .is_some_and(|n| n.parse::<u32>().is_ok())
-        {
-            continue;
-        }
+    // Only check the boundary. Warning text is free-form metadata, including
+    // paragraph breaks and trailing newlines before an optional PDB location.
+    if let Some(paragraph) = paragraphs.next()
+        && !paragraph.starts_with("Defined in `")
+        && !["⚠ Obsolete", "⚠ Experimental"].iter().any(|marker| {
+            paragraph.strip_prefix(marker).is_some_and(|rest| {
+                rest.is_empty() || rest.starts_with(": ") || rest.starts_with(" (")
+            })
+        })
+    {
         return Err(format!(
             "unexpected paragraph after assembly provenance {paragraph:?}"
         ));
@@ -2382,6 +2378,30 @@ mod tests {
     }
 
     #[test]
+    fn assembly_warnings_can_end_in_newlines_before_the_pdb_location() {
+        for warning in [
+            "⚠ Obsolete: use X\n",
+            "⚠ Obsolete (error): use X\r\n",
+            "⚠ Experimental (FS0057): first paragraph\n\nsecond paragraph\n",
+        ] {
+            let grade = |context: &str| {
+                try_assembly_hover(
+                    "F",
+                    "F",
+                    "member",
+                    "M.T.F",
+                    &format!(
+                        "`member F: unit -> unit`\n\n{context}from M v1.0.0.0\n\n{warning}\n\nDefined in `T.fs`, line 42"
+                    ),
+                )
+            };
+            assert_eq!(grade("in `M.T`\n\n").unwrap(), TypeVerdict::ShownSignature);
+            assert!(grade("in `Wrong`\n\n").is_err());
+            assert!(grade("").is_err());
+        }
+    }
+
+    #[test]
     fn only_assembly_provenance_can_take_the_place_of_context() {
         let grade = |name: &str, paragraphs: &str| {
             try_assembly_hover("T", "T", "type", name, &format!("`type T`\n\n{paragraphs}"))
@@ -2391,6 +2411,7 @@ mod tests {
             "from M v1.0.0.0, in `Wrong` v2.0.0.0",
             "from M v1.0.0.0, PublicKeyToken=0123456789abcdef, in `Wrong`",
             "from M v1.0.0.0\n\nin `Wrong`",
+            "from M v1.0.0.0\n\n⚠ ObsoleteExtra, in `Wrong`",
             "class\n\nfrom M v1.0.0.0, in `Wrong`",
             "in `N`\n\nin `Wrong`\n\nfrom M v1.0.0.0",
             "from M v1.0.0",
@@ -2410,6 +2431,7 @@ mod tests {
                 "N.T",
                 "class, in `N`\n\nfrom M v1.0.0.0\n\n⚠ Obsolete: use X\n\nDefined in `T.fs`, line 42",
             ),
+            ("T", "from M v1.0.0.0\n\nDefined in `T.fs`, line 42"),
             ("T", "from M v1.0.0.0\n\n---\n\nin `Wrong`"),
         ] {
             assert!(grade(name, valid).is_ok(), "{valid:?}");
