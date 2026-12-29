@@ -245,10 +245,20 @@ impl Oracle {
             "assembly": assembly,
             "ids": ids,
         }));
-        r["results"]
-            .as_array()
-            .expect("results")
-            .iter()
+        Self::decode_expansions(ids, &r)
+    }
+
+    fn decode_expansions(ids: &[String], r: &serde_json::Value) -> Vec<Expanded> {
+        let rows = r["results"].as_array().expect("results");
+        assert_eq!(rows.len(), ids.len(), "one expansion per requested ID");
+        for (row, id) in rows.iter().zip(ids) {
+            assert_eq!(
+                row["id"].as_str(),
+                Some(id.as_str()),
+                "expansion ID out of order"
+            );
+        }
+        rows.iter()
             .map(|res| match res["status"].as_str() {
                 Some("ok") => Expanded::Ok {
                     xml: res["xml"].as_str().expect("xml").to_string(),
@@ -359,4 +369,32 @@ pub struct AssemblyRefPatch {
     pub token: Option<&'static str>,
     /// Whether to clear the token to the empty blob.
     pub drop_token: bool,
+}
+
+#[test]
+fn expansions_require_every_requested_id_in_order() {
+    let ids = ["T:A".to_owned(), "T:B".to_owned()];
+    let decode = |rows: &[&str]| {
+        let results: Vec<_> = rows
+            .iter()
+            .map(|id| serde_json::json!({ "id": id, "status": "no-symbol" }))
+            .collect();
+        Oracle::decode_expansions(&ids, &serde_json::json!({ "results": results }))
+    };
+    assert_eq!(decode(&["T:A", "T:B"]), vec![Expanded::NoSymbol; 2]);
+    for rows in [
+        &["T:A"][..],
+        &["T:A", "T:B", "T:C"],
+        &["T:B", "T:A"],
+        &["T:A", "T:A"],
+    ] {
+        assert!(
+            std::panic::catch_unwind(|| {
+                let _quiet = borzoi_oracle_harness::panic_silence::silence_panics_here();
+                decode(rows)
+            })
+            .is_err(),
+            "accepted {rows:?}"
+        );
+    }
 }
