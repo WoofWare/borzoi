@@ -10320,7 +10320,7 @@ let private ilExtensionMethodRows (md: System.Reflection.Metadata.MetadataReader
 /// Every `TypeDefinition` row of the assembly at `path`, `<Module>` and nested
 /// types included, and its extension universe ([`ilExtensionMethodRows`]),
 /// read with `System.Reflection.Metadata`: a reader independent of FCS's.
-let private ilTypeDefRows (path: string) : IlTypeDefRow[] * IlExtensionMethodRow[] =
+let private ilTypeDefRows (path: string) : IlTypeDefRow[] * IlExtensionMethodRow[] * bool =
     use stream = File.OpenRead path
     use pe = new System.Reflection.PortableExecutable.PEReader(stream)
     let md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader pe
@@ -10337,7 +10337,11 @@ let private ilTypeDefRows (path: string) : IlTypeDefRow[] * IlExtensionMethodRow
                AutoOpen = has "Microsoft.FSharp.Core" "AutoOpenAttribute"
                Extension = has "System.Runtime.CompilerServices" "ExtensionAttribute"
                UnreadableAttribute = names |> List.exists Option.isNone } |]
-    rows, ilExtensionMethodRows md
+    let hasFSharpMarker =
+        md.GetAssemblyDefinition().GetCustomAttributes()
+        |> Seq.exists (fun ca ->
+            ilAttributeTypeName md ca = Some("Microsoft.FSharp.Core", "FSharpInterfaceDataVersionAttribute"))
+    rows, ilExtensionMethodRows md, hasFSharpMarker
 
 /// FCS's view of `asm` for the `assembly-entities` kind: every entity at
 /// every accessibility and every member that might be an extension
@@ -10382,12 +10386,13 @@ let private assemblyEntitiesOf (checkResults: FSharpCheckFileResults) (file: str
                ReadErrors = [||] |}
     let il =
         try
-            let rows, extensionMethods = ilTypeDefRows absolute
+            let rows, extensionMethods, hasFSharpMarker = ilTypeDefRows absolute
             {| Error = (null: string | null)
                Rows = rows
+               HasFSharpMarker = hasFSharpMarker
                ExtensionMethods = extensionMethods |}
         with ex ->
-            {| Error = ex.Message; Rows = [||]; ExtensionMethods = [||] |}
+            {| Error = ex.Message; Rows = [||]; HasFSharpMarker = false; ExtensionMethods = [||] |}
     {| File = absolute; Fcs = fcs; Il = il |}
 
 /// A `referenced` request's answer: `{ op, projects, check, target }`, where

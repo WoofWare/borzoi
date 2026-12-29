@@ -76,10 +76,16 @@ fn il_theirs(entities: &AssemblyEntities) -> Vec<String> {
 }
 
 /// One comparable line per non-namespace pickled entity of `index`, or
-/// `None` when the index holds no pickle layer.
-fn pickle_ours(index: &ExistenceIndex) -> Result<Option<Vec<String>>, String> {
+/// `None` when both readers agree the assembly has no F# marker.
+fn pickle_ours(index: &ExistenceIndex, fsharp: bool) -> Result<Option<Vec<String>>, String> {
     match &index.pickle {
+        PickleLayer::NotFSharp if fsharp => {
+            Err("F# marker present but index reports NotFSharp".into())
+        }
         PickleLayer::NotFSharp => Ok(None),
+        PickleLayer::Read(_) if !fsharp => {
+            Err("index reports a pickle without an F# marker".into())
+        }
         PickleLayer::Unreadable(reason) => Err(reason.clone()),
         PickleLayer::Read(rows) => Ok(Some(
             rows.iter()
@@ -243,26 +249,33 @@ fn excess(ours: &[String], theirs: &[String], limit: usize) -> Vec<String> {
         .collect()
 }
 
-/// Every disagreement between the index of each of `graded` and the oracle,
-/// and how many rows of each layer were compared. `support` is referenced
+/// Compare `graded` and `fsharp_fixtures` with the oracle and count the rows
+/// of each layer. The latter must carry an F# marker. `support` is referenced
 /// too, ungraded: the assemblies whose types `graded` reads (an attribute's
 /// type from another package), without which FCS reads less of it.
-fn compare(graded: &[PathBuf], support: &[PathBuf]) -> (Vec<String>, usize, usize, usize) {
+fn compare(
+    graded: &[PathBuf],
+    fsharp_fixtures: &[PathBuf],
+    support: &[PathBuf],
+) -> (Vec<String>, usize, usize, usize) {
     let anchor = fixture_file(
         "assembly_entities_diff_anchor",
         "module Anchor\nlet x = 1\n",
     );
-    let refs: Vec<&Path> = graded.iter().chain(support).map(PathBuf::as_path).collect();
-    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let graded_files: Vec<PathBuf> = graded.iter().map(|p| canonical(p)).collect();
+    let refs: Vec<&Path> = graded
+        .iter()
+        .chain(fsharp_fixtures)
+        .chain(support)
+        .map(PathBuf::as_path)
+        .collect();
     let report = invoke_fcs_dump_assembly_entities(&anchor, &refs);
     let mut failures = Vec::new();
     let (mut il_rows, mut pickle_rows, mut extension_rows) = (0, 0, 0);
-    for entities in &report.assemblies {
+    for (i, entities) in report.assemblies[..graded.len() + fsharp_fixtures.len()]
+        .iter()
+        .enumerate()
+    {
         let file = &entities.file;
-        if !graded_files.contains(&canonical(Path::new(file))) {
-            continue;
-        }
         let bytes = std::fs::read(file).expect("read the assembly");
         let index = Ecma335Assembly::parse(&bytes)
             .and_then(|a| a.existence_index())
@@ -270,6 +283,12 @@ fn compare(graded: &[PathBuf], support: &[PathBuf]) -> (Vec<String>, usize, usiz
         if let Some(error) = &entities.il.error {
             failures.push(format!("{file}: the IL oracle failed: {error}"));
             continue;
+        }
+        if i >= graded.len() {
+            assert!(
+                entities.il.has_fsharp_marker,
+                "{file}: expected an F# fixture"
+            );
         }
         let (ours, theirs) = (il_ours(&index), il_theirs(entities));
         il_rows += theirs.len();
@@ -300,9 +319,9 @@ fn compare(graded: &[PathBuf], support: &[PathBuf]) -> (Vec<String>, usize, usiz
                 moved.join("\n")
             ));
         }
-        match pickle_ours(&index) {
+        match pickle_ours(&index, entities.il.has_fsharp_marker) {
             Ok(None) => {}
-            Err(reason) => failures.push(format!("{file}: the pickle is unreadable: {reason}")),
+            Err(reason) => failures.push(format!("{file}: {reason}")),
             Ok(Some(ours)) => {
                 if !entities.fcs.seen || entities.fcs.error.is_some() {
                     failures.push(format!(
@@ -358,7 +377,8 @@ fn the_existence_index_is_what_both_readers_report() {
         .filter(|p| p.extension().is_some_and(|x| x == "dll"))
         .collect();
     dlls.sort();
-    dlls.push(ensure_fsharp_core_dll());
+    dlls.push(ensure_memberref_attr_dll_built().to_path_buf());
+    let mut fsharp = vec![ensure_fsharp_core_dll()];
     for fixture in [
         ensure_existence_fixture_built(),
         ensure_abbrev_fixture_built(),
@@ -370,15 +390,14 @@ fn the_existence_index_is_what_both_readers_report() {
         ensure_ext_universe_fixture_built(),
         ensure_union_case_autoopen_fixture_built(),
         ensure_rqa_union_fixture_built(),
-        ensure_memberref_attr_dll_built(),
     ] {
-        dlls.push(fixture.to_path_buf());
+        fsharp.push(fixture.to_path_buf());
     }
-    let (failures, il_rows, pickle_rows, extension_rows) = compare(&dlls, &[]);
+    let (failures, il_rows, pickle_rows, extension_rows) = compare(&dlls, &fsharp, &[]);
     eprintln!(
         "{} assemblies: {il_rows} TypeDef rows, {pickle_rows} pickled entities and \
          {extension_rows} extension members compared",
-        dlls.len()
+        dlls.len() + fsharp.len()
     );
     assert!(
         extension_rows > 300,
@@ -398,7 +417,7 @@ fn the_existence_index_is_what_both_readers_report() {
 }
 
 /// Every `.dll` under `BORZOI_EXISTENCE_SWEEP_ROOT` (a NuGet cache, say),
-/// each graded on its own, an F# one with the cache's copy of each assembly
+/// each graded on its own, with the cache's copy of each assembly
 /// it references (outside the reference pack) beside it. A root that cannot
 /// be read, or fewer assemblies than `BORZOI_EXISTENCE_SWEEP_MIN` (default 1)
 /// compared, fails: a sweep that reads nothing must not pass.
@@ -408,7 +427,9 @@ fn the_existence_index_is_what_both_readers_report_over_a_package_cache() {
     let root = PathBuf::from(
         std::env::var_os("BORZOI_EXISTENCE_SWEEP_ROOT")
             .expect("BORZOI_EXISTENCE_SWEEP_ROOT names the directory to sweep"),
-    );
+    )
+    .canonicalize()
+    .expect("resolve BORZOI_EXISTENCE_SWEEP_ROOT");
     let min: usize = std::env::var("BORZOI_EXISTENCE_SWEEP_MIN")
         .map(|v| v.parse().expect("BORZOI_EXISTENCE_SWEEP_MIN is a count"))
         .unwrap_or(1);
@@ -459,23 +480,17 @@ fn the_existence_index_is_what_both_readers_report_over_a_package_cache() {
         let Ok(assembly) = Ecma335Assembly::parse(&bytes) else {
             continue;
         };
-        let fsharp = !matches!(
-            assembly.existence_index().map(|i| i.pickle),
-            Ok(PickleLayer::NotFSharp)
-        );
-        let support: Vec<PathBuf> = if fsharp {
-            assembly
-                .assembly_refs()
-                .iter()
-                .map(|r| r.name.to_ascii_lowercase())
-                .filter(|name| !framework.contains(name))
-                .filter_map(|name| by_name.get(&name).cloned())
-                .filter(|p| p != dll)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let (f, i, p, _) = compare(std::slice::from_ref(dll), &support);
+        // Give the oracle all available dependencies before asking it
+        // whether this assembly has an F# marker.
+        let support: Vec<PathBuf> = assembly
+            .assembly_refs()
+            .iter()
+            .map(|r| r.name.to_ascii_lowercase())
+            .filter(|name| !framework.contains(name))
+            .filter_map(|name| by_name.get(&name).cloned())
+            .filter(|p| p != dll)
+            .collect();
+        let (f, i, p, _) = compare(std::slice::from_ref(dll), &[], &support);
         failures.extend(f);
         compared += 1;
         il_rows += i;
@@ -531,4 +546,15 @@ fn an_extension_namespace_is_compared_segment_by_segment() {
         pickle_extension_failures(&index(&["N", "a.b"]), &fcs, true),
         Vec::<String>::new()
     );
+}
+
+#[test]
+fn a_marked_assembly_cannot_skip_its_pickle_comparison() {
+    let index = ExistenceIndex {
+        il: vec![],
+        pickle: PickleLayer::NotFSharp,
+        extensions: vec![],
+    };
+    assert_eq!(pickle_ours(&index, false), Ok(None));
+    assert!(pickle_ours(&index, true).is_err());
 }
