@@ -1,15 +1,54 @@
-//! What a source generator is written with, in Rust (WoofWare/borzoi#1744).
+//! Write an F# source generator in Rust (WoofWare/borzoi#1744).
 //!
-//! A generator is a function from what it is [`Given`] to the file it generates, an
-//! [`ImplFile`]. It reads straight down: asking for an input that the host has given
-//! returns it, and asking for one that it has not is an error, [`Stop::Ask`], that `?`
-//! passes on. [`step`] makes that the host's next request, and the host calls again from
-//! the top with the answer.
+//! Your generator takes the parameters and input trees in [`Given`] and
+//! builds an [`ImplFile`]. Use [`step`] to handle requests for input files
+//! and [`export!`] to make your generator available to a WebAssembly host.
 //!
-//! ```ignore
+//! Suppose a project declares `Types.fs` as an input named `source`. To
+//! inspect that file, write `let tree = given.syntax_tree("source")?;`.
+//! The host may call your generator several times during a single run.
+//!
+//! 1. On the first call, the host hasn't supplied the tree yet. The `?`
+//!    passes [`Stop::Ask`] back to [`step`], which asks the host for the tree.
+//! 2. If the host can parse `Types.fs`, it calls your function again from
+//!    the beginning. This time [`Given::syntax_tree`] returns the tree and
+//!    your function continues past the `?`.
+//!
+//! Each call includes all the answers so far. Your generator must give the
+//! same result for the same input, so keep no state between calls.
+//!
+//! # Example
+//!
+//! This generator counts the top-level modules and namespace sections in
+//! an implementation file. For a file with two namespaces it generates
+//! an F# binding for `sectionCount` with the value `2UL`.
+//!
+//! ```
+//! use borzoi_generator_author::{Given, Stop};
+//! use borzoi_print::names::{Ident, ValueName};
+//! use borzoi_print::tree::{
+//!     Binding, BindingHead, Const, Expr, ImplFile, LetBindings, ModuleBindings,
+//!     ModuleDecl, ModuleDecls,
+//! };
+//! use borzoi_print::version::V11_0;
+//! use borzoi_syntax_wire::v11::ParsedInput;
+//!
 //! fn generate(given: &Given) -> Result<ImplFile<V11_0>, Stop> {
-//!     let file = given.syntax_tree("Types.fs")?;
-//!     /* ... */
+//!     let tree = given.syntax_tree("source")?;
+//!     let ParsedInput::ImplFile(file) = tree.root() else {
+//!         return Err(Stop::Refuse("expected an implementation file".into()));
+//!     };
+//!     let count = file.modules().count() as u64;
+//!     let head = BindingHead::Name {
+//!         name: ValueName::Ident(Ident::new("sectionCount").unwrap()),
+//!         access: None,
+//!         is_mutable: false,
+//!     };
+//!     let value = Expr::Const(Const::UInt64(count));
+//!     let binding = Binding::new(vec![], false, head, value).unwrap();
+//!     let group = ModuleBindings::new(LetBindings::NonRec(Box::new(binding))).unwrap();
+//!     let declarations = ModuleDecls::new(vec![ModuleDecl::Let(group)]).unwrap();
+//!     Ok(ImplFile::AnonModule(declarations))
 //! }
 //!
 //! pub fn step(input: &[u8]) -> Vec<u8> {
@@ -24,40 +63,43 @@ use borzoi_print::tree::ImplFile;
 use borzoi_print::version::Version;
 use borzoi_syntax_wire::v11;
 
-/// Why a generator gives no file yet, or none at all.
+/// Why the generator returned without producing a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stop {
-    /// It asked for this, which the host has not given.
+    /// Ask the host for the missing input and try again once it arrives.
     Ask(Request),
-    /// It will not generate a file, for this reason.
+    /// End the run and show this message to the user.
     Refuse(String),
 }
 
-/// A reason is a refusal, so `?` on a reason refuses.
+/// Use `?` on a `Result<T, String>` to turn its error into [`Stop::Refuse`].
 impl From<String> for Stop {
     fn from(why: String) -> Stop {
         Stop::Refuse(why)
     }
 }
 
-/// What the host has given a generator.
+/// The project's parameters and the host's answers to all requests so far.
 #[derive(Debug)]
 pub struct Given {
     input: Input,
 }
 
 impl Given {
-    /// The generator's parameters, as the project gives them.
+    /// Returns the generator parameters exactly as the project supplied them.
     pub fn parameters(&self) -> &[u8] {
         &self.input.parameters
     }
 
-    /// The syntax tree of the F# file that the project declares as `input`, read as F#
-    /// 11.0, the latest version.
+    /// Returns the syntax tree of an input file parsed as F# 11.0.
+    /// Pass the exact input name declared by the project. For example, if
+    /// the manifest maps `source` to `Types.fs`, pass `"source"`.
     ///
     /// # Errors
     ///
-    /// [`Stop::Ask`], if the host has not given it.
+    /// Returns [`Stop::Ask`] if the host hasn't supplied the tree yet, or
+    /// [`Stop::Refuse`] if the generator can't decode the tree. Propagate
+    /// either error with `?` so [`step`] can respond to the host.
     pub fn syntax_tree(&self, input: &str) -> Result<v11::File, Stop> {
         let request = Request::SyntaxTree {
             input: input.to_owned(),
@@ -71,15 +113,23 @@ impl Given {
     }
 }
 
-/// `generate` as the function that a host calls, from the bytes of an [`Input`] to those
-/// of an [`Output`].
+/// Handles one call from the host and returns an encoded [`Output`].
+/// If the bytes decode to an [`Input`], this calls `generate` once.
 ///
-/// Bytes that are no input are refused, as is a file nested deeper than
+/// A generated file becomes [`Output::Done`]. If `generate` needs another
+/// input, [`Stop::Ask`] becomes [`Output::Need`]. The host can then call
+/// `step` again with the answer.
+///
+/// Returns [`Output::Refuse`] if the input can't be decoded, if `generate`
+/// returns [`Stop::Refuse`] or if the generated tree exceeds
 /// [`MAX_DEPTH`](borzoi_print_wire::MAX_DEPTH).
 ///
-/// This needs a stack of [`STACK_BYTES`](borzoi_print_wire::STACK_BYTES) from its caller, as
-/// the host's loop does. A file too deep to be dropped on that is not refused: a module
-/// traps, which its host reports, and a native program ends.
+/// # Stack requirements
+///
+/// Provide at least [`STACK_BYTES`](borzoi_print_wire::STACK_BYTES) of stack.
+/// Even when a tree exceeds the depth limit, Rust still has to drop it.
+/// If that overflows the stack, a WebAssembly module traps and the host
+/// reports the trap. A native process aborts.
 pub fn step<V: Version>(
     input: &[u8],
     generate: impl FnOnce(&Given) -> Result<ImplFile<V>, Stop>,
@@ -100,32 +150,42 @@ pub fn step<V: Version>(
     output.write()
 }
 
-/// Exports the `fn step(&[u8]) -> Vec<u8>` of the module this is written in as the generator
-/// that the crate is, when it is built as a WebAssembly module: the two functions that
-/// `docs/generator-protocol.md` has a host call. In any other build this is nothing.
+/// Exports a generator for a WebAssembly host.
+///
+/// Invoke `borzoi_generator_author::export!()` in the module that defines
+/// your `fn step(&[u8]) -> Vec<u8>`. On `wasm32`, this exports the `allocate`
+/// and `step` functions described in `docs/generator-protocol.md`. On other
+/// targets the macro expands to nothing.
 #[macro_export]
 macro_rules! export {
     () => {
         #[cfg(target_arch = "wasm32")]
         mod exports {
-            /// Somewhere to put `len` bytes, which [`step`] takes back.
+            /// Allocates `len` bytes for the host to write the input into.
+            /// Pass the returned pointer and the same length to [`step`].
             #[unsafe(no_mangle)]
             extern "C" fn allocate(len: usize) -> *mut u8 {
-                let place: Box<[u8]> = vec![0; len].into_boxed_slice();
-                Box::into_raw(place).cast()
+                let buffer: Box<[u8]> = vec![0; len].into_boxed_slice();
+                Box::into_raw(buffer).cast()
             }
 
-            /// The output for the input of `len` bytes at `at`: where it is, in the high
-            /// half, and how long, in the low.
+            /// Consumes the input buffer and runs one generator step. The
+            /// high 32 bits of the result hold the output pointer and the
+            /// low 32 bits hold the output length in bytes.
             ///
             /// # Safety
             ///
-            /// `at` is what [`allocate`] gave for `len`, once.
+            /// Pass the pointer returned by [`allocate`] with the original
+            /// length. The buffer must still be live and exclusively owned
+            /// by the caller. This call takes ownership of it.
             #[unsafe(no_mangle)]
-            unsafe extern "C" fn step(at: *mut u8, len: usize) -> u64 {
-                let input = std::ptr::slice_from_raw_parts_mut(at, len);
-                // SAFETY: the box that `allocate` made, by this function's contract.
+            unsafe extern "C" fn step(buffer: *mut u8, len: usize) -> u64 {
+                let input = std::ptr::slice_from_raw_parts_mut(buffer, len);
+                // SAFETY: The caller hands back the pointer and length
+                // of the original box from `allocate`.
                 let input = unsafe { Box::from_raw(input) };
+                // The host copies the output before dropping this instance
+                // of the module, so the bytes must outlive this call.
                 let output = Box::leak(super::step(&input).into_boxed_slice());
                 ((output.as_ptr() as u64) << 32) | output.len() as u64
             }
