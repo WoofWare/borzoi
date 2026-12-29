@@ -52,7 +52,7 @@ use borzoi_oracle_harness::panic_silence::take_silenced_panic;
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 
 use crate::common::{
-    catch_unwind_silent, collect_fsharp_corpus_files, corpus_root, par_map, read_corpus_source,
+    catch_unwind_silent, collect_fsharp_corpus_files, corpus_root, par_map, read_utf8_corpus_source,
 };
 use crate::parser_panic_sweep::{Census, assert_no_failures, probe_at};
 
@@ -89,7 +89,8 @@ struct Witness {
 
 /// Parse `src` with each line break at each insertion point, recording each
 /// failure under its cause.
-fn sweep_file(file: &Path, src: &str, failures: &Mutex<BTreeMap<String, Witness>>) {
+fn sweep_file(file: &Path, src: &str, failures: &Mutex<BTreeMap<String, Witness>>) -> usize {
+    let mut probes = 0;
     let kind = if file.extension().is_some_and(|e| e == "fsi") {
         FileKind::Sig
     } else {
@@ -98,9 +99,10 @@ fn sweep_file(file: &Path, src: &str, failures: &Mutex<BTreeMap<String, Witness>
     for offset in insertion_points(src) {
         for line_break in line_breaks(src, offset) {
             let damaged = format!("{}{line_break}{}", &src[..offset], &src[offset..]);
-            sweep_damaged(file, kind, &damaged, offset, &line_break, failures);
+            probes += sweep_damaged(file, kind, &damaged, offset, &line_break, failures);
         }
     }
+    probes
 }
 
 /// The line breaks inserted before the token at `offset`: a newline then the
@@ -125,9 +127,11 @@ fn sweep_damaged(
     offset: usize,
     line_break: &str,
     failures: &Mutex<BTreeMap<String, Witness>>,
-) {
+) -> usize {
     let symbols = std::collections::HashSet::new();
+    let mut probes = 0;
     for lang in VERSIONS {
+        probes += 1;
         let parsed = catch_unwind_silent(|| {
             parse_with_options(
                 damaged,
@@ -160,6 +164,7 @@ fn sweep_damaged(
             })
             .count += 1;
     }
+    probes
 }
 
 #[test]
@@ -168,22 +173,21 @@ fn a_line_break_before_any_token_parses_without_panicking() {
     let root = corpus_root();
     let files = collect_fsharp_corpus_files(&root).expect("walk the corpus");
     let failures = Mutex::new(BTreeMap::new());
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
-    std::thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(file) = files.get(i) else { break };
-                    let Ok(src) = read_corpus_source(file) else {
-                        continue;
-                    };
-                    sweep_file(file, &src, &failures);
-                }
-            });
-        }
+    let counts = par_map(files.len(), |i| {
+        let path = &files[i];
+        let src = read_utf8_corpus_source(path)?;
+        Some(sweep_file(path, &src, &failures))
     });
+    let read = counts.iter().flatten().count();
+    let probes: usize = counts.iter().flatten().sum();
+    eprintln!(
+        "{probes} parses of perturbed sources from {read} UTF-8 files among {} files",
+        files.len()
+    );
+    assert!(
+        probes > 0,
+        "no layout perturbations in {read} readable files"
+    );
     let failures = failures.into_inner().expect("no poisoning");
     let report: Vec<String> = failures
         .iter()
@@ -200,9 +204,8 @@ fn a_line_break_before_any_token_parses_without_panicking() {
         .collect();
     assert!(
         failures.is_empty(),
-        "{} distinct failure cause(s) over {} files:\n{}",
+        "{} distinct failure cause(s) over {probes} probes of {read} files:\n{}",
         failures.len(),
-        files.len(),
         report.join("\n")
     );
 }

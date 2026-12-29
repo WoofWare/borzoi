@@ -25,7 +25,7 @@ use borzoi_cst::lexer::TokenKind;
 use borzoi_cst::lexfilter::filter_collect;
 use borzoi_cst::tokens::{RawKind, lex_full_trivia_at};
 
-use crate::common::{collect_fsharp_corpus_files, corpus_root, par_map, read_corpus_source};
+use crate::common::{collect_fsharp_corpus_files, corpus_root, par_map, read_utf8_corpus_source};
 
 const VERSIONS: [LanguageVersion; 2] = [LanguageVersion::MIN, LanguageVersion::MAX];
 
@@ -124,7 +124,7 @@ fn corpus_holds(step: usize) {
     let picked: Vec<&Path> = files.iter().step_by(step).map(|p| p.as_path()).collect();
     let results: Vec<(usize, Vec<String>)> = par_map(picked.len(), |i| {
         let path = picked[i];
-        let Ok(source) = read_corpus_source(path) else {
+        let Some(source) = read_utf8_corpus_source(path) else {
             return (0, Vec::new());
         };
         let mut respelled = 0;

@@ -81,7 +81,7 @@ use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
 use crate::common::recovery::{Damage, grade};
 use crate::common::{
     catch_unwind_silent, collect_fsharp_corpus_files, corpus_root, fcs_ast_batch,
-    fcs_parse_had_errors, par_map, read_corpus_source,
+    fcs_parse_had_errors, par_map, read_utf8_corpus_source,
 };
 
 /// Regenerates the manifests of [`random_edits`] and [`composed`], for a failure
@@ -191,7 +191,7 @@ fn corpus_paths(root: &Path) -> Vec<PathBuf> {
 
 /// `path`, read and parsed, when it is UTF-8 and parses without error.
 fn clean_file(root: &Path, path: &Path) -> Option<CleanFile> {
-    let src = read_corpus_source(path).ok()?;
+    let src = read_utf8_corpus_source(path)?;
     let parse = parse_as(path, &src)?;
     parse.errors.is_empty().then(|| CleanFile {
         path: path.to_path_buf(),

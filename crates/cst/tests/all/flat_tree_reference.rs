@@ -475,7 +475,7 @@ fn corpus_agrees_with_rowan() {
         crate::common::collect_fsharp_corpus_files(std::path::Path::new(&root)).expect("walk");
     let outcomes = borzoi_oracle_harness::par_map::par_map(files.len(), |i| {
         let path = &files[i];
-        let src = std::fs::read_to_string(path).ok()?;
+        let src = crate::common::read_utf8_corpus_source(path)?;
         let kind = if path.extension().is_some_and(|e| e == "fsi") {
             FileKind::Sig
         } else {
