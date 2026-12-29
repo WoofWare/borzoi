@@ -20,13 +20,13 @@
 //!   coalescing session opens one `lsp.request` span per request it answers
 //!   with a result, except that requests of a shareable method with equal
 //!   parameters open one between them, and none for a refusal.
-//! - **A superseded sync publishes nothing.** The coalescing session computes
-//!   a document's push diagnostics (`publish_diagnostics`) exactly as often as
-//!   the sequential one less once per `didOpen` or `didChange` that a later
-//!   sync of the same URI in the batch supersedes. Only spans inside those
-//!   notifications count as sync work. Other republishes must agree separately.
-//!   A push client must show the diagnostics of the final text, independently
-//!   computed by the reference parser, or an empty report after a close.
+//! - **A superseded sync publishes nothing.** Each open or change computes
+//!   push diagnostics once for its own URI, except when a later sync of that
+//!   URI in the batch supersedes it in the coalescing session. A close never
+//!   computes them. The trace records each sync's work in notification order.
+//!   Other republishes must agree separately. After every batch, including
+//!   one with only watches, a push client must show the reference diagnostics
+//!   of every open buffer and an empty report for each closed one.
 //! - **No answer is computed against a superseded text.** Every answer with a
 //!   result, and every refusal of find-references, equals the sequential session's answer to the same request asked
 //!   after the whole batch: the texts it read are the newest the client sent.
@@ -734,24 +734,45 @@ fn fates(batch: &[Played], shut_down: bool) -> BTreeMap<RequestId, Fate> {
     out
 }
 
-/// A sequential session diagnoses every open and change. The coalescing
-/// session diagnoses the last sync alone, and only if it leaves a buffer open.
+/// One list of diagnostic computations per live sync, including a vacant
+/// slot for a close or a superseded sync. A watch can diagnose the same URI
+/// but never fills a sync's slot.
 #[derive(Default)]
 struct PublishWork {
-    sequential: usize,
-    final_text: Option<&'static str>,
+    sequential: Vec<Vec<String>>,
+    coalescing: Vec<Vec<String>>,
+    final_texts: BTreeMap<String, Option<&'static str>>,
+    /// Superseded computations for which a later sync really did compute.
+    spared: usize,
 }
 
-fn publish_work(batch: &[Played], shut_down: bool) -> BTreeMap<String, PublishWork> {
-    let mut out = BTreeMap::<String, PublishWork>::new();
-    for played in &batch[..barrier(batch, shut_down)] {
-        if let Some((uri, _, text)) = &played.sync {
-            let work = out.entry(uri.clone()).or_default();
-            work.sequential += usize::from(text.is_some());
-            work.final_text = *text;
+fn publish_work(batch: &[Played], shut_down: bool) -> PublishWork {
+    let live = &batch[..barrier(batch, shut_down)];
+    let mut work = PublishWork::default();
+    for (i, played) in live.iter().enumerate() {
+        let Some((uri, _, text)) = &played.sync else {
+            continue;
+        };
+        let reports = if text.is_some() {
+            vec![uri.clone()]
+        } else {
+            vec![]
+        };
+        let later = live[i + 1..]
+            .iter()
+            .rev()
+            .filter_map(|p| p.sync.as_ref())
+            .find(|(other, _, _)| other == uri);
+        if let Some((_, _, last_text)) = later {
+            work.spared += usize::from(text.is_some() && last_text.is_some());
+            work.coalescing.push(vec![]);
+        } else {
+            work.final_texts.insert(uri.clone(), *text);
+            work.coalescing.push(reports.clone());
         }
+        work.sequential.push(reports);
     }
-    out
+    work
 }
 
 /// The generated documents are implementation files with no conditional
@@ -782,10 +803,9 @@ fn expected_publish(uri: &str, text: Option<&str>) -> Value {
 #[derive(Default, Debug)]
 struct Seen {
     requests_run: usize,
-    /// Only `didOpen` and `didChange` owe sync computations. A structural
-    /// watch can republish the very same URI between two changes.
     in_sync: bool,
-    sync_publishes: BTreeMap<String, usize>,
+    /// Each sync opens its own slot, even when it computes nothing.
+    sync_publishes: Vec<Vec<String>>,
     other_publishes: BTreeMap<String, usize>,
     /// Checkpoints passed.
     checkpoints: usize,
@@ -840,7 +860,10 @@ impl tracing::field::Visit for SpanFields {
         match field.name() {
             "uri" => self.uri = Some(value.to_string()),
             "method" => {
-                self.sync = matches!(value, "textDocument/didOpen" | "textDocument/didChange")
+                self.sync = matches!(
+                    value,
+                    "textDocument/didOpen" | "textDocument/didChange" | "textDocument/didClose"
+                )
             }
             _ => {}
         }
@@ -862,7 +885,7 @@ impl tracing::field::Visit for SharedField {
 }
 
 // Notifications are handled one at a time and never nest. The subscriber
-// needs to distinguish only the scope of an open or change.
+// needs to distinguish only the scope of a text sync.
 const SYNC_SPAN: u64 = 2;
 
 impl tracing::Subscriber for Counter {
@@ -892,6 +915,7 @@ impl tracing::Subscriber for Counter {
                 let mut fields = SpanFields::default();
                 span.record(&mut fields);
                 if fields.sync {
+                    seen.sync_publishes.push(vec![]);
                     return tracing::span::Id::from_u64(SYNC_SPAN);
                 }
             }
@@ -899,12 +923,14 @@ impl tracing::Subscriber for Counter {
                 let mut fields = SpanFields::default();
                 span.record(&mut fields);
                 let uri = fields.uri.expect("publish_diagnostics names its uri");
-                let counts = if seen.in_sync {
-                    &mut seen.sync_publishes
+                if seen.in_sync {
+                    seen.sync_publishes
+                        .last_mut()
+                        .expect("inside a sync")
+                        .push(uri);
                 } else {
-                    &mut seen.other_publishes
-                };
-                *counts.entry(uri).or_default() += 1;
+                    *seen.other_publishes.entry(uri).or_default() += 1;
+                }
             }
             name => panic!("unexpected span {name}"),
         }
@@ -1286,6 +1312,7 @@ fn run_case(case: &Case, coverage: &RefCell<Coverage>) -> Result<(), TestCaseErr
     let mut coalescing = Session::start(&world.root, case.push);
     let mut sequential = Session::start(&world.root, case.push);
     let mut client = ClientModel::default();
+    let mut expected_reports = BTreeMap::new();
     let mut next_id = 0;
     let mut sent = Vec::new();
     let mut shut_down = false;
@@ -1388,20 +1415,20 @@ fn run_case(case: &Case, coverage: &RefCell<Coverage>) -> Result<(), TestCaseErr
             }
         }
 
-        // A matching report from a previous batch could be stale in both
-        // sessions. Check the client's final view even for partial deliveries.
+        // A watch can republish any open buffer, even in a batch with no
+        // syncs. Keep the entire expected view, including clears on close.
         let work = publish_work(&played, shut_down);
         if case.push {
-            for (uri, syncs) in &work {
-                let want = expected_publish(uri, syncs.final_text);
-                for (name, session) in [("sequential", &sequential), ("coalescing", &coalescing)] {
-                    let actual = session.published.get(uri);
-                    if actual != Some(&want) {
-                        return Err(fail(format!(
-                            "batch {b}: {name} diagnostics for {uri} are {actual:?}, expected {want}"
-                        )));
-                    }
-                }
+            for (uri, text) in &work.final_texts {
+                expected_reports.insert(uri.clone(), expected_publish(uri, *text));
+            }
+        }
+        for (name, session) in [("sequential", &sequential), ("coalescing", &coalescing)] {
+            if session.published != expected_reports {
+                return Err(fail(format!(
+                    "batch {b}: {name} diagnostics are {:#?}, expected {expected_reports:#?}",
+                    session.published
+                )));
             }
         }
 
@@ -1473,38 +1500,26 @@ fn run_case(case: &Case, coverage: &RefCell<Coverage>) -> Result<(), TestCaseErr
                     seen_sequential.other_publishes, seen_coalescing.other_publishes
                 )));
             }
-            let uris: BTreeSet<&String> = seen_sequential
-                .sync_publishes
-                .keys()
-                .chain(seen_coalescing.sync_publishes.keys())
-                .chain(work.keys())
-                .collect();
-            for uri in uris {
-                let got = seen_coalescing
-                    .sync_publishes
-                    .get(uri)
-                    .copied()
-                    .unwrap_or(0);
-                let ran = seen_sequential
-                    .sync_publishes
-                    .get(uri)
-                    .copied()
-                    .unwrap_or(0);
-                let Some(expected) = work.get(uri) else {
+            for (name, observed, expected) in [
+                (
+                    "sequential",
+                    &seen_sequential.sync_publishes,
+                    &work.sequential,
+                ),
+                (
+                    "coalescing",
+                    &seen_coalescing.sync_publishes,
+                    &work.coalescing,
+                ),
+            ] {
+                if observed != expected {
                     return Err(fail(format!(
-                        "batch {b}: unexpected sync diagnostics for {uri}"
-                    )));
-                };
-                let required = expected.sequential;
-                let kept = usize::from(expected.final_text.is_some());
-                if ran != required || got != kept {
-                    return Err(fail(format!(
-                        "batch {b}: {uri} sync diagnostics, saw {ran} sequential and {got} coalesced, expected {required} and {kept}"
+                        "batch {b}: {name} computations by sync were {observed:?}, expected {expected:?}"
                     )));
                 }
-                if case.push && expected.final_text.is_some() {
-                    coverage.borrow_mut().spared_publishes += required - kept;
-                }
+            }
+            if case.push {
+                coverage.borrow_mut().spared_publishes += work.spared;
             }
         }
         shut_down |= expected.values().any(|f| *f == Fate::Shutdown);
@@ -1706,6 +1721,30 @@ fn on_server_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) ->
 /// ones.
 fn pinned_cases() -> Vec<Case> {
     vec![
+        // A structural watch after the last change can mask a computation
+        // on the wrong sync. The next batch has no sync of its own, but B
+        // must still show its open buffer's error, not its clean disk text.
+        Case {
+            push: true,
+            batches: vec![
+                Batch {
+                    writes: vec![],
+                    ops: vec![
+                        Op::Sync(Doc::Src(Src::B), 0),
+                        Op::Sync(Doc::Src(Src::B), 3),
+                        Op::Watched(None),
+                    ],
+                    chunks: vec![],
+                    mid_run: None,
+                },
+                Batch {
+                    writes: vec![],
+                    ops: vec![Op::Watched(None)],
+                    chunks: vec![],
+                    mid_run: None,
+                },
+            ],
+        },
         // Both URIs must publish even if one is absent from both sessions'
         // observations. Only the first B text is superseded.
         Case {
