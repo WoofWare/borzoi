@@ -715,28 +715,42 @@ fn check_link_perturbations(specs: &[LinkSpec]) -> Result<(), String> {
     let links = lay_link_tree(&root, specs);
     let before = link_tree_snapshot(&root);
     let planned = crate::observed::soundness::perturbations(&root, &ReadSet::default());
+    check_planned_links(&root, &links, &before, &planned)
+}
+
+#[cfg(unix)]
+fn check_planned_links(
+    root: &Path,
+    links: &[PathBuf],
+    before: &[(PathBuf, String)],
+    planned: &[Perturbation],
+) -> Result<(), String> {
     let edits: Vec<&Edit> = planned
         .iter()
         .filter(|p| p.why == Why::Relink)
         .flat_map(|p| &p.edits)
         .collect();
-    for link in &links {
+    for link in links {
         let original = host_fs::read_link(link).unwrap();
         let mut deleted = false;
         let mut dangled = false;
         let mut retargets = Vec::new();
         let mut created = None;
-        for &edit in edits.iter().filter(|edit| edit.path() == link) {
+        for &edit in edits
+            .iter()
+            .filter(|edit| edit.path().as_os_str() == link.as_os_str())
+        {
             crate::observed::soundness::with_edits(std::slice::from_ref(edit), || match edit {
                 Edit::Delete(_) => {
                     deleted = host_fs::symlink_metadata(link)
                         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
                 }
                 Edit::Link(_, target) => {
-                    let actual = host_fs::read_link(link);
-                    if actual.as_ref().ok() == Some(target) {
+                    // Path equality discards trailing separators and interior dots.
+                    let target = target.as_os_str();
+                    if host_fs::read_link(link).is_ok_and(|actual| actual.as_os_str() == target) {
                         let resolved = host_fs::canonicalize(link);
-                        if *target != original
+                        if target != original.as_os_str()
                             && resolved
                                 .as_ref()
                                 .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
@@ -747,13 +761,15 @@ fn check_link_perturbations(specs: &[LinkSpec]) -> Result<(), String> {
                     }
                 }
                 Edit::CreateTarget { .. } => {
-                    if host_fs::read_link(link).ok().as_ref() == Some(&original) {
+                    if host_fs::read_link(link)
+                        .is_ok_and(|actual| actual.as_os_str() == original.as_os_str())
+                    {
                         created = host_fs::canonicalize(link).ok();
                     }
                 }
                 _ => panic!("unexpected relink edit {edit:?}"),
             });
-            assert_eq!(link_tree_snapshot(&root), before, "{edit:?} was not undone");
+            assert_eq!(link_tree_snapshot(root), before, "{edit:?} was not undone");
         }
         if !deleted {
             return Err(format!("{link:?} is never deleted"));
@@ -761,7 +777,10 @@ fn check_link_perturbations(specs: &[LinkSpec]) -> Result<(), String> {
         if !dangled {
             return Err(format!("{link:?} is never dangled"));
         }
-        for other in links.iter().filter(|other| *other != link) {
+        for other in links
+            .iter()
+            .filter(|other| other.as_os_str() != link.as_os_str())
+        {
             let Ok(names) = host_fs::canonicalize(other) else {
                 continue;
             };
@@ -769,9 +788,11 @@ fn check_link_perturbations(specs: &[LinkSpec]) -> Result<(), String> {
             // changes the link even when the two start as aliases.
             // Redirecting to `other` can close a cycle through this
             // link. The redirect to its resolved destination must work.
-            if !retargets.iter().any(|(target, _)| *target == other)
+            if !retargets
+                .iter()
+                .any(|(target, _)| *target == other.as_os_str())
                 || !retargets.iter().any(|(target, resolved)| {
-                    **target == names && resolved.as_ref() == Some(&names)
+                    *target == names.as_os_str() && resolved.as_ref() == Some(&names)
                 })
             {
                 return Err(format!(
@@ -787,8 +808,8 @@ fn check_link_perturbations(specs: &[LinkSpec]) -> Result<(), String> {
             if let Some(made) = &made {
                 std::fs::remove_file(made).unwrap();
             }
-            assert_eq!(link_tree_snapshot(&root), before);
-            if let Some(made) = made.filter(|made| made.starts_with(&root))
+            assert_eq!(link_tree_snapshot(root), before);
+            if let Some(made) = made.filter(|made| made.starts_with(root))
                 && created.as_ref() != Some(&made)
             {
                 return Err(format!(
@@ -798,6 +819,35 @@ fn check_link_perturbations(specs: &[LinkSpec]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A trailing separator on a regular file makes the alias unusable,
+/// even when the separate redirect to its resolved destination works.
+#[cfg(unix)]
+#[test]
+fn a_misspelt_alias_redirect_does_not_count() {
+    let tmp = TempDir::new().unwrap();
+    let root = canon(tmp.path());
+    let links = lay_link_tree(
+        &root,
+        &[LinkSpec {
+            dir: 0,
+            target: LinkTarget::File(0),
+            absolute: false,
+        }],
+    );
+    let before = link_tree_snapshot(&root);
+    let mut planned = crate::observed::soundness::perturbations(&root, &ReadSet::default());
+    check_planned_links(&root, &links, &before, &planned).unwrap();
+    for edit in planned.iter_mut().flat_map(|p| &mut p.edits) {
+        if let Edit::Link(link, target) = edit
+            && link.as_os_str() == links[0].as_os_str()
+            && target.as_os_str() == links[1].as_os_str()
+        {
+            target.push("");
+        }
+    }
+    assert!(check_planned_links(&root, &links, &before, &planned).is_err());
 }
 
 #[cfg(unix)]
