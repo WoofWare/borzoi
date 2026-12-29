@@ -1731,8 +1731,8 @@ mod spine_tests {
 
     #[derive(Default)]
     struct Visits {
-        compared: Vec<TextRange>,
-        labels: Vec<TextRange>,
+        compared: Vec<AppExpr>,
+        labels: Vec<AppExpr>,
     }
 
     thread_local! {
@@ -1742,7 +1742,7 @@ mod spine_tests {
     pub(super) fn record(app: &AppExpr) {
         VISITS.with_borrow_mut(|log| {
             if let Some(log) = log {
-                log.compared.push(app.syntax().text_range());
+                log.compared.push(app.clone());
             }
         });
     }
@@ -1758,14 +1758,14 @@ mod spine_tests {
                 let Some(Expr::App(inner)) = outer.func() else {
                     panic!("expected an infix application")
                 };
-                log.labels.push(outer.syntax().text_range());
-                log.labels.push(inner.syntax().text_range());
+                log.labels.push(outer.clone());
+                log.labels.push(inner);
             }
         });
     }
 
     /// Account for every application in the parsed tree exactly once.
-    fn resolve(src: &str) -> Vec<TextRange> {
+    fn resolve(src: &str) -> Vec<AppExpr> {
         let p = parse(src);
         let recovery = SyntaxRecovery::of(&p);
         let file = ImplFile::cast(p.root).expect("impl file");
@@ -1776,29 +1776,33 @@ mod spine_tests {
             &AssemblyEnv::default(),
             &recovery,
         );
-        let Visits {
-            compared,
-            labels: mut visited,
-        } = VISITS.take().unwrap();
-        visited.extend_from_slice(&compared);
-        let mut expected: Vec<_> = file
+        let Visits { compared, labels } = VISITS.take().unwrap();
+        // Recovery can give several applications the same range. Each
+        // AppExpr identifies one node in this parse, even at those sites.
+        let mut pending: HashSet<_> = file
             .syntax()
             .descendants()
             .filter_map(AppExpr::cast)
-            .map(|app| app.syntax().text_range())
             .collect();
-        let key = |range: &TextRange| (range.start(), range.end());
-        expected.sort_unstable_by_key(key);
-        visited.sort_unstable_by_key(key);
-        assert_eq!(visited, expected, "{src}\n{:?}", p.errors);
+        for app in compared.iter().chain(&labels) {
+            assert!(
+                pending.remove(app),
+                "unexpected or repeated {app:?} in {src}"
+            );
+        }
+        assert!(
+            pending.is_empty(),
+            "unvisited {pending:?} in {src}\n{:?}",
+            p.errors
+        );
         compared
     }
 
     fn compared_texts(src: &str) -> Vec<&str> {
-        let mut spans = resolve(src);
-        spans.sort_by_key(|r| r.end());
-        spans
-            .iter()
+        let mut apps = resolve(src);
+        apps.sort_by_key(|app| app.syntax().text_range().end());
+        apps.iter()
+            .map(|app| app.syntax().text_range())
             .map(|r| &src[usize::from(r.start())..usize::from(r.end())])
             .collect()
     }
@@ -1806,6 +1810,14 @@ mod spine_tests {
     #[test]
     fn a_curried_call_compares_each_application_once() {
         assert_eq!(compared_texts("let x = f a b"), ["f a", "f a b"]);
+    }
+
+    #[test]
+    fn missing_rhs_has_two_distinct_applications_at_the_same_range() {
+        let apps = resolve("let it = v +");
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0].syntax().text_range(), apps[1].syntax().text_range());
+        assert_ne!(apps[0], apps[1]);
     }
 
     #[test]
