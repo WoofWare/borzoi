@@ -23,7 +23,10 @@
 //! - **A superseded sync publishes nothing.** The coalescing session computes
 //!   a document's push diagnostics (`publish_diagnostics`) exactly as often as
 //!   the sequential one less once per `didOpen` or `didChange` that a later
-//!   sync of the same URI in the batch supersedes.
+//!   sync of the same URI in the batch supersedes. Only spans inside those
+//!   notifications count as sync work. Other republishes must agree separately.
+//!   A push client must show the diagnostics of the final text, independently
+//!   computed by the reference parser, or an empty report after a close.
 //! - **No answer is computed against a superseded text.** Every answer with a
 //!   result, and every refusal of find-references, equals the sequential session's answer to the same request asked
 //!   after the whole batch: the texts it read are the newest the client sent.
@@ -443,9 +446,8 @@ struct Played {
     /// For a request: its id, the document it names (by file), and whether
     /// it is a `shutdown` or a `workspace/diagnostic`.
     request: Option<Req>,
-    /// For a text sync: the URI and the file it changes, and whether it
-    /// publishes (an open or a change, not a close).
-    sync: Option<(String, Src, bool)>,
+    /// A sync names a URI and a file. A close leaves no text.
+    sync: Option<(String, Src, Option<&'static str>)>,
     /// For a cancellation: the id it names.
     cancels: Option<RequestId>,
     exit: bool,
@@ -528,7 +530,7 @@ impl Player<'_> {
                     )
                 };
                 self.client.open.insert(doc, version);
-                played.sync = Some((uri, doc.src(), true));
+                played.sync = Some((uri, doc.src(), Some(text)));
                 played
             }
             Op::Close(doc) if self.client.open.remove(&doc).is_some() => {
@@ -537,7 +539,7 @@ impl Player<'_> {
                     "textDocument/didClose",
                     json!({ "textDocument": { "uri": uri } }),
                 );
-                played.sync = Some((uri, doc.src(), false));
+                played.sync = Some((uri, doc.src(), None));
                 played
             }
             Op::Close(doc) | Op::Save(doc) => Player::notification(
@@ -732,30 +734,43 @@ fn fates(batch: &[Played], shut_down: bool) -> BTreeMap<RequestId, Fate> {
     out
 }
 
-/// A sequential session diagnoses every open or change. A coalescing
-/// session can skip precisely those superseded by a later live sync.
+/// A sequential session diagnoses every open and change. The coalescing
+/// session diagnoses the last sync alone, and only if it leaves a buffer open.
 #[derive(Default)]
 struct PublishWork {
     sequential: usize,
-    spared: usize,
+    final_text: Option<&'static str>,
 }
 
 fn publish_work(batch: &[Played], shut_down: bool) -> BTreeMap<String, PublishWork> {
-    let live = &batch[..barrier(batch, shut_down)];
     let mut out = BTreeMap::<String, PublishWork>::new();
-    for (i, played) in live.iter().enumerate() {
-        if let Some((uri, _, true)) = &played.sync {
+    for played in &batch[..barrier(batch, shut_down)] {
+        if let Some((uri, _, text)) = &played.sync {
             let work = out.entry(uri.clone()).or_default();
-            work.sequential += 1;
-            if live[i + 1..]
-                .iter()
-                .any(|p| p.sync.as_ref().is_some_and(|s| &s.0 == uri))
-            {
-                work.spared += 1;
-            }
+            work.sequential += usize::from(text.is_some());
+            work.final_text = *text;
         }
     }
     out
+}
+
+/// The generated documents are implementation files with no conditional
+/// compilation or line directives. Each contributes only to its own URI.
+fn expected_publish(uri: &str, text: Option<&str>) -> Value {
+    let diagnostics = match text {
+        Some(text) => {
+            let groups = crate::common::diagnostics_reference::grouped_diagnostics(
+                text,
+                &Default::default(),
+                borzoi::diagnostics::SourceKind::Implementation,
+                borzoi_cst::language_version::LanguageVersion::DEFAULT,
+            );
+            assert_eq!(groups.len(), 1);
+            json!(groups[0].diagnostics)
+        }
+        None => json!([]),
+    };
+    json!({ "uri": uri, "diagnostics": diagnostics })
 }
 
 // ---------------------------------------------------------------------------
@@ -767,7 +782,11 @@ fn publish_work(batch: &[Played], shut_down: bool) -> BTreeMap<String, PublishWo
 #[derive(Default, Debug)]
 struct Seen {
     requests_run: usize,
-    publishes: BTreeMap<String, usize>,
+    /// Only `didOpen` and `didChange` owe sync computations. A structural
+    /// watch can republish the very same URI between two changes.
+    in_sync: bool,
+    sync_publishes: BTreeMap<String, usize>,
+    other_publishes: BTreeMap<String, usize>,
     /// Checkpoints passed.
     checkpoints: usize,
     /// Runs that stopped while they were to answer other requests too.
@@ -810,12 +829,20 @@ impl MidRun {
     }
 }
 
-struct UriField(Option<String>);
+#[derive(Default)]
+struct SpanFields {
+    uri: Option<String>,
+    sync: bool,
+}
 
-impl tracing::field::Visit for UriField {
+impl tracing::field::Visit for SpanFields {
     fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-        if field.name() == "uri" {
-            self.0 = Some(value.to_string());
+        match field.name() {
+            "uri" => self.uri = Some(value.to_string()),
+            "method" => {
+                self.sync = matches!(value, "textDocument/didOpen" | "textDocument/didChange")
+            }
+            _ => {}
         }
     }
     fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn fmt::Debug) {}
@@ -834,6 +861,10 @@ impl tracing::field::Visit for SharedField {
     fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn fmt::Debug) {}
 }
 
+// Notifications are handled one at a time and never nest. The subscriber
+// needs to distinguish only the scope of an open or change.
+const SYNC_SPAN: u64 = 2;
+
 impl tracing::Subscriber for Counter {
     fn register_callsite(
         &self,
@@ -846,20 +877,36 @@ impl tracing::Subscriber for Counter {
         }
     }
     fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
-        (metadata.is_span() && matches!(metadata.name(), "lsp.request" | "publish_diagnostics"))
+        (metadata.is_span()
+            && matches!(
+                metadata.name(),
+                "lsp.request" | "lsp.notification" | "publish_diagnostics"
+            ))
             || (metadata.is_event() && matches!(metadata.name(), CHECKPOINT_EVENT | STOPPED_EVENT))
     }
     fn new_span(&self, span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
         let mut seen = self.0.lock().unwrap();
-        if span.metadata().name() == "lsp.request" {
-            seen.requests_run += 1;
-        } else {
-            let mut uri = UriField(None);
-            span.record(&mut uri);
-            *seen
-                .publishes
-                .entry(uri.0.expect("publish_diagnostics names its uri"))
-                .or_default() += 1;
+        match span.metadata().name() {
+            "lsp.request" => seen.requests_run += 1,
+            "lsp.notification" => {
+                let mut fields = SpanFields::default();
+                span.record(&mut fields);
+                if fields.sync {
+                    return tracing::span::Id::from_u64(SYNC_SPAN);
+                }
+            }
+            "publish_diagnostics" => {
+                let mut fields = SpanFields::default();
+                span.record(&mut fields);
+                let uri = fields.uri.expect("publish_diagnostics names its uri");
+                let counts = if seen.in_sync {
+                    &mut seen.sync_publishes
+                } else {
+                    &mut seen.other_publishes
+                };
+                *counts.entry(uri).or_default() += 1;
+            }
+            name => panic!("unexpected span {name}"),
         }
         tracing::span::Id::from_u64(1)
     }
@@ -879,8 +926,16 @@ impl tracing::Subscriber for Counter {
             mid_run.lock().unwrap().checkpoint();
         }
     }
-    fn enter(&self, _: &tracing::span::Id) {}
-    fn exit(&self, _: &tracing::span::Id) {}
+    fn enter(&self, id: &tracing::span::Id) {
+        if id.into_u64() == SYNC_SPAN {
+            self.0.lock().unwrap().in_sync = true;
+        }
+    }
+    fn exit(&self, id: &tracing::span::Id) {
+        if id.into_u64() == SYNC_SPAN {
+            self.0.lock().unwrap().in_sync = false;
+        }
+    }
 }
 
 struct Session {
@@ -1333,6 +1388,23 @@ fn run_case(case: &Case, coverage: &RefCell<Coverage>) -> Result<(), TestCaseErr
             }
         }
 
+        // A matching report from a previous batch could be stale in both
+        // sessions. Check the client's final view even for partial deliveries.
+        let work = publish_work(&played, shut_down);
+        if case.push {
+            for (uri, syncs) in &work {
+                let want = expected_publish(uri, syncs.final_text);
+                for (name, session) in [("sequential", &sequential), ("coalescing", &coalescing)] {
+                    let actual = session.published.get(uri);
+                    if actual != Some(&want) {
+                        return Err(fail(format!(
+                            "batch {b}: {name} diagnostics for {uri} are {actual:?}, expected {want}"
+                        )));
+                    }
+                }
+            }
+        }
+
         if whole {
             // Each request's fate is the specification's.
             for (id, fate) in &expected {
@@ -1395,35 +1467,43 @@ fn run_case(case: &Case, coverage: &RefCell<Coverage>) -> Result<(), TestCaseErr
                     seen_coalescing.requests_run
                 )));
             }
-            // A superseded sync publishes nothing; every other one does.
-            let work = publish_work(&played, shut_down);
+            if seen_sequential.other_publishes != seen_coalescing.other_publishes {
+                return Err(fail(format!(
+                    "batch {b}: non-sync publishes differ, sequential {:?}, coalesced {:?}",
+                    seen_sequential.other_publishes, seen_coalescing.other_publishes
+                )));
+            }
             let uris: BTreeSet<&String> = seen_sequential
-                .publishes
+                .sync_publishes
                 .keys()
-                .chain(seen_coalescing.publishes.keys())
+                .chain(seen_coalescing.sync_publishes.keys())
                 .chain(work.keys())
                 .collect();
             for uri in uris {
-                let got = seen_coalescing.publishes.get(uri).copied().unwrap_or(0);
-                let ran = seen_sequential.publishes.get(uri).copied().unwrap_or(0);
-                let required = work.get(uri).map_or(0, |w| w.sequential);
-                let spared = work.get(uri).map_or(0, |w| w.spared);
-                // Watch events can require extra work in both sessions.
-                if ran < required || ran.checked_sub(spared) != Some(got) {
+                let got = seen_coalescing
+                    .sync_publishes
+                    .get(uri)
+                    .copied()
+                    .unwrap_or(0);
+                let ran = seen_sequential
+                    .sync_publishes
+                    .get(uri)
+                    .copied()
+                    .unwrap_or(0);
+                let Some(expected) = work.get(uri) else {
                     return Err(fail(format!(
-                        "batch {b}: {uri} requires {required} syncs, saw {ran} sequential and {got} coalesced, expected to spare {spared}"
+                        "batch {b}: unexpected sync diagnostics for {uri}"
+                    )));
+                };
+                let required = expected.sequential;
+                let kept = usize::from(expected.final_text.is_some());
+                if ran != required || got != kept {
+                    return Err(fail(format!(
+                        "batch {b}: {uri} sync diagnostics, saw {ran} sequential and {got} coalesced, expected {required} and {kept}"
                     )));
                 }
-                if case.push && required > spared {
-                    let Some(last) = sequential.published.get(uri) else {
-                        return Err(fail(format!("batch {b}: missing diagnostics for {uri}")));
-                    };
-                    if coalescing.published.get(uri) != Some(last) {
-                        return Err(fail(format!(
-                            "batch {b}: different final diagnostics for {uri}"
-                        )));
-                    }
-                    coverage.borrow_mut().spared_publishes += spared;
+                if case.push && expected.final_text.is_some() {
+                    coverage.borrow_mut().spared_publishes += required - kept;
                 }
             }
         }
@@ -1641,6 +1721,30 @@ fn pinned_cases() -> Vec<Case> {
                 mid_run: None,
             }],
         },
+        // A watch republishes the clean text of B before its last change
+        // introduces an error. Neither that work nor the previous clean
+        // report can stand in for the final sync.
+        Case {
+            push: true,
+            batches: vec![
+                Batch {
+                    writes: vec![],
+                    ops: vec![Op::Sync(Doc::Src(Src::B), 0)],
+                    chunks: vec![],
+                    mid_run: None,
+                },
+                Batch {
+                    writes: vec![],
+                    ops: vec![
+                        Op::Sync(Doc::Src(Src::B), 0),
+                        Op::Watched(None),
+                        Op::Sync(Doc::Src(Src::B), 3),
+                    ],
+                    chunks: vec![],
+                    mid_run: None,
+                },
+            ],
+        },
         // Chunked: both sweeps start before the cancellation arrives, so the
         // second answers the first `ServerCancelled`, and `exit` abandons the
         // second; handed over whole, the first would be abandoned instead
@@ -1671,12 +1775,12 @@ fn a_coalesced_batch_agrees_with_its_messages_one_at_a_time() {
     on_server_stack(|| {
         let cases = env_u64("BORZOI_COALESCING_CASES").map_or(DEFAULT_CASES, |n| n as u32);
         let seed = env_u64("BORZOI_COALESCING_SEED").unwrap_or(DEFAULT_SEED);
-        let coverage = RefCell::new(Coverage::default());
         for case in pinned_cases() {
-            if let Err(err) = run_case(&case, &coverage) {
+            if let Err(err) = run_case(&case, &RefCell::default()) {
                 panic!("pinned case failed: {err}\n\n{case:?}");
             }
         }
+        let coverage = RefCell::new(Coverage::default());
         let result = runner(cases, seed).run(&case_strategy(), |case| run_case(&case, &coverage));
         let coverage = coverage.into_inner();
         eprintln!("seed {seed}: {coverage:#?}");
