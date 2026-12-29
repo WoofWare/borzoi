@@ -1158,15 +1158,83 @@ fn assembly_head(head: &str) -> Option<(&'static [&'static str], &str)> {
     (!name.is_empty()).then_some((kinds, name))
 }
 
-/// A global entity can have just a kind or go straight to assembly provenance.
-/// A supplied parent must fill the entire code span and end the paragraph.
-fn assembly_parent(paragraph: Option<&str>) -> Result<Option<&str>, String> {
-    let Some(paragraph) = paragraph else {
+/// Assembly names and attribute messages escape each backslash and backtick.
+/// An unescaped code span cannot be part of either, even before a version.
+fn escaped_metadata(text: &str) -> bool {
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '`' => return false,
+            '\\' if !matches!(chars.next(), Some('\\' | '`')) => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Read the version from the right since the assembly name itself can
+/// contain " v". Its four components are decimal u16s, the optional
+/// public-key token eight bytes of lowercase hex.
+fn assembly_provenance(paragraph: &str) -> bool {
+    let Some((name, suffix)) = paragraph
+        .strip_prefix("from ")
+        .and_then(|p| p.rsplit_once(" v"))
+    else {
+        return false;
+    };
+    if name.is_empty() || !escaped_metadata(name) {
+        return false;
+    }
+    let version = if let Some((version, token)) = suffix.split_once(", PublicKeyToken=") {
+        if token.len() != 16
+            || !token
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return false;
+        }
+        version
+    } else {
+        suffix
+    };
+    let mut parts = version.split('.');
+    parts.clone().count() == 4 && parts.all(|p| p.parse::<u16>().is_ok_and(|n| n.to_string() == p))
+}
+
+/// The optional context and withheld-types explanation precede the
+/// mandatory provenance. After it only warnings and a PDB location can
+/// appear in the signature. Documentation is outside the signature.
+fn assembly_parent(signature: &str) -> Result<Option<&str>, String> {
+    let mut paragraphs = signature.split("\n\n").skip(1).peekable();
+    let context = paragraphs.next_if(|p| !p.starts_with("from "));
+    paragraphs.next_if(|p| {
+        p.starts_with(borzoi::handlers::hover::TYPES_WITHHELD_MARKER) && escaped_metadata(p)
+    });
+    let provenance = paragraphs.next().unwrap_or_default();
+    if !assembly_provenance(provenance) {
+        return Err(format!("invalid assembly provenance {provenance:?}"));
+    }
+    let mut warning = false;
+    for paragraph in paragraphs {
+        // Attribute messages can themselves contain paragraph breaks.
+        warning |= paragraph.starts_with("⚠ Obsolete") || paragraph.starts_with("⚠ Experimental");
+        if warning && escaped_metadata(paragraph) {
+            continue;
+        }
+        if let Some((_, rest)) = paragraph.strip_prefix("Defined in ").and_then(code_span)
+            && rest
+                .strip_prefix(", line ")
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+        {
+            continue;
+        }
+        return Err(format!(
+            "unexpected paragraph after assembly provenance {paragraph:?}"
+        ));
+    }
+    let Some(paragraph) = context else {
         return Ok(None);
     };
-    if paragraph.starts_with("from ") {
-        return Ok(None);
-    }
     let (qualifier, rest) = paragraph.split_once(", ").unwrap_or((paragraph, ""));
     let location = match qualifier {
         "class" | "interface" | "enum" | "delegate" | "union" | "record" | "type abbreviation" => {
@@ -1219,8 +1287,7 @@ fn grade_hover(
         }
         return final_(Outcome::Explained, TypeVerdict::ResolverDeclined);
     }
-    let mut paragraphs = body.split("\n\n");
-    let first = paragraphs.next().unwrap_or_default();
+    let first = body.split("\n\n").next().unwrap_or_default();
     let (content, after) =
         code_span(first).ok_or_else(|| format!("a hover with no code span: {body:?}"))?;
     let check = |name: &str, kinds: &[&str]| -> Result<(), String> {
@@ -1289,7 +1356,7 @@ fn grade_hover(
     } else {
         TypeVerdict::ShownSignature
     };
-    let context = assembly_parent(paragraphs.next())?;
+    let context = assembly_parent(signature)?;
     if kinds.iter().any(|kind| matches!(*kind, "member" | "field")) && context.is_none() {
         return Err(format!(
             "the assembly member {first:?} has no readable declaring type"
@@ -2311,6 +2378,41 @@ mod tests {
             "in ",
         ] {
             assert!(grade("N.T", context).is_err(), "{context:?}");
+        }
+    }
+
+    #[test]
+    fn only_assembly_provenance_can_take_the_place_of_context() {
+        let grade = |name: &str, paragraphs: &str| {
+            try_assembly_hover("T", "T", "type", name, &format!("`type T`\n\n{paragraphs}"))
+        };
+        for invalid in [
+            "from M v1.0.0.0, in `Wrong`",
+            "from M v1.0.0.0, in `Wrong` v2.0.0.0",
+            "from M v1.0.0.0, PublicKeyToken=0123456789abcdef, in `Wrong`",
+            "from M v1.0.0.0\n\nin `Wrong`",
+            "class\n\nfrom M v1.0.0.0, in `Wrong`",
+            "in `N`\n\nin `Wrong`\n\nfrom M v1.0.0.0",
+            "from M v1.0.0",
+            "from M v1.0.0.65536",
+            "from M v1.0.0.0, PublicKeyToken=deadbeef",
+            "from M v1.0.0.0, PublicKeyToken=0123456789abcdeg",
+        ] {
+            assert!(grade("N.T", invalid).is_err(), "{invalid:?}");
+        }
+        for (name, valid) in [
+            (
+                "T",
+                r"from Odd\`\`Name v1.20.65535.0, PublicKeyToken=0123456789abcdef",
+            ),
+            ("T", r"from A v2, in \\B v0.0.0.0"),
+            (
+                "N.T",
+                "class, in `N`\n\nfrom M v1.0.0.0\n\n⚠ Obsolete: use X\n\nDefined in `T.fs`, line 42",
+            ),
+            ("T", "from M v1.0.0.0\n\n---\n\nin `Wrong`"),
+        ] {
+            assert!(grade(name, valid).is_ok(), "{valid:?}");
         }
     }
 
