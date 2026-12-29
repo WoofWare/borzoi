@@ -18,12 +18,12 @@ borzoi-cst = { workspace = true, optional = true, features = [
 ] }
 
 [features]
-# The host's side, `write`: a parse as bytes. The reader, which is what a source
-# generator links, is built without it and depends on nothing.
+# Hosts use borzoi-cst to parse files and send the trees to generators.
+# A generator that only reads trees needs no dependencies beyond this crate.
 write = ["dep:borzoi-cst"]
 
-# The crate's tests are `borzoi-cst`'s (`tests/all/syntax_wire/`), beside the
-# corpus and the facades they are over.
+# The integration tests in crates/cst/tests/all/syntax_wire compare the decoded
+# trees with the parser's trees for every published language version.
 [lib]
 test = false
 doctest = false
