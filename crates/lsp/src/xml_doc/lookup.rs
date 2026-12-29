@@ -301,6 +301,22 @@ mod tests {
         );
     }
 
+    /// Exercise a genuine hit for either a cached parse or a cached error.
+    fn cached_load(cache: &mut DocFileCache, path: &Path) -> Result<Arc<DocFile>, LoadError> {
+        std::thread::sleep(crate::vfs::RACY_WINDOW + std::time::Duration::from_millis(200));
+        let (first, trace) = crate::test_trace::capture(|| cache.load(path));
+        trace.only_span("parse_xml_doc");
+        assert!(cache.files.contains_key(path));
+        let (second, trace) = crate::test_trace::capture(|| cache.load(path));
+        assert!(trace.spans_named("parse_xml_doc").is_empty());
+        match (&first, &second) {
+            (Ok(a), Ok(b)) => assert!(Arc::ptr_eq(a, b)),
+            (Err(a), Err(b)) => assert_eq!(a, b),
+            _ => panic!("the cached result changed"),
+        }
+        second
+    }
+
     /// A parse failure is cached against the file's stamp — and dropped the
     /// moment the file changes.
     #[test]
@@ -309,8 +325,10 @@ mod tests {
         let path = tmp.path().join("X.xml");
         std::fs::write(&path, "<doc>").unwrap();
         let mut cache = DocFileCache::default();
-        assert!(matches!(cache.load(&path), Err(LoadError::Doc(_))));
-        assert!(matches!(cache.load(&path), Err(LoadError::Doc(_))));
+        assert!(matches!(
+            cached_load(&mut cache, &path),
+            Err(LoadError::Doc(_))
+        ));
         std::fs::write(&path, "<doc><members/></doc>").unwrap();
         assert!(cache.load(&path).is_ok());
         std::fs::remove_file(&path).unwrap();
@@ -331,7 +349,9 @@ mod tests {
         assert_eq!(first.len(), second.len(), "precondition");
         std::fs::write(&path, first).unwrap();
         let mut cache = DocFileCache::default();
-        let before = cache.load(&path).unwrap();
+        let before = cached_load(&mut cache, &path).unwrap();
+        assert!(before.entry("T:A").is_some());
+        assert!(before.entry("T:B").is_none());
         let mtime = crate::observed::host_fs::metadata(&path)
             .unwrap()
             .modified()
@@ -346,12 +366,12 @@ mod tests {
             (&file).write_all(second.as_bytes()).unwrap();
         }
         file.set_modified(mtime).unwrap();
+        let meta = file.metadata().unwrap();
+        assert_eq!(meta.modified().unwrap(), mtime);
+        assert_eq!(meta.len(), first.len() as u64);
         let after = cache.load(&path).unwrap();
-        assert_ne!(
-            before.entry("T:B").is_some(),
-            after.entry("T:B").is_some(),
-            "the rewrite was not seen"
-        );
+        assert!(after.entry("T:A").is_none());
+        assert!(after.entry("T:B").is_some());
     }
 
     /// Nothing is cached under a stamp taken within the racy window of the
