@@ -22,7 +22,7 @@
 
 use crate::common;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use borzoi_msbuild::document::attribute;
 use borzoi_msbuild::observed::host_fs;
@@ -380,6 +380,61 @@ struct Tally {
     committed_with_targets: usize,
 }
 
+fn properties_match(ours: &BTreeMap<String, Option<String>>, theirs: &serde_json::Value) -> bool {
+    let Some(properties) = theirs.as_object() else {
+        return false;
+    };
+    let requested = BTreeSet::from(PROPERTIES);
+    // An unset property has an entry on both sides. None serializes to
+    // MSBuild's null and a present empty string stays a string.
+    ours.keys().map(String::as_str).collect::<BTreeSet<_>>() == requested
+        && properties
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>()
+            == requested
+        && serde_json::json!(ours) == *theirs
+}
+
+#[test]
+fn property_comparison_requires_every_read_including_empty_and_unset() {
+    let expected = BTreeMap::from([
+        ("A".to_owned(), Some("ran".to_owned())),
+        ("B".to_owned(), Some(String::new())),
+        ("C".to_owned(), None),
+    ]);
+    let oracle = serde_json::json!({"A": "ran", "B": "", "C": null});
+    assert!(properties_match(&expected, &oracle));
+    assert!(!properties_match(&BTreeMap::new(), &oracle));
+    let mut extra = expected.clone();
+    extra.insert("D".to_owned(), None);
+    assert!(!properties_match(&extra, &serde_json::json!(extra)));
+    for name in PROPERTIES {
+        let mut changed = expected.clone();
+        changed.remove(name);
+        assert!(!properties_match(&changed, &serde_json::json!(changed)));
+        assert!(
+            !properties_match(&changed, &oracle),
+            "executor omitted {name}"
+        );
+        assert!(
+            !properties_match(&expected, &serde_json::json!(changed)),
+            "oracle omitted {name}"
+        );
+        for other in expected.values().filter(|v| **v != expected[name]) {
+            changed.insert(name.to_owned(), other.clone());
+            assert!(
+                !properties_match(&changed, &oracle),
+                "executor returned {other:?} for {name}"
+            );
+            assert!(
+                !properties_match(&expected, &serde_json::json!(changed)),
+                "oracle returned {other:?} for {name}"
+            );
+        }
+    }
+}
+
 fn check(oracle: &mut Oracle, xml: &str, tally: &mut Tally) {
     tally.cases += 1;
     let dir = tempfile::tempdir().unwrap();
@@ -440,14 +495,11 @@ fn check(oracle: &mut Oracle, xml: &str, tally: &mut Tally) {
         .map(|t| t.as_str().unwrap())
         .collect();
     assert_eq!(targets, msbuild_targets, "targets run, in\n{xml}");
-    for (name, ours) in &properties {
-        let msbuild = theirs["properties"][name].as_str();
-        assert_eq!(
-            ours.as_deref().filter(|v| !v.is_empty()),
-            msbuild.filter(|v| !v.is_empty()),
-            "property {name}, in\n{xml}"
-        );
-    }
+    assert!(
+        properties_match(&properties, &theirs["properties"]),
+        "requested {PROPERTIES:?}, executor {properties:?}, MSBuild {}, in\n{xml}",
+        theirs["properties"]
+    );
     let ours: Vec<(String, BTreeMap<String, String>)> = items["I"]
         .iter()
         .map(|item| (item.identity.clone(), item.metadata.clone()))
