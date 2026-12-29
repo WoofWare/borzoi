@@ -219,6 +219,9 @@ use tree_builder::TreeBuilder;
 /// `WarnOn`); wiring scoped suppression through to `warnings` is a follow-up.
 #[derive(Debug, Clone)]
 pub struct Parse {
+    /// Breach span, if any, for each attempt at this parse.
+    #[cfg(test)]
+    depth_attempts: Vec<Option<Range<usize>>>,
     pub root: SyntaxNode,
     pub errors: Vec<ParseDiagnostic>,
     pub warnings: Vec<ParseDiagnostic>,
@@ -798,11 +801,15 @@ fn parse_tree(
     // lower by the excess. If that is still too tall, the file is given up
     // whole: a root holding the source as one `ERROR` token, with the depth
     // diagnostic. At most two parses, then; on real input never more than one.
+    #[cfg(test)]
+    let mut depth_attempts = Vec::new();
     for round in 0.. {
         match file_kind {
             FileKind::Impl => parser.parse_impl_file(),
             FileKind::Sig => parser.parse_sig_file(),
         }
+        #[cfg(test)]
+        depth_attempts.push(parser.depth_limit_span.clone());
         let height = parser.builder.height_if_closed_now();
         if height <= MAX_TREE_HEIGHT {
             break;
@@ -832,6 +839,8 @@ fn parse_tree(
         #[cfg(feature = "view-reference")]
         assert_views_agree_with_the_tree(&root, source, false);
         return Parse {
+            #[cfg(test)]
+            depth_attempts,
             root,
             errors: vec![
                 ParseError {
@@ -913,6 +922,8 @@ fn parse_tree(
         errors.iter().all(|e| e.class != DiagnosticClass::Recovery),
     );
     Parse {
+        #[cfg(test)]
+        depth_attempts,
         root,
         errors,
         warnings,
