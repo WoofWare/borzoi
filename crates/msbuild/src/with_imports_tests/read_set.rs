@@ -701,13 +701,8 @@ fn link_tree_snapshot(root: &Path) -> Vec<(PathBuf, String)> {
     out
 }
 
-/// The sweep's symlink perturbations, held to the file system's own
-/// resolution over a generated link tree, with no path resolution in the
-/// check. For every link: some perturbation deletes it; some dangles it; for
-/// every other link that names something, some perturbation makes it name
-/// the same thing (`canonicalize` agreeing); and where the link dangles and
-/// writing through it would make a file under the root, some perturbation
-/// makes it name that very file. Every perturbation is undone exactly.
+/// Coverage of the sweep's single-link perturbations. Each required
+/// effect needs a witness on the named link. Extra entries need not run.
 #[cfg(unix)]
 fn check_link_perturbations(specs: &[LinkSpec]) -> Result<(), String> {
     let tmp = TempDir::new().unwrap();
@@ -715,55 +710,185 @@ fn check_link_perturbations(specs: &[LinkSpec]) -> Result<(), String> {
     let links = lay_link_tree(&root, specs);
     let before = link_tree_snapshot(&root);
     let planned = crate::observed::soundness::perturbations(&root, &ReadSet::default());
-    let edits: Vec<&Edit> = planned
-        .iter()
-        .filter(|p| p.why == Why::Relink)
-        .flat_map(|p| &p.edits)
-        .collect();
-    let some_edit = |pred: &dyn Fn() -> bool| {
-        edits.iter().any(|edit| {
-            let held = crate::observed::soundness::with_edits(std::slice::from_ref(*edit), pred);
-            assert_eq!(link_tree_snapshot(&root), before, "{edit:?} was not undone");
-            held == Some(true)
-        })
-    };
-    for link in &links {
-        let is_link = || host_fs::symlink_metadata(link).is_ok_and(|m| m.file_type().is_symlink());
-        if !some_edit(&|| host_fs::symlink_metadata(link).is_err()) {
-            return Err(format!("{link:?} is never deleted"));
-        }
-        if !some_edit(&|| is_link() && host_fs::metadata(link).is_err()) {
-            return Err(format!("{link:?} is never dangled"));
-        }
-        for other in links.iter().filter(|other| *other != link) {
-            let Ok(names) = host_fs::canonicalize(other) else {
-                continue;
-            };
-            if !some_edit(&|| host_fs::canonicalize(link).ok().as_ref() == Some(&names)) {
-                return Err(format!(
-                    "{link:?} is never made to name {names:?}, which {other:?} names"
-                ));
+    check_planned_links(&root, &links, &before, &planned)
+}
+
+#[cfg(unix)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum LinkEffect {
+    Deleted,
+    Dangled,
+    // Path equality ignores trailing separators and interior dots.
+    Alias(std::ffi::OsString),
+    Destination(std::ffi::OsString),
+    Created(PathBuf),
+}
+
+#[cfg(unix)]
+fn link_effect(edit: &Edit, original: &Path) -> Option<LinkEffect> {
+    use std::io::ErrorKind::NotFound;
+
+    let link = edit.path();
+    match edit {
+        Edit::Delete(_) => host_fs::symlink_metadata(link)
+            .is_err_and(|e| e.kind() == NotFound)
+            .then_some(LinkEffect::Deleted),
+        Edit::Link(_, target) => {
+            let actual = host_fs::read_link(link).ok()?;
+            if actual.as_os_str() != target.as_os_str() {
+                return None;
+            }
+            // An unresolved alias still exists at the immediate target.
+            let immediate = link.parent().unwrap().join(&actual);
+            match host_fs::symlink_metadata(immediate) {
+                Ok(m) if m.file_type().is_symlink() => {
+                    Some(LinkEffect::Alias(actual.into_os_string()))
+                }
+                Ok(_) if host_fs::canonicalize(link).ok()?.as_os_str() == actual.as_os_str() => {
+                    Some(LinkEffect::Destination(actual.into_os_string()))
+                }
+                Err(e)
+                    if e.kind() == NotFound
+                        && actual.as_os_str() != original.as_os_str()
+                        && host_fs::canonicalize(link).is_err_and(|e| e.kind() == NotFound) =>
+                {
+                    Some(LinkEffect::Dangled)
+                }
+                _ => None,
             }
         }
-        if host_fs::metadata(link).is_err() {
-            // The reference: what writing through the link makes, if anything.
-            let made = std::fs::write(link, "x")
-                .is_ok()
-                .then(|| host_fs::canonicalize(link).unwrap());
-            if let Some(made) = &made {
-                std::fs::remove_file(made).unwrap();
+        Edit::CreateTarget { .. }
+            if host_fs::read_link(link).ok()?.as_os_str() == original.as_os_str()
+                && host_fs::metadata(link).ok()?.is_file() =>
+        {
+            host_fs::canonicalize(link).ok().map(LinkEffect::Created)
+        }
+        _ => None,
+    }
+}
+
+#[cfg(unix)]
+fn check_planned_links(
+    root: &Path,
+    links: &[PathBuf],
+    before: &[(PathBuf, String)],
+    planned: &[Perturbation],
+) -> Result<(), String> {
+    for link in links {
+        let original = host_fs::read_link(link).unwrap();
+        let mut missing =
+            std::collections::BTreeSet::from([LinkEffect::Deleted, LinkEffect::Dangled]);
+        for other in links
+            .iter()
+            .filter(|other| other.as_os_str() != link.as_os_str())
+        {
+            missing.insert(LinkEffect::Alias(other.as_os_str().to_owned()));
+            if let Ok(names) = host_fs::canonicalize(other) {
+                missing.insert(LinkEffect::Destination(names.into_os_string()));
             }
-            assert_eq!(link_tree_snapshot(&root), before);
-            if let Some(made) = made.filter(|made| made.starts_with(&root))
-                && !some_edit(&|| host_fs::canonicalize(link).ok().as_ref() == Some(&made))
+        }
+        // Ask the file system what writing through the unchanged link creates.
+        if host_fs::metadata(link).is_err() && std::fs::write(link, "x").is_ok() {
+            let made = host_fs::canonicalize(link).unwrap();
+            std::fs::remove_file(&made).unwrap();
+            assert_eq!(link_tree_snapshot(root), before);
+            if made.starts_with(root) {
+                missing.insert(LinkEffect::Created(made));
+            }
+        }
+
+        // The sweep applies a whole perturbation at once. Splitting a
+        // compound edit would credit states the sweep never observes.
+        for p in planned.iter().filter(|p| p.why == Why::Relink) {
+            let [edit] = p.edits.as_slice() else { continue };
+            if edit.path().as_os_str() != link.as_os_str()
+                || matches!(edit, Edit::CreateTarget { within, .. } if within.as_os_str() != root.as_os_str())
             {
-                return Err(format!(
-                    "{link:?} dangles, and {made:?}, its target, is never made"
-                ));
+                continue;
             }
+            let effect =
+                crate::observed::soundness::with_edits(&p.edits, || link_effect(edit, &original));
+            assert_eq!(link_tree_snapshot(root), before, "{edit:?} was not undone");
+            if let Some(Some(effect)) = effect {
+                missing.remove(&effect);
+            }
+        }
+        if !missing.is_empty() {
+            return Err(format!("{link:?} lacks witnesses for {missing:?}"));
         }
     }
     Ok(())
+}
+
+/// Two links share a destination, one dangles and one points to itself.
+/// Each still needs its own redirects, including to unresolved aliases.
+#[cfg(unix)]
+#[test]
+fn required_relinks_need_individual_witnesses() {
+    let tmp = TempDir::new().unwrap();
+    let root = canon(tmp.path());
+    let specs = [
+        LinkTarget::File(0),
+        LinkTarget::File(0),
+        LinkTarget::Missing(0),
+        LinkTarget::Link(3),
+    ]
+    .map(|target| LinkSpec {
+        dir: 0,
+        target,
+        absolute: false,
+    });
+    let links = lay_link_tree(&root, &specs);
+    let before = link_tree_snapshot(&root);
+    let planned = crate::observed::soundness::perturbations(&root, &ReadSet::default());
+    let check = |plan: &[Perturbation]| check_planned_links(&root, &links, &before, plan);
+    check(&planned).unwrap();
+
+    let live = &links[1];
+    let dangling = &links[3];
+    for required in [
+        Edit::Delete(dangling.clone()),
+        Edit::Link(dangling.clone(), "zz_perturbed_missing_target".into()),
+        Edit::Link(live.clone(), links[2].clone()),
+        Edit::Link(live.clone(), root.join("f")),
+        Edit::Link(live.clone(), dangling.clone()),
+        Edit::Link(live.clone(), links[4].clone()),
+        Edit::CreateTarget {
+            link: dangling.clone(),
+            within: root.clone(),
+        },
+    ] {
+        let mut incomplete = planned.clone();
+        incomplete.retain(|p| p.edits.as_slice() != std::slice::from_ref(&required));
+        assert!(
+            check(&incomplete).is_err(),
+            "accepted a plan missing {required:?}"
+        );
+    }
+
+    let mut incomplete = planned.clone();
+    let alias = Edit::Link(live.clone(), links[2].clone());
+    let index = incomplete
+        .iter()
+        .position(|p| p.edits.as_slice() == std::slice::from_ref(&alias))
+        .unwrap();
+    for target in [links[2].join(""), PathBuf::from("bad\0target")] {
+        incomplete[index].edits = vec![Edit::Link(live.clone(), target)];
+        assert!(
+            check(&incomplete).is_err(),
+            "accepted {:?}",
+            incomplete[index]
+        );
+    }
+
+    let mut merged = planned;
+    let redirect = merged.remove(index);
+    let delete = merged
+        .iter_mut()
+        .find(|p| matches!(p.edits.as_slice(), [Edit::Delete(path)] if path == live))
+        .unwrap();
+    delete.edits.extend(redirect.edits);
+    assert!(check(&merged).is_err());
 }
 
 #[cfg(unix)]
@@ -776,11 +901,8 @@ proptest! {
     }
 }
 
-/// The trees the planner's earlier versions got wrong, pinned: two links in
-/// different directories whose relative targets are spelt alike; a target
-/// through a link (`hop/..`); and a dangling link whose target's directory
-/// does not exist. And a link in the root to the root, whose relative target
-/// is spelt `.`, an empty target being no path.
+/// Pin coincident spellings, shared destinations, paths through other links,
+/// a missing parent and a link from the root to itself (spelt `.`).
 #[cfg(unix)]
 #[test]
 fn the_sweep_perturbs_the_pinned_link_trees() {
@@ -797,6 +919,14 @@ fn the_sweep_perturbs_the_pinned_link_trees() {
         vec![
             spec(0, LinkTarget::Through, false),
             spec(2, LinkTarget::File(2), false),
+        ],
+        vec![
+            spec(1, LinkTarget::File(1), false),
+            spec(2, LinkTarget::File(1), true),
+        ],
+        vec![
+            spec(0, LinkTarget::Link(1), false),
+            spec(0, LinkTarget::File(0), true),
         ],
         vec![spec(1, LinkTarget::MissingParent, false)],
         vec![spec(0, LinkTarget::Dir(0), false)],
