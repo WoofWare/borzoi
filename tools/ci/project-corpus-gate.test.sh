@@ -82,7 +82,7 @@ SETUP
 YAML
 )"
   assert_eq "the step list is not empty" "" \
-    "$(bash "$here/project-corpus-gate.sh" --list | grep -q . || echo empty)"
+    "$(bash "$here/project-corpus-gate.sh" --list | grep . >/dev/null || echo empty)"
   # Before any materialisation or step: the variables only keep a broken
   # check from reaching for a real corpus.
   assert_eq "an unknown step is refused by name" 1 \
@@ -259,7 +259,7 @@ test_concurrency() {
   # The fixture's own commits and the runs' clones alike: no signing, no
   # rewriting of github.com URLs but the fixture's own.
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-  step="$(bash "$here/project-corpus-gate.sh" --list | head -n1)"
+  step="$(bash "$here/project-corpus-gate.sh" --list | sed -n '1p')"
 
   setup_fixture
   # The lock may not rest on the host's `mkdir` excluding a second creator.
